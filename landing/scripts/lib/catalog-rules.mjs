@@ -21,8 +21,8 @@
 //
 // The second half of the file is the provenance and credits contract (format 2
 // records, the fixed texts, creditLine and the row rules PV1 to PV6, PV8, PV11,
-// PV12 and PV13). It reads rows, never folders: the folder halves of PV7 to
-// PV11 and PV13 live in biorouter-skills `scripts/check-catalog.mjs`.
+// PV12, PV13 and PV18). It reads rows, never folders: the folder halves of PV7
+// to PV11 and PV13 live in biorouter-skills `scripts/check-catalog.mjs`.
 
 export const RULES_VERSION = 1;
 
@@ -517,6 +517,22 @@ export function applyBaseline(failures, baseline = [], done = []) {
 // `licence_note` says what the licence grants where the copyright line seems to
 // say otherwise, and NOTICE prints it after that line.
 //
+// `people_basis` records why each person in `people` is credited, one entry or
+// more per person (PV18 fails a person with none, and an entry for someone
+// `people` does not name):
+//
+//   { name, basis: "file-author", commit, file, signed }   wrote lines of a file the source's path takes
+//                                                          that are still there at the pin (commit: the
+//                                                          commit that wrote them; file: that file's path at
+//                                                          the pin, or the file a taken file's body was first
+//                                                          written in; signed: the account name the commit
+//                                                          carries, when it is not the name credited)
+//   { name, basis: "co-author", commit, file }             the same, named in that commit's Co-authored-by trailer
+//   { name, basis: "statement", statement, file }          named by a statement the source publishes:
+//                                                          PEOPLE_STATEMENTS (file: where it says so)
+//
+// An idea's `people` carry a `people_basis` the same way.
+//
 // `licence_file` is false only for a source whose repository has no licence
 // file at its pin; the generators then make no licence claim for it. Only the
 // lab's own work (owner "lab") may be copied or bundled from such a source.
@@ -615,6 +631,10 @@ export const IDEA_KINDS = Object.freeze(['repository', 'skill', 'paper', 'guidel
 export const DATA_KINDS = Object.freeze(['dataset', 'service']);
 export const APPLIES_TO = Object.freeze(['current', 'earlier']);
 export const OWNERS = Object.freeze(['external', 'lab']);
+/** Why a person on a source or an idea is credited (PV18): a commit on the files taken, or a statement the source publishes. */
+export const PEOPLE_BASES = Object.freeze(['file-author', 'co-author', 'statement']);
+/** The statements a source publishes that name a person (PV18, basis "statement"). */
+export const PEOPLE_STATEMENTS = Object.freeze(['CITATION.cff', 'NOTICE', 'front matter author', 'licence holder', 'README', 'citation']);
 
 /** Licences copied material may carry (formerly scripts/check-catalog.mjs:38-40). */
 export const ALLOWED_LICENCES = Object.freeze(new Set([
@@ -1098,6 +1118,41 @@ function checkIdea(i) {
   return p;
 }
 
+/**
+ * PV18 for one source or idea: every person its `people` names has a recorded
+ * basis, and every basis names one of them. Returns the problems as text.
+ */
+export function peopleBasisProblems(holder) {
+  // A malformed people list is PV6's failure; PV18 reads a list of names.
+  if (holder?.people != null && !isNameList(holder.people)) return [];
+  const names = list(holder?.people);
+  const basis = holder?.people_basis;
+  if (basis === undefined && !names.length) return [];
+  if (!Array.isArray(basis)) return names.length ? [`people_basis is missing, so ${names.join(', ')} ${names.length === 1 ? 'has' : 'have'} no recorded basis`] : ['people_basis must be a list'];
+  const p = [];
+  const grounded = new Set();
+  basis.forEach((b, i) => {
+    const who = str(b?.name) ? b.name : `entry ${i}`;
+    const bad = [];
+    if (!str(b?.name)) bad.push('no name');
+    else if (!names.includes(b.name)) bad.push('names no one in people');
+    if (!PEOPLE_BASES.includes(b?.basis)) bad.push(`basis "${b?.basis}" is not ${PEOPLE_BASES.join(', ')}`);
+    else if (b.basis === 'statement') {
+      if (!PEOPLE_STATEMENTS.includes(b?.statement)) bad.push(`statement "${b?.statement}" is not ${PEOPLE_STATEMENTS.join(', ')}`);
+      if (b?.file != null && !str(b.file)) bad.push('file must be a path, or left out');
+    } else {
+      if (!COMMIT.test(String(b?.commit ?? ''))) bad.push(`commit "${b?.commit}" is not a hex sha`);
+      if (!str(b?.file)) bad.push('no file');
+    }
+    if (b?.signed != null && !str(b.signed)) bad.push('signed must be the account name, or left out');
+    if (bad.length) p.push(`people_basis ${who}: ${bad.join('; ')}`);
+    else grounded.add(b.name);
+  });
+  const none = names.filter((n) => !grounded.has(n));
+  if (none.length) p.push(`${none.join(', ')} ${none.length === 1 ? 'has' : 'have'} no recorded basis (a commit on the files taken, a Co-authored-by trailer, or a statement the source publishes)`);
+  return p;
+}
+
 function checkReference(r) {
   const p = [];
   if (!str(r?.name) || (!str(r?.url) && !str(r?.cite))) p.push('needs a name and a url or cite');
@@ -1332,6 +1387,16 @@ export function ruleProvenance(rows, { catalogFormat = 1, catalog = null } = {})
     const published = new Set(upstreams.map((u) => copyrightHolder(u?.copyright)).filter(str));
     for (const n of [...new Set(named)]) {
       if (accounts.has(n.toLowerCase()) && !published.has(n)) warn(`"${n}" is an account name; credit the name the source publishes, if it publishes one`);
+    }
+
+    // PV18, every person credited on a source or an idea has a recorded basis.
+    const holders = [
+      ...upstreams.map((u, i) => [id, `source:${sourceKey(u) || `#${i}`}`, `upstream ${sourceKey(u) || `#${i}`}`, u]),
+      ...ideaLists.flatMap(([where, ideasHere]) => ideasHere.map((i, n) => [where, `idea:${i?.name ?? `#${n}`}`, `idea ${i?.name ?? `#${n}`}`, i])),
+    ];
+    for (const [where, detail, label, holder] of holders) {
+      const p = peopleBasisProblems(holder);
+      if (p.length) fail('PV18', `people-basis:${where}:${detail}`, `${label}: ${p.join('; ')}`);
     }
 
     // PV13, the shown texts of the record carry no process wording.
