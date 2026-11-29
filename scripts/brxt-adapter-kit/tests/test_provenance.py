@@ -18,8 +18,10 @@ import copy
 import json
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from support import KIT_ROOT, load_source
 from brxt_kit import KIT_VERSION, provenance
@@ -29,6 +31,34 @@ LANDING = REPO / "landing"
 CATALOG = LANDING / "catalog" / "extensions.json"
 CREDITS = LANDING / "credits.json"
 PV16 = LANDING / "scripts" / "fixtures" / "pv16"
+KIT_DOC = REPO / "docs" / "extensions" / "brxt-adapter-kit.md"
+#: What the adapter template's pyproject.toml declares.
+KIT_REQUIREMENTS = ["fastmcp>=4.0,<5", "httpx>=0.28.1,<1", "pydantic>=2.11.7,<3"]
+
+
+def kit_import_problems(kit_imports):
+    """How `kit_imports` differs from what the kit's runtime modules (brxt_kit/) import.
+
+    The kit's own files are read with provenance.imported_modules, the reader the
+    build uses, so a module the kit starts importing without listing it in
+    KIT_IMPORTS fails here, and so does a list that names a module none imports.
+    """
+
+    problems = []
+    found = {}
+    for path in sorted((KIT_ROOT / "brxt_kit").glob("*.py")):
+        for module in provenance.imported_modules(path.read_text(encoding="utf-8")):
+            if module not in sys.stdlib_module_names and module not in ("__future__", "brxt_kit"):
+                found.setdefault(module, path.name)
+    for module, where in sorted(found.items()):
+        if module not in kit_imports:
+            problems.append(f"brxt_kit/{where} imports {module}, which KIT_IMPORTS leaves out")
+        if module not in provenance.IMPORT_DISTRIBUTIONS:
+            problems.append(f"brxt_kit/{where} imports {module}, which IMPORT_DISTRIBUTIONS does not map")
+    for module in kit_imports:
+        if module not in found:
+            problems.append(f"KIT_IMPORTS lists {module}, which no runtime module of the kit imports")
+    return problems
 
 
 def record(**source):
@@ -104,13 +134,20 @@ class CreditsParity(unittest.TestCase):
 
         kit_requirements = tomllib.loads(files["pyproject.toml"])["project"]["dependencies"]
         self.assertEqual(provenance.requirement_names(kit_requirements), ["fastmcp", "httpx", "pydantic"])
+        self.assertEqual(kit_requirements, KIT_REQUIREMENTS)
         kit_rows = [r for r in self.rows if r["status"] == "active" and str(r["source"].get("built_with") or "").startswith("brxt-adapter-kit")]
         self.assertGreaterEqual(len(kit_rows), 16)
         for row in kit_rows:
             with self.subTest(row=row["id"]):
                 rec = provenance.load_provenance(copy.deepcopy(self.records[row["id"]]))
                 self.assertEqual(provenance.kit_record_problems(rec), [])
+                # The declared three and every distribution the vendored kit imports, mcp included.
                 self.assertEqual(provenance.missing_dependencies(rec, kit_requirements), [])
+                mcp = [u for u in rec["source"]["upstreams"] if u.get("name") == "mcp"]
+                self.assertEqual(len(mcp), 1)
+                self.assertEqual(mcp[0]["use"], ["dependency"])
+                self.assertEqual(mcp[0]["licence"], "MIT")
+                self.assertEqual(mcp[0]["copyright"], "Copyright (c) 2024 Anthropic, PBC")
 
     def test_every_catalog_row_is_a_valid_kit_record_and_renders(self):
         for row in self.rows:
@@ -269,15 +306,97 @@ class Dependencies(unittest.TestCase):
             "Cellxgene_Census==1.18.0",
         ]), ["fastmcp", "rdkit", "markitdown", "Cellxgene_Census"])
 
-    def test_a_dependency_is_named_by_display_repository_or_pypi_address(self):
+    def test_a_dependency_is_named_by_display_name_repository_or_pypi_address(self):
         rec = record(upstreams=[
             upstream(repo="PrefectHQ/fastmcp", display="FastMCP"),
             upstream(repo="chanzuckerberg/cellxgene-census", display="Census"),
             upstream(repo="example/x", display="Something", url="https://pypi.org/project/rowan_python/"),
             upstream(repo="encode/httpx", display="HTTPX", use=["launched"]),
+            upstream(repo="modelcontextprotocol/python-sdk", display="MCP Python SDK", name="mcp"),
         ])
         missing = provenance.missing_dependencies(rec, ["fastmcp>=4", "cellxgene.census==1.18.0", "rowan-python==3.3.4", "httpx>=0.28", "pydantic>=2"])
         self.assertEqual(missing, ["httpx", "pydantic"])
+
+    def test_what_the_vendored_kit_imports_needs_an_upstream_though_pyproject_does_not_declare_it(self):
+        kit_three = [
+            upstream(repo="PrefectHQ/fastmcp", display="FastMCP"),
+            upstream(repo="encode/httpx", display="HTTPX"),
+            upstream(repo="pydantic/pydantic", display="Pydantic"),
+        ]
+        self.assertEqual(provenance.missing_dependencies(record(upstreams=kit_three), KIT_REQUIREMENTS), ["mcp"])
+        # Even with nothing declared: every kit adapter imports what the kit imports.
+        self.assertEqual(provenance.missing_dependencies(record(), []), ["fastmcp", "httpx", "mcp", "pydantic"])
+        sdk = upstream(repo="modelcontextprotocol/python-sdk", display="MCP Python SDK", name="mcp")
+        self.assertEqual(provenance.missing_dependencies(record(upstreams=kit_three + [sdk]), KIT_REQUIREMENTS), [])
+        # A repository named python-sdk is not the mcp package without its name.
+        self.assertEqual(provenance.missing_dependencies(record(upstreams=kit_three + [dict(sdk, name=None)]), KIT_REQUIREMENTS), ["mcp"])
+
+    def test_a_module_the_adapter_imports_needs_an_upstream_by_its_distribution_name(self):
+        imports = {"lamindb_setup": "src/x/lamindb_tools.py", "rowan": "src/x/rowan_tools.py", "os": "src/x/server.py",
+                   "some_unmapped_module": "src/x/server.py"}
+        needed = provenance.required_dependencies(KIT_REQUIREMENTS, imports)
+        self.assertEqual(list(needed), ["fastmcp", "httpx", "pydantic", "mcp", "lamindb-setup", "rowan-python"])
+        self.assertEqual(needed["fastmcp"], "pyproject.toml declares it")
+        self.assertEqual(needed["mcp"], "the vendored kit imports mcp")
+        self.assertEqual(needed["lamindb-setup"], "src/x/lamindb_tools.py imports lamindb_setup")
+        rec = record(upstreams=[upstream(repo="PrefectHQ/fastmcp", display="FastMCP"), upstream(repo="encode/httpx", display="HTTPX"),
+                                upstream(repo="pydantic/pydantic", display="Pydantic"), upstream(repo="modelcontextprotocol/python-sdk", name="mcp"),
+                                upstream(repo="rowansci/rowan-python", display="rowan-python")])
+        self.assertEqual(provenance.missing_dependencies(rec, KIT_REQUIREMENTS, imports), ["lamindb-setup"])
+
+    def test_imported_modules_reads_absolute_import_statements_only(self):
+        text = (
+            "import os, rowan.core as r\n"
+            "from mcp.types import TextContent\n"
+            "from . import sibling\n"
+            "from .tools import x\n"
+            "def connect():\n"
+            "    import lamindb_setup\n"
+            "    return lamindb_setup\n"
+            "name = 'import requests'  # a string is not an import\n"
+            "import mcp.server\n"
+        )
+        self.assertEqual(provenance.imported_modules(text), ["os", "rowan", "mcp", "lamindb_setup"])
+        with self.assertRaises(provenance.ProvenanceError):
+            provenance.imported_modules("def broken(:\n")
+
+
+class KitImports(unittest.TestCase):
+    """The vendored kit imports mcp (the MCP Python SDK), which pyproject.toml does not declare."""
+
+    def test_kit_imports_is_what_the_kits_runtime_modules_import(self):
+        self.assertEqual(kit_import_problems(provenance.KIT_IMPORTS), [])
+
+    def test_the_kit_imports_the_mcp_python_sdk(self):
+        self.assertIn("mcp", provenance.KIT_IMPORTS)
+        self.assertEqual(provenance.IMPORT_DISTRIBUTIONS["mcp"], "mcp")
+
+    def test_a_mutant_without_mcp_is_caught_and_would_let_a_record_through(self):
+        mutant = tuple(m for m in provenance.KIT_IMPORTS if m != "mcp")
+        self.assertIn("brxt_kit/tools.py imports mcp, which KIT_IMPORTS leaves out", kit_import_problems(mutant))
+        kit_three = record(upstreams=[upstream(repo="PrefectHQ/fastmcp", display="FastMCP"), upstream(repo="encode/httpx", display="HTTPX"),
+                                      upstream(repo="pydantic/pydantic", display="Pydantic")])
+        with mock.patch.object(provenance, "KIT_IMPORTS", mutant):
+            self.assertEqual(provenance.missing_dependencies(kit_three, KIT_REQUIREMENTS), [])
+        self.assertEqual(provenance.missing_dependencies(kit_three, KIT_REQUIREMENTS), ["mcp"])
+
+    def test_the_map_is_small_explicit_and_gives_distribution_names(self):
+        for module, distribution in provenance.IMPORT_DISTRIBUTIONS.items():
+            with self.subTest(module=module):
+                self.assertRegex(module, r"^[a-z][a-z0-9_]*$")
+                self.assertEqual(distribution, provenance.package_key(distribution))
+        self.assertLessEqual(len(provenance.IMPORT_DISTRIBUTIONS), 30)
+        self.assertEqual(provenance.IMPORT_DISTRIBUTIONS["rowan"], "rowan-python")
+        self.assertEqual(provenance.IMPORT_DISTRIBUTIONS["lamindb_setup"], "lamindb-setup")
+        self.assertEqual(provenance.IMPORT_DISTRIBUTIONS["httpx2"], "httpx2")
+
+    @unittest.skipUnless(KIT_DOC.is_file(), "needs a Biorouter checkout with docs/")
+    def test_the_map_is_documented_entry_for_entry(self):
+        text = KIT_DOC.read_text(encoding="utf-8")
+        documented = dict(re.findall(r"^\| `([a-z][a-z0-9_]*)` \| `([a-z0-9-]+)` \|", text, re.M))
+        self.assertEqual(documented, provenance.IMPORT_DISTRIBUTIONS)
+        for module in provenance.KIT_IMPORTS:
+            self.assertIn(f"`{module}`", text)
 
 
 class LabCopyright(unittest.TestCase):

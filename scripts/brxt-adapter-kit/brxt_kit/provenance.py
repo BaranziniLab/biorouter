@@ -9,9 +9,12 @@ bundle whose README section, NOTICE or manifest ``credits`` differ (PV17).
 
 A kit record must also be one the kit can ship (``check_kit_record``: nothing bundled,
 nothing copied whose licence text would have to ship) and list a ``dependency``
-upstream for every package the adapter's pyproject.toml depends on
-(``missing_dependencies``). The renderers themselves take any valid record, since a
-hand-made repository follows the same format.
+upstream for every distribution the adapter depends on (``missing_dependencies``):
+each package its pyproject.toml declares, each one the vendored kit imports
+(``KIT_IMPORTS``; mcp is one, and no pyproject.toml declares it), and each one the
+adapter's own modules import, read from their import statements and named through
+the explicit ``IMPORT_DISTRIBUTIONS`` map. The renderers themselves take any valid
+record, since a hand-made repository follows the same format.
 
 ``credit_line`` and ``origin_sentence`` port ``creditLine`` and ``originSentence``
 of ``landing/scripts/lib/catalog-rules.mjs`` for an extension row, so the line a
@@ -23,6 +26,7 @@ No network, no file system: callers pass parsed data and text.
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import re
@@ -61,6 +65,38 @@ NOTICE_COMPONENT_USES = SHIPPED_USES + ("launched", "dependency")
 KIT_REFUSED_USES = ("bundled", "bundled-modified")
 PUBLICATION_KINDS = ("guideline", "paper")
 APPLIES_TO = ("current", "earlier")
+
+#: The Python distribution behind each module name an extension's code imports, for every
+#: outside package the BAAM extension repositories import directly. The dependency check
+#: knows a module only through this map: a module not in it is not read as a dependency, so
+#: an adapter that imports another package declares it in pyproject.toml, or the kit adds it
+#: here. docs/extensions/brxt-adapter-kit.md lists the same pairs, and a kit test holds the two equal.
+IMPORT_DISTRIBUTIONS = {
+    "cellxgene_census": "cellxgene-census",
+    "fastmcp": "fastmcp",
+    "filelock": "filelock",
+    "httpx": "httpx",
+    "httpx2": "httpx2",
+    "keyring": "keyring",
+    "lamindb": "lamindb",
+    "lamindb_setup": "lamindb-setup",
+    "markitdown": "markitdown",
+    "mcp": "mcp",
+    "neo4j": "neo4j",
+    "opentrons": "opentrons",
+    "pydantic": "pydantic",
+    "pymssql": "pymssql",
+    "rdkit": "rdkit",
+    "requests": "requests",
+    "rowan": "rowan-python",
+    "sqlglot": "sqlglot",
+    "stjames": "stjames",
+    "tiledbsoma": "tiledbsoma",
+}
+#: The modules the kit's runtime half (vendored as src/<package>/_kit/) imports, so every kit
+#: adapter imports them whatever its pyproject.toml declares. mcp (the MCP Python SDK) arrives
+#: with fastmcp and is declared nowhere; a kit test reads brxt_kit/ and holds this list to it.
+KIT_IMPORTS = ("fastmcp", "httpx", "mcp", "pydantic")
 
 ORIGIN_SENTENCES = {
     "in-house": "Original work of the Baranzini Lab.",
@@ -242,18 +278,96 @@ def _dependency_keys(u: Mapping[str, Any]) -> set[str]:
     return keys
 
 
-def missing_dependencies(record: Mapping[str, Any], requirements: Iterable[Any]) -> list[str]:
-    """The packages among `requirements` that no `dependency` upstream of the record names.
+def imported_modules(text: str) -> list[str]:
+    """The top-level module of every absolute import statement in Python source `text`, once each, in order.
+
+    Only `import x` and `from x import y` are read, wherever they sit (a function body
+    included); relative imports are skipped, and a module named only in a string, as
+    importlib.import_module takes it, is not seen. Nothing is run.
+    """
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as error:
+        raise ProvenanceError(f"the module does not parse as Python: {error.msg} at line {error.lineno}") from None
+    modules: list[str] = []
+    statements = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+    for node in sorted(statements, key=lambda n: (n.lineno, n.col_offset)):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names = [node.module]
+        else:
+            continue
+        for name in names:
+            top = name.split(".")[0]
+            if top not in modules:
+                modules.append(top)
+    return modules
+
+
+def required_dependencies(requirements: Iterable[Any], imports: Optional[Mapping[str, str]] = None) -> dict[str, str]:
+    """Every distribution a kit adapter's record lists as a dependency upstream, with why, in order.
+
+    That is each package `requirements` (pyproject.toml's dependencies) names, each
+    distribution behind a module the vendored kit imports (KIT_IMPORTS), and each one
+    behind a module the adapter's own code imports (`imports`, module name to the file
+    that imports it), named through IMPORT_DISTRIBUTIONS. A module the map does not
+    name, the standard library and the adapter's own package among them, adds nothing.
+    """
+
+    needed: dict[str, str] = {}
+    seen: set[str] = set()
+
+    def add(name: str, why: str) -> None:
+        if package_key(name) not in seen:
+            seen.add(package_key(name))
+            needed[name] = why
+
+    for name in requirement_names(requirements):
+        add(name, "pyproject.toml declares it")
+    for module in KIT_IMPORTS:
+        add(IMPORT_DISTRIBUTIONS[module], f"the vendored kit imports {module}")
+    for module, where in (imports or {}).items():
+        if module in IMPORT_DISTRIBUTIONS:
+            add(IMPORT_DISTRIBUTIONS[module], f"{where} imports {module}")
+    return needed
+
+
+def missing_dependencies(
+    record: Mapping[str, Any], requirements: Iterable[Any], imports: Optional[Mapping[str, str]] = None
+) -> list[str]:
+    """The distributions required_dependencies names that no `dependency` upstream of the record names.
 
     An upstream names a package by its display, its name, its repository's name or a
-    https://pypi.org/project/<name> address, compared as package_key compares them.
+    https://pypi.org/project/<name> address, compared as package_key compares them, so
+    the MCP Python SDK's entry carries "name": "mcp".
     """
 
     named: set[str] = set()
     for u in _list(record.get("source", {}).get("upstreams")):
         if isinstance(u, dict) and "dependency" in uses_of(u):
             named |= _dependency_keys(u)
-    return [name for name in requirement_names(requirements) if package_key(name) not in named]
+    return [name for name in required_dependencies(requirements, imports) if package_key(name) not in named]
+
+
+def dependency_refusal(
+    record: Mapping[str, Any],
+    requirements: Iterable[Any],
+    imports: Optional[Mapping[str, str]] = None,
+    *,
+    holder: str = "the record",
+) -> Optional[str]:
+    """None when the record names every required dependency, else the start of the refusal: what is missing and why."""
+
+    missing = missing_dependencies(record, requirements, imports)
+    if not missing:
+        return None
+    why = required_dependencies(requirements, imports)
+    return (
+        f"the adapter depends on {', '.join(missing)} ({'; '.join(f'{name}: {why[name]}' for name in missing)}), "
+        f"which {holder} lists as no dependency upstream, so NOTICE leaves them out"
+    )
 
 
 def _licence_text_waived(u: Mapping[str, Any]) -> bool:

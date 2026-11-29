@@ -20,9 +20,11 @@ It refuses unless:
 * with a provenance.json (PV17), the README's "Provenance and credits" section,
   NOTICE and manifest.json's credits are exactly what the record renders, and
   the refusal names the first line that differs; the record lists a dependency
-  upstream for every package pyproject.toml depends on, bundles no outside
-  component and copies nothing whose licence text would have to ship, and its
-  copyright line is the lab's. Without provenance.json the build goes on with a
+  upstream for every package the adapter depends on (each one pyproject.toml
+  declares, each one the vendored kit imports, mcp included, and each one the
+  modules under src/<package>/ import, named through the kit's import map),
+  bundles no outside component and copies nothing whose licence text would have
+  to ship, and its copyright line is the lab's. Without provenance.json the build goes on with a
   warning only when the repository carries none of what kit 1.1.0 renders from
   a record (the README section, manifest credits, the curator line in NOTICE),
   so an adapter rendered before kit 1.1.0 still builds and deleting the record
@@ -122,6 +124,27 @@ def _rendered_from_a_record(root: Path, manifest: dict[str, Any]) -> list[str]:
     return found
 
 
+def own_imports(root: Path, package: str, prov: Any) -> dict[str, str]:
+    """Module name to the first file under src/<package>/ (the vendored _kit/ left out) that imports it.
+
+    The vendored kit's own imports are the kit's KIT_IMPORTS, which the dependency check adds itself.
+    """
+
+    source = root / "src" / package
+    imports: dict[str, str] = {}
+    for path in sorted(source.rglob("*.py")):
+        relative = path.relative_to(root).as_posix()
+        if "__pycache__" in path.parts or path.relative_to(source).parts[0] == "_kit":
+            continue
+        try:
+            modules = prov.imported_modules(path.read_text(encoding="utf-8"))
+        except prov.ProvenanceError as error:
+            raise Refused(f"{relative}: {error} (PV17 reads its imports).") from None
+        for module in modules:
+            imports.setdefault(module, relative)
+    return imports
+
+
 def check_provenance(
     root: Path,
     manifest: dict[str, Any],
@@ -155,12 +178,12 @@ def check_provenance(
     except prov.ProvenanceError as error:
         raise Refused(f"provenance.json: {error} (PV17).") from None
     again = "Render the repository again with the kit's bin/new_adapter.py instead of editing the generated text."
-    missing = prov.missing_dependencies(record, dependencies)
-    if missing:
+    refusal = prov.dependency_refusal(record, dependencies, own_imports(root, package, prov), holder="provenance.json")
+    if refusal:
         raise Refused(
-            f"pyproject.toml depends on {', '.join(missing)}, which provenance.json lists as no dependency upstream, "
-            "so NOTICE leaves them out (PV17). Add each one to the extension's row with use [\"dependency\"], its "
-            f"licence and the copyright line its own licence file gives, then copy the row into the spec. {again}"
+            f"{refusal} (PV17). Add each one to the extension's "
+            "row with use [\"dependency\"], its licence and the copyright line its own licence file gives (the MCP "
+            f"Python SDK entry carries \"name\": \"mcp\"), then copy the row into the spec. {again}"
         )
     if section is None:
         raise Refused(f"README.md has no '{prov.SECTION_HEADING}' section, which provenance.json renders (PV17). {again}")
