@@ -355,7 +355,7 @@ export function SkillsPanel({
             {picker.movedNotice && (
               <p
                 data-testid="tools-skills-moved-notice"
-                className="px-2 py-1 text-xs text-text-muted"
+                className="px-2 py-1 text-supporting text-text-muted"
               >
                 {picker.movedNotice}
               </p>
