@@ -1057,9 +1057,18 @@ impl Agent {
         let mut tools = self.list_tools(session_id, None).await;
 
         let frontend_tools = self.frontend_tools.lock().await;
+        // J-P03: `list_tools` applied a preset child's clamp already, and a
+        // Frontend tool joins after it, so it is asked here too. A preset child
+        // holds none today (`Agent::add_extension` refuses one once the clamp
+        // is set, and `is_frontend_tool` answers no for an unclamped name, so
+        // a call to one is routed to dispatch, which refuses it), so this only
+        // keeps "offered its fixed tools and nothing else" from depending on
+        // that.
+        let clamp = self.spawn_tool_clamp();
         tools.extend(
             frontend_tools
                 .values()
+                .filter(|frontend| clamp.is_none_or(|clamp| clamp.offers(&frontend.tool.name)))
                 .map(|frontend| frontend.tool.clone()),
         );
         // Sampled from the SAME lock guard that just supplied the tools, so the
@@ -2121,6 +2130,87 @@ mod tests {
             Ok(())
         })
         .await
+    }
+
+    /// J-P03: a Frontend tool joins the model's surface after `list_tools`
+    /// has applied a preset child's clamp, so the surface asks the clamp
+    /// itself. Here the Frontend config is in place before the clamp (a preset
+    /// child never holds one: `Agent::add_extension` refuses it once the
+    /// clamp is set), and the clamp, computed from the tools the child was
+    /// listed, does not hold it.
+    #[tokio::test]
+    async fn a_preset_childs_surface_offers_no_frontend_tool_outside_its_clamp(
+    ) -> anyhow::Result<()> {
+        use crate::agents::subagent_presets::{SpawnPreset, ToolClamp};
+        let agent = crate::agents::Agent::new();
+        let session = agent
+            .config
+            .session_manager
+            .create_session(
+                std::path::PathBuf::default(),
+                format!("preset-frontend-{}", uuid::Uuid::new_v4()),
+                SessionType::SubAgent,
+            )
+            .await?;
+        agent
+            .update_provider(
+                Arc::new(MockProvider {
+                    model_config: ModelConfig::new("test-model").unwrap(),
+                }),
+                &session.id,
+            )
+            .await?;
+        agent
+            .add_extension(crate::agents::extension::ExtensionConfig::Frontend {
+                name: "page".to_string(),
+                description: "desc".to_string(),
+                tools: vec![Tool::new(
+                    "page__click".to_string(),
+                    "Click".to_string(),
+                    object!({ "type": "object", "properties": { } }),
+                )],
+                instructions: None,
+                bundled: None,
+                available_tools: vec![],
+            })
+            .await?;
+        let names = |tools: &[Tool]| -> Vec<String> {
+            tools.iter().map(|t| t.name.clone().into_owned()).collect()
+        };
+        let (before, _, _) = agent
+            .prepare_tools_and_prompt(&session.id, &std::env::current_dir()?)
+            .await?;
+        assert!(
+            names(&before).contains(&"page__click".to_string()),
+            "an unclamped agent offers its Frontend tool: {:?}",
+            names(&before)
+        );
+        assert!(agent.is_frontend_tool("page__click").await);
+
+        let listed = agent.list_tools(&session.id, None).await;
+        let clamp = ToolClamp::for_preset(
+            SpawnPreset::OnlyExtensions,
+            &listed,
+            &agent.get_extension_configs().await,
+        );
+        assert!(!clamp.offers("page__click"));
+        agent.install_spawn_tool_clamp(clamp)?;
+        let (after, _, _) = agent
+            .prepare_tools_and_prompt(&session.id, &std::env::current_dir()?)
+            .await?;
+        assert!(
+            !names(&after).contains(&"page__click".to_string()),
+            "a preset child's surface holds only clamped tools: {:?}",
+            names(&after)
+        );
+        assert_eq!(agent.callable_tool_count(&session.id).await?, after.len());
+        // And a call to it is not handed to the frontend, which no clamp
+        // check is on: it takes the ordinary route, where dispatch refuses it.
+        assert!(
+            !agent.is_frontend_tool("page__click").await,
+            "a preset child routes no unclamped call to the frontend"
+        );
+        Ok(())
     }
 
     #[tokio::test]
