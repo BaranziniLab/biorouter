@@ -57,7 +57,8 @@ editing `roots()` and nothing else.**
 ## The five roots, in override order
 
 Later wins, so a skill of the same frontmatter `name` further down shadows one
-above it.
+above it, except that a live skill always beats a redirect stub of the same
+name, in either order (see [One name, one meaning](#one-name-one-meaning)).
 
 1. `~/.claude/skills`
 2. `~/.config/agents/skills`
@@ -81,7 +82,10 @@ from the machine-wide answer, not a copy of it, so a machine-wide change still
 reaches a chat that has no opinion about that skill.
 
 Precedence, most specific first. One function, `compose_state`, holds it, and
-both the model's filter and the interface's switch read it:
+both the model's filter and the interface's switch read it. A choice saved under
+a superseded name is first carried onto the skill that replaced it, so it takes
+part in this order as that skill's own entry; see
+[Superseded and retired names](#superseded-and-retired-names).
 
 1. the session `add` list names the skill
 2. the session `remove` list names the skill
@@ -126,8 +130,11 @@ metadata:
 ```
 
 The target is a skill or bundle id (`frontend-design`, `systems-biology`), a
-component as `<bundle>/<component name>` (`data-visualization/data-visualization-genome-tracks`),
-or a shipped skill as `builtin:<name>`. A target outside that id grammar (word
+component as `<bundle>/<component name>` (`data-visualization/data-visualization-genome-tracks`)
+or `<bundle>/<folder>`, or a shipped skill as `builtin:<name>`. The catalog's
+rule D4 accepts both component spellings, so the app reads both: a member of
+that bundle with that name, then a member of that bundle in that folder, then a
+skill of that name anywhere, which is a component installed on its own. A target outside that id grammar (word
 characters, `-`, `/`, `:` and `.`, at most 200 characters) makes the file an
 ordinary skill, so no package can put prose into a notice. A plain id that names
 both a bundle and a member of the same name means the bundle. That frontmatter
@@ -153,7 +160,20 @@ anything wins:
 Within level 2 or level 4 a removal beats an add, because the choices come from
 different names and failing closed keeps content the person switched off from
 coming back under the new name. A carried bundle choice applies to the moved
-component only, never to the rest of `B`. Machine-wide, `disabled[]` can only
+component only, never to the rest of `B`.
+
+Level 2 above level 3 is the member rule, not a new one: a carried choice is
+stored under `R`'s own name, so it is `R`'s own entry, and a member's own entry
+has always beaten its bundle's. So a chat that switched an old name on keeps `R`
+on when the person then switches `B` off, and one that switched an old name off
+keeps `R` off when `B` is switched on. Only a choice naming `R` itself changes
+that. The desktop has no switch for a bundle member, so that choice is made with
+`setSkillEnabled`, `workspace_set_tools` or `POST /skills/session` naming `R`
+(or the old name, which saves `R`).
+
+A write that names both directions at once is settled the same way: a list that
+names `R` directly beats one that reaches it through an old name, and between
+two old names the removal wins. Machine-wide, `disabled[]` can only
 switch things off, so an entry naming an old name, or the other bundle it sat
 in, switches `R` off. A chat can still switch `R` on; machine-wide, turning the
 old bundle on is the only way, and `biorouter skill enable` says so rather than
@@ -166,7 +186,7 @@ reporting `R` as on.
 | A new choice naming the old name: `setSkillEnabled`, `POST /skills/session`, `workspace_set_tools`, a spawn's `add_skills` and `remove_skills`, `biorouter skill enable/disable`, the desktop's switches | Saved under the replacement. Turning the replacement on machine-wide also clears the old names in `disabled[]` that would keep it off. `POST /skills/session` returns the notice in `notices`. |
 | `loadSkill` | Loads the replacement's instructions behind one line naming the move, and the replacement's own switch decides. For a whole-bundle replacement it returns the stub's pointer, and the line names the bundle's skills, because `loadSkill` loads skills. |
 | A workflow's `skills:` naming the old name | Inlines the replacement's instructions, or each skill of a whole-bundle replacement; a replacement that is switched off refuses the run with the move named. |
-| A workflow's `skills:` naming a bundle that holds a stub | A component merged into another member of the same bundle is dropped, since its replacement is inlined as a member. A component moved to another bundle is replaced by what it moved into, judged by that skill's own switch. A component whose replacement is not installed refuses the run, naming where to get it. A retired component is left out with a notice. |
+| A workflow's `skills:` naming a bundle that holds a stub | A component merged into another member of the same bundle is dropped, since its replacement is inlined as a member. A component moved to another bundle is replaced by what it moved into, judged by that skill's own switch. A component whose replacement is not installed refuses the run, naming where to get it. A retired component, or one whose chain ends at a retired stub or comes back on itself, is left out with a notice. |
 | The chat's skill inventory | Lists the old name once, under moved names, rather than as a second skill. |
 | `biorouter skill list` | Marks a moved row with an arrow and the name it moved into. |
 
@@ -178,10 +198,22 @@ with the replacement named and where to add it, and `loadSkill` and
 `setSkillEnabled` say the same in one line. When the chain passes through other
 stubs, the line names the last target, the one that is missing.
 
+A chain that ends at a retired stub, or comes back on itself, has no
+replacement anyone could add, so nothing is advised: `loadSkill` and
+`setSkillEnabled` say where it leads and use the stub as it is; a workflow
+naming it is refused, quoting the retired stub's own description when there is
+one; and a workflow naming a bundle that holds it runs without it and says so,
+as it does for a retired component.
+
 ### Retired names
 
-A retired stub never resolves, because a retired skill moved no content
-anywhere. A choice saved under it decides only its own pointer, whose text names
+A retired stub never resolves: its frontmatter names no target, so the app
+cannot tell where, if anywhere, its content went. A catalog row may still
+record a `source.content_moved_to`, which no installed stub carries: the
+retired row `develop-biorouter-extension` records
+`builtin:develop-biorouter-extension`, a shipped skill of the same name, which
+serves the name because a live skill beats a stub. A choice saved under a
+retired stub decides only its own pointer, whose text names
 an alternative, and `loadSkill` returns that text behind a line saying it is
 retired. A workflow that names a retired skill is refused, quoting the stub's
 own description. A workflow that names a bundle holding a retired component
@@ -205,13 +237,30 @@ A carried choice lives as long as the stub that carries it. So every removal
 through Biorouter (Settings, `biorouter skill remove`, `removeSkillPackage`)
 goes through `skill_package::remove_keeping_choices`, which first writes each
 choice the stub was carrying under the replacement's own name: in every chat
-that saved one, inside the housekeeping scope so no chat moves under Last
-activity, and in `skills-config.json`. Removing a bundle that held a moved
-component, or a stub in the middle of a chain, is handled the same way. A stub
-deleted by hand ends its redirect with nothing pinned, because nothing runs to
-do it, and so does a stub inside an extension's skills folder when the
-extension is uninstalled; the catalog's stubs install into the skills folder,
-not an extension's.
+that saved one, sub-agent chats included (each holds its own copy of its
+parent's choices, read while it runs or is prompted again), inside the
+housekeeping scope so no chat moves under Last activity, and in
+`skills-config.json`. Removing a bundle that held a moved component, or a stub
+in the middle of a chain, is handled the same way. The plain
+`skill_package::remove` is private to the core crate, and a source census
+(`only_the_removal_door_calls_the_plain_remove`) keeps every door on the one
+that pins.
+
+The sweep is best-effort: a chat whose choices cannot be read or written is
+skipped, the removal goes ahead, and the daemon's log names it.
+`removeSkillPackage` reports to the model only what concerns its own chat and
+the machine-wide list, never another chat's id or how many chats were
+pinned, because the sweep reaches private chats. The Settings route writes into
+chats the caller does not name, private ones included, with the daemon secret
+alone, as an extension uninstall's roster prune does; each write only restates
+what the chat already resolved to, so no chat's effective skills change.
+
+Nothing is pinned when a stub goes in any of these ways, because nothing runs to
+do it: a stub deleted by hand; a stub inside an extension's skills folder when
+the extension is uninstalled (the catalog's stubs install into the skills
+folder, not an extension's); and a package update that no longer ships a stub
+folder, since an install replaces the package as one unit. The catalog never
+ships such an update: a superseded name keeps its stub.
 
 ### One name, one meaning
 
@@ -266,7 +315,10 @@ a choice naming that word has always meant the bundle.
 A redirect is honoured from any installed `SKILL.md`, so it is as trustworthy
 as the package that installed the stub, whose text already tells the model to
 load its target. It grants nothing the model could not already do with
-`setSkillEnabled` in its own chat, and every carried choice is shown.
+`setSkillEnabled` in its own chat, and every carried choice is shown. One
+narrow case follows from it: a stub installed under a name a chat still has a
+stale `add` for (a name whose skill was removed earlier, normally pruned by
+that removal) carries that `add` to the stub's target.
 
 ## Hot-loading: a skill installed mid-conversation
 
@@ -472,9 +524,11 @@ and is asked for by `skills/SkillsView.tsx` alone.
    that decides it: `sessionAdded` and `sessionRemoved` are this chat's choice
    for the old name, `sessionBundleAdded` and `sessionBundleRemoved` its choice
    for the bundle the old name sat in, and `machineDisabled` and
-   `machineBundleDisabled` the same two in `skills-config.json`. Turn the
-   replacement, or its own bundle, on or off directly in a chat; a direct
-   choice wins.
+   `machineBundleDisabled` the same two in `skills-config.json`. To change it,
+   name the replacement itself in a chat (`setSkillEnabled`,
+   `workspace_set_tools`, `POST /skills/session`); a choice naming it wins. A
+   switch on the replacement's own bundle does not: a carried choice ranks as
+   the member's own entry, which beats its bundle's.
 7. ⚠ **A knowledge skill disabled machine-wide before it became a bundle member
    is honoured but no longer reachable from the interface.** Those four were
    ordinary picker rows once, so `skills-config.json` may name one directly.

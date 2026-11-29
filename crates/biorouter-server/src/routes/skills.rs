@@ -209,14 +209,8 @@ pub async fn set_session_skills(
 
     // J-P06: a switch named by a superseded name is saved under its installed
     // replacement, so the old row and the new one move together.
-    let names = skill_catalog::current();
-    let (add, mut notices) = names.names_for_write(&request.add);
-    let (remove, remove_notices) = names.names_for_write(&request.remove);
-    for notice in remove_notices {
-        if !notices.contains(&notice) {
-            notices.push(notice);
-        }
-    }
+    let (add, remove, notices) =
+        skill_catalog::current().choices_for_write(&request.add, &request.remove);
     let over = session_skills::apply(state.session_manager(), &request.session_id, &add, &remove)
         .await
         .map_err(|e| {

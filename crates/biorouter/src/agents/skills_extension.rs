@@ -453,6 +453,29 @@ fn retired_workflow_skill(name: &str, description: &str) -> anyhow::Error {
     )
 }
 
+/// The refusal for a workflow naming an old name whose chain ends at a retired
+/// stub, or comes back on itself: no replacement exists that the person could
+/// add, so the refusal says what is there instead of advising an install.
+fn dead_end_workflow_skill(
+    name: &str,
+    end: &crate::agents::skill_redirects::DeadEnd<'_>,
+    skills: &HashMap<String, Skill>,
+) -> anyhow::Error {
+    let clause = &end.clause;
+    match end.retired.and_then(|retired| skills.get(retired)) {
+        Some(retired) => anyhow::anyhow!(
+            "workflow requires skill '{name}', but {clause}, so there is no procedure to run. \
+             Its notice reads: \"{}\" Remove '{name}' from the workflow's skills, or name what \
+             the notice suggests.",
+            retired.metadata.description
+        ),
+        None => anyhow::anyhow!(
+            "workflow requires skill '{name}', but {clause}, so there is no procedure to run. \
+             Remove '{name}' from the workflow's skills."
+        ),
+    }
+}
+
 fn push_once(list: &mut Vec<String>, entry: &str) {
     if !list.iter().any(|existing| existing == entry) {
         list.push(entry.to_string());
@@ -472,7 +495,9 @@ fn push_once(list: &mut Vec<String>, entry: &str) {
 ///   where to get it, exactly as naming the old name itself does;
 /// * a retired component is left out with a notice: its publisher removed the
 ///   content, which is what deleting its folder would have done, and there is
-///   nothing to install that would bring it back.
+///   nothing to install that would bring it back. A component whose chain ends
+///   at a retired stub, or comes back on itself, is left out for the same
+///   reason ([`crate::agents::skill_redirects::Redirect::dead_end`]).
 ///
 /// `via` is the notice of the old name that led to `bundle` (a name moved
 /// into a whole bundle), so a refusal for one of its members names the move
@@ -527,11 +552,20 @@ fn expand_workflow_bundle(
                     ),
                 }
             }
-            None => anyhow::bail!(
-                "workflow requires the skill bundle '{bundle}'. {} Then run the workflow again, \
-                 or remove '{bundle}' from the workflow's skills.",
-                redirect.notice()
-            ),
+            None => match redirect.dead_end() {
+                Some(end) => push_once(
+                    notices,
+                    &format!(
+                        "In the '{bundle}' bundle, {}, so it is left out.",
+                        end.clause
+                    ),
+                ),
+                None => anyhow::bail!(
+                    "workflow requires the skill bundle '{bundle}'. {} Then run the workflow \
+                     again, or remove '{bundle}' from the workflow's skills.",
+                    redirect.notice()
+                ),
+            },
         }
     }
     if out.len() == before {
@@ -610,11 +644,14 @@ pub async fn workflow_skill_instructions(
                             )?,
                         }
                     }
-                    None => anyhow::bail!(
-                        "workflow requires skill '{name}'. {} Then run the workflow again, or \
-                         change its skills to name the replacement.",
-                        redirect.notice()
-                    ),
+                    None => match redirect.dead_end() {
+                        Some(end) => return Err(dead_end_workflow_skill(name, &end, &skills)),
+                        None => anyhow::bail!(
+                            "workflow requires skill '{name}'. {} Then run the workflow again, \
+                             or change its skills to name the replacement.",
+                            redirect.notice()
+                        ),
+                    },
                 },
                 None if view.bundles.iter().any(|bundle| bundle.name == *name) => {
                     expand_workflow_bundle(
@@ -1531,12 +1568,6 @@ impl SkillsClient {
         Some(skills)
     }
 
-    /// Bounded discovery over the given roots: legacy trees use
-    /// `<slug>/SKILL.md` or `<bundle>/<slug>/SKILL.md`; imported package records
-    /// name their exact component directories. A later root's skill overrides
-    /// an earlier one's. Files whose frontmatter fails to parse are skipped
-    /// (never loaded), while a modern package fails closed as a unit.
-    /// Pub so the CLI lists exactly what this extension will load.
     /// Add one discovered skill, keyed by its frontmatter name.
     ///
     /// A later root still overrides an earlier one, except that a live skill
@@ -1548,7 +1579,8 @@ impl SkillsClient {
         if let Some(existing) = skills.get(&skill.metadata.name) {
             if !existing.is_stub() && skill.is_stub() {
                 tracing::warn!(
-                    "skill '{}' at {} is a redirect stub, and a skill of that name is also                      installed at {}; the stub is ignored",
+                    "skill '{}' at {} is a redirect stub, and a skill of that name is also \
+                     installed at {}; the stub is ignored",
                     skill.metadata.name,
                     skill.directory.display(),
                     existing.directory.display()
@@ -1559,6 +1591,14 @@ impl SkillsClient {
         skills.insert(skill.metadata.name.clone(), skill);
     }
 
+    /// Bounded discovery over the given roots: legacy trees use
+    /// `<slug>/SKILL.md` or `<bundle>/<slug>/SKILL.md`; imported package records
+    /// name their exact component directories. A later root's skill overrides
+    /// an earlier one's, except that a live skill always beats a redirect stub
+    /// of the same name ([`Self::insert_discovered`]). Files whose frontmatter
+    /// fails to parse are skipped (never loaded), while a modern package fails
+    /// closed as a unit. Pub so the CLI lists exactly what this extension will
+    /// load.
     pub fn discover_skills_in_directories(directories: &[PathBuf]) -> HashMap<String, Skill> {
         let mut skills = HashMap::new();
 
@@ -3039,8 +3079,12 @@ impl SkillsClient {
                         "package": package,
                         "skills": skills,
                     });
-                    if kept != Default::default() {
-                        result["keptChoices"] = serde_json::json!(kept);
+                    // ⚠ Only what concerns this chat and the machine: the
+                    // sweep reached every chat, private ones included, and a
+                    // public chat's model must learn nothing about them.
+                    let seen = kept.seen_from_chat(session_id);
+                    if seen != Default::default() {
+                        result["keptChoices"] = serde_json::json!(seen);
                     }
                     results.push(result);
                 }
@@ -7070,6 +7114,159 @@ Working dir biorouter content
         skill_catalog::invalidate();
     }
 
+    /// A stub whose chain ends at a retired stub, or comes back on itself, has
+    /// no replacement anyone can add. Named directly, the workflow is refused
+    /// saying so (quoting the retired stub's own description), never told to
+    /// install a replacement; inside a bundle, it is left out with a notice, as
+    /// a retired member is.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_workflow_naming_a_dead_end_is_refused_or_runs_without_it() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        write_redirect_stub(&root, "old", "old-name", "superseded_by:gone-name");
+        write_redirect_stub(&root, "gone", "gone-name", "retired");
+        write_redirect_stub(&root, "loop-a", "loop-a", "superseded_by:loop-b");
+        write_redirect_stub(&root, "loop-b", "loop-b", "superseded_by:loop-a");
+        write_plain_skill(&root, "lab/live", "lab-live", "LAB-BODY");
+        write_redirect_stub(&root, "lab/old", "lab-old", "superseded_by:gone-name");
+        write_redirect_stub(
+            &root,
+            "lab/looped",
+            "lab-looped",
+            "superseded_by:lab-looped-2",
+        );
+        write_redirect_stub(
+            &root,
+            "lab/looped-2",
+            "lab-looped-2",
+            "superseded_by:lab-looped",
+        );
+        skill_catalog::invalidate();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "workflow dead ends".into(),
+                crate::session::SessionType::Scheduled,
+            )
+            .await
+            .unwrap();
+        let run = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            let manager = &manager;
+            let id = session.id.clone();
+            async move { workflow_skill_instructions(manager, &id, &names).await }
+        };
+
+        let retired = run(&["old-name"]).await.unwrap_err().to_string();
+        assert!(
+            retired.contains(
+                "'old-name' has moved into 'gone-name', which has been retired, so there is no \
+                 procedure to run"
+            ),
+            "{retired}"
+        );
+        assert!(
+            retired.contains("Moved: gone-name is now part of another skill."),
+            "the refusal quotes the retired stub's own notice: {retired}"
+        );
+        for refusal in [&retired, &run(&["loop-a"]).await.unwrap_err().to_string()] {
+            assert!(!refusal.contains("used as it is"), "{refusal}");
+            assert!(!refusal.contains("run the workflow again"), "{refusal}");
+            assert!(!refusal.contains("Browse"), "{refusal}");
+            assert!(refusal.contains("Remove '"), "{refusal}");
+        }
+        let looped = run(&["loop-a"]).await.unwrap_err().to_string();
+        assert!(looped.contains("leads back to itself"), "{looped}");
+
+        let lab = run(&["lab"]).await.unwrap();
+        assert!(lab.contains("LAB-BODY"), "{lab}");
+        assert!(!lab.contains("POINTER-BODY"), "{lab}");
+        assert!(
+            lab.contains(
+                "In the 'lab' bundle, 'lab-old' has moved into 'gone-name', which has been \
+                 retired, so it is left out."
+            ),
+            "{lab}"
+        );
+        assert!(
+            lab.contains("In the 'lab' bundle, 'lab-looped' is marked as moved"),
+            "{lab}"
+        );
+        skill_catalog::invalidate();
+    }
+
+    /// `loadSkill` and `setSkillEnabled` naming a stub whose replacement is
+    /// not installed keep the stub, and say in one line where it went and
+    /// how to add it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stub_whose_replacement_is_missing_says_where_it_went_on_load_and_switch() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        write_redirect_stub(
+            &root,
+            "single/perturb",
+            "single-perturb",
+            "superseded_by:crispr/crispr-perturb",
+        );
+        write_plain_skill(&root, "single/cells", "single-cells", "CELLS-BODY");
+        let sm = Arc::new(SessionManager::new(temp.path().join("sessions")));
+        let session = sm
+            .create_session(
+                temp.path().to_path_buf(),
+                "missing replacement".into(),
+                crate::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let client = client_over_tree(&root, sm.clone());
+        let where_it_went = "'single-perturb' has moved into 'crispr-perturb' in the 'crispr' \
+                             bundle, which is not installed here. Open Skills, choose Browse, \
+                             and add the 'crispr' bundle.";
+
+        let loaded = client
+            .handle_load_skill(
+                serde_json::json!({"name": "single-perturb"})
+                    .as_object()
+                    .cloned(),
+                &crate::agents::session_skills::SessionSkillOverride::default(),
+            )
+            .await
+            .unwrap();
+        let text = content_text(&loaded);
+        assert!(text.contains(where_it_went), "{text}");
+        assert!(
+            text.contains("POINTER-BODY"),
+            "the stub is used as it is: {text}"
+        );
+
+        let answer = client
+            .handle_session_skill_toggle(
+                serde_json::json!({"name": "single-perturb", "enabled": false})
+                    .as_object()
+                    .cloned(),
+                &session.id,
+                &crate::agents::session_skills::SessionSkillOverride::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        let text = content_text(&answer);
+        assert!(text.contains(where_it_went), "{text}");
+        let stored = crate::agents::session_skills::for_session(&sm, &session.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            stored.remove,
+            ["single-perturb"],
+            "the stub keeps its own name"
+        );
+    }
+
     /// A component moved to a bundle that is not installed: a workflow naming
     /// the old bundle is refused naming the bundle to add, exactly as one
     /// naming the old component is.
@@ -7289,7 +7486,7 @@ Working dir biorouter content
         .await
         .unwrap();
         assert!(!root.join("taste-skill").exists());
-        assert_eq!(kept.sessions, 2, "{kept:?}");
+        assert_eq!(kept.sessions.len(), 2, "{kept:?}");
         assert_eq!(kept.machine_disabled, ["frontend-design"]);
 
         let off = crate::agents::session_skills::for_session(&manager, &chats[0])

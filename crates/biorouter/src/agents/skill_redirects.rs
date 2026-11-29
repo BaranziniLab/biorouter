@@ -17,9 +17,11 @@
 //! * a saved choice under the old name (a chat's `add` or `remove`, the
 //!   machine-wide `disabled[]`) applies to the replacement, and so does a
 //!   choice saved for the BUNDLE the old name sat in when the replacement now
-//!   sits in another one. A choice that names the replacement itself, or its
-//!   own bundle, is more specific and wins ([`Redirects::expand`] has the whole
-//!   order);
+//!   sits in another one. A choice that names the replacement itself wins. A
+//!   choice for the replacement's own bundle does NOT beat one carried from an
+//!   old name: the carried choice is stored under the replacement's own name,
+//!   so it ranks as the member's own entry, which has always beaten its
+//!   bundle's ([`Redirects::expand`] has the whole order);
 //! * the stub's own row shows the replacement's state
 //!   (`skill_catalog::Composition::state`), so either switch moves both;
 //! * a new choice naming the old name is saved under the replacement
@@ -44,9 +46,12 @@
 //! `skills-config.json`. A stub deleted by hand ends its redirect with nothing
 //! pinned, because nothing runs to do it.
 //!
-//! ⚠ **`retired` never resolves.** A retired skill moved no content anywhere, so
-//! a choice saved under it decides nothing but its own pointer, whose text names
-//! an alternative.
+//! ⚠ **`retired` never resolves.** A retired stub names no target, so the app
+//! cannot tell where, if anywhere, its content went (a catalog row's
+//! `source.content_moved_to` is provenance no installed stub carries). A choice
+//! saved under it decides nothing but its own pointer, whose text names an
+//! alternative. A chain that ends at one, or loops, is a dead end
+//! ([`Redirect::dead_end`]): nothing can be installed to resolve it.
 //!
 //! ⚠ **A name with no stub cannot be resolved.** That is why a superseded
 //! component keeps a stub folder rather than having its folder deleted: the old
@@ -203,17 +208,55 @@ impl Redirect {
             (None, Some(Unresolved::NotInstalled { target, via })) => {
                 format!("'{from}' has moved into {}{}", through(via), missing(target))
             }
-            (None, Some(Unresolved::Retired { name, via })) => format!(
-                "'{from}' has moved into {}'{name}', which has been retired, so it is used as \
-                 it is.",
-                through(via)
-            ),
             (None, _) => format!(
-                "'{from}' is marked as moved, but where it moved leads back to itself, so it is \
-                 used as it is."
+                "{}, so it is used as it is.",
+                self.dead_end().map(|end| end.clause).unwrap_or_default()
             ),
         }
     }
+
+    /// For a stub whose chain ends at a retired stub, or comes back on itself:
+    /// what it says, with no word on what a surface does about it. `None` for a
+    /// redirect that resolves, or whose replacement is only not installed,
+    /// which the person can add.
+    ///
+    /// ⚠ No replacement can be installed for a dead end, so a surface must not
+    /// end it with [`Self::notice`]'s advice to add one: `loadSkill` and
+    /// `setSkillEnabled` use the stub as it is, a workflow naming it is
+    /// refused, and a bundle holding it runs without it.
+    pub fn dead_end(&self) -> Option<DeadEnd<'_>> {
+        if self.replacement.is_some() {
+            return None;
+        }
+        let from = &self.from;
+        match &self.unresolved {
+            Some(Unresolved::NotInstalled { .. }) => None,
+            Some(Unresolved::Retired { name, via }) => Some(DeadEnd {
+                clause: format!(
+                    "'{from}' has moved into {}'{name}', which has been retired",
+                    through(via)
+                ),
+                retired: Some(name.as_str()),
+            }),
+            Some(Unresolved::Loop) | None => Some(DeadEnd {
+                clause: format!(
+                    "'{from}' is marked as moved, but where it moved leads back to itself"
+                ),
+                retired: None,
+            }),
+        }
+    }
+}
+
+/// A redirect that ends where no content is ([`Redirect::dead_end`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeadEnd<'a> {
+    /// One clause, no full stop: `'a' has moved into 'b', which has been
+    /// retired`.
+    pub clause: String,
+    /// The retired stub the chain ends at, whose own description names what
+    /// to use instead; `None` for a loop.
+    pub retired: Option<&'a str>,
 }
 
 /// The sentence for a retired stub, which every surface shows beside it.
@@ -434,6 +477,13 @@ impl Redirects {
     /// under `R`'s own name, so it ranks as a skill entry; a carried bundle
     /// choice therefore never switches the rest of `B`.
     ///
+    /// ⚠ Level 2 above level 3 is the member rule, not a choice made here: an
+    /// old name's entry is the member's own entry for that content, and a
+    /// member's own entry has always beaten its bundle's
+    /// (`SessionSkillOverride::resolve`). So switching `B` off leaves `R` on in
+    /// a chat that switched an old name on; naming `R` itself is what changes
+    /// it.
+    ///
     /// Machine-wide, `disabled[]` can only switch things off, so every entry
     /// naming an old name, or the other bundle it sat in, switches `R` off.
     /// The old entries stay in both lists.
@@ -450,10 +500,13 @@ impl Redirects {
         let named = |name: &str| names(&over.add, name) || names(&over.remove, name);
 
         for (target, (replacement, sources)) in self.by_target() {
+            let own_bundle_named = replacement.kind == ReplacementKind::Skill
+                && replacement.bundle.as_deref().is_some_and(named);
+            // Whether this chat's own choices decide `R`, at any level; the
+            // machine-wide list then decides nothing, so it carries nothing.
+            let mut chat_decides = named(target) || own_bundle_named;
             // The chat.
             if !named(target) {
-                let own_bundle_named = replacement.kind == ReplacementKind::Skill
-                    && replacement.bundle.as_deref().is_some_and(named);
                 let decided = match carried_level(&sources, over, |s| Some(s.from.as_str())) {
                     Some((true, from)) => Some((true, from, CarriedChoice::SessionAdded)),
                     Some((false, from)) => Some((false, from, CarriedChoice::SessionRemoved)),
@@ -467,6 +520,7 @@ impl Redirects {
                     },
                 };
                 if let Some((add, from, choice)) = decided {
+                    chat_decides = true;
                     let list = if add {
                         &mut out.over.add
                     } else {
@@ -502,7 +556,7 @@ impl Redirects {
                     continue;
                 };
                 out.disabled.insert(target.to_string());
-                if !directly_off {
+                if !directly_off && !chat_decides {
                     out.carried
                         .entry(source.from.clone())
                         .or_default()
@@ -534,6 +588,44 @@ impl Redirects {
             }
             None => (name.to_string(), None),
         }
+    }
+
+    /// A write's `add` and `remove` lists, each mapped by
+    /// [`Self::names_for_write`], with one notice per old name across both.
+    ///
+    /// A name both lists reach is settled as a read of the saved choices would
+    /// settle it ([`Self::expand`]): a list that names it directly beats one
+    /// that reaches it through an old name, and between two old names a
+    /// removal wins. Mapping the lists apart left such a name in both, and
+    /// `SessionSkillOverride::merge` keeps a name in both in `add` only, so
+    /// `{add: [old-a], remove: [old-b]}` saved the replacement on. A name the
+    /// caller named directly in both lists is left in both, for `merge`.
+    pub fn choices_for_write(
+        &self,
+        add: &[String],
+        remove: &[String],
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let (mut stored_add, mut notices) = self.names_for_write(add);
+        let (mut stored_remove, remove_notices) = self.names_for_write(remove);
+        for notice in remove_notices {
+            if !notices.contains(&notice) {
+                notices.push(notice);
+            }
+        }
+        let both: Vec<String> = stored_add
+            .iter()
+            .filter(|name| stored_remove.contains(name))
+            .cloned()
+            .collect();
+        for name in both {
+            let direct = |list: &[String]| list.iter().any(|entry| entry == &name);
+            match (direct(add), direct(remove)) {
+                (true, true) => {}
+                (true, false) => stored_remove.retain(|entry| entry != &name),
+                (false, _) => stored_add.retain(|entry| entry != &name),
+            }
+        }
+        (stored_add, stored_remove, notices)
     }
 
     /// [`Self::name_for_write`] over a list, in order, without duplicates,
@@ -588,6 +680,34 @@ fn carried_level<'r>(
     (!added.is_empty()).then_some((true, added))
 }
 
+/// The frontmatter name of the component a `<bundle>/<part>` target names.
+///
+/// The catalog accepts `part` as the component's frontmatter name or as its
+/// folder (`landing/scripts/lib/catalog-rules.mjs`, rule D4), so both are
+/// read here: a member of `bundle` with that name, then a member of `bundle`
+/// in that folder, then a skill of that name anywhere, which is a component
+/// installed on its own (it has no bundle). Component names are unique across
+/// the catalog, so the last step cannot pick another bundle's component.
+fn component_name(bundle: &str, part: &str, skills: &HashMap<String, Skill>) -> String {
+    let in_bundle = |skill: &Skill| skill.bundle_name.as_deref() == Some(bundle);
+    if skills.get(part).is_some_and(in_bundle) {
+        return part.to_string();
+    }
+    skills
+        .values()
+        .filter(|skill| in_bundle(skill))
+        .filter(|skill| {
+            skill
+                .directory
+                .file_name()
+                .is_some_and(|folder| folder == part)
+        })
+        .map(|skill| skill.metadata.name.as_str())
+        .min()
+        .unwrap_or(part)
+        .to_string()
+}
+
 /// Follow `target` (from the stub `from`) to an installed skill or bundle.
 fn resolve(
     from: &str,
@@ -601,11 +721,8 @@ fn resolve(
     for _ in 0..MAX_HOPS {
         let skill_name = if let Some(name) = current.strip_prefix(BUILTIN_PREFIX) {
             name.to_string()
-        } else if let Some((_, name)) = current.split_once('/') {
-            // `<bundle>/<component name>`. The component name alone decides,
-            // because component names are unique across the catalog and a
-            // component installed on its own has no bundle.
-            name.to_string()
+        } else if let Some((bundle, part)) = current.split_once('/') {
+            component_name(bundle, part, skills)
         } else if let Some(members) = bundles.get(current.as_str()) {
             // A plain id that names a bundle means the bundle, even when one
             // of its members carries the same name: that is what a choice
@@ -772,15 +889,74 @@ fn names_a_removal_affects(
 }
 
 /// What [`keep_choices_through_removal`] pinned.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+///
+/// ⚠ **The chat ids stay in the daemon.** The sweep reaches every chat, private
+/// ones included, so this type is not `Serialize`: a tool result carries
+/// [`Self::seen_from_chat`], which says nothing about any other chat. A count
+/// of the other chats is no better than their ids, because it tells a public
+/// chat's model that other chats exist and hold a saved choice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeptChoices {
     /// Chats whose saved choices were pinned onto a replacement.
-    pub sessions: usize,
+    pub sessions: Vec<String>,
     /// Names added to `skills-config.json`'s `disabled[]`.
     pub machine_disabled: Vec<String>,
-    /// What could not be pinned, so a caller can report it.
+    /// What could not be pinned and names no chat: the machine-wide list, or a
+    /// scan of the chats as a whole.
     pub problems: Vec<String>,
+    /// Chats whose saved choices could not be read or pinned, with why.
+    pub session_problems: Vec<(String, String)>,
+}
+
+/// What one chat may be told about a sweep ([`KeptChoices::seen_from_chat`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptChoicesInChat {
+    /// This chat's own saved choices were pinned onto a replacement.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub this_chat: bool,
+    /// Names added to `skills-config.json`'s `disabled[]`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub machine_disabled: Vec<String>,
+    /// What could not be pinned machine-wide or in this chat.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+}
+
+impl KeptChoices {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    /// What the caller in chat `session_id` may be told: the machine-wide
+    /// pins, whether its own chat was pinned, and the problems that name no
+    /// other chat.
+    pub fn seen_from_chat(&self, session_id: &str) -> KeptChoicesInChat {
+        let mut problems = self.problems.clone();
+        problems.extend(
+            self.session_problems
+                .iter()
+                .filter(|(id, _)| id == session_id)
+                .map(|(_, error)| format!("this chat: {error}")),
+        );
+        KeptChoicesInChat {
+            this_chat: self.sessions.iter().any(|id| id == session_id),
+            machine_disabled: self.machine_disabled.clone(),
+            problems,
+        }
+    }
+
+    /// Every problem, each chat's named by its id: for the log and the
+    /// terminal, which belong to the person, never for a model.
+    pub fn all_problems(&self) -> Vec<String> {
+        let mut out = self.problems.clone();
+        out.extend(
+            self.session_problems
+                .iter()
+                .map(|(id, error)| format!("{id}: {error}")),
+        );
+        out
+    }
 }
 
 /// Before skills leave the tree (`before` is the tree now, `after` is what
@@ -790,7 +966,9 @@ pub struct KeptChoices {
 ///
 /// Every chat is swept, not only the caller's: a stub's redirect served every
 /// chat, and `workspace_set_tools` writes choices into chats other than the
-/// caller's. The sweep runs inside
+/// caller's. Sub-agent rows are swept too, because each holds its own copy of
+/// its parent's choices ([`crate::session::SessionManager::sessions_mentioning_skill_choice`]).
+/// The sweep runs inside
 /// [`crate::session::activity::housekeeping`], so no chat moves under "Last
 /// activity" for it, and it is best-effort: what failed is reported, and the
 /// removal goes ahead.
@@ -814,7 +992,7 @@ pub async fn keep_choices_through_removal(
 
     let mut candidates = BTreeSet::new();
     for name in &names {
-        match session_manager.sessions_mentioning_extension(name).await {
+        match session_manager.sessions_mentioning_skill_choice(name).await {
             Ok(ids) => candidates.extend(ids),
             Err(error) => kept
                 .problems
@@ -828,7 +1006,8 @@ pub async fn keep_choices_through_removal(
             match super::session_skills::for_session(session_manager, &session_id).await {
                 Ok(over) => pins_after_removal(before, after, &over).is_some(),
                 Err(error) => {
-                    kept.problems.push(format!("{session_id}: {error:#}"));
+                    kept.session_problems
+                        .push((session_id.clone(), format!("{error:#}")));
                     continue;
                 }
             };
@@ -851,9 +1030,11 @@ pub async fn keep_choices_through_removal(
             ))
             .await;
         match result {
-            Ok(Some(_)) => kept.sessions += 1,
+            Ok(Some(_)) => kept.sessions.push(session_id),
             Ok(None) => {}
-            Err(error) => kept.problems.push(format!("{session_id}: {error:#}")),
+            Err(error) => kept
+                .session_problems
+                .push((session_id, format!("{error:#}"))),
         }
     }
     kept
@@ -1403,6 +1584,383 @@ mod tests {
         let after = without_directory(&before, Path::new("/skills/chain-b"));
         let pinned = pins_after_removal(&before, &after, &over(&[], &["chain-a"])).unwrap();
         assert_eq!(pinned.remove, ["chain-a", "chain-c"]);
+    }
+
+    /// The member rule: an old name's entry is the replacement's own entry,
+    /// so it beats a choice for the replacement's own bundle in both
+    /// directions, in a same-bundle and in a cross-bundle merge. Only a choice
+    /// naming the replacement itself overrules it.
+    #[test]
+    fn an_old_names_choice_beats_one_for_the_replacements_own_bundle() {
+        let table = redirects(&[
+            skill("viz-new", Some("viz"), None),
+            skill("viz-old", Some("viz"), Some("viz/viz-new")),
+            skill(
+                "single-perturb",
+                Some("single"),
+                Some("crispr/crispr-perturb"),
+            ),
+            skill("crispr-perturb", Some("crispr"), None),
+        ]);
+        let cases = [
+            ("viz-old", "viz-new", "viz"),
+            ("single-perturb", "crispr-perturb", "crispr"),
+        ];
+        for (old, new, bundle) in cases {
+            let on = table.expand(&over(&[old], &[bundle]), &HashSet::new());
+            assert_eq!(
+                on.over.resolve(new, Some(bundle)),
+                OverrideMatch::Added { via_bundle: false },
+                "{old} on, {bundle} off"
+            );
+            assert_eq!(on.carried(old), [CarriedChoice::SessionAdded]);
+
+            let off = table.expand(&over(&[bundle], &[old]), &HashSet::new());
+            assert_eq!(
+                off.over.resolve(new, Some(bundle)),
+                OverrideMatch::Removed { via_bundle: false },
+                "{old} off, {bundle} on"
+            );
+            assert_eq!(off.carried(old), [CarriedChoice::SessionRemoved]);
+
+            let direct = table.expand(&over(&[old], &[new]), &HashSet::new());
+            assert_eq!(
+                direct.over.resolve(new, Some(bundle)),
+                OverrideMatch::Removed { via_bundle: false },
+                "a choice naming {new} itself wins"
+            );
+            assert!(direct.carried(old).is_empty());
+        }
+    }
+
+    /// The catalog accepts a component target written with the component's
+    /// folder as well as with its name (rule D4), so both resolve, and a
+    /// folder of the same name in another bundle is not taken.
+    #[test]
+    fn a_component_target_in_folder_form_resolves() {
+        let (name, mut medchem) = skill(
+            "chemoinformatics-datamol-medchem",
+            Some("chemoinformatics"),
+            None,
+        );
+        medchem.directory = PathBuf::from("/skills/chemoinformatics/datamol-medchem");
+        let (other_name, mut other) = skill("other-datamol", Some("other"), None);
+        other.directory = PathBuf::from("/skills/other/elsewhere-medchem");
+        let table = redirects(&[
+            (name, medchem),
+            (other_name, other),
+            skill(
+                "old-medchem",
+                None,
+                Some("chemoinformatics/datamol-medchem"),
+            ),
+            skill(
+                "old-by-name",
+                None,
+                Some("chemoinformatics/chemoinformatics-datamol-medchem"),
+            ),
+            skill("old-wrong-bundle", None, Some("other/datamol-medchem")),
+        ]);
+        for old in ["old-medchem", "old-by-name"] {
+            assert_eq!(
+                table.replacement_of(old).map(|r| r.name.as_str()),
+                Some("chemoinformatics-datamol-medchem"),
+                "{old}"
+            );
+        }
+        assert_eq!(table.replacement_of("old-wrong-bundle"), None);
+        assert!(table
+            .get("old-medchem")
+            .unwrap()
+            .notice()
+            .contains("so 'chemoinformatics-datamol-medchem' is used in its place"));
+    }
+
+    /// A chain that ends at a retired stub, or loops, is a dead end: no
+    /// replacement exists that the person could add, so the clause a
+    /// workflow refusal is built from advises nothing.
+    #[test]
+    fn a_dead_end_says_where_it_leads_and_advises_no_install() {
+        let table = redirects(&[
+            skill("old", None, Some("mid")),
+            skill("mid", None, Some("gone")),
+            retired("gone"),
+            skill("x", None, Some("y")),
+            skill("y", None, Some("x")),
+            skill("missing", None, Some("nowhere")),
+            skill("new", None, None),
+            skill("fine", None, Some("new")),
+        ]);
+        let end = table.get("old").unwrap().dead_end().unwrap();
+        assert_eq!(
+            end.clause,
+            "'old' has moved into 'mid', which has moved into 'gone', which has been retired"
+        );
+        assert_eq!(end.retired, Some("gone"));
+        let end = table.get("x").unwrap().dead_end().unwrap();
+        assert_eq!(
+            end.clause,
+            "'x' is marked as moved, but where it moved leads back to itself"
+        );
+        assert_eq!(end.retired, None);
+        assert_eq!(table.get("missing").unwrap().dead_end(), None);
+        assert_eq!(table.get("fine").unwrap().dead_end(), None);
+        assert_eq!(
+            table.get("old").unwrap().notice(),
+            "'old' has moved into 'mid', which has moved into 'gone', which has been retired, so \
+             it is used as it is."
+        );
+    }
+
+    /// A write that names both directions is saved as a read of the saved
+    /// choices would settle it: a direct name beats one through an old name
+    /// (D3), and between two old names the removal wins (D7).
+    #[test]
+    fn a_write_naming_both_directions_settles_as_a_read_does() {
+        let table = redirects(&[
+            skill("expression-matrix", None, None),
+            skill("tximport", None, Some("expression-matrix")),
+            skill("count-qc", None, Some("expression-matrix")),
+        ]);
+        let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let write = |add: &[&str], remove: &[&str]| {
+            let (add, remove, _) = table.choices_for_write(&names(add), &names(remove));
+            (add, remove)
+        };
+        let none: Vec<String> = Vec::new();
+        assert_eq!(
+            write(&["tximport"], &["count-qc"]),
+            (none.clone(), names(&["expression-matrix"]))
+        );
+        assert_eq!(
+            write(&["tximport"], &["expression-matrix"]),
+            (none.clone(), names(&["expression-matrix"]))
+        );
+        assert_eq!(
+            write(&["expression-matrix"], &["count-qc"]),
+            (names(&["expression-matrix"]), none.clone())
+        );
+        assert_eq!(
+            write(&["expression-matrix"], &["expression-matrix"]),
+            (names(&["expression-matrix"]), names(&["expression-matrix"])),
+            "a name the caller named in both lists is left to merge's own rule"
+        );
+        // And the saved result reads back as the read rule says.
+        let (add, remove, notices) =
+            table.choices_for_write(&names(&["tximport"]), &names(&["count-qc"]));
+        let saved = SessionSkillOverride::default().merge(&add, &remove);
+        assert_eq!(
+            table
+                .expand(&saved, &HashSet::new())
+                .over
+                .resolve("expression-matrix", None),
+            OverrideMatch::Removed { via_bundle: false }
+        );
+        assert_eq!(notices.len(), 2, "{notices:?}");
+    }
+
+    /// The machine-wide list decides nothing in a chat whose own choices
+    /// decide the replacement, so it is not reported as what decided it.
+    #[test]
+    fn a_machine_wide_carry_is_not_reported_where_the_chat_decides() {
+        let table = redirects(&[
+            skill("new", Some("pack"), None),
+            skill("old", None, Some("pack/new")),
+        ]);
+        let machine = set(&["old"]);
+        assert_eq!(
+            table
+                .expand(&SessionSkillOverride::default(), &machine)
+                .carried("old"),
+            [CarriedChoice::MachineDisabled]
+        );
+        for chat in [over(&["new"], &[]), over(&["pack"], &[])] {
+            assert!(
+                table.expand(&chat, &machine).carried("old").is_empty(),
+                "{chat:?}"
+            );
+        }
+        assert_eq!(
+            table.expand(&over(&["old"], &[]), &machine).carried("old"),
+            [CarriedChoice::SessionAdded],
+            "the chat's carried choice decides, not the machine's"
+        );
+    }
+
+    async fn chat_with_choices(
+        manager: &crate::session::SessionManager,
+        dir: &Path,
+        session_type: crate::session::SessionType,
+        remove: &[&str],
+    ) -> String {
+        let session = manager
+            .create_session(dir.to_path_buf(), "stub sweep".into(), session_type)
+            .await
+            .unwrap();
+        let remove: Vec<String> = remove.iter().map(|s| s.to_string()).collect();
+        crate::agents::session_skills::apply(manager, &session.id, &[], &remove)
+            .await
+            .unwrap();
+        session.id
+    }
+
+    async fn set_updated_at(manager: &crate::session::SessionManager, id: &str, at: &str) {
+        let pool = manager.storage().pool().await.unwrap();
+        sqlx::query("UPDATE sessions SET updated_at = ? WHERE id = ?")
+            .bind(at)
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    async fn stored_updated_at(manager: &crate::session::SessionManager, id: &str) -> String {
+        let pool = manager.storage().pool().await.unwrap();
+        sqlx::query_scalar::<_, String>(
+            "SELECT CAST(updated_at AS TEXT) FROM sessions WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A sub-agent's row holds its own copy of its parent's skill choices,
+    /// read while it runs, so a stub removal pins it as well as the parent's;
+    /// and the sweep is housekeeping, so neither chat moves under Last
+    /// activity.
+    #[tokio::test(flavor = "current_thread")]
+    async fn removing_a_stub_pins_a_sub_agents_copy_and_moves_no_chat() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = tempfile::TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let manager = crate::session::SessionManager::new(temp.path().join("sessions"));
+        let parent = chat_with_choices(
+            &manager,
+            temp.path(),
+            crate::session::SessionType::User,
+            &["taste-skill"],
+        )
+        .await;
+        let child = chat_with_choices(
+            &manager,
+            temp.path(),
+            crate::session::SessionType::SubAgent,
+            &["taste-skill"],
+        )
+        .await;
+        for (index, id) in [&parent, &child].into_iter().enumerate() {
+            set_updated_at(&manager, id, &format!("200{index}-01-01 00:00:00")).await;
+        }
+
+        let before = map(&[
+            skill("frontend-design", None, None),
+            skill("taste-skill", None, Some("frontend-design")),
+        ]);
+        let after = without_directory(&before, Path::new("/skills/taste-skill"));
+        let kept = keep_choices_through_removal(&manager, &before, &after).await;
+
+        assert!(kept.all_problems().is_empty(), "{kept:?}");
+        let mut pinned = kept.sessions.clone();
+        pinned.sort();
+        let mut expected = vec![parent.clone(), child.clone()];
+        expected.sort();
+        assert_eq!(pinned, expected);
+        for (index, id) in [&parent, &child].into_iter().enumerate() {
+            let over = crate::agents::session_skills::for_session(&manager, id)
+                .await
+                .unwrap();
+            assert_eq!(
+                over.remove,
+                ["taste-skill", "frontend-design"],
+                "chat {index}"
+            );
+            assert_eq!(
+                stored_updated_at(&manager, id).await,
+                format!("200{index}-01-01 00:00:00"),
+                "chat {index} moved under Last activity because a stub was removed"
+            );
+        }
+    }
+
+    /// The model's report names only its own chat and the machine: the sweep
+    /// reached other chats, private ones included. A chat whose choices
+    /// cannot be read is skipped, the sweep goes on, and only the person's
+    /// report names it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_removal_tells_a_chat_only_about_itself_and_skips_an_unreadable_chat() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = tempfile::TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let manager = crate::session::SessionManager::new(temp.path().join("sessions"));
+        let caller = chat_with_choices(
+            &manager,
+            temp.path(),
+            crate::session::SessionType::User,
+            &["taste-skill"],
+        )
+        .await;
+        let other = chat_with_choices(
+            &manager,
+            temp.path(),
+            crate::session::SessionType::User,
+            &["taste-skill"],
+        )
+        .await;
+        let broken = chat_with_choices(
+            &manager,
+            temp.path(),
+            crate::session::SessionType::User,
+            &["taste-skill"],
+        )
+        .await;
+        manager
+            .update_extension_state(
+                &broken,
+                crate::agents::session_skills::STATE_KEY,
+                crate::agents::session_skills::STATE_VERSION,
+                |_| Ok(serde_json::json!({ "add": "taste-skill", "remove": 7 })),
+            )
+            .await
+            .unwrap();
+
+        let before = map(&[
+            skill("frontend-design", None, None),
+            skill("taste-skill", None, Some("frontend-design")),
+        ]);
+        let after = without_directory(&before, Path::new("/skills/taste-skill"));
+        let kept = keep_choices_through_removal(&manager, &before, &after).await;
+
+        assert_eq!(kept.sessions.len(), 2, "{kept:?}");
+        assert!(
+            kept.session_problems.iter().any(|(id, _)| id == &broken),
+            "{kept:?}"
+        );
+        assert!(kept
+            .all_problems()
+            .iter()
+            .any(|line| line.contains(&broken)));
+        let other_over = crate::agents::session_skills::for_session(&manager, &other)
+            .await
+            .unwrap();
+        assert!(other_over.remove.contains(&"frontend-design".to_string()));
+
+        let seen = serde_json::to_string(&kept.seen_from_chat(&caller)).unwrap();
+        assert_eq!(seen, r#"{"thisChat":true}"#);
+        for id in [&other, &broken] {
+            assert!(!seen.contains(id.as_str()), "{seen}");
+        }
+        let seen_from_broken = kept.seen_from_chat(&broken);
+        assert!(!seen_from_broken.this_chat);
+        assert_eq!(seen_from_broken.problems.len(), 1, "{seen_from_broken:?}");
+        assert!(seen_from_broken.problems[0].starts_with("this chat: "));
+        assert!(!serde_json::to_string(&seen_from_broken)
+            .unwrap()
+            .contains(other.as_str()));
     }
 
     #[test]

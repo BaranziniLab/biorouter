@@ -306,7 +306,13 @@ fn common_component_root(components: &[super::PlannedSkill]) -> Option<String> {
 ///
 /// Renamed aside first and then deleted, so the directory disappears from the
 /// catalog's view in one step rather than emptying out under a scan in flight.
-pub fn remove(id: &str, root: &Path) -> Result<PackageSummary> {
+///
+/// ⚠ **Crate-private on purpose: a door removes through
+/// [`remove_keeping_choices`].** A plain removal of a redirect stub switches
+/// back on what a chat had switched off under the old name (J-P06), so no other
+/// crate can reach this, and `only_the_removal_door_calls_the_plain_remove`
+/// (`skill_package/tests.rs`) holds this crate to the same rule.
+pub(crate) fn remove(id: &str, root: &Path) -> Result<PackageSummary> {
     remove_in(&install_root(), id, root)
 }
 
@@ -344,10 +350,10 @@ pub async fn remove_keeping_choices(
     } else {
         Default::default()
     };
-    if !kept.problems.is_empty() {
+    let problems = kept.all_problems();
+    if !problems.is_empty() {
         tracing::warn!(
-            "removing `{sanitized}`: some saved skill choices could not be kept: {:?}",
-            kept.problems
+            "removing `{sanitized}`: some saved skill choices could not be kept: {problems:?}"
         );
     }
     Ok((remove(&sanitized, root)?, kept))

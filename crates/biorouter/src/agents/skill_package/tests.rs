@@ -1227,3 +1227,110 @@ fn remove_and_install_both_refuse_a_shipped_name_through_their_own_bodies() {
     install::remove_in(&seeded, "about-biorouter", &elsewhere)
         .expect("and must be removable again");
 }
+
+// ---------------------------------------------------------------------------
+// J-P06: the doors around a redirect stub.
+// ---------------------------------------------------------------------------
+
+/// A live skill under a name an installed redirect stub carries is refused by
+/// the install itself, not only by `stub_collision` on its own: a second
+/// meaning for the name would change what every choice saved for it decides.
+/// Nothing is written, and the stub stays.
+#[test]
+fn installing_a_live_skill_over_an_installed_stubs_name_is_refused_at_the_door() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    let _env = crate::test_sandbox::relocate_path_root(tmp.path().to_str().unwrap());
+    let skills =
+        crate::agents::skills_extension::skills_root(&crate::config::paths::Paths::config_dir());
+    for (dir, body) in [
+        ("frontend-design", skill_md("frontend-design", "Frontend")),
+        (
+            "taste-skill",
+            "---\nname: taste-skill\ndescription: \"Moved\"\nmetadata:\n  status: \
+             \"superseded_by:frontend-design\"\n---\n\npointer\n"
+                .to_string(),
+        ),
+    ] {
+        std::fs::create_dir_all(skills.join(dir)).unwrap();
+        std::fs::write(skills.join(dir).join("SKILL.md"), body).unwrap();
+    }
+    crate::agents::skill_catalog::invalidate();
+
+    let mine = plan(
+        &[("my-pack/SKILL.md", skill_md("taste-skill", "Mine, live"))],
+        WrapperHint::Infer,
+        &[],
+    )
+    .unwrap();
+    let elsewhere = tmp.path().join("claude-skills");
+    let seeded = tmp.path().join("seeded");
+    let error = format!(
+        "{:#}",
+        install::install_in(&seeded, &mine, &elsewhere).unwrap_err()
+    );
+    assert!(
+        error.contains("has moved into 'frontend-design'"),
+        "{error}"
+    );
+    assert!(
+        !elsewhere.join(&mine.id).exists(),
+        "a refused install wrote its package"
+    );
+    assert!(skills.join("taste-skill/SKILL.md").is_file());
+    let leftovers: Vec<_> = std::fs::read_dir(&elsewhere)
+        .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(leftovers.is_empty(), "staging left behind: {leftovers:?}");
+    crate::agents::skill_catalog::invalidate();
+}
+
+/// Every door that removes a package removes through
+/// `remove_keeping_choices`, which pins what a redirect stub was carrying
+/// first; the plain `remove` would switch back on what a chat switched off
+/// under the old name. Other crates cannot reach it (`pub(crate)`); this holds
+/// the core crate to the same rule.
+#[test]
+fn only_the_removal_door_calls_the_plain_remove() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut stack = vec![src.clone()];
+    let mut callers = Vec::new();
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(&path).unwrap();
+            for needle in [
+                concat!("install::", "remove("),
+                concat!("skill_package::", "remove("),
+                concat!("install::{", "remove"),
+            ] {
+                if text.contains(needle) {
+                    callers.push(format!("{relative}: {needle}"));
+                }
+            }
+        }
+    }
+    callers.sort();
+    assert_eq!(
+        callers,
+        [concat!(
+            "agents/skill_package/tests.rs: install::",
+            "remove("
+        )],
+        "a door must remove through `remove_keeping_choices`"
+    );
+}

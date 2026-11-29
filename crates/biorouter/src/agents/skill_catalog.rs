@@ -661,6 +661,17 @@ impl SkillCatalog {
     pub fn names_for_write(&self, names: &[String]) -> (Vec<String>, Vec<String>) {
         Redirects::from_skills(&self.skills).names_for_write(names)
     }
+
+    /// A write's `add` and `remove` lists saved as [`Self::names_for_write`]
+    /// saves each, with a name both reach settled as a read would settle it
+    /// ([`Redirects::choices_for_write`]). Returns `(add, remove, notices)`.
+    pub fn choices_for_write(
+        &self,
+        add: &[String],
+        remove: &[String],
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        Redirects::from_skills(&self.skills).choices_for_write(add, remove)
+    }
 }
 
 /// The inputs of [`compose_state`] for one view of a set of skills, with every

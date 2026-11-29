@@ -860,13 +860,18 @@ fn disable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<(
 
 pub async fn handle_enable(query: String) -> Result<()> {
     let skills = collect_installed_skills();
-    enable_with(&skills, &skills_config_path(), &query)
+    for line in enable_with(&skills, &skills_config_path(), &query)? {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 /// The whole enable flow over already-discovered skills and an explicit
 /// config path — split from `handle_enable` so tests can drive it against a
-/// temp tree and temp config file.
-fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<()> {
+/// temp tree and temp config file. Returns the lines to print, so a test can
+/// read what the person is told.
+fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
     let target = match resolve_identifier(skills, query) {
         Ok(target) => target,
         Err(ResolveError::NoMatch(err)) => {
@@ -879,23 +884,23 @@ fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<()
                 set_disabled_state(config, query.trim(), false)
             })?;
             if cleaned {
-                println!(
+                lines.push(format!(
                     "  {} removed stale disabled entry {} (no installed skill matches it)",
                     style("✓").green(),
                     style(query.trim()).bold()
-                );
-                return Ok(());
+                ));
+                return Ok(lines);
             }
             return Err(err);
         }
         Err(ResolveError::Fatal(err)) => return Err(err),
     };
     if let Some(note) = slug_mapping_note(&target) {
-        println!("{note}");
+        lines.push(note);
     }
     let (target, moved) = switch_target(skills, target);
     if let Some(moved) = moved {
-        println!("  {} {moved}", style("·").dim());
+        lines.push(format!("  {} {moved}", style("·").dim()));
     }
 
     // J-P06: an old name still listed would keep its replacement off, so
@@ -918,23 +923,39 @@ fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<()
         }
         Ok(changed)
     })?;
-    if changed {
-        println!("  {} enabled {}", style("✓").green(), target_label(&target));
-    } else {
-        println!(
-            "  {} {} is already enabled",
-            style("·").dim(),
-            target_label(&target)
-        );
-    }
 
     // J-P06: a component that moved out of a bundle stays off while that
     // bundle is, and clearing the bundle here would switch the rest of it on.
-    for bundle in redirects_of(skills).bundles_keeping_off(&identifier, &disabled_set(&config)) {
-        println!(
-            "{}",
-            kept_off_by_old_bundle(&identifier, &bundle, &style("!").yellow().to_string())
-        );
+    // ⚠ Then neither "enabled" nor "already enabled" is true, so neither is
+    // said: the warning below is the whole answer about the switch.
+    let kept_off = redirects_of(skills).bundles_keeping_off(&identifier, &disabled_set(&config));
+    if kept_off.is_empty() {
+        if changed {
+            lines.push(format!(
+                "  {} enabled {}",
+                style("✓").green(),
+                target_label(&target)
+            ));
+        } else {
+            lines.push(format!(
+                "  {} {} is already enabled",
+                style("·").dim(),
+                target_label(&target)
+            ));
+        }
+    } else if changed {
+        lines.push(format!(
+            "  {} removed {} from the disabled list",
+            style("✓").green(),
+            target_label(&target)
+        ));
+    }
+    for bundle in kept_off {
+        lines.push(kept_off_by_old_bundle(
+            &identifier,
+            &bundle,
+            &style("!").yellow().to_string(),
+        ));
     }
 
     // Enabling a sub-skill is moot while its whole bundle stays disabled.
@@ -944,15 +965,15 @@ fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<()
     } = &target
     {
         if disabled_set(&config).contains(bundle) {
-            println!(
+            lines.push(format!(
                 "  {} its bundle {} is still disabled. Run `biorouter skill enable {}` to re-enable the whole bundle",
                 style("!").yellow(),
                 style(bundle).bold(),
                 bundle
-            );
+            ));
         }
     }
-    Ok(())
+    Ok(lines)
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1006,11 +1027,11 @@ pub async fn handle_remove(slug: String) -> Result<()> {
 /// What `remove` says when it pinned choices a removed stub was carrying.
 fn kept_choices_line(kept: &biorouter::agents::skill_redirects::KeptChoices) -> Option<String> {
     let mut parts = Vec::new();
-    if kept.sessions > 0 {
+    let chats = kept.sessions.len();
+    if chats > 0 {
         parts.push(format!(
-            "kept the skill choices of {} chat{} that named a removed old name",
-            kept.sessions,
-            if kept.sessions == 1 { "" } else { "s" }
+            "kept the skill choices of {chats} chat{} that named a removed old name",
+            if chats == 1 { "" } else { "s" }
         ));
     }
     if !kept.machine_disabled.is_empty() {
@@ -1019,10 +1040,13 @@ fn kept_choices_line(kept: &biorouter::agents::skill_redirects::KeptChoices) -> 
             kept.machine_disabled.join(", ")
         ));
     }
-    if !kept.problems.is_empty() {
+    // The person's own terminal, so each chat that failed is named by its id,
+    // as the daemon's log names it.
+    let problems = kept.all_problems();
+    if !problems.is_empty() {
         parts.push(format!(
             "could not keep every saved choice: {}",
-            kept.problems.join("; ")
+            problems.join("; ")
         ));
     }
     (!parts.is_empty()).then(|| parts.join("; "))
@@ -1704,7 +1728,8 @@ mod tests {
     }
 
     /// A component that moved into another bundle stays off while the bundle
-    /// it sat in is off, and `enable` says so instead of claiming it is on.
+    /// it sat in is off, and `enable` says so instead of claiming it is on:
+    /// the test drives `enable_with` and reads what it prints.
     #[test]
     fn a_disabled_old_bundle_keeps_a_component_that_moved_out_off() {
         let tmp = TempDir::new().unwrap();
@@ -1731,6 +1756,34 @@ mod tests {
         );
         assert!(kept_off_by_old_bundle("crispr-perturb", "single", "!")
             .contains("Run `biorouter skill enable single`"));
+
+        // `enable` itself: neither "enabled" nor "already enabled", which would
+        // both be false, and the reason it stays off.
+        let path = tmp.path().join("skills-config.json");
+        fs::write(&path, r#"{"disabled":["single"]}"#).unwrap();
+        let said = enable_with(&skills, &path, "crispr-perturb")
+            .unwrap()
+            .join("\n");
+        assert!(!said.contains("already enabled"), "{said}");
+        assert!(!said.contains("enabled skill"), "{said}");
+        assert!(
+            said.contains("crispr-perturb stays off while the bundle single is disabled"),
+            "{said}"
+        );
+        assert_eq!(
+            disabled_set(&serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()),
+            HashSet::from(["single".to_string()]),
+            "the old bundle is left alone: clearing it would switch the rest of it on"
+        );
+
+        // With its own entry cleared, it says what changed and still why.
+        fs::write(&path, r#"{"disabled":["single","crispr-perturb"]}"#).unwrap();
+        let said = enable_with(&skills, &path, "crispr-perturb")
+            .unwrap()
+            .join("\n");
+        assert!(said.contains("from the disabled list"), "{said}");
+        assert!(!said.contains("enabled skill"), "{said}");
+        assert!(said.contains("stays off while the bundle single"), "{said}");
     }
 
     #[test]

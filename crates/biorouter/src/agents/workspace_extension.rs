@@ -4763,9 +4763,8 @@ impl WorkspaceClient {
             // J-P06: a superseded name is saved under its installed
             // replacement, and the notice says so, which is what the target
             // tab's toast shows the person.
-            let catalog = crate::agents::skill_catalog::current();
-            let (add, add_notices) = catalog.names_for_write(add_skills);
-            let (remove, remove_notices) = catalog.names_for_write(remove_skills);
+            let (add, remove, call_notices) = crate::agents::skill_catalog::current()
+                .choices_for_write(add_skills, remove_skills);
             crate::agents::session_skills::apply(
                 &self.context.session_manager,
                 session_id,
@@ -4780,11 +4779,7 @@ impl WorkspaceClient {
             for name in &remove {
                 applied.push(format!("-skill:{name}"));
             }
-            for notice in add_notices.into_iter().chain(remove_notices) {
-                if !notices.contains(&notice) {
-                    notices.push(notice);
-                }
-            }
+            notices = call_notices;
         }
         Ok((applied, notices))
     }
