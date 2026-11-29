@@ -746,6 +746,30 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -951,6 +975,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -1457,6 +1505,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -2007,6 +2079,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -2725,6 +2821,30 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [],
@@ -2891,6 +3011,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -3205,6 +3349,30 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -3452,6 +3620,29 @@
           },
           {
             "kind": "package",
+            "repo": "laminlabs/lamindb-setup",
+            "display": "lamindb-setup",
+            "url": "https://github.com/laminlabs/lamindb-setup",
+            "path": null,
+            "commit": null,
+            "version": "1.28.0",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "credit as lamindb-setup's package metadata names its author at 1.28.0; licence read at 1.28.0, the wheel's LICENSE, which names no copyright holder",
+            "credit": "Lamin Labs",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the tools connect to the LaminDB instance and read its settings with lamindb_setup, which lamindb installs",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
             "repo": "PrefectHQ/fastmcp",
             "display": "FastMCP",
             "url": "https://github.com/PrefectHQ/fastmcp",
@@ -3513,6 +3704,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -3748,6 +3963,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -4032,6 +4271,30 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -4214,6 +4477,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -4554,6 +4841,30 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -4849,6 +5160,30 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [],
@@ -5015,6 +5350,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,
@@ -5271,6 +5630,30 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -5451,6 +5834,30 @@
               "dependency"
             ],
             "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
             "files": [],
             "via": null,
             "upstream_notice": false,

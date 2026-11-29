@@ -9,7 +9,8 @@ docs/extensions/brxt-adapter-kit.md). With a `provenance` key the README gets a
 carries `credits`, and provenance.json keeps the record so scripts/build_brxt.py
 can render it again (PV17). A spec without one still renders, with a warning.
 A spec with one is refused when its record lists no `dependency` upstream for a
-package the rendered pyproject.toml depends on, when it bundles an outside
+package the adapter depends on (each one the rendered pyproject.toml declares and
+each one the vendored kit imports, mcp included), when it bundles an outside
 component or copies material whose licence text would have to ship (the kit
 ships none), or when `copyright_holder` is not the lab's.
 OUT_DIR may be a
@@ -259,18 +260,39 @@ def _check_provenance(source: dict[str, Any]) -> Optional[dict[str, Any]]:
     return record
 
 
-def _check_dependencies(record: Optional[dict[str, Any]], pyproject_text: str) -> None:
-    """Refuse a record that names no dependency upstream for a package pyproject.toml depends on."""
+def _own_imports(files: dict[str, str], package: str) -> dict[str, str]:
+    """Module name to the first rendered file of the adapter's own package that imports it."""
+
+    imports: dict[str, str] = {}
+    prefix = f"src/{package}/"
+    for relative in sorted(files):
+        if relative.startswith(prefix) and relative.endswith(".py") and not relative.startswith(prefix + "_kit/"):
+            try:
+                modules = provenance.imported_modules(files[relative])
+            except provenance.ProvenanceError as error:
+                raise GeneratorError(f"{relative}: {error}") from None
+            for module in modules:
+                imports.setdefault(module, relative)
+    return imports
+
+
+def _check_dependencies(record: Optional[dict[str, Any]], pyproject_text: str, imports: Optional[dict[str, str]] = None) -> None:
+    """Refuse a record that names no dependency upstream for a package the adapter depends on.
+
+    That is each package pyproject.toml declares, each one the vendored kit imports
+    (provenance.KIT_IMPORTS: fastmcp, httpx, mcp and pydantic) and each one the rendered
+    modules import, named through provenance.IMPORT_DISTRIBUTIONS.
+    """
 
     if record is None:
         return
     requirements = tomllib.loads(pyproject_text).get("project", {}).get("dependencies") or []
-    missing = provenance.missing_dependencies(record, requirements)
-    if missing:
+    refusal = provenance.dependency_refusal(record, requirements, imports)
+    if refusal:
         raise GeneratorError(
-            f"provenance: pyproject.toml depends on {', '.join(missing)}, which the record lists as no dependency "
-            "upstream, so NOTICE would leave them out. Add each one to the row's upstreams with use "
-            '["dependency"], its licence and the copyright line its own licence file gives, then copy the row again.'
+            f"provenance: {refusal}. Add each one to the row's upstreams with use "
+            '["dependency"], its licence and the copyright line its own licence file gives (the MCP Python SDK '
+            'entry carries "name": "mcp"), then copy the row again.'
         )
 
 
@@ -378,7 +400,7 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
     files["manifest.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     files[f"src/{package}/adapter.json"] = json.dumps(adapter, indent=2, ensure_ascii=False) + "\n"
     if record is not None:
-        _check_dependencies(record, files["pyproject.toml"])
+        _check_dependencies(record, files["pyproject.toml"], _own_imports(files, package))
         files[provenance.RECORD_FILE] = provenance.make_record_file(record, copyright_line)
     for skill in skills:
         files[f"skills/{skill['name']}/SKILL.md"] = _skill_text(skill, spec)

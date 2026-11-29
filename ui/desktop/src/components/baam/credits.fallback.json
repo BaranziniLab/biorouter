@@ -341,6 +341,20 @@
           "what": "Python dependency: the schemas of the tools' arguments",
           "owner": "external",
           "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
         }
       ],
       "ideas": [],
@@ -424,6 +438,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -635,6 +663,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -865,6 +907,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -1212,6 +1268,20 @@
           "what": "Python dependency: the schemas of the tools' arguments",
           "owner": "external",
           "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
         }
       ],
       "ideas": [],
@@ -1294,6 +1364,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -1444,6 +1528,20 @@
           "what": "Python dependency: the schemas of the tools' arguments",
           "owner": "external",
           "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
         }
       ],
       "ideas": [],
@@ -1554,6 +1652,20 @@
           "via": []
         },
         {
+          "name": "lamindb-setup",
+          "url": "https://github.com/laminlabs/lamindb-setup",
+          "pin": "version 1.28.0",
+          "licence": "Apache-2.0",
+          "credit": "Lamin Labs",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the tools connect to the LaminDB instance and read its settings with lamindb_setup, which lamindb installs",
+          "owner": "external",
+          "via": []
+        },
+        {
           "name": "FastMCP",
           "url": "https://github.com/PrefectHQ/fastmcp",
           "pin": "version 4.2.4",
@@ -1592,6 +1704,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -1705,6 +1831,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -1834,6 +1974,20 @@
           "what": "Python dependency: the schemas of the tools' arguments",
           "owner": "external",
           "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
         }
       ],
       "ideas": [],
@@ -1926,6 +2080,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -2073,6 +2241,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -2228,6 +2410,20 @@
           "what": "Python dependency: the schemas of the tools' arguments",
           "owner": "external",
           "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
         }
       ],
       "ideas": [],
@@ -2310,6 +2506,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }
@@ -2439,6 +2649,20 @@
           "what": "Python dependency: the schemas of the tools' arguments",
           "owner": "external",
           "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
         }
       ],
       "ideas": [],
@@ -2522,6 +2746,20 @@
             "dependency"
           ],
           "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
           "owner": "external",
           "via": []
         }

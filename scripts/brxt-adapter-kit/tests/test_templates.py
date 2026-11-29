@@ -32,6 +32,16 @@ def fake_lock(root: Path, name: str, version: str, fastmcp: str = "4.2.3") -> No
     )
 
 
+def declared(pyproject_text: str) -> list[str]:
+    """The package names pyproject.toml's [project] dependencies name."""
+
+    import tomllib
+
+    from brxt_kit import provenance
+
+    return provenance.requirement_names(tomllib.loads(pyproject_text)["project"]["dependencies"])
+
+
 def load_script(root: Path, name: str):
     spec = importlib.util.spec_from_file_location(f"{name}_{hashlib.sha1(str(root).encode()).hexdigest()[:8]}", root / "scripts" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
@@ -410,6 +420,38 @@ class ProvenanceBuild(Rendered):
         (self.root / "provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         self.assertRefused("depends on httpx")
 
+    def test_the_record_must_name_the_mcp_sdk_the_vendored_kit_imports(self):
+        record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
+        self.assertNotIn("mcp", declared(self.edit_text("pyproject.toml")))
+        record["source"]["upstreams"] = [u for u in record["source"]["upstreams"] if u.get("name") != "mcp"]
+        (self.root / "provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        with self.assertRaises(SystemExit) as caught:
+            self.check()
+        message = str(caught.exception)
+        self.assertIn("depends on mcp (mcp: the vendored kit imports mcp)", message)
+        self.assertIn("PV17", message)
+
+    def test_a_module_the_adapter_imports_needs_a_record_entry(self):
+        (self.root / "src" / "sampleagent" / "lab_tools.py").write_text(
+            '"""Typed tools."""\n\n\ndef connect():\n    import lamindb_setup\n\n    return lamindb_setup\n', encoding="utf-8")
+        with self.assertRaises(SystemExit) as caught:
+            self.check()
+        message = str(caught.exception)
+        self.assertIn("depends on lamindb-setup (lamindb-setup: src/sampleagent/lab_tools.py imports lamindb_setup)", message)
+        self.assertIn("PV17", message)
+
+    def test_a_module_outside_the_import_map_is_not_read_as_a_dependency(self):
+        # The map is the whole list the build recognises; such a package is declared in pyproject.toml.
+        (self.root / "src" / "sampleagent" / "lab_tools.py").write_text("import sampleagent_private_helper  # noqa\n", encoding="utf-8")
+        self.check()
+
+    def test_a_module_that_does_not_parse_is_refused(self):
+        (self.root / "src" / "sampleagent" / "lab_tools.py").write_text("def broken(:\n", encoding="utf-8")
+        self.assertRefused("src/sampleagent/lab_tools.py")
+
+    def edit_text(self, relative):
+        return (self.root / relative).read_text(encoding="utf-8")
+
     def test_the_record_copyright_line_is_the_labs(self):
         record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
         record["copyright"] = "Copyright 2026 The Regents of the University of California"
@@ -513,9 +555,22 @@ class GeneratorProvenance(unittest.TestCase):
         self.assertIn("depends on httpx, pydantic", str(caught.exception))
         source["provenance"]["source"]["upstreams"] = ups
         _, files = new_adapter.plan(source)
-        for name in ("FastMCP, version 4.2.3", "HTTPX, version 0.28.1", "Pydantic, version 2.13.4"):
+        for name in ("FastMCP, version 4.2.3", "HTTPX, version 0.28.1", "Pydantic, version 2.13.4", "MCP Python SDK, version 2.3.0"):
             self.assertIn(f"* {name}, installed as a dependency\n", files["NOTICE"])
         self.assertIn("  Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).\n  Licence: BSD-3-Clause\n", files["NOTICE"])
+        self.assertIn("  Copyright (c) 2024 Anthropic, PBC\n  Licence: MIT\n", files["NOTICE"])
+
+    def test_a_record_without_the_mcp_sdk_the_kit_imports_is_refused(self):
+        source = load_source("sample-adapter.json")
+        ups = source["provenance"]["source"]["upstreams"]
+        source["provenance"]["source"]["upstreams"] = [u for u in ups if u.get("name") != "mcp"]
+        self.assertEqual(len(source["provenance"]["source"]["upstreams"]), len(ups) - 1)
+        with self.assertRaises(SystemExit) as caught:
+            new_adapter.plan(source)
+        message = str(caught.exception)
+        self.assertIn("depends on mcp (mcp: the vendored kit imports mcp)", message)
+        _, files = new_adapter.plan(load_source("sample-adapter.json"))
+        self.assertNotIn("mcp", declared(files["pyproject.toml"]))
 
     def test_the_generator_refuses_what_the_kit_cannot_ship(self):
         cases = {
