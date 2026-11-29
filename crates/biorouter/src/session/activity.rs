@@ -224,6 +224,9 @@ mod tests {
                 "biorouter/src/agents/extension_manager_extension.rs",
                 [0, 1],
             ),
+            // Removing a skill's redirect stub pins, in every chat, the
+            // choices it was carrying (J-P06).
+            ("biorouter/src/agents/skill_redirects.rs", [0, 1]),
             // ACP binds on new/load and applies the load-time directory.
             ("biorouter-acp/src/server.rs", [2, 0]),
             // The CLI resume's bind and its roster save.

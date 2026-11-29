@@ -92,7 +92,10 @@ const STUBS: Array<[string, string]> = [
     export const installSkillPackage = offline;
   `,
   ],
-  ['toasts', `export const toastError = () => {}; export const toastSuccess = () => {};`],
+  [
+    'toasts',
+    `export const toastError = () => {}; export const toastSuccess = () => {}; export const toastInfo = () => {};`,
+  ],
   [
     'store/skillOverrides',
     `

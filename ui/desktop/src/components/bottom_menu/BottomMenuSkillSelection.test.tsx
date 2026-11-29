@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillsPanel, useSkillPicker } from './BottomMenuSkillSelection';
 import { SKILLS_COPY, TOOLS_COPY } from './copy';
+import { SKILLS_COPY as SKILLS_VIEW_COPY } from '../skills/copy';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
 
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   setSessionSkills: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  toastInfo: vi.fn(),
   /** Home's Context switches write config keys, as Settings → Contexts does. */
   upsert: vi.fn(async (): Promise<void> => undefined),
 }));
@@ -39,6 +41,7 @@ vi.mock('../../api', () => ({
 
 vi.mock('../../toasts', () => ({
   toastService: { success: mocks.toastSuccess, error: mocks.toastError },
+  toastInfo: mocks.toastInfo,
 }));
 
 function skill(name: string, extras: Partial<CatalogSkill> = {}): CatalogSkill {
@@ -866,5 +869,184 @@ describe('BottomMenuSkillSelection built-in contexts', () => {
     expect(await screen.findByRole('option', { name: 'Word documents' })).toBeInTheDocument();
     expect(screen.queryByText(SKILLS_COPY.noMatch)).toBeNull();
     expect(screen.queryByRole('option', { name: /^example-skill/ })).toBeNull();
+  });
+});
+
+/**
+ * J-P06: `taste-skill` was merged into `frontend-design`, and its folder holds
+ * the redirect stub. The daemon reports the stub's `replacement`, mirrors the
+ * replacement's state onto it, and lists the saved choices it carried.
+ */
+describe('BottomMenuSkillSelection superseded names', () => {
+  const off = {
+    machineEnabled: false,
+    session: 'default' as const,
+    sessionViaBundle: false,
+    hiddenContext: false,
+    effective: false,
+  };
+
+  beforeEach(() => {
+    mocks.overrides.clear();
+    vi.clearAllMocks();
+  });
+
+  it('says in one line that a choice saved under the old name now decides the replacement', async () => {
+    serve(
+      view({
+        skills: [
+          skill('frontend-design'),
+          skill('taste-skill', {
+            supersededBy: 'frontend-design',
+            replacement: 'frontend-design',
+            carried: ['sessionRemoved'],
+          }),
+        ],
+      })
+    );
+    render(<BottomMenuSkillSelection sessionId="20261128_1" />);
+    await openMenu();
+    expect(screen.getByTestId('tools-skills-moved-notice')).toHaveTextContent(
+      SKILLS_VIEW_COPY.movedChoices([['taste-skill', 'frontend-design']])
+    );
+  });
+
+  it('shows no notice when nothing was carried', async () => {
+    serve(
+      view({
+        skills: [
+          skill('frontend-design'),
+          skill('taste-skill', { supersededBy: 'frontend-design', replacement: 'frontend-design' }),
+        ],
+      })
+    );
+    render(<BottomMenuSkillSelection sessionId="20261128_1" />);
+    await openMenu();
+    expect(screen.queryByTestId('tools-skills-moved-notice')).toBeNull();
+  });
+
+  /**
+   * The machine-wide trap: `disabled[]` still lists the old name, which the
+   * daemon carries to the replacement, so switching the replacement on must
+   * clear the old name too or the switch moves and nothing changes.
+   */
+  it('on Home, switching the replacement on clears the old name that kept it off', async () => {
+    serve(
+      view({
+        skills: [
+          skill('frontend-design', { state: off }),
+          skill('taste-skill', {
+            supersededBy: 'frontend-design',
+            replacement: 'frontend-design',
+            carried: ['machineDisabled'],
+            state: off,
+          }),
+        ],
+      })
+    );
+    mocks.overrides.set('taste-skill', false);
+    render(<BottomMenuSkillSelection sessionId={null} />);
+    const [replacement] = await openMenu();
+    fireEvent.click(replacement);
+
+    await waitFor(() => expect(mocks.saveSkillOverrides).toHaveBeenCalledTimes(1));
+    expect(mocks.overrides.get('frontend-design')).toBe(true);
+    expect(mocks.overrides.get('taste-skill')).toBe(true);
+  });
+
+  it('in a chat, a switch on the old row is saved under the replacement', async () => {
+    serve(
+      view({
+        skills: [
+          skill('frontend-design'),
+          skill('taste-skill', { supersededBy: 'frontend-design', replacement: 'frontend-design' }),
+        ],
+      })
+    );
+    mocks.setSessionSkills.mockResolvedValue({
+      data: { catalog: view(), sessionAdd: [], sessionRemove: ['frontend-design'] },
+    });
+    render(<BottomMenuSkillSelection sessionId="20261128_1" />);
+    const options = await openMenu();
+    fireEvent.click(options[1]);
+
+    await waitFor(() => expect(mocks.setSessionSkills).toHaveBeenCalledTimes(1));
+    expect(mocks.setSessionSkills.mock.calls[0][0].body).toEqual({
+      sessionId: '20261128_1',
+      add: [],
+      remove: ['frontend-design'],
+    });
+  });
+});
+
+/**
+ * J-P06: `ggplot-visualization` replaced a component of `data-visualization`, which is switched
+ * off for new chats. On Home the switch writes that machine-wide preference, which cannot turn
+ * the replacement on while the bundle is off, so the list names the bundle and a switch that did
+ * not take says so; in a chat the chat's own choice decides, so neither appears.
+ */
+describe('BottomMenuSkillSelection a skill an old bundle keeps off', () => {
+  const off = {
+    machineEnabled: false,
+    session: 'default' as const,
+    sessionViaBundle: false,
+    hiddenContext: false,
+    effective: false,
+  };
+  const kept = () =>
+    view({
+      skills: [
+        skill('ggplot-visualization', { state: off, keptOffBy: ['data-visualization'] }),
+        skill('data-visualization-ggplot2-fundamentals', {
+          bundle: 'data-visualization',
+          state: off,
+          supersededBy: 'ggplot-visualization',
+          replacement: 'ggplot-visualization',
+          carried: ['machineBundleDisabled'],
+        }),
+      ],
+      bundles: [
+        bundle('data-visualization', ['data-visualization-ggplot2-fundamentals'], {
+          state: off,
+        }),
+      ],
+    });
+  const line = 'ggplot-visualization stays off while the data-visualization bundle is off.';
+
+  beforeEach(() => {
+    mocks.overrides.clear();
+    vi.clearAllMocks();
+  });
+
+  it('on Home, names the bundle that keeps it off, and says why a switch did not take', async () => {
+    serve(kept());
+    render(<BottomMenuSkillSelection sessionId={null} />);
+    const options = await openMenu();
+    const notice = screen.getByTestId('tools-skills-kept-off-notice');
+    expect(notice).toHaveTextContent(line);
+    expect(notice).toHaveTextContent(SKILLS_VIEW_COPY.keptOffTip);
+
+    const row = options.find((option) => option.textContent?.includes('ggplot-visualization'));
+    fireEvent.click(row!);
+    await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledTimes(1));
+    expect(mocks.toastInfo).toHaveBeenCalledWith({
+      title: SKILLS_VIEW_COPY.keptOffTitle,
+      msg: line,
+    });
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it('in a chat, says nothing about the machine-wide bundle', async () => {
+    serve(kept());
+    mocks.setSessionSkills.mockResolvedValue({
+      data: { catalog: kept(), sessionAdd: ['ggplot-visualization'], sessionRemove: [] },
+    });
+    render(<BottomMenuSkillSelection sessionId="20261129_1" />);
+    const options = await openMenu();
+    expect(screen.queryByTestId('tools-skills-kept-off-notice')).toBeNull();
+    const row = options.find((option) => option.textContent?.includes('ggplot-visualization'));
+    fireEvent.click(row!);
+    await waitFor(() => expect(mocks.setSessionSkills).toHaveBeenCalledTimes(1));
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
   });
 });
