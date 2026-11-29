@@ -1267,7 +1267,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
             "preset": {
                 "type": "string",
                 "enum": SpawnPreset::NAMES,
-                "description": "Optional. Fixes what the subagent can use for its whole run, and nothing can be added to it later. \"no_tools\": no tools at all, for an independent reviewer of text you put in instructions (it cannot read files, so paste what it must judge). \"only_extensions\": exactly the extensions you name in extensions, from this chat's own, and none of Biorouter's other tools; do not combine it with add_extensions. \"read_only\": a verifier that keeps only tools that read (Developer's text_editor for view alone) and loses every tool that writes, runs commands or acts; its result says whether any file in the working folder changed while it ran. Omit it for an ordinary subagent."
+                "description": "Optional. Fixes what the subagent can use for its whole run, and nothing can be added to it later. \"no_tools\": no tools at all, for an independent reviewer of text you put in instructions (it cannot read files, so paste what it must judge). \"only_extensions\": exactly the extensions you name in extensions, from this chat's own, and none of Biorouter's other tools; do not combine it with add_extensions, and with add_skills name Skills in extensions too. \"read_only\": a verifier that keeps only tools that read (Developer's text_editor for view alone) and loses every tool that writes, runs commands or acts; its result says whether any file in the working folder changed while it ran. Omit it for an ordinary subagent."
             },
             "monitors": monitors_schema()
         }
@@ -1587,14 +1587,17 @@ fn unsupported_bridged_extension_names(
         .filter_map(|field| params.get(field).and_then(Value::as_array))
         .flatten()
         .collect();
-    let available: std::collections::HashSet<String> = available
-        .iter()
-        .map(|extension| crate::agents::extension_manager::normalize(&extension.key()))
-        .collect();
+    // By key or by the label a person sees, the rule `extensions` narrows by
+    // ([`narrow_child_extensions_by_name`]), so a child is never refused an
+    // extension it holds for being named by its label ("Web & Documents").
     requested
         .into_iter()
         .filter_map(Value::as_str)
-        .filter(|name| !available.contains(&extension_request_key(name)))
+        .filter(|name| {
+            !available
+                .iter()
+                .any(|extension| names_extension(name.trim(), extension))
+        })
         .map(str::to_string)
         .collect()
 }
@@ -3630,8 +3633,9 @@ fn spawn_preset_refusal(
             if !named.is_empty() || !params.add_extensions.is_empty() {
                 return refuse(
                     "The no_tools preset gives the subagent no extension at all, so it cannot \
-                     be combined with extensions or add_extensions. Omit them, or use the \
-                     only_extensions preset to name the ones it should have."
+                     be combined with an extensions list that names one, or with \
+                     add_extensions. Omit them, or use the only_extensions preset to name the \
+                     ones it should have."
                         .to_string(),
                 );
             }

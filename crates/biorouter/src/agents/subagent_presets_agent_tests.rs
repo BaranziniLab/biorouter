@@ -261,6 +261,33 @@ async fn a_clamped_managers_dispatch_refuses_every_tool_outside_the_clamp() {
         .expect("a clamped reader is dispatched");
     admitted.result.await.expect("the reader runs");
     assert_eq!(*called.lock().unwrap(), ["search"]);
+
+    // Taking away still works at the manager, which is the path the
+    // Extension Manager's `disable` takes: a preset child holding the
+    // Extension Manager can turn off one of its own extensions, and cannot
+    // turn it back on.
+    agent
+        .extension_manager
+        .remove_extension("lab")
+        .await
+        .expect("a sealed manager still removes");
+    assert!(!agent.extension_manager.is_extension_enabled("lab").await);
+    agent
+        .extension_manager
+        .add_client(
+            "lab".to_string(),
+            lab_config(),
+            Arc::new(LabClient {
+                called: Arc::clone(&called),
+            }),
+            None,
+            None,
+        )
+        .await;
+    assert!(
+        !agent.extension_manager.is_extension_enabled("lab").await,
+        "what was turned off cannot come back"
+    );
 }
 
 /// A child continued after its agent was evicted is restored from its

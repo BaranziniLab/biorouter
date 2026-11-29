@@ -486,6 +486,10 @@ async fn a_preset_child_cannot_call_a_tool_it_was_not_offered() {
 /// cannot write, replace, insert or undo; the shell is refused; nothing in the
 /// folder changes, and the folder check says so.
 ///
+/// Only the clamp is under test for the view: the child runs with no person
+/// present, so Developer's folder layer refuses the read itself, and the test
+/// asserts that the preset let the call through, not the file's content.
+///
 /// On the stack production gives an agent turn: a dispatch through the real
 /// Developer runs deeper than a test thread's default stack.
 #[test]
@@ -928,9 +932,13 @@ async fn an_ext_marker_cannot_attach_an_extension_to_a_preset_child() {
         !offered.is_empty() && !offered.iter().any(|name| is_todo_tool(name)),
         "the marker attached nothing: {offered:?}"
     );
+    let seen = child.last_seen();
+    assert!(seen.contains("/ext:todo"), "the marker did reach the child");
+    // The door itself refused, not only the model's tool list: the list
+    // would hide Todo even had the add gone through.
     assert!(
-        child.last_seen().contains("/ext:todo"),
-        "the marker did reach the child"
+        seen.contains("`todo` could not be enabled") && seen.contains(SEALED_REFUSAL),
+        "the marker's enable was refused by the seal: {seen}"
     );
 }
 
@@ -1089,6 +1097,40 @@ async fn a_contradictory_preset_is_refused_before_anything_exists() {
     }
 }
 
+/// `no_tools` with an empty `extensions` list asks for nothing, so it is not a
+/// contradiction.
+#[test]
+fn no_tools_accepts_an_empty_extensions_list() {
+    let params: SubagentParams = serde_json::from_value(json!({
+        "instructions": "x",
+        "preset": "no_tools",
+        "extensions": [],
+    }))
+    .unwrap();
+    assert!(spawn_preset_refusal(&params, &[bundled("chatrecall")]).is_none());
+}
+
+/// The coding-agent bridge's pre-spawn check matches a name the way
+/// `extensions` narrows, by key or by the label a person sees, so a child is
+/// not refused an extension it holds for being named by its label; one it
+/// does not hold is still refused.
+#[test]
+fn a_bridged_spawn_accepts_an_extension_it_holds_named_by_its_label() {
+    let available = vec![bundled("webdocuments"), bundled("computercontroller")];
+    assert!(unsupported_bridged_extension_names(
+        &json!({ "extensions": ["Web & Documents", "Biorouter Copilot"] }),
+        &available
+    )
+    .is_empty());
+    assert_eq!(
+        unsupported_bridged_extension_names(
+            &json!({ "extensions": ["Web & Documents", "Developer"] }),
+            &available[..1]
+        ),
+        ["Developer"]
+    );
+}
+
 /// `only_extensions` with `add_skills` passes the preset check once Skills is
 /// one of the named extensions, by label or by key.
 #[test]
@@ -1134,6 +1176,50 @@ fn extensions_narrows_by_a_label_that_is_not_the_key() {
             .collect();
         assert_eq!(kept, [key], "{label}");
     }
+}
+
+/// A read_only spawn from a chat holding Biorouter Copilot (whose observing
+/// tools are annotated read-only, so the annotations alone would keep them),
+/// the Biorouter Browser and Code Execution drops each of them whole, before
+/// any tool is listed, while the same spawn without a preset keeps Copilot.
+#[tokio::test]
+async fn a_read_only_spawn_drops_biorouter_copilot_and_the_other_acting_capabilities() {
+    let keys = |config: &TaskConfig| -> Vec<String> {
+        config
+            .extensions
+            .iter()
+            .map(crate::agents::subagent_presets::extension_key)
+            .collect()
+    };
+    let resolve = |preset: Option<&str>| {
+        let mut body = json!({ "instructions": "Check the claims." });
+        if let Some(preset) = preset {
+            body["preset"] = json!(preset);
+        }
+        let params: SubagentParams = serde_json::from_value(body).unwrap();
+        let task_config = TaskConfig::new(
+            Arc::new(TierChat(crate::privacy::ProviderTier::Public)),
+            "parent-1",
+            Path::new("."),
+            vec![
+                bundled("Biorouter Copilot"),
+                bundled("Biorouter Browser"),
+                bundled("Code Execution"),
+                bundled("chatrecall"),
+            ],
+        );
+        async move { resolve_child_privacy(task_config, &params).await }
+    };
+    let (ordinary, _) = resolve(None).await.expect("the ordinary spawn is admitted");
+    assert!(
+        keys(&ordinary).contains(&"computercontroller".to_string()),
+        "without a preset the child keeps Copilot: {:?}",
+        keys(&ordinary)
+    );
+    let (verifier, _) = resolve(Some("read_only"))
+        .await
+        .expect("the read_only spawn is admitted");
+    assert_eq!(keys(&verifier), ["chatrecall"]);
 }
 
 /// A chat's model for the composition rows, stating its tier.

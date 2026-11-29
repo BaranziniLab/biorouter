@@ -99,8 +99,9 @@ impl SpawnPreset {
                  instructions you gave it. No tool can be added to it later."
             }
             Self::OnlyExtensions => {
-                "Preset only_extensions: this subagent holds only the extensions you named, \
-                 with the tools they had when it started. Nothing can be added to it later."
+                "Preset only_extensions: this subagent holds no extension you did not name, \
+                 each with the tools it had when the subagent started (a note above names any \
+                 its privacy tier left out). Nothing can be added to it later."
             }
             Self::ReadOnly => {
                 "Preset read_only: this subagent keeps only tools marked read-only (Developer's \
@@ -782,6 +783,18 @@ impl FolderSnapshot {
         if self.pathless_errors + after.pathless_errors > 0 {
             not_compared.push("some entries could not be read and were not compared".to_string());
         }
+        // A check that found no file in either walk covered nothing, and the
+        // folder may well hold files: an ignore rule in a parent folder, or a
+        // global one (a `*` in a dotfiles `.gitignore` above the folder), can
+        // leave every one of them out. So it is never `unchanged`, and says
+        // why, rather than reading as a clean check over zero files.
+        if compared == 0 && added.is_empty() {
+            not_compared.push(
+                "no file in it was in scope (an ignore rule, one in a parent folder or a global \
+                 one included, may leave every file out)"
+                    .to_string(),
+            );
+        }
         let left_out: Vec<String> = self.left_out.union(&after.left_out).cloned().collect();
         FolderCheck::from_lists(
             folder,
@@ -1062,7 +1075,8 @@ pub struct FolderCheck {
     pub unchanged: bool,
     /// How many files were compared.
     pub files_compared: usize,
-    /// Whether every file in scope was compared.
+    /// Whether every file in scope was compared. False, too, when no file
+    /// was in scope in either walk, since such a check covered nothing.
     pub complete: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changed: Vec<String>,

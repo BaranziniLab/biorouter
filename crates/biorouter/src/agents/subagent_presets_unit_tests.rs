@@ -190,6 +190,71 @@ fn only_biorouters_developer_gets_the_view_exception() {
     assert!(granted(&clamp).is_empty(), "{:?}", granted(&clamp));
 }
 
+/// Every acting capability Biorouter ships is listed in
+/// [`ACTING_EXTENSION_KEYS`] under the key the manager really stores it under,
+/// resolved from the label a person sees. The list is hand-written and the
+/// annotations alone fail open for some of these (Biorouter Copilot marks its
+/// observing tools read-only), so a renamed key would otherwise quietly hand a
+/// verifier those tools again. App control (`appcontrol`) is injected in
+/// process by the daemon's application routes and has no label to resolve.
+#[test]
+fn every_acting_capability_is_listed_under_its_real_manager_key() {
+    for label in [
+        "Biorouter Copilot",
+        "Biorouter Browser",
+        "Code Execution",
+        "Crew",
+        "Workspace Control",
+    ] {
+        let target = crate::agents::extension_manager::resolve_bundled_extension(label)
+            .unwrap_or_else(|| panic!("{label} is a bundled capability"));
+        let key = crate::agents::extension_manager::normalize(&target.key());
+        assert!(
+            ACTING_EXTENSION_KEYS.contains(&key.as_str()),
+            "{label} is stored under `{key}`, which ACTING_EXTENSION_KEYS does not list"
+        );
+        let config = target.into_config(String::new());
+        assert_eq!(extension_key(&config), key, "{label}");
+        assert!(is_acting_extension(&config), "{label}");
+    }
+}
+
+/// Biorouter Copilot's real tool contract, as the manager would list it: its
+/// observing tools are annotated read-only with no destructive hint, so
+/// `grade_tool` grades them Low, and only the acting list keeps them from a
+/// verifier. None of them is granted, while `only_extensions` keeps them all,
+/// so the clamp is not empty for want of tools.
+#[test]
+fn a_read_only_clamp_grants_none_of_biorouter_copilots_tools() {
+    let copilot = bundled("computercontroller");
+    let key = extension_key(&copilot);
+    let offered: Vec<Tool> = biorouter_mcp::computer_use::contract::tools()
+        .into_iter()
+        .map(|mut tool| {
+            tool.name = format!("{key}__{}", tool.name).into();
+            tool
+        })
+        .collect();
+    let observing: Vec<&Tool> = offered
+        .iter()
+        .filter(|tool| {
+            crate::permission::tool_risk::grade_tool(tool)
+                == crate::permission::tool_risk::ToolRisk::Low
+        })
+        .collect();
+    assert!(
+        observing.len() >= 5,
+        "Copilot's observing tools grade Low by their annotations alone: {:?}",
+        observing.iter().map(|tool| &tool.name).collect::<Vec<_>>()
+    );
+    let loaded = [copilot];
+    let clamp = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered, &loaded);
+    assert!(granted(&clamp).is_empty(), "{:?}", granted(&clamp));
+    assert!(!clamp.keeps_extension(&key));
+    let every = ToolClamp::for_preset(SpawnPreset::OnlyExtensions, &offered, &loaded);
+    assert_eq!(granted(&every).len(), offered.len());
+}
+
 #[test]
 fn a_stored_clamp_round_trips_and_a_forged_one_is_refused() {
     let clamp = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered(), &loaded());
@@ -474,6 +539,31 @@ fn ignored_files_are_left_out() {
         check.files_compared, 3,
         "notes.md and the two ignore files: {check:?}"
     );
+}
+
+/// A folder whose every file an ignore rule leaves out (here a `*` in a
+/// parent folder's `.gitignore`, as a dotfiles one above the working folder
+/// would hold) compares no file, and so never reads as a clean check; nor
+/// does a folder with no file at all.
+#[test]
+fn a_check_that_compared_no_file_never_reads_as_unchanged() {
+    let parent = tempfile::tempdir().unwrap();
+    write(&parent.path().join(".gitignore"), "*\n");
+    let dir = parent.path().join("work");
+    write(&dir.join("notes.md"), "1");
+    let empty = tempfile::tempdir().unwrap();
+    for root in [dir.as_path(), empty.path()] {
+        let check = snap(root).compare(&snap(root));
+        assert_eq!(check.files_compared, 0, "{check:?}");
+        assert!(!check.unchanged && !check.complete, "{check:?}");
+        let sentence = check.sentence();
+        assert!(
+            !sentence.contains("changed while the subagent ran")
+                && sentence.contains("no file in it was in scope")
+                && sentence.contains("This is not proof that nothing changed"),
+            "{sentence}"
+        );
+    }
 }
 
 /// A folder that cannot be read is named and left out of the comparison, so
