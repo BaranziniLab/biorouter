@@ -1349,6 +1349,18 @@ impl<'a> ScannedCall<'a> {
     }
 }
 
+/// Code Execution's tools a model may call without their `code_execution__`
+/// prefix. Some models strip it, so dispatch adds it back
+/// (`ExtensionManager::prefixed_tool_name`), and a preset child's clamp asks
+/// under the prefixed name for the same reason.
+pub(crate) const CODE_EXECUTION_UNPREFIXED_TOOLS: &[&str] = &[
+    "execute_code",
+    "read_module",
+    "search_modules",
+    "wait_for",
+    "watch_job",
+];
+
 /// Sanitizes a string by replacing invalid characters with underscores.
 /// Valid characters match [a-zA-Z0-9_-]
 pub fn normalize(input: &str) -> String {
@@ -4292,14 +4304,7 @@ impl ExtensionManager {
 
     async fn prefixed_tool_name(&self, tool_name: &str) -> String {
         if !tool_name.contains("__")
-            && [
-                "execute_code",
-                "read_module",
-                "search_modules",
-                "wait_for",
-                "watch_job",
-            ]
-            .contains(&tool_name)
+            && CODE_EXECUTION_UNPREFIXED_TOOLS.contains(&tool_name)
             && self.extensions.lock().await.contains_key("code_execution")
         {
             format!("code_execution__{tool_name}")

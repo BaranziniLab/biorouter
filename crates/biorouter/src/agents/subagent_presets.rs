@@ -78,7 +78,7 @@ impl SpawnPreset {
             }
             Self::OnlyExtensions => {
                 "You were started with only the extensions your parent named (the \
-                 only_extensions preset). The tools listed below are all you have, and none can \
+                 only_extensions preset). The tools listed above are all you have, and none can \
                  be added while you run."
             }
             Self::ReadOnly => {
@@ -279,9 +279,28 @@ impl ToolClamp {
         self.tools.iter().any(|tool| tool.starts_with(&prefix))
     }
 
+    /// The name the clamp holds a call under. A model that strips the prefix
+    /// of a Code Execution tool (`execute_code`) is routed to
+    /// `code_execution__execute_code` by the extension manager
+    /// (`ExtensionManager::prefixed_tool_name`), so the clamp asks under that
+    /// name, and a child that holds Code Execution is not told it does not.
+    fn clamped_name<'a>(&self, name: &'a str) -> std::borrow::Cow<'a, str> {
+        if !name.contains("__")
+            && crate::agents::extension_manager::CODE_EXECUTION_UNPREFIXED_TOOLS.contains(&name)
+        {
+            let prefixed = format!("code_execution__{name}");
+            if self.tools.contains(&prefixed) {
+                return std::borrow::Cow::Owned(prefixed);
+            }
+        }
+        std::borrow::Cow::Borrowed(name)
+    }
+
     /// Why a call is refused, or `None` when the clamp admits it.
     pub fn refusal(&self, name: &str, arguments: Option<&JsonObject>) -> Option<String> {
         let preset = self.preset.as_str();
+        let name = self.clamped_name(name);
+        let name = name.as_ref();
         if !self.tools.contains(name) {
             return Some(format!(
                 "`{name}` is not available to this subagent: it was started with the {preset} \
@@ -370,10 +389,13 @@ fn owner_of<'a>(tool: &str, loaded: &'a [ExtensionConfig]) -> Option<&'a Extensi
 // (a `read_dir` under `~/Library/Group Containers` that never returned, and
 // that `Stop` could not end): no filesystem call on the async path, a refused
 // home folder, filesystem root and opaque tree, the same opaque trees pruned
-// during the walk, no crossing of a mount point, a finite budget raced
-// against the run's cancellation token, and at most one presumed-wedged walk
-// per folder at a time. Where it cannot compare something it says so, and it
-// never says "no file changed" about files it did not compare.
+// during the walk, no descent into another file system, a finite budget
+// raced against the run's cancellation token, and at most one
+// presumed-wedged walk per folder at a time. Where it cannot compare
+// something it says so, and it never says "no file changed" about files it
+// did not compare: what it always leaves out is named in every sentence
+// ([`FolderCheck::scope`]), and an opaque tree or another file system found
+// inside the folder is named as not compared.
 
 /// At most this many files and links are recorded.
 pub const FOLDER_CHECK_MAX_FILES: usize = 20_000;
@@ -413,7 +435,10 @@ pub const FOLDER_CHECK_LEFT_OUT_NAMES: &[&str] = &[
 const CACHE_DIR_TAG: &str = "CACHEDIR.TAG";
 /// The only entries of a `.git` folder the check reads.
 const GIT_ENTRIES_CHECKED: &[&str] = &["HEAD", "config", "hooks"];
-/// How many unreadable paths the parent is told by name.
+/// The ignore files the walk reads inside the folder. When one of them
+/// changed, a file can read as added or removed only because a rule moved.
+const IGNORE_FILE_NAMES: &[&str] = &[".gitignore", ".ignore", ".biorouterignore"];
+/// How many paths of each kind not compared the parent is told by name.
 const UNREADABLE_LISTED: usize = 5;
 
 /// Bounds for one walk.
@@ -432,6 +457,45 @@ impl Default for FolderLimits {
             budget: FOLDER_CHECK_BUDGET,
         }
     }
+}
+
+/// What a walk reads besides the folder itself, injected so a test is not
+/// steered by the machine it runs on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WalkSources {
+    /// Ignore rules in the folders above the working folder and in the
+    /// global git excludes file, read the way git reads them. Always on
+    /// outside tests; a test turns them off so a developer's own global
+    /// excludes cannot change what it compares.
+    pub(crate) outer_ignores: bool,
+    /// The file system a directory is on, or `None` when that cannot be told
+    /// (the directory is then walked like any other).
+    pub(crate) device_of: fn(&Path) -> Option<u64>,
+}
+
+impl Default for WalkSources {
+    fn default() -> Self {
+        Self {
+            outer_ignores: true,
+            device_of,
+        }
+    }
+}
+
+/// The file system `path` is on, read without following a link.
+#[cfg(unix)]
+pub(crate) fn device_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|metadata| metadata.dev())
+}
+
+/// No device check here: a volume mounted into a folder on Windows is a
+/// mount point, which the walk reads as a link and never follows.
+#[cfg(not(unix))]
+pub(crate) fn device_of(_path: &Path) -> Option<u64> {
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -511,12 +575,19 @@ fn path_of(key: &Key) -> String {
 
 /// The working folder as it stood at one moment: each regular file by size
 /// and BLAKE3 hash, each symbolic link by its target. Links are never
-/// followed and mount points are never crossed. Left out: what `.gitignore`,
-/// `.ignore` and `.biorouterignore` (local and global) exclude, `.git` apart
-/// from `HEAD`, `config` and `hooks`, dependency and cache folders
-/// ([`FOLDER_CHECK_LEFT_OUT_NAMES`], `CACHEDIR.TAG`), opaque system and
-/// cloud-sync trees, Biorouter's oversized-result folder and Biorouter's own
-/// data folders, because Biorouter writes there itself.
+/// followed and no other file system is descended into.
+///
+/// Left out by rule, and named in every sentence ([`FolderCheck::scope`]):
+/// what `.gitignore`, `.ignore` and `.biorouterignore` (local and global)
+/// exclude, `.git` apart from `HEAD`, `config` and `hooks`, what a link points
+/// to, dependency and cache folders ([`FOLDER_CHECK_LEFT_OUT_NAMES`],
+/// `CACHEDIR.TAG`, each named), Biorouter's oversized-result folder and
+/// Biorouter's own data folders, because Biorouter writes there itself.
+///
+/// Not compared, and named as such so the check is never `unchanged` over
+/// them: a folder or file that could not be read, an opaque system or
+/// cloud-sync tree inside the folder (`opaque`) and a folder on another file
+/// system (`other_device`).
 #[derive(Debug, Clone)]
 pub struct FolderSnapshot {
     root: PathBuf,
@@ -530,8 +601,21 @@ pub struct FolderSnapshot {
     stopped: Option<Stop>,
     /// Names of the dependency and cache folders the walk left out.
     left_out: BTreeSet<String>,
+    /// Opaque system and cloud-sync trees inside the folder, pruned unread.
+    opaque: BTreeSet<Key>,
+    /// Folders on another file system than the working folder, never
+    /// descended into.
+    other_device: BTreeSet<Key>,
     /// Why the folder was not walked at all.
     not_checked: Option<String>,
+}
+
+/// What the walk's filter pruned, shared with it.
+#[derive(Debug, Default)]
+struct Pruned {
+    left_out: BTreeSet<String>,
+    opaque: BTreeSet<Key>,
+    other_device: BTreeSet<Key>,
 }
 
 impl FolderSnapshot {
@@ -544,6 +628,8 @@ impl FolderSnapshot {
             last_visited: None,
             stopped: None,
             left_out: BTreeSet::new(),
+            opaque: BTreeSet::new(),
+            other_device: BTreeSet::new(),
             not_checked: None,
         }
     }
@@ -566,6 +652,7 @@ impl FolderSnapshot {
             home.as_deref(),
             crate::agents::workspace_summary::global_biorouterignore().as_deref(),
             FolderLimits::default(),
+            WalkSources::default(),
             &AtomicBool::new(false),
         )
     }
@@ -577,6 +664,7 @@ impl FolderSnapshot {
         home: Option<&Path>,
         global_ignore: Option<&Path>,
         limits: FolderLimits,
+        sources: WalkSources,
         stop: &AtomicBool,
     ) -> Self {
         let deadline = Instant::now() + limits.budget;
@@ -594,24 +682,37 @@ impl FolderSnapshot {
             .iter()
             .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
             .collect();
-        let left_out = Arc::new(Mutex::new(BTreeSet::new()));
+        let pruned = Arc::new(Mutex::new(Pruned::default()));
         let filter = EntryFilter {
             root: canonical_root.clone(),
             home: home.map(Path::to_path_buf),
             skip,
-            left_out: Arc::clone(&left_out),
+            root_device: (sources.device_of)(&canonical_root),
+            device_of: sources.device_of,
+            pruned: Arc::clone(&pruned),
         };
         let mut builder = ignore::WalkBuilder::new(&canonical_root);
         builder
             .hidden(false)
-            .parents(true)
+            .parents(sources.outer_ignores)
             .ignore(true)
             .git_ignore(true)
-            .git_global(true)
+            .git_global(sources.outer_ignores)
             .git_exclude(true)
             .require_git(false)
             .follow_links(false)
-            .same_file_system(true)
+            // ⚠ Not `same_file_system(true)`: walkdir then yields a directory on
+            // another file system without entering it, and when an ignore
+            // rule or the filter below prunes that directory, the walk's
+            // `skip_current_dir` pops the folder it sits in instead, so every
+            // later entry of that folder is skipped without a word. The
+            // filter tells the file system itself ([`EntryFilter::keeps`]),
+            // names such a directory as not compared and prunes it once
+            // walkdir has listed it (sorting lists a directory as it enters
+            // it), so no file in it is read and nothing below it is walked.
+            // A mount that does not answer that listing stalls the walk,
+            // which the budget and `snapshot_bounded` already bound.
+            .same_file_system(false)
             .sort_by_file_name(|a, b| a.cmp(b))
             .add_custom_ignore_filename(".biorouterignore")
             .filter_entry(move |entry| filter.keeps(entry));
@@ -673,13 +774,27 @@ impl FolderSnapshot {
                     match entry.metadata() {
                         Ok(metadata) => {
                             let len = metadata.len();
-                            let hash = (len <= FOLDER_CHECK_MAX_HASHED_FILE_BYTES
-                                && hashed_bytes + len <= FOLDER_CHECK_MAX_TOTAL_HASHED_BYTES)
-                                .then(|| hash_file(entry.path()))
-                                .flatten();
-                            if hash.is_some() {
-                                hashed_bytes += len;
-                            }
+                            let hashable = len <= FOLDER_CHECK_MAX_HASHED_FILE_BYTES
+                                && hashed_bytes + len <= FOLDER_CHECK_MAX_TOTAL_HASHED_BYTES;
+                            let hash = if hashable {
+                                match hash_file(entry.path()) {
+                                    Some(hash) => {
+                                        hashed_bytes += len;
+                                        Some(hash)
+                                    }
+                                    // Its size reads but its content does not
+                                    // (permission denied on open): named as
+                                    // unreadable, never compared by size and
+                                    // time alone without a word.
+                                    None => {
+                                        snapshot.unreadable.insert(key.clone());
+                                        snapshot.last_visited = Some(key);
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                None
+                            };
                             snapshot.entries.insert(
                                 key.clone(),
                                 Stamp::File {
@@ -700,8 +815,10 @@ impl FolderSnapshot {
         if snapshot.unreadable.contains(&Key::new()) {
             return Self::not_checked(root, "it could not be read");
         }
-        snapshot.left_out =
-            std::mem::take(&mut *left_out.lock().unwrap_or_else(|p| p.into_inner()));
+        let pruned = std::mem::take(&mut *pruned.lock().unwrap_or_else(|p| p.into_inner()));
+        snapshot.left_out = pruned.left_out;
+        snapshot.opaque = pruned.opaque;
+        snapshot.other_device = pruned.other_device;
         snapshot
     }
 
@@ -766,37 +883,72 @@ impl FolderSnapshot {
             })
             .collect();
         if !outermost.is_empty() {
-            let mut names: Vec<String> = outermost.iter().map(|key| path_of(key)).collect();
-            let more = names.len().saturating_sub(UNREADABLE_LISTED);
-            names.truncate(UNREADABLE_LISTED);
-            let more = if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
-            };
+            let (names, count) = listed_paths(outermost);
             not_compared.push(format!(
-                "{} could not be read, so what is in {} was not compared",
-                names.join(", ") + &more,
-                if outermost.len() == 1 { "it" } else { "them" }
+                "{names} could not be read, so what is in {} was not compared",
+                if count == 1 { "it" } else { "them" }
             ));
         }
         if self.pathless_errors + after.pathless_errors > 0 {
             not_compared.push("some entries could not be read and were not compared".to_string());
         }
-        // A check that found no file in either walk covered nothing, and the
-        // folder may well hold files: an ignore rule in a parent folder, or a
-        // global one (a `*` in a dotfiles `.gitignore` above the folder), can
-        // leave every one of them out. So it is never `unchanged`, and says
-        // why, rather than reading as a clean check over zero files.
-        if compared == 0 && added.is_empty() {
+        // Pruned unread inside the folder: never left out quietly, because the
+        // folder's own files sit there.
+        let opaque: BTreeSet<&Key> = self.opaque.iter().chain(&after.opaque).collect();
+        if !opaque.is_empty() {
+            let (names, count) = listed_paths(opaque);
+            not_compared.push(if count == 1 {
+                format!(
+                    "{names} is a system or cloud-sync folder whose reads can stop answering, so \
+                     what is in it was not compared"
+                )
+            } else {
+                format!(
+                    "{names} are system or cloud-sync folders whose reads can stop answering, so \
+                     what is in them was not compared"
+                )
+            });
+        }
+        let other_device: BTreeSet<&Key> = self
+            .other_device
+            .iter()
+            .chain(&after.other_device)
+            .collect();
+        if !other_device.is_empty() {
+            let (names, count) = listed_paths(other_device);
+            not_compared.push(if count == 1 {
+                format!(
+                    "{names} is on another disk or a network share, so what is in it was not \
+                     compared"
+                )
+            } else {
+                format!(
+                    "{names} are on another disk or a network share, so what is in them was not \
+                     compared"
+                )
+            });
+        }
+        // A check that found no file in either walk, and has no other reason
+        // for it, covered nothing, and the folder may well hold files: an
+        // ignore rule in a parent folder, or a global one (a `*` in a
+        // dotfiles `.gitignore` above the folder), can leave every one of them
+        // out. So it is never `unchanged`, and says why, rather than reading
+        // as a clean check over zero files. A walk that stopped before its
+        // first file says that instead, and blames no ignore rule.
+        if compared == 0 && added.is_empty() && not_compared.is_empty() {
             not_compared.push(
                 "no file in it was in scope (an ignore rule, one in a parent folder or a global \
                  one included, may leave every file out)"
                     .to_string(),
             );
         }
+        let ignore_rules_changed = changed
+            .iter()
+            .chain(&added)
+            .chain(&removed)
+            .any(|path| IGNORE_FILE_NAMES.contains(&path.rsplit('/').next().unwrap_or(path)));
         let left_out: Vec<String> = self.left_out.union(&after.left_out).cloned().collect();
-        FolderCheck::from_lists(
+        let mut check = FolderCheck::from_lists(
             folder,
             compared,
             changed,
@@ -804,8 +956,23 @@ impl FolderSnapshot {
             removed,
             not_compared,
             left_out,
-        )
+        );
+        check.ignore_rules_changed = ignore_rules_changed;
+        check
     }
+}
+
+/// Up to [`UNREADABLE_LISTED`] of `keys` by path, with how many there are.
+fn listed_paths<'a>(keys: impl IntoIterator<Item = &'a Key>) -> (String, usize) {
+    let mut names: Vec<String> = keys.into_iter().map(path_of).collect();
+    let count = names.len();
+    let more = count.saturating_sub(UNREADABLE_LISTED);
+    names.truncate(UNREADABLE_LISTED);
+    let mut text = names.join(", ");
+    if more > 0 {
+        text.push_str(&format!(" and {more} more"));
+    }
+    (text, count)
 }
 
 /// The walk's per-entry rule, shared with the walker's threads.
@@ -813,7 +980,10 @@ struct EntryFilter {
     root: PathBuf,
     home: Option<PathBuf>,
     skip: Vec<PathBuf>,
-    left_out: Arc<Mutex<BTreeSet<String>>>,
+    /// The file system the working folder is on, when it can be told.
+    root_device: Option<u64>,
+    device_of: fn(&Path) -> Option<u64>,
+    pruned: Arc<Mutex<Pruned>>,
 }
 
 impl EntryFilter {
@@ -842,8 +1012,10 @@ impl EntryFilter {
             return false;
         }
         if crate::agents::workspace_summary::is_opaque_tree(path, self.home.as_deref()) {
+            self.record(|pruned| pruned.opaque.insert(key));
             return false;
         }
+        // A link is never a directory here: `follow_links(false)`.
         let is_dir = entry
             .file_type()
             .is_some_and(|file_type| file_type.is_dir());
@@ -851,13 +1023,25 @@ impl EntryFilter {
             let name = entry.file_name().to_string_lossy();
             let tagged = || path.join(CACHE_DIR_TAG).is_file();
             if FOLDER_CHECK_LEFT_OUT_NAMES.contains(&name.as_ref()) || tagged() {
-                if let Ok(mut left_out) = self.left_out.lock() {
-                    left_out.insert(name.into_owned());
-                }
+                self.record(|pruned| pruned.left_out.insert(name.into_owned()));
                 return false;
+            }
+            // After the rules above, so a dependency folder that is a mount
+            // is still left out by name; anything else on another file
+            // system is named as not compared.
+            if let (Some(root), Some(device)) = (self.root_device, (self.device_of)(path)) {
+                if device != root {
+                    self.record(|pruned| pruned.other_device.insert(key));
+                    return false;
+                }
             }
         }
         true
+    }
+
+    fn record(&self, write: impl FnOnce(&mut Pruned) -> bool) {
+        let mut pruned = self.pruned.lock().unwrap_or_else(|p| p.into_inner());
+        write(&mut pruned);
     }
 }
 
@@ -953,6 +1137,7 @@ pub async fn snapshot_folder(root: PathBuf, cancel: Option<CancellationToken>) -
             home.as_deref(),
             global_ignore.as_deref(),
             limits,
+            WalkSources::default(),
             &stop,
         )
     })
@@ -1088,12 +1273,22 @@ pub struct FolderCheck {
     /// [`FOLDER_CHECK_LISTED`]).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unlisted: usize,
-    /// What in scope was not compared, and why, in words.
+    /// What in scope was not compared, and why, in words: a stopped walk,
+    /// what could not be read, and the system or cloud-sync folders and the
+    /// folders on another disk found inside the folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_compared: Vec<String>,
-    /// Dependency and cache folders left out of scope, by name.
+    /// Dependency and cache folders left out of scope, by name. What every
+    /// check leaves out besides (ignored files, what links point to,
+    /// Biorouter's own folders, `.git` apart from `HEAD`, `config` and
+    /// `hooks`) is not listed here; the sentence names it every time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// An ignore file inside the folder changed, appeared or disappeared, so
+    /// a file listed as added or removed may only have moved into or out of
+    /// an ignore rule.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_rules_changed: bool,
     /// Why the folder was not compared at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_checked: Option<String>,
@@ -1116,6 +1311,7 @@ impl FolderCheck {
             unlisted: 0,
             not_compared: Vec::new(),
             left_out: Vec::new(),
+            ignore_rules_changed: false,
             not_checked: Some(why),
         }
     }
@@ -1151,20 +1347,24 @@ impl FolderCheck {
             unlisted,
             not_compared,
             left_out,
+            ignore_rules_changed: false,
             not_checked: None,
         }
     }
 
-    /// What was out of scope, as a clause after the count.
+    /// What was out of scope, as a clause after the count. The fixed part is
+    /// what every walk leaves out by rule ([`FolderSnapshot`]), named every
+    /// time so "no file changed" is never read as covering it; the dependency
+    /// and cache folders this walk met are named between.
     fn scope(&self) -> String {
-        if self.left_out.is_empty() {
-            "; ignored files were left out".to_string()
-        } else {
-            format!(
-                "; ignored files and {} were left out",
-                self.left_out.join(", ")
-            )
-        }
+        let mut items = vec!["ignored files".to_string()];
+        items.extend(self.left_out.iter().cloned());
+        items.push("what links point to".to_string());
+        items.push("Biorouter's own folders".to_string());
+        format!(
+            "; {} and .git apart from HEAD, config and hooks were left out",
+            items.join(", ")
+        )
     }
 
     /// The sentence the parent's model reads.
@@ -1216,12 +1416,18 @@ impl FolderCheck {
             String::new()
         };
         let noun = if total == 1 { "file" } else { "files" };
+        let rules = if self.ignore_rules_changed {
+            " An ignore file in the folder changed too, so a file listed as added or removed may \
+             only have moved into or out of an ignore rule."
+        } else {
+            ""
+        };
         format!(
             "Working folder check: {total} {noun} in {} changed while the subagent ran: {}{more} \
              ({} files compared{scope}). The subagent held no tool that writes, so this chat, \
              another subagent or another program changed them, or one of its tools wrote \
              although it is marked read-only. Check them before relying on its \
-             result.{incomplete}",
+             result.{rules}{incomplete}",
             self.folder,
             parts.join("; "),
             self.files_compared

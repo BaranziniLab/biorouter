@@ -700,7 +700,7 @@ async fn compare_folder(
 /// refuse such an extension's tools anyway; the sweep keeps it out of Code
 /// Execution's catalogue and the records. Returns the extensions the child
 /// really holds, for the records built from them.
-async fn install_preset_clamp(
+pub(crate) async fn install_preset_clamp(
     agent: &Agent,
     session_id: &str,
     preset: crate::agents::subagent_presets::SpawnPreset,

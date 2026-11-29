@@ -10544,6 +10544,16 @@ impl Agent {
 
     /// Check if a tool is a frontend tool
     pub async fn is_frontend_tool(&self, name: &str) -> bool {
+        // J-P03: a preset child's Frontend tool outside its clamp is no
+        // Frontend tool, so a call to it takes the ordinary route, where
+        // dispatch refuses it, rather than being handed to the frontend,
+        // which no clamp check is on.
+        if self
+            .spawn_tool_clamp()
+            .is_some_and(|clamp| !clamp.offers(name))
+        {
+            return false;
+        }
         self.frontend_tools.lock().await.contains_key(name)
     }
 

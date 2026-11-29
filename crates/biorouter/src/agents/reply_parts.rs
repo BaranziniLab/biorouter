@@ -1060,8 +1060,10 @@ impl Agent {
         // J-P03: `list_tools` applied a preset child's clamp already, and a
         // Frontend tool joins after it, so it is asked here too. A preset child
         // holds none today (`Agent::add_extension` refuses one once the clamp
-        // is set, and dispatch refuses an unclamped name), so this only keeps
-        // "offered its fixed tools and nothing else" from depending on that.
+        // is set, and `is_frontend_tool` answers no for an unclamped name, so
+        // a call to one is routed to dispatch, which refuses it), so this only
+        // keeps "offered its fixed tools and nothing else" from depending on
+        // that.
         let clamp = self.spawn_tool_clamp();
         tools.extend(
             frontend_tools
@@ -2183,6 +2185,7 @@ mod tests {
             "an unclamped agent offers its Frontend tool: {:?}",
             names(&before)
         );
+        assert!(agent.is_frontend_tool("page__click").await);
 
         let listed = agent.list_tools(&session.id, None).await;
         let clamp = ToolClamp::for_preset(
@@ -2201,6 +2204,12 @@ mod tests {
             names(&after)
         );
         assert_eq!(agent.callable_tool_count(&session.id).await?, after.len());
+        // And a call to it is not handed to the frontend, which no clamp
+        // check is on: it takes the ordinary route, where dispatch refuses it.
+        assert!(
+            !agent.is_frontend_tool("page__click").await,
+            "a preset child routes no unclamped call to the frontend"
+        );
         Ok(())
     }
 

@@ -730,7 +730,7 @@ Subagent started in the background (handle `…`, session `…`). It keeps worki
 
 Every workspace tool takes the child's **session id**, not the registry handle id.
 
-A spawn with a `preset` appends one sentence to that immediate answer naming the preset and saying nothing can be added to the child later (`SpawnPreset::parent_note`), after any note on what the privacy tier dropped. A `read_only` child's settled result, the one `workspace_watch` returns, carries a `folder_check`: the working folder compared before and after its run, as a structured field and as one sentence in the text (`FolderCheck::sentence`). It names the files that changed, appeared or disappeared, and when it could not compare everything in scope it says what it missed and never reads "no file changed".
+A spawn with a `preset` appends one sentence to that immediate answer naming the preset and saying nothing can be added to the child later (`SpawnPreset::parent_note`), after any note on what the privacy tier dropped. A `read_only` child's settled result carries a folder check: the working folder compared before and after its run. `workspace_watch` shows it as one sentence in its text (`FolderCheck::sentence`) and has no structured field for it. The structured `folder_check` field is on the `SubagentResult`, which a blocking spawn returns as its structured content and which the handle's snapshot (`HandleSnapshot.result`) holds. The sentence names the files that changed, appeared or disappeared and, every time, what the check leaves out by rule; when it could not compare everything in scope it says what it missed and never reads "no file changed".
 
 ### False success: a tab announcement the renderer refused
 

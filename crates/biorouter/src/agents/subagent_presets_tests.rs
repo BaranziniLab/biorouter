@@ -5,8 +5,14 @@
 //! the calls it made, so none of them depends on how the presets are
 //! implemented. The door tests (`a_preset_child_cannot_turn_on_*`,
 //! `another_chat_cannot_add_*`, `an_ext_marker_cannot_attach_*`) fail on a
-//! tree without the presets, where the `preset` field is ignored and each door
-//! attaches the extension.
+//! tree without the presets, where the `preset` field is ignored. Door 1's
+//! enable then reaches the extension's start and door 3's marker attaches
+//! Todo. Door 2 is narrower: its add, aimed at a probe extension the test
+//! registers so the lookup finds it, gets past every check to the write of
+//! the child's saved roster, which refuses every subagent row, as its
+//! control spawn without a preset shows. So against a finished child that
+//! test pins only the up-front refusal; a live child's add is refused by its
+//! sealed agent (`a_clamped_agent_refuses_every_way_to_attach_a_tool`).
 
 use super::*;
 use crate::agents::subagent_presets::SEALED_REFUSAL;
@@ -506,13 +512,13 @@ fn a_read_only_childs_text_editor_may_view_and_nothing_else() {
 async fn read_only_text_editor_may_view_and_nothing_else() {
     let working = tempfile::TempDir::new().unwrap();
     let root = std::fs::canonicalize(working.path()).unwrap();
-    let notes = root.join("notes.md");
+    let notes = root.join("notes.verifier-fixture");
     std::fs::write(&notes, "VIEWED-CONTENT-7f3a").unwrap();
     let path = |name: &str| root.join(name).to_string_lossy().into_owned();
     let child = Arc::new(ScriptedChild::calling(vec![
         (
             "developer__text_editor",
-            json!({ "command": "view", "path": path("notes.md") }),
+            json!({ "command": "view", "path": path("notes.verifier-fixture") }),
         ),
         (
             "developer__text_editor",
@@ -522,7 +528,7 @@ async fn read_only_text_editor_may_view_and_nothing_else() {
             "developer__text_editor",
             json!({
                 "command": "str_replace",
-                "path": path("notes.md"),
+                "path": path("notes.verifier-fixture"),
                 "old_str": "VIEWED",
                 "new_str": "EDITED",
             }),
@@ -531,14 +537,14 @@ async fn read_only_text_editor_may_view_and_nothing_else() {
             "developer__text_editor",
             json!({
                 "command": "insert",
-                "path": path("notes.md"),
+                "path": path("notes.verifier-fixture"),
                 "insert_line": 0,
                 "new_str": "INSERTED",
             }),
         ),
         (
             "developer__text_editor",
-            json!({ "command": "undo_edit", "path": path("notes.md") }),
+            json!({ "command": "undo_edit", "path": path("notes.verifier-fixture") }),
         ),
         // An absolute path: a live child's Developer runs in the process
         // directory, not this folder, so a relative one would land elsewhere.
@@ -609,10 +615,14 @@ async fn read_only_text_editor_may_view_and_nothing_else() {
 #[serial_test::serial(workspace_services)]
 async fn a_read_only_child_reports_a_change_to_the_working_folder() {
     let working = tempfile::TempDir::new().unwrap();
-    std::fs::write(working.path().join("notes.md"), "the claims").unwrap();
-    std::fs::write(working.path().join("results.csv"), "a,b\n1,2\n").unwrap();
+    std::fs::write(working.path().join("notes.verifier-fixture"), "the claims").unwrap();
+    std::fs::write(
+        working.path().join("results.verifier-fixture"),
+        "a,b\n1,2\n",
+    )
+    .unwrap();
     let child = Arc::new(ScriptedChild {
-        write_into: Some(working.path().join("results.csv")),
+        write_into: Some(working.path().join("results.verifier-fixture")),
         ..ScriptedChild::default()
     });
     let spawned = spawn(
@@ -627,11 +637,16 @@ async fn a_read_only_child_reports_a_change_to_the_working_folder() {
         .as_ref()
         .and_then(|value| value.get("folder_check"))
         .unwrap_or_else(|| panic!("the result carries a folder check: {finished:?}"));
-    assert_eq!(check["changed"], json!(["results.csv"]), "{check}");
+    assert_eq!(
+        check["changed"],
+        json!(["results.verifier-fixture"]),
+        "{check}"
+    );
     assert_eq!(check["unchanged"], json!(false), "{check}");
     let text = format!("{:?}", finished.content);
     assert!(
-        text.contains("results.csv") && text.contains("changed while the subagent ran"),
+        text.contains("results.verifier-fixture")
+            && text.contains("changed while the subagent ran"),
         "the parent's text names the change: {text}"
     );
 
@@ -655,9 +670,13 @@ async fn a_read_only_child_reports_a_change_to_the_working_folder() {
 #[serial_test::serial(workspace_services)]
 async fn a_background_read_only_spawn_reports_its_folder_check_to_the_parent() {
     let working = tempfile::TempDir::new().unwrap();
-    std::fs::write(working.path().join("results.csv"), "a,b\n1,2\n").unwrap();
+    std::fs::write(
+        working.path().join("results.verifier-fixture"),
+        "a,b\n1,2\n",
+    )
+    .unwrap();
     let child = Arc::new(ScriptedChild {
-        write_into: Some(working.path().join("results.csv")),
+        write_into: Some(working.path().join("results.verifier-fixture")),
         ..ScriptedChild::default()
     });
     let spawned = spawn_with(
@@ -681,10 +700,11 @@ async fn a_background_read_only_spawn_reports_its_folder_check_to_the_parent() {
         .folder_check
         .as_ref()
         .expect("a background verifier's result carries the check");
-    assert_eq!(check.changed, ["results.csv"], "{check:?}");
+    assert_eq!(check.changed, ["results.verifier-fixture"], "{check:?}");
     let watched = settled.to_agent_text();
     assert!(
-        watched.contains("results.csv") && watched.contains("changed while the subagent ran"),
+        watched.contains("results.verifier-fixture")
+            && watched.contains("changed while the subagent ran"),
         "what workspace_watch shows the parent names the change: {watched}"
     );
     let offered = child.first_offer();
@@ -778,6 +798,25 @@ async fn every_preset_holds_on_the_background_path() {
     }
 }
 
+/// Removes a probe extension's config entry on every exit.
+struct RemoveEntry(String);
+impl Drop for RemoveEntry {
+    fn drop(&mut self) {
+        crate::config::extensions::remove_extension(&self.0);
+    }
+}
+
+/// Registers `config` as an installed, enabled extension, under a name no
+/// other test uses, until the guard drops.
+fn register_probe(config: crate::agents::ExtensionConfig) -> RemoveEntry {
+    let key = config.key();
+    crate::config::extensions::set_extension(crate::config::extensions::ExtensionEntry {
+        enabled: true,
+        config,
+    });
+    RemoveEntry(key)
+}
+
 /// Door 1, failing first: a child holding the Extension Manager cannot turn
 /// an extension on with `manage_extensions`. Without the presets the call
 /// reaches the extension's start (and fails only because the fixture's
@@ -794,17 +833,7 @@ async fn a_preset_child_cannot_turn_on_an_extension_with_the_extension_manager()
         5_u64,
     );
     let key = config.key();
-    crate::config::extensions::set_extension(crate::config::extensions::ExtensionEntry {
-        enabled: true,
-        config,
-    });
-    struct RemoveEntry(String);
-    impl Drop for RemoveEntry {
-        fn drop(&mut self) {
-            crate::config::extensions::remove_extension(&self.0);
-        }
-    }
-    let _remove = RemoveEntry(key.clone());
+    let _remove = register_probe(config);
 
     let working = tempfile::TempDir::new().unwrap();
     let child = Arc::new(ScriptedChild::calling(vec![(
@@ -840,11 +869,72 @@ async fn a_preset_child_cannot_turn_on_an_extension_with_the_extension_manager()
     );
 }
 
-/// Door 2, failing first: another chat's `workspace_set_tools` cannot add an
-/// extension to a preset child, and is told why before anything changes.
+/// Door 2: another chat's `workspace_set_tools` cannot add an extension to a
+/// preset child, and is told why before anything changes. The extension is a
+/// probe registered as installed, so the lookup is not what refuses it: the
+/// same call on an ordinary finished child gets through to the write of its
+/// saved roster, which refuses every subagent row (the control below), and
+/// that is what a preset child got on a tree without presets. A live child's
+/// add is refused by its sealed agent, which the agent tests pin.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial(workspace_services)]
 async fn another_chat_cannot_add_tools_to_a_preset_child() {
+    let _pinned = crate::test_sandbox::pin_sandbox_path_root();
+    let name = format!("PresetSetToolsProbe{}", uuid::Uuid::new_v4().simple());
+    let _remove = register_probe(crate::agents::ExtensionConfig::stdio(
+        name.as_str(),
+        "biorouter-preset-set-tools-probe-is-not-a-command",
+        "a probe",
+        5_u64,
+    ));
+    let add_to = |spawned: &Spawned, child: String| {
+        let client = crate::agents::workspace_extension::WorkspaceClient::new(
+            crate::agents::extension::PlatformExtensionContext {
+                extension_manager: None,
+                session_manager: spawned.sm.clone(),
+            },
+        )
+        .unwrap();
+        let arguments = json!({ "session_id": child, "add_extensions": [name.clone()] });
+        let parent = spawned.parent.clone();
+        async move {
+            crate::agents::mcp_client::McpClientTrait::call_tool(
+                &client,
+                "workspace_set_tools",
+                arguments.as_object().cloned(),
+                crate::agents::mcp_client::McpMeta::new(
+                    parent,
+                    crate::privacy::CallCapability::for_test(
+                        crate::privacy::ProviderTier::Public,
+                        true,
+                    ),
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("the tool answers")
+        }
+    };
+
+    // The control: for an ordinary child the call passes the lookup and
+    // every gate, and stops only at the saved roster, which no subagent's
+    // grants may change.
+    let working = tempfile::TempDir::new().unwrap();
+    let ordinary = spawn(
+        Arc::new(ScriptedChild::default()),
+        json!({ "instructions": "Look up the cohort.", "extensions": ["Chat Recall"] }),
+        working.path(),
+    )
+    .await;
+    ordinary.result.as_ref().expect("the spawn runs");
+    let child = ordinary.child().await;
+    let result = add_to(&ordinary, child.id.clone()).await;
+    let text = text_of(&result);
+    assert!(
+        text.contains("failed to persist extension state") && !text.contains("preset"),
+        "an ordinary child's add reaches the roster write: {text}"
+    );
+
     let working = tempfile::TempDir::new().unwrap();
     let spawned = spawn(
         Arc::new(ScriptedChild::default()),
@@ -858,26 +948,7 @@ async fn another_chat_cannot_add_tools_to_a_preset_child() {
     .await;
     spawned.result.as_ref().expect("the spawn runs");
     let child = spawned.child().await;
-    let client = crate::agents::workspace_extension::WorkspaceClient::new(
-        crate::agents::extension::PlatformExtensionContext {
-            extension_manager: None,
-            session_manager: spawned.sm.clone(),
-        },
-    )
-    .unwrap();
-    let arguments = json!({ "session_id": child.id, "add_extensions": ["Todo"] });
-    let result = crate::agents::mcp_client::McpClientTrait::call_tool(
-        &client,
-        "workspace_set_tools",
-        arguments.as_object().cloned(),
-        crate::agents::mcp_client::McpMeta::new(
-            spawned.parent.clone(),
-            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true),
-        ),
-        CancellationToken::new(),
-    )
-    .await
-    .expect("the tool answers");
+    let result = add_to(&spawned, child.id.clone()).await;
     let text = text_of(&result);
     assert_eq!(result.is_error, Some(true), "{text}");
     assert!(

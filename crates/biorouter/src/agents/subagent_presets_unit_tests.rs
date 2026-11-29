@@ -255,6 +255,29 @@ fn a_read_only_clamp_grants_none_of_biorouter_copilots_tools() {
     assert_eq!(granted(&every).len(), offered.len());
 }
 
+/// Some models strip the prefix of a Code Execution tool, and dispatch adds it
+/// back (`ExtensionManager::prefixed_tool_name`). A child that holds Code
+/// Execution is not told `execute_code` is unavailable, one that does not is
+/// still refused, and no other unprefixed name is read as anyone's tool.
+#[test]
+fn an_unprefixed_code_execution_call_is_judged_under_its_prefixed_name() {
+    let holds = ToolClamp::for_preset(SpawnPreset::OnlyExtensions, &offered(), &loaded());
+    assert!(holds.offers("code_execution__execute_code"));
+    assert_eq!(holds.refusal("execute_code", None), None);
+    assert!(
+        holds.refusal("search", None).is_some(),
+        "lab__search is not `search`"
+    );
+
+    let lacks = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered(), &loaded());
+    assert!(!lacks.offers("code_execution__execute_code"));
+    let refused = lacks.refusal("execute_code", None).expect("not held");
+    assert!(
+        refused.contains("`execute_code` is not available to this subagent"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn a_stored_clamp_round_trips_and_a_forged_one_is_refused() {
     let clamp = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered(), &loaded());
@@ -291,9 +314,28 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-/// A walk with no home, no global ignore file and the given limits.
+/// No ignore file from outside the folder: neither a developer's global git
+/// excludes (a `*.csv` there is common on data machines) nor one above the
+/// temporary folder can change what a test compares.
+fn hermetic() -> WalkSources {
+    WalkSources {
+        outer_ignores: false,
+        ..WalkSources::default()
+    }
+}
+
+/// A walk with no home, no global ignore file, no outer ignore rules and the
+/// given limits.
 fn take(root: &Path, limits: FolderLimits) -> FolderSnapshot {
-    FolderSnapshot::take_with(root, &[], None, None, limits, &AtomicBool::new(false))
+    FolderSnapshot::take_with(
+        root,
+        &[],
+        None,
+        None,
+        limits,
+        hermetic(),
+        &AtomicBool::new(false),
+    )
 }
 
 fn snap(root: &Path) -> FolderSnapshot {
@@ -318,8 +360,12 @@ fn an_untouched_folder_compares_unchanged() {
     assert!(check.complete);
     let sentence = check.sentence();
     assert!(sentence.contains("no file in"), "{sentence}");
+    // What every check leaves out is named every time, so "no file changed"
+    // is never read as covering it.
     assert!(
-        sentence.contains("ignored files were left out"),
+        sentence.contains(
+            "(2 files compared; ignored files, what links point to, Biorouter's own folders and .git apart from HEAD, config and hooks were left out)"
+        ),
         "{sentence}"
     );
 }
@@ -373,6 +419,7 @@ fn biorouters_own_writes_and_git_internals_are_not_reported_but_git_head_and_hoo
             None,
             None,
             FolderLimits::default(),
+            hermetic(),
             &AtomicBool::new(false),
         )
     };
@@ -387,6 +434,14 @@ fn biorouters_own_writes_and_git_internals_are_not_reported_but_git_head_and_hoo
     write(&own.join("sessions.db"), "2");
     let check = before.compare(&take_skipping(std::slice::from_ref(&own)));
     assert!(check.unchanged, "{check:?}");
+    // Left out by rule, and the sentence says so: it is not "unchanged" over
+    // paths it never compared without naming them.
+    let sentence = check.sentence();
+    assert!(
+        sentence.contains("Biorouter's own folders")
+            && sentence.contains(".git apart from HEAD, config and hooks were left out"),
+        "{sentence}"
+    );
 
     write(&dir.path().join(".git/hooks/pre-commit"), "#!/bin/sh\n");
     write(&dir.path().join(".git/HEAD"), "ref: refs/heads/other\n");
@@ -468,7 +523,7 @@ fn a_dependency_folder_cannot_starve_the_source_of_the_check() {
     assert_eq!(check.left_out, ["build", "node_modules"], "{check:?}");
     let sentence = check.sentence();
     assert!(
-        sentence.contains("ignored files and build, node_modules were left out"),
+        sentence.contains("ignored files, build, node_modules, what links point to, Biorouter's own folders and .git apart from HEAD, config and hooks were left out"),
         "{sentence}"
     );
 }
@@ -513,10 +568,15 @@ fn a_walk_out_of_time_says_what_it_did_not_reach() {
     };
     let check = take(dir.path(), limits).compare(&take(dir.path(), limits));
     assert!(!check.unchanged && !check.complete, "{check:?}");
+    let sentence = check.sentence();
     assert!(
-        check.sentence().contains("took longer than 0 seconds"),
-        "{}",
-        check.sentence()
+        sentence.contains("took longer than 0 seconds"),
+        "{sentence}"
+    );
+    // It stopped before its first file; no ignore rule is blamed for that.
+    assert!(
+        !sentence.contains("no file in it was in scope"),
+        "{sentence}"
     );
 }
 
@@ -552,8 +612,21 @@ fn a_check_that_compared_no_file_never_reads_as_unchanged() {
     let dir = parent.path().join("work");
     write(&dir.join("notes.md"), "1");
     let empty = tempfile::tempdir().unwrap();
+    // The outer ignore rules on, as in production: the parent's `*` is the
+    // point.
+    let with_outer = |root: &Path| {
+        FolderSnapshot::take_with(
+            root,
+            &[],
+            None,
+            None,
+            FolderLimits::default(),
+            WalkSources::default(),
+            &AtomicBool::new(false),
+        )
+    };
     for root in [dir.as_path(), empty.path()] {
-        let check = snap(root).compare(&snap(root));
+        let check = with_outer(root).compare(&with_outer(root));
         assert_eq!(check.files_compared, 0, "{check:?}");
         assert!(!check.unchanged && !check.complete, "{check:?}");
         let sentence = check.sentence();
@@ -619,6 +692,7 @@ fn the_home_folder_a_root_and_opaque_trees_are_not_walked() {
             Some(&canonical_home),
             None,
             FolderLimits::default(),
+            hermetic(),
             &AtomicBool::new(false),
         )
     };
@@ -640,12 +714,140 @@ fn the_home_folder_a_root_and_opaque_trees_are_not_walked() {
         assert!(why.contains(expected), "{root:?}: {why}");
     }
 
-    // And an opaque tree inside an ordinary folder is pruned, not walked.
+    // And an opaque tree inside an ordinary folder is pruned, not walked,
+    // and named as not compared: the folder's own files may sit there, so
+    // the check is never `unchanged` over it.
     let project = tempfile::tempdir().unwrap();
     write(&project.path().join("Mobile Documents/doc.txt"), "x");
     write(&project.path().join("notes.md"), "x");
-    let check = snap(project.path()).compare(&snap(project.path()));
+    let before = snap(project.path());
+    write(&project.path().join("Mobile Documents/doc.txt"), "changed");
+    let check = before.compare(&snap(project.path()));
     assert_eq!(check.files_compared, 1, "{check:?}");
+    assert!(!check.unchanged && !check.complete, "{check:?}");
+    let sentence = check.sentence();
+    assert!(
+        sentence.contains(
+            "Mobile Documents is a system or cloud-sync folder whose reads can stop answering, \
+             so what is in it was not compared"
+        ) && !sentence.contains("no file in"),
+        "{sentence}"
+    );
+}
+
+/// The device a test pretends a folder named `mounted` is on: another one
+/// than everything else.
+fn pretend_mounted(path: &Path) -> Option<u64> {
+    if path.file_name().is_some_and(|name| name == "mounted") {
+        Some(2)
+    } else {
+        Some(1)
+    }
+}
+
+/// A folder on another file system inside the working folder is never
+/// descended into, and is named as not compared, so a change there can never
+/// read as "no file changed". The entries after it, in it and in its parent,
+/// are still compared.
+#[test]
+fn a_folder_on_another_disk_is_named_and_never_reads_as_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("a.md"), "a");
+    write(&dir.path().join("mounted/data.txt"), "d");
+    write(&dir.path().join("sub/mounted/deep.txt"), "d");
+    write(&dir.path().join("sub/zz.md"), "z");
+    write(&dir.path().join("z.md"), "z");
+    let sources = WalkSources {
+        device_of: pretend_mounted,
+        ..hermetic()
+    };
+    let take = || {
+        FolderSnapshot::take_with(
+            dir.path(),
+            &[],
+            None,
+            None,
+            FolderLimits::default(),
+            sources,
+            &AtomicBool::new(false),
+        )
+    };
+    let before = take();
+    write(&dir.path().join("mounted/data.txt"), "changed on the share");
+    let check = before.compare(&take());
+    assert_eq!(
+        check.files_compared, 3,
+        "a.md, sub/zz.md and z.md: {check:?}"
+    );
+    assert!(!check.unchanged && !check.complete, "{check:?}");
+    let sentence = check.sentence();
+    assert!(
+        sentence.contains(
+            "mounted, sub/mounted are on another disk or a network share, so what is in them \
+             was not compared"
+        ) && !sentence.contains("no file in"),
+        "{sentence}"
+    );
+
+    // The entries after a pruned folder are still walked: a change there is
+    // found.
+    write(&dir.path().join("sub/zz.md"), "changed");
+    write(&dir.path().join("z.md"), "changed");
+    let check = before.compare(&take());
+    assert_eq!(check.changed, ["sub/zz.md", "z.md"], "{check:?}");
+}
+
+/// A file whose size reads but whose content does not is named as unreadable,
+/// never compared by size and time alone without a word.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_content_cannot_be_read_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("open.md"), "o");
+    let locked = dir.path().join("locked.csv");
+    write(&locked, "secret");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&locked).is_ok() {
+        // Running as a user the mode does not stop (root): nothing to test.
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let check = snap(dir.path()).compare(&snap(dir.path()));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(check.files_compared, 1, "{check:?}");
+    assert!(!check.unchanged && !check.complete, "{check:?}");
+    assert!(
+        check.sentence().contains("locked.csv could not be read"),
+        "{}",
+        check.sentence()
+    );
+}
+
+/// An ignore file that changed while the subagent ran can make a file read as
+/// added or removed only because a rule moved, and the sentence says so.
+#[test]
+fn a_changed_ignore_file_is_said_to_explain_added_and_removed_files() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("notes.md"), "n");
+    write(&dir.path().join("run.log"), "still here");
+    let before = snap(dir.path());
+    write(&dir.path().join(".gitignore"), "run.log\n");
+    let check = before.compare(&snap(dir.path()));
+    assert_eq!(check.added, [".gitignore"], "{check:?}");
+    assert_eq!(check.removed, ["run.log"], "{check:?}");
+    assert!(check.ignore_rules_changed, "{check:?}");
+    assert!(
+        check.sentence().contains(
+            "An ignore file in the folder changed too, so a file listed as added or removed \
+             may only have moved into or out of an ignore rule."
+        ),
+        "{}",
+        check.sentence()
+    );
+
+    let quiet = snap(dir.path()).compare(&snap(dir.path()));
+    assert!(!quiet.ignore_rules_changed, "{quiet:?}");
 }
 
 /// The wait for a walk is bounded: a walk that never returns is given up on,

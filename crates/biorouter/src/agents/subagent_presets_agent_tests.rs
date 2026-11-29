@@ -286,7 +286,50 @@ async fn a_clamped_managers_dispatch_refuses_every_tool_outside_the_clamp() {
         .await;
     assert!(
         !agent.extension_manager.is_extension_enabled("lab").await,
-        "what was turned off cannot come back"
+        "what was turned off cannot come back while this agent lives (a cold restore returns \
+         the child to the set it started with, which is within its clamp)"
+    );
+}
+
+/// The sweep in `install_preset_clamp`: once the clamp is sealed, every
+/// extension the manager holds that the clamp keeps nothing of is unloaded,
+/// here one this spawn did not grant (as another chat's `workspace_set_tools`
+/// could add between registration and the seal), so Code Execution's
+/// catalogue and the records never list it. The clamp refuses its tools
+/// either way.
+#[tokio::test]
+async fn installing_a_preset_unloads_what_its_clamp_keeps_nothing_of() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let sm = Arc::new(SessionManager::new(temp.path().to_path_buf()));
+    let session = child(&sm, temp.path()).await;
+    let agent = agent(&sm);
+    agent.add_extension(bundled("chatrecall")).await.unwrap();
+    agent.add_extension(bundled("todo")).await.unwrap();
+    assert!(agent.extension_manager.is_extension_enabled("todo").await);
+
+    let (kept, clamp) = crate::agents::subagent_handler::install_preset_clamp(
+        &agent,
+        &session.id,
+        SpawnPreset::ReadOnly,
+        vec![bundled("chatrecall")],
+    )
+    .await
+    .unwrap();
+    assert!(agent.extension_manager.is_sealed());
+    assert!(!clamp.keeps_extension("todo"));
+    assert!(
+        !agent.extension_manager.is_extension_enabled("todo").await,
+        "the extension the clamp keeps nothing of was unloaded"
+    );
+    assert!(
+        agent
+            .extension_manager
+            .is_extension_enabled("chatrecall")
+            .await
+    );
+    assert_eq!(
+        kept.iter().map(extension_key).collect::<Vec<_>>(),
+        ["chatrecall"]
     );
 }
 
