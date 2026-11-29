@@ -94,7 +94,9 @@ function mockElectron(
   const download = options.download ?? (async () => ({ path: '/tmp/playwright.brxt' }));
   const validate =
     options.validate ?? (async () => ({ manifest: manifestWith([]), skillsPreview: [] }));
-  const install = options.install ?? (async () => ({ installDir: '/ext/playwrightagent' }));
+  const install =
+    options.install ??
+    (async () => ({ installDir: '/ext/playwrightagent', manifest: manifestWith([]) }));
   const electron = {
     downloadRegistryAsset: vi.fn(download),
     validateBrxtBundle: vi.fn(validate),

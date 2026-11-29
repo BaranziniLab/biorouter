@@ -60,19 +60,22 @@ pub fn set_session_always_confirm(session: &crate::session::Session, tools: &[St
 /// Whether `tool_name` must be put to a person before it runs in `session`,
 /// whatever the permission mode ([`set_session_always_confirm`]).
 ///
-/// Names are compared by their current spelling
-/// ([`crate::config::extension_renames::current_tool_name`]), so an
-/// application whose manifest still names a tool by its extension's old id
-/// keeps asking before the renamed tool runs.
+/// A confirmation is a restriction, so a listed tool covers every spelling of
+/// it under any id of its rename
+/// ([`crate::config::extension_renames::tool_name_spellings`]): an application
+/// whose manifest still names a tool by its extension's old id keeps asking
+/// before the renamed tool runs, and still does while both ids are configured.
 pub fn session_always_confirms(session: &crate::session::Session, tool_name: &str) -> bool {
-    use crate::config::extension_renames::current_tool_name;
     let map = SESSION_ALWAYS_CONFIRM
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let wanted = current_tool_name(tool_name);
+    let spellings = crate::config::extension_renames::tool_name_spellings(tool_name);
     map.get(&session.id).is_some_and(|entry| {
         entry.created_at == session.created_at
-            && entry.tools.iter().any(|t| current_tool_name(t) == wanted)
+            && entry
+                .tools
+                .iter()
+                .any(|t| spellings.iter().any(|spelling| spelling == t))
     })
 }
 
@@ -174,8 +177,11 @@ impl PermissionManager {
     /// applying after it. When two spellings disagree, the more restrictive one
     /// wins: that can only happen when an older build, which knows only the old
     /// name, wrote one of them, and a deny must never be lost to the rename
-    /// (I4). A tool of an extension that was never renamed has one spelling and
-    /// is judged exactly as before.
+    /// (I4). While both ids of a rename are configured (two installs), a deny
+    /// or an ask under either spelling still judges the tool, and an allow only
+    /// under its exact name, so a second install never lifts a restriction and
+    /// never lends one install's allow to the other. A tool of an extension
+    /// that was never renamed has one spelling and is judged exactly as before.
     fn get_permission(&self, name: &str, principal_name: &str) -> Option<PermissionLevel> {
         let map = self.permission_map.read().unwrap();
         // Check if the permission category exists in the map
@@ -193,12 +199,20 @@ impl PermissionManager {
                 None
             }
         };
+        // Every spelling under every id of a rename, so a restriction is never
+        // lost; an allow counts only under a spelling `tool_name_aliases`
+        // gives, which is the exact name alone while both ids are configured
+        // (`tool_name_spellings`).
+        let allow_spellings = crate::config::extension_renames::tool_name_aliases(principal_name);
         let mut found: Option<PermissionLevel> = level_of(principal_name);
-        for alias in crate::config::extension_renames::tool_name_aliases(principal_name) {
+        for alias in crate::config::extension_renames::tool_name_spellings(principal_name) {
             if alias.as_ref() == principal_name {
                 continue;
             }
             if let Some(level) = level_of(&alias) {
+                if level == PermissionLevel::AlwaysAllow && !allow_spellings.contains(&alias) {
+                    continue;
+                }
                 if found
                     .as_ref()
                     .is_none_or(|held| restrictiveness(&level) > restrictiveness(held))
@@ -288,12 +302,27 @@ impl PermissionManager {
     /// extension dropped another's choices, its denies included. And an id
     /// still configured keeps its choices: both ids installed is a conflict the
     /// rename move leaves alone, with both entries loaded.
+    ///
+    /// ⚠ **While another id of the rename stays configured, a removal drops
+    /// only allows.** The start move never rewrites `permission.yaml`, so a
+    /// deny or an ask written before the rename is spelled with the old id and
+    /// judges the current id's tools through the aliases. When an older build
+    /// reinstalled the old id beside the moved install and the person removes
+    /// that second install (what the both-ids notice advises), its spelling's
+    /// restrictions are the ones written for the install that stays, so they
+    /// stay; its allows go, because once one id is left an allow under either
+    /// spelling answers for the survivor, and an allow given to the removed
+    /// install must not.
     pub(crate) fn remove_extension_choices(
         &self,
         extension_name: &str,
         still_configured: &[String],
     ) {
-        let prefixes: Vec<String> = crate::config::extension_renames::all_keys(extension_name)
+        let ids = crate::config::extension_renames::all_keys(extension_name);
+        let another_id_stays = ids
+            .iter()
+            .any(|key| *key != extension_name && still_configured.iter().any(|c| c == key));
+        let prefixes: Vec<String> = ids
             .into_iter()
             .chain(std::iter::once(extension_name))
             .filter(|key| *key == extension_name || !still_configured.iter().any(|c| c == key))
@@ -305,8 +334,10 @@ impl PermissionManager {
         let mut map = self.permission_map.write().unwrap();
         for permission_config in map.values_mut() {
             permission_config.always_allow.retain(kept);
-            permission_config.ask_before.retain(kept);
-            permission_config.never_allow.retain(kept);
+            if !another_id_stays {
+                permission_config.ask_before.retain(kept);
+                permission_config.never_allow.retain(kept);
+            }
         }
 
         match serde_yaml::to_string(&*map) {
@@ -474,6 +505,25 @@ user:
 
         set_session_always_confirm(&app_chat, &[]);
         assert!(!session_always_confirms(&app_chat, "developer__shell"));
+    }
+
+    /// A required confirmation is a restriction: while both ids are configured
+    /// (two installs), an application that asks before `gptragent__r` still
+    /// asks before `gptr__r`. Measured before the fix: it did not.
+    #[tokio::test]
+    async fn with_both_ids_configured_an_always_confirm_covers_both_spellings() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let app_chat = chat("perm-always-confirm-held");
+                set_session_always_confirm(&app_chat, &["gptragent__r".to_string()]);
+                assert!(session_always_confirms(&app_chat, "gptr__r"));
+                assert!(session_always_confirms(&app_chat, "gptragent__r"));
+                assert!(!session_always_confirms(&app_chat, "gptr__inspect"));
+                set_session_always_confirm(&app_chat, &[]);
+            },
+        )
+        .await;
     }
 
     /// A chat that reuses a deleted chat's id is a different chat: it was
@@ -660,6 +710,35 @@ smart_approve:
             .contains(&"gptragent__inspect".to_string()));
     }
 
+    /// The person removes the second install, as the both-ids notice advises,
+    /// and keeps `gptr`. The start move never rewrites `permission.yaml`, so a
+    /// restriction written before the rename is spelled `gptragent__r` and
+    /// judges `gptr__r` through the aliases. Removing `gptragent` while `gptr`
+    /// stays configured keeps that id's restrictions (a deny and an ask) and
+    /// drops only its allows, which would otherwise start answering for
+    /// `gptr__r` once one id is left. Measured before the fix: `None`.
+    #[test]
+    fn removing_the_second_install_keeps_the_restrictions_written_before_the_rename() {
+        let (manager, _temp_dir) = create_test_permission_manager();
+        {
+            let mut map = manager.permission_map.write().unwrap();
+            let user = map.entry(USER_PERMISSION.to_string()).or_default();
+            user.never_allow.push("gptragent__r".to_string());
+            user.ask_before.push("gptragent__inspect".to_string());
+            user.always_allow.push("gptragent__sessions".to_string());
+        }
+        manager.remove_extension_choices("gptragent", &["gptr".to_owned()]);
+        assert_eq!(
+            manager.get_user_permission("gptr__r"),
+            Some(PermissionLevel::NeverAllow)
+        );
+        assert_eq!(
+            manager.get_user_permission("gptr__inspect"),
+            Some(PermissionLevel::AskBefore)
+        );
+        assert_eq!(manager.get_user_permission("gptr__sessions"), None);
+    }
+
     /// Both ids configured: two installs, so a choice belongs to the exact name
     /// it was written for. Before this rule, allowing `gptragent__r` wrote
     /// `gptr__r` (the other install) and removed the `gptragent__r` spelling,
@@ -684,6 +763,41 @@ smart_approve:
                 assert_eq!(
                     config.always_allow,
                     vec!["gptragent__r".to_string(), "gptr__inspect".to_string()]
+                );
+            },
+        )
+        .await;
+    }
+
+    /// A restriction is never lost to a second install. A deny written for
+    /// `gptragent__r` judged `gptr__r` after the start move; when an older
+    /// build then installs `gptragent` again, both ids are configured, and the
+    /// deny must still judge `gptr__r` (fail closed), while an allow still
+    /// holds for its exact name only. Measured before the fix: `None`.
+    #[tokio::test]
+    async fn with_both_ids_configured_a_restriction_judges_both_spellings() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let (manager, _temp_dir) = create_test_permission_manager();
+                manager.update_user_permission("gptragent__r", PermissionLevel::NeverAllow);
+                manager.update_user_permission("gptragent__inspect", PermissionLevel::AskBefore);
+                manager.update_user_permission("gptragent__sessions", PermissionLevel::AlwaysAllow);
+                assert_eq!(
+                    manager.get_user_permission("gptr__r"),
+                    Some(PermissionLevel::NeverAllow)
+                );
+                assert_eq!(
+                    manager.get_user_permission("gptr__inspect"),
+                    Some(PermissionLevel::AskBefore)
+                );
+                assert_eq!(manager.get_user_permission("gptr__sessions"), None);
+
+                // An allow for the other install's spelling does not lift it.
+                manager.update_user_permission("gptr__r", PermissionLevel::AlwaysAllow);
+                assert_eq!(
+                    manager.get_user_permission("gptr__r"),
+                    Some(PermissionLevel::NeverAllow)
                 );
             },
         )

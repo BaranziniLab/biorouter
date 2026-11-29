@@ -171,7 +171,7 @@ describe('BrxtInstallModal — the local-file route (issue #116)', () => {
   });
 
   it('labels the local primary action by what it will actually do', async () => {
-    const install = vi.fn(async () => ({ installDir: '/ext/playwrightagent' }));
+    const install = vi.fn(async () => ({ installDir: '/ext/playwrightagent', manifest: MANIFEST }));
     (window as unknown as { electron: unknown }).electron = {
       validateBrxtBundle: vi.fn(async () => ({ manifest: MANIFEST, skillsPreview: [] })),
       installBrxtBundle: install,
@@ -466,7 +466,7 @@ describe('BrxtInstallModal — the dialog', () => {
 
   it('says which value is missing when Install is pressed, instead of sitting grey', async () => {
     const user = userEvent.setup({ delay: null });
-    const install = vi.fn(async () => ({ installDir: '/tmp/x' }));
+    const install = vi.fn(async () => ({ installDir: '/tmp/x', manifest: MANIFEST }));
     withManifest([ENV({ key: 'TEST_KEY' })]);
     (window.electron as unknown as { installBrxtBundle: unknown }).installBrxtBundle = install;
     open();
@@ -583,17 +583,47 @@ describe('BrxtInstallModal — the dialog', () => {
  * never renamed keeps the name it declares exactly, case included.
  */
 describe('BrxtInstallModal: a bundle under a renamed id', () => {
-  const bundle = (manifest: Partial<BrxtManifest>) => {
-    const install = vi.fn(async (_path: string, name: string) => ({ installDir: `/ext/${name}` }));
+  const bundle = (manifest: Partial<BrxtManifest>, installed?: Partial<BrxtManifest>) => {
+    const shown = { ...MANIFEST, ...manifest, env_vars: [] };
+    const install = vi.fn(async (_path: string, name: string) => ({
+      installDir: `/ext/${name}`,
+      manifest: { ...shown, ...installed },
+    }));
     (window as unknown as { electron: unknown }).electron = {
-      validateBrxtBundle: vi.fn(async () => ({
-        manifest: { ...MANIFEST, ...manifest, env_vars: [] },
-        skillsPreview: [],
-      })),
+      validateBrxtBundle: vi.fn(async () => ({ manifest: shown, skillsPreview: [] })),
       installBrxtBundle: install,
     };
     return install;
   };
+
+  // The install reads the file again and checks it; the config entry is
+  // written from the manifest that request checked, so a file swapped between
+  // the two requests cannot leave a config that names another entry point.
+  it('writes the config entry from the manifest the install checked', async () => {
+    bundle(
+      { name: 'CDWAgent', entry_point: 'cdwagent', description: 'shown' },
+      { entry_point: 'cdwagent-2', description: 'installed' }
+    );
+    render(
+      <BrxtInstallModal
+        onClose={() => {}}
+        onInstalled={() => {}}
+        preloadedFilePath="/tmp/cdwagent.brxt"
+      />
+    );
+
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Install extension' }));
+
+    await waitFor(() => expect(addExtension).toHaveBeenCalled());
+    expect(addExtension).toHaveBeenCalledWith(
+      'CDWAgent',
+      expect.objectContaining({
+        description: 'installed',
+        args: ['run', '--directory', '/ext/CDWAgent', 'cdwagent-2'],
+      }),
+      true
+    );
+  });
 
   it('installs gptragent.brxt as gptr, keeping the entry point it ships', async () => {
     const install = bundle({

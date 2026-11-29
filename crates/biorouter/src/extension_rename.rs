@@ -73,6 +73,10 @@ use crate::privacy::provenance::ExtensionProvenance;
 pub const JOURNAL_DIR: &str = "extension-renames";
 const EXTENSIONS_CONFIG_KEY: &str = "extensions";
 const JOURNAL_VERSION: u32 = 1;
+/// How often a contended install lock is asked for before the move waits for
+/// the next start, and the pause between asks (`Run::lock`).
+const LOCK_ATTEMPTS: u32 = 20;
+const LOCK_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The name an installer gives a bundle whose manifest declares
 /// `manifest_name`: the current id when the manifest names an old one
@@ -523,11 +527,31 @@ impl<'e, 'a> Move<'e, 'a> {
                 key,
             )
             .map_err(|error| failed(format!("could not open the install lock: {error}")))?;
-            if let Err(error) = fs2::FileExt::try_lock_exclusive(&lock) {
-                if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
-                    return Err(RenameOutcome::Contended);
+            // A lock this process just released can still read as held for a
+            // moment: a child forked between another thread's open and its
+            // exec holds a copy of that open file, and with it the `flock`,
+            // until the exec closes it (measured: the migration tests read
+            // Contended whenever the hook tests spawned commands beside
+            // them). So a contended lock is asked again for a short while
+            // before the move is left for the next start; an install that
+            // really holds it holds it far longer.
+            let mut attempts = 0;
+            loop {
+                match fs2::FileExt::try_lock_exclusive(&lock) {
+                    Ok(()) => break,
+                    Err(error)
+                        if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
+                    {
+                        attempts += 1;
+                        if attempts >= LOCK_ATTEMPTS {
+                            return Err(RenameOutcome::Contended);
+                        }
+                        std::thread::sleep(LOCK_RETRY_PAUSE);
+                    }
+                    Err(error) => {
+                        return Err(failed(format!("could not take the install lock: {error}")));
+                    }
                 }
-                return Err(failed(format!("could not take the install lock: {error}")));
             }
             locks.push(lock);
         }

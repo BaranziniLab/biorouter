@@ -35,14 +35,20 @@
 //! `config.yaml` holds an entry of each id of a rename (the conflict the start
 //! move refuses to touch: two installs), nothing is resolved: [`current_key`],
 //! [`current_tool_name`], [`tool_name_aliases`], [`project_config`] and
-//! [`project_configs`] answer for the exact name they are given, so a call, a
-//! permission, a hook or a workflow written for `gptragent` never reaches the
-//! `gptr` install, and the reverse. A roster that holds both ids is read the
-//! same way ([`project_configs_in`]), and so is a chat that loads both
-//! (`ExtensionManager::add_extension_with_origin`). The person is told once, by
-//! `config::get_warnings` ([`both_ids_configured_notice`]). The pure readers of
-//! the map ([`rename_of`], [`old_keys`], [`all_keys`], [`project_config_in`])
-//! do not look at the configuration.
+//! [`project_configs`] answer for the exact name they are given, so a call, an
+//! allow or a workflow written for `gptragent` never reaches the `gptr`
+//! install, and the reverse. A RESTRICTION fails closed instead: a deny, an
+//! ask, a required confirmation or a hook's block is judged under
+//! [`tool_name_spellings`], every id of the rename, so a second install never
+//! lifts one. A roster that holds both ids is read the same way
+//! ([`project_configs_in`]), and so is a chat that loads both
+//! (`ExtensionManager::add_extension_with_origin`) and a name matched against a
+//! list that holds both ([`current_key_beside`], a spawn's extension lists).
+//! The person is told once, by `config::get_warnings`
+//! ([`both_ids_configured_notice`]) for `config.yaml`, and by [`held_notices`]
+//! for a chat whose own roster holds both. The pure readers of the map
+//! ([`rename_of`], [`old_keys`], [`all_keys`], [`project_config_in`],
+//! [`tool_name_spellings`]) do not look at the configuration.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -160,6 +166,18 @@ pub fn current_key(key: &str) -> &str {
     }
 }
 
+/// [`current_key`] for a name read against a list that holds the keys `held`
+/// (a chat's roster, a spawn's inherited extensions): `key` itself while
+/// `held` holds both ids of its rename, as while `config.yaml` does, so in a
+/// list of two installs each id names its own entry and never the other's.
+/// `held` holds keys in the form `key` is in.
+pub fn current_key_beside<'a>(key: &'a str, held: &[String]) -> &'a str {
+    match rename_touching(key) {
+        Some(rename) if held.contains(&rename.from) && held.contains(&rename.to) => key,
+        _ => current_key(key),
+    }
+}
+
 /// Whether `config.yaml` holds an entry of each id of `rename`: one extension
 /// installed twice, under its old id and its new one. Read from the raw file
 /// (each entry's `name`, as `name_to_key` reduces it), never through the
@@ -180,16 +198,64 @@ pub fn renames_configured_twice() -> Vec<&'static ExtensionRename> {
 
 /// The one notice for [`both_ids_configured`], which `config::get_warnings`
 /// gives to the Extensions page, `biorouter configure` and the start of a
-/// command line session, and which the extension manager logs when a chat
-/// loads both ids.
+/// command line session, and which [`held_notices`] gives a chat whose own
+/// roster holds both ids (on its load results, and at the start of a command
+/// line session).
 pub fn both_ids_configured_notice(rename: &ExtensionRename) -> String {
     format!(
         "'{from}' and '{to}' are both configured: one extension installed twice, under its old \
          id and its new one. Remove one to finish the rename. Until then each loads under its \
-         own id and keeps its own tool names.",
+         own id and keeps its own tool names, and a deny or an ask written for either one's \
+         tools applies to both.",
         from = rename.from,
         to = rename.to,
     )
+}
+
+/// The notice for a chat's or a workflow's own list that holds both ids of
+/// `rename` while `config.yaml` holds one: the Extensions page has nothing to
+/// remove, so it names where the second entry is. Permission, hook and policy
+/// rules read `config.yaml`, which holds one id, so there a choice for either
+/// spelling judges both.
+pub fn both_ids_in_list_notice(rename: &ExtensionRename) -> String {
+    format!(
+        "This chat or workflow lists both '{from}' and '{to}': one extension under its old id          and its new one, so it loads twice. Turn '{from}' off for this chat, or remove it from          the workflow's extensions, to finish the rename. Until then each loads under its own          id and keeps its own tool names, and a permission choice for either one's tools          applies to both.",
+        from = rename.from,
+        to = rename.to,
+    )
+}
+
+/// The person's notice for every rename whose two ids `configs` holds (a
+/// chat's roster, a workflow), each paired with the index of the config of
+/// the OLD id, which carries it: one notice per rename. The text is
+/// [`both_ids_configured_notice`] while `config.yaml` holds both, else
+/// [`both_ids_in_list_notice`]. `Agent::load_extensions_from_session` puts it
+/// on that config's load result, which the desktop and the browser show once
+/// beside the load report, and the command line prints it at session start
+/// (unless `config::get_warnings` already printed the `config.yaml` one).
+///
+/// Given when a chat's roster is loaded and when a command line session
+/// starts. A chat that comes to hold both ids LATER (an add of the other id
+/// to a running chat, a scheduled run) gets no person-facing notice; the
+/// daemon logs it once (`ExtensionManager::notice_both_ids_held`).
+pub fn held_notices(configs: &[ExtensionConfig]) -> Vec<(usize, String)> {
+    let keys: Vec<String> = configs.iter().map(ExtensionConfig::key).collect();
+    renames()
+        .iter()
+        .filter(|rename| keys.contains(&rename.to))
+        .filter_map(|rename| {
+            keys.iter()
+                .position(|key| *key == rename.from)
+                .map(|index| {
+                    let notice = if both_ids_configured(rename) {
+                        both_ids_configured_notice(rename)
+                    } else {
+                        both_ids_in_list_notice(rename)
+                    };
+                    (index, notice)
+                })
+        })
+        .collect()
 }
 
 /// The `name_to_key` key of every entry `config.yaml` holds, enabled or not.
@@ -255,10 +321,11 @@ pub fn current_tool_name(name: &str) -> Cow<'_, str> {
 /// never renamed, just `name`.
 ///
 /// This is what a judge of tool names (a permission, a hook matcher, a managed
-/// policy rule) tests, so a rule written before a rename keeps applying after
-/// it, a deny included. While both ids are configured, just `name`: the two
-/// spellings are two installs' tools, and a rule for one never judges the
-/// other.
+/// policy rule) tests for an ALLOW, so a rule written before a rename keeps
+/// applying after it. While both ids are configured, just `name`: the two
+/// spellings are two installs' tools, and one install's allow never judges the
+/// other's. A restriction is judged under [`tool_name_spellings`] instead,
+/// which keeps both spellings in that state.
 pub fn tool_name_aliases(name: &str) -> Vec<Cow<'_, str>> {
     if split_tool_name(name).is_some_and(|(prefix, _)| held(prefix)) {
         return vec![Cow::Borrowed(name)];
@@ -278,6 +345,32 @@ pub fn tool_name_aliases(name: &str) -> Vec<Cow<'_, str>> {
         aliases.push(Cow::Borrowed(name));
     }
     aliases
+}
+
+/// Every spelling the tool `name` has under any id of its rename, whatever
+/// `config.yaml` holds: `name` first, then the same tool under each other id.
+/// For a tool of an extension that was never renamed, just `name`.
+///
+/// ⚠ **What a judge of a RESTRICTION tests** (a deny, an ask, a required
+/// confirmation, a hook's block). While both ids are configured
+/// ([`both_ids_configured`]) [`tool_name_aliases`] gives the exact name only,
+/// so a deny written for `gptragent__r` before the rename, which judged
+/// `gptr__r` after the start move, would stop judging it the day an older
+/// build installs `gptragent` again. A restriction therefore judges every
+/// spelling in that state too (it fails closed), and only an allow is held to
+/// its exact name.
+pub fn tool_name_spellings(name: &str) -> Vec<Cow<'_, str>> {
+    let mut spellings = vec![Cow::Borrowed(name)];
+    if let Some((prefix, rest)) = split_tool_name(name) {
+        if let Some(rename) = rename_touching(prefix) {
+            for id in [&rename.to, &rename.from] {
+                if id != prefix {
+                    spellings.push(Cow::Owned(format!("{id}__{rest}")));
+                }
+            }
+        }
+    }
+    spellings
 }
 
 /// The rename an extension known as `key` belongs to, under either of its ids.
@@ -444,6 +537,73 @@ mod tests {
         assert_eq!(current_tool_name("gptragent__r"), "gptr__r");
         assert_eq!(current_key("gptragent"), "gptr");
         assert_eq!(project_config(old).key(), "gptr");
+    }
+
+    /// A chat whose own roster holds both ids, while `config.yaml` holds
+    /// neither, gets the person's notice once, on the old id's config, in
+    /// either order, worded for the chat or workflow that lists both (the
+    /// Extensions page has nothing to remove). A roster of one id gets none.
+    #[test]
+    fn a_roster_holding_both_ids_carries_one_notice_on_the_old_id() {
+        let old = stdio("gptragent", Path::new("/x/gptragent"), "gptragent");
+        let new = stdio("gptr", Path::new("/x/gptr"), "gptr");
+        let other = stdio("cdwagent", Path::new("/x/cdwagent"), "cdwagent");
+        for roster in [
+            vec![other.clone(), old.clone(), new.clone()],
+            vec![new.clone(), other.clone(), old.clone()],
+        ] {
+            let notices = held_notices(&roster);
+            assert_eq!(notices.len(), 1, "{notices:?}");
+            let (index, notice) = &notices[0];
+            assert_eq!(roster[*index].key(), "gptragent");
+            assert!(notice.contains("'gptragent' and 'gptr'"), "{notice}");
+            assert!(
+                notice.contains("This chat or workflow lists both"),
+                "{notice}"
+            );
+            assert!(notice.contains("Turn 'gptragent' off"), "{notice}");
+            assert!(!notice.contains("are both configured"), "{notice}");
+        }
+        assert!(held_notices(&[old.clone(), other.clone()]).is_empty());
+        assert!(held_notices(&[new]).is_empty());
+    }
+
+    /// While `config.yaml` holds both ids too, a roster's notice is the
+    /// `config.yaml` one, which the command line has already printed (it
+    /// prints a roster's notice only when `config.yaml` did not say it).
+    #[tokio::test]
+    async fn a_roster_notice_is_the_config_notice_while_config_holds_both() {
+        let old = stdio("gptragent", Path::new("/x/gptragent"), "gptragent");
+        let new = stdio("gptr", Path::new("/x/gptr"), "gptr");
+        crate::config::with_config_overrides(config_holding_both_gptr_ids(), async {
+            let notices = held_notices(&[old.clone(), new.clone()]);
+            assert_eq!(notices.len(), 1, "{notices:?}");
+            assert_eq!(
+                notices[0].1,
+                both_ids_configured_notice(rename_of("gptragent").unwrap())
+            );
+        })
+        .await;
+    }
+
+    /// A restriction's spellings ignore the configuration: every id of the
+    /// tool's rename, the given name first.
+    #[tokio::test]
+    async fn a_restriction_judges_every_spelling_even_while_both_ids_are_configured() {
+        let owned = |name: &str| -> Vec<String> {
+            tool_name_spellings(name)
+                .into_iter()
+                .map(Cow::into_owned)
+                .collect()
+        };
+        assert_eq!(owned("gptr__r"), vec!["gptr__r", "gptragent__r"]);
+        assert_eq!(owned("gptragent__r"), vec!["gptragent__r", "gptr__r"]);
+        assert_eq!(owned("developer__shell"), vec!["developer__shell"]);
+        assert_eq!(owned("gptr"), vec!["gptr"]);
+        crate::config::with_config_overrides(config_holding_both_gptr_ids(), async {
+            assert_eq!(owned("gptr__r"), vec!["gptr__r", "gptragent__r"]);
+        })
+        .await;
     }
 
     fn stdio(name: &str, dir: &Path, entry_point: &str) -> ExtensionConfig {

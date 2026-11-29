@@ -20721,6 +20721,11 @@
           "name": {
             "type": "string"
           },
+          "notice": {
+            "type": "string",
+            "description": "Something the person should know about this extension in this chat\nthat is not a failure: today only that the chat holds both ids of a\nrenamed extension (two installs side by side), which\n`config::extension_renames::held_notices` words. Shown once, beside\nthe load report.",
+            "nullable": true
+          },
           "success": {
             "type": "boolean"
           }

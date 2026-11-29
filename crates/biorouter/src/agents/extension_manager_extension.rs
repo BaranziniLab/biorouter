@@ -1878,14 +1878,26 @@ async fn prune_extension_from_sessions(
     // id of the extension is still configured: both ids installed is a
     // conflict the rename move leaves alone, and removing one of them must
     // leave the other in every saved chat, so each side is compared exactly.
+    //
+    // ⚠ And while another id stays configured, only a roster that holds BOTH
+    // ids loses the removed one. A chat saved before the rename names the
+    // original install by its old id; when an older build reinstalled that id
+    // beside the moved install and the person removes the second install, the
+    // old chat's entry is not the removed install's, and once one id is left
+    // it loads as the current id, the install it was saved with.
     let removed_key = config_key;
     let config_key = current_key(config_key);
-    let other_id_configured = crate::config::extension_renames::all_keys(config_key)
-        .into_iter()
-        .any(|id| id != removed_key && still_configured.iter().any(|key| key == id));
-    let names_it = |config: &ExtensionConfig| {
+    let ids = crate::config::extension_renames::all_keys(config_key);
+    let other_id_configured = ids
+        .iter()
+        .any(|id| *id != removed_key && still_configured.iter().any(|key| key == id));
+    let roster_names_it = |roster: &[ExtensionConfig], config: &ExtensionConfig| {
         if other_id_configured {
             config.key() == removed_key
+                && roster.iter().any(|other| {
+                    let key = other.key();
+                    key != removed_key && ids.iter().any(|id| *id == key)
+                })
         } else {
             current_key(&config.key()) == config_key
         }
@@ -1894,11 +1906,10 @@ async fn prune_extension_from_sessions(
     // since a roster may spell any of them. Any other extension has one id and
     // is looked for by its name, exactly as before.
     let mut needles = vec![extension_name.to_owned()];
-    let ids = crate::config::extension_renames::all_keys(config_key);
     if ids.len() > 1 {
-        for id in ids {
+        for id in &ids {
             if !needles.iter().any(|needle| needle == id) {
-                needles.push(id.to_owned());
+                needles.push((*id).to_owned());
             }
         }
     }
@@ -1929,7 +1940,12 @@ async fn prune_extension_from_sessions(
             .ok()
             .flatten()
             .and_then(|value| serde_json::from_value::<EnabledExtensionsState>(value).ok())
-            .is_some_and(|state| state.extensions.iter().any(names_it));
+            .is_some_and(|state| {
+                state
+                    .extensions
+                    .iter()
+                    .any(|config| roster_names_it(&state.extensions, config))
+            });
         // The `LIKE` is a prefilter over one JSON column shared by every
         // per-session extension, so most candidates hold no roster entry at
         // all. Skipping them keeps the sweep from rewriting rows it has no
@@ -1950,7 +1966,10 @@ async fn prune_extension_from_sessions(
                         })
                         .transpose()?
                         .unwrap_or_else(|| EnabledExtensionsState::new(Vec::new()));
-                    state.extensions.retain(|config| !names_it(config));
+                    let roster = state.extensions.clone();
+                    state
+                        .extensions
+                        .retain(|config| !roster_names_it(&roster, config));
                     state.to_value()
                 },
             ))
@@ -5184,6 +5203,66 @@ mod tests {
             .unwrap();
         let keys: Vec<String> = roster.extensions.iter().map(ExtensionConfig::key).collect();
         assert_eq!(keys, vec!["gptr".to_string()]);
+    }
+
+    /// A chat saved before the rename names the ORIGINAL install by its old id.
+    /// When an older build reinstalled `gptragent` beside the moved `gptr` and
+    /// the person removes that second install, the old chat's entry is not the
+    /// removed install's: once one id is left it loads as `gptr`, the install it
+    /// was saved with. So a roster that holds only the removed id keeps it, and
+    /// only a roster holding both ids loses the removed one. Measured before
+    /// the fix: the old chat lost gptr Agent.
+    #[tokio::test]
+    async fn pruning_the_second_install_keeps_a_chat_that_held_only_the_old_id() {
+        use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
+        use crate::session::session_manager::SessionType;
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let session_manager = Arc::new(crate::session::SessionManager::new(
+            dir.path().to_path_buf(),
+        ));
+        let session = session_manager
+            .create_session(
+                PathBuf::from("/tmp/rename-prune-old-only"),
+                "saved before the rename".to_owned(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let stored = EnabledExtensionsState::new(vec![
+            ExtensionConfig::stdio("gptragent", "uv", "gptr Agent", 30_u64),
+            ExtensionConfig::stdio("todo", "uv", "todo", 30_u64),
+        ])
+        .to_value()
+        .unwrap();
+        session_manager
+            .update_extension_state(
+                &session.id,
+                EnabledExtensionsState::EXTENSION_NAME,
+                EnabledExtensionsState::VERSION,
+                |_| Ok(stored.clone()),
+            )
+            .await
+            .unwrap();
+
+        let (updated, problems) = prune_extension_from_sessions(
+            &session_manager,
+            "gptragent",
+            "gptragent",
+            &["gptr".to_owned()],
+        )
+        .await;
+        assert_eq!(updated, 0, "{problems:?}");
+        let roster = session_manager
+            .get_extension_state(
+                &session.id,
+                EnabledExtensionsState::EXTENSION_NAME,
+                EnabledExtensionsState::VERSION,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(roster, stored, "the saved roster was rewritten");
     }
 
     /// R-30, ruling 16: the prune sweeps every chat that held the extension,

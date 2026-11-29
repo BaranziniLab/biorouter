@@ -80,6 +80,24 @@ pub fn matcher_matches(matcher: Option<&str>, key: &str) -> bool {
         .any(|spelling| matches_one(pattern, spelling))
 }
 
+/// [`matcher_matches`] for a RESTRICTION (a managed deny or ask, a hook's
+/// block): the key under every id of its rename, even while both ids are
+/// configured, when [`matcher_matches`] tests the exact name only
+/// ([`crate::config::extension_renames::tool_name_spellings`]). So a second
+/// install of an old id never lifts a restriction written for either.
+pub fn matcher_matches_any_id(matcher: Option<&str>, key: &str) -> bool {
+    let Some(pattern) = matcher else {
+        return true;
+    };
+    let pattern = pattern.trim();
+    if pattern.is_empty() || pattern == "*" {
+        return true;
+    }
+    crate::config::extension_renames::tool_name_spellings(key)
+        .iter()
+        .any(|spelling| matches_one(pattern, spelling))
+}
+
 /// [`matcher_matches`] for one spelling of the key: exact string equality,
 /// then the anchored regex.
 fn matches_one(pattern: &str, key: &str) -> bool {
@@ -322,6 +340,34 @@ mod tests {
             policy.permission_for("gptr__r"),
             Some(crate::managed::settings::ManagedVerdict::Deny)
         );
+    }
+
+    /// While both ids are configured (two installs), a managed deny or ask for
+    /// either id's tool still governs both; a managed allow governs its exact
+    /// name only. Measured before the fix: the deny for `gptragent__r` no
+    /// longer reached `gptr__r`, which the allow then auto-approved.
+    #[tokio::test]
+    async fn with_both_ids_configured_a_managed_restriction_governs_both_spellings() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                use crate::managed::settings::{ManagedPolicyFile, ManagedVerdict};
+                let policy: ManagedPolicyFile = serde_yaml::from_str(
+                    "permissions:\n  deny: [gptragent__r]\n  ask: [gptr__inspect]\n  \
+                     allow: [gptr__r, gptragent__sessions]\n",
+                )
+                .unwrap();
+                assert_eq!(policy.permission_for("gptr__r"), Some(ManagedVerdict::Deny));
+                assert_eq!(
+                    policy.permission_for("gptragent__inspect"),
+                    Some(ManagedVerdict::Ask)
+                );
+                assert_eq!(policy.permission_for("gptr__sessions"), None);
+                assert!(matcher_matches_any_id(Some("gptragent__r"), "gptr__r"));
+                assert!(!matcher_matches(Some("gptragent__r"), "gptr__r"));
+            },
+        )
+        .await;
     }
 
     #[test]

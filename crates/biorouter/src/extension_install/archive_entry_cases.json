@@ -1,12 +1,15 @@
 {
-  "version": 1,
-  "about": "The one archive entry rule every Biorouter extension installer applies, and the cases that pin its two implementations together: check_entry_names in crates/biorouter/src/extension_install/archive.rs and checkZipEntryNames in ui/desktop/src/utils/safeZip.ts. Both test suites read this file. Change a case only together with both implementations.",
+  "version": 2,
+  "about": "The one archive entry rule every Biorouter extension installer applies, and the cases that pin its two implementations together: check_layout and check_entry_names in crates/biorouter/src/extension_install/archive.rs, and checkZipLayout and checkZipEntryNames in ui/desktop/src/utils/safeZip.ts. Both readers parse an archive from its bytes by the same steps (CheckedArchive::from_bytes, readCheckedZip). Both test suites read this file and pin its number of cases and archives. Change a case only together with both implementations.",
   "rule": [
-    "The entries are judged in archive order, each by the checks below in this order, and the first refusal refuses the whole archive before any entry is read or written.",
-    "not-utf8: the entry's raw name is not valid UTF-8.",
+    "First the archive's layout is checked over its bytes, before any name or data is read (layout): the end of central directory record is the last thing in the file (the nearest one to the end, and its comment ends the file exactly); it is on disk 0 with every entry on disk 0; it is not zip64 (no zip64 locator before it, no 0xFFFF or 0xFFFFFFFF field, here or in any entry); the central directory ends exactly where the end record starts (its offset plus its size is the end record's position, so no bytes before the archive shift it and no second directory hides behind it); its headers fill it exactly, one per entry; every header's extra field is well formed and holds no zip64 (0x0001) or Info-ZIP Unicode path (0x7075) record; and every entry's local header lies before the central directory, names the same bytes and the same method as its central header, and its data ends before the central directory. Any other layout is read differently by different zip readers.",
+    "Then the entries are judged in archive order, each by the checks below in this order, and the first refusal refuses the whole archive before any entry is read or written.",
+    "long-name: the entry's raw name is longer than 1024 bytes. Checked before anything else reads the name, so no later check does work that grows with a hostile name's length.",
+    "not-utf8: the raw name is not valid UTF-8.",
     "empty-name: the name is empty.",
     "nul: the name contains U+0000.",
     "control-character: the name contains U+0001 to U+001F or U+007F.",
+    "non-ascii: the name contains a character above U+007F. Case folding and compatibility forms outside ASCII differ between disks, Unicode versions and the runtimes that implement them, so a name is ASCII and the fold below is fixed.",
     "backslash: the name contains a backslash.",
     "absolute: the name begins with '/'.",
     "colon: the name contains ':' (a drive letter such as C:, or a file stream on Windows).",
@@ -17,9 +20,12 @@
     "trailing-dot-or-space: the segment ends in '.' or ' ', which Windows drops.",
     "reserved-name: the folded segment, up to its first '.' and without trailing spaces, is a Windows device name: con, prn, aux, nul, com1 to com9, lpt1 to lpt9, conin$ or conout$.",
     "short-name: the segment has the shape of an 8.3 short name: a '~' followed by an ASCII digit, 1 to 8 characters before its first '.', and after it at most 3 characters and no second '.'.",
+    "long-segment: the segment is longer than 255 bytes, which no disk Biorouter writes to holds as one name.",
     "not-regular: the entry records a Unix file type (made by Unix, external attributes not 0, type bits not 0) other than a regular file or a folder: a symbolic link, a device, a pipe or a socket.",
-    "duplicate: the entry names a path that an earlier entry already names on a case-insensitive disk. A segment is folded by NFKC, then upper case, then lower case, then NFKC, by Unicode rules. Every path an archive names counts (each entry's own path and each folder above it): a file named twice, a folder entry named twice, a file and a folder of one path, or one path spelled two ways (different raw spellings that fold equal) are each refused, naming the earlier entry.",
-    "Character counts are in Unicode code points, never UTF-16 units: six emoji, a tilde and a digit are eight characters, so the short-name shape."
+    "duplicate: the entry names a path that an earlier entry already names on a case-insensitive disk. A segment is folded by ASCII lower case (A to Z become a to z, nothing else changes). Every path an archive names counts (each entry's own path and each folder above it): a file named twice, a folder entry named twice, a file and a folder of one path, or one path spelled two ways (different raw spellings that fold equal) are each refused, naming the earlier entry.",
+    "not-regular reads the Unix file type when the central header's 'version made by' system is Unix (3) or OS X (19), the two systems that store a Unix mode in the high 16 bits of the external attributes. Any other system's attributes carry no Unix type, and its entries are files or folders by their names.",
+    "The reader: after the rule passes for every entry, each entry in archive order is refused when it is encrypted (bit 0 of the central header's flags: encrypted) or stored by a method other than stored (0) or deflate (8) (unsupported-method), before any entry's data is read. Then each file's bytes are read from its central header's compressed size, measured while inflating and never taken from the size the archive declares: past the archive's byte limit is too-large. A deflate stream that does not reach its end within the entry's bytes (bytes after the end are ignored), data that does not inflate, a stored entry whose two sizes differ, data whose length is not the declared size, or data that does not match the central header's CRC-32 is unreadable.",
+    "The 'archives' below are real zip files (base64) that both readers open, so the layout check and the bytes-to-names half are pinned as well as the rule."
   ],
   "cases": [
     {
@@ -47,9 +53,7 @@
         { "name": "src/console.py" },
         { "name": "src/com10.py" },
         { "name": "src/lpt.py" },
-        { "name": "src/nul_check.py" },
-        { "name": "docs/caf\u00e9.md" },
-        { "name": "docs/\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00~1.md" }
+        { "name": "src/nul_check.py" }
       ],
       "refused": null
     },
@@ -208,9 +212,9 @@
       "refused": { "code": "reserved-name", "entry": "conin$" }
     },
     {
-      "label": "a device name with a superscript digit",
+      "label": "a device name with a superscript digit is outside ASCII",
       "entries": [{ "name": "com\u00b9.txt" }],
-      "refused": { "code": "reserved-name", "entry": "com\u00b9.txt" }
+      "refused": { "code": "non-ascii", "entry": "com\u00b9.txt" }
     },
     {
       "label": "a device name before a space",
@@ -228,9 +232,9 @@
       "refused": { "code": "short-name", "entry": "SRC~1/main.py" }
     },
     {
-      "label": "an 8.3 short name counted in code points",
+      "label": "emoji in the shape of an 8.3 short name are outside ASCII",
       "entries": [{ "name": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00~1" }],
-      "refused": { "code": "short-name", "entry": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00~1" }
+      "refused": { "code": "non-ascii", "entry": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00~1" }
     },
     {
       "label": "a symbolic link",
@@ -263,6 +267,40 @@
       "refused": { "code": "not-regular", "entry": "sock" }
     },
     {
+      "label": "every printable ASCII character the rule allows in a name",
+      "entries": [{ "name": "src/ !\"#$%&'()*+,-.;<=>?@[]^_`{|}~x.py" }],
+      "refused": null
+    },
+    {
+      "label": "a name of 1024 bytes",
+      "entries": [
+        { "name": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/ab" }
+      ],
+      "refused": null
+    },
+    {
+      "label": "a name of 1025 bytes",
+      "entries": [
+        { "name": "manifest.json" },
+        { "name": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/abc" }
+      ],
+      "refused": { "code": "long-name", "entry": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/abc" }
+    },
+    {
+      "label": "a name over 1024 bytes is refused before its other checks",
+      "entries": [
+        { "name": "\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "refused": { "code": "long-name", "entry": "\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "label": "a name over 1024 bytes that is not UTF-8 is refused for its length",
+      "entries": [
+        { "name_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" }
+      ],
+      "refused": { "code": "long-name" }
+    },
+    {
       "label": "the same name twice",
       "entries": [{ "name": "manifest.json" }, { "name": "manifest.json" }],
       "refused": { "code": "duplicate", "entry": "manifest.json", "other": "manifest.json" }
@@ -273,29 +311,29 @@
       "refused": { "code": "duplicate", "entry": "MANIFEST.JSON", "other": "manifest.json" }
     },
     {
-      "label": "names that differ only in Unicode normalization",
+      "label": "a composed accent is outside ASCII",
       "entries": [{ "name": "caf\u00e9.txt" }, { "name": "cafe\u0301.txt" }],
-      "refused": { "code": "duplicate", "entry": "cafe\u0301.txt", "other": "caf\u00e9.txt" }
+      "refused": { "code": "non-ascii", "entry": "caf\u00e9.txt" }
     },
     {
-      "label": "a long s a case-insensitive disk reads as s",
+      "label": "a long s, which a case-insensitive disk reads as s, is outside ASCII",
       "entries": [{ "name": "manifest.json" }, { "name": "manife\u017ft.json" }],
-      "refused": { "code": "duplicate", "entry": "manife\u017ft.json", "other": "manifest.json" }
+      "refused": { "code": "non-ascii", "entry": "manife\u017ft.json" }
     },
     {
-      "label": "a Kelvin sign",
+      "label": "a Kelvin sign is outside ASCII",
       "entries": [{ "name": "kit.txt" }, { "name": "\u212ait.txt" }],
-      "refused": { "code": "duplicate", "entry": "\u212ait.txt", "other": "kit.txt" }
+      "refused": { "code": "non-ascii", "entry": "\u212ait.txt" }
     },
     {
-      "label": "a fullwidth letter",
+      "label": "a fullwidth letter is outside ASCII",
       "entries": [{ "name": "manifest.json" }, { "name": "\uff4danifest.json" }],
-      "refused": { "code": "duplicate", "entry": "\uff4danifest.json", "other": "manifest.json" }
+      "refused": { "code": "non-ascii", "entry": "\uff4danifest.json" }
     },
     {
-      "label": "a sharp s and its upper case",
+      "label": "a sharp s is outside ASCII",
       "entries": [{ "name": "stra\u00dfe.txt" }, { "name": "STRASSE.TXT" }],
-      "refused": { "code": "duplicate", "entry": "STRASSE.TXT", "other": "stra\u00dfe.txt" }
+      "refused": { "code": "non-ascii", "entry": "stra\u00dfe.txt" }
     },
     {
       "label": "a file and a folder of one path",
@@ -331,6 +369,216 @@
       "label": "the first refusal in archive order",
       "entries": [{ "name": "a.txt" }, { "name": "A.TXT" }, { "name": "bad\\x" }],
       "refused": { "code": "duplicate", "entry": "A.TXT", "other": "a.txt" }
+    },
+    {
+      "label": "a segment of 255 bytes",
+      "entries": [
+        { "name": "src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt" }
+      ],
+      "refused": null
+    },
+    {
+      "label": "a segment of 256 bytes",
+      "entries": [
+        { "name": "src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt" }
+      ],
+      "refused": { "code": "long-segment", "entry": "src/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt" }
+    },
+    {
+      "label": "a segment of 128 accented characters is outside ASCII before it is long",
+      "entries": [
+        { "name": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9" }
+      ],
+      "refused": { "code": "non-ascii", "entry": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9" }
+    },
+    {
+      "label": "a long folder segment",
+      "entries": [
+        { "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt/main.py" }
+      ],
+      "refused": { "code": "long-segment", "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt/main.py" }
+    },
+    {
+      "label": "the NFD spelling of an accent is outside ASCII",
+      "entries": [{ "name": "cafe\u0301.txt" }],
+      "refused": { "code": "non-ascii", "entry": "cafe\u0301.txt" }
+    },
+    {
+      "label": "a capital sharp s beside a sharp s",
+      "entries": [{ "name": "src/ss.py" }, { "name": "src/\u1e9e.py" }],
+      "refused": { "code": "non-ascii", "entry": "src/\u1e9e.py" }
+    },
+    {
+      "label": "a pair of Unicode 16 letters that differ only in case",
+      "entries": [{ "name": "\ud803\udd50.txt" }, { "name": "\ud803\udd70.txt" }],
+      "refused": { "code": "non-ascii", "entry": "\ud803\udd50.txt" }
+    },
+    {
+      "label": "a Unicode 16 capital beside its small letter",
+      "entries": [{ "name": "readme.txt" }, { "name": "\ua7cb.txt" }, { "name": "\u0264.txt" }],
+      "refused": { "code": "non-ascii", "entry": "\ua7cb.txt" }
+    },
+    {
+      "label": "a Unicode 17 modifier letter that compatibility forms read as S",
+      "entries": [{ "name": "manifest.json" }, { "name": "manife\ua7f1t.json" }],
+      "refused": { "code": "non-ascii", "entry": "manife\ua7f1t.json" }
+    },
+    {
+      "label": "a byte order mark before a name",
+      "entries": [{ "name": "\ufeffmanifest.json" }],
+      "refused": { "code": "non-ascii", "entry": "\ufeffmanifest.json" }
+    },
+    {
+      "label": "a C1 control character is outside ASCII",
+      "entries": [{ "name": "src/a\u0085b.py" }],
+      "refused": { "code": "non-ascii", "entry": "src/a\u0085b.py" }
+    }
+  ],
+  "archives": [
+    {
+      "label": "a symbolic link entry made by Unix (system 3)",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAbWFuaWZlc3QuanNvbnt9UEsDBBQAAAAAAAAAIVwKuR8pCwAAAAsAAAALAAAAc3JjL2xpbmsucHkvZXRjL3Bhc3N3ZFBLAQIUAxQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAAAAAAhXAq5HykLAAAACwAAAAsAAAAAAAAAAAAAAP+hLQAAAHNyYy9saW5rLnB5UEsFBgAAAAACAAIAdAAAAGEAAAAAAA==",
+      "refused": { "code": "not-regular", "entry": "src/link.py" }
+    },
+    {
+      "label": "a symbolic link entry made by OS X (system 19)",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAbWFuaWZlc3QuanNvbnt9UEsDBBQAAAAAAAAAIVwKuR8pCwAAAAsAAAALAAAAc3JjL2xpbmsucHkvZXRjL3Bhc3N3ZFBLAQIUAxQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQTFAAAAAAAAAAhXAq5HykLAAAACwAAAAsAAAAAAAAAAAAAAP+hLQAAAHNyYy9saW5rLnB5UEsFBgAAAAACAAIAdAAAAGEAAAAAAA==",
+      "refused": { "code": "not-regular", "entry": "src/link.py" }
+    },
+    {
+      "label": "mode bits an MS-DOS system wrote mean nothing, so the entry is a file",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAbWFuaWZlc3QuanNvbnt9UEsBAhQAFAAAAAAAAAAhXEO/pqMCAAAAAgAAAA0AAAAAAAAAAAAAAP+hAAAAAG1hbmlmZXN0Lmpzb25QSwUGAAAAAAEAAQA7AAAALQAAAAAA",
+      "refused": null,
+      "files": {
+        "manifest.json": 2
+      }
+    },
+    {
+      "label": "the same name twice in the central directory",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVyvrBtWBwAAAAcAAAANAAAAbWFuaWZlc3QuanNvbnsiYSI6MX1QSwMEFAAAAAAAAAAhXEO/pqMCAAAAAgAAAA0AAABtYW5pZmVzdC5qc29ue31QSwECFAMUAAAAAAAAACFcr6wbVgcAAAAHAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAAAAAAAAAAACkgTIAAABtYW5pZmVzdC5qc29uUEsFBgAAAAACAAIAdgAAAF8AAAAAAA==",
+      "refused": { "code": "duplicate", "entry": "manifest.json", "other": "manifest.json" }
+    },
+    {
+      "label": "an entry that declares size 0 and inflates past the limit",
+      "zip_base64": "UEsDBBQAAAAIAAAAIVwRABzHFAAAAAAAAAAHAAAAYmlnLnR4dO3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsBAhQDFAAAAAgAAAAhXBEAHMcUAAAAAAAAAAcAAAAAAAAAAAAAAKSBAAAAAGJpZy50eHRQSwUGAAAAAAEAAQA1AAAAOQAAAAAA",
+      "max_bytes": 1000,
+      "refused": { "code": "too-large", "entry": "big.txt" }
+    },
+    {
+      "label": "an entry that declares size 0 and inflates within the limit is refused for its size",
+      "zip_base64": "UEsDBBQAAAAIAAAAIVwRABzHFAAAAAAAAAAHAAAAYmlnLnR4dO3BAQ0AAADCoPdPbQ8HFAAAAPBuUEsBAhQDFAAAAAgAAAAhXBEAHMcUAAAAAAAAAAcAAAAAAAAAAAAAAKSBAAAAAGJpZy50eHRQSwUGAAAAAAEAAQA1AAAAOQAAAAAA",
+      "max_bytes": 8192,
+      "refused": { "code": "unreadable", "entry": "big.txt" }
+    },
+    {
+      "label": "an entry compressed by a method other than stored or deflate",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAbWFuaWZlc3QuanNvbnt9UEsDBBQAAAAMAAAAIVyWkhoOBQAAAAUAAAALAAAAc3JjL21haW4ucHlwYXNzClBLAQIUAxQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAwAAAAhXJaSGg4FAAAABQAAAAsAAAAAAAAAAAAAAKSBLQAAAHNyYy9tYWluLnB5UEsFBgAAAAACAAIAdAAAAFsAAAAAAA==",
+      "refused": { "code": "unsupported-method", "entry": "src/main.py" }
+    },
+    {
+      "label": "an encrypted entry",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAbWFuaWZlc3QuanNvbnt9UEsDBBQAAQAAAAAAIVyWkhoOBQAAAAUAAAALAAAAc3JjL21haW4ucHlwYXNzClBLAQIUAxQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAABAAAAAAAhXJaSGg4FAAAABQAAAAsAAAAAAAAAAAAAAKSBLQAAAHNyYy9tYWluLnB5UEsFBgAAAAACAAIAdAAAAFsAAAAAAA==",
+      "refused": { "code": "encrypted", "entry": "src/main.py" }
+    },
+    {
+      "label": "an entry whose bytes do not match its checksum",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAbWFuaWZlc3QuanNvbnt9UEsDBBQAAAAIAAAAIVx4VjQSBwAAAAUAAAALAAAAc3JjL21haW4ucHkrSCwu5gIAUEsBAhQDFAAAAAAAAAAhXEO/pqMCAAAAAgAAAA0AAAAAAAAAAAAAAKSBAAAAAG1hbmlmZXN0Lmpzb25QSwECFAMUAAAACAAAACFceFY0EgcAAAAFAAAACwAAAAAAAAAAAAAApIEtAAAAc3JjL21haW4ucHlQSwUGAAAAAAIAAgB0AAAAXQAAAAAA",
+      "refused": { "code": "unreadable", "entry": "src/main.py" }
+    },
+    {
+      "label": "an ordinary archive with a folder entry",
+      "zip_base64": "UEsDBBQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAbWFuaWZlc3QuanNvbnt9UEsDBBQAAAAAAAAAIVwAAAAAAAAAAAAAAAAEAAAAc3JjL1BLAwQUAAAACAAAACFclpIaDgcAAAAFAAAACwAAAHNyYy9tYWluLnB5K0gsLuYCAFBLAQIUAxQAAAAAAAAAIVxDv6ajAgAAAAIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAAAAAAhXAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAQAO1BLQAAAHNyYy9QSwECFAMUAAAACAAAACFclpIaDgcAAAAFAAAACwAAAAAAAAAAAAAApIFPAAAAc3JjL21haW4ucHlQSwUGAAAAAAMAAwCmAAAAfwAAAAAA",
+      "refused": null,
+      "files": {
+        "manifest.json": 2,
+        "src/main.py": 5
+      }
+    },
+    {
+      "label": "bytes before the archive with its offsets unmoved",
+      "zip_base64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBLAwQUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAG1hbmlmZXN0Lmpzb257Im5hbWUiOiJmaXh0dXJlIn1QSwMEFAAAAAgAAAAhANgAymURAAAADwAAAAsAAABzcmMvbWFpbi5weSsoyswr0VDPSM3JyVfX5AIAUEsBAhQDFAAAAAAAAAAhALurVo4SAAAAEgAAAA0AAAAAAAAAAAAAAKSBAAAAAG1hbmlmZXN0Lmpzb25QSwECFAMUAAAACAAAACEA2ADKZREAAAAPAAAACwAAAAAAAAAAAAAApIE9AAAAc3JjL21haW4ucHlQSwUGAAAAAAIAAgB0AAAAdwAAAAAA",
+      "refused": { "code": "layout" }
+    },
+    {
+      "label": "bytes before the archive with every offset moved, as a self-extracting archive carries them",
+      "zip_base64": "IyEvYmluL3NoCmV4aXQgMAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEA2ADKZREAAAAPAAAACwAAAHNyYy9tYWluLnB5KyjKzCvRUM9IzcnJV9fkAgBQSwECFAMUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAAAAAAAAAAAApIFRAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAAAAIQDYAMplEQAAAA8AAAALAAAAAAAAAAAAAACkgY4AAABzcmMvbWFpbi5weVBLBQYAAAAAAgACAHQAAADIAAAAAAA=",
+      "refused": null,
+      "files": {
+        "manifest.json": 18,
+        "src/main.py": 15
+      }
+    },
+    {
+      "label": "two central directories, the end record naming one and sitting after the other",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQAQO42TnwAAAJ8AAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUiLCJkZXNjcmlwdGlvbiI6IkdPT0QifSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIFBLAwQUAAAAAAAAACEASAIerScAAAAnAAAADQAAAG1hbmlmZXN0Lmpzb257Im5hbWUiOiJmaXh0dXJlIiwiZGVzY3JpcHRpb24iOiJFVklMIn1QSwECFAMUAAAAAAAAACEAEDuNk58AAACfAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAAAAAAIQBIAh6tJwAAACcAAAANAAAAAAAAAAAAAACkgY8AAABtYW5pZmVzdC5qc29uUEsFBgAAAAABAAEAOwAAABwBAAAAAA==",
+      "refused": { "code": "layout" }
+    },
+    {
+      "label": "bytes after the end record",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEA2ADKZREAAAAPAAAACwAAAHNyYy9tYWluLnB5KyjKzCvRUM9IzcnJV9fkAgBQSwECFAMUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAAAAIQDYAMplEQAAAA8AAAALAAAAAAAAAAAAAACkgT0AAABzcmMvbWFpbi5weVBLBQYAAAAAAgACAHQAAAB3AAAAAABUUkFJTEVS",
+      "refused": { "code": "layout" }
+    },
+    {
+      "label": "a comment that ends the file exactly",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEA2ADKZREAAAAPAAAACwAAAHNyYy9tYWluLnB5KyjKzCvRUM9IzcnJV9fkAgBQSwECFAMUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAAAAIQDYAMplEQAAAA8AAAALAAAAAAAAAAAAAACkgT0AAABzcmMvbWFpbi5weVBLBQYAAAAAAgACAHQAAAB3AAAADwBidWlsdCBieSBhIHRlc3Q=",
+      "refused": null,
+      "files": {
+        "manifest.json": 18,
+        "src/main.py": 15
+      }
+    },
+    {
+      "label": "a local header that names another file than its central header",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEA2ADKZREAAAAPAAAACwAAAHNyYy9ldmlsLnB5KyjKzCvRUM9IzcnJV9fkAgBQSwECFAMUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAAAAIQDYAMplEQAAAA8AAAALAAAAAAAAAAAAAACkgT0AAABzcmMvbWFpbi5weVBLBQYAAAAAAgACAHQAAAB3AAAAAAA=",
+      "refused": { "code": "layout", "entry": "src/main.py" }
+    },
+    {
+      "label": "a local header that records another method than its central header",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAAAAAAACEA2ADKZREAAAAPAAAACwAAAHNyYy9tYWluLnB5KyjKzCvRUM9IzcnJV9fkAgBQSwECFAMUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAAAAIQDYAMplEQAAAA8AAAALAAAAAAAAAAAAAACkgT0AAABzcmMvbWFpbi5weVBLBQYAAAAAAgACAHQAAAB3AAAAAAA=",
+      "refused": { "code": "layout", "entry": "src/main.py" }
+    },
+    {
+      "label": "a zip64 end record",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEA2ADKZREAAAAPAAAACwAAAHNyYy9tYWluLnB5KyjKzCvRUM9IzcnJV9fkAgBQSwECFAMUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAAAAIQDYAMplEQAAAA8AAAALAAAAAAAAAAAAAACkgT0AAABzcmMvbWFpbi5weVBLBgYsAAAAAAAAAC0ALQAAAAAAAAAAAAIAAAAAAAAAAgAAAAAAAAB0AAAAAAAAAHcAAAAAAAAAUEsGBwAAAADrAAAAAAAAAAEAAABQSwUGAAAAAAIAAgB0AAAAdwAAAAAA",
+      "refused": { "code": "layout" }
+    },
+    {
+      "label": "an Info-ZIP Unicode path that names another file",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEA2ADKZREAAAAPAAAACwAWAHNyYy9tYWluLnB5dXASAAFyomTpbWFuaWZlc3QuanNvbisoyswr0VDPSM3JyVfX5AIAUEsBAhQDFAAAAAAAAAAhALurVo4SAAAAEgAAAA0AAAAAAAAAAAAAAKSBAAAAAG1hbmlmZXN0Lmpzb25QSwECFAMUAAAACAAAACEA2ADKZREAAAAPAAAACwAWAAAAAAAAAAAApIE9AAAAc3JjL21haW4ucHl1cBIAAXKiZOltYW5pZmVzdC5qc29uUEsFBgAAAAACAAIAigAAAI0AAAAAAA==",
+      "refused": { "code": "layout", "entry": "src/main.py" }
+    },
+    {
+      "label": "a deflate stream cut short, whose checksum and size are those of what it inflates to",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEAdlEm94ICAAB9AgAADAAAAHNyYy9leHRyYS5weQEABf/6bjQLnP+zepicpUTmu3gKLHiQHT+zNzh2hRGjBhevoB1L9RIvNEVUxTveLruM0rfj0WAK1jHDhaXXzOI8d4VFmtvBtMkA/+SNV1tdpcY4BAEl9l2w/j4kSUt26phkV9mGCE/tCLl4r019GWp0RqhrWACeY2thHbFiEbZamq3/KcXlLZxQjFAjRzRNjAetkcvWBor8df9ikvBioJyjgcieced7mprp4wsNvbb1EKJk753ngVAde2uSronrBZxat0PbZ1humPrSfaC5lovAOaHvNMk5ubjlI6i++J1HhgjF7PbKNYdY9tJ+bPRScpN5d6dI/Yg5HbZ5ztp9x78fAF7oeb7q13mUz1czQewXtYu/frNNJxHJk8HZdrEosxiNwYKaK0w0L1Qz6+WRodp34BPRtyR1Vi1IV43Ki4S6xmUcPLkBukcZyAtv6RGwkafAUSS2Tu7Olk4JwFjvj5gF2spUa+fPRqB4/tT6/QteOv8USAK4U/iuRZpPDBSt0zFLfMOm72y9IWHq6nlDzoaTuYJNI9F5P/scD8oFtgDTiZtEyXedHg4tlFnQZSOtE+KKQJPCMWuq/nrsWyXzDrouETWZxE17PvcwCs9wyJLYMn24Jy9UQ0rbxhpOEwpWPLWaDQ9H3A6cNliho+0eyUJ02LGZJck+Grt926KUkjrZveMPjLjFVeq0XQiEWunxDUUqmb/LBvdKULmI/n5I3TI3ibiO40pkoQfwyzJTblvObJjDk9shzKf06hh7qMTcqLUdTqgK8pl5HN3T1mZPZnCEKBLvYFPrZQG9YoKkdru/PukedQyriX+97fpQKy2Dm2pWEAiH3M3FB1VcKC5ZWJ4GMFBLAQIUAxQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAgAAAAhAHZRJveCAgAAfQIAAAwAAAAAAAAAAAAAAKSBPQAAAHNyYy9leHRyYS5weVBLBQYAAAAAAgACAHUAAADpAgAAAAA=",
+      "refused": { "code": "unreadable", "entry": "src/extra.py" }
+    },
+    {
+      "label": "a deflate entry with no bytes at all",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEAAAAAAAAAAAAAAAAADAAAAHNyYy9lbXB0eS5weVBLAQIUAxQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAgAAAAhAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAKSBPQAAAHNyYy9lbXB0eS5weVBLBQYAAAAAAgACAHUAAABnAAAAAAA=",
+      "refused": { "code": "unreadable", "entry": "src/empty.py" }
+    },
+    {
+      "label": "a deflate stream followed by bytes inside its entry",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQC7q1aOHAAAABIAAAANAAAAbWFuaWZlc3QuanNvbqtWykvMTVWyUkrLrCgpLUpVqgUAVFJBSUxJTkdQSwECFAMUAAAACAAAACEAu6tWjhwAAAASAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLBQYAAAAAAQABADsAAABHAAAAAAA=",
+      "refused": null,
+      "files": {
+        "manifest.json": 18
+      }
+    },
+    {
+      "label": "a stored entry whose two sizes differ",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABMAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAQIUAxQAAAAAAAAAIQC7q1aOEgAAABMAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsFBgAAAAABAAEAOwAAAD0AAAAAAA==",
+      "refused": { "code": "unreadable", "entry": "manifest.json" }
+    },
+    {
+      "label": "a name outside ASCII, flagged UTF-8",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAICAAAACEA3fB8ugoAAAAIAAAADQAAAGRvY3MvY2Fmw6kubWRTVsjLL0kt5gIAUEsBAhQDFAAAAAAAAAAhALurVo4SAAAAEgAAAA0AAAAAAAAAAAAAAKSBAAAAAG1hbmlmZXN0Lmpzb25QSwECFAMUAAAICAAAACEA3fB8ugoAAAAIAAAADQAAAAAAAAAAAAAApIE9AAAAZG9jcy9jYWbDqS5tZFBLBQYAAAAAAgACAHYAAAByAAAAAAA=",
+      "refused": { "code": "non-ascii", "entry": "docs/caf\u00e9.md" }
+    },
+    {
+      "label": "a name of 1025 bytes",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAAAAAAACEAgxbcjAEAAAABAAAAAQQAAGEvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYWJjeFBLAQIUAxQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAAAAAAhAIMW3IwBAAAAAQAAAAEEAAAAAAAAAAAAAKSBPQAAAGEvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYWJjUEsFBgAAAAACAAIAagQAAF0EAAAAAA==",
+      "refused": { "code": "long-name", "entry": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/abc" }
     }
   ]
 }

@@ -4472,6 +4472,13 @@ pub struct ExtensionLoadResult {
     pub success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Something the person should know about this extension in this chat
+    /// that is not a failure: today only that the chat holds both ids of a
+    /// renamed extension (two installs side by side), which
+    /// `config::extension_renames::held_notices` words. Shown once, beside
+    /// the load report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone)]
@@ -11808,6 +11815,11 @@ impl Agent {
             }
         };
 
+        // A roster that holds both ids of a renamed extension loads both,
+        // each under its own id; the person is told so once, on the old id's
+        // result, whatever `config.yaml` holds.
+        let notices = crate::config::extension_renames::held_notices(&enabled_configs);
+
         let extension_futures = enabled_configs
             .into_iter()
             .map(|config| {
@@ -11841,6 +11853,7 @@ impl Agent {
                             name,
                             success: true,
                             error: None,
+                            notice: None,
                         };
                     }
 
@@ -11849,6 +11862,7 @@ impl Agent {
                             name,
                             success: true,
                             error: None,
+                            notice: None,
                         },
                         Err(e) => {
                             let error_msg = e.to_string();
@@ -11857,6 +11871,7 @@ impl Agent {
                                 name,
                                 success: false,
                                 error: Some(error_msg),
+                                notice: None,
                             }
                         }
                     }
@@ -11864,7 +11879,13 @@ impl Agent {
             })
             .collect::<Vec<_>>();
 
-        futures::future::join_all(extension_futures).await
+        let mut results = futures::future::join_all(extension_futures).await;
+        for (index, notice) in notices {
+            if let Some(result) = results.get_mut(index) {
+                result.notice = Some(notice);
+            }
+        }
+        results
     }
 
     /// Load an extension the user asked for.
@@ -28268,6 +28289,51 @@ mod tests {
                 .any(|n| n == "workspace__workspace_send_prompt"),
             "the session's own entry must win over the injection: {names:?}"
         );
+    }
+
+    /// A saved roster that holds both ids of the gptr rename: the old id's load
+    /// result carries the person's notice (`held_notices`, matched to the
+    /// results by index after the loads run concurrently), the new id's
+    /// carries none, whether or not either load succeeds. The two commands
+    /// here do not exist, so both loads fail quickly and no process runs.
+    #[tokio::test]
+    async fn a_session_load_puts_the_both_ids_notice_on_the_old_id_s_result() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let missing = |name: &str| {
+            crate::agents::extension::ExtensionConfig::stdio(
+                name,
+                "biorouter-test-no-such-command-for-the-notice",
+                "gptr Agent",
+                5_u64,
+            )
+        };
+        let state = crate::session::EnabledExtensionsState::new(vec![
+            missing("gptr"),
+            missing("gptragent"),
+        ]);
+        let mut session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        state
+            .to_extension_data(&mut session.extension_data)
+            .unwrap();
+
+        let agent = std::sync::Arc::new(agent);
+        let results = agent.load_extensions_from_session(&session).await;
+        let notice_of = |name: &str| {
+            results
+                .iter()
+                .find(|result| result.name == name)
+                .unwrap_or_else(|| panic!("no result for {name}: {results:?}"))
+                .notice
+                .clone()
+        };
+        let notice = notice_of("gptragent").expect("the old id's result carries the notice");
+        assert!(notice.contains("'gptragent' and 'gptr'"), "{notice}");
+        assert_eq!(notice_of("gptr"), None);
     }
 
     /// The auto-injection must never reach the SESSION ROW. `persist_extension_state`

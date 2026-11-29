@@ -10,7 +10,7 @@ vi.mock('../ConfigContext', () => ({
 
 /** The daemon's text for both ids of the gptr rename configured (`both_ids_configured_notice`). */
 const BOTH_IDS =
-  "'gptragent' and 'gptr' are both configured: one extension installed twice, under its old id and its new one. Remove one to finish the rename. Until then each loads under its own id and keeps its own tool names.";
+  "'gptragent' and 'gptr' are both configured: one extension installed twice, under its old id and its new one. Remove one to finish the rename. Until then each loads under its own id and keeps its own tool names, and a deny or an ask written for either one's tools applies to both.";
 
 describe('ExtensionConfigWarnings', () => {
   beforeEach(() => {

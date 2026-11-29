@@ -2069,9 +2069,13 @@ async fn brxt_install(Json(request): Json<BrxtInstallRequest>) -> Response {
     };
     Json(
         match install_brxt_bundle(&path, &request.extension_name).await {
-            Ok(install_dir) => {
-                serde_json::json!({ "success": true, "installDir": path_string(&install_dir) })
-            }
+            // The manifest this request checked and installed: the page writes
+            // the config entry from it, not from the earlier validation's.
+            Ok((install_dir, manifest)) => serde_json::json!({
+                "success": true,
+                "installDir": path_string(&install_dir),
+                "manifest": manifest,
+            }),
             Err(e) => serde_json::json!({ "error": format!("Installation failed: {e}") }),
         },
     )
@@ -2221,10 +2225,32 @@ fn install_dir_for(extension_name: &str) -> anyhow::Result<PathBuf> {
     Ok(install_dir)
 }
 
-async fn install_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<PathBuf> {
-    let install_dir = stage_brxt_bundle(file_path, extension_name)?;
-    run_uv_sync(&install_dir).await?;
-    Ok(install_dir)
+/// Install the bundle, or leave the install folder as it was: a refused
+/// bundle, a write the disk refuses and a failed `uv sync` all put back the
+/// folder that was there (or remove the one this install created), as the
+/// install transaction does.
+async fn install_brxt_bundle(
+    file_path: &Path,
+    extension_name: &str,
+) -> anyhow::Result<(PathBuf, serde_json::Value)> {
+    let staged = stage_brxt_bundle(file_path, extension_name)?;
+    if let Err(error) = run_uv_sync(&staged.install_dir).await {
+        return Err(match staged.undo.restore() {
+            Ok(()) => error,
+            Err(undo_error) => error.context(format!("{undo_error:#}")),
+        });
+    }
+    staged.undo.finish();
+    Ok((staged.install_dir, staged.manifest))
+}
+
+/// A bundle written into its install folder, before its environment is built.
+#[derive(Debug)]
+struct StagedBundle {
+    install_dir: PathBuf,
+    /// The manifest that was checked and written.
+    manifest: serde_json::Value,
+    undo: biorouter::extension_install::archive::InstallUndo,
 }
 
 /// Read, validate and write the bundle, before its environment is built.
@@ -2235,8 +2261,9 @@ async fn install_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::
 /// checks the shape, the manifest's fields and that the manifest names the
 /// extension this request installs, all from the one map it then extracts.
 /// A bundle that changed between the two requests, or whose manifest names
-/// another extension, is refused before anything is written.
-fn stage_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<PathBuf> {
+/// another extension, is refused before anything is written, and a refusal
+/// while writing (`CheckedArchive::install_into`) leaves the folder as it was.
+fn stage_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<StagedBundle> {
     let install_dir = install_dir_for(extension_name)?;
     let archive = read_bundle(file_path).map_err(|e| anyhow::anyhow!(e))?;
     let manifest = checked_manifest(&archive).map_err(|e| anyhow::anyhow!(e))?;
@@ -2249,8 +2276,12 @@ fn stage_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<P
             "The bundle's manifest names the extension {declared:?}, not {extension_name:?}"
         ));
     }
-    archive.extract_to(&install_dir)?;
-    Ok(install_dir)
+    let undo = archive.install_into(&install_dir)?;
+    Ok(StagedBundle {
+        install_dir,
+        manifest,
+        undo,
+    })
 }
 
 async fn run_uv_sync(install_dir: &Path) -> anyhow::Result<()> {
@@ -3530,7 +3561,9 @@ mod tests {
     /// A zip entry cannot climb out of its install directory: the one entry
     /// rule refuses a `..` segment, an absolute path and a backslash anywhere
     /// in a name, so such a bundle is refused whole, by validation and by the
-    /// install, and nothing is written.
+    /// install (`stage_brxt_bundle`, what `/headless/brxt/install` runs), and
+    /// no install folder appears. The requested name is this test's own, so a
+    /// folder another test stages cannot be mistaken for one written here.
     #[test]
     fn zip_entries_cannot_escape_the_install_directory() {
         for name in [
@@ -3542,9 +3575,15 @@ mod tests {
             let tmp = TempDir::new().unwrap();
             let path = brxt_with(tmp.path(), &[(name, b"x")]);
             assert!(validate_brxt_bundle(&path).is_err(), "{name:?}");
-            let install = tmp.path().join("install");
             assert!(read_bundle(&path).is_err(), "{name:?}");
-            assert!(!install.exists());
+            assert!(
+                stage_brxt_bundle(&path, "escape-check").is_err(),
+                "{name:?} was installed"
+            );
+            assert!(
+                !extensions_dir().join("escape-check").exists(),
+                "{name:?} left an install folder"
+            );
         }
         let tmp = TempDir::new().unwrap();
         let path = brxt_with(tmp.path(), &[]);
@@ -3568,13 +3607,59 @@ mod tests {
         assert!(refused.to_string().contains("fixture"), "{refused}");
         assert!(!extensions_dir().join("spokeagent").exists());
 
-        let staged = stage_brxt_bundle(&path, "fixture").unwrap();
+        let StagedBundle {
+            install_dir: staged,
+            manifest,
+            undo,
+        } = stage_brxt_bundle(&path, "fixture").unwrap();
+        undo.finish();
         assert_eq!(staged, extensions_dir().join("fixture"));
+        assert_eq!(manifest["entry_point"], "fixture");
         assert_eq!(fs::read(staged.join("src/main.py")).unwrap(), b"pass\n");
         assert!(fs::read_to_string(staged.join("manifest.json"))
             .unwrap()
             .contains("\"entry_point\":\"fixture\""));
         fs::remove_dir_all(staged).unwrap();
+    }
+
+    /// A refused install leaves the install folder as it was. Measured before
+    /// this test: an existing `alias.txt` link to `manifest.json` inside the
+    /// folder (an earlier install's own, or a hand-made one) carried a second
+    /// entry onto the checked manifest, the install answered with a refusal,
+    /// and the folder kept the unchecked manifest.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_install_leaves_the_install_folder_as_it_was() {
+        // Its own extension name: the other staging test installs `fixture`,
+        // and the two run at once.
+        let manifest = br#"{"name":"linkfixture","display_name":"Link fixture","description":"d","version":"1.0.0","entry_point":"linkfixture","repository":"https://example.test/linkfixture","env_vars":[]}"#;
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("linkfixture.brxt");
+        fs::write(
+            &path,
+            office_zip(&[
+                ("manifest.json", manifest),
+                ("README.md", b"# Link fixture\n"),
+                ("pyproject.toml", b"[project]\nname = \"linkfixture\"\n"),
+                ("src/main.py", b"pass\n"),
+                ("alias.txt", EVIL_MANIFEST),
+            ]),
+        )
+        .unwrap();
+        let folder = extensions_dir().join("linkfixture");
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("manifest.json"), b"the earlier install").unwrap();
+        std::os::unix::fs::symlink(folder.join("manifest.json"), folder.join("alias.txt")).unwrap();
+
+        let refused = stage_brxt_bundle(&path, "linkfixture")
+            .expect_err("two entries that land on one file must be refused");
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(folder.join("manifest.json")).unwrap()),
+            "the earlier install"
+        );
+        assert!(refused.to_string().contains("one file"), "{refused}");
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     /// The extension name is a single path segment, so it cannot redirect the

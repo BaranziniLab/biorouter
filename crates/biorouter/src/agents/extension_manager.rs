@@ -2803,8 +2803,9 @@ impl ExtensionManager {
         Ok(Placed::Done { evicted })
     }
 
-    /// Log, once per chat, that it holds both ids of `rename` side by side
-    /// (the person's notice is `config::get_warnings`, for `config.yaml`).
+    /// Log, once per chat, that it holds both ids of `rename` side by side.
+    /// The person's notice is `config::get_warnings` for `config.yaml`, and
+    /// `extension_renames::held_notices` on a chat's load results.
     fn notice_both_ids_held(
         &self,
         rename: &'static crate::config::extension_renames::ExtensionRename,

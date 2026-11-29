@@ -50,8 +50,8 @@ import { spawn, type ChildProcess } from 'child_process';
 import AdmZip from 'adm-zip';
 import {
   extractedFileMatchesEntry,
-  readCheckedZip,
-  safeExtractZip,
+  installCheckedZip,
+  readCheckedZipFile,
   type CheckedZip,
 } from './utils/safeZip';
 import { installedExtensionName } from './utils/extensionRenames';
@@ -6792,8 +6792,9 @@ ipcMain.handle('brxt:validate-and-read', async (_event, { filePath }: { filePath
   try {
     // One read, checked whole by the one archive entry rule: a bundle with an
     // entry that is not one plain path, a link, or a second spelling of a file
-    // (`./manifest.json`, `MANIFEST.JSON`) is refused here.
-    const checked = readCheckedZip(new AdmZip(filePath));
+    // (`./manifest.json`, `MANIFEST.JSON`) is refused here, and so is a file
+    // over the size limit, before it is opened.
+    const checked = readCheckedZipFile(filePath);
     let manifest: Record<string, unknown>;
     try {
       manifest = checkedBrxtManifest(checked);
@@ -6931,8 +6932,9 @@ ipcMain.handle(
       // extension from the manifest `brxt:validate-and-read` showed, and a
       // bundle whose manifest no longer installs under that name (it changed
       // since, or names another extension) is refused before anything is
-      // written. `safeExtractZip` writes this map and reads every file back.
-      const checked = readCheckedZip(new AdmZip(filePath));
+      // written. The manifest checked here is returned, and the modal writes
+      // the config entry from it, not from the earlier validation's.
+      const checked = readCheckedZipFile(filePath);
       const manifest = checkedBrxtManifest(checked);
       if (installedExtensionName(String(manifest.name)) !== extensionName) {
         return {
@@ -6940,40 +6942,27 @@ ipcMain.handle(
         };
       }
 
-      // Create install directory
-      fsSync.mkdirSync(installDir, { recursive: true });
-
-      safeExtractZip(checked, installDir);
-      // The modal writes the config from the manifest it was shown, and the
-      // extension updater later reads the file on disk: the same bytes.
-      if (!extractedFileMatchesEntry(checked, installDir, 'manifest.json')) {
-        throw new Error(
-          'the manifest.json the bundle left on disk is not the one that was read, so another of its entries names the same file'
-        );
-      }
-
-      // Pre-build the virtual environment.
-      // Async, not spawnSync: UV_SYNC_TIMEOUT_MS is ten minutes, and a
-      // synchronous child here froze the entire app for the whole build (#88).
-      const uvResult = await runProbe('uv', ['sync'], UV_SYNC_TIMEOUT_MS, { cwd: installDir });
-
-      if (!uvResult.ok) {
-        if (uvResult.timedOut) {
+      // Written from the checked map and read back, and a refusal, a write
+      // the disk refuses or a failed `uv sync` below puts the folder back as
+      // it was (`installCheckedZip`), as the daemon's installers do.
+      const undo = await installCheckedZip(checked, installDir);
+      try {
+        // The updater later reads the file on disk: the same bytes.
+        if (!extractedFileMatchesEntry(checked, installDir, 'manifest.json')) {
           throw new Error(
-            `uv sync timed out after ${UV_SYNC_TIMEOUT_MS / 60_000} minutes. ` +
-              'A dependency may be compiling from source on a slow connection or machine. ' +
-              'Try again, or build manually with `uv sync` in ' +
-              installDir
+            'the manifest.json the bundle left on disk is not the one that was read, so another of its entries names the same file'
           );
         }
-        const detail =
-          uvResult.stderr ||
-          uvResult.stdout ||
-          uvResult.error ||
-          `exited with status ${uvResult.code}`;
-        const hint = uvSyncHint(detail);
-        throw new Error(`uv sync failed: ${detail}${hint ? `\n\nHint: ${hint}` : ''}`);
+        await buildInstalledEnvironment(installDir);
+      } catch (err) {
+        try {
+          await undo.restore();
+        } catch (undoError) {
+          throw new Error(`${(err as Error).message}; ${(undoError as Error).message}`);
+        }
+        throw err;
       }
+      await undo.finish();
 
       // Issue #56 Task 43 (DR-23). AFTER the bundle is on disk and its venv
       // built, because a record for an install that then failed would claim a
@@ -6999,12 +6988,35 @@ ipcMain.handle(
         }
       }
 
-      return { success: true, installDir };
+      return { success: true, installDir, manifest };
     } catch (err) {
       return { error: `Installation failed: ${(err as Error).message}` };
     }
   }
 );
+
+/**
+ * Pre-build an installed extension's virtual environment, or throw the reason
+ * it could not be built (with a hint for the known failures).
+ */
+async function buildInstalledEnvironment(installDir: string): Promise<void> {
+  // Async, not spawnSync: UV_SYNC_TIMEOUT_MS is ten minutes, and a
+  // synchronous child here froze the entire app for the whole build (#88).
+  const uvResult = await runProbe('uv', ['sync'], UV_SYNC_TIMEOUT_MS, { cwd: installDir });
+  if (uvResult.ok) return;
+  if (uvResult.timedOut) {
+    throw new Error(
+      `uv sync timed out after ${UV_SYNC_TIMEOUT_MS / 60_000} minutes. ` +
+        'A dependency may be compiling from source on a slow connection or machine. ' +
+        'Try again, or build manually with `uv sync` in ' +
+        installDir
+    );
+  }
+  const detail =
+    uvResult.stderr || uvResult.stdout || uvResult.error || `exited with status ${uvResult.code}`;
+  const hint = uvSyncHint(detail);
+  throw new Error(`uv sync failed: ${detail}${hint ? `\n\nHint: ${hint}` : ''}`);
+}
 
 ipcMain.handle('brxt:uninstall', async (_event, { extensionName }: { extensionName: string }) => {
   try {

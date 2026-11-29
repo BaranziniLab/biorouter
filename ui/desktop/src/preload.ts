@@ -708,7 +708,15 @@ type ElectronAPI = {
     filePath: string,
     extensionName: string,
     registrySource?: { registryId: string; sourceUrl?: string }
-  ) => Promise<{ success: true; installDir: string } | { error: string }>;
+  ) => Promise<
+    | {
+        success: true;
+        installDir: string;
+        /** The manifest the install checked and wrote: the config entry is written from it. */
+        manifest: import('./types/brxt').BrxtManifest;
+      }
+    | { error: string }
+  >;
   // BAAM registry (Browse Skills / Browse Extensions)
   /**
    * Issue #56 §10.2. `stale: true` means the main process could not reach the

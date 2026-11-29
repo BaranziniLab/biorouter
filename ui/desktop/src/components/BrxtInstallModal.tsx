@@ -226,7 +226,12 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
         return;
       }
 
-      const { installDir } = result;
+      // The manifest the install checked and wrote, read again from the file
+      // in that request: the config entry below is written from it, so a file
+      // swapped since it was first read installs a config that matches its
+      // own bytes (its name, and with it the privacy tier, is held to the one
+      // shown by the install itself).
+      const { installDir, manifest: installed } = result;
 
       // Store secrets in Biorouter's keyring; track which ones succeeded
       const secretEnvKeys: string[] = [];
@@ -255,10 +260,10 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
 
       const extensionConfig = {
         name: installName,
-        description: manifest.description,
+        description: installed.description,
         type: 'stdio' as const,
         cmd: 'uv',
-        args: ['run', '--directory', installDir, manifest.entry_point],
+        args: ['run', '--directory', installDir, installed.entry_point],
         envs,
         env_keys: secretEnvKeys,
         timeout: 300,

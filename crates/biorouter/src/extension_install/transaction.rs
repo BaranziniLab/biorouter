@@ -232,38 +232,7 @@ struct StoredSecretUndo {
     previous: Option<serde_json::Value>,
 }
 
-fn copy_install_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    let metadata = std::fs::symlink_metadata(source)?;
-    if metadata.file_type().is_symlink() {
-        let target = std::fs::read_link(source)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, destination)?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileTypeExt;
-            if metadata.file_type().is_symlink_dir() {
-                std::os::windows::fs::symlink_dir(target, destination)?;
-            } else {
-                std::os::windows::fs::symlink_file(target, destination)?;
-            }
-        }
-    } else if metadata.is_dir() {
-        std::fs::create_dir(destination)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            copy_install_tree(&entry.path(), &destination.join(entry.file_name()))?;
-        }
-        std::fs::set_permissions(destination, metadata.permissions())?;
-    } else if metadata.is_file() {
-        std::fs::copy(source, destination)?;
-    } else {
-        anyhow::bail!(
-            "Cannot back up this extension file type: {}",
-            source.display()
-        );
-    }
-    Ok(())
-}
+use super::archive::copy_install_tree;
 
 /// `<config>/extension-install-locks`: one lock file per extension key, held
 /// for the whole of an install and by `extension_rename`'s move.

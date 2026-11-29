@@ -430,8 +430,9 @@ mod tests {
     /// manifest nobody checked. The desktop updater reads that file later and
     /// is steered by it. Every spelling here names `manifest.json` (or
     /// `src/main.py`) on some disk Biorouter writes to: a `.` segment on all of
-    /// them, Unicode case and trailing dots on APFS and NTFS, a stream or a
-    /// short name on NTFS.
+    /// them, case and trailing dots on APFS and NTFS (a long s, which APFS
+    /// folds to `s`, is refused for being outside ASCII), a stream or a short
+    /// name on NTFS.
     #[test]
     fn a_second_spelling_of_an_entry_is_refused_at_open() {
         for alias in [

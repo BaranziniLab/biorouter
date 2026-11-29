@@ -1025,16 +1025,27 @@ pub fn get_warnings() -> Vec<String> {
     warnings
 }
 
+/// The extensions a new session starts with: a workflow's list, else the
+/// caller's override, else the enabled entries of `config.yaml`.
+///
+/// ⚠ **A given list is projected here, as a list**
+/// (`extension_renames::project_configs`): a workflow saved before an
+/// extension was renamed lists the old id, and one id becomes the current one
+/// while a list holding both keeps both. Every new session takes its list from
+/// here (a new chat, `biorouter run --workflow`, a scheduled run). The CLI and
+/// the scheduler used to add the list raw, so the projected entry remembered
+/// the old id, and a later add of the configured current id in the same chat
+/// read it as the other id and loaded the one install twice.
 pub fn resolve_extensions_for_new_session(
     workflow_extensions: Option<&[ExtensionConfig]>,
     override_extensions: Option<Vec<ExtensionConfig>>,
 ) -> Vec<ExtensionConfig> {
     if let Some(exts) = workflow_extensions {
-        return exts.to_vec();
+        return crate::config::extension_renames::project_configs(exts.to_vec());
     }
 
     if let Some(exts) = override_extensions {
-        return exts;
+        return crate::config::extension_renames::project_configs(exts);
     }
 
     get_enabled_extensions()
@@ -1314,6 +1325,42 @@ mod rename_projection_tests {
             ExtensionConfig::Stdio { args, .. } => PathBuf::from(&args[2]),
             _ => panic!("stdio"),
         }
+    }
+
+    /// A workflow saved before the rename lists `gptragent`. The CLI
+    /// (`biorouter run --workflow`), the scheduler and a new chat all take the
+    /// list from `resolve_extensions_for_new_session`, so it is projected there,
+    /// as a list: one id becomes `gptr`, and a list holding both keeps both.
+    /// Before, the CLI and the scheduler added the list raw, so a later add of
+    /// the configured `gptr` in the same chat read the projected entry as the
+    /// other id and loaded the one install twice. Measured before the fix:
+    /// `["gptragent"]`.
+    #[test]
+    fn a_workflow_list_is_projected_for_a_new_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = vec![stdio("gptragent", dir.path()).config];
+        let keys: Vec<String> = resolve_extensions_for_new_session(Some(&one), None)
+            .iter()
+            .map(ExtensionConfig::key)
+            .collect();
+        assert_eq!(keys, vec!["gptr".to_owned()]);
+
+        let both = vec![
+            stdio("gptragent", dir.path()).config,
+            stdio("gptr", dir.path()).config,
+        ];
+        let keys: Vec<String> = resolve_extensions_for_new_session(Some(&both), None)
+            .iter()
+            .map(ExtensionConfig::key)
+            .collect();
+        assert_eq!(keys, vec!["gptragent".to_owned(), "gptr".to_owned()]);
+
+        let overrides = vec![stdio("gptragent", dir.path()).config];
+        let keys: Vec<String> = resolve_extensions_for_new_session(None, Some(overrides))
+            .iter()
+            .map(ExtensionConfig::key)
+            .collect();
+        assert_eq!(keys, vec!["gptr".to_owned()]);
     }
 
     #[test]

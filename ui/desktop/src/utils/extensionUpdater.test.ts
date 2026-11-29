@@ -1018,6 +1018,63 @@ describe('which release the updater installs, and what it checks first', () => {
     expect(await fs.readdir(path.dirname(installed.dir))).toEqual([name]);
   });
 
+  /**
+   * The extraction's own read-back (`safeExtractZip` step 3) finding a file
+   * that is not its entry, as a disk that folds names the rule does not model
+   * would leave it: the updater reports it as a refusal of the bundle, restores
+   * the install and runs nothing. Simulated by an extraction that throws the
+   * read-back's error after writing.
+   */
+  it('maps the extraction read-back mismatch to a refusal and restores the install', async () => {
+    const name = 'l7-read-back-mismatch';
+    const installed = await installedAt(name, {
+      name,
+      entry_point: 'main.py',
+      repository: `https://github.com/l7-fixtures/${name}`,
+    });
+    const before = await packageFiles(installed.dir);
+    const bytes = bundleOf({ ...installed.manifest, version: '2.0.0' }, 'a checked bundle');
+    const url = `https://github.com/l7-fixtures/${name}/releases/download/v2.0.0/${name}.brxt`;
+    github(
+      {
+        [`https://api.github.com/repos/l7-fixtures/${name}/releases/latest`]: {
+          tag_name: 'v2.0.0',
+          assets: [{ name: `${name}.brxt`, browser_download_url: url, digest: digestOf(bytes) }],
+        },
+      },
+      { [url]: bytes }
+    );
+    vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+    vi.doMock('./safeZip', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./safeZip')>();
+      return {
+        ...actual,
+        safeExtractZip: (zip: AdmZip, dir: string) => {
+          actual.safeExtractZip(zip, dir);
+          throw new actual.ExtractedFileMismatch('manifest.json');
+        },
+      };
+    });
+    try {
+      const { runExtensionUpdateCheck } = await loadUpdater();
+
+      await runExtensionUpdateCheck();
+    } finally {
+      vi.doUnmock('./safeZip');
+    }
+
+    expect(await packageFiles(installed.dir)).toEqual(before);
+    expect(runProbe).not.toHaveBeenCalled();
+    expect(sentEvents).toContainEqual(
+      expect.objectContaining({
+        type: 'update-error',
+        ext: name,
+        error: expect.stringMatching(/not the one that was checked.*previous version was restored/),
+      })
+    );
+    expect(sentEvents.filter((event) => event.type === 'update-done')).toEqual([]);
+  });
+
   it('refuses a download whose stated size is over the cap without reading it', async () => {
     const name = 'l7-oversized';
     const installed = await installedAt(name, {

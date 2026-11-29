@@ -21,7 +21,6 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { createHash } from 'crypto';
 import { BrowserWindow } from 'electron';
-import AdmZip from 'adm-zip';
 import {
   ExtractedFileMismatch,
   extractedFileMatchesEntry,
@@ -390,12 +389,13 @@ async function applyUpdate(
     }
     let checked: CheckedZip;
     try {
-      // One read, checked whole by the one archive entry rule (`safeZip.ts`):
-      // an entry that is not one plain path, a link, or a second spelling of a
-      // file (`./manifest.json`, `MANIFEST.JSON`, `manifeſt.json`) refuses the
-      // bundle before the backup is taken. The manifest below is read from this
+      // One read of the downloaded bytes, checked whole by the one archive
+      // entry rule (`safeZip.ts`): a layout readers disagree about, an entry
+      // that is not one plain ASCII path, a link, or a second spelling of a
+      // file (`./manifest.json`, `MANIFEST.JSON`) refuses the bundle before the
+      // backup is taken. The manifest below is read from this
       // map, and this map is what is extracted and read back.
-      checked = readCheckedZip(new AdmZip(bytes));
+      checked = readCheckedZip(bytes);
     } catch (err) {
       throw new BundleRefusal(`${(err as Error).message}. Nothing was changed.`);
     }

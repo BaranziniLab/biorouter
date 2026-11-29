@@ -246,8 +246,15 @@ impl CompiledRule {
         if let Some(globs) = &self.tool_globs {
             // Every spelling of the tool: a rule written for a tool before its
             // extension was renamed still governs it, so a deny cannot be lost
-            // by the rename (`config::extension_renames`).
-            let spellings = crate::config::extension_renames::tool_name_aliases(tool);
+            // by the rename (`config::extension_renames`). A deny or an ask
+            // judges every id even while both ids are configured (two
+            // installs); an allow then governs its exact name only.
+            let spellings = match self.rule.decision {
+                Decision::Allow => crate::config::extension_renames::tool_name_aliases(tool),
+                Decision::Ask | Decision::Deny => {
+                    crate::config::extension_renames::tool_name_spellings(tool)
+                }
+            };
             if !spellings
                 .iter()
                 .any(|spelling| globs.iter().any(|g| g.matches(spelling)))
@@ -358,5 +365,30 @@ mod tests {
         assert!(!rule_for_tools(&["gptragent__r"]).matches("gptr__inspect", &cmd));
         assert!(!rule_for_tools(&["gptragent__*"]).matches("developer__shell", &cmd));
         assert!(rule_for_tools(&["developer__shell"]).matches("developer__shell", &cmd));
+    }
+
+    /// While both ids are configured (two installs), a deny or an ask written
+    /// for either id's tool still governs both, so a second install never
+    /// lifts a restriction; an allow governs its exact name only. Measured
+    /// before the fix: the deny for `gptragent__r` no longer matched `gptr__r`.
+    #[tokio::test]
+    async fn with_both_ids_configured_a_restriction_governs_both_spellings() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let cmd = ParsedCommand::parse("echo hi", std::path::Path::new("/tmp"));
+                let rule = |tool: &str, decision: &str| {
+                    let yaml =
+                        format!("id: held\nmatch:\n  tools: [\"{tool}\"]\ndecision: {decision}\n");
+                    CompiledRule::compile(serde_yaml::from_str(&yaml).unwrap()).unwrap()
+                };
+                assert!(rule("gptragent__r", "deny").matches("gptr__r", &cmd));
+                assert!(rule("gptr__r", "ask").matches("gptragent__r", &cmd));
+                assert!(!rule("gptragent__r", "allow").matches("gptr__r", &cmd));
+                assert!(rule("gptragent__r", "allow").matches("gptragent__r", &cmd));
+                assert!(!rule("gptragent__r", "deny").matches("gptr__inspect", &cmd));
+            },
+        )
+        .await;
     }
 }
