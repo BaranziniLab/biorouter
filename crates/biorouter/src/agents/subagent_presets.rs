@@ -1208,8 +1208,9 @@ where
         let _in_flight = in_flight;
         walk(walk_stop)
     });
+    // Boxed: a snapshot is far larger than the other two variants.
     enum Wait {
-        Done(Result<FolderSnapshot, tokio::task::JoinError>),
+        Done(Box<Result<FolderSnapshot, tokio::task::JoinError>>),
         Cancelled,
         Late,
     }
@@ -1218,19 +1219,19 @@ where
         Some(token) => tokio::select! {
             biased;
             _ = token.cancelled() => Wait::Cancelled,
-            joined = &mut handle => Wait::Done(joined),
+            joined = &mut handle => Wait::Done(Box::new(joined)),
             _ = tokio::time::sleep(patience) => Wait::Late,
         },
         None => tokio::select! {
-            joined = &mut handle => Wait::Done(joined),
+            joined = &mut handle => Wait::Done(Box::new(joined)),
             _ = tokio::time::sleep(patience) => Wait::Late,
         },
     };
     match outcome {
-        Wait::Done(Ok(snapshot)) => snapshot,
-        Wait::Done(Err(error)) => {
-            FolderSnapshot::not_checked(&root, format!("the check failed: {error}"))
-        }
+        Wait::Done(joined) => match *joined {
+            Ok(snapshot) => snapshot,
+            Err(error) => FolderSnapshot::not_checked(&root, format!("the check failed: {error}")),
+        },
         Wait::Cancelled => {
             stop.store(true, Ordering::Relaxed);
             FolderSnapshot::not_checked(&root, "the check was stopped")
