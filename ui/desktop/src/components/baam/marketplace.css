@@ -59,6 +59,20 @@
   margin-inline-start: -4px;
 }
 
+/* A ROW THAT TOGGLES ITS CHECKBOX (Browse skills) is a `div` holding a `label` (the checkbox and the
+   text) and, after it, the credit InfoTip, which is a button and never sits inside a label
+   (`ui/info-tip.tsx`). The label reaches over the row's padding on the start side and on both
+   block sides, so a press anywhere on the row but the glyph and the gap before it still toggles
+   the box, as the whole row did when the row was the label. Its box moves nothing: each negative
+   margin is paid back by the same padding. The values are the row's `px-3 py-2`. */
+.br-marketplace-hit {
+  align-self: stretch;
+  margin-block: -8px;
+  padding-block: 8px;
+  margin-inline-start: -12px;
+  padding-inline-start: 12px;
+}
+
 /* A row's muted fact gives way before its name does. */
 .br-marketplace-row [data-marketplace-title] {
   flex-shrink: 1;

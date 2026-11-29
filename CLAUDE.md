@@ -1023,9 +1023,10 @@ was removed to make it true:
   (the panel), `useArtifactPanel.ts` (its geometry + open/close state machine),
   `artifactUtils.ts` (detection + parsing helpers), `artifactTypes.ts`.
   Collection lives in `collectArtifactsFromMessages` in `components/BaseChat.tsx`.
-- **Three surfaces mount it, from one hook.** `BaseChat.tsx`,
+- **Three transcript surfaces mount it, from one hook.** `BaseChat.tsx`,
   `sessions/SessionHistoryView.tsx` (History + a schedule's run detail) and
-  `sessions/SharedSessionView.tsx`. ⚠ **`onOpenArtifact` is REQUIRED down the
+  `sessions/SharedSessionView.tsx`; Settings › Skills (`skills/SkillsView.tsx`)
+  mounts it too, read-only, only for "Show provenance" (an item's `PROVENANCE.md`). ⚠ **`onOpenArtifact` is REQUIRED down the
   whole transcript chain** (`ProgressiveMessageList` → `BioRouterMessage` →
   `ToolCallWithResponse` → `MCPUIResourceRenderer`), so a transcript surface with
   nowhere to put an artifact does not compile. That is deliberate: the split this

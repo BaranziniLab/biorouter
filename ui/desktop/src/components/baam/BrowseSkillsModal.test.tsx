@@ -19,6 +19,13 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+// The credit lines have their own suite (`baam/creditSurfaces.test.tsx`); here they stay
+// absent, so this spec sees what it saw before them and asks the daemon nothing.
+vi.mock('./credits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./credits')>()),
+  useMarketplaceCredits: () => null,
+}));
+
 vi.mock('./registry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./registry')>()),
   loadRegistry: mocks.loadRegistry,

@@ -200,12 +200,15 @@ JavaScript and CSS libraries compiled into the binary
   libraries it used and pointing at the full texts.
 
 
-ADAPTED TEXT IN BUILT-IN SKILLS
+OUTSIDE WORK IN BUILT-IN SKILLS
 ===============================
 
 Some of the skills compiled into biorouter and biorouterd
 (crates/biorouter/src/agents/builtin_skills/) follow outside work. Each is
-named here with its source and licence.
+named here with its source and licence. Every built-in skill states its
+origin and credit line in its front matter (metadata.origin, metadata.credit,
+metadata.curated_by), in the words the BAAM page uses; the others are
+in-house, "Made by the Baranzini Lab (Wanjun Gu, UCSF).".
 
 
 skill-creator, in develop-biorouter-skill
@@ -229,6 +232,13 @@ skill-creator, in develop-biorouter-skill
   matter removed, text lowercased and whitespace collapsed: 2 of the 4,055
   distinct six-word runs in SKILL.md also occur upstream, both in
   skills/skill-creator/SKILL.md, and they touch 3 of its 499 lines (0.6%).
+  Measured again on 2026-11-29 against the original in anthropics/skills at
+  commit e4bb5d960d87126ff3b3a8af1a104b7db67560ba (skills/skill-creator last
+  changed at b9e19e6, 2026-04-20; its SKILL.md, agents and references), with
+  HTML comments also removed: 3 of 4,092 six-word runs, on two lines, both
+  ordinary phrases. No text is kept, so the skill's front matter states it as
+  ideas-derived: "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from
+  skill-creator (Anthropic)."
 
 
 OTHER DEPENDENCIES

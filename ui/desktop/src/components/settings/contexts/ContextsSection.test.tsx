@@ -10,11 +10,78 @@ vi.mock('../../ConfigContext', () => ({
   useConfig: () => ({ config: mockConfig, upsert: mockUpsert }),
 }));
 
+const catalog = vi.hoisted(() => ({ fetch: vi.fn() }));
+vi.mock('../../skills/useSkillCatalog', () => ({
+  fetchSkillCatalog: (...a: unknown[]) => catalog.fetch(...a),
+}));
+
 describe('ContextsSection', () => {
   beforeEach(() => {
     mockConfig = {};
     mockUpsert.mockReset();
     mockUpsert.mockResolvedValue(undefined);
+    // A catalog that states no credit: the rows read as they did before credits.
+    catalog.fetch.mockReset();
+    catalog.fetch.mockResolvedValue({ generation: 1, roots: [], skills: [], bundles: [] });
+  });
+
+  // The owner's rule of 2026-11-27: every built-in says where it came from, in the words its
+  // own front matter states (the daemon's catalog), as the help's second sentence.
+  it("adds each built-in's own credit line to its help", async () => {
+    const MADE = 'Made by the Baranzini Lab (Wanjun Gu, UCSF).';
+    const IDEAS =
+      'Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from skill-creator (Anthropic).';
+    const row = (name: string, credit: string, builtin = true) => ({
+      name,
+      description: '',
+      slug: name,
+      directory: `/s/${name}`,
+      sourceRoot: '/s',
+      source: { kind: 'biorouter', extension: null, label: 'Biorouter' },
+      bundle: null,
+      builtin,
+      state: {
+        machineEnabled: true,
+        session: 'default',
+        sessionViaBundle: false,
+        hiddenContext: true,
+        effective: true,
+      },
+      credit,
+    });
+    catalog.fetch.mockResolvedValue({
+      generation: 1,
+      roots: [],
+      skills: [row('office-word', MADE), row('develop-biorouter-skill', IDEAS)],
+      bundles: [
+        {
+          ...row('knowledge-bases', MADE),
+          displayName: 'knowledge-bases',
+          skills: [],
+          package: null,
+        },
+      ],
+    });
+    render(<ContextsSection />);
+    const word = CONTEXTS.find((c) => c.id === 'office-word')!;
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: word.label })).toHaveAccessibleDescription(
+        `${word.description} ${MADE}`
+      )
+    );
+    const skill = CONTEXTS.find((c) => c.id === 'develop-biorouter-skill')!;
+    expect(screen.getByRole('switch', { name: skill.label })).toHaveAccessibleDescription(
+      `${skill.description} ${IDEAS}`
+    );
+    const knowledge = CONTEXTS.find((c) => c.id === 'knowledge-bases')!;
+    expect(screen.getByRole('switch', { name: knowledge.label })).toHaveAccessibleDescription(
+      `${knowledge.description} ${MADE}`
+    );
+    // A context the catalog states no credit for keeps its help as it was.
+    const pdf = CONTEXTS.find((c) => c.id === 'office-pdf')!;
+    expect(screen.getByRole('switch', { name: pdf.label })).toHaveAccessibleDescription(
+      pdf.description
+    );
   });
 
   // Default ON, and absence means on: these load today and always have.

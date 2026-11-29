@@ -39,6 +39,18 @@ import { isBrowseQuery, rankCatalogEntries } from './searchCatalog';
 import { withoutStagingNonce } from './skillUtils';
 import { extensionDisplayName } from '../settings/extensions/extensionDisplayName';
 import { SKILLS_COPY } from './copy';
+import ArtifactViewer from '../artifacts/ArtifactViewer';
+import { useArtifactPanel } from '../artifacts/useArtifactPanel';
+import { useIsMobile } from '../../hooks/use-mobile';
+import { CreditLine } from '../baam/CreditTip';
+import {
+  bundleCredit,
+  skillCredit,
+  useMarketplaceCredits,
+  type CreditsView,
+  type ItemCredit,
+} from '../baam/credits';
+import { CREDITS_COPY } from '../baam/copy';
 
 /**
  * Settings → Skills.
@@ -75,6 +87,16 @@ export default function SkillsView() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // Where each row came from, in the BAAM page's words; null until it arrives.
+  const credits = useMarketplaceCredits();
+  // The side panel "Show provenance" opens an item's PROVENANCE.md in, the same panel and hook
+  // History mounts. Never resizes the window: this is a settings page, not a workspace.
+  const artifactPanel = useArtifactPanel({ isMobile: useIsMobile(), allowWindowResize: false });
+  const { splitPaneRef, artifact: presentedArtifact, openArtifact } = artifactPanel;
+  const showProvenance = useCallback(
+    (path: string) => void openArtifact({ kind: 'file', title: 'PROVENANCE.md', path }),
+    [openArtifact]
+  );
 
   const toggle = useCallback(
     async (entry: SkillCatalogEntry, enabled: boolean) => {
@@ -225,8 +247,17 @@ export default function SkillsView() {
 
   return (
     <MainPanelLayout removeTopPadding>
-      <div className="flex min-h-0 flex-1 flex-col">
-        {/* The band (spec 3.11): title, help, count, the filter and one Add
+      {/* The split the side panel needs, built like History's: a column holding the band and the
+          list, the panel beside it. `splitPaneRef` goes here because rung 2 measures this box;
+          the `data-preview-area` marks are how the grid places the pieces (`main.css`, RUNG 2). */}
+      <div
+        ref={splitPaneRef}
+        {...artifactPanel.splitPaneProps}
+        className="relative flex min-h-0 min-w-0 flex-1"
+      >
+        <div data-preview-area="column" className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div data-preview-area="header" className="flex-shrink-0">
+            {/* The band (spec 3.11): title, help, count, the filter and one Add
             menu. It sits OUTSIDE the reading column, so its hairline runs edge
             to edge; only the body below takes the column.
 
@@ -236,55 +267,61 @@ export default function SkillsView() {
             gone there is nothing to drag the window by, and the filter and the
             Add menu go with it. Workflows and the Scheduler pin theirs the same
             way. */}
-        <PageHeader
-          title={SKILLS_COPY.title}
-          info={SKILLS_COPY.info}
-          adornment={entries.length > 0 ? entries.length : undefined}
-          actions={
-            <>
-              {/* ⚠ **One character is a real query here.** The shared
+            <PageHeader
+              title={SKILLS_COPY.title}
+              info={SKILLS_COPY.info}
+              adornment={entries.length > 0 ? entries.length : undefined}
+              actions={
+                <>
+                  {/* ⚠ **One character is a real query here.** The shared
                   matcher's short-term rule (`baam/search.ts`) holds a term
                   under three characters to whole WORDS, so `R` finds the R
                   skills and not every row holding the letter. The filter
                   reports every keystroke; the old find bar's two-character
                   floor once put that query out of reach. */}
-              <FilterInput
-                value={searchTerm}
-                onValueChange={setSearchTerm}
-                label={SKILLS_COPY.filterLabel}
-              />
-              <AddSkillMenu
-                onBrowse={() => setIsBrowseModalOpen(true)}
-                onFromSource={() => setIsAddModalOpen(true)}
-                onWrite={() => setIsCustomModalOpen(true)}
-              />
-            </>
-          }
-        />
+                  <FilterInput
+                    value={searchTerm}
+                    onValueChange={setSearchTerm}
+                    label={SKILLS_COPY.filterLabel}
+                  />
+                  <AddSkillMenu
+                    onBrowse={() => setIsBrowseModalOpen(true)}
+                    onFromSource={() => setIsAddModalOpen(true)}
+                    onWrite={() => setIsCustomModalOpen(true)}
+                  />
+                </>
+              }
+            />
+          </div>
 
-        <ReadableContent size="chat" className="relative min-h-0 flex-1 px-6">
-          <ScrollArea className="h-full">
-            <div className="relative py-4">
-              {catalog.error && (
-                <Note tone="danger" role="alert" className="mb-4">
-                  {catalog.error}
-                </Note>
-              )}
-              {movedNotice && (
-                <Note tone="neutral" className="mb-4" testId="skills-moved-notice">
-                  {movedNotice}
-                </Note>
-              )}
-              {keptOff && (
-                <Note tone="neutral" className="mb-4" testId="skills-kept-off-notice">
-                  <span className="inline-flex flex-wrap items-center">
-                    <span>{keptOff}</span>
-                    <InfoTip label={SKILLS_COPY.keptOffTipLabel} help={SKILLS_COPY.keptOffTip} />
-                  </span>
-                </Note>
-              )}
+          <div data-preview-area="body" className="flex min-h-0 flex-1 flex-col">
+            <div data-preview-area="transcript" className="flex min-h-0 flex-1 flex-col">
+              <ReadableContent size="chat" className="relative min-h-0 flex-1 px-6">
+                <ScrollArea className="h-full">
+                  <div className="relative py-4">
+                    {catalog.error && (
+                      <Note tone="danger" role="alert" className="mb-4">
+                        {catalog.error}
+                      </Note>
+                    )}
+                    {movedNotice && (
+                      <Note tone="neutral" className="mb-4" testId="skills-moved-notice">
+                        {movedNotice}
+                      </Note>
+                    )}
+                    {keptOff && (
+                      <Note tone="neutral" className="mb-4" testId="skills-kept-off-notice">
+                        <span className="inline-flex flex-wrap items-center">
+                          <span>{keptOff}</span>
+                          <InfoTip
+                            label={SKILLS_COPY.keptOffTipLabel}
+                            help={SKILLS_COPY.keptOffTip}
+                          />
+                        </span>
+                      </Note>
+                    )}
 
-              {/* ⚠ Guarded on an EMPTY list, not on `loading` alone. `reload` sets
+                    {/* ⚠ Guarded on an EMPTY list, not on `loading` alone. `reload` sets
                   `loading` after every install, delete and `catalog:changed`
                   rescan as well as on first load, so a bare `loading` branch
                   would swap the whole list for skeletons every time a switch
@@ -292,84 +329,104 @@ export default function SkillsView() {
                   without it: skeletons and the empty state both require
                   `total === 0`, and the empty state additionally requires the
                   load to have finished. */}
-              {catalog.loading && !catalog.error && total === 0 && (
-                <div className="biorouter-list-shell br-rows-flat" aria-hidden>
-                  <SkillRowSkeleton />
-                  <SkillRowSkeleton />
-                  <SkillRowSkeleton />
-                </div>
-              )}
+                    {catalog.loading && !catalog.error && total === 0 && (
+                      <div className="biorouter-list-shell br-rows-flat" aria-hidden>
+                        <SkillRowSkeleton />
+                        <SkillRowSkeleton />
+                        <SkillRowSkeleton />
+                      </div>
+                    )}
 
-              <div className="flex flex-col gap-6">
-                {groups.map((group) => (
-                  <SkillGroup key={group.key} title={group.title} count={group.entries.length}>
-                    {group.entries.map((entry) => {
-                      // ⚠ Per ENTRY, not per group. A skill an installed
-                      // extension supplies is not the user's to delete (the
-                      // extension would put it back), and under a query every
-                      // provenance is in one "Matches" list, so a flag on the
-                      // group would offer Delete on rows that must not have it.
-                      const fromExtension = sourceOf(entry).kind === 'extension';
-                      return entry.kind === 'bundle' ? (
-                        <BundleRow
-                          key={entry.key}
-                          bundle={entry.bundle}
-                          skills={catalog.skills}
-                          enabled={entry.enabled}
-                          expanded={expanded.has(entry.key)}
-                          onExpandToggle={() =>
-                            setExpanded((current) => {
-                              const next = new Set(current);
-                              if (next.has(entry.key)) next.delete(entry.key);
-                              else next.add(entry.key);
-                              return next;
-                            })
-                          }
-                          onOpen={() => openFolder(entry.bundle.directory)}
-                          onDelete={fromExtension ? undefined : () => setPendingDelete(entry)}
-                          onToggle={(enabled) => void toggle(entry, enabled)}
+                    <div className="flex flex-col gap-6">
+                      {groups.map((group) => (
+                        <SkillGroup
+                          key={group.key}
+                          title={group.title}
+                          count={group.entries.length}
+                        >
+                          {group.entries.map((entry) => {
+                            // ⚠ Per ENTRY, not per group. A skill an installed
+                            // extension supplies is not the user's to delete (the
+                            // extension would put it back), and under a query every
+                            // provenance is in one "Matches" list, so a flag on the
+                            // group would offer Delete on rows that must not have it.
+                            const fromExtension = sourceOf(entry).kind === 'extension';
+                            return entry.kind === 'bundle' ? (
+                              <BundleRow
+                                key={entry.key}
+                                bundle={entry.bundle}
+                                credit={creditOfBundle(credits, entry.bundle)}
+                                onShowProvenance={
+                                  entry.bundle.creditsFile
+                                    ? () => showProvenance(entry.bundle.creditsFile as string)
+                                    : undefined
+                                }
+                                skills={catalog.skills}
+                                enabled={entry.enabled}
+                                expanded={expanded.has(entry.key)}
+                                onExpandToggle={() =>
+                                  setExpanded((current) => {
+                                    const next = new Set(current);
+                                    if (next.has(entry.key)) next.delete(entry.key);
+                                    else next.add(entry.key);
+                                    return next;
+                                  })
+                                }
+                                onOpen={() => openFolder(entry.bundle.directory)}
+                                onDelete={fromExtension ? undefined : () => setPendingDelete(entry)}
+                                onToggle={(enabled) => void toggle(entry, enabled)}
+                              />
+                            ) : (
+                              <SkillItem
+                                key={entry.key}
+                                skill={entry.skill}
+                                credit={skillCredit(credits, entry.skill)}
+                                onShowProvenance={
+                                  entry.skill.creditsFile
+                                    ? () => showProvenance(entry.skill.creditsFile as string)
+                                    : undefined
+                                }
+                                enabled={entry.enabled}
+                                onOpen={() => openFolder(entry.skill.directory)}
+                                onDelete={fromExtension ? undefined : () => setPendingDelete(entry)}
+                                onShare={() => void copySkill(entry.skill)}
+                                onToggle={(enabled) => void toggle(entry, enabled)}
+                              />
+                            );
+                          })}
+                        </SkillGroup>
+                      ))}
+                    </div>
+
+                    {!catalog.loading &&
+                      !catalog.error &&
+                      total === 0 &&
+                      (searchTerm ? (
+                        <EmptyState
+                          icon={ENTITY_ICONS.skill}
+                          title={SKILLS_COPY.noMatchTitle}
+                          description={SKILLS_COPY.noMatchDescription}
+                          compact
                         />
                       ) : (
-                        <SkillItem
-                          key={entry.key}
-                          skill={entry.skill}
-                          enabled={entry.enabled}
-                          onOpen={() => openFolder(entry.skill.directory)}
-                          onDelete={fromExtension ? undefined : () => setPendingDelete(entry)}
-                          onShare={() => void copySkill(entry.skill)}
-                          onToggle={(enabled) => void toggle(entry, enabled)}
+                        <EmptyState
+                          icon={ENTITY_ICONS.skill}
+                          title={SKILLS_COPY.emptyTitle}
+                          description={SKILLS_COPY.emptyDescription}
+                          actions={
+                            <Button variant="link" onClick={() => setIsBrowseModalOpen(true)}>
+                              {SKILLS_COPY.browse}
+                            </Button>
+                          }
                         />
-                      );
-                    })}
-                  </SkillGroup>
-                ))}
-              </div>
-
-              {!catalog.loading &&
-                !catalog.error &&
-                total === 0 &&
-                (searchTerm ? (
-                  <EmptyState
-                    icon={ENTITY_ICONS.skill}
-                    title={SKILLS_COPY.noMatchTitle}
-                    description={SKILLS_COPY.noMatchDescription}
-                    compact
-                  />
-                ) : (
-                  <EmptyState
-                    icon={ENTITY_ICONS.skill}
-                    title={SKILLS_COPY.emptyTitle}
-                    description={SKILLS_COPY.emptyDescription}
-                    actions={
-                      <Button variant="link" onClick={() => setIsBrowseModalOpen(true)}>
-                        {SKILLS_COPY.browse}
-                      </Button>
-                    }
-                  />
-                ))}
+                      ))}
+                  </div>
+                </ScrollArea>
+              </ReadableContent>
             </div>
-          </ScrollArea>
-        </ReadableContent>
+          </div>
+        </div>
+        {presentedArtifact && <ArtifactViewer {...artifactPanel.viewerProps} />}
       </div>
 
       {isAddModalOpen && (
@@ -534,8 +591,17 @@ async function copySkill(skill: CatalogSkill) {
   }
 }
 
+/** A bundle's credit, by its own front matter, else its folder, its de-nonced folder or its name. */
+function creditOfBundle(credits: CreditsView | null, bundle: CatalogBundle): ItemCredit | null {
+  return bundleCredit(credits, bundle, [withoutStagingNonce(bundle.name)]);
+}
+
 interface BundleRowProps {
   bundle: CatalogBundle;
+  /** Where the package came from (`baam/credits.ts`): the first line of its open area. */
+  credit?: ItemCredit | null;
+  /** Open the package's PROVENANCE.md in the side panel; omitted when it has none. */
+  onShowProvenance?: () => void;
   skills: CatalogSkill[];
   enabled: boolean;
   expanded: boolean;
@@ -556,6 +622,8 @@ interface BundleRowProps {
  */
 function BundleRow({
   bundle,
+  credit = null,
+  onShowProvenance,
   skills,
   enabled,
   expanded,
@@ -588,6 +656,11 @@ function BundleRow({
   const builtin = bundle.builtin;
   const menu: RowActionItem[] = [
     { label: SKILLS_COPY.openFolder, onSelect: onOpen },
+    ...(onShowProvenance
+      ? ([
+          { label: CREDITS_COPY.showProvenance, onSelect: onShowProvenance },
+        ] satisfies RowActionItem[])
+      : []),
     ...(onDelete && !builtin
       ? ([
           { kind: 'separator' },
@@ -645,6 +718,8 @@ function BundleRow({
 
         {expanded && (
           <div id={membersId} className="mt-2 flex flex-col gap-1">
+            {/* Where the package came from comes first (provenance plan 1.7.6). */}
+            <CreditLine credit={credit} name={bundle.displayName} />
             {entryPoint && (
               <p className="text-supporting text-text-muted">
                 {SKILLS_COPY.entryPoint(entryPoint)}

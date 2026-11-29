@@ -5,6 +5,7 @@ import { ExtensionConfig } from '../../../../api';
 import { FixedExtensionEntry } from '../../../ConfigContext';
 import type { DefaultProvider } from '../ExtensionsSection';
 import type { RegistryLoad } from '../../../baam/registry';
+import type { CreditsView } from '../../../baam/credits';
 import { EmptyState } from '../../../ui/empty-state';
 import { InfoTip } from '../../../ui/info-tip';
 import { ENTITY_ICONS } from '../../../icons/entity-icons';
@@ -27,6 +28,8 @@ interface ExtensionListProps {
   defaultProvider?: DefaultProvider | null;
   /** Pass-through only, for the same reason (issue #56, §13.5). */
   catalog?: RegistryLoad | null;
+  /** Pass-through only: the BAAM credit lines (`baam/credits.ts`), loaded once for the screen. */
+  credits?: CreditsView | null;
   /**
    * How old the catalogue behind the provenance sentences is, or `null` when it is current.
    * Said once, in the help of the first group's heading, rather than as a line of its own.
@@ -43,6 +46,7 @@ export default function ExtensionList({
   searchTerm = '',
   defaultProvider,
   catalog,
+  credits = null,
   catalogFreshness,
 }: ExtensionListProps) {
   /**
@@ -186,6 +190,7 @@ export default function ExtensionList({
               isStatic={isStatic}
               defaultProvider={defaultProvider}
               catalog={catalog}
+              credits={credits}
             />
           ))}
         </ExtensionGroup>

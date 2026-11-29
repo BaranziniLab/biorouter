@@ -1035,6 +1035,12 @@ pub struct SkillMetadata {
     /// skill. Filled in the same way as `superseded_by`.
     #[serde(skip)]
     pub retired: bool,
+    /// `metadata.origin`, `metadata.credit` and `metadata.curated_by`, as
+    /// format 2 of the skills catalog writes them (`skill_credits`). Filled in
+    /// the same way as `superseded_by`, so a `metadata` block of another shape
+    /// never makes a skill unparseable.
+    #[serde(skip)]
+    pub credit: Option<crate::agents::skill_credits::SkillCredit>,
 }
 
 /// A discovered skill. Pub (with pub fields) because the CLI's
@@ -1483,6 +1489,7 @@ impl SkillsClient {
             Some(crate::agents::skill_redirects::StubStatus::Retired) => metadata.retired = true,
             None => {}
         }
+        metadata.credit = crate::agents::skill_credits::skill_credit_in_frontmatter(yaml_content);
 
         let body = parts[2..].join("---").trim().to_string();
 
@@ -1508,6 +1515,7 @@ impl SkillsClient {
                 description,
                 superseded_by: None,
                 retired: false,
+                credit: None,
             }),
             _ => Err(anyhow::anyhow!("Invalid frontmatter format")),
         }
@@ -3714,6 +3722,46 @@ mod tests {
         }
     }
 
+    /// Every skill Biorouter ships says where it came from (the owner's rule of
+    /// 2026-11-27, step 6 of the provenance plan), in the words the BAAM page
+    /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes
+    /// exactly these two lines for an in-house and an ideas-derived record.
+    #[test]
+    fn every_shipped_skill_states_its_origin_credit_and_curator() {
+        use crate::agents::skill_credits::SkillCredit;
+        use crate::marketplace_credits::CreditOrigin;
+        const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
+        const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
+        let shipped = shipped_skills().copied().chain(std::iter::once((
+            crate::knowledge::soul::SOUL_SKILL_DIR,
+            crate::knowledge::soul::SOUL_SKILL_MD,
+        )));
+        let mut seen = 0;
+        for (name, content) in shipped {
+            let (metadata, _) = SkillsClient::parse_frontmatter(content).unwrap();
+            let want = if name == "develop-biorouter-skill" {
+                SkillCredit {
+                    origin: Some(CreditOrigin::IdeasDerived),
+                    credit: Some(
+                        "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from \
+                         skill-creator (Anthropic)."
+                            .to_owned(),
+                    ),
+                    curated_by: Some(CURATED.to_owned()),
+                }
+            } else {
+                SkillCredit {
+                    origin: Some(CreditOrigin::InHouse),
+                    credit: Some(MADE.to_owned()),
+                    curated_by: Some(CURATED.to_owned()),
+                }
+            };
+            assert_eq!(metadata.credit, Some(want), "{name}");
+            seen += 1;
+        }
+        assert_eq!(seen, 13, "twelve built-in skills and update-soul");
+    }
+
     #[test]
     fn test_parse_frontmatter() {
         let content = r#"---
@@ -5243,6 +5291,7 @@ Working dir biorouter content
                 description: format!("{name} fixture"),
                 superseded_by: None,
                 retired: false,
+                credit: None,
             },
             body: String::new(),
             directory: root.join(name),
@@ -6224,6 +6273,7 @@ Working dir biorouter content
                 description: "bundled fixture".to_string(),
                 superseded_by: None,
                 retired: false,
+                credit: None,
             },
             body: String::new(),
             directory: temp.path().join("gamma"),
@@ -8359,6 +8409,10 @@ mod installed_usability_tests {
             replacement: None,
             carried: Vec::new(),
             kept_off_by: Vec::new(),
+            origin: None,
+            credit: None,
+            curated_by: None,
+            credits_file: None,
         }
     }
 
@@ -8496,6 +8550,10 @@ mod installed_usability_tests {
             builtin: false,
             state: state(SessionState::Removed),
             kept_off_by: Vec::new(),
+            origin: None,
+            credit: None,
+            curated_by: None,
+            credits_file: None,
         };
         let (usable, blocked) = SkillsClient::installed_usability(
             &[package(

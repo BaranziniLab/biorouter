@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isMacPlatform } from '../ui/copy';
 import SkillsView from './SkillsView';
 import { SKILLS_COPY } from './copy';
+import { CREDITS_COPY } from '../baam/copy';
+import { resetMarketplaceCreditsForTest } from '../baam/credits';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 
 const mocks = vi.hoisted(() => ({
@@ -54,6 +56,12 @@ vi.mock('../ui/scroll-area', () => ({
   ),
 }));
 vi.mock('../baam/BrowseSkillsModal', () => ({ default: () => null }));
+// The side panel itself has its own suites; here it only has to show which file it was handed.
+vi.mock('../artifacts/ArtifactViewer', () => ({
+  default: ({ artifact }: { artifact: { path?: string } | null }) => (
+    <div data-testid="artifact-viewer">{artifact?.path}</div>
+  ),
+}));
 vi.mock('./AddSkillModal', () => ({ default: () => null }));
 vi.mock('./CustomSkillModal', () => ({ default: () => null }));
 
@@ -139,6 +147,7 @@ function filterField() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.overrides.clear();
+  resetMarketplaceCreditsForTest();
   // @ts-expect-error test shim
   window.electron = { openDirectoryInExplorer: vi.fn(), readFile: vi.fn() };
   serve({ skills: [skill('my-skill')] });
@@ -894,5 +903,62 @@ describe('SkillsView a skill an old bundle keeps off', () => {
     await waitFor(() => expect(mocks.skillCatalogHandler).toHaveBeenCalledTimes(2));
     expect(mocks.toastInfo).not.toHaveBeenCalled();
     expect(screen.queryByTestId('skills-kept-off-notice')).toBeNull();
+  });
+});
+
+describe('SkillsView, where each item came from (provenance plan, step 3)', () => {
+  const FROM = 'From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.';
+  const CURATED = 'Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.';
+
+  it("opens a package's area with its credit line, and its menu offers its record", async () => {
+    serve({
+      skills: [
+        skill('single-cell-clustering', { bundle: 'single-cell', slug: 'single-cell/clustering' }),
+      ],
+      bundles: [
+        bundle('single-cell', ['single-cell-clustering'], {
+          credit: FROM,
+          curatedBy: CURATED,
+          origin: 'third-party',
+          creditsFile: '/skills/single-cell/PROVENANCE.md',
+        }),
+      ],
+    });
+    render(<SkillsView />);
+    fireEvent.click(await screen.findByLabelText('Expand single-cell'));
+    expect(screen.getByText(FROM, { exact: false })).toHaveAttribute('data-credit-line');
+
+    const { user } = await openRowMenu('single-cell');
+    await user.click(screen.getByRole('menuitem', { name: CREDITS_COPY.showProvenance }));
+    expect(await screen.findByTestId('artifact-viewer')).toHaveTextContent(
+      '/skills/single-cell/PROVENANCE.md'
+    );
+  });
+
+  it("shows a skill's own front matter credit, and the catalog's line for one without", async () => {
+    serve({
+      skills: [
+        skill('code-simplifier', {
+          credit: 'Adapted from code-simplifier plugin by Anthropic (Apache-2.0).',
+          curatedBy: CURATED,
+          origin: 'adapted',
+        }),
+        // A BAAM skill installed before its next release carries no front matter credit.
+        skill('phi-deidentification'),
+        skill('my-own-skill'),
+      ],
+    });
+    render(<SkillsView />);
+    const tip = (name: string) =>
+      screen.findByRole('button', { name: `About ${CREDITS_COPY.tipLabel(name)}` });
+    expect(await tip('code-simplifier')).toHaveAccessibleDescription(
+      `Adapted from code-simplifier plugin by Anthropic (Apache-2.0). ${CURATED}`
+    );
+    expect(await tip('phi-deidentification')).toHaveAccessibleDescription(
+      `Adapted from medsci-skills by Aperivue (MIT). ${CURATED}`
+    );
+    expect(
+      screen.queryByRole('button', { name: `About ${CREDITS_COPY.tipLabel('my-own-skill')}` })
+    ).toBeNull();
   });
 });

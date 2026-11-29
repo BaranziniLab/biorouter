@@ -1,6 +1,10 @@
 ---
 name: knowledge-lint
 description: "Reading a knowledge-base lint report and fixing what it found: the rule ids and severities kb_lint returns, what each one means, and the repair for it. Load this when the user asks to lint, check, tidy, audit or repair a knowledge base, when kb_validate_page or kb_lint reports diagnostics you need to act on, or before exporting or sharing a base."
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Linting a knowledge base

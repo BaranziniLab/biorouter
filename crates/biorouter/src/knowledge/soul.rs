@@ -985,6 +985,10 @@ description: >-
   OKF pages: how to choose stable `type` and `identifier` values, cite sources,
   cross-link with ordinary markdown links, and prefer a few durable facts over
   many shallow ones.
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Writing the Soul

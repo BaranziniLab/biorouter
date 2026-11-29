@@ -2,6 +2,10 @@
 name: develop-biorouter-skill
 description: "Guide for authoring a Biorouter skill: the SKILL.md format and frontmatter, how Biorouter discovers and loads skills, writing a description that triggers reliably, progressive disclosure with supporting files, composing with subagents/workflows/hooks, evaluating a skill against a baseline with test prompts, graded checks and a review page, optimizing the description with should-trigger and near-miss queries, and packaging a skill as a zip. Load this skill whenever the user wants to create, write, improve, test, evaluate, benchmark or publish a Biorouter (or Claude) skill, turn a workflow into a skill, fix a skill that does not load when it should, or asks for skill-creator, which this skill replaces."
 user-invocable: true
+metadata:
+  origin: "ideas-derived"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from skill-creator (Anthropic)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Developing a Biorouter Skill
@@ -496,4 +500,4 @@ quickly.
 [ ] Installs cleanly via `biorouter skill install <zip-or-repo-url>`
 ```
 
-<!-- The evaluation loop and description optimization above are adapted from the skill-creator skill in anthropics/skills (Apache License 2.0), rewritten for Biorouter's runs, subagents, side panel and skill catalog. -->
+<!-- The evaluation loop and description optimization above follow the method of the skill-creator skill in anthropics/skills (Apache License 2.0, by Anthropic), written for Biorouter's runs, subagents, side panel and skill catalog. None of its text is kept; the measurement and the credit are in Biorouter's NOTICE. -->

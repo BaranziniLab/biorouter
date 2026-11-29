@@ -1,6 +1,10 @@
 ---
 name: office-excel
 description: Read, create, edit, or analyze Excel workbooks and tabular files when a request names Excel, XLSX, .xlsx, spreadsheet, workbook, CSV, or TSV. Load only for spreadsheet work.
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Excel spreadsheets

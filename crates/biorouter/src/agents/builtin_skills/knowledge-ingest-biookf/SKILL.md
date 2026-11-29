@@ -1,6 +1,10 @@
 ---
 name: knowledge-ingest-biookf
 description: "The loop for ingesting a source into a BioOKF knowledge base, including the decision procedure for typing an entity as one of the 28 node types and choosing one of the 35 edge predicates with its required provenance triplet. Load this whenever you are ingesting a paper, trial, dataset or biomedical document into a BioOKF-format base, or writing or fixing typed pages and edges in one."
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Ingesting into a BioOKF knowledge base

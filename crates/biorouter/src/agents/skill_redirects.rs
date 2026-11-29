@@ -1145,6 +1145,7 @@ mod tests {
                     description: format!("{name} fixture"),
                     superseded_by: superseded_by.map(str::to_string),
                     retired: false,
+                    credit: None,
                 },
                 body: String::new(),
                 directory: PathBuf::from("/skills")

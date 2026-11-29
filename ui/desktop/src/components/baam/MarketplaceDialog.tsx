@@ -10,6 +10,8 @@ import { cn } from '../../utils';
 import { catalogFreshnessLine } from './registry';
 import { MARKETPLACE_COPY } from './copy';
 import { focusFieldOnOpen } from './focusFieldOnOpen';
+import { CreditTip } from './CreditTip';
+import type { ItemCredit } from './credits';
 
 /**
  * The one shell both BAAM browse dialogs render through (implementation spec
@@ -34,8 +36,8 @@ import { focusFieldOnOpen } from './focusFieldOnOpen';
  *   line. Nothing else is visible text.
  *
  * Rows are flat (`MarketplaceRow`): no icon tile, no tag row, the description
- * clamped to one line. Groups are `MarketplaceSection`s with a caps label and a
- * count.
+ * clamped to one line, and the item's credit in an InfoTip after the text.
+ * Groups are `MarketplaceSection`s with a caps label and a count.
  */
 export type MarketplaceStatus = 'loading' | 'error' | 'ready';
 
@@ -200,6 +202,12 @@ export interface MarketplaceRowProps {
   meta?: React.ReactNode;
   /** The second line, clamped to one line; while it is cut off a tooltip holds the whole of it. */
   description?: string;
+  /**
+   * Where the item came from and who made it (`credits.ts`), drawn as an InfoTip
+   * after the text. Omitted or null until the credits arrive, or for an item the
+   * catalog has no line for.
+   */
+  credit?: ItemCredit | null;
   /** A control before the text (the selection checkbox). */
   leading?: React.ReactNode;
   /** Actions at the trailing edge. */
@@ -215,51 +223,81 @@ export function MarketplaceRow({
   badges,
   meta,
   description,
+  credit,
   leading,
   trailing,
   disabled = false,
   'data-testid': testId,
 }: MarketplaceRowProps) {
-  const Comp = as;
+  // ⚠ The row is always a `div`, and a `label` row's label is the box INSIDE it that holds the
+  // checkbox and the text. The credit InfoTip is a button, and an InfoTip never sits inside a
+  // `label` (`ui/info-tip.tsx`): it sits after the label, before the actions. The label is
+  // stretched over the row's padding (`.br-marketplace-hit`), so the whole surface but the
+  // glyph still toggles the checkbox.
+  const Hit = as;
   return (
-    <Comp
-      className={cn(
-        'biorouter-list-row br-marketplace-row flex items-center gap-3 px-3 py-2',
-        as === 'label' && !disabled && 'cursor-pointer'
-      )}
+    <div
+      className="biorouter-list-row br-marketplace-row flex items-center gap-3 px-3 py-2"
       data-marketplace-row=""
       data-disabled={disabled ? '' : undefined}
       data-testid={testId}
     >
-      {leading != null && <span className="br-marketplace-leading">{leading}</span>}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-2">
-          <span data-marketplace-title="" className="min-w-0 truncate text-label text-text-default">
-            {title}
-          </span>
-          {badges}
-          {meta != null && meta !== '' && (
-            <span
-              data-marketplace-meta=""
-              className="min-w-0 truncate text-supporting text-text-muted"
-            >
-              {meta}
-            </span>
-          )}
+      <Hit
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-3',
+          as === 'label' && 'br-marketplace-hit',
+          as === 'label' && !disabled && 'cursor-pointer'
+        )}
+      >
+        {leading != null && <span className="br-marketplace-leading">{leading}</span>}
+        <MarketplaceRowText
+          as={as}
+          title={title}
+          badges={badges}
+          meta={meta}
+          description={description}
+        />
+      </Hit>
+      <CreditTip credit={credit ?? null} name={title} className="shrink-0" />
+      {trailing != null && <span className="flex shrink-0 items-center gap-2">{trailing}</span>}
+    </div>
+  );
+}
+
+function MarketplaceRowText({
+  as,
+  title,
+  badges,
+  meta,
+  description,
+}: Pick<MarketplaceRowProps, 'as' | 'title' | 'badges' | 'meta' | 'description'>) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-0 items-center gap-2">
+        <span data-marketplace-title="" className="min-w-0 truncate text-label text-text-default">
+          {title}
         </span>
-        {/* One line, and the clipped end a hover away (`TruncatedLine`): the registry's
-            sentence was cut off with nowhere to read the rest. No Tab stop in a `label` row,
-            where the row is already the control. */}
-        {description && (
-          <TruncatedLine
-            text={description}
-            focusable={as !== 'label'}
-            className="text-supporting text-text-muted"
-          />
+        {badges}
+        {meta != null && meta !== '' && (
+          <span
+            data-marketplace-meta=""
+            className="min-w-0 truncate text-supporting text-text-muted"
+          >
+            {meta}
+          </span>
         )}
       </span>
-      {trailing != null && <span className="flex shrink-0 items-center gap-2">{trailing}</span>}
-    </Comp>
+      {/* One line, and the clipped end a hover away (`TruncatedLine`): the registry's
+            sentence was cut off with nowhere to read the rest. No Tab stop in a `label` row,
+            where the row is already the control. */}
+      {description && (
+        <TruncatedLine
+          text={description}
+          focusable={as !== 'label'}
+          className="text-supporting text-text-muted"
+        />
+      )}
+    </span>
   );
 }
 
