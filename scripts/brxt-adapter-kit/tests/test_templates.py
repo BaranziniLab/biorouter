@@ -346,6 +346,90 @@ class ProvenanceBuild(Rendered):
         self.edit_manifest(lambda m: m.pop("credits"))
         self.assertRefused("credits")
 
+    def test_deleting_the_record_does_not_skip_the_check(self):
+        self.edit("README.md", "| Example Alpha Authors |", "| Someone Else |")
+        (self.root / "provenance.json").unlink()
+        warned = []
+        with self.assertRaises(SystemExit) as caught:
+            self.build.check(self.root, None, warn=warned.append)
+        message = str(caught.exception)
+        self.assertIn("provenance.json is missing", message)
+        self.assertIn("PV17", message)
+        self.assertIn("README.md's '## Provenance and credits' section", message)
+        self.assertIn("manifest.json's credits", message)
+        self.assertIn("NOTICE's curator line", message)
+        self.assertEqual(warned, [])
+
+    def test_each_thing_rendered_from_a_record_needs_the_record(self):
+        (self.root / "provenance.json").unlink()
+        readme = (self.root / "README.md").read_text(encoding="utf-8")
+        start, end = readme.index("## Provenance and credits"), readme.index("## License")
+        notice = (self.root / "NOTICE").read_text(encoding="utf-8")
+        manifest = json.loads((self.root / "manifest.json").read_text(encoding="utf-8"))
+        parts = {
+            "README.md's '## Provenance and credits' section": ("README.md", readme, readme[:start] + readme[end:]),
+            "NOTICE's curator line": ("NOTICE", notice, notice[: notice.index("\nComponents\n") + 1]),
+            "manifest.json's credits": (
+                "manifest.json",
+                json.dumps(manifest, indent=2) + "\n",
+                json.dumps({k: v for k, v in manifest.items() if k != "credits"}, indent=2) + "\n",
+            ),
+        }
+
+        def leave(kept):
+            for name, (relative, rendered, legacy) in parts.items():
+                (self.root / relative).write_text(rendered if name == kept else legacy, encoding="utf-8")
+
+        for kept in parts:
+            with self.subTest(left=kept):
+                leave(kept)
+                with self.assertRaises(SystemExit) as caught:
+                    self.check()
+                message = str(caught.exception)
+                self.assertIn(kept, message)
+                for other in set(parts) - {kept}:
+                    self.assertNotIn(other, message)
+        # With all three gone it is the legacy case: a warning, not a refusal.
+        leave(None)
+        warned = []
+        self.build.check(self.root, None, warn=warned.append)
+        self.assertEqual(len(warned), 1)
+        self.assertIn("provenance.json is missing", warned[0])
+
+    def test_a_dependency_added_to_pyproject_needs_a_record_entry(self):
+        self.edit("pyproject.toml", '    "pydantic>=2.11.7,<3",\n', '    "pydantic>=2.11.7,<3",\n    "rdkit==2026.9.2; sys_platform != \'win32\'",\n')
+        with self.assertRaises(SystemExit) as caught:
+            self.check()
+        message = str(caught.exception)
+        self.assertIn("depends on rdkit", message)
+        self.assertIn("PV17", message)
+
+    def test_the_record_must_name_every_kit_dependency(self):
+        record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
+        record["source"]["upstreams"] = [u for u in record["source"]["upstreams"] if u["display"] != "HTTPX"]
+        (self.root / "provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        self.assertRefused("depends on httpx")
+
+    def test_the_record_copyright_line_is_the_labs(self):
+        record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
+        record["copyright"] = "Copyright 2026 The Regents of the University of California"
+        (self.root / "provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        self.assertRefused("Baranzini Lab, University of California, San Francisco")
+
+    def test_a_record_with_copied_code_is_refused_by_the_build(self):
+        record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
+        record["source"]["origin"] = "adapted"
+        record["source"]["changes"] = "Changed."
+        record["source"]["upstreams"][0]["use"] = ["code"]
+        (self.root / "provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        self.assertRefused("the kit cannot carry this record")
+
+    def test_the_build_script_reads_the_kits_fixed_texts(self):
+        from brxt_kit import provenance
+
+        self.assertEqual(self.build.SECTION_HEADING, provenance.SECTION_HEADING)
+        self.assertEqual(self.build.CURATED_BY, provenance.CURATED_BY)
+
 
 class LegacyBuild(Rendered):
     """A spec without a provenance key still renders and builds, with a warning."""
@@ -404,6 +488,49 @@ class GeneratorProvenance(unittest.TestCase):
         source["copyright_year"] = "20x5"
         with self.assertRaises(SystemExit):
             new_adapter.plan(source)
+
+    def test_with_a_record_the_copyright_holder_is_the_labs(self):
+        source = load_source("sample-adapter.json")
+        source["copyright_holder"] = "The Regents of the University of California"
+        with self.assertRaises(SystemExit) as caught:
+            new_adapter.plan(source)
+        self.assertIn("copyright_holder", str(caught.exception))
+        self.assertIn("Baranzini Lab, University of California, San Francisco", str(caught.exception))
+        source["copyright_holder"] = "Baranzini Lab, University of California, San Francisco"
+        new_adapter.plan(source)
+        # Without a record the kit 1.0 NOTICE keeps whatever holder the spec names.
+        legacy = load_source("single-adapter.json")
+        legacy["copyright_holder"] = "The Regents of the University of California"
+        _, files = new_adapter.plan(legacy)
+        self.assertIn("The Regents of the University of California", files["NOTICE"])
+
+    def test_a_record_without_a_kit_dependency_is_refused(self):
+        source = load_source("sample-adapter.json")
+        ups = source["provenance"]["source"]["upstreams"]
+        source["provenance"]["source"]["upstreams"] = [u for u in ups if u["display"] not in ("HTTPX", "Pydantic")]
+        with self.assertRaises(SystemExit) as caught:
+            new_adapter.plan(source)
+        self.assertIn("depends on httpx, pydantic", str(caught.exception))
+        source["provenance"]["source"]["upstreams"] = ups
+        _, files = new_adapter.plan(source)
+        for name in ("FastMCP, version 4.2.3", "HTTPX, version 0.28.1", "Pydantic, version 2.13.4"):
+            self.assertIn(f"* {name}, installed as a dependency\n", files["NOTICE"])
+        self.assertIn("  Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).\n  Licence: BSD-3-Clause\n", files["NOTICE"])
+
+    def test_the_generator_refuses_what_the_kit_cannot_ship(self):
+        cases = {
+            "code copied under MIT": lambda u: u.update(use=["code"]),
+            "bundled": lambda u: u.update(use=["bundled"]),
+            "bundled with changes": lambda u: u.update(use=["bundled-modified"]),
+        }
+        for what, change in cases.items():
+            with self.subTest(what=what):
+                source = load_source("sample-adapter.json")
+                source["provenance"]["source"].update(origin="third-party" if "bundled" in what else "adapted", changes="Changed.")
+                change(source["provenance"]["source"]["upstreams"][0])
+                with self.assertRaises(SystemExit) as caught:
+                    new_adapter.plan(source)
+                self.assertIn("the kit cannot carry this record", str(caught.exception))
 
     def test_the_spec_file_accepts_the_new_keys(self):
         tmp = Path(tempfile.mkdtemp(prefix="brxt-gen-"))

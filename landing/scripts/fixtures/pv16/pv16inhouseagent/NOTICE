@@ -8,8 +8,8 @@ files are vendored under src/pv16inhouseagent/_kit/ and tests/kit_testing/.
 
 Components
 
-This extension bundles, modifies, launches or depends on the components
-below. Each keeps its own copyright and licence.
+This extension copies from, bundles, launches or depends on the components
+below, as each one's first line says. Each keeps its own copyright and licence.
 
 * fixture-lib, version 3.1.4, installed as a dependency
   https://github.com/example/fixture-lib

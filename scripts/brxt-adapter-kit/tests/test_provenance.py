@@ -6,11 +6,12 @@ kit's port of creditLine and originSentence (landing/scripts/lib/catalog-rules.m
 with landing/credits.json for every extension row of landing/catalog/extensions.json,
 and are skipped outside a Biorouter checkout.
 
-The PV16 fixtures under landing/scripts/fixtures/pv16/ are what this kit renders
-for two synthetic rows, so the remote repository check is tested against real kit
-output. Rewrite them after a deliberate format change with:
+The PV16 fixtures under landing/scripts/fixtures/pv16/ are what this kit's renderer
+writes for three synthetic rows, so the remote repository check is tested against
+real renderer output. Two of them list sources the kit refuses (KitRecord), and
+stand for hand-made repositories. Rewrite them after a deliberate format change with:
 
-    BRXT_KIT_WRITE_PV16_FIXTURES=1 uv run python -m unittest tests.test_provenance
+    BRXT_KIT_WRITE_PV16_FIXTURES=1 uv run python -m unittest discover -s tests -p test_provenance.py
 """
 
 import copy
@@ -94,6 +95,22 @@ class CreditsParity(unittest.TestCase):
                     self.assertEqual(provenance.source_name(u), published["name"])
                     self.assertEqual(provenance.pin_text(u), published["pin"])
                     self.assertEqual(provenance.http_url(provenance.source_url(u)), published["url"])
+
+    def test_every_active_kit_row_is_a_record_the_kit_carries_with_the_kit_dependencies(self):
+        import new_adapter
+
+        _, files = new_adapter.plan(load_source("sample-adapter.json"))
+        import tomllib
+
+        kit_requirements = tomllib.loads(files["pyproject.toml"])["project"]["dependencies"]
+        self.assertEqual(provenance.requirement_names(kit_requirements), ["fastmcp", "httpx", "pydantic"])
+        kit_rows = [r for r in self.rows if r["status"] == "active" and str(r["source"].get("built_with") or "").startswith("brxt-adapter-kit")]
+        self.assertGreaterEqual(len(kit_rows), 16)
+        for row in kit_rows:
+            with self.subTest(row=row["id"]):
+                rec = provenance.load_provenance(copy.deepcopy(self.records[row["id"]]))
+                self.assertEqual(provenance.kit_record_problems(rec), [])
+                self.assertEqual(provenance.missing_dependencies(rec, kit_requirements), [])
 
     def test_every_catalog_row_is_a_valid_kit_record_and_renders(self):
         for row in self.rows:
@@ -203,6 +220,85 @@ class Validation(unittest.TestCase):
         self.refused(record(origin="ideas-derived"), "ideas-derived")
 
 
+class KitRecord(unittest.TestCase):
+    """What the kit refuses to carry, because it ships no licence text and bundles only the adapter's own files."""
+
+    def test_bundled_or_modified_components_are_refused(self):
+        for use in (["bundled"], ["bundled-modified"], ["dependency", "bundled"]):
+            with self.subTest(use=use):
+                rec = provenance.load_provenance(record(origin="third-party", changes="Packaging only.", upstreams=[upstream(use=use)]))
+                problems = provenance.kit_record_problems(rec)
+                self.assertEqual(len(problems), 1)
+                self.assertIn("bundles no other component", problems[0])
+                with self.assertRaises(provenance.ProvenanceError):
+                    provenance.check_kit_record(rec)
+
+    def test_copied_material_whose_licence_text_must_ship_is_refused(self):
+        for use, licence in ((["code"], "MIT"), (["text"], "Apache-2.0"), (["data"], "BSD-3-Clause"), (["text", "hosted"], "CC-BY-4.0")):
+            with self.subTest(use=use, licence=licence):
+                rec = provenance.load_provenance(record(origin="adapted", changes="Changed.", upstreams=[upstream(use=use, licence=licence)]))
+                problems = provenance.kit_record_problems(rec)
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(licence, problems[0])
+                self.assertIn("licenses/", problems[0])
+
+    def test_upstream_notice_on_copied_material_is_refused_but_not_on_a_dependency(self):
+        lab_text = upstream(use=["text"], licence="Apache-2.0", owner="lab", credit="Baranzini Lab")
+        rec = provenance.load_provenance(record(upstreams=[lab_text]))
+        self.assertEqual(provenance.kit_record_problems(rec), [])
+        rec = provenance.load_provenance(record(upstreams=[dict(lab_text, upstream_notice=True)]))
+        self.assertIn("upstream_notice", provenance.kit_record_problems(rec)[0])
+        # A dependency ships nothing, so its upstream_notice is only a record (opentronsagent's opentrons).
+        rec = provenance.load_provenance(record(upstreams=[upstream(licence="Apache-2.0", upstream_notice=True)]))
+        self.assertEqual(provenance.kit_record_problems(rec), [])
+
+    def test_what_ships_nothing_or_owes_nothing_is_accepted(self):
+        cc0 = upstream(use=["data"], licence="CC0-1.0")
+        rec = provenance.load_provenance(record(origin="adapted", changes="Changed.", upstreams=[cc0, upstream(repo="example/run", display="Run", use=["launched"]),
+                                                                                                    upstream(repo="example/api", display="API", use=["hosted"], version=None)]))
+        self.assertEqual(provenance.kit_record_problems(rec), [])
+
+
+class Dependencies(unittest.TestCase):
+    def test_requirement_names_read_pep_508(self):
+        self.assertEqual(provenance.requirement_names([
+            "fastmcp>=4.0,<5",
+            "rdkit==2026.9.2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+            "rdkit==2025.9.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+            "markitdown[docx,pdf]==0.1.9",
+            "Cellxgene_Census==1.18.0",
+        ]), ["fastmcp", "rdkit", "markitdown", "Cellxgene_Census"])
+
+    def test_a_dependency_is_named_by_display_repository_or_pypi_address(self):
+        rec = record(upstreams=[
+            upstream(repo="PrefectHQ/fastmcp", display="FastMCP"),
+            upstream(repo="chanzuckerberg/cellxgene-census", display="Census"),
+            upstream(repo="example/x", display="Something", url="https://pypi.org/project/rowan_python/"),
+            upstream(repo="encode/httpx", display="HTTPX", use=["launched"]),
+        ])
+        missing = provenance.missing_dependencies(rec, ["fastmcp>=4", "cellxgene.census==1.18.0", "rowan-python==3.3.4", "httpx>=0.28", "pydantic>=2"])
+        self.assertEqual(missing, ["httpx", "pydantic"])
+
+
+class LabCopyright(unittest.TestCase):
+    def test_the_record_file_carries_the_labs_line(self):
+        rec = provenance.load_provenance(record())
+        text = provenance.make_record_file(rec, provenance.lab_copyright_line(2026))
+        self.assertEqual(provenance.load_record_file(text)[1], "Copyright 2026 Baranzini Lab, University of California, San Francisco")
+        for line in ("Copyright 2026 The Regents of the University of California", "Copyright 26 Baranzini Lab, University of California, San Francisco",
+                     "Copyright 2026 Baranzini Lab, University of California, San Francisco, and others", "Copyright 2026 Baranzini Lab"):
+            with self.subTest(line=line):
+                with self.assertRaises(provenance.ProvenanceError) as caught:
+                    provenance.load_record_file(provenance.make_record_file(rec, line))
+                self.assertIn("Baranzini Lab, University of California, San Francisco", str(caught.exception))
+
+    def test_a_record_file_the_kit_cannot_carry_is_refused(self):
+        rec = provenance.load_provenance(record(origin="adapted", changes="Changed.", upstreams=[upstream(use=["code"])]))
+        with self.assertRaises(provenance.ProvenanceError) as caught:
+            provenance.load_record_file(provenance.make_record_file(rec, provenance.lab_copyright_line(2026)))
+        self.assertIn("the kit cannot carry this record", str(caught.exception))
+
+
 class Rendering(unittest.TestCase):
     def test_the_section_holds_the_line_sources_services_people_and_curator(self):
         service = {"kind": "service", "name": "Alpha API", "url": "https://api.alpha.example", "terms": "Open terms",
@@ -251,6 +347,32 @@ class Rendering(unittest.TestCase):
         self.assertIn("LabTool", notice)
         self.assertIn("  Copyright: no copyright line recorded\n", notice)
         self.assertTrue(notice.endswith("Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.\n"))
+
+    def test_the_notice_names_copied_code_text_and_data_but_not_a_hosted_service(self):
+        rec = provenance.load_provenance(record(origin="adapted", changes="Changed.", upstreams=[
+            upstream(repo="example/code", display="CodeSource", use=["code"], copyright="Copyright (c) 2025 Code Authors"),
+            upstream(repo="example/text", display="TextSource", use=["text"], licence="Apache-2.0", copyright="Copyright 2024 Text Authors"),
+            upstream(repo="example/data", display="DataSource", use=["data"], licence="CC0-1.0", copyright=None),
+            upstream(repo="example/hosted", display="HostedOnly", use=["hosted"], version=None),
+        ]))
+        self.assertEqual([provenance.source_name(u) for u in provenance.notice_components(rec)], ["CodeSource", "TextSource", "DataSource"])
+        notice = provenance.render_notice(rec, display_name="SampleAgent", copyright_line=provenance.lab_copyright_line(2026),
+                                          kit_version="1.1.0", package="sampleagent")
+        self.assertIn("* CodeSource, version 1.2.3, code copied\n", notice)
+        self.assertIn("  Copyright (c) 2025 Code Authors\n  Licence: MIT\n", notice)
+        self.assertIn("* TextSource, version 1.2.3, text copied\n", notice)
+        self.assertIn("  Copyright 2024 Text Authors\n  Licence: Apache-2.0\n", notice)
+        self.assertIn("* DataSource, version 1.2.3, data copied\n", notice)
+        self.assertNotIn("HostedOnly", notice)
+        self.assertNotIn("lists no component", notice)
+        section = provenance.render_readme_section(rec)
+        self.assertIn("The copyright lines and licences of the components above are in `NOTICE`.", section)
+        # Only a hosted source: NOTICE lists no component, and the README points at LICENSE and NOTICE.
+        hosted = provenance.load_provenance(record(origin="third-party", changes="Packaging only.", upstreams=[upstream(use=["hosted"], version=None)]))
+        self.assertEqual(provenance.notice_components(hosted), [])
+        self.assertIn("lists no component", provenance.render_notice(hosted, display_name="A", copyright_line=provenance.lab_copyright_line(2026),
+                                                                     kit_version="1.1.0", package="a"))
+        self.assertIn("This extension's copyright line and licence are in `LICENSE` and `NOTICE`.", provenance.render_readme_section(hosted))
 
     def test_without_a_record_the_notice_is_the_kit_10_text(self):
         notice = provenance.render_notice(None, display_name="SingleAgent", copyright_line="Copyright 2026 Baranzini Lab, University of California, San Francisco",
@@ -321,7 +443,7 @@ def pv16_files(row, meta):
 
 @unittest.skipUnless((PV16 / "rows.json").is_file(), "needs a Biorouter checkout with landing/")
 class Pv16Fixtures(unittest.TestCase):
-    """The remote repository check's fixtures are what this kit renders."""
+    """The remote repository check's fixtures are what this kit's renderer writes."""
 
     def test_the_fixtures_are_kit_output(self):
         data = json.loads((PV16 / "rows.json").read_text(encoding="utf-8"))

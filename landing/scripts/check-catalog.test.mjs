@@ -685,9 +685,12 @@ test('check-catalog --skills-repo compares the rules copy at source_commit', () 
 });
 
 // ---- PV16: the extension repositories (opt-in, --remote-repos) ---------------
-// The fixtures under fixtures/pv16/ are what the BRXT adapter kit renders for two
-// synthetic rows (scripts/brxt-adapter-kit/tests/test_provenance.py holds them to
-// it), so the rule is tested against real kit output. No test reaches the network.
+// The fixtures under fixtures/pv16/ are what the BRXT adapter kit's renderer
+// (brxt_kit/provenance.py) writes for three synthetic rows
+// (scripts/brxt-adapter-kit/tests/test_provenance.py holds them to it), so the
+// rule is tested against real renderer output. Two of the rows list a bundled
+// component and copied code and text, which the kit refuses; they stand for
+// hand-made repositories in the same format. No test reaches the network.
 
 const PV16_DIR = join(SCRIPTS, 'fixtures/pv16');
 const PV16_ROWS = JSON.parse(readFileSync(join(PV16_DIR, 'rows.json'), 'utf8')).rows;
@@ -762,6 +765,59 @@ test('PV16 mutant: a manifest credits key that disagrees with the row (manifest)
   assert.deepEqual(pv16Subjects(notJson), ['manifest:pv16runsagent']);
 });
 
+test('PV16 mutant: a NOTICE that omits copied code or text, but not a hosted service (component)', () => {
+  // Copied code and text ship with the extension, so NOTICE names them; a hosted service ships nothing.
+  const notice = readFileSync(join(PV16_DIR, 'pv16adaptedagent', 'NOTICE'), 'utf8');
+  assert.ok(!notice.includes('Fixture Hosted Service'), 'the hosted-only source is not a NOTICE component');
+  const code = notice.slice(notice.indexOf('* fixture-snippets'), notice.indexOf('* fixture-tool-text'));
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16adaptedagent', 'NOTICE', code, '')))), ['component:pv16adaptedagent:example/fixture-snippets']);
+  const text = notice.slice(notice.indexOf('* fixture-tool-text'), notice.indexOf('Sources, data and services'));
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16adaptedagent', 'NOTICE', text, '')))), ['component:pv16adaptedagent:example/fixture-tool-text']);
+});
+
+test('PV16 mutant: an Apache-2.0 component whose Licence line is changed, though the kit paragraph says Apache-2.0 (component)', () => {
+  const notice = readFileSync(join(PV16_DIR, 'pv16runsagent', 'NOTICE'), 'utf8');
+  assert.match(notice, /adapter kit 1\.1\.0 \(Apache-2\.0\)/);
+  const changed = pv16(pv16Files(swap('pv16runsagent', 'NOTICE', 'Licence: Apache-2.0', 'Licence: MIT')));
+  assert.deepEqual(pv16Subjects(changed), ['component:pv16runsagent:example/fixture-program']);
+  assert.match(changed.failures[0].message, /Apache-2\.0/);
+  const removed = pv16(pv16Files(swap('pv16adaptedagent', 'NOTICE', '  Licence: Apache-2.0\n', '')));
+  assert.deepEqual(pv16Subjects(removed), ['component:pv16adaptedagent:example/fixture-tool-text']);
+});
+
+test("PV16 mutant: one component's Licence line or copyright line does not stand for another's (component)", () => {
+  // Two components with their Licence lines swapped: every licence id is still somewhere in NOTICE.
+  const swapped = (id, f, text) => (id === 'pv16runsagent' && f === 'NOTICE'
+    ? text.replace('Licence: Apache-2.0', 'Licence: @@').replace('Licence: BSD-3-Clause', 'Licence: Apache-2.0').replace('Licence: @@', 'Licence: BSD-3-Clause')
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swapped))).sort(), ['component:pv16runsagent:example/fixture-assets', 'component:pv16runsagent:example/fixture-program']);
+  // One block's licence removed while the other block carries the same id.
+  const sameId = (id, f, text) => (id === 'pv16adaptedagent' && f === 'NOTICE'
+    ? text.replace('  Licence: Apache-2.0\n', '  Licence: MIT\n').replace('  Licence: MIT\n  Credit: Fixture Snippets', '  Credit: Fixture Snippets')
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(sameId))).sort(), ['component:pv16adaptedagent:example/fixture-snippets', 'component:pv16adaptedagent:example/fixture-tool-text']);
+  // A copyright line moved into another component's entry.
+  const moved = (id, f, text) => (id === 'pv16adaptedagent' && f === 'NOTICE'
+    ? text.replace('  Copyright (c) 2025 Fixture Snippets Authors\n', '').replace('  Copyright 2024 Fixture Tool Text Authors\n', '  Copyright 2024 Fixture Tool Text Authors\n  Copyright (c) 2025 Fixture Snippets Authors\n')
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(moved))), ['component:pv16adaptedagent:example/fixture-snippets']);
+});
+
+test('PV16 mutant: a licence id or a name matched inside another word (component)', () => {
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Licence: MIT', 'Licence: MIT-0')))), ['component:pv16inhouseagent:example/fixture-lib']);
+  const limited = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Licence: MIT', 'Licence: see LICENSE (LIMITED WARRANTY)')));
+  assert.deepEqual(pv16Subjects(limited), ['component:pv16inhouseagent:example/fixture-lib']);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* fixture-libs, ')))), ['component:pv16inhouseagent:example/fixture-lib']);
+});
+
+test("PV16 mutant: a NOTICE or section that names another holder for the lab's work (fixed)", () => {
+  const regents = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Copyright 2026 Baranzini Lab, University of California, San Francisco', 'Copyright 2026 The Regents of the University of California')));
+  assert.deepEqual(pv16Subjects(regents), ['fixed:pv16inhouseagent']);
+  assert.match(regents.failures[0].message, /Baranzini Lab, University of California, San Francisco/);
+  const section = pv16(pv16Files(swap('pv16runsagent', 'README.md', '### Contributors', 'Copyright 2026 Wanjun Gu\n\n### Contributors')));
+  assert.deepEqual(pv16Subjects(section), ['fixed:pv16runsagent']);
+});
+
 test('PV16: a missing README or NOTICE fails, a missing manifest or credits key only warns', () => {
   const gone = (id, file) => (i, f, text) => (i === id && f === file ? null : text);
   assert.deepEqual(pv16Subjects(pv16(pv16Files(gone('pv16runsagent', 'README.md')))), ['readme:pv16runsagent']);
@@ -791,11 +847,14 @@ test('PV16 reads active rows only, and reads a hand-made section by what it says
   const line = creditLine(row, { catalog: 'extensions' });
   assert.equal(line, 'Runs fixture*lib 3.1.4 by Fixture Lib Authors (MIT); extension by the Baranzini Lab.');
   const readme = `# Hand made\n\n## Provenance and credits\n\n${line.replace('*', '\\*')}\n\nIt runs fixture-lib.\n\n${CURATED_BY}\n`;
-  const notice = 'Hand made\n\nfixture*lib 3.1.4, launched at run time\nCopyright (c) 2026 Fixture Lib Authors\nMIT\n';
+  const notice = 'Hand made\n\n* fixture*lib, version 3.1.4, launched at run time\n  Copyright (c) 2026 Fixture Lib Authors\n  Licence: MIT\n';
   const files = { [row.id]: { 'README.md': { status: 'ok', text: readme }, NOTICE: { status: 'ok', text: notice }, 'manifest.json': { status: 'missing' } } };
   const res = pv16(files, [row]);
   assert.deepEqual(res.failures, []);
   assert.equal(provenanceSection(readme).count, 1);
+  // The name, licence and copyright line loose in the text are not a component entry.
+  files[row.id].NOTICE = { status: 'ok', text: 'Hand made\n\nfixture*lib 3.1.4, launched at run time\nCopyright (c) 2026 Fixture Lib Authors\nMIT\n' };
+  assert.deepEqual(pv16Subjects(pv16(files, [row])), [`component:${row.id}:example/fixture-lib`]);
 });
 
 test('PV16 fetches each file over https with a size and a time bound', async () => {
@@ -822,6 +881,44 @@ test('PV16 fetches each file over https with a size and a time bound', async () 
   const plain = await fetchBounded('http://example.test/a', { fetchImpl: async () => { called = true; return new Response('x'); } });
   assert.equal(plain.status, 'error');
   assert.equal(called, false, 'a plain http address is refused before any request');
+});
+
+test('PV16 follows a redirect only to another https address, and never requests a plain http one', async () => {
+  const site = (routes) => {
+    const seen = [];
+    const impl = async (url, init) => {
+      seen.push({ url: String(url), redirect: init?.redirect });
+      const route = routes[String(url)];
+      if (!route) throw new Error(`unexpected request ${url}`);
+      return route();
+    };
+    return { seen, impl };
+  };
+  const moved = (location, status = 302) => () => new Response(null, { status, headers: { location } });
+  const ok = (body) => () => new Response(body, { status: 200 });
+  const toHttp = site({ 'https://example.test/a': moved('http://example.test/b'), 'http://example.test/b': ok('plain') });
+  const refused = await fetchBounded('https://example.test/a', { fetchImpl: toHttp.impl });
+  assert.equal(refused.status, 'error');
+  assert.match(refused.message, /http:\/\/example\.test\/b, which is not https/);
+  assert.deepEqual(toHttp.seen.map((r) => r.url), ['https://example.test/a'], 'the http address is never requested');
+  assert.ok(toHttp.seen.every((r) => r.redirect === 'manual'), 'every hop is followed by hand');
+  const hops = site({ 'https://example.test/a': moved('/b', 301), 'https://example.test/b': moved('https://other.test/c', 308), 'https://other.test/c': ok('there') });
+  assert.deepEqual(await fetchBounded('https://example.test/a', { fetchImpl: hops.impl }), { status: 'ok', text: 'there' });
+  assert.deepEqual(hops.seen.map((r) => r.url), ['https://example.test/a', 'https://example.test/b', 'https://other.test/c']);
+  const loop = site({ 'https://example.test/a': moved('https://example.test/a') });
+  const looped = await fetchBounded('https://example.test/a', { fetchImpl: loop.impl, maxRedirects: 3 });
+  assert.equal(looped.status, 'error');
+  assert.match(looped.message, /more than 3 redirects/);
+  assert.equal(loop.seen.length, 4);
+  const nowhere = await fetchBounded('https://example.test/a', { fetchImpl: async () => new Response(null, { status: 302 }) });
+  assert.equal(nowhere.status, 'error');
+  assert.match(nowhere.message, /no Location/);
+  // A fetch that followed a redirect by itself and landed on http is refused too.
+  const landed = await fetchBounded('https://example.test/a', {
+    fetchImpl: async () => ({ status: 200, ok: true, url: 'http://example.test/b', headers: new Headers(), body: null }),
+  });
+  assert.equal(landed.status, 'error');
+  assert.match(landed.message, /not https/);
 });
 
 test('PV16 reads the default branch of each active row, in the folder the extension is built from', async () => {

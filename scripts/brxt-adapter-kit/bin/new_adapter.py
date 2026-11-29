@@ -8,6 +8,10 @@ docs/extensions/brxt-adapter-kit.md). With a `provenance` key the README gets a
 "Provenance and credits" section, NOTICE names every component, manifest.json
 carries `credits`, and provenance.json keeps the record so scripts/build_brxt.py
 can render it again (PV17). A spec without one still renders, with a warning.
+A spec with one is refused when its record lists no `dependency` upstream for a
+package the rendered pyproject.toml depends on, when it bundles an outside
+component or copies material whose licence text would have to ship (the kit
+ships none), or when `copyright_holder` is not the lab's.
 OUT_DIR may be a
 new folder or an existing adapter repository. The command writes only the files
 the kit owns; with an existing file that differs it stops unless --force is
@@ -28,6 +32,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
@@ -44,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vendor_kit  # noqa: E402
 
 UV_VERSION = "0.13.9"
-DEFAULT_COPYRIGHT = "Baranzini Lab, University of California, San Francisco"
+DEFAULT_COPYRIGHT = provenance.LAB_COPYRIGHT_HOLDER
 _TOP_KEYS = {
     "kit_spec", "version", "authors", "copyright_holder", "copyright_year", "manifest", "adapter", "skills",
     "readme_intro", "provenance",
@@ -240,10 +245,33 @@ def _check_provenance(source: dict[str, Any]) -> Optional[dict[str, Any]]:
         raise GeneratorError("copyright_year must be a four digit year")
     if "provenance" not in source:
         return None
+    holder = source.get("copyright_holder")
+    if holder is not None and holder != provenance.LAB_COPYRIGHT_HOLDER:
+        raise GeneratorError(
+            f"copyright_holder is {holder!r}; with a provenance record the NOTICE holder is the lab's, "
+            f"{provenance.LAB_COPYRIGHT_HOLDER!r}. Leave copyright_holder out or set it to that."
+        )
     try:
-        return provenance.load_provenance(source["provenance"])
+        record = provenance.load_provenance(source["provenance"])
+        provenance.check_kit_record(record)
     except provenance.ProvenanceError as error:
         raise GeneratorError(f"provenance: {error}") from None
+    return record
+
+
+def _check_dependencies(record: Optional[dict[str, Any]], pyproject_text: str) -> None:
+    """Refuse a record that names no dependency upstream for a package pyproject.toml depends on."""
+
+    if record is None:
+        return
+    requirements = tomllib.loads(pyproject_text).get("project", {}).get("dependencies") or []
+    missing = provenance.missing_dependencies(record, requirements)
+    if missing:
+        raise GeneratorError(
+            f"provenance: pyproject.toml depends on {', '.join(missing)}, which the record lists as no dependency "
+            "upstream, so NOTICE would leave them out. Add each one to the row's upstreams with use "
+            '["dependency"], its licence and the copyright line its own licence file gives, then copy the row again.'
+        )
 
 
 def source_warnings(source: dict[str, Any]) -> list[str]:
@@ -350,6 +378,7 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
     files["manifest.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     files[f"src/{package}/adapter.json"] = json.dumps(adapter, indent=2, ensure_ascii=False) + "\n"
     if record is not None:
+        _check_dependencies(record, files["pyproject.toml"])
         files[provenance.RECORD_FILE] = provenance.make_record_file(record, copyright_line)
     for skill in skills:
         files[f"skills/{skill['name']}/SKILL.md"] = _skill_text(skill, spec)

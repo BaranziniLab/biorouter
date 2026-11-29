@@ -8,8 +8,8 @@ files are vendored under src/pv16runsagent/_kit/ and tests/kit_testing/.
 
 Components
 
-This extension bundles, modifies, launches or depends on the components
-below. Each keeps its own copyright and licence.
+This extension copies from, bundles, launches or depends on the components
+below, as each one's first line says. Each keeps its own copyright and licence.
 
 * Fixture Program, version 2.0.0, installed as a dependency and launched at run time
   https://github.com/example/fixture-program

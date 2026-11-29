@@ -72,8 +72,10 @@ import {
   CARD_CREDIT_PATTERN,
   CURATED_BY,
   RUN_USES,
+  SHIPPED_USES,
   containsCopyright,
   creditLine,
+  fixedTextProblems,
   isLabOwned,
   licenceTokens,
   ruleProvenance,
@@ -683,8 +685,16 @@ export const PV16_MAX_BYTES = 1024 * 1024;
 export const PV16_TIMEOUT_MS = 20_000;
 /** Requests in flight at once. */
 export const PV16_CONCURRENCY = 6;
-/** The uses that make a source a component the repository's NOTICE must name, with its copyright and licence. */
-export const NOTICE_COMPONENT_USES = Object.freeze(['bundled', 'bundled-modified', 'launched', 'dependency']);
+/** The most redirects PV16 follows for one file, each to an https address. */
+export const PV16_MAX_REDIRECTS = 5;
+/**
+ * The uses that make a source a component the repository's NOTICE must name,
+ * with its copyright and licence: every use but hosted. Copied text, code and
+ * data ship with the extension as bundled components do (SHIPPED_USES), and a
+ * launched program or a dependency is installed with it; a hosted service runs
+ * on its publisher's servers, so nothing of it ships.
+ */
+export const NOTICE_COMPONENT_USES = Object.freeze([...SHIPPED_USES, 'launched', 'dependency']);
 /** The README heading the generated section starts with (the kit's SECTION_HEADING). */
 export const PROVENANCE_HEADING = '## Provenance and credits';
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -704,15 +714,20 @@ export function extensionRepoFileUrl(row, file) {
   return `https://raw.githubusercontent.com/${repo}/HEAD/${folder}${file}`;
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const isHttps = (u) => /^https:\/\//i.test(String(u));
+
 /**
  * One file over https, read as text and never run: { status: 'ok', text },
  * { status: 'missing' } for a 404, or { status: 'error', message }. At most
- * `maxBytes` are read (a larger body is refused, not cut), and the request and
- * the body together get `timeoutMs`. A redirect is followed only to another
- * https address.
+ * `maxBytes` are read (a larger body is refused, not cut), and the requests and
+ * the body together get `timeoutMs`. Redirects are followed by hand, at most
+ * `maxRedirects` of them: each Location is resolved and refused unless it is
+ * https, before anything is sent to it, so no hop ever reaches a plain http
+ * address.
  */
-export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes = PV16_MAX_BYTES, timeoutMs = PV16_TIMEOUT_MS } = {}) {
-  if (!/^https:\/\//i.test(String(url))) return { status: 'error', message: `${url} is not an https address` };
+export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes = PV16_MAX_BYTES, timeoutMs = PV16_TIMEOUT_MS, maxRedirects = PV16_MAX_REDIRECTS } = {}) {
+  if (!isHttps(url)) return { status: 'error', message: `${url} is not an https address` };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const late = () => ({ status: 'error', message: `no complete answer from ${url} within ${timeoutMs} ms` });
@@ -720,8 +735,26 @@ export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes
   const stop = () => reader?.cancel().catch(() => {});
   controller.signal.addEventListener('abort', stop);
   try {
-    const resp = await fetchImpl(url, { signal: controller.signal, redirect: 'follow', headers: { accept: 'text/plain, application/json, */*;q=0.1' } });
-    if (resp.url && !/^https:\/\//i.test(resp.url)) {
+    const headers = { accept: 'text/plain, application/json, */*;q=0.1' };
+    let current = String(url);
+    let resp;
+    for (let hops = 0; ; hops += 1) {
+      resp = await fetchImpl(current, { signal: controller.signal, redirect: 'manual', headers });
+      if (!REDIRECT_STATUSES.has(resp.status)) break;
+      const location = resp.headers?.get?.('location');
+      await resp.body?.cancel().catch(() => {});
+      if (!location) return { status: 'error', message: `${current} answered HTTP ${resp.status} with no Location` };
+      let next;
+      try {
+        next = new URL(location, current).href;
+      } catch {
+        return { status: 'error', message: `${current} redirected to ${JSON.stringify(location)}, which is not an address` };
+      }
+      if (!isHttps(next)) return { status: 'error', message: `${url} redirected to ${next}, which is not https` };
+      if (hops + 1 > maxRedirects) return { status: 'error', message: `${url} took more than ${maxRedirects} redirects` };
+      current = next;
+    }
+    if (resp.url && !isHttps(resp.url)) {
       await resp.body?.cancel().catch(() => {});
       return { status: 'error', message: `${url} redirected to ${resp.url}, which is not https` };
     }
@@ -813,6 +846,58 @@ const shownLine = (line) => line.replace(/\\([!-/:-@[-`{-~])/g, '$1').trim();
 const collapse = (s) => String(s ?? '').replace(/\s+/g, ' ');
 
 /**
+ * NOTICE's component entries, in order: { head, text, licences }. An entry
+ * starts at a line "* <head>" and runs to the next blank line or the next
+ * "* " line. `licences` holds the licence ids of its "Licence:" lines
+ * ("License:" is read too), as whole ids.
+ */
+export function noticeEntries(text) {
+  const entries = [];
+  let current = null;
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const head = /^\*\s+(.*)$/.exec(raw);
+    if (head) {
+      current = { head: collapse(head[1]).trim(), lines: [raw], licences: [] };
+      entries.push(current);
+      continue;
+    }
+    if (!raw.trim()) {
+      current = null;
+      continue;
+    }
+    if (!current) continue;
+    current.lines.push(raw);
+    const licence = /^\s*Licen[cs]e:\s*(.*)$/.exec(raw);
+    if (licence) current.licences.push(...licenceTokens(licence[1]));
+  }
+  return entries.map(({ head, lines, licences }) => ({ head, text: lines.join('\n'), licences }));
+}
+
+/** True when an entry's head names `name`: the head is the name, or the name then a comma. */
+const headNames = (head, name) => {
+  const n = collapse(name).trim();
+  return head === n || head.startsWith(`${n},`);
+};
+
+/** What the NOTICE entry for upstream `u` lacks: [] when one entry names it with its licence ids and copyright line. */
+function componentProblems(entries, u) {
+  const name = sourceName(u);
+  const mine = entries.filter((e) => headNames(e.head, name));
+  if (!mine.length) return [`there is no entry "* ${collapse(name).trim()}, ..." (its name, then its version or commit and its uses)`];
+  const tokens = licenceTokens(u.licence);
+  const copyright = typeof u.copyright === 'string' && u.copyright.trim() ? u.copyright.trim() : null;
+  let best = null;
+  for (const e of mine) {
+    const missing = [];
+    for (const token of tokens) if (!e.licences.includes(token)) missing.push(`its entry's "Licence:" line lacks ${token}`);
+    if (copyright && !containsCopyright(e.text, copyright)) missing.push(`its entry lacks its copyright line "${copyright}"`);
+    if (!missing.length) return [];
+    if (!best || missing.length < best.length) best = missing;
+  }
+  return best;
+}
+
+/**
  * PV16 (opt-in): every active extension's repository says what its row says.
  * `files` is fetchExtensionRepos' result. Subjects:
  *
@@ -821,9 +906,18 @@ const collapse = (s) => String(s ?? '').replace(/\s+/g, ' ');
  *   line:<id>               the section has no line that reads as the row's credit line
  *   curator:<id>            the section has no line that reads as the curator line
  *   notice:<id>             NOTICE is missing or could not be read
- *   component:<id>:<key>    NOTICE omits a component the row lists (a bundled,
- *                           modified, launched or dependency upstream): its
- *                           name, a licence of it or its copyright line
+ *   component:<id>:<key>    NOTICE has no entry for a component the row lists
+ *                           (an upstream it copies text, code or data from,
+ *                           bundles, launches or depends on: every use but
+ *                           hosted), or the entry lacks one of its licence ids
+ *                           on its "Licence:" line or its copyright line. An
+ *                           entry is a "* <name>, ..." line and the lines under
+ *                           it up to a blank line (noticeEntries); licence ids
+ *                           are compared whole
+ *   fixed:<id>              NOTICE or the section has a copyright line for the
+ *                           lab's work that is not the lab's line (PV13's
+ *                           fixedTextProblems, with the row's own upstream
+ *                           copyright lines allowed as written)
  *   manifest:<id>           manifest.json is not JSON, or carries a credits key
  *                           whose origin, line or curated_by differs from the row
  *
@@ -846,6 +940,10 @@ export function ruleExtensionRepos(rows, files) {
       return null;
     };
     const line = creditLine(row, { catalog: 'extensions' });
+    const ups = Array.isArray(row.source?.upstreams) ? row.source.upstreams : [];
+    // Upstream copyright lines keep the wording their sources publish (fixedTextProblems' allowed list).
+    const allowed = ups.map((u) => u?.copyright).filter((c) => typeof c === 'string' && c.trim());
+    const fixedTexts = [];
 
     const readmeProblem = unread('README.md');
     if (readmeProblem) {
@@ -860,6 +958,7 @@ export function ruleExtensionRepos(rows, files) {
         const shown = section.split('\n').map(shownLine);
         if (!shown.includes(line)) f(`line:${id}`, `README.md's "${PROVENANCE_HEADING}" section has no line that reads "${line}" (the row's credit line, as credits.json publishes it)`);
         if (!shown.includes(CURATED_BY)) f(`curator:${id}`, `README.md's "${PROVENANCE_HEADING}" section has no line that reads "${CURATED_BY}"`);
+        fixedTexts.push(...fixedTextProblems(shown.join('\n'), { allowed }).map((p) => ({ file: `README.md's "${PROVENANCE_HEADING}" section,`, ...p })));
       }
     }
 
@@ -867,18 +966,17 @@ export function ruleExtensionRepos(rows, files) {
     if (noticeProblem) {
       f(`notice:${id}`, `${noticeProblem}; the repository's NOTICE must name every component with its copyright and licence`);
     } else {
-      const text = collapse(got.NOTICE.text);
-      const lower = text.toLowerCase();
-      const ups = Array.isArray(row.source?.upstreams) ? row.source.upstreams : [];
+      const entries = noticeEntries(got.NOTICE.text);
       ups.forEach((u, n) => {
         if (!usesOf(u).some((x) => NOTICE_COMPONENT_USES.includes(x))) return;
-        const name = sourceName(u);
-        const missing = [];
-        if (!lower.includes(collapse(name).toLowerCase())) missing.push(`its name (${name})`);
-        for (const token of licenceTokens(u.licence)) if (!text.includes(token)) missing.push(`its licence ${token}`);
-        if (typeof u.copyright === 'string' && u.copyright.trim() && !containsCopyright(text, u.copyright)) missing.push(`its copyright line "${u.copyright.trim()}"`);
-        if (missing.length) f(`component:${id}:${sourceKey(u) || `#${n}`}`, `NOTICE omits the component ${name} (${usesOf(u).join(', ')}): ${missing.join(', ')}`);
+        const missing = componentProblems(entries, u);
+        if (missing.length) f(`component:${id}:${sourceKey(u) || `#${n}`}`, `NOTICE omits the component ${sourceName(u)} (${usesOf(u).join(', ')}): ${missing.join('; ')}`);
       });
+      fixedTexts.push(...fixedTextProblems(got.NOTICE.text, { allowed }).map((p) => ({ file: 'NOTICE', ...p })));
+    }
+    if (fixedTexts.length) {
+      const first = fixedTexts[0];
+      f(`fixed:${id}`, `${first.file} line ${first.line} reads "${first.text}"; the lab's fixed text is "${first.expected}"${fixedTexts.length > 1 ? ` (and ${fixedTexts.length - 1} more)` : ''}`);
     }
 
     const manifest = got['manifest.json'];

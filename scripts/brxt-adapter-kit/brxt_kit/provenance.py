@@ -7,6 +7,12 @@ from the spec's ``provenance`` key and writes it to the adapter's
 ``provenance.json``; ``scripts/build_brxt.py`` renders it again and refuses a
 bundle whose README section, NOTICE or manifest ``credits`` differ (PV17).
 
+A kit record must also be one the kit can ship (``check_kit_record``: nothing bundled,
+nothing copied whose licence text would have to ship) and list a ``dependency``
+upstream for every package the adapter's pyproject.toml depends on
+(``missing_dependencies``). The renderers themselves take any valid record, since a
+hand-made repository follows the same format.
+
 ``credit_line`` and ``origin_sentence`` port ``creditLine`` and ``originSentence``
 of ``landing/scripts/lib/catalog-rules.mjs`` for an extension row, so the line a
 README prints is the line ``landing/credits.json`` publishes for the same row. The
@@ -45,8 +51,14 @@ ORIGIN_COPY_USES = ("text", "code", "data", "bundled-modified")
 THIRD_PARTY_USES = ("text", "code", "data", "bundled", "bundled-modified", "launched", "hosted")
 RUN_USES = ("bundled", "bundled-modified", "launched")
 BRIDGE_USES = ("hosted",)
-#: The uses that make a source a component NOTICE must name, with its copyright and licence.
-NOTICE_COMPONENT_USES = ("bundled", "bundled-modified", "launched", "dependency")
+#: Material redistributed with the item, whose licence text and copyright line are owed (SHIPPED_USES in catalog-rules.mjs).
+SHIPPED_USES = ("text", "code", "data", "bundled", "bundled-modified")
+#: The uses that make a source a component NOTICE must name, with its copyright and licence: every use
+#: but hosted. A hosted service runs on its publisher's servers, so nothing of it ships or runs here.
+NOTICE_COMPONENT_USES = SHIPPED_USES + ("launched", "dependency")
+#: The uses a kit adapter cannot carry: the kit bundles only the adapter's own files and writes no
+#: licenses/ folder, so it cannot ship an outside component or the licence text it would owe.
+KIT_REFUSED_USES = ("bundled", "bundled-modified")
 PUBLICATION_KINDS = ("guideline", "paper")
 APPLIES_TO = ("current", "earlier")
 
@@ -188,12 +200,121 @@ def lab_copyright_line(year: Any, holder: str = LAB_COPYRIGHT_HOLDER) -> str:
     return f"Copyright {year} {holder}"
 
 
+_LAB_COPYRIGHT_LINE = re.compile(r"Copyright \d{4} " + re.escape(LAB_COPYRIGHT_HOLDER))
+
+
+def is_lab_copyright_line(line: Any) -> bool:
+    """True for 'Copyright <four digit year> Baranzini Lab, University of California, San Francisco' exactly."""
+
+    return isinstance(line, str) and _LAB_COPYRIGHT_LINE.fullmatch(line) is not None
+
+
+_REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+_PYPI_PROJECT = re.compile(r"^https?://pypi\.org/project/([^/?#]+)", re.I)
+
+
+def package_key(name: Any) -> str:
+    """A Python package name as PEP 503 compares it: lower case, runs of -, _ and . as one -."""
+
+    return re.sub(r"[-_.]+", "-", str(name).strip()).lower()
+
+
+def requirement_names(requirements: Iterable[Any]) -> list[str]:
+    """The package names of PEP 508 requirements ('rdkit==2026.9.2; sys_platform != "win32"' is rdkit), once each, in order."""
+
+    names: list[str] = []
+    seen: set[str] = set()
+    for requirement in requirements:
+        match = _REQUIREMENT_NAME.match(str(requirement))
+        if match and package_key(match.group(1)) not in seen:
+            seen.add(package_key(match.group(1)))
+            names.append(match.group(1))
+    return names
+
+
+def _dependency_keys(u: Mapping[str, Any]) -> set[str]:
+    keys = {package_key(u[k]) for k in ("display", "name") if _filled(u.get(k))}
+    if _filled(u.get("repo")):
+        keys.add(package_key(str(u["repo"]).split("/")[-1]))
+    match = _PYPI_PROJECT.match(str(u.get("url") or ""))
+    if match:
+        keys.add(package_key(match.group(1)))
+    return keys
+
+
+def missing_dependencies(record: Mapping[str, Any], requirements: Iterable[Any]) -> list[str]:
+    """The packages among `requirements` that no `dependency` upstream of the record names.
+
+    An upstream names a package by its display, its name, its repository's name or a
+    https://pypi.org/project/<name> address, compared as package_key compares them.
+    """
+
+    named: set[str] = set()
+    for u in _list(record.get("source", {}).get("upstreams")):
+        if isinstance(u, dict) and "dependency" in uses_of(u):
+            named |= _dependency_keys(u)
+    return [name for name in requirement_names(requirements) if package_key(name) not in named]
+
+
+def _licence_text_waived(u: Mapping[str, Any]) -> bool:
+    """CC0-1.0, or the lab's own Apache-2.0 material, which the repository's LICENSE covers (noticeSources)."""
+
+    ids = licence_tokens(u.get("licence"))
+    if ids and all(t == "CC0-1.0" for t in ids):
+        return True
+    return is_lab_owned(u) and bool(ids) and all(t == "Apache-2.0" for t in ids)
+
+
+def kit_record_problems(record: Mapping[str, Any]) -> list[str]:
+    """What a kit adapter's record lists that the kit cannot ship as the licence asks.
+
+    The kit bundles only the adapter's own files (build_brxt.py's allowlist) and writes no
+    licenses/ folder and no source's NOTICE text. So a kit record bundles no other component,
+    copies no text, code or data whose licence asks for its licence text to ship with it
+    (everything but CC0-1.0 and the lab's own Apache-2.0 material), and sets upstream_notice on
+    no source it copies. A dependency, a launched program or a hosted service ships nothing, so
+    its upstream_notice is only a record and is accepted.
+    """
+
+    problems = []
+    for u in _list(record.get("source", {}).get("upstreams")):
+        if not isinstance(u, dict):
+            continue
+        name = source_name(u)
+        refused = [x for x in uses_of(u) if x in KIT_REFUSED_USES]
+        shipped = [x for x in uses_of(u) if x in SHIPPED_USES]
+        if refused:
+            problems.append(
+                f"{name} is {' and '.join(USE_WORDS[x] for x in refused)}, but a kit adapter bundles only its own files "
+                "and ships no licence text, so it bundles no other component"
+            )
+        elif shipped and u.get("upstream_notice") is True:
+            problems.append(f"{name} sets upstream_notice, but the kit ships no source's NOTICE text, so a kit adapter copies nothing from it")
+        elif shipped and not _licence_text_waived(u):
+            problems.append(
+                f"{name} is {' and '.join(USE_WORDS[x] for x in shipped)} under {_one_line(u.get('licence'))}, which asks for its "
+                "licence text to ship with it, and the kit writes no licenses/ folder"
+            )
+    return problems
+
+
+def check_kit_record(record: Mapping[str, Any]) -> None:
+    """Raise ProvenanceError when kit_record_problems finds anything."""
+
+    problems = kit_record_problems(record)
+    if problems:
+        raise ProvenanceError(
+            "the kit cannot carry this record: " + "; ".join(problems)
+            + ". Build such an extension by hand (docs/extensions/provenance.md, licence files by licence)."
+        )
+
+
 def current_ideas(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [i for i in _list(record.get("source", {}).get("ideas_from")) if isinstance(i, dict) and i.get("applies_to") == "current"]
 
 
 def notice_components(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The sources NOTICE names: every bundled, modified, launched or dependency component."""
+    """The sources NOTICE names: every upstream it copies from, bundles, launches or depends on (all but hosted ones)."""
 
     return [u for u in _list(record.get("source", {}).get("upstreams")) if _has_any(u, NOTICE_COMPONENT_USES)]
 
@@ -434,7 +555,11 @@ def make_record_file(record: Mapping[str, Any], copyright_line: str) -> str:
 
 
 def load_record_file(text: str) -> tuple[dict[str, Any], str]:
-    """Read provenance.json: (the validated record, the repository's copyright line)."""
+    """Read provenance.json: (the validated record, the repository's copyright line).
+
+    The record must be one the kit can carry (check_kit_record), and the copyright line is
+    the lab's, 'Copyright <year> Baranzini Lab, University of California, San Francisco'.
+    """
 
     try:
         data = json.loads(text)
@@ -446,9 +571,13 @@ def load_record_file(text: str) -> tuple[dict[str, Any], str]:
     if data.get("kit_provenance") != RECORD_VERSION:
         raise ProvenanceError(f"provenance.json must say kit_provenance {RECORD_VERSION}")
     line = data.get("copyright")
-    if not _filled(line) or not str(line).startswith("Copyright "):
-        raise ProvenanceError("provenance.json needs the repository's copyright line, 'Copyright <year> <holder>'")
+    if not is_lab_copyright_line(line):
+        raise ProvenanceError(
+            f"provenance.json's copyright line must be '{lab_copyright_line('<year>')}' with a four digit year "
+            f"(found {_shown(line if isinstance(line, str) else None)})"
+        )
     record = load_provenance({"source": data.get("source"), "contributors": data.get("contributors")})
+    check_kit_record(record)
     return record, line
 
 
@@ -600,11 +729,11 @@ def render_notice(
     components = notice_components(record)
     lines += ["", "Components", ""]
     if not components:
-        lines.append("The provenance record lists no bundled, modified, launched or dependency component.")
+        lines.append("The provenance record lists no component the extension copies from, bundles, launches or depends on.")
     else:
         lines += [
-            "This extension bundles, modifies, launches or depends on the components",
-            "below. Each keeps its own copyright and licence.",
+            "This extension copies from, bundles, launches or depends on the components",
+            "below, as each one's first line says. Each keeps its own copyright and licence.",
         ]
         for u in components:
             head = ", ".join(x for x in (source_name(u), pin_text(u), _uses_text(u)) if x)

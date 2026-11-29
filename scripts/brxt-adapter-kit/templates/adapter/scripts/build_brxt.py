@@ -19,8 +19,14 @@ It refuses unless:
 * the vendored kit files match the hashes in _kit/vendored.json;
 * with a provenance.json (PV17), the README's "Provenance and credits" section,
   NOTICE and manifest.json's credits are exactly what the record renders, and
-  the refusal names the first line that differs. Without one the build goes on
-  with a warning, so an adapter rendered before kit 1.1.0 still builds;
+  the refusal names the first line that differs; the record lists a dependency
+  upstream for every package pyproject.toml depends on, bundles no outside
+  component and copies nothing whose licence text would have to ship, and its
+  copyright line is the lab's. Without provenance.json the build goes on with a
+  warning only when the repository carries none of what kit 1.1.0 renders from
+  a record (the README section, manifest credits, the curator line in NOTICE),
+  so an adapter rendered before kit 1.1.0 still builds and deleting the record
+  does not skip the check;
 * the bundled skills are exactly the ones the manifest declares, and every
   skill path in --previous is still present (an in place update never deletes a
   file, so a dropped skill would keep its old text forever);
@@ -98,11 +104,43 @@ def _warn(message: str) -> None:
     print(f"build_brxt: warning: {message}", file=sys.stderr)
 
 
-def check_provenance(root: Path, manifest: dict[str, Any], package: str, kit_module: Any, prov: Any, warn: Callable[[str], None]) -> None:
+SECTION_HEADING = "## Provenance and credits"
+CURATED_BY = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
+
+
+def _rendered_from_a_record(root: Path, manifest: dict[str, Any]) -> list[str]:
+    """What in the repository kit 1.1.0 writes only from a provenance record."""
+
+    found = []
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    if any(line.rstrip() == SECTION_HEADING for line in readme.splitlines()):
+        found.append(f"README.md's '{SECTION_HEADING}' section")
+    if "credits" in manifest:
+        found.append("manifest.json's credits")
+    if any(line.strip() == CURATED_BY for line in (root / "NOTICE").read_text(encoding="utf-8").splitlines()):
+        found.append("NOTICE's curator line")
+    return found
+
+
+def check_provenance(
+    root: Path,
+    manifest: dict[str, Any],
+    package: str,
+    kit_module: Any,
+    prov: Any,
+    warn: Callable[[str], None],
+    dependencies: list[str],
+) -> None:
     """PV17: the README section, NOTICE and manifest credits are what provenance.json renders."""
 
     record_path = root / "provenance.json"
     if not record_path.is_file():
+        rendered = _rendered_from_a_record(root, manifest)
+        if rendered:
+            raise Refused(
+                f"provenance.json is missing, but the repository carries {', '.join(rendered)}, which the kit renders "
+                "from it (PV17). Restore provenance.json, or render the repository again from the spec."
+            )
         warn(
             "provenance.json is missing, so the README's Provenance and credits section and NOTICE are not "
             "checked (PV17). Add a provenance key to the kit spec and render the repository again before "
@@ -117,6 +155,13 @@ def check_provenance(root: Path, manifest: dict[str, Any], package: str, kit_mod
     except prov.ProvenanceError as error:
         raise Refused(f"provenance.json: {error} (PV17).") from None
     again = "Render the repository again with the kit's bin/new_adapter.py instead of editing the generated text."
+    missing = prov.missing_dependencies(record, dependencies)
+    if missing:
+        raise Refused(
+            f"pyproject.toml depends on {', '.join(missing)}, which provenance.json lists as no dependency upstream, "
+            "so NOTICE leaves them out (PV17). Add each one to the extension's row with use [\"dependency\"], its "
+            f"licence and the copyright line its own licence file gives, then copy the row into the spec. {again}"
+        )
     if section is None:
         raise Refused(f"README.md has no '{prov.SECTION_HEADING}' section, which provenance.json renders (PV17). {again}")
     difference = prov.first_difference(prov.render_readme_section(record), section)
@@ -258,7 +303,7 @@ def check(
         path = root / relative
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise Refused(f"vendored kit file {relative} was changed or removed. Vendor the kit again.")
-    check_provenance(root, manifest, package, kit_module, provenance_module, warn)
+    check_provenance(root, manifest, package, kit_module, provenance_module, warn, list(dependencies))
 
     skills_dir = root / "skills"
     found = sorted(p.parent.name for p in skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []
