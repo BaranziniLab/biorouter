@@ -3834,14 +3834,19 @@ async fn resolve_child_skills(
     if params.add_skills.is_empty() && params.remove_skills.is_empty() {
         return Ok(parent);
     }
-    let view = crate::agents::skill_catalog::current().view(&parent);
-    child_skill_override(parent, params, &known_skill_names(&view)).map_err(spawn_refusal)
+    let catalog = crate::agents::skill_catalog::current();
+    let view = catalog.view(&parent);
+    let redirects = crate::agents::skill_redirects::Redirects::from_skills(&catalog.skills());
+    child_skill_override(parent, params, &known_skill_names(&view), &redirects)
+        .map_err(spawn_refusal)
 }
 
 /// Every name a skill or Context answers to in `add_skills` and
-/// `remove_skills`, lowercased, mapped to the name the override stores: each
-/// skill's own name, each bundle's directory name, and a bundle's display
-/// name.
+/// `remove_skills`, lowercased, mapped to the catalog's own spelling: each
+/// skill's name, each bundle's directory name, and a bundle's display name. A
+/// superseded name keeps its own spelling here; [`child_skill_override`] then
+/// saves it under its installed replacement, as every other writer of a skill
+/// choice does (J-P06, `skill_redirects`).
 fn known_skill_names(view: &crate::agents::skill_catalog::CatalogView) -> BTreeMap<String, String> {
     let mut known = BTreeMap::new();
     for skill in &view.skills {
@@ -3860,12 +3865,17 @@ fn known_skill_names(view: &crate::agents::skill_catalog::CatalogView) -> BTreeM
 }
 
 /// `parent` with `params.add_skills` and `params.remove_skills` merged in, each
-/// name resolved through `known` ([`known_skill_names`]). An unknown name is
-/// refused with the names that can be used.
+/// name resolved through `known` ([`known_skill_names`]) and then saved as
+/// every writer saves a skill choice
+/// ([`crate::agents::skill_redirects::Redirects::choices_for_write`]): an old
+/// name under its installed replacement, and a name both lists reach settled
+/// as a read would settle it. An unknown name is refused with the names that
+/// can be used.
 fn child_skill_override(
     parent: SessionSkillOverride,
     params: &SubagentParams,
     known: &BTreeMap<String, String>,
+    redirects: &crate::agents::skill_redirects::Redirects,
 ) -> Result<SessionSkillOverride, String> {
     let resolve = |field: &str, names: &[String]| -> Result<Vec<String>, String> {
         names
@@ -3891,6 +3901,7 @@ fn child_skill_override(
     };
     let add = resolve("add_skills", &params.add_skills)?;
     let remove = resolve("remove_skills", &params.remove_skills)?;
+    let (add, remove, _notices) = redirects.choices_for_write(&add, &remove);
     Ok(parent.merge(&add, &remove))
 }
 
@@ -11078,6 +11089,7 @@ decision_settings:
     /// `remove_extensions`, `add_skills` and `remove_skills`.
     mod per_chat_setup {
         use super::*;
+        use crate::agents::skill_redirects::Redirects;
         use crate::config::ExtensionEntry;
         use crate::privacy::CallCapability;
 
@@ -11503,6 +11515,7 @@ decision_settings:
                 parent.clone(),
                 &params(json!({"instructions": "x"})),
                 &known,
+                &Redirects::default(),
             )
             .unwrap();
             assert_eq!(unchanged, parent);
@@ -11515,6 +11528,7 @@ decision_settings:
                     "remove_skills": ["office-pdf", "knowledge-bases"],
                 })),
                 &known,
+                &Redirects::default(),
             )
             .unwrap();
             assert_eq!(changed.add, ["about-biorouter"]);
@@ -11524,6 +11538,7 @@ decision_settings:
                 SessionSkillOverride::default(),
                 &params(json!({ "instructions": "x", "add_skills": ["nonesuch"] })),
                 &known,
+                &Redirects::default(),
             )
             .unwrap_err();
             assert!(refused.contains("'nonesuch'"), "{refused}");
@@ -11531,6 +11546,118 @@ decision_settings:
                 refused.contains("about-biorouter, knowledge-bases, office-pdf"),
                 "{refused}"
             );
+        }
+
+        /// J-P06: a spawn naming a superseded skill saves its replacement, as
+        /// every other writer of a skill choice does.
+        #[test]
+        fn a_spawn_naming_a_superseded_skill_saves_its_replacement() {
+            let temp = tempfile::TempDir::new().unwrap();
+            let root = temp.path().join("skills");
+            for (dir, body) in [
+                (
+                    "viz/new-tracks",
+                    "---\nname: viz-new-tracks\ndescription: tracks\n---\n\nbody\n".to_string(),
+                ),
+                (
+                    "viz/old-tracks",
+                    "---\nname: viz-old-tracks\ndescription: \"Moved\"\nmetadata:\n  status: \
+                     \"superseded_by:viz/viz-new-tracks\"\n---\n\npointer\n"
+                        .to_string(),
+                ),
+            ] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+                std::fs::write(root.join(dir).join("SKILL.md"), body).unwrap();
+            }
+            let catalog = crate::agents::skill_catalog::SkillCatalog::scan(
+                vec![crate::agents::skill_catalog::SkillRoot {
+                    path: root.clone(),
+                    source: crate::agents::skill_catalog::SkillSource::new(
+                        crate::agents::skill_catalog::SkillSourceKind::Biorouter,
+                        None,
+                    ),
+                }],
+                1,
+            );
+            let view = catalog.view(&SessionSkillOverride::default());
+            let redirects = Redirects::from_skills(&catalog.skills());
+
+            let child = child_skill_override(
+                SessionSkillOverride::default(),
+                &params(json!({ "instructions": "x", "add_skills": ["viz-old-tracks"] })),
+                &known_skill_names(&view),
+                &redirects,
+            )
+            .unwrap();
+            assert_eq!(child.add, ["viz-new-tracks"]);
+        }
+
+        /// A spawn naming both directions settles them as a read of the saved
+        /// choices would, like every other writer: between two old names of
+        /// one replacement the removal wins, and a name given directly beats
+        /// one reached through an old name. Mapping each list on its own left
+        /// the replacement in both, and `merge` keeps such a name in `add`.
+        #[test]
+        fn a_spawn_naming_both_directions_settles_them_as_a_read_does() {
+            let temp = tempfile::TempDir::new().unwrap();
+            let root = temp.path().join("skills");
+            for (dir, body) in [
+                (
+                    "expression-matrix",
+                    "---\nname: expression-matrix\ndescription: counts\n---\n\nbody\n".to_string(),
+                ),
+                (
+                    "tximport",
+                    "---\nname: tximport\ndescription: \"Moved\"\nmetadata:\n  status: \
+                     \"superseded_by:expression-matrix\"\n---\n\npointer\n"
+                        .to_string(),
+                ),
+                (
+                    "count-qc",
+                    "---\nname: count-qc\ndescription: \"Moved\"\nmetadata:\n  status: \
+                     \"superseded_by:expression-matrix\"\n---\n\npointer\n"
+                        .to_string(),
+                ),
+            ] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+                std::fs::write(root.join(dir).join("SKILL.md"), body).unwrap();
+            }
+            let catalog = crate::agents::skill_catalog::SkillCatalog::scan(
+                vec![crate::agents::skill_catalog::SkillRoot {
+                    path: root.clone(),
+                    source: crate::agents::skill_catalog::SkillSource::new(
+                        crate::agents::skill_catalog::SkillSourceKind::Biorouter,
+                        None,
+                    ),
+                }],
+                1,
+            );
+            let view = catalog.view(&SessionSkillOverride::default());
+            let known = known_skill_names(&view);
+            let redirects = Redirects::from_skills(&catalog.skills());
+            let child = |add: &[&str], remove: &[&str]| {
+                child_skill_override(
+                    SessionSkillOverride::default(),
+                    &params(json!({
+                        "instructions": "x",
+                        "add_skills": add,
+                        "remove_skills": remove,
+                    })),
+                    &known,
+                    &redirects,
+                )
+                .unwrap()
+            };
+
+            let both_old = child(&["Tximport"], &["count-qc"]);
+            assert!(both_old.add.is_empty(), "{both_old:?}");
+            assert_eq!(both_old.remove, ["expression-matrix"]);
+            let direct_add = child(&["expression-matrix"], &["count-qc"]);
+            assert_eq!(direct_add.add, ["expression-matrix"]);
+            assert!(direct_add.remove.is_empty(), "{direct_add:?}");
+            let direct_remove = child(&["tximport"], &["expression-matrix"]);
+            assert!(direct_remove.add.is_empty(), "{direct_remove:?}");
+            assert_eq!(direct_remove.remove, ["expression-matrix"]);
         }
 
         /// End to end through the spawn tool: the chat's own skill and Context

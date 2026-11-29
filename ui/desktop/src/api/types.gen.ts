@@ -585,6 +585,11 @@ export type CancelTurnResponse = {
     turn_id?: string | null;
 };
 
+/**
+ * A saved choice made before a move that now decides the replacement.
+ */
+export type CarriedChoice = 'sessionAdded' | 'sessionRemoved' | 'sessionBundleAdded' | 'sessionBundleRemoved' | 'machineDisabled' | 'machineBundleDisabled';
+
 export type CarriedPage = {
     destination_path: string;
     /**
@@ -627,6 +632,12 @@ export type CatalogBundle = {
      * directory name.
      */
     displayName: string;
+    /**
+     * The bundles switched off machine-wide that keep this whole bundle off
+     * machine-wide, because a skill that moved into it sat in one of them:
+     * `CatalogSkill::kept_off_by`, for a bundle that replaced a skill.
+     */
+    keptOffBy?: Array<string>;
     /**
      * The bundle directory name. This is the identifier `skills-config.json`
      * lists to disable the whole bundle.
@@ -711,12 +722,32 @@ export type CatalogSkill = {
      * The bundle directory this skill sits in, when it is a bundle member.
      */
     bundle?: string | null;
+    /**
+     * Choices saved under this old name that now decide `replacement`: what
+     * the interface's one-line "moved" notice reports.
+     */
+    carried?: Array<CarriedChoice>;
     description: string;
     directory: string;
+    /**
+     * The bundles switched off machine-wide that keep this skill off
+     * machine-wide, because a skill that moved into it sat in one of them
+     * ([`Redirects::bundles_keeping_off`]). A machine-wide switch cannot turn
+     * it on while they are off, and must say so rather than flip back; a
+     * chat's own choice still can. Reported on the live skill's row only,
+     * not on an old name's row that mirrors it.
+     */
+    keptOffBy?: Array<string>;
     /**
      * Frontmatter `name` — the identifier every enablement surface keys on.
      */
     name: string;
+    /**
+     * The installed skill or bundle the stub resolves to here. While it is
+     * set, `state` is that replacement's, so the two rows move together, and
+     * every write naming this skill is saved under the replacement.
+     */
+    replacement?: string | null;
     /**
      * Root-relative logical path, `/`-separated on every platform
      * (`superpowers/brainstorming`). What `biorouter skill list` prints.
@@ -725,6 +756,11 @@ export type CatalogSkill = {
     source: SkillSource;
     sourceRoot: string;
     state: SkillState;
+    /**
+     * This skill is a redirect stub: its `metadata.status` says
+     * `superseded_by:<target>`, and this is the target as written.
+     */
+    supersededBy?: string | null;
 };
 
 export type CatalogSkillChange = {
@@ -7532,6 +7568,12 @@ export type SessionSkillsRequest = {
  */
 export type SessionSkillsResponse = {
     catalog: CatalogView;
+    /**
+     * One sentence per old name the request used: it was saved under what
+     * replaced it, or its replacement is not installed (J-P06,
+     * `skill_redirects::Redirect::notice`). Absent when there is none.
+     */
+    notices?: Array<string>;
     /**
      * The persisted `workspace_skills/v1` value, echoed so a caller can tell a
      * per-chat deviation from a machine-wide default without re-deriving it.

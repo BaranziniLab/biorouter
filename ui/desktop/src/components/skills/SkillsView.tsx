@@ -7,6 +7,7 @@ import { Switch } from '../ui/switch';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { EmptyState } from '../ui/empty-state';
 import { FilterInput } from '../ui/filter-input';
+import { InfoTip } from '../ui/info-tip';
 import { Note } from '../ui/note';
 import { ScrollArea } from '../ui/scroll-area';
 import { Skeleton } from '../ui/skeleton';
@@ -24,10 +25,16 @@ import BuiltInBadge from '../ui/BuiltInBadge';
 import AddSkillModal from './AddSkillModal';
 import CustomSkillModal from './CustomSkillModal';
 import BrowseSkillsModal from '../baam/BrowseSkillsModal';
-import { toastSuccess, toastError } from '../../toasts';
+import { toastSuccess, toastError, toastInfo } from '../../toasts';
 import { removeSkillPackage } from '../../api';
 import type { CatalogBundle, CatalogSkill } from '../../api';
-import { skillCatalogToggleKey, useSkillCatalog, type SkillCatalogEntry } from './useSkillCatalog';
+import {
+  keptOffNotice,
+  movedChoicesNotice,
+  skillCatalogToggleKey,
+  useSkillCatalog,
+  type SkillCatalogEntry,
+} from './useSkillCatalog';
 import { isBrowseQuery, rankCatalogEntries } from './searchCatalog';
 import { withoutStagingNonce } from './skillUtils';
 import { extensionDisplayName } from '../settings/extensions/extensionDisplayName';
@@ -55,6 +62,10 @@ type Group = {
 
 export default function SkillsView() {
   const catalog = useSkillCatalog(null);
+  const movedNotice = movedChoicesNotice(catalog);
+  // Settings writes the machine-wide preference, so a skill an old bundle keeps
+  // off machine-wide is named here with the bundle (J-P06).
+  const keptOff = keptOffNotice(catalog);
   const { entries, reload, setEnabled } = catalog;
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -73,6 +84,10 @@ export default function SkillsView() {
           title: displayNameOf(entry),
           msg: SKILLS_COPY.notSaved(result.error),
         });
+      } else if (result.notApplied) {
+        // Saved, but an old bundle still keeps it off: the switch reads off
+        // again, and this says why. Not an error, so not red.
+        toastInfo({ title: SKILLS_COPY.keptOffTitle, msg: result.notApplied });
       }
     },
     [setEnabled]
@@ -253,6 +268,19 @@ export default function SkillsView() {
               {catalog.error && (
                 <Note tone="danger" role="alert" className="mb-4">
                   {catalog.error}
+                </Note>
+              )}
+              {movedNotice && (
+                <Note tone="neutral" className="mb-4" testId="skills-moved-notice">
+                  {movedNotice}
+                </Note>
+              )}
+              {keptOff && (
+                <Note tone="neutral" className="mb-4" testId="skills-kept-off-notice">
+                  <span className="inline-flex flex-wrap items-center">
+                    <span>{keptOff}</span>
+                    <InfoTip label={SKILLS_COPY.keptOffTipLabel} help={SKILLS_COPY.keptOffTip} />
+                  </span>
                 </Note>
               )}
 
