@@ -677,7 +677,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [
           {
             "kind": "skill",
@@ -779,6 +849,13 @@
           "note": "BRXT adapter kit: credential bound to its own host",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -810,7 +887,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [
           {
             "kind": "skill",
@@ -898,6 +1045,13 @@
           "version": "0.2.0",
           "date": "2026-11-22",
           "note": "BRXT adapter kit: credential bound to its own host",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -1239,7 +1393,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [
           {
             "kind": "skill",
@@ -1330,6 +1554,13 @@
           "version": "0.2.0",
           "date": "2026-11-28",
           "note": "Catalog correction, no new release: the bundled protocols-io-methods skill's method_skill is experimental-design, as that skill in the released v0.2.0 bundle names it (it was null). The detail card's token line now follows the v0.2.0 manifest and README: PROTOCOLS_IO_TOKEN is marked optional, and the v3 API answers \"Authorization token is not correct\" without it",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -1712,7 +1943,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [],
         "data_and_services": [
           {
@@ -1817,6 +2118,13 @@
           "version": "0.2.0",
           "date": "2026-11-22",
           "note": "BRXT adapter kit: each key bound to its own host; absorbs StructuredPaperSearchAgent",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -2348,6 +2656,75 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.4",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [],
@@ -2412,6 +2789,13 @@
           "note": "RDKit typed tools; sole owner of PubChem and ChEMBL",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -2443,7 +2827,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [],
         "data_and_services": [
           {
@@ -2538,6 +2992,13 @@
           "version": "0.2.0",
           "date": "2026-11-22",
           "note": "BRXT adapter kit: credential bound to its own host",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -2675,6 +3136,75 @@
             "upstream_notice": true,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.4",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -2755,6 +3285,13 @@
           "version": "0.3.0",
           "date": "2026-11-25",
           "note": "Flex protocol simulation behind a static check and time and line limits, and labware lookup, on opentrons 10.1.0; asks before each simulation",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -2912,6 +3449,75 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.4",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -2988,6 +3594,13 @@
           "version": "0.3.0",
           "date": "2026-11-25",
           "note": "read-only registry tools on lamindb 2.12.2: lamindb_instance, lamindb_search, lamindb_query and lamindb_describe",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -3071,6 +3684,75 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.4",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -3140,6 +3822,13 @@
           "version": "0.2.0",
           "date": "2026-11-22",
           "note": "cellxgene-census typed tools; absorbs SingleCellOmicsAgent",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -3274,7 +3963,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.4",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [
           {
             "kind": "skill",
@@ -3353,6 +4112,13 @@
           "note": "PrimeKG downloaded once from Harvard Dataverse and queried locally",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -3384,7 +4150,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [
           {
             "kind": "skill",
@@ -3463,6 +4299,13 @@
           "version": "0.2.0",
           "date": "2026-11-28",
           "note": "Catalog correction, no new release: third_party no longer lists \"zotero-mcp core, MIT\". The released v0.2.0 bundle holds no zotero-mcp code; it vendors only the BRXT adapter kit 1.0.1 and installs fastmcp, httpx and pydantic from PyPI",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -3642,7 +4485,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [
           {
             "kind": "skill",
@@ -3710,6 +4623,13 @@
           "version": "0.2.0",
           "date": "2026-11-22",
           "note": "BRXT adapter kit: credential bound to its own host",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -3860,7 +4780,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [],
         "data_and_services": [
           {
@@ -3923,6 +4913,13 @@
           "note": "BRXT adapter kit: credential bound to its own host",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -3954,7 +4951,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [
           {
             "kind": "skill",
@@ -4026,6 +5093,13 @@
           "version": "0.2.0",
           "date": "2026-11-22",
           "note": "BRXT adapter kit: credential bound to its own host",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -4128,6 +5202,75 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.4",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
           }
         ],
         "ideas_from": [
@@ -4201,6 +5344,13 @@
           "note": "typed workflow tools on rowan-python 3.3.4: types, submit (asks first, spends credits), status and results; needs Python 3.13",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -4237,7 +5387,77 @@
       ],
       "source": {
         "origin": "in-house",
-        "upstreams": [],
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
         "ideas_from": [],
         "data_and_services": [
           {
@@ -4320,6 +5540,13 @@
           "version": "0.2.0",
           "date": "2026-11-22",
           "note": "BRXT adapter kit; becomes Public Bio Databases; absorbs NCBIAgent",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }

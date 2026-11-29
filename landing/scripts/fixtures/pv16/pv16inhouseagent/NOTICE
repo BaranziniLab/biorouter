@@ -1,0 +1,24 @@
+Pv16InHouseAgent
+Copyright 2026 Baranzini Lab, University of California, San Francisco
+
+Licensed under the Apache License, Version 2.0.
+
+Built with the Biorouter BRXT adapter kit 1.1.0 (Apache-2.0), whose
+files are vendored under src/pv16inhouseagent/_kit/ and tests/kit_testing/.
+
+Components
+
+This extension copies from, bundles, launches or depends on the components
+below, as each one's first line says. Each keeps its own copyright and licence.
+
+* fixture-lib, version 3.1.4, installed as a dependency
+  https://github.com/example/fixture-lib
+  Copyright (c) 2026 Fixture Lib Authors
+  Licence: MIT
+  Credit: Fixture Lib Authors
+  Python dependency
+
+Sources, data and services, and the people behind them: the "Provenance and
+credits" section of README.md.
+
+Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.

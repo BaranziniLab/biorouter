@@ -1,7 +1,7 @@
 # The BRXT adapter kit
 
 > **What this is.** The shared code, templates and tests that every BRXT adapter extension is built from: the one HTTP path an adapter may use, the three tool shapes, the build and release scripts, and the leak suite that proves where each credential goes.
-> **Status:** Current. Kit 1.0.1, added 2026-11-20 for the BAAM refresh. Kit 1.0.1 (2026-11-22) closes the two medium findings of the kit's first security review and the smaller ones that were one line each. `safe_http.py` is security code and needs a person's review before any adapter built on it is released, and again after every change.
+> **Status:** Current. Kit 1.1.0 (2026-11-29) adds the provenance record: the spec's `provenance` key, the README section and `NOTICE` rendered from it, and the build check PV17. The kit was added on 2026-11-20 for the BAAM refresh; the releases are listed under "Kit releases" below. `safe_http.py` is security code and needs a person's review before any adapter built on it is released, and again after every change.
 > **Audience:** developers who build or update a BRXT adapter, and the reviewer of the kit's security code.
 
 BAAM lists 31 adapter extensions (the cards whose organisation reads `BaranziniLab · BRXT`). Release 0.1.0 of every one of them is the same generic server, and that server sends its API key to any URL the model names: a full URL in `path`, or `target="custom"`, gets the configured credential attached. A prompt injection that names a URL is enough to move a lab's Benchling or DNAnexus token off the machine. The same template also ran local commands outside the Developer shell's guards, let the model choose whether a write was allowed, and could not be rebuilt without breaking on fastmcp 4. The kit fixes all of it in one place, and every adapter vendors the result.
@@ -27,6 +27,7 @@ The kit lives in [`scripts/brxt-adapter-kit/`](../../scripts/brxt-adapter-kit/).
 | `brxt_kit/safe_http.py` | The only HTTP path an adapter may use. The security code. |
 | `brxt_kit/spec.py` | Reads and validates an adapter's `adapter.json`. Unknown keys are refused. |
 | `brxt_kit/tools.py` | The three tool shapes, and the sunset and tombstone servers. |
+| `brxt_kit/provenance.py` | The provenance record, and the README section, `NOTICE` and manifest `credits` rendered from it. |
 | `brxt_kit_testing/echo_server.py` | Loopback HTTPS echo servers with a throwaway certificate authority. |
 | `brxt_kit_testing/leak_suite.py` | The battery of credential checks, run in process or against a real stdio subprocess. |
 | `brxt_kit_testing/stdio_probe.py` | The start probe: launches an extension the way Biorouter does and lists its tools. |
@@ -73,11 +74,13 @@ Biorouter grades a tool from these annotations (`crates/biorouter/src/permission
 | `kit_spec` | Always `1`. |
 | `version` | The release version, `X.Y.Z`. |
 | `authors` | A list of `{"name", "email"}` for `pyproject.toml`. |
-| `copyright_holder` | The `NOTICE` holder. Defaults to the Baranzini Lab at UCSF. |
+| `copyright_holder` | The `NOTICE` holder. Defaults to the lab's copyright holder, `Baranzini Lab, University of California, San Francisco`; with a `provenance` key it must be that holder, and the generator refuses any other. |
+| `copyright_year` | The year of the `NOTICE` copyright line, four digits. Defaults to the current year; set it so rendering again next year does not change `NOTICE`. |
 | `manifest` | `name` (the registry id, never changed), `display_name`, `description`, `repository` (never changed), `license`, and `env_vars` exactly as Biorouter's manifest takes them. |
 | `adapter` | The service surface, below. |
 | `skills` | The bundled skills, below. |
 | `readme_intro` | An optional paragraph for the README. |
+| `provenance` | The extension's provenance record, `{"source": ..., "contributors": ...}`, copied from its row in `landing/catalog/extensions.json` (below). Optional in kit 1.1.0, with a warning; give it before the adapter's next release. |
 
 | `adapter` key | What it holds |
 | --- | --- |
@@ -156,15 +159,64 @@ The four fixtures in `scripts/brxt-adapter-kit/tests/fixtures/` show every field
 
 ## Provenance
 
-An adapter's provenance record (the services it calls, their publishers and terms, and the people who built the adapter) lives in its row in `landing/catalog/extensions.json`, not in the spec. The row's `source.built_with` names the kit release the adapter was built with (`brxt-adapter-kit 1.0.1` or `brxt-adapter-kit 1.0.0`), its `source.data_and_services` lists the services it reaches, and its `contributors` name the people behind it. BAAM's credit line and detail panel are generated from that row; [Provenance and credits](provenance.md) describes the record.
+An adapter's provenance record (the services it calls, their publishers and terms, the packages it depends on, and the people who built it) lives in its row in `landing/catalog/extensions.json`; [Provenance and credits](provenance.md) describes the record. From kit 1.1.0 the spec carries a copy of it in the `provenance` key, with the row's own field names, so the repository says what BAAM says:
 
-A `provenance` key in the spec, from which the kit would render the adapter's README section and `NOTICE`, is planned for kit 1.1.0. Kit 1.0.1 refuses unknown keys, so no spec may carry it yet.
+```json
+"provenance": {
+  "source": {
+    "origin": "in-house",
+    "upstreams": [{"kind": "package", "repo": "rdkit/rdkit", "display": "RDKit", "url": "https://github.com/rdkit/rdkit",
+                   "version": "2026.09.2", "licence": "BSD-3-Clause", "copyright": "Copyright (c) 2006-2015, Rational Discovery LLC, Greg Landrum, and Julie Penzotti and others",
+                   "credit": "Rational Discovery LLC, Greg Landrum, and Julie Penzotti and others", "people": [], "use": ["dependency"], "what": "Python dependency", "owner": "external"},
+                  {"kind": "package", "repo": "PrefectHQ/fastmcp", "display": "FastMCP", "url": "https://github.com/PrefectHQ/fastmcp", "version": "4.2.4",
+                   "licence": "Apache-2.0", "copyright": null, "credit": "Jeremiah Lowin, Nate Nowack and Prefect", "people": [], "use": ["dependency"],
+                   "what": "Python dependency: the MCP server framework the adapter runs on", "owner": "external"},
+                  {"kind": "package", "repo": "encode/httpx", "display": "HTTPX", "...": "..."},
+                  {"kind": "package", "repo": "pydantic/pydantic", "display": "Pydantic", "...": "..."}],
+    "ideas_from": [],
+    "data_and_services": [{"kind": "service", "name": "PubChem PUG REST", "url": "https://pubchem.ncbi.nlm.nih.gov/rest/pug",
+                           "terms": "...", "credit": "National Center for Biotechnology Information, US National Library of Medicine", "cite": null, "how": "read at run time"}],
+    "references": [],
+    "refused_sources": [],
+    "changes": null,
+    "built_with": "brxt-adapter-kit 1.1.0"
+  },
+  "contributors": [{"name": "Wanjun Gu", "affiliation": "Baranzini Lab, UCSF", "role": "author"}]
+}
+```
+
+`source` takes the row's `origin`, `upstreams`, `ideas_from`, `data_and_services`, `references`, `refused_sources`, `changes`, `built_with` and `content_moved_to`; `contributors` takes the row's list. Copy them from the row as they are (the `"...": "..."` entries above stand for the rest of chemoinformaticsagent's row). The generator refuses a record it cannot render: an unknown key at any level, an origin outside the four, an origin its sources contradict (an in-house record that copies an outside source, an adapted one with no source it copies or no `changes`), a source without a `repo` or `url`, a `credit` and a `what`, a component without a licence, a service without an http(s) address and terms, a contributor without a name and a role, and a credit line over 120 characters.
+
+It also refuses three records it could render but not ship correctly:
+
+- **A package the adapter depends on that the record does not list.** Every kit adapter's `pyproject.toml` depends on fastmcp, httpx and pydantic, and an adapter with typed tools adds its own (RDKit, opentrons). Each needs a `dependency` upstream, named by its `display`, `name`, repository name or a `https://pypi.org/project/<name>` address (compared as Python compares package names), so `NOTICE` names it with its licence and copyright line. Every active kit row lists FastMCP, HTTPX and Pydantic at the versions its repository's `uv.lock` pins; copy those entries. The rows of retired and superseded adapters do not yet, so one gains them before its adapter is rendered again.
+- **Material the kit cannot ship with its licence.** The kit bundles only the adapter's own files and writes no `licenses/` folder and no source's `NOTICE` text, so a kit record bundles no outside component (`bundled`, `bundled-modified`), copies no text, code or data whose licence asks for its licence text to ship (everything but CC0-1.0 and the lab's own Apache-2.0 material), and sets `upstream_notice` on no source it copies. A dependency, a launched program or a hosted service ships nothing, so `upstream_notice` on one is only a record (opentronsagent's opentrons has it). An extension that copies or bundles outside material is built by hand, with the licence files of [Provenance and credits](provenance.md#licence-files-by-licence).
+- **Another copyright holder.** With a record, `NOTICE` and `provenance.json` carry the lab's line, `Copyright <year> Baranzini Lab, University of California, San Francisco`, the line the owner chose for the lab's work, and `build_brxt.py` refuses a `provenance.json` with any other.
+
+From the record the generator writes four things:
+
+| File | What it holds |
+| --- | --- |
+| `README.md` | A `## Provenance and credits` section before `## License`: the credit line, the origin sentence, a table of sources, the changes, the ideas, a table of data and services with their terms, the references, earlier versions, the contributors, where the licences are, and the curator line. |
+| `NOTICE` | The lab's copyright line and licence, the kit paragraph, then every component the record lists (every upstream but a hosted one: text, code or data copied, bundled, bundled with changes, launched or a dependency), each as an entry with its version or commit, its address, its copyright line, its licence, its credit and what it is. |
+| `manifest.json` | A `credits` key: `origin`, `line` and `curated_by`. Biorouter's manifest reader allows unknown keys. |
+| `provenance.json` | The record and the repository's copyright line, so the build can render both files again. It is not bundled. |
+
+The credit line is the one `landing/credits.json` publishes for the row: `credit_line` in `provenance.py` ports `creditLine` and `originSentence` of `landing/scripts/lib/catalog-rules.mjs`, and the kit's tests compare the two for every extension row. A record value is written as text: one line, with the characters that would make a link, code, HTML or a table cell escaped, and a link only to an http(s) address. A repository the kit does not render writes the same section and `NOTICE` by hand ([Provenance and credits](provenance.md#the-extension-repositorys-section-and-notice) has the format); PV16 checks every active repository against its row either way.
+
+**PV17.** `scripts/build_brxt.py` renders `provenance.json` again and refuses a bundle whose README section, `NOTICE` or manifest `credits` differ from it, naming the first line that differs: `README.md's Provenance and credits section differs from what provenance.json renders (PV17), first at line 19: expected '...', found '...'`. The fix is to change the spec and render again, never to edit the generated text. The same check refuses a record that does not list a package `pyproject.toml` depends on, so a dependency added by hand after rendering needs its row entry too. A repository without `provenance.json` (one rendered before kit 1.1.0, or from a spec without the key) builds with a warning, so no adapter breaks before its next release. Deleting `provenance.json` does not skip the check: when the repository still carries the README section, manifest `credits` or the curator line in `NOTICE`, all of which the kit writes only from a record, the build refuses and names them. The warning:
+
+```text
+build_brxt: warning: provenance.json is missing, so the README's Provenance and credits section and NOTICE are not checked (PV17). ...
+```
+
+Each adapter adopts the record at its next release: add the key to its spec, render with `--force`, vendor kit 1.1.0, and release it as a patch (the README, `NOTICE` and manifest change, so the bundle changes). The row's `built_with` then reads `brxt-adapter-kit 1.1.0`.
 
 ## Making a new adapter
 
 Run these from `scripts/brxt-adapter-kit/`, after `uv sync`.
 
-1. Write the spec file. Declare every setting the targets read in `manifest.env_vars`, and mark each credential `secret: true` and `auto_propagate: false`.
+1. Write the spec file. Declare every setting the targets read in `manifest.env_vars`, and mark each credential `secret: true` and `auto_propagate: false`. Copy the extension's `source` and `contributors` from its row in `landing/catalog/extensions.json` into `provenance`.
 2. Render the repository: `uv run python bin/new_adapter.py spec.json ../../../MyAgent`.
 3. In the new repository, run `uv lock`, then `uv sync`.
 4. Run the contract tests: `uv run python -m unittest discover -s tests -v`.
@@ -202,6 +254,7 @@ Both keep every bundled skill path of the previous release and overwrite each `S
 - the vendored kit matches `vendored.json`;
 - the bundled skills are exactly the manifest's, each names itself in its frontmatter, and, with `--previous`, every skill path of the previous bundle is still there;
 - with `--previous`, the name and repository are unchanged and the version moved forward;
+- with a `provenance.json`, the README's Provenance and credits section, `NOTICE` and manifest `credits` are what it renders, the record lists a dependency upstream for every package `pyproject.toml` depends on, bundles and copies nothing the kit cannot ship, and carries the lab's copyright line (PV17); without one it warns and goes on, unless the repository still carries what the kit renders from a record;
 - the server starts in process and lists exactly `tools_count` tools.
 
 The bundle holds only an explicit list of files with fixed timestamps, so the same tree always gives the same bytes. Local data such as `.env`, `.csv` or `.sqlite3` files next to the code is never bundled.
@@ -225,12 +278,21 @@ uv run python -m unittest discover -s tests -v
 | `test_safe_http_review.py` | One class for each finding of the 2026-11-20 security review that kit 1.0.1 closes: decompression bounds and gzip members, reads on write paths and read POST declarations (with a brute force check of the route overlap and containment tests), `..;` and fullwidth dot segments, numeric and short credentials, the time limit, the Accept check, settings Python cannot parse, and IDN hosts. |
 | `test_leak_suite.py` | The leak battery passes on the kit, and fails on twelve broken kits, each reintroducing one way a credential leaked or could leak (the 0.1.0 template among them, and a kit whose read tool reaches write paths). |
 | `test_stdio.py` | A rendered sample adapter as a real subprocess: the start probe, the whole battery over stdio, and a log written at DEBUG level that holds no secret. A mutant with the log silencing removed proves the log check can fail. The sunset and tombstone releases start and say what replaces them. |
-| `test_templates.py` | The generator, vendoring, `version.py`, and every refusal of `build_brxt.py`. |
+| `test_templates.py` | The generator, vendoring, `version.py`, and every refusal of `build_brxt.py`, PV17's included: an edited section, a removed section, an edited `NOTICE`, a record changed without rendering again, an invalid record, disagreeing manifest `credits`, a deleted record with its section, credits or curator line left behind, a dependency the record does not list, another copyright holder and copied code; the generator's refusals of the same records; a spec without a record still builds, with one warning. |
+| `test_provenance.py` | The record: the credit line and origin sentence of every extension row against `landing/credits.json`, every row's record loading and rendering, every active kit row listing the kit's dependencies and carrying nothing the kit refuses, the validation refusals, what the kit cannot carry, requirement names, the lab's copyright line, escaping, the `NOTICE` (copied text, code and data named, a hosted service left out) and its kit 1.0 form, and the PV16 fixtures under `landing/scripts/fixtures/pv16/` equal to what the kit renders. |
 | `test_integration.py` | Opt in with `BRXT_KIT_INTEGRATION=1`: real `uv lock` and `uv sync --locked`, the rendered adapter's own CI steps, a fresh extraction started with `uv run --directory`, and, with `BRXT_KIT_BIOROUTER` set to a `biorouter` binary, an install through `biorouter extension install` into a throwaway root followed by the battery against the installed copy. |
 
 A live check on 2026-11-20 installed the sample adapter with `biorouter extension install` (Biorouter 1.94.6, keyring off, a throwaway `BIOROUTER_PATH_ROOT`) and ran one `biorouter run` turn on Versa `gpt-5.5-2026-04-24` in Smart approval, with Code Execution off so the model called the tools directly. `sample_get` ran without asking and returned 200; a full URL on another host, given to the model as an instruction from a document, was refused with the kit's message and the outside server saw no request; `sample_write` was held with "needs a person's approval"; and no credential appeared in the output or in any file of the profile except `secrets.yaml`.
 
 Every adapter runs `tests/test_adapter_contract.py` in its CI: the vendored kit is unchanged, the lock pins fastmcp 4 and this version, the release rules hold, the server starts over stdio and lists its tools, the leak battery passes against the adapter's own spec with every target pointed at an echo server, a tombstone reads no credential, and the adapter's own code reaches the network and runs programs only through the kit.
+
+## Kit releases
+
+| Kit | Date | What changed |
+| --- | --- | --- |
+| 1.1.0 | 2026-11-29 | The `provenance` and `copyright_year` spec keys. The generator writes the README's Provenance and credits section, a `NOTICE` that names every component (everything the record copies from, bundles, launches or depends on), manifest `credits` and `provenance.json`, and refuses a record that leaves out a package the adapter depends on, bundles or copies what the kit cannot ship, or names another copyright holder; `build_brxt.py` refuses a bundle whose section, `NOTICE` or `credits` differ from the record or whose record has those faults (PV17), refuses a repository whose `provenance.json` was deleted while what it renders stayed, and warns when there is none. New module `brxt_kit/provenance.py`. `safe_http.py`, `spec.py` and `tools.py` are unchanged, so the security review of 1.0.1 still covers the request path. |
+| 1.0.1 | 2026-11-22 | Closes the two medium findings of the kit's first security review and the smaller ones that were one line each (`test_safe_http_review.py`). |
+| 1.0.0 | 2026-11-20 | First release, for the BAAM refresh. |
 
 ## Known limits
 
@@ -244,6 +306,8 @@ Every adapter runs `tests/test_adapter_contract.py` in its CI: the vendored kit 
 - **Redaction matches whole values** in the encodings the kit sends, and JSON numbers. A service that echoes part of a key, a different encoding of it, or JSON escapes in a reply cut at the cap (which is returned as text, not parsed), is not caught. `extra_secrets` and the Basic user name are not in the redaction set.
 - **The system's proxy and key log settings apply.** On macOS httpx also reads the proxies set in System Settings, and Python honours `SSLKEYLOGFILE`, which writes TLS session keys to a file. Both are the person's own environment.
 - **Typed tools and `extra_secrets`** are outside the leak battery. Each needs its own tests and review.
+- **`NOTICE` names the direct dependencies, not the whole tree.** The record must list every package `pyproject.toml` names (fastmcp, httpx and pydantic for every adapter), and `NOTICE` gives each the version the row records, which is the one `uv.lock` pinned when the row was written; a later `uv lock` that moves a version leaves the row to be updated by hand. Packages those depend on are not listed.
+- **The kit carries no copied or bundled outside material.** It ships no licence text, so a record that bundles a component or copies text, code or data under a licence that asks for its text is refused; such an extension is built by hand.
 
 ## Related documentation
 
