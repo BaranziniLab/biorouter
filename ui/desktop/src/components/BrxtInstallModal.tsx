@@ -16,7 +16,7 @@ import { activateExtensionDefault } from './settings/extensions';
 import { classifyExtension } from './settings/extensions/extensionPrivacy';
 import { upsertConfig } from '../api';
 import { userActionHeaders } from '../utils/userAction';
-import { currentExtensionKey, isRenamedAway } from '../utils/extensionRenames';
+import { installedExtensionName } from '../utils/extensionRenames';
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
 import {
@@ -77,7 +77,7 @@ const NO_LOCAL_PATH_MESSAGE = COPY.noLocalPath;
  * renamed: it is the script the bundle ships.
  */
 function installNameFor(manifestName: string): string {
-  return isRenamedAway(manifestName) ? currentExtensionKey(manifestName) : manifestName;
+  return installedExtensionName(manifestName);
 }
 
 /**

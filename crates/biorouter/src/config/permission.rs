@@ -660,6 +660,36 @@ smart_approve:
             .contains(&"gptragent__inspect".to_string()));
     }
 
+    /// Both ids configured: two installs, so a choice belongs to the exact name
+    /// it was written for. Before this rule, allowing `gptragent__r` wrote
+    /// `gptr__r` (the other install) and removed the `gptragent__r` spelling,
+    /// and an allow written for `gptr__r` answered for `gptragent__r`.
+    #[tokio::test]
+    async fn with_both_ids_configured_a_choice_holds_for_its_exact_name_only() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let (manager, _temp_dir) = create_test_permission_manager();
+                manager.update_user_permission("gptragent__r", PermissionLevel::AlwaysAllow);
+                assert_eq!(
+                    manager.get_user_permission("gptragent__r"),
+                    Some(PermissionLevel::AlwaysAllow)
+                );
+                assert_eq!(manager.get_user_permission("gptr__r"), None);
+
+                manager.update_user_permission("gptr__inspect", PermissionLevel::AlwaysAllow);
+                assert_eq!(manager.get_user_permission("gptragent__inspect"), None);
+                let map = manager.permission_map.read().unwrap();
+                let config = map.get(USER_PERMISSION).unwrap();
+                assert_eq!(
+                    config.always_allow,
+                    vec!["gptragent__r".to_string(), "gptr__inspect".to_string()]
+                );
+            },
+        )
+        .await;
+    }
+
     #[test]
     fn test_remove_extension() {
         let (manager, _temp_dir) = create_test_permission_manager();

@@ -53,6 +53,18 @@ export function isRenamedAway(name: string): boolean {
   return EXTENSION_RENAMES.some((rename) => rename.from === key);
 }
 
+/**
+ * The folder and config name a bundle whose manifest says `manifestName` installs
+ * under: the current id of a renamed one (`gptragent` installs as `gptr`), and
+ * any other name exactly as the manifest declares it, case included (`CDWAgent`
+ * stays `CDWAgent`). The file install modal asks it, and `brxt:install` asks it
+ * again of the manifest it extracts, so a bundle cannot install under a name
+ * its own manifest does not give.
+ */
+export function installedExtensionName(manifestName: string): string {
+  return isRenamedAway(manifestName) ? currentExtensionKey(manifestName) : manifestName;
+}
+
 /** Whether two names are ids of the same extension, before or after a rename. */
 export function sameExtension(a: string, b: string): boolean {
   return currentExtensionKey(a) === currentExtensionKey(b);

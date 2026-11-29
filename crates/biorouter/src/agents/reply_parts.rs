@@ -102,9 +102,20 @@ pub(crate) fn offered_tool_for_name<'a>(tools: &'a [Tool], name: &str) -> Offere
 /// The offered tool `name` means after an extension rename, if `name` carries a
 /// renamed extension's old id and the tool under its current name is offered.
 /// Never anything outside `tools`.
+///
+/// Not while both ids are held: `current_tool_name` leaves the name alone
+/// while `config.yaml` holds both, and a chat that offers any tool under the
+/// old id holds that extension too, so the old name is its own tool there and
+/// never one of the other install's.
 fn offered_renamed_tool<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Tool> {
     let current = crate::config::extension_renames::current_tool_name(name);
     if current == name {
+        return None;
+    }
+    let old_prefix = name
+        .split_once("__")
+        .map(|(prefix, _)| format!("{prefix}__"));
+    if old_prefix.is_some_and(|prefix| tools.iter().any(|tool| tool.name.starts_with(&prefix))) {
         return None;
     }
     tools.iter().find(|tool| tool.name == current.as_ref())
@@ -4070,6 +4081,31 @@ mod offered_name_tests {
             offered_tool_for_name(&tools, "gptragent__r"),
             OfferedToolName::Unresolved
         ));
+    }
+
+    /// A chat that offers tools under both ids holds both extensions (two
+    /// installs), so an old name is never resolved to the other install's
+    /// tool, not even when the old extension's own tool of that name was
+    /// withheld this turn. With both ids in `config.yaml` the same holds in a
+    /// chat that offers only the new id's tools.
+    #[tokio::test]
+    async fn an_old_tool_name_is_its_own_while_both_ids_are_held() {
+        let tools = offered(&["gptragent__inspect", "gptr__r"]);
+        assert!(matches!(
+            offered_tool_for_name(&tools, "gptragent__r"),
+            OfferedToolName::Unresolved
+        ));
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let tools = offered(&["gptr__r"]);
+                assert!(matches!(
+                    offered_tool_for_name(&tools, "gptragent__r"),
+                    OfferedToolName::Unresolved
+                ));
+            },
+        )
+        .await;
     }
 
     #[test]

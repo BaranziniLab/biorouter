@@ -48,7 +48,13 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, type ChildProcess } from 'child_process';
 import AdmZip from 'adm-zip';
-import { extractedFileMatchesEntry, safeExtractZip } from './utils/safeZip';
+import {
+  extractedFileMatchesEntry,
+  readCheckedZip,
+  safeExtractZip,
+  type CheckedZip,
+} from './utils/safeZip';
+import { installedExtensionName } from './utils/extensionRenames';
 import 'dotenv/config';
 import {
   checkServerStatus,
@@ -6749,46 +6755,59 @@ ipcMain.handle('brxt:open-file-dialog', async (event) => {
   return result.filePaths[0];
 });
 
+/**
+ * A bundle's shape and its `manifest.json`, read from the map the one archive
+ * entry rule checked (`utils/safeZip.ts`). `brxt:validate-and-read` shows this
+ * manifest and `brxt:install` asks it again of the map it extracts, so the
+ * manifest that is checked is the one installed.
+ */
+function checkedBrxtManifest(checked: CheckedZip): Record<string, unknown> {
+  const names = checked.entries.map((e) => e.name);
+  if (!checked.file('manifest.json'))
+    throw new Error('Missing manifest.json. This is not a valid .brxt bundle.');
+  if (!names.some((e) => e.toLowerCase() === 'readme.md'))
+    throw new Error('Missing README.md. This is not a valid .brxt bundle.');
+  if (!names.some((e) => e === 'pyproject.toml'))
+    throw new Error('Missing pyproject.toml. This is not a valid .brxt bundle.');
+  if (!names.some((e) => e.startsWith('src/')))
+    throw new Error('Missing src/ directory. This is not a valid .brxt bundle.');
+
+  const manifest = JSON.parse(checked.file('manifest.json')!.data.toString('utf8'));
+  for (const field of [
+    'name',
+    'display_name',
+    'description',
+    'version',
+    'entry_point',
+    'repository',
+  ]) {
+    if (!manifest[field]) throw new Error(`manifest.json missing required field: "${field}"`);
+  }
+  if (!Array.isArray(manifest.env_vars))
+    throw new Error('manifest.json "env_vars" must be an array');
+  return manifest;
+}
+
 ipcMain.handle('brxt:validate-and-read', async (_event, { filePath }: { filePath: string }) => {
   try {
-    const zip = new AdmZip(filePath);
-    const entries = zip.getEntries().map((e) => e.entryName);
-
-    if (!entries.some((e) => e === 'manifest.json'))
-      return { error: 'Missing manifest.json. This is not a valid .brxt bundle.' };
-    if (!entries.some((e) => e.toLowerCase() === 'readme.md'))
-      return { error: 'Missing README.md. This is not a valid .brxt bundle.' };
-    if (!entries.some((e) => e === 'pyproject.toml'))
-      return { error: 'Missing pyproject.toml. This is not a valid .brxt bundle.' };
-    if (!entries.some((e) => e.startsWith('src/')))
-      return { error: 'Missing src/ directory. This is not a valid .brxt bundle.' };
-
-    const manifestEntry = zip.getEntry('manifest.json');
-    if (!manifestEntry) return { error: 'Could not read manifest.json' };
-
-    const manifest = JSON.parse(manifestEntry.getData().toString('utf8'));
-
-    for (const field of [
-      'name',
-      'display_name',
-      'description',
-      'version',
-      'entry_point',
-      'repository',
-    ]) {
-      if (!manifest[field]) return { error: `manifest.json missing required field: "${field}"` };
+    // One read, checked whole by the one archive entry rule: a bundle with an
+    // entry that is not one plain path, a link, or a second spelling of a file
+    // (`./manifest.json`, `MANIFEST.JSON`) is refused here.
+    const checked = readCheckedZip(new AdmZip(filePath));
+    let manifest: Record<string, unknown>;
+    try {
+      manifest = checkedBrxtManifest(checked);
+    } catch (err) {
+      return { error: (err as Error).message };
     }
-
-    if (!Array.isArray(manifest.env_vars))
-      return { error: 'manifest.json "env_vars" must be an array' };
 
     // Scan for bundled skills in skills/<slug>/SKILL.md
     const skillsPreview: Array<{ slug: string; name: string; description: string }> = [];
-    for (const entry of zip.getEntries()) {
-      const m = entry.entryName.match(/^skills\/([^/]+)\/SKILL\.md$/);
-      if (m) {
+    for (const entry of checked.entries) {
+      const m = entry.name.match(/^skills\/([^/]+)\/SKILL\.md$/);
+      if (m && !entry.isDirectory) {
         const slug = m[1];
-        const parsed = parseFrontmatterFromSkillMd(entry.getData().toString('utf8'));
+        const parsed = parseFrontmatterFromSkillMd(entry.data.toString('utf8'));
         if (parsed)
           skillsPreview.push({ slug, name: parsed.name, description: parsed.description });
       }
@@ -6907,16 +6926,27 @@ ipcMain.handle(
         return { error: 'Invalid extension name.' };
       }
 
+      // Read again and checked whole by the one archive entry rule, then
+      // validated from the map that is extracted: the modal named the
+      // extension from the manifest `brxt:validate-and-read` showed, and a
+      // bundle whose manifest no longer installs under that name (it changed
+      // since, or names another extension) is refused before anything is
+      // written. `safeExtractZip` writes this map and reads every file back.
+      const checked = readCheckedZip(new AdmZip(filePath));
+      const manifest = checkedBrxtManifest(checked);
+      if (installedExtensionName(String(manifest.name)) !== extensionName) {
+        return {
+          error: `Installation failed: the bundle's manifest names the extension ${JSON.stringify(manifest.name)}, not ${JSON.stringify(extensionName)}`,
+        };
+      }
+
       // Create install directory
       fsSync.mkdirSync(installDir, { recursive: true });
 
-      // Extract bundle (zip-slip guarded: rejects entries that escape installDir)
-      const zip = new AdmZip(filePath);
-      safeExtractZip(zip, installDir);
-      // The install modal read the archive's `manifest.json` entry
-      // (`brxt:validate-and-read`) and writes the config from it; the extension
-      // updater later reads the file on disk. The two must be the same bytes.
-      if (!extractedFileMatchesEntry(zip, installDir, 'manifest.json')) {
+      safeExtractZip(checked, installDir);
+      // The modal writes the config from the manifest it was shown, and the
+      // extension updater later reads the file on disk: the same bytes.
+      if (!extractedFileMatchesEntry(checked, installDir, 'manifest.json')) {
         throw new Error(
           'the manifest.json the bundle left on disk is not the one that was read, so another of its entries names the same file'
         );

@@ -70,18 +70,10 @@ describe('entries that name one file', () => {
     ['names that differ only in Unicode normalization', ['caf\u00e9.txt', 'cafe\u0301.txt']],
     ['a file and a folder of one name', ['lib', 'lib/module.py']],
     ['a file under a folder spelled two ways', ['Src/main.py', 'src/main.py']],
-    // A `.` segment names the folder it sits in, on every disk.
-    ['a dot segment', ['manifest.json', './manifest.json']],
-    ['a doubled separator after a dot segment', ['manifest.json', './/manifest.json']],
-    ['a dot segment with a backslash', ['manifest.json', '.\\manifest.json']],
-    ['a dot segment inside a path', ['src/main.py', 'src/./main.py']],
     // APFS and NTFS fold case by Unicode, not by `toLowerCase`: U+017F (long
     // s) is `s` there, and U+212A (Kelvin sign) is `k`.
     ['a long s the disk reads as s', ['manifest.json', 'manife\u017ft.json']],
     ['a Kelvin sign the disk reads as k', ['kit.txt', '\u212ait.txt']],
-    // Windows drops a name's trailing dots and spaces.
-    ['a trailing dot', ['manifest.json', 'manifest.json.']],
-    ['a trailing space', ['manifest.json', 'manifest.json ']],
   ])('refuses %s and writes nothing', (_label, names) => {
     const dir = tempDir();
     const zip = zipOf(names);
@@ -89,6 +81,27 @@ describe('entries that name one file', () => {
 
     expect(() => assertDistinctZipEntries(zip)).toThrow(/name one file/);
     expect(() => safeExtractZip(zip, dir)).toThrow(/name one file/);
+
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  // A second spelling that is not one plain path is refused by its shape,
+  // before any name is compared: a `.` segment names the folder it sits in on
+  // every disk, and Windows drops a name's trailing dots and spaces.
+  it.each([
+    ['a dot segment', ['manifest.json', './manifest.json']],
+    ['a doubled separator after a dot segment', ['manifest.json', './/manifest.json']],
+    ['a dot segment with a backslash', ['manifest.json', '.\\manifest.json']],
+    ['a dot segment inside a path', ['src/main.py', 'src/./main.py']],
+    ['a parent segment that stays inside', ['manifest.json', 'x/../manifest.json']],
+    ['a trailing dot', ['manifest.json', 'manifest.json.']],
+    ['a trailing space', ['manifest.json', 'manifest.json ']],
+  ])('refuses %s by its shape and writes nothing', (_label, names) => {
+    const dir = tempDir();
+    const zip = zipOf(names);
+
+    expect(() => assertDistinctZipEntries(zip)).toThrow(/cannot be extracted safely/);
+    expect(() => safeExtractZip(zip, dir)).toThrow(/cannot be extracted safely/);
 
     expect(fs.readdirSync(dir)).toEqual([]);
   });
@@ -199,5 +212,45 @@ describe('extractedFileMatchesEntry', () => {
     expect(extractedFileMatchesEntry(zip, dir, 'missing.json')).toBe(false);
     fs.rmSync(path.join(dir, 'manifest.json'));
     expect(extractedFileMatchesEntry(zip, dir, 'manifest.json')).toBe(false);
+  });
+});
+
+/**
+ * The one entry rule, through the extraction the desktop file install and the
+ * extension updater run. Each of these archives extracted before the rule: a
+ * doubled separator, a backslash and a trailing dot were folded into some
+ * other name, a reserved Windows device name and a control character were
+ * written as given, and a symbolic link entry was written as a plain file.
+ */
+describe('the one entry rule, applied by safeExtractZip', () => {
+  function zipWith(name: string, unixMode?: number): AdmZip {
+    const zip = new AdmZip();
+    zip.addFile('manifest.json', Buffer.from('{}'));
+    zip.addFile('placeholder.txt', Buffer.from('payload\n'));
+    const entry = zip.getEntry('placeholder.txt')!;
+    entry.entryName = name;
+    if (unixMode !== undefined) {
+      entry.header.made = 0x0314; // made by Unix, zip 2.0
+      entry.attr = ((unixMode << 16) | 0) >>> 0;
+    }
+    return zip;
+  }
+
+  it.each([
+    ['a doubled separator', 'src//helper.py'],
+    ['a backslash', 'lib\\helper.py'],
+    ['a trailing dot', 'docs/notes.md.'],
+    ['a reserved Windows device name', 'src/con.py'],
+    ['a control character', 'src/a\nb.py'],
+  ])('refuses %s and writes nothing', (_label, name) => {
+    const dir = tempDir();
+    expect(() => safeExtractZip(zipWith(name), dir)).toThrow();
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('refuses a symbolic link entry and writes nothing', () => {
+    const dir = tempDir();
+    expect(() => safeExtractZip(zipWith('src/link.py', 0o120777), dir)).toThrow();
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 });

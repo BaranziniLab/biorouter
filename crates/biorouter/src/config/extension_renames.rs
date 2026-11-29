@@ -30,6 +30,19 @@
 //!
 //! A row is never removed: an old transcript, workflow or permission names the
 //! old id for as long as it exists.
+//!
+//! ⚠ **Both ids configured is two extensions, not one renamed.** When
+//! `config.yaml` holds an entry of each id of a rename (the conflict the start
+//! move refuses to touch: two installs), nothing is resolved: [`current_key`],
+//! [`current_tool_name`], [`tool_name_aliases`], [`project_config`] and
+//! [`project_configs`] answer for the exact name they are given, so a call, a
+//! permission, a hook or a workflow written for `gptragent` never reaches the
+//! `gptr` install, and the reverse. A roster that holds both ids is read the
+//! same way ([`project_configs_in`]), and so is a chat that loads both
+//! (`ExtensionManager::add_extension_with_origin`). The person is told once, by
+//! `config::get_warnings` ([`both_ids_configured_notice`]). The pure readers of
+//! the map ([`rename_of`], [`old_keys`], [`all_keys`], [`project_config_in`])
+//! do not look at the configuration.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -138,12 +151,62 @@ pub fn rename_of(key: &str) -> Option<&'static ExtensionRename> {
 }
 
 /// The id an extension known as `key` has now: `to` for an old id, `key`
-/// itself otherwise. `key` must already be a `name_to_key` key.
+/// itself otherwise, and `key` itself while both ids are configured
+/// ([`both_ids_configured`]). `key` must already be a `name_to_key` key.
 pub fn current_key(key: &str) -> &str {
     match rename_of(key) {
-        Some(rename) => rename.to.as_str(),
-        None => key,
+        Some(rename) if !both_ids_configured(rename) => rename.to.as_str(),
+        _ => key,
     }
+}
+
+/// Whether `config.yaml` holds an entry of each id of `rename`: one extension
+/// installed twice, under its old id and its new one. Read from the raw file
+/// (each entry's `name`, as `name_to_key` reduces it), never through the
+/// extension map's projection, which reads this module.
+pub fn both_ids_configured(rename: &ExtensionRename) -> bool {
+    let keys = configured_keys();
+    keys.contains(&rename.from) && keys.contains(&rename.to)
+}
+
+/// Every rename whose two ids are both configured ([`both_ids_configured`]).
+pub fn renames_configured_twice() -> Vec<&'static ExtensionRename> {
+    let keys = configured_keys();
+    renames()
+        .iter()
+        .filter(|rename| keys.contains(&rename.from) && keys.contains(&rename.to))
+        .collect()
+}
+
+/// The one notice for [`both_ids_configured`], which `config::get_warnings`
+/// gives to the Extensions page, `biorouter configure` and the start of a
+/// command line session, and which the extension manager logs when a chat
+/// loads both ids.
+pub fn both_ids_configured_notice(rename: &ExtensionRename) -> String {
+    format!(
+        "'{from}' and '{to}' are both configured: one extension installed twice, under its old \
+         id and its new one. Remove one to finish the rename. Until then each loads under its \
+         own id and keeps its own tool names.",
+        from = rename.from,
+        to = rename.to,
+    )
+}
+
+/// The `name_to_key` key of every entry `config.yaml` holds, enabled or not.
+fn configured_keys() -> Vec<String> {
+    let raw: serde_yaml::Mapping = crate::config::Config::global()
+        .get_param("extensions")
+        .unwrap_or_default();
+    raw.values()
+        .filter_map(|entry| entry.get("name").and_then(serde_yaml::Value::as_str))
+        .map(crate::config::extensions::name_to_key)
+        .collect()
+}
+
+/// Whether a name whose prefix (or key) is `key` belongs to a rename whose two
+/// ids are both configured, so nothing about it is renamed.
+fn held(key: &str) -> bool {
+    rename_touching(key).is_some_and(both_ids_configured)
 }
 
 /// The old ids of the extension whose current id is `key` (empty when it was
@@ -172,12 +235,16 @@ fn split_tool_name(name: &str) -> Option<(&str, &str)> {
 }
 
 /// The name a tool has now: `gptragent__r` becomes `gptr__r`. A name whose
-/// prefix was never renamed, or that has no `__`, comes back unchanged.
+/// prefix was never renamed, or that has no `__`, comes back unchanged, and so
+/// does every name while both ids of its rename are configured
+/// ([`both_ids_configured`]).
 pub fn current_tool_name(name: &str) -> Cow<'_, str> {
     match split_tool_name(name) {
         Some((prefix, rest)) => match rename_of(prefix) {
-            Some(rename) => Cow::Owned(format!("{}__{rest}", rename.to)),
-            None => Cow::Borrowed(name),
+            Some(rename) if !both_ids_configured(rename) => {
+                Cow::Owned(format!("{}__{rest}", rename.to))
+            }
+            _ => Cow::Borrowed(name),
         },
         None => Cow::Borrowed(name),
     }
@@ -189,8 +256,13 @@ pub fn current_tool_name(name: &str) -> Cow<'_, str> {
 ///
 /// This is what a judge of tool names (a permission, a hook matcher, a managed
 /// policy rule) tests, so a rule written before a rename keeps applying after
-/// it, a deny included.
+/// it, a deny included. While both ids are configured, just `name`: the two
+/// spellings are two installs' tools, and a rule for one never judges the
+/// other.
 pub fn tool_name_aliases(name: &str) -> Vec<Cow<'_, str>> {
+    if split_tool_name(name).is_some_and(|(prefix, _)| held(prefix)) {
+        return vec![Cow::Borrowed(name)];
+    }
     let current = current_tool_name(name);
     let mut aliases: Vec<Cow<'_, str>> = Vec::new();
     if let Some((prefix, rest)) = split_tool_name(&current) {
@@ -209,7 +281,7 @@ pub fn tool_name_aliases(name: &str) -> Vec<Cow<'_, str>> {
 }
 
 /// The rename an extension known as `key` belongs to, under either of its ids.
-fn rename_touching(key: &str) -> Option<&'static ExtensionRename> {
+pub fn rename_touching(key: &str) -> Option<&'static ExtensionRename> {
     rename_of(key).or_else(|| renames().iter().find(|rename| rename.to == key))
 }
 
@@ -275,32 +347,68 @@ pub fn project_config_in(mut config: ExtensionConfig, root: &Path) -> ExtensionC
     config
 }
 
-/// [`project_config_in`] against the real extensions folder.
+/// [`project_config_in`] against the real extensions folder, except while both
+/// ids of the config's rename are configured ([`both_ids_configured`]), when
+/// the config is returned exactly as given.
 pub fn project_config(config: ExtensionConfig) -> ExtensionConfig {
+    if held(&config.key()) {
+        return config;
+    }
     project_config_in(config, &crate::extension_install::brxt::extensions_root())
 }
 
 /// [`project_config_in`] over a whole roster, without ever producing two
-/// configs with one key: when the roster already holds the current id, a config
-/// under the old id is left exactly as it was (both stay, both are private by
-/// name, and the extension manager loads them under their own keys).
+/// configs with one key: when the roster holds both ids of a rename, neither is
+/// projected (both stay as written, both are private by name, and the
+/// extension manager loads them under their own keys).
 pub fn project_configs_in(configs: Vec<ExtensionConfig>, root: &Path) -> Vec<ExtensionConfig> {
     let keys: Vec<String> = configs.iter().map(ExtensionConfig::key).collect();
     configs
         .into_iter()
-        .map(|config| {
-            let key = config.key();
-            match rename_of(&key) {
-                Some(rename) if keys.contains(&rename.to) => config,
-                _ => project_config_in(config, root),
-            }
+        .map(|config| match rename_touching(&config.key()) {
+            Some(rename) if keys.contains(&rename.from) && keys.contains(&rename.to) => config,
+            _ => project_config_in(config, root),
         })
         .collect()
 }
 
-/// [`project_configs_in`] against the real extensions folder.
+/// [`project_configs_in`] against the real extensions folder, leaving every
+/// config of a rename whose two ids are configured exactly as given.
 pub fn project_configs(configs: Vec<ExtensionConfig>) -> Vec<ExtensionConfig> {
-    project_configs_in(configs, &crate::extension_install::brxt::extensions_root())
+    let root = crate::extension_install::brxt::extensions_root();
+    let keys: Vec<String> = configs.iter().map(ExtensionConfig::key).collect();
+    configs
+        .into_iter()
+        .map(|config| match rename_touching(&config.key()) {
+            Some(rename)
+                if both_ids_configured(rename)
+                    || (keys.contains(&rename.from) && keys.contains(&rename.to)) =>
+            {
+                config
+            }
+            _ => project_config_in(config, &root),
+        })
+        .collect()
+}
+
+/// Config overrides (for [`crate::config::with_config_overrides`]) under which
+/// `config.yaml` holds both ids of the gptr rename, each its own install: the
+/// state the start move refuses to touch.
+#[cfg(test)]
+pub(crate) fn config_holding_both_gptr_ids() -> std::collections::HashMap<String, String> {
+    let entry = |name: &str| {
+        serde_json::json!({
+            "enabled": true,
+            "type": "stdio",
+            "name": name,
+            "description": "",
+            "cmd": "uv",
+            "args": ["run", "--directory", format!("/biorouter-test/extensions/{name}"), name],
+            "timeout": 300,
+        })
+    };
+    let extensions = serde_json::json!({ "gptragent": entry("gptragent"), "gptr": entry("gptr") });
+    std::collections::HashMap::from([("EXTENSIONS".to_string(), extensions.to_string())])
 }
 
 #[cfg(test)]
@@ -309,6 +417,34 @@ mod tests {
     use crate::agents::extension::Envs;
     use crate::config::extensions::name_to_key;
     use std::path::PathBuf;
+
+    /// Both ids configured is two extensions, not one renamed: every name means
+    /// its own entry. No config is projected, no tool name or extension name is
+    /// rewritten, and a rule for one spelling does not judge the other, so a
+    /// call, a permission or a workflow written for `gptragent` never reaches
+    /// the `gptr` install. The same reads outside that state still resolve.
+    #[tokio::test]
+    async fn with_both_ids_configured_nothing_is_renamed() {
+        let old = stdio("gptragent", Path::new("/x/gptragent"), "gptragent");
+        let new = stdio("gptr", Path::new("/x/gptr"), "gptr");
+        crate::config::with_config_overrides(config_holding_both_gptr_ids(), async {
+            assert_eq!(current_tool_name("gptragent__r"), "gptragent__r");
+            assert_eq!(current_key("gptragent"), "gptragent");
+            let aliases: Vec<String> = tool_name_aliases("gptr__r")
+                .into_iter()
+                .map(Cow::into_owned)
+                .collect();
+            assert_eq!(aliases, vec!["gptr__r"]);
+            assert_eq!(project_config(old.clone()), old);
+            assert_eq!(project_configs(vec![old.clone()]), vec![old.clone()]);
+            assert_eq!(project_configs(vec![new.clone()]), vec![new.clone()]);
+        })
+        .await;
+        // Outside that state the same reads resolve, as before.
+        assert_eq!(current_tool_name("gptragent__r"), "gptr__r");
+        assert_eq!(current_key("gptragent"), "gptr");
+        assert_eq!(project_config(old).key(), "gptr");
+    }
 
     fn stdio(name: &str, dir: &Path, entry_point: &str) -> ExtensionConfig {
         ExtensionConfig::Stdio {

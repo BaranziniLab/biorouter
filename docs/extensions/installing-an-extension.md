@@ -32,6 +32,23 @@ Rollback is scoped to the run's own work. Before an upgrade writes package files
 >
 > A resume reads the source from that durable claim, downloads again when needed, re-extracts and runs dependency setup at the stable install path. Finish a claimed install with `biorouter extension configure <name>`, which prompts with echo off.
 
+### The archive entry rule
+
+Every installer that extracts a `.brxt` applies one rule to the archive before it reads or writes any entry, and refuses the whole bundle when any entry breaks it. The rule and its cases are stated once, in [`crates/biorouter/src/extension_install/archive_entry_cases.json`](../../crates/biorouter/src/extension_install/archive_entry_cases.json). It has two implementations, `check_entry_names` in [`extension_install/archive.rs`](../../crates/biorouter/src/extension_install/archive.rs) and `checkZipEntryNames` in [`ui/desktop/src/utils/safeZip.ts`](../../ui/desktop/src/utils/safeZip.ts), and both test suites read that one table, so a case the two answer differently fails CI.
+
+A bundle is refused when an entry's name is not UTF-8, is empty, or holds a NUL, a control character, a backslash or a colon (a drive letter, or a Windows file stream); when it starts with `/`; when a segment is empty, `.` or `..`, ends in a dot or a space, is a Windows device name (`con`, `nul`, `com1` and the rest) or has the shape of an 8.3 short name (`MANIFE~1.JSO`); when the archive records the entry as a symbolic link, a device, a pipe or a socket; or when two entries name one path on a case-insensitive disk (by Unicode case and normalization, so `MANIFEST.JSON` and `manifeſt.json` are `manifest.json`), including one folder spelled two ways.
+
+The installer then validates from the same parsed map it writes: the archive is read once with every entry's bytes, the manifest is taken from that map, and the extraction writes that map and reads every file back, refusing the install when one is not the bytes that were checked (an existing link inside the install folder, or a disk's own folding, can still alias two names). The surfaces that use it:
+
+| Installer | Where |
+| --- | --- |
+| The install transaction (`biorouter extension install`, the daemon, the agent's install tool) | `BrxtBundle::open` and `BrxtBundle::extract_to`, over `CheckedArchive` |
+| The `biorouter serve` browser install | `/headless/brxt/validate` and `/headless/brxt/install` (`routes/shell.rs`), over `CheckedArchive`. The install reads the bundle again, validates it from the map it writes, and refuses a manifest that does not install under the name the request gives. |
+| The desktop's Install from file | `brxt:validate-and-read` and `brxt:install` (`main.ts`), over `readCheckedZip`, with the same check of the name |
+| The desktop's extension updater | `extensionUpdater.ts`, over `readCheckedZip` |
+
+An exported application's archive (`utils/appExport.ts`) is not an extension bundle and keeps its own path guard, `safeZipEntryTarget`.
+
 ---
 
 ## The credential path
@@ -133,7 +150,7 @@ installed-only result is not evidence that the extension's tools are callable.
 
 ## Updating an installed extension
 
-The desktop app checks installed extensions for a newer release in the background, and since the release that renamed `gptragent` to `gptr` it no longer takes the first `.brxt` of a repository's latest release. An extension BAAM lists follows its registry row (the row's version, its download URL and that asset's SHA-256 digest from GitHub's release API, so a prerelease that is never latest is reachable); any other extension takes only the asset named exactly `<its id>.brxt` from `releases/latest`. A bundle is applied only when its digest matches, its manifest name is one of the installed extension's ids, its entry point is the installed one and its version is the release's; the whole archive is checked before the install is touched (traversal, and two entries that could be one file on disk, such as `manifest.json` beside `./manifest.json`, `MANIFEST.JSON` or `manifeſt.json`), an entry that would land on a file an earlier entry wrote is refused while extracting, the extracted `manifest.json` must be the one that was checked, a download over 256 MB is refused, and a refused or failed update restores the previous copy. Every install surface also applies Biorouter's extension rename map, so `gptragent.brxt` installs as `gptr` and keeps its own entry point. Why the rules are these, and how the rename reaches saved chats and permissions: [Extension id renames](extension-renames.md).
+The desktop app checks installed extensions for a newer release in the background, and since the release that renamed `gptragent` to `gptr` it no longer takes the first `.brxt` of a repository's latest release. An extension BAAM lists follows its registry row (the row's version, its download URL and that asset's SHA-256 digest from GitHub's release API, so a prerelease that is never latest is reachable); any other extension takes only the asset named exactly `<its id>.brxt` from `releases/latest`. A bundle is applied only when its digest matches, its manifest name is one of the installed extension's ids, its entry point is the installed one and its version is the release's; the whole archive is checked by [the archive entry rule](#the-archive-entry-rule) before the install is touched, the manifest is read from the same map that is extracted, an entry that would land on a file an earlier entry wrote is refused while extracting, every extracted file must be the bytes that were checked, a download over 256 MB is refused, and a refused or failed update restores the previous copy. Every install surface also applies Biorouter's extension rename map, so `gptragent.brxt` installs as `gptr` and keeps its own entry point. Why the rules are these, and how the rename reaches saved chats and permissions: [Extension id renames](extension-renames.md).
 
 ---
 
@@ -179,6 +196,9 @@ A running chat snapshots the extensions it started with. When an extension appea
 ```bash
 cargo test -p biorouter --lib -- extension_install
 cargo test -p biorouter --test extension_install_secrets
+cargo test -p biorouter --test extension_install_boundary_controls
+cargo test -p biorouter-server --lib -- routes::shell
+cd ui/desktop && npx vitest run src/utils/safeZip.rule.test.ts src/utils/safeZip.test.ts
 cargo test -p biorouter --lib -- catalog::
 cargo test -p biorouter --test catalog_inventory
 cargo test -p biorouter-server --lib -- routes::catalog

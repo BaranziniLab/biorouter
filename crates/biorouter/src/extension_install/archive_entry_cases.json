@@ -1,0 +1,336 @@
+{
+  "version": 1,
+  "about": "The one archive entry rule every Biorouter extension installer applies, and the cases that pin its two implementations together: check_entry_names in crates/biorouter/src/extension_install/archive.rs and checkZipEntryNames in ui/desktop/src/utils/safeZip.ts. Both test suites read this file. Change a case only together with both implementations.",
+  "rule": [
+    "The entries are judged in archive order, each by the checks below in this order, and the first refusal refuses the whole archive before any entry is read or written.",
+    "not-utf8: the entry's raw name is not valid UTF-8.",
+    "empty-name: the name is empty.",
+    "nul: the name contains U+0000.",
+    "control-character: the name contains U+0001 to U+001F or U+007F.",
+    "backslash: the name contains a backslash.",
+    "absolute: the name begins with '/'.",
+    "colon: the name contains ':' (a drive letter such as C:, or a file stream on Windows).",
+    "A name that ends in '/' names a folder, and that one '/' is removed. Each '/'-separated segment of what is left is then checked:",
+    "empty-segment: the segment is empty.",
+    "dot-segment: the segment is '.'.",
+    "dot-dot-segment: the segment is '..'.",
+    "trailing-dot-or-space: the segment ends in '.' or ' ', which Windows drops.",
+    "reserved-name: the folded segment, up to its first '.' and without trailing spaces, is a Windows device name: con, prn, aux, nul, com1 to com9, lpt1 to lpt9, conin$ or conout$.",
+    "short-name: the segment has the shape of an 8.3 short name: a '~' followed by an ASCII digit, 1 to 8 characters before its first '.', and after it at most 3 characters and no second '.'.",
+    "not-regular: the entry records a Unix file type (made by Unix, external attributes not 0, type bits not 0) other than a regular file or a folder: a symbolic link, a device, a pipe or a socket.",
+    "duplicate: the entry names a path that an earlier entry already names on a case-insensitive disk. A segment is folded by NFKC, then upper case, then lower case, then NFKC, by Unicode rules. Every path an archive names counts (each entry's own path and each folder above it): a file named twice, a folder entry named twice, a file and a folder of one path, or one path spelled two ways (different raw spellings that fold equal) are each refused, naming the earlier entry.",
+    "Character counts are in Unicode code points, never UTF-16 units: six emoji, a tilde and a digit are eight characters, so the short-name shape."
+  ],
+  "cases": [
+    {
+      "label": "an ordinary bundle",
+      "entries": [
+        { "name": "manifest.json" },
+        { "name": "README.md" },
+        { "name": "pyproject.toml" },
+        { "name": "src/" },
+        { "name": "src/main.py" },
+        { "name": "src/pkg/__init__.py" },
+        { "name": "skills/" },
+        { "name": "skills/live-r/SKILL.md" }
+      ],
+      "refused": null
+    },
+    {
+      "label": "ordinary names that only resemble a refused shape",
+      "entries": [
+        { "name": ".python-version" },
+        { "name": "src/a.b.c.py" },
+        { "name": "docs/notes~draft.md" },
+        { "name": "docs/read me.md" },
+        { "name": " leading space.md" },
+        { "name": "src/console.py" },
+        { "name": "src/com10.py" },
+        { "name": "src/lpt.py" },
+        { "name": "src/nul_check.py" },
+        { "name": "docs/caf\u00e9.md" },
+        { "name": "docs/\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00~1.md" }
+      ],
+      "refused": null
+    },
+    {
+      "label": "a folder entry after the files inside it",
+      "entries": [{ "name": "src/main.py" }, { "name": "src/util.py" }, { "name": "src/" }],
+      "refused": null
+    },
+    {
+      "label": "recorded file and folder types",
+      "entries": [
+        { "name": "src/", "type": "directory" },
+        { "name": "src/main.py", "type": "file" },
+        { "name": "run", "type": "directory" }
+      ],
+      "refused": null
+    },
+    {
+      "label": "a name that is not UTF-8",
+      "entries": [{ "name": "manifest.json" }, { "name_hex": "ff2e7079" }],
+      "refused": { "code": "not-utf8" }
+    },
+    {
+      "label": "an empty name",
+      "entries": [{ "name": "manifest.json" }, { "name": "" }],
+      "refused": { "code": "empty-name", "entry": "" }
+    },
+    {
+      "label": "a NUL",
+      "entries": [{ "name": "src/a\u0000.py" }],
+      "refused": { "code": "nul", "entry": "src/a\u0000.py" }
+    },
+    {
+      "label": "a newline",
+      "entries": [{ "name": "src/a\nb.py" }],
+      "refused": { "code": "control-character", "entry": "src/a\nb.py" }
+    },
+    {
+      "label": "a delete character",
+      "entries": [{ "name": "src/a\u007f.py" }],
+      "refused": { "code": "control-character", "entry": "src/a\u007f.py" }
+    },
+    {
+      "label": "a backslash",
+      "entries": [{ "name": "lib\\helper.py" }],
+      "refused": { "code": "backslash", "entry": "lib\\helper.py" }
+    },
+    {
+      "label": "a backslash dot segment",
+      "entries": [{ "name": "manifest.json" }, { "name": ".\\manifest.json" }],
+      "refused": { "code": "backslash", "entry": ".\\manifest.json" }
+    },
+    {
+      "label": "an absolute path",
+      "entries": [{ "name": "/etc/passwd" }],
+      "refused": { "code": "absolute", "entry": "/etc/passwd" }
+    },
+    {
+      "label": "a doubled leading separator",
+      "entries": [{ "name": "//server/share/x" }],
+      "refused": { "code": "absolute", "entry": "//server/share/x" }
+    },
+    {
+      "label": "a drive letter",
+      "entries": [{ "name": "C:/Windows/x.dll" }],
+      "refused": { "code": "colon", "entry": "C:/Windows/x.dll" }
+    },
+    {
+      "label": "a drive-relative path",
+      "entries": [{ "name": "C:x.py" }],
+      "refused": { "code": "colon", "entry": "C:x.py" }
+    },
+    {
+      "label": "an NTFS stream",
+      "entries": [{ "name": "manifest.json" }, { "name": "manifest.json::$DATA" }],
+      "refused": { "code": "colon", "entry": "manifest.json::$DATA" }
+    },
+    {
+      "label": "a colon inside a name",
+      "entries": [{ "name": "src/a:b.py" }],
+      "refused": { "code": "colon", "entry": "src/a:b.py" }
+    },
+    {
+      "label": "a doubled separator",
+      "entries": [{ "name": "src//helper.py" }],
+      "refused": { "code": "empty-segment", "entry": "src//helper.py" }
+    },
+    {
+      "label": "a folder name with two trailing separators",
+      "entries": [{ "name": "src//" }],
+      "refused": { "code": "empty-segment", "entry": "src//" }
+    },
+    {
+      "label": "a dot segment before the manifest",
+      "entries": [{ "name": "manifest.json" }, { "name": "./manifest.json" }],
+      "refused": { "code": "dot-segment", "entry": "./manifest.json" }
+    },
+    {
+      "label": "a dot segment inside a path",
+      "entries": [{ "name": "src/./main.py" }],
+      "refused": { "code": "dot-segment", "entry": "src/./main.py" }
+    },
+    {
+      "label": "a folder entry for the archive's own root",
+      "entries": [{ "name": "./" }],
+      "refused": { "code": "dot-segment", "entry": "./" }
+    },
+    {
+      "label": "a parent segment that climbs out",
+      "entries": [{ "name": "../outside.txt" }],
+      "refused": { "code": "dot-dot-segment", "entry": "../outside.txt" }
+    },
+    {
+      "label": "a parent segment that stays inside and lands on a checked file",
+      "entries": [{ "name": "pyproject.toml" }, { "name": "x/../pyproject.toml" }],
+      "refused": { "code": "dot-dot-segment", "entry": "x/../pyproject.toml" }
+    },
+    {
+      "label": "a trailing dot",
+      "entries": [{ "name": "manifest.json." }],
+      "refused": { "code": "trailing-dot-or-space", "entry": "manifest.json." }
+    },
+    {
+      "label": "a trailing space",
+      "entries": [{ "name": "manifest.json " }],
+      "refused": { "code": "trailing-dot-or-space", "entry": "manifest.json " }
+    },
+    {
+      "label": "a folder with a trailing dot",
+      "entries": [{ "name": "docs./notes.md" }],
+      "refused": { "code": "trailing-dot-or-space", "entry": "docs./notes.md" }
+    },
+    {
+      "label": "three dots",
+      "entries": [{ "name": "..." }],
+      "refused": { "code": "trailing-dot-or-space", "entry": "..." }
+    },
+    {
+      "label": "a device name with an extension",
+      "entries": [{ "name": "src/con.py" }],
+      "refused": { "code": "reserved-name", "entry": "src/con.py" }
+    },
+    {
+      "label": "a device name in upper case",
+      "entries": [{ "name": "NUL" }],
+      "refused": { "code": "reserved-name", "entry": "NUL" }
+    },
+    {
+      "label": "a numbered device name",
+      "entries": [{ "name": "logs/LPT9.log" }],
+      "refused": { "code": "reserved-name", "entry": "logs/LPT9.log" }
+    },
+    {
+      "label": "a console device name",
+      "entries": [{ "name": "conin$" }],
+      "refused": { "code": "reserved-name", "entry": "conin$" }
+    },
+    {
+      "label": "a device name with a superscript digit",
+      "entries": [{ "name": "com\u00b9.txt" }],
+      "refused": { "code": "reserved-name", "entry": "com\u00b9.txt" }
+    },
+    {
+      "label": "a device name before a space",
+      "entries": [{ "name": "aux .txt" }],
+      "refused": { "code": "reserved-name", "entry": "aux .txt" }
+    },
+    {
+      "label": "an 8.3 short name",
+      "entries": [{ "name": "manifest.json" }, { "name": "MANIFE~1.JSO" }],
+      "refused": { "code": "short-name", "entry": "MANIFE~1.JSO" }
+    },
+    {
+      "label": "an 8.3 short folder name",
+      "entries": [{ "name": "SRC~1/main.py" }],
+      "refused": { "code": "short-name", "entry": "SRC~1/main.py" }
+    },
+    {
+      "label": "an 8.3 short name counted in code points",
+      "entries": [{ "name": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00~1" }],
+      "refused": { "code": "short-name", "entry": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00~1" }
+    },
+    {
+      "label": "a symbolic link",
+      "entries": [{ "name": "manifest.json" }, { "name": "src/link.py", "type": "symlink" }],
+      "refused": { "code": "not-regular", "entry": "src/link.py" }
+    },
+    {
+      "label": "a symbolic link named as a folder",
+      "entries": [{ "name": "src/", "type": "symlink" }],
+      "refused": { "code": "not-regular", "entry": "src/" }
+    },
+    {
+      "label": "a named pipe",
+      "entries": [{ "name": "fifo", "type": "fifo" }],
+      "refused": { "code": "not-regular", "entry": "fifo" }
+    },
+    {
+      "label": "a character device",
+      "entries": [{ "name": "tty", "type": "char-device" }],
+      "refused": { "code": "not-regular", "entry": "tty" }
+    },
+    {
+      "label": "a block device",
+      "entries": [{ "name": "disk", "type": "block-device" }],
+      "refused": { "code": "not-regular", "entry": "disk" }
+    },
+    {
+      "label": "a socket",
+      "entries": [{ "name": "sock", "type": "socket" }],
+      "refused": { "code": "not-regular", "entry": "sock" }
+    },
+    {
+      "label": "the same name twice",
+      "entries": [{ "name": "manifest.json" }, { "name": "manifest.json" }],
+      "refused": { "code": "duplicate", "entry": "manifest.json", "other": "manifest.json" }
+    },
+    {
+      "label": "names that differ only in case",
+      "entries": [{ "name": "manifest.json" }, { "name": "MANIFEST.JSON" }],
+      "refused": { "code": "duplicate", "entry": "MANIFEST.JSON", "other": "manifest.json" }
+    },
+    {
+      "label": "names that differ only in Unicode normalization",
+      "entries": [{ "name": "caf\u00e9.txt" }, { "name": "cafe\u0301.txt" }],
+      "refused": { "code": "duplicate", "entry": "cafe\u0301.txt", "other": "caf\u00e9.txt" }
+    },
+    {
+      "label": "a long s a case-insensitive disk reads as s",
+      "entries": [{ "name": "manifest.json" }, { "name": "manife\u017ft.json" }],
+      "refused": { "code": "duplicate", "entry": "manife\u017ft.json", "other": "manifest.json" }
+    },
+    {
+      "label": "a Kelvin sign",
+      "entries": [{ "name": "kit.txt" }, { "name": "\u212ait.txt" }],
+      "refused": { "code": "duplicate", "entry": "\u212ait.txt", "other": "kit.txt" }
+    },
+    {
+      "label": "a fullwidth letter",
+      "entries": [{ "name": "manifest.json" }, { "name": "\uff4danifest.json" }],
+      "refused": { "code": "duplicate", "entry": "\uff4danifest.json", "other": "manifest.json" }
+    },
+    {
+      "label": "a sharp s and its upper case",
+      "entries": [{ "name": "stra\u00dfe.txt" }, { "name": "STRASSE.TXT" }],
+      "refused": { "code": "duplicate", "entry": "STRASSE.TXT", "other": "stra\u00dfe.txt" }
+    },
+    {
+      "label": "a file and a folder of one path",
+      "entries": [{ "name": "lib" }, { "name": "lib/module.py" }],
+      "refused": { "code": "duplicate", "entry": "lib/module.py", "other": "lib" }
+    },
+    {
+      "label": "a folder and then a file of its path",
+      "entries": [{ "name": "lib/module.py" }, { "name": "LIB" }],
+      "refused": { "code": "duplicate", "entry": "LIB", "other": "lib/module.py" }
+    },
+    {
+      "label": "a folder entry and a file of one name",
+      "entries": [{ "name": "src/" }, { "name": "src" }],
+      "refused": { "code": "duplicate", "entry": "src", "other": "src/" }
+    },
+    {
+      "label": "a folder entry named twice",
+      "entries": [{ "name": "src/" }, { "name": "src/" }],
+      "refused": { "code": "duplicate", "entry": "src/", "other": "src/" }
+    },
+    {
+      "label": "one folder spelled two ways by different files",
+      "entries": [{ "name": "Src/main.py" }, { "name": "src/util.py" }],
+      "refused": { "code": "duplicate", "entry": "src/util.py", "other": "Src/main.py" }
+    },
+    {
+      "label": "a folder entry spelled unlike the folder its files name",
+      "entries": [{ "name": "src/main.py" }, { "name": "SRC/" }],
+      "refused": { "code": "duplicate", "entry": "SRC/", "other": "src/main.py" }
+    },
+    {
+      "label": "the first refusal in archive order",
+      "entries": [{ "name": "a.txt" }, { "name": "A.TXT" }, { "name": "bad\\x" }],
+      "refused": { "code": "duplicate", "entry": "A.TXT", "other": "a.txt" }
+    }
+  ]
+}

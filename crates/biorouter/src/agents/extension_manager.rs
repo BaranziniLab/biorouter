@@ -11,7 +11,7 @@ use rmcp::transport::streamable_http_client::{
 use rmcp::transport::{
     ConfigureCommandExt, DynamicTransportError, StreamableHttpClientTransport, TokioChildProcess,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -214,6 +214,14 @@ struct Extension {
     /// pool's `Weak` dies and the child process is reaped. `None` for unpooled and
     /// in-process servers, which own their client directly via `_temp_dir`/`client`.
     _pooled: Option<Arc<PooledEntry>>,
+    /// The config as it was given, when the rename projection changed it
+    /// (`config::extension_renames`): a `gptragent` config loaded as `gptr`, or
+    /// a config whose folder argument followed a moved install. `None` for an
+    /// entry loaded exactly as given. It is what
+    /// [`ExtensionManager::add_extension_with_origin`] reloads when the chat
+    /// turns out to hold both ids of the rename, so that which of the two is
+    /// loaded where never depends on the order the adds finished.
+    as_given: Option<ExtensionConfig>,
     //
     // ⚠ **There is deliberately no `tier` field here** (issue #56, Task 43,
     // DR-23). One was stamped at admission from `classify_extension` and read by
@@ -445,6 +453,13 @@ pub struct ExtensionManager {
     tools_cache: Mutex<Option<Arc<ToolsSnapshot>>>,
     tools_cache_version: AtomicU64,
     working_dir: Mutex<WorkspaceBinding>,
+    /// The renames whose two ids this chat has loaded side by side, so the
+    /// notice is logged once per chat rather than at every add.
+    renames_held: std::sync::Mutex<HashSet<&'static str>>,
+    /// Test only: the client every spawn returns instead of starting the
+    /// config, so a test drives the real placement and insert code.
+    #[cfg(test)]
+    spawn_stand_in: std::sync::Mutex<Option<McpClientBox>>,
 }
 
 struct WorkspaceBinding {
@@ -1342,6 +1357,68 @@ impl<'a> ScannedCall<'a> {
     }
 }
 
+/// Where [`ExtensionManager::add_extension_with_origin`] places a config of a
+/// renamed extension, and whether the chat holds both of its ids.
+struct RenamePlacement {
+    config: ExtensionConfig,
+    as_given: Option<ExtensionConfig>,
+    held: bool,
+}
+
+/// What [`ExtensionManager::add_placed`] needs to decide a renamed
+/// extension's placement again under its insert lock.
+struct RenameRecheck<'a> {
+    given: &'a ExtensionConfig,
+    rename: &'static crate::config::extension_renames::ExtensionRename,
+    config_held: bool,
+}
+
+/// How an [`ExtensionManager::add_placed`] ended.
+enum Placed {
+    /// The placement changed while the client was built; place it again.
+    Retry,
+    /// Done (loaded, or a no-op), with the projected entries it evicted, to be
+    /// reloaded as given.
+    Done {
+        evicted: Vec<(ExtensionConfig, ExtensionOrigin)>,
+    },
+}
+
+/// The id an extension was given under: its config's key, or for an entry the
+/// rename projection changed, the key of the config as given.
+fn declared_key(extension: &Extension) -> String {
+    extension
+        .as_given
+        .as_ref()
+        .unwrap_or(&extension.config)
+        .key()
+}
+
+/// Whether `extension` is a config of `rename` that was loaded through the
+/// projection rather than as given.
+fn is_projected_from(
+    extension: &Extension,
+    rename: &crate::config::extension_renames::ExtensionRename,
+) -> bool {
+    extension.as_given.as_ref().is_some_and(|given| {
+        crate::config::extension_renames::rename_touching(&given.key()) == Some(rename)
+    })
+}
+
+/// The entry an add to `key` meets. While both ids of `rename` are held, an
+/// entry of the rename loaded through the projection is about to be evicted,
+/// so it is not an occupant.
+fn occupant<'a>(
+    extensions: &'a HashMap<String, Extension>,
+    key: &str,
+    held: bool,
+    rename: Option<&crate::config::extension_renames::ExtensionRename>,
+) -> Option<&'a Extension> {
+    extensions.get(key).filter(|extension| {
+        !(held && rename.is_some_and(|rename| is_projected_from(extension, rename)))
+    })
+}
+
 /// The key an extension named `key` (already [`normalize`]d) is loaded under
 /// in `extensions`: `key` itself when something is loaded under it; otherwise,
 /// when `key` is an id Biorouter renamed (`config::extension_renames`) and the
@@ -1931,6 +2008,9 @@ impl ExtensionManager {
             )),
             computer_use: Arc::default(),
             browser_use: Arc::default(),
+            renames_held: std::sync::Mutex::default(),
+            #[cfg(test)]
+            spawn_stand_in: std::sync::Mutex::default(),
         }
     }
 
@@ -2272,17 +2352,146 @@ impl ExtensionManager {
     /// Replacement is an overwrite in place, never a remove-then-add: the key
     /// is continuously occupied, so a dispatch that resolved a client from this
     /// map can never find the entry missing when it checks the config.
-    #[allow(clippy::too_many_lines)]
+    ///
+    /// # A renamed extension (`config::extension_renames`)
+    ///
+    /// A config under an id Biorouter renamed (`gptragent`, from a workflow, a
+    /// recipe, the CLI or a saved roster) loads under its current id (`gptr`),
+    /// so its tools carry the current prefix, EXCEPT while both ids are held:
+    /// `config.yaml` holds an entry of each, or this chat has been given a
+    /// config of each. Both ids are then two extensions, and each loads exactly
+    /// as given under its own id, never folded into the other, so a call meant
+    /// for one never reaches the other.
+    ///
+    /// ⚠ **The answer must not depend on load order**, and a chat's roster is
+    /// added concurrently (`join_all`). So the placement is decided again under
+    /// the insert's lock (a changed answer builds the client again), and when
+    /// the second id arrives after the first was loaded through the projection,
+    /// the first is evicted and reloaded as given ([`Extension::as_given`]).
+    /// `adds_of_both_ids_end_the_same_in_any_order` proves it.
     async fn add_extension_with_origin(
         self: &Arc<Self>,
         config: ExtensionConfig,
         origin: ExtensionOrigin,
     ) -> ExtensionResult<()> {
-        // A config from a store written before an extension was renamed (a
-        // workflow, a recipe, the CLI, a saved roster) loads under its current
-        // id, so its tools carry the current prefix (`config::extension_renames`).
-        // First, so every check below and the key it is loaded under agree.
-        let config = crate::config::extension_renames::project_config(config);
+        let incoming = config.key();
+        // A worklist, not recursion: an add can evict entries of a renamed
+        // extension that were loaded through the projection, and each is
+        // reloaded as given (which evicts nothing further, since the chat then
+        // holds both ids).
+        let mut work = vec![(config, origin, true)];
+        while let Some((config, origin, requested)) = work.pop() {
+            match self.place_and_add(config, origin).await {
+                Ok(evicted) => {
+                    work.extend(
+                        evicted
+                            .into_iter()
+                            .map(|(config, origin)| (config, origin, false)),
+                    );
+                }
+                Err(error) if requested => return Err(error),
+                // Reloaded as given, under its own id, beside the config this
+                // call added. A failure belongs to that config, not to this
+                // call, so it is logged.
+                Err(error) => tracing::warn!(
+                    "an extension could not be reloaded under its own id beside '{incoming}': \
+                     {error}"
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// One add of [`Self::add_extension_with_origin`]: the config placed (a
+    /// renamed extension's placement decided, and decided again under the
+    /// insert's lock), loaded, and the projected entries it evicted returned.
+    async fn place_and_add(
+        self: &Arc<Self>,
+        config: ExtensionConfig,
+        origin: ExtensionOrigin,
+    ) -> ExtensionResult<Vec<(ExtensionConfig, ExtensionOrigin)>> {
+        use crate::config::extension_renames::{both_ids_configured, rename_touching};
+        let Some(rename) = rename_touching(&config.key()) else {
+            return match self.add_placed(config, None, origin, None).await? {
+                Placed::Done { evicted } => Ok(evicted),
+                Placed::Retry => Ok(Vec::new()),
+            };
+        };
+        let config_held = both_ids_configured(rename);
+        let given = config;
+        // Bounded: every retry follows another writer's insert, and the map
+        // only gains entries of this rename while the adds race.
+        for _ in 0..8 {
+            let placement =
+                Self::rename_placement(&given, rename, config_held, &*self.extensions.lock().await);
+            let recheck = RenameRecheck {
+                given: &given,
+                rename,
+                config_held,
+            };
+            match self
+                .add_placed(placement.config, placement.as_given, origin, Some(recheck))
+                .await?
+            {
+                Placed::Retry => continue,
+                Placed::Done { evicted } => return Ok(evicted),
+            }
+        }
+        Err(ExtensionError::ConfigError(format!(
+            "'{}' could not be added: the chat's extensions kept changing while it loaded. Try \
+             again.",
+            given.key()
+        )))
+    }
+
+    /// Where a config of `rename` loads in a chat whose extensions are
+    /// `extensions`: exactly as given while both ids are held (`config.yaml`
+    /// holds both, or the chat holds a config declared under the other id),
+    /// otherwise through the projection.
+    fn rename_placement(
+        given: &ExtensionConfig,
+        rename: &'static crate::config::extension_renames::ExtensionRename,
+        config_held: bool,
+        extensions: &HashMap<String, Extension>,
+    ) -> RenamePlacement {
+        let given_key = given.key();
+        let other = if given_key == rename.from {
+            &rename.to
+        } else {
+            &rename.from
+        };
+        let chat_holds_other = extensions
+            .values()
+            .any(|extension| declared_key(extension) == *other);
+        if config_held || chat_holds_other {
+            return RenamePlacement {
+                config: given.clone(),
+                as_given: None,
+                held: true,
+            };
+        }
+        let projected = crate::config::extension_renames::project_config_in(
+            given.clone(),
+            &crate::extension_install::brxt::extensions_root(),
+        );
+        let as_given = (projected != *given).then(|| given.clone());
+        RenamePlacement {
+            config: projected,
+            as_given,
+            held: false,
+        }
+    }
+
+    /// [`Self::add_extension_with_origin`] for a config already placed: the
+    /// provenance rule, the client, and the insert.
+    #[allow(clippy::too_many_lines)]
+    async fn add_placed(
+        self: &Arc<Self>,
+        config: ExtensionConfig,
+        as_given: Option<ExtensionConfig>,
+        origin: ExtensionOrigin,
+        recheck: Option<RenameRecheck<'_>>,
+    ) -> ExtensionResult<Placed> {
         let config_name = config.key().to_string();
         let sanitized_name = normalize(&config_name);
         if sanitized_name == "computercontroller"
@@ -2304,8 +2513,30 @@ impl ExtensionManager {
             ));
         }
 
-        if !Self::should_load_over(self.extensions.lock().await.get(&sanitized_name), origin) {
-            return Ok(());
+        {
+            let extensions = self.extensions.lock().await;
+            let mut held = false;
+            if let Some(recheck) = &recheck {
+                // A no-op decided on a placement another add has since changed
+                // would skip a config that now loads under another key.
+                let now = Self::rename_placement(
+                    recheck.given,
+                    recheck.rename,
+                    recheck.config_held,
+                    &extensions,
+                );
+                if now.config != config || now.as_given != as_given {
+                    return Ok(Placed::Retry);
+                }
+                held = now.held;
+            }
+            let rename = recheck.as_ref().map(|recheck| recheck.rename);
+            if !Self::should_load_over(occupant(&extensions, &sanitized_name, held, rename), origin)
+            {
+                return Ok(Placed::Done {
+                    evicted: Vec::new(),
+                });
+            }
         }
         if grants_shell_without_job_tools(&config) {
             tracing::warn!(
@@ -2344,6 +2575,15 @@ impl ExtensionManager {
             let working_dir = effective_working_dir.clone();
             let sanitized_name = sanitized_name.clone();
             move || async move {
+                #[cfg(test)]
+                if let Some(client) = this
+                    .spawn_stand_in
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+                {
+                    return Ok(PooledEntry::new(client, None, None));
+                }
                 let mut temp_dir = None;
                 let client: Box<dyn McpClientTrait> = match &config {
                     ExtensionConfig::Sse { .. } => {
@@ -2495,12 +2735,53 @@ impl ExtensionManager {
         } else {
             sanitized_name
         };
+        // A renamed extension's placement, decided again under the insert's
+        // lock: another add may have loaded the other id while this one built
+        // its client. A different answer builds the client again.
+        let mut evicted = Vec::new();
+        let mut held = false;
+        if let Some(recheck) = &recheck {
+            let now = Self::rename_placement(
+                recheck.given,
+                recheck.rename,
+                recheck.config_held,
+                &extensions,
+            );
+            if now.config != config || now.as_given != as_given {
+                return Ok(Placed::Retry);
+            }
+            held = now.held;
+            if held {
+                // The chat holds both ids: an entry of either loaded through
+                // the projection is not where it belongs. Evicted here, under
+                // this lock, and reloaded as given by the caller.
+                let projected: Vec<String> = extensions
+                    .iter()
+                    .filter(|(_, extension)| is_projected_from(extension, recheck.rename))
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in projected {
+                    if let Some(extension) = extensions.remove(&key) {
+                        if let Some(as_given) = extension.as_given {
+                            evicted.push((as_given, extension.origin));
+                        }
+                    }
+                }
+                self.notice_both_ids_held(recheck.rename, &extensions, &config);
+            }
+        }
         // Re-decide under the insert's own lock: another writer may have landed
         // while this one was building its client. Dropping the freshly built
         // `entry` here is the correct outcome — the map already holds something
         // that outranks it.
-        if !Self::should_load_over(extensions.get(&final_name), origin) {
-            return Ok(());
+        let rename = recheck.as_ref().map(|recheck| recheck.rename);
+        if !Self::should_load_over(occupant(&extensions, &final_name, held, rename), origin) {
+            let changed = !evicted.is_empty();
+            drop(extensions);
+            if changed {
+                self.invalidate_tools_cache_and_bump_version().await;
+            }
+            return Ok(Placed::Done { evicted });
         }
         extensions.insert(
             final_name,
@@ -2513,12 +2794,42 @@ impl ExtensionManager {
                 trusted_bundled,
                 _pooled: Some(entry),
                 origin,
+                as_given,
             },
         );
         drop(extensions);
         self.invalidate_tools_cache_and_bump_version().await;
 
-        Ok(())
+        Ok(Placed::Done { evicted })
+    }
+
+    /// Log, once per chat, that it holds both ids of `rename` side by side
+    /// (the person's notice is `config::get_warnings`, for `config.yaml`).
+    fn notice_both_ids_held(
+        &self,
+        rename: &'static crate::config::extension_renames::ExtensionRename,
+        extensions: &HashMap<String, Extension>,
+        incoming: &ExtensionConfig,
+    ) {
+        let keys: Vec<String> = extensions
+            .values()
+            .map(declared_key)
+            .chain(std::iter::once(incoming.key()))
+            .collect();
+        if !(keys.contains(&rename.from) && keys.contains(&rename.to)) {
+            return;
+        }
+        let first = self
+            .renames_held
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(rename.from.as_str());
+        if first {
+            tracing::warn!(
+                "{}",
+                crate::config::extension_renames::both_ids_configured_notice(rename)
+            );
+        }
     }
 
     /// The provenance rule of [`Self::add_extension_with_origin`], as a pure
@@ -2635,6 +2946,7 @@ impl ExtensionManager {
                 trusted_bundled: false,
                 _pooled: None,
                 origin: ExtensionOrigin::Explicit,
+                as_given: None,
             },
         );
         self.invalidate_tools_cache_and_bump_version().await;
@@ -2700,6 +3012,7 @@ impl ExtensionManager {
                 inprocess: true,
                 trusted_bundled: false,
                 _pooled: None,
+                as_given: None,
                 // An in-process server is injected by `configure_agent` at the
                 // caller's request, i.e. as explicitly as anything gets; it is
                 // withheld from `get_extension_configs` by `inprocess`, on its
@@ -5975,30 +6288,122 @@ mod tests {
         assert_eq!(left, vec!["gptr".to_string()]);
     }
 
-    /// A config read from a store that predates the rename (a workflow, a
-    /// recipe, the CLI) is projected before anything else, so it is keyed by the
-    /// current id. Here the projection is what makes the add a no-op: `gptr` is
-    /// already loaded, and without it the old key would be spawned beside it.
+    /// Both ids given to one chat are two extensions (DESIGN "Fail-closed
+    /// redesign"): a `gptragent` config added beside a loaded `gptr` is started
+    /// as written, under its own id, never folded into `gptr`. Folded, its
+    /// calls reached the other install, and which of the two loaded depended
+    /// on the order the roster's adds finished. Here the start fails (the
+    /// command does not exist), which shows it was attempted.
     #[tokio::test]
-    async fn an_added_config_under_an_old_id_is_keyed_by_the_current_one() {
+    async fn a_second_id_of_a_renamed_extension_is_not_folded_into_the_first() {
         let temp_dir = tempfile::tempdir().unwrap();
         let em = Arc::new(ExtensionManager::new_without_provider(
             temp_dir.path().to_path_buf(),
         ));
         em.add_mock_extension("gptr".to_string(), Arc::new(MockClient {}))
             .await;
-        em.add_extension(ExtensionConfig::stdio(
-            "gptragent",
-            "/nonexistent/biorouter-rename-fixture",
-            "gptr Agent",
-            30_u64,
-        ))
-        .await
-        .expect("the projected key is already loaded, so nothing is spawned");
+        let added = em
+            .add_extension(ExtensionConfig::stdio(
+                "gptragent",
+                "/nonexistent/biorouter-rename-fixture",
+                "gptr Agent",
+                30_u64,
+            ))
+            .await;
+        assert!(
+            added.is_err(),
+            "the gptragent config was swallowed by the loaded gptr: {added:?}"
+        );
         assert_eq!(
             em.list_extensions().await.unwrap(),
             vec!["gptr".to_string()]
         );
+    }
+
+    /// What a chat ended with: each map key and the config loaded under it.
+    async fn loaded_configs(
+        em: &ExtensionManager,
+    ) -> std::collections::BTreeMap<String, ExtensionConfig> {
+        em.extensions
+            .lock()
+            .await
+            .iter()
+            .map(|(key, extension)| (key.clone(), extension.config.clone()))
+            .collect()
+    }
+
+    fn manager_with_stand_in() -> Arc<ExtensionManager> {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let em = Arc::new(ExtensionManager::new_without_provider(
+            temp_dir.path().to_path_buf(),
+        ));
+        *em.spawn_stand_in.lock().unwrap() = Some(Arc::new(MockClient {}));
+        em
+    }
+
+    /// The fail-closed redesign's proof (DESIGN.md): a chat given both ids of a
+    /// renamed extension ends with each under its own id, exactly as given,
+    /// whatever order the adds run in, one after the other or all at once (a
+    /// roster is added with `join_all`). Before it, `gptragent` was folded into
+    /// `gptr` and which config held the key was the order's.
+    #[tokio::test]
+    async fn adds_of_both_ids_end_the_same_in_any_order() {
+        let old =
+            ExtensionConfig::stdio("gptragent", "/opt/rename-order/old", "gptr Agent", 30_u64);
+        let new = ExtensionConfig::stdio("gptr", "/opt/rename-order/new", "gptr Agent", 30_u64);
+        let expected = std::collections::BTreeMap::from([
+            ("gptragent".to_string(), old.clone()),
+            ("gptr".to_string(), new.clone()),
+        ]);
+
+        for order in [[old.clone(), new.clone()], [new.clone(), old.clone()]] {
+            let em = manager_with_stand_in();
+            for config in order {
+                em.add_extension(config).await.unwrap();
+            }
+            assert_eq!(loaded_configs(&em).await, expected);
+            for name in ["gptragent__r", "gptr__r"] {
+                assert_eq!(em.prefixed_tool_name(name).await, name, "no rewriting");
+            }
+        }
+        for round in 0..25 {
+            let em = manager_with_stand_in();
+            let (first, second) = if round % 2 == 0 {
+                (old.clone(), new.clone())
+            } else {
+                (new.clone(), old.clone())
+            };
+            let (a, b) = tokio::join!(em.add_extension(first), em.add_extension(second));
+            a.unwrap();
+            b.unwrap();
+            assert_eq!(loaded_configs(&em).await, expected, "round {round}");
+        }
+
+        // One id alone is still the rename: `gptragent` loads as `gptr`.
+        let em = manager_with_stand_in();
+        em.add_extension(old.clone()).await.unwrap();
+        let loaded = loaded_configs(&em).await;
+        assert_eq!(loaded.keys().collect::<Vec<_>>(), vec!["gptr"]);
+        assert_eq!(em.prefixed_tool_name("gptragent__r").await, "gptr__r");
+    }
+
+    /// Both ids configured in `config.yaml` (two installs): a stored call to
+    /// `gptragent__r` is not rewritten to `gptr__r`, even in a chat that loaded
+    /// only `gptr`, because it was written for the other install.
+    #[tokio::test]
+    async fn with_both_ids_configured_an_old_tool_name_is_not_rewritten() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let temp_dir = tempfile::tempdir().unwrap();
+                let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
+                em.add_mock_extension("gptr".to_string(), Arc::new(MockClient {}))
+                    .await;
+                assert_eq!(em.prefixed_tool_name("gptragent__r").await, "gptragent__r");
+                assert_eq!(em.prefixed_tool_name("gptr__r").await, "gptr__r");
+            },
+        )
+        .await;
     }
 
     struct MockClient {}

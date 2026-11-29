@@ -280,8 +280,8 @@ fn rename_application_drafter(extensions: &mut IndexMap<String, ExtensionEntry>)
 /// (`config::extension_renames`): an entry under an old id gets the current id
 /// as its name AND its map key, in the same position, and an entry of either
 /// id follows a moved install folder. Collision-safe like `project_configs`:
-/// while the map holds the current id too, the old entry is left exactly as
-/// it was. Every write saves the projection.
+/// while the map holds both ids, NEITHER entry is projected (two installs;
+/// `get_warnings` says so). Every write saves the projection.
 fn project_renamed_extensions(
     extensions: &mut IndexMap<String, ExtensionEntry>,
     root: &std::path::Path,
@@ -315,6 +315,14 @@ fn project_renamed_extensions(
                 } else {
                     Some(rename.to.clone())
                 }
+            }
+            // The current id while the map holds the old id too: both ids
+            // configured is two installs, and neither is projected.
+            None if renamed(&key)
+                && super::extension_renames::old_keys(&key)
+                    .any(|old| config_keys.iter().any(|k| k == old)) =>
+            {
+                None
             }
             // The current id: only its folder may need to follow a move, and a
             // map key still spelled as the old id moves to the current one.
@@ -980,7 +988,12 @@ pub fn get_warnings() -> Vec<String> {
         .get_param(EXTENSIONS_CONFIG_KEY)
         .unwrap_or_default();
 
-    let mut warnings = Vec::new();
+    // One extension installed under its old id and its new one: each loads as
+    // written, nothing is renamed, and the person resolves it by removing one.
+    let mut warnings: Vec<String> = super::extension_renames::renames_configured_twice()
+        .into_iter()
+        .map(super::extension_renames::both_ids_configured_notice)
+        .collect();
     for (k, v) in raw {
         if let (serde_yaml::Value::String(key), Ok(entry)) =
             (k, serde_yaml::from_value::<ExtensionEntry>(v))
@@ -1469,6 +1482,42 @@ gptragent:
         let mut replaced = seen.clone();
         replaced.enabled = true;
         assert!(stored_key_of(&stored, "gptr", &replaced).is_none());
+    }
+
+    /// Both ids configured is a standing condition the person has to resolve,
+    /// so `get_warnings` (read by the Extensions page, `biorouter configure`
+    /// and the start of a command line session) names it once, with both ids
+    /// and what to do. Nothing is said while only one id is configured.
+    #[tokio::test]
+    async fn both_ids_configured_is_one_warning_naming_both_and_the_fix() {
+        let warnings = crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async { get_warnings() },
+        )
+        .await;
+        let named: Vec<&String> = warnings
+            .iter()
+            .filter(|warning| warning.contains("'gptragent'") && warning.contains("'gptr'"))
+            .collect();
+        assert_eq!(named.len(), 1, "{warnings:?}");
+        assert!(named[0].contains("Remove one"), "{}", named[0]);
+
+        let only_new = std::collections::HashMap::from([(
+            "EXTENSIONS".to_string(),
+            serde_json::json!({ "gptr": {
+                "enabled": true, "type": "stdio", "name": "gptr", "description": "",
+                "cmd": "uv", "args": [], "timeout": 300,
+            }})
+            .to_string(),
+        )]);
+        let warnings =
+            crate::config::with_config_overrides(only_new, async { get_warnings() }).await;
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.contains("'gptragent'")),
+            "{warnings:?}"
+        );
     }
 }
 

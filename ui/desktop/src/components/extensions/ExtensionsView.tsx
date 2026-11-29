@@ -20,6 +20,7 @@ import { PageHeader } from '../Layout/PageHeader';
 import { FilterInput } from '../ui/filter-input';
 import { ScrollArea } from '../ui/scroll-area';
 import { ExtensionLoadFailureNotice } from './ExtensionLoadFailureNotice';
+import { ExtensionConfigWarnings } from './ExtensionConfigWarnings';
 import { AddExtensionMenu } from './AddExtensionMenu';
 import { highlightRow } from './highlightRow';
 import { prefersReducedMotion } from '../../styles/motion';
@@ -204,6 +205,7 @@ export default function ExtensionsView({
                   )
                 }
               />
+              <ExtensionConfigWarnings />
               <ExtensionsSection
                 key={refreshKey}
                 deepLinkConfig={viewOptions.deepLinkConfig}

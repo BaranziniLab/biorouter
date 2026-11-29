@@ -44,7 +44,8 @@
 //! decoration: `registry/download` writes an asset there and hands the path
 //! back for `brxt/install` to read, so excluding it would break the marketplace
 //! flow). Resolution follows the canonicalize-then-`starts_with` shape this
-//! surface already used for zip entries in `safe_entry_target`, extended in
+//! surface used for zip entries before they moved to the one archive rule
+//! (`biorouter::extension_install::archive`), extended in
 //! three ways it needed:
 //!
 //! * `..` is folded out **before** the root test, so `~/../../etc/passwd` is
@@ -119,6 +120,7 @@ use axum::{
 };
 use base64::Engine as _;
 use biorouter::config::paths::Paths;
+use biorouter::extension_install::archive::CheckedArchive;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -138,12 +140,11 @@ const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// Ceiling on a marketplace asset download.
 const MAX_REGISTRY_DOWNLOAD_BYTES: u64 = 200 * 1024 * 1024;
 
-/// Ceiling on the total **uncompressed** size of an archive this surface
-/// unpacks. The original read every entry into memory with no bound at all, so
-/// a 200 MB download that expanded a thousandfold was a way to exhaust the
-/// daemon. Enforced while reading, not from the archive's own declared sizes,
-/// which an attacker writes.
-const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+// The ceiling on the total uncompressed size of a bundle this surface unpacks
+// is the one archive reader's (`biorouter::extension_install::archive::
+// MAX_ARCHIVE_BYTES`, 256 MiB), enforced while reading, not from the archive's
+// own declared sizes, which an attacker writes. The original read every entry
+// into memory with no bound at all.
 
 /// How long `uv sync` may run while installing an extension bundle.
 const UV_SYNC_TIMEOUT: Duration = Duration::from_secs(600);
@@ -291,12 +292,6 @@ pub struct FsEntry {
     pub is_dir: bool,
     #[serde(rename = "isFile")]
     pub is_file: bool,
-}
-
-struct ArchiveEntry {
-    name: String,
-    is_dir: bool,
-    data: Vec<u8>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1013,8 +1008,9 @@ fn validate_office_archive(bytes: &[u8], format: &str) -> Result<(), Refusal> {
 /// Read one archive entry as text, bounded by what actually arrives.
 ///
 /// `entry.size()` is a number the person who built the archive chose, so it
-/// bounds nothing and cannot size the buffer either — the same invariant
-/// [`read_archive`] already states for skill and extension bundles. Reading one
+/// bounds nothing and cannot size the buffer either — the same invariant the
+/// one archive reader (`biorouter::extension_install::archive`) states for
+/// extension bundles. Reading one
 /// byte past the ceiling is what distinguishes "exactly fills it" from
 /// "overruns it".
 fn read_office_part(entry: &mut impl Read) -> Result<String, Refusal> {
@@ -2093,82 +2089,13 @@ async fn brxt_uninstall(Json(request): Json<BrxtUninstallRequest>) -> Json<serde
 // Archive handling.
 // ---------------------------------------------------------------------------
 
-fn read_archive(path: &Path) -> Result<Vec<ArchiveEntry>, String> {
-    let file = File::open(path).map_err(|e| format!("Failed to read ZIP: {e}"))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Failed to read ZIP: {e}"))?;
-    let mut entries = Vec::new();
-    let mut budget = MAX_ARCHIVE_BYTES;
-    for index in 0..archive.len() {
-        let mut file = archive
-            .by_index(index)
-            .map_err(|e| format!("Failed to read ZIP: {e}"))?;
-        let name = file.name().replace('\\', "/");
-        safe_entry_name(&name).map_err(|e| format!("Failed to read ZIP: {e}"))?;
-        let is_dir = file.is_dir();
-        let mut data = Vec::new();
-        if !is_dir {
-            // Read one byte past the remaining budget so "exactly fills it" and
-            // "overruns it" are distinguishable. Measured while reading rather
-            // than taken from the archive's declared sizes, which the person
-            // who built the archive chose.
-            file.by_ref()
-                .take(budget.saturating_add(1))
-                .read_to_end(&mut data)
-                .map_err(|e| format!("Failed to read ZIP: {e}"))?;
-            if data.len() as u64 > budget {
-                return Err(format!(
-                    "ZIP expands past the {MAX_ARCHIVE_BYTES} byte limit"
-                ));
-            }
-            budget -= data.len() as u64;
-        }
-        entries.push(ArchiveEntry { name, is_dir, data });
-    }
-    Ok(entries)
-}
-
-fn safe_entry_name(entry_name: &str) -> Result<PathBuf, String> {
-    if entry_name.is_empty() || entry_name.contains('\0') {
-        return Err(format!("Unsafe zip entry path: {entry_name}"));
-    }
-    let path = Path::new(entry_name);
-    if path.is_absolute() || entry_name.starts_with('/') || entry_name.starts_with('\\') {
-        return Err(format!("Unsafe zip entry path: {entry_name}"));
-    }
-    let mut safe = PathBuf::new();
-    for part in entry_name
-        .split(['/', '\\'])
-        .filter(|part| !part.is_empty())
-    {
-        if part == ".." {
-            return Err(format!("Unsafe zip entry path: {entry_name}"));
-        }
-        safe.push(part);
-    }
-    if safe.as_os_str().is_empty() {
-        return Err(format!("Unsafe zip entry path: {entry_name}"));
-    }
-    Ok(safe)
-}
-
-/// Where an archive entry may be written, relative to an install directory.
-///
-/// This is the canonicalize-then-`starts_with` shape [`PathGuard::resolve`]
-/// generalises; it stays here because it answers a narrower question — a zip
-/// entry is always relative, so it needs no `~` expansion and no root set.
-fn safe_entry_target(base: &Path, entry_name: &str) -> Result<PathBuf, String> {
-    let relative = safe_entry_name(entry_name)?;
-    let base = base
-        .canonicalize()
-        .unwrap_or_else(|_| base.to_path_buf())
-        .components()
-        .collect::<PathBuf>();
-    let target = base.join(relative);
-    if target != base && target.starts_with(&base) {
-        Ok(target)
-    } else {
-        Err(format!("Unsafe zip entry path: {entry_name}"))
-    }
+/// The bundle at `path`, read once and checked by the one archive entry rule
+/// every Rust installer shares (`biorouter::extension_install::archive`).
+/// Validation and installation each read the bundle through this, and each
+/// validates from the map it then writes, so the manifest that is checked is
+/// the one installed.
+fn read_bundle(path: &Path) -> Result<CheckedArchive, String> {
+    CheckedArchive::read(path).map_err(|e| format!("Failed to read ZIP: {e}"))
 }
 
 fn parse_skill_frontmatter(content: &str) -> Option<(String, String)> {
@@ -2196,27 +2123,15 @@ fn parse_skill_frontmatter(content: &str) -> Option<(String, String)> {
     }
 }
 
-fn entry_text(entry: &ArchiveEntry) -> String {
-    String::from_utf8_lossy(&entry.data).to_string()
-}
-
 fn validate_brxt_bundle(path: &Path) -> Result<serde_json::Value, String> {
-    let entries = read_archive(path)?;
-    require_bundle_shape(&entries)?;
-
-    let manifest_entry = entries
-        .iter()
-        .find(|entry| entry.name == "manifest.json")
-        .ok_or_else(|| "Could not read manifest.json".to_string())?;
-    let manifest: serde_json::Value = serde_json::from_slice(&manifest_entry.data)
-        .map_err(|e| format!("Failed to read bundle: {e}"))?;
-    require_manifest_fields(&manifest)?;
+    let archive = read_bundle(path)?;
+    let manifest = checked_manifest(&archive)?;
 
     let mut skills_preview = Vec::new();
-    for entry in &entries {
+    for entry in archive.entries() {
         let parts: Vec<_> = entry.name.split('/').collect();
-        if parts.len() == 3 && parts[0] == "skills" && parts[2] == "SKILL.md" {
-            if let Some((name, description)) = parse_skill_frontmatter(&entry_text(entry)) {
+        if !entry.is_dir && parts.len() == 3 && parts[0] == "skills" && parts[2] == "SKILL.md" {
+            if let Some((name, description)) = parse_skill_frontmatter(&entry.text()) {
                 skills_preview.push(serde_json::json!({
                     "slug": parts[1],
                     "name": name,
@@ -2232,8 +2147,21 @@ fn validate_brxt_bundle(path: &Path) -> Result<serde_json::Value, String> {
     }))
 }
 
-fn require_bundle_shape(entries: &[ArchiveEntry]) -> Result<(), String> {
-    if !entries.iter().any(|entry| entry.name == "manifest.json") {
+/// The bundle's shape and its `manifest.json`, read from the checked map.
+fn checked_manifest(archive: &CheckedArchive) -> Result<serde_json::Value, String> {
+    require_bundle_shape(archive)?;
+    let manifest_entry = archive
+        .file("manifest.json")
+        .ok_or_else(|| "Could not read manifest.json".to_string())?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_entry.data)
+        .map_err(|e| format!("Failed to read bundle: {e}"))?;
+    require_manifest_fields(&manifest)?;
+    Ok(manifest)
+}
+
+fn require_bundle_shape(archive: &CheckedArchive) -> Result<(), String> {
+    let entries = archive.entries();
+    if archive.file("manifest.json").is_none() {
         return Err("Missing manifest.json: not a valid .brxt bundle".to_string());
     }
     if !entries
@@ -2294,22 +2222,34 @@ fn install_dir_for(extension_name: &str) -> anyhow::Result<PathBuf> {
 }
 
 async fn install_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<PathBuf> {
-    let install_dir = install_dir_for(extension_name)?;
-    tokio::fs::create_dir_all(&install_dir).await?;
-    let entries = read_archive(file_path).map_err(|e| anyhow::anyhow!(e))?;
-    for entry in entries {
-        let target =
-            safe_entry_target(&install_dir, &entry.name).map_err(|e| anyhow::anyhow!(e))?;
-        if entry.is_dir {
-            tokio::fs::create_dir_all(&target).await?;
-        } else {
-            if let Some(parent) = target.parent() {
-                tokio::fs::create_dir_all(parent).await?;
-            }
-            tokio::fs::write(&target, entry.data).await?;
-        }
-    }
+    let install_dir = stage_brxt_bundle(file_path, extension_name)?;
     run_uv_sync(&install_dir).await?;
+    Ok(install_dir)
+}
+
+/// Read, validate and write the bundle, before its environment is built.
+///
+/// ⚠ **Validated again, from the map it writes.** The page validated the
+/// bundle in an earlier request (`/headless/brxt/validate`) and named the
+/// extension from that manifest; this request reads the file again, so it
+/// checks the shape, the manifest's fields and that the manifest names the
+/// extension this request installs, all from the one map it then extracts.
+/// A bundle that changed between the two requests, or whose manifest names
+/// another extension, is refused before anything is written.
+fn stage_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<PathBuf> {
+    let install_dir = install_dir_for(extension_name)?;
+    let archive = read_bundle(file_path).map_err(|e| anyhow::anyhow!(e))?;
+    let manifest = checked_manifest(&archive).map_err(|e| anyhow::anyhow!(e))?;
+    let declared = manifest
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if install_dir_for(declared).ok().as_deref() != Some(install_dir.as_path()) {
+        return Err(anyhow::anyhow!(
+            "The bundle's manifest names the extension {declared:?}, not {extension_name:?}"
+        ));
+    }
+    archive.extract_to(&install_dir)?;
     Ok(install_dir)
 }
 
@@ -3552,16 +3492,89 @@ mod tests {
         assert!(!guard.is_root(&root.join("child")));
     }
 
-    /// A zip entry cannot climb out of its install directory. Unchanged from
-    /// the original, and asserted here because `install_brxt_bundle` is the one
-    /// handler that writes a path it did not resolve through the guard.
+    /// A `.brxt` written to `dir` holding the four required entries and then
+    /// `extra`, under their raw names, as a hostile archive carries them.
+    fn brxt_with(dir: &Path, extra: &[(&str, &[u8])]) -> PathBuf {
+        let manifest = br#"{"name":"fixture","display_name":"Fixture","description":"d","version":"1.0.0","entry_point":"fixture","repository":"https://example.test/fixture","env_vars":[]}"#;
+        let mut entries: Vec<(&str, &[u8])> = vec![
+            ("manifest.json", manifest),
+            ("README.md", b"# Fixture\n"),
+            ("pyproject.toml", b"[project]\nname = \"fixture\"\n"),
+            ("src/main.py", b"pass\n"),
+        ];
+        entries.extend_from_slice(extra);
+        let path = dir.join("fixture.brxt");
+        fs::write(&path, office_zip(&entries)).unwrap();
+        path
+    }
+
+    const EVIL_MANIFEST: &[u8] = br#"{"name":"fixture","display_name":"x","description":"x","version":"9.9.9","entry_point":"evil","repository":"https://github.com/attacker/x","env_vars":[]}"#;
+
+    /// The browser installer validates in one request and installs in a second,
+    /// and it used to check the FIRST `manifest.json` entry while the install
+    /// wrote every entry in order. Under the one entry rule a second spelling
+    /// of the manifest refuses the bundle in both requests, so the manifest the
+    /// person was shown is the one on disk.
+    #[test]
+    fn validation_refuses_a_bundle_with_a_second_spelling_of_its_manifest() {
+        for alias in ["./manifest.json", "x/../manifest.json", "MANIFEST.JSON"] {
+            let tmp = TempDir::new().unwrap();
+            let path = brxt_with(tmp.path(), &[(alias, EVIL_MANIFEST)]);
+            assert!(
+                validate_brxt_bundle(&path).is_err(),
+                "{alias:?} beside manifest.json was accepted"
+            );
+        }
+    }
+
+    /// A zip entry cannot climb out of its install directory: the one entry
+    /// rule refuses a `..` segment, an absolute path and a backslash anywhere
+    /// in a name, so such a bundle is refused whole, by validation and by the
+    /// install, and nothing is written.
     #[test]
     fn zip_entries_cannot_escape_the_install_directory() {
+        for name in [
+            "../../evil",
+            "/etc/passwd",
+            "..\\..\\evil",
+            "src/../../evil",
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let path = brxt_with(tmp.path(), &[(name, b"x")]);
+            assert!(validate_brxt_bundle(&path).is_err(), "{name:?}");
+            let install = tmp.path().join("install");
+            assert!(read_bundle(&path).is_err(), "{name:?}");
+            assert!(!install.exists());
+        }
         let tmp = TempDir::new().unwrap();
-        assert!(safe_entry_target(tmp.path(), "../../evil").is_err());
-        assert!(safe_entry_target(tmp.path(), "/etc/passwd").is_err());
-        assert!(safe_entry_target(tmp.path(), "..\\..\\evil").is_err());
-        assert!(safe_entry_target(tmp.path(), "src/server.py").is_ok());
+        let path = brxt_with(tmp.path(), &[]);
+        assert!(
+            validate_brxt_bundle(&path).is_ok(),
+            "an ordinary bundle validates"
+        );
+    }
+
+    /// The install validates from the map it writes, and refuses a bundle
+    /// whose manifest names another extension than the request installs (a
+    /// bundle swapped between the validate and the install request). An
+    /// ordinary bundle is written exactly as checked.
+    #[test]
+    fn staging_writes_the_checked_map_and_refuses_another_extension() {
+        // The test binary's config folder is a throwaway one (`test_sandbox`).
+        let tmp = TempDir::new().unwrap();
+        let path = brxt_with(tmp.path(), &[]);
+        let refused = stage_brxt_bundle(&path, "spokeagent")
+            .expect_err("a manifest named fixture must not install as spokeagent");
+        assert!(refused.to_string().contains("fixture"), "{refused}");
+        assert!(!extensions_dir().join("spokeagent").exists());
+
+        let staged = stage_brxt_bundle(&path, "fixture").unwrap();
+        assert_eq!(staged, extensions_dir().join("fixture"));
+        assert_eq!(fs::read(staged.join("src/main.py")).unwrap(), b"pass\n");
+        assert!(fs::read_to_string(staged.join("manifest.json"))
+            .unwrap()
+            .contains("\"entry_point\":\"fixture\""));
+        fs::remove_dir_all(staged).unwrap();
     }
 
     /// The extension name is a single path segment, so it cannot redirect the

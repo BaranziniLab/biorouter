@@ -8,6 +8,9 @@
 //! that only a human clicking a menu could reach. An agent had neither, so it
 //! told the user to paste a password into the chat.
 //!
+//! - [`archive`] is the one archive entry rule, and the one reader and
+//!   writer of a bundle's archive (every Rust installer, the `serve` browser
+//!   installer included).
 //! - [`brxt`] reads a bundle: validate, manifest, extract, `uv sync`.
 //! - [`credentials`] is the secret-safe collection path. Read its header before
 //!   touching anything that carries a value.
@@ -15,6 +18,7 @@
 //! - [`claim`] is what a stopped install leaves on disk, and the only record
 //!   that outlives the process that made it.
 
+pub mod archive;
 pub mod brxt;
 pub mod claim;
 pub mod credentials;

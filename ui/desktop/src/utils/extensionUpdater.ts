@@ -22,7 +22,13 @@ import * as fs from 'fs/promises';
 import { createHash } from 'crypto';
 import { BrowserWindow } from 'electron';
 import AdmZip from 'adm-zip';
-import { assertDistinctZipEntries, extractedFileMatchesEntry, safeExtractZip } from './safeZip';
+import {
+  ExtractedFileMismatch,
+  extractedFileMatchesEntry,
+  readCheckedZip,
+  safeExtractZip,
+  type CheckedZip,
+} from './safeZip';
 import log from './logger';
 import { runProbe } from './dependencyChecker';
 import { biorouterExtensionsDir as sharedExtensionsDir } from './biorouterPaths';
@@ -232,12 +238,15 @@ function refusalKey(installDir: string, sha256: string): string {
 /** A refusal that comes from the published bytes themselves. */
 class BundleRefusal extends Error {}
 
-/** The bundle's own `manifest.json`, parsed, or null when it has none it can read. */
-function readBundleManifest(zip: AdmZip): unknown {
-  const entry = zip.getEntry('manifest.json');
-  if (!entry || entry.isDirectory) return null;
+/**
+ * The bundle's own `manifest.json`, parsed from the checked map (the one entry
+ * the extraction writes there), or null when it has none it can read.
+ */
+function readBundleManifest(checked: CheckedZip): unknown {
+  const entry = checked.file('manifest.json');
+  if (!entry) return null;
   try {
-    return JSON.parse(entry.getData().toString('utf8'));
+    return JSON.parse(entry.data.toString('utf8'));
   } catch {
     return null;
   }
@@ -379,23 +388,20 @@ async function applyUpdate(
         `The download does not match the checksum GitHub published for ${info.assetName}. Nothing was changed.`
       );
     }
-    let zip: AdmZip;
+    let checked: CheckedZip;
     try {
-      zip = new AdmZip(bytes);
-      // Every entry first: one outside the install, or two that could name one
-      // file on disk (`manifest.json` beside `MANIFEST.JSON`, `./manifest.json`
-      // or `manifeſt.json`, where the lookup below would check one and the
-      // extraction install the other). `safeExtractZip` checks again, but
-      // refusing here means a hostile bundle never starts the backup and
-      // restore. A name rule cannot know every disk, so the extracted manifest
-      // is also read back below.
-      assertDistinctZipEntries(zip);
+      // One read, checked whole by the one archive entry rule (`safeZip.ts`):
+      // an entry that is not one plain path, a link, or a second spelling of a
+      // file (`./manifest.json`, `MANIFEST.JSON`, `manifeſt.json`) refuses the
+      // bundle before the backup is taken. The manifest below is read from this
+      // map, and this map is what is extracted and read back.
+      checked = readCheckedZip(new AdmZip(bytes));
     } catch (err) {
       throw new BundleRefusal(`${(err as Error).message}. Nothing was changed.`);
     }
     const mismatch = checkBundleManifest(
       info.installed,
-      readBundleManifest(zip),
+      readBundleManifest(checked),
       info.latestVersion
     );
     if (mismatch) throw new BundleRefusal(`${mismatch} Nothing was changed.`);
@@ -406,13 +412,22 @@ async function applyUpdate(
     backupDir = path.join(backupRoot, 'package');
     await fs.cp(info.installDir, backupDir, { recursive: true, verbatimSymlinks: true });
     backupReady = true;
-    safeExtractZip(zip, info.installDir);
-    // The layer that mirrors no disk's rules. Whatever the extraction left as
-    // `manifest.json` steers every later check (its name picks the registry
-    // row, its entry point is what the next bundle is held to, its repository
-    // is where an unlisted extension's releases come from), so it must be the
-    // bytes checked above, and not another entry the disk merged into it.
-    if (!extractedFileMatchesEntry(zip, info.installDir, 'manifest.json')) {
+    // The layer that mirrors no disk's rules: `safeExtractZip` reads every
+    // file back. Whatever the extraction left as `manifest.json` steers every
+    // later check (its name picks the registry row, its entry point is what the
+    // next bundle is held to, its repository is where an unlisted extension's
+    // releases come from), so it must be the bytes checked above.
+    try {
+      safeExtractZip(checked, info.installDir);
+    } catch (err) {
+      if (err instanceof ExtractedFileMismatch) {
+        throw new BundleRefusal(`${err.message}. The previous version was restored.`);
+      }
+      throw err;
+    }
+    // And once more for the one file every later check reads, after the
+    // extraction returned.
+    if (!extractedFileMatchesEntry(checked, info.installDir, 'manifest.json')) {
       throw new BundleRefusal(
         'The manifest.json the bundle left on disk is not the one that was checked, so another of its entries names the same file. The previous version was restored.'
       );
