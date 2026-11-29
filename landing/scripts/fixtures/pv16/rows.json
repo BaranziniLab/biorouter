@@ -1,0 +1,123 @@
+{
+  "description": "Two synthetic extension rows for PV16 (landing/scripts/check-catalog.mjs). The README.md, NOTICE and manifest.json beside each are what the BRXT adapter kit renders for the row; scripts/brxt-adapter-kit/tests/test_provenance.py holds them to it. Neither extension exists.",
+  "meta": {
+    "copyright": "Copyright 2026 Baranzini Lab, University of California, San Francisco",
+    "kit_version": "1.1.0"
+  },
+  "rows": [
+    {
+      "id": "pv16inhouseagent",
+      "display_name": "Pv16InHouseAgent",
+      "status": "active",
+      "repository": "BaranziniLab/Pv16InHouseAgent",
+      "source": {
+        "origin": "in-house",
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "example/fixture-lib",
+            "display": "fixture-lib",
+            "url": "https://github.com/example/fixture-lib",
+            "path": null,
+            "commit": null,
+            "version": "3.1.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 Fixture Lib Authors",
+            "copyright_note": "a test fixture",
+            "credit": "Fixture Lib Authors",
+            "people": [],
+            "use": ["dependency"],
+            "what": "Python dependency",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
+        "ideas_from": [],
+        "data_and_services": [
+          {
+            "kind": "service",
+            "name": "Fixture API",
+            "url": "https://api.fixture.example",
+            "terms": "Test fixture terms; no service is reached.",
+            "credit": "Fixture Example Org",
+            "cite": null,
+            "how": "read at run time"
+          }
+        ],
+        "references": [],
+        "refused_sources": [],
+        "changes": null,
+        "built_with": "brxt-adapter-kit 1.1.0"
+      },
+      "contributors": [
+        {"name": "Wanjun Gu", "affiliation": "Baranzini Lab, UCSF", "role": "author"},
+        {"name": "Fixture Coauthor", "affiliation": "Baranzini Lab, UCSF", "role": "author"}
+      ]
+    },
+    {
+      "id": "pv16runsagent",
+      "display_name": "Pv16RunsAgent",
+      "status": "active",
+      "repository": "BaranziniLab/Pv16RunsAgent",
+      "source": {
+        "origin": "third-party",
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "example/fixture-program",
+            "display": "Fixture Program",
+            "url": "https://github.com/example/fixture-program",
+            "path": null,
+            "commit": null,
+            "version": "2.0.0",
+            "licence": "Apache-2.0",
+            "copyright": "Copyright 2025 Fixture Program Authors",
+            "copyright_note": "a test fixture",
+            "credit": "Fixture Program Authors",
+            "people": ["Fixture Person"],
+            "use": ["dependency", "launched"],
+            "what": "installed from PyPI and launched by the extension",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "example/fixture-assets",
+            "display": "fixture-assets",
+            "url": "https://github.com/example/fixture-assets",
+            "path": null,
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+            "version": null,
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright (c) 2024, Fixture Assets Contributors",
+            "copyright_note": "a test fixture",
+            "credit": "Fixture Assets Contributors",
+            "people": [],
+            "use": ["bundled"],
+            "what": "icon files shipped in the bundle",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
+        "ideas_from": [],
+        "data_and_services": [],
+        "references": [],
+        "refused_sources": [],
+        "changes": "Packaging only: the lab wrote the extension (launcher, policy and packaging) around the program.",
+        "built_with": null
+      },
+      "contributors": [
+        {"name": "Wanjun Gu", "affiliation": "Baranzini Lab, UCSF", "role": "author"}
+      ]
+    }
+  ]
+}

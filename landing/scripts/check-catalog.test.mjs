@@ -15,16 +15,22 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   checkCatalogs,
   compareRulesMirror,
+  extensionRepoFileUrl,
   extensionRuleItems,
+  fetchBounded,
+  fetchExtensionRepos,
   loadCatalogs,
   mirroredBytes,
   movedEntries,
+  PV16_FILES,
+  provenanceSection,
   readBuiltins,
   ruleExtensionCredits,
+  ruleExtensionRepos,
   skillCardVersions,
 } from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
@@ -676,4 +682,196 @@ test('check-catalog --skills-repo compares the rules copy at source_commit', () 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---- PV16: the extension repositories (opt-in, --remote-repos) ---------------
+// The fixtures under fixtures/pv16/ are what the BRXT adapter kit renders for two
+// synthetic rows (scripts/brxt-adapter-kit/tests/test_provenance.py holds them to
+// it), so the rule is tested against real kit output. No test reaches the network.
+
+const PV16_DIR = join(SCRIPTS, 'fixtures/pv16');
+const PV16_ROWS = JSON.parse(readFileSync(join(PV16_DIR, 'rows.json'), 'utf8')).rows;
+const pv16Row = (id) => clone(PV16_ROWS.find((r) => r.id === id));
+/** { <id>: { 'README.md': { status: 'ok', text }, ... } } from the fixture files; `edit(id, file, text)` may change one. */
+function pv16Files(edit = (id, file, text) => text) {
+  const out = {};
+  for (const row of PV16_ROWS) {
+    out[row.id] = {};
+    for (const file of PV16_FILES) {
+      const text = edit(row.id, file, readFileSync(join(PV16_DIR, row.id, file), 'utf8'));
+      out[row.id][file] = text === null ? { status: 'missing' } : { status: 'ok', text };
+    }
+  }
+  return out;
+}
+const pv16 = (files, rows = PV16_ROWS) => ruleExtensionRepos(rows, files);
+const pv16Subjects = (res) => res.failures.map((f) => f.subject);
+const swap = (id, file, from, to) => (i, f, text) => {
+  if (i !== id || f !== file) return text;
+  assert.ok(text.includes(from), `${id}/${file} holds ${JSON.stringify(from)}`);
+  return text.replace(from, to);
+};
+
+test('PV16 passes on what the kit renders, and every failure is PV16', () => {
+  const res = pv16(pv16Files());
+  assert.deepEqual(res.failures, []);
+  assert.deepEqual(res.warnings, []);
+  const broken = pv16(pv16Files(() => null));
+  assert.ok(broken.failures.length > 0);
+  assert.ok(broken.failures.every((f) => f.rule === 'PV16'));
+});
+
+test('PV16 mutant: a README without the section, or with two (section)', () => {
+  const without = pv16(pv16Files(swap('pv16inhouseagent', 'README.md', '## Provenance and credits', '## Credits')));
+  assert.deepEqual(pv16Subjects(without), ['section:pv16inhouseagent']);
+  const twice = pv16(pv16Files(swap('pv16inhouseagent', 'README.md', '## License', '## Provenance and credits\n\nAgain.\n\n## License')));
+  assert.deepEqual(pv16Subjects(twice), ['section:pv16inhouseagent']);
+});
+
+test('PV16 mutant: a section whose credit line is not the generated one (line)', () => {
+  const res = pv16(pv16Files(swap('pv16runsagent', 'README.md', 'Runs Fixture Program 2.0.0', 'Runs Fixture Program 1.9.0')));
+  assert.deepEqual(pv16Subjects(res), ['line:pv16runsagent']);
+  assert.match(res.failures[0].message, /Runs Fixture Program 2\.0\.0 by Fixture Program Authors/);
+});
+
+test('PV16 mutant: a curator line that is missing from the section (curator)', () => {
+  const moved = (id, f, text) => (id === 'pv16inhouseagent' && f === 'README.md'
+    ? text.replace(`\n${CURATED_BY}\n`, '\n').replace('## License\n', `## License\n\n${CURATED_BY}\n`)
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(moved))), ['curator:pv16inhouseagent']);
+});
+
+test('PV16 mutant: a NOTICE that omits a component, its licence or its copyright line (component)', () => {
+  const notice = readFileSync(join(PV16_DIR, 'pv16runsagent', 'NOTICE'), 'utf8');
+  const block = notice.slice(notice.indexOf('* fixture-assets'), notice.indexOf('Sources, data and services'));
+  const dropped = pv16(pv16Files(swap('pv16runsagent', 'NOTICE', block, '')));
+  assert.deepEqual(pv16Subjects(dropped), ['component:pv16runsagent:example/fixture-assets']);
+  const licence = pv16(pv16Files(swap('pv16runsagent', 'NOTICE', 'Licence: BSD-3-Clause', 'Licence: MIT')));
+  assert.deepEqual(pv16Subjects(licence), ['component:pv16runsagent:example/fixture-assets']);
+  assert.match(licence.failures[0].message, /BSD-3-Clause/);
+  const holder = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Copyright (c) 2026 Fixture Lib Authors', 'Copyright the authors')));
+  assert.deepEqual(pv16Subjects(holder), ['component:pv16inhouseagent:example/fixture-lib']);
+});
+
+test('PV16 mutant: a manifest credits key that disagrees with the row (manifest)', () => {
+  const line = pv16(pv16Files(swap('pv16inhouseagent', 'manifest.json', '"line": "Made by the Baranzini Lab (Wanjun Gu, UCSF)."', '"line": "Made by someone."')));
+  assert.deepEqual(pv16Subjects(line), ['manifest:pv16inhouseagent']);
+  const origin = pv16(pv16Files(swap('pv16runsagent', 'manifest.json', '"origin": "third-party"', '"origin": "in-house"')));
+  assert.deepEqual(pv16Subjects(origin), ['manifest:pv16runsagent']);
+  const notJson = pv16(pv16Files(swap('pv16runsagent', 'manifest.json', '{', '{{')));
+  assert.deepEqual(pv16Subjects(notJson), ['manifest:pv16runsagent']);
+});
+
+test('PV16: a missing README or NOTICE fails, a missing manifest or credits key only warns', () => {
+  const gone = (id, file) => (i, f, text) => (i === id && f === file ? null : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(gone('pv16runsagent', 'README.md')))), ['readme:pv16runsagent']);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(gone('pv16runsagent', 'NOTICE')))), ['notice:pv16runsagent']);
+  const noManifest = pv16(pv16Files(gone('pv16runsagent', 'manifest.json')));
+  assert.deepEqual(noManifest.failures, []);
+  assert.equal(noManifest.warnings.length, 1);
+  const files = pv16Files();
+  files.pv16runsagent['manifest.json'] = { status: 'ok', text: '{"name": "pv16runsagent", "version": "1.0.0"}\n' };
+  assert.deepEqual(pv16(files).failures, []);
+  files.pv16runsagent.NOTICE = { status: 'error', message: 'no answer within 20000 ms' };
+  const failed = pv16(files);
+  assert.deepEqual(pv16Subjects(failed), ['notice:pv16runsagent']);
+  assert.match(failed.failures[0].message, /no answer within/);
+});
+
+test('PV16 reads active rows only, and reads a hand-made section by what it says', () => {
+  const retired = pv16Row('pv16runsagent');
+  retired.status = 'retired';
+  assert.deepEqual(pv16({}, [retired]).failures, []);
+  // A hand-made README: no generated comment, no tables, escaped Markdown in the line.
+  const row = pv16Row('pv16inhouseagent');
+  row.source.origin = 'third-party';
+  row.source.changes = 'Packaging only.';
+  row.source.upstreams[0].display = 'fixture*lib';
+  row.source.upstreams[0].use = ['launched'];
+  const line = creditLine(row, { catalog: 'extensions' });
+  assert.equal(line, 'Runs fixture*lib 3.1.4 by Fixture Lib Authors (MIT); extension by the Baranzini Lab.');
+  const readme = `# Hand made\n\n## Provenance and credits\n\n${line.replace('*', '\\*')}\n\nIt runs fixture-lib.\n\n${CURATED_BY}\n`;
+  const notice = 'Hand made\n\nfixture*lib 3.1.4, launched at run time\nCopyright (c) 2026 Fixture Lib Authors\nMIT\n';
+  const files = { [row.id]: { 'README.md': { status: 'ok', text: readme }, NOTICE: { status: 'ok', text: notice }, 'manifest.json': { status: 'missing' } } };
+  const res = pv16(files, [row]);
+  assert.deepEqual(res.failures, []);
+  assert.equal(provenanceSection(readme).count, 1);
+});
+
+test('PV16 fetches each file over https with a size and a time bound', async () => {
+  const answer = (body, init) => async () => new Response(body, init);
+  assert.deepEqual(await fetchBounded('https://example.test/a', { fetchImpl: answer('hello', { status: 200 }) }), { status: 'ok', text: 'hello' });
+  assert.deepEqual(await fetchBounded('https://example.test/a', { fetchImpl: answer('gone', { status: 404 }) }), { status: 'missing' });
+  assert.equal((await fetchBounded('https://example.test/a', { fetchImpl: answer('boom', { status: 500 }) })).status, 'error');
+  const big = await fetchBounded('https://example.test/a', { fetchImpl: answer('x'.repeat(2048), { status: 200 }), maxBytes: 1024 });
+  assert.equal(big.status, 'error');
+  assert.match(big.message, /1024 bytes/);
+  const declared = await fetchBounded('https://example.test/a', {
+    fetchImpl: answer('small', { status: 200, headers: { 'content-length': '999999' } }),
+    maxBytes: 1024,
+  });
+  assert.equal(declared.status, 'error');
+  const hang = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  const slow = await fetchBounded('https://example.test/a', { fetchImpl: hang, timeoutMs: 50 });
+  assert.equal(slow.status, 'error');
+  assert.match(slow.message, /50 ms/);
+  const stalled = async (url, { signal }) => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('part')); } }), { status: 200 });
+  const stuck = await fetchBounded('https://example.test/a', { fetchImpl: stalled, timeoutMs: 50 });
+  assert.equal(stuck.status, 'error');
+  let called = false;
+  const plain = await fetchBounded('http://example.test/a', { fetchImpl: async () => { called = true; return new Response('x'); } });
+  assert.equal(plain.status, 'error');
+  assert.equal(called, false, 'a plain http address is refused before any request');
+});
+
+test('PV16 reads the default branch of each active row, in the folder the extension is built from', async () => {
+  const rows = CATALOGS.extensions.items;
+  const active = rows.filter((r) => r.status === 'active');
+  const seen = [];
+  const files = await fetchExtensionRepos(rows, { fetchImpl: async (url) => { seen.push(String(url)); return new Response('', { status: 404 }); } });
+  assert.deepEqual(Object.keys(files).sort(), active.map((r) => r.id).sort());
+  assert.equal(seen.length, active.length * PV16_FILES.length);
+  const cdw = rows.find((r) => r.id === 'cdwagent');
+  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/CDWAgent/HEAD/README.md');
+  const gptr = rows.find((r) => r.id === 'gptragent');
+  assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
+  assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));
+  assert.ok(seen.every((u) => u.startsWith('https://raw.githubusercontent.com/')));
+});
+
+/** Runs check-catalog.mjs with the fake fetch preloaded; returns { status, stdout, urls }. */
+function cliWithFakeFetch(mode, ...args) {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-pv16-'));
+  try {
+    const log = join(root, 'fetch.log');
+    writeFileSync(log, '');
+    const r = spawnSync(
+      process.execPath,
+      ['--import', pathToFileURL(join(PV16_DIR, 'fake-fetch.mjs')).href, join(SCRIPTS, 'check-catalog.mjs'), ...args],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PV16_FAKE_FETCH_LOG: log, PV16_FAKE_FETCH_MODE: mode } }
+    );
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, urls: readFileSync(log, 'utf8').split('\n').filter(Boolean) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('PV16 is opt-in: a default run fetches nothing, --remote fetches only the mirror', { skip: !!process.env.LANDING_ROOT }, () => {
+  const plain = cliWithFakeFetch('refuse');
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.deepEqual(plain.urls, []);
+  const remote = cliWithFakeFetch('mirror', '--remote');
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+  assert.equal(remote.urls.length, 2);
+  assert.ok(remote.urls.every((u) => u.startsWith('https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/')));
+  assert.doesNotMatch(remote.stdout, /PV16/);
+});
+
+test('--remote-repos runs PV16 against every active extension repository', { skip: !!process.env.LANDING_ROOT }, () => {
+  const active = CATALOGS.extensions.items.filter((r) => r.status === 'active');
+  const run = cliWithFakeFetch('missing', '--remote-repos');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.urls.length, active.length * PV16_FILES.length);
+  assert.ok(!run.urls.some((u) => u.includes('biorouter-skills')), '--remote-repos alone does not fetch the mirror');
+  for (const row of active) assert.match(run.stdout, new RegExp(`FAIL \\[PV16\\] extension ${row.id}: `));
 });

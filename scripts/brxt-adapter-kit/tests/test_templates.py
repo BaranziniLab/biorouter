@@ -276,6 +276,145 @@ class TombstoneBuild(Rendered):
         self.assertRefused("declares no env_vars")
 
 
+class ProvenanceBuild(Rendered):
+    """PV17: a bundle's README section and NOTICE are what its provenance.json renders."""
+
+    def test_the_rendered_repository_carries_its_record(self):
+        record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["kit_provenance"], 1)
+        self.assertEqual(record["copyright"], "Copyright 2026 Baranzini Lab, University of California, San Francisco")
+        self.assertEqual(record["source"], self.source["provenance"]["source"])
+        self.assertEqual(record["contributors"], self.source["provenance"]["contributors"])
+        readme = (self.root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Provenance and credits\n", readme)
+        self.assertLess(readme.index("## Provenance and credits"), readme.index("## License"))
+        self.assertIn("\nMade by the Baranzini Lab (Wanjun Gu, UCSF).\n", readme)
+        self.assertIn("\nCurated and organized by Wanjun Gu, Baranzini Lab, UCSF.\n", readme)
+        notice = (self.root / "NOTICE").read_text(encoding="utf-8")
+        self.assertTrue(notice.startswith("SampleAgent\nCopyright 2026 Baranzini Lab, University of California, San Francisco\n"))
+        self.assertIn("alpha-client, version 1.2.3, installed as a dependency", notice)
+        self.assertIn("Copyright (c) 2026 Example Alpha Authors", notice)
+        self.assertEqual(self.manifest["credits"], {
+            "origin": "in-house",
+            "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+            "curated_by": "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.",
+        })
+        manifest, files = self.check()
+        self.assertNotIn("provenance.json", {f.relative_to(self.root).as_posix() for f in files})
+
+    def test_an_edited_section_is_refused_with_its_first_difference(self):
+        self.edit("README.md", "| Example Alpha Authors |", "| Someone Else |")
+        with self.assertRaises(SystemExit) as caught:
+            self.check()
+        message = str(caught.exception)
+        self.assertIn("PV17", message)
+        self.assertIn("Provenance and credits section", message)
+        self.assertRegex(message, r"line \d+")
+        self.assertIn("Someone Else", message)
+
+    def test_a_removed_section_is_refused(self):
+        readme = (self.root / "README.md").read_text(encoding="utf-8")
+        start = readme.index("## Provenance and credits")
+        end = readme.index("## License")
+        (self.root / "README.md").write_text(readme[:start] + readme[end:], encoding="utf-8")
+        self.assertRefused("has no '## Provenance and credits' section")
+
+    def test_an_edited_notice_is_refused_with_its_first_difference(self):
+        self.edit("NOTICE", "Licence: MIT", "Licence: GPL-3.0")
+        with self.assertRaises(SystemExit) as caught:
+            self.check()
+        message = str(caught.exception)
+        self.assertIn("NOTICE differs", message)
+        self.assertIn("PV17", message)
+        self.assertIn("GPL-3.0", message)
+
+    def test_a_record_changed_without_rendering_again_is_refused(self):
+        record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
+        record["source"]["upstreams"][0]["credit"] = "Changed Credit"
+        (self.root / "provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        self.assertRefused("PV17")
+
+    def test_an_invalid_record_is_refused(self):
+        record = json.loads((self.root / "provenance.json").read_text(encoding="utf-8"))
+        record["source"]["origin"] = "native"
+        (self.root / "provenance.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        self.assertRefused("provenance.json")
+
+    def test_the_manifest_credits_must_agree(self):
+        self.edit_manifest(lambda m: m["credits"].update(line="Made by someone else."))
+        self.assertRefused("credits")
+        self.edit_manifest(lambda m: m.pop("credits"))
+        self.assertRefused("credits")
+
+
+class LegacyBuild(Rendered):
+    """A spec without a provenance key still renders and builds, with a warning."""
+
+    fixture = "single-adapter.json"
+
+    def test_it_builds_with_a_warning(self):
+        warned = []
+        manifest, files = self.build.check(self.root, None, warn=warned.append)
+        self.assertEqual(len(warned), 1)
+        self.assertIn("provenance.json", warned[0])
+        self.assertIn("PV17", warned[0])
+        self.assertNotIn("credits", manifest)
+        self.assertFalse((self.root / "provenance.json").exists())
+        self.assertNotIn("## Provenance and credits", (self.root / "README.md").read_text(encoding="utf-8"))
+        self.assertEqual((self.root / "NOTICE").read_text(encoding="utf-8"), (
+            "SingleAgent\n"
+            f"Copyright {new_adapter.datetime.date.today().year} Baranzini Lab, University of California, San Francisco\n\n"
+            "Licensed under the Apache License, Version 2.0.\n\n"
+            "Built with the Biorouter BRXT adapter kit 1.1.0 (Apache-2.0), whose\n"
+            "files are vendored under src/singleagent/_kit/ and tests/kit_testing/.\n"
+        ))
+
+    def test_the_generator_warns(self):
+        warnings = new_adapter.source_warnings(self.source)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("provenance", warnings[0])
+        self.assertEqual(new_adapter.source_warnings(load_source("sample-adapter.json")), [])
+
+
+class TombstoneProvenance(Rendered):
+    fixture = "tombstone-adapter.json"
+
+    def test_a_retired_release_carries_the_section_and_says_where_its_content_went(self):
+        readme = (self.root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("## Provenance and credits", readme)
+        self.assertIn("Its content now lives in laboratory-automation-planning.", readme)
+        self.check()
+
+
+class GeneratorProvenance(unittest.TestCase):
+    def test_an_invalid_record_is_refused_by_the_generator(self):
+        source = load_source("sample-adapter.json")
+        source["provenance"]["source"]["origin"] = "native"
+        with self.assertRaises(SystemExit) as caught:
+            new_adapter.plan(source)
+        self.assertIn("provenance", str(caught.exception))
+
+    def test_the_copyright_year_is_taken_from_the_spec(self):
+        source = load_source("sample-adapter.json")
+        source["copyright_year"] = "2025"
+        _, files = new_adapter.plan(source)
+        self.assertIn("Copyright 2025 Baranzini Lab", files["NOTICE"])
+        self.assertEqual(json.loads(files["provenance.json"])["copyright"],
+                         "Copyright 2025 Baranzini Lab, University of California, San Francisco")
+        source["copyright_year"] = "20x5"
+        with self.assertRaises(SystemExit):
+            new_adapter.plan(source)
+
+    def test_the_spec_file_accepts_the_new_keys(self):
+        tmp = Path(tempfile.mkdtemp(prefix="brxt-gen-"))
+        try:
+            path = tmp / "spec.json"
+            path.write_text(json.dumps(load_source("sample-adapter.json")), encoding="utf-8")
+            self.assertIn("provenance", new_adapter.load_source(path))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class GeneratorRules(unittest.TestCase):
     def test_sunset_and_tombstone_skills_must_be_moved_notices(self):
         source = load_source("sunset-adapter.json")

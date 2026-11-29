@@ -17,6 +17,10 @@ It refuses unless:
   credential is declared secret, no secret has a default, and a tombstone
   declares none at all;
 * the vendored kit files match the hashes in _kit/vendored.json;
+* with a provenance.json (PV17), the README's "Provenance and credits" section,
+  NOTICE and manifest.json's credits are exactly what the record renders, and
+  the refusal names the first line that differs. Without one the build goes on
+  with a warning, so an adapter rendered before kit 1.1.0 still builds;
 * the bundled skills are exactly the ones the manifest declares, and every
   skill path in --previous is still present (an in place update never deletes a
   file, so a dropped skill would keep its old text forever);
@@ -40,7 +44,7 @@ import sys
 import tomllib
 import zipfile
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_FILES = ("manifest.json", "README.md", "LICENSE", "NOTICE", "pyproject.toml", "uv.lock")
@@ -90,8 +94,59 @@ def _count_tools(root: Path, package: str) -> list[str]:
         sys.path.remove(str(root / "src"))
 
 
-def check(root: Path, previous: Optional[Path] = None, *, count_tools: bool = True) -> tuple[dict[str, Any], list[Path]]:
-    """Run every rule and return the manifest and the files to bundle."""
+def _warn(message: str) -> None:
+    print(f"build_brxt: warning: {message}", file=sys.stderr)
+
+
+def check_provenance(root: Path, manifest: dict[str, Any], package: str, kit_module: Any, prov: Any, warn: Callable[[str], None]) -> None:
+    """PV17: the README section, NOTICE and manifest credits are what provenance.json renders."""
+
+    record_path = root / "provenance.json"
+    if not record_path.is_file():
+        warn(
+            "provenance.json is missing, so the README's Provenance and credits section and NOTICE are not "
+            "checked (PV17). Add a provenance key to the kit spec and render the repository again before "
+            "the next release."
+        )
+        return
+    if prov is None:
+        raise Refused("provenance.json needs the kit's provenance module (kit 1.1.0 or later). Vendor the kit again.")
+    try:
+        record, copyright_line = prov.load_record_file(record_path.read_text(encoding="utf-8"))
+        section = prov.readme_section((root / "README.md").read_text(encoding="utf-8"))
+    except prov.ProvenanceError as error:
+        raise Refused(f"provenance.json: {error} (PV17).") from None
+    again = "Render the repository again with the kit's bin/new_adapter.py instead of editing the generated text."
+    if section is None:
+        raise Refused(f"README.md has no '{prov.SECTION_HEADING}' section, which provenance.json renders (PV17). {again}")
+    difference = prov.first_difference(prov.render_readme_section(record), section)
+    if difference:
+        raise Refused(f"README.md's Provenance and credits section differs from what provenance.json renders (PV17), {difference}. {again}")
+    notice = prov.render_notice(
+        record,
+        display_name=manifest["display_name"],
+        copyright_line=copyright_line,
+        kit_version=kit_module.KIT_VERSION,
+        package=package,
+    )
+    difference = prov.first_difference(notice, (root / "NOTICE").read_text(encoding="utf-8"))
+    if difference:
+        raise Refused(f"NOTICE differs from what provenance.json renders (PV17), {difference}. {again}")
+    expected = prov.manifest_credits(record)
+    if manifest.get("credits") != expected:
+        raise Refused(f"manifest.json credits must be {json.dumps(expected, ensure_ascii=False)} (PV17), found {json.dumps(manifest.get('credits'), ensure_ascii=False)}. {again}")
+
+
+def check(
+    root: Path,
+    previous: Optional[Path] = None,
+    *,
+    count_tools: bool = True,
+    warn: Optional[Callable[[str], None]] = None,
+) -> tuple[dict[str, Any], list[Path]]:
+    """Run every rule and return the manifest and the files to bundle. Warnings go to `warn` (stderr by default)."""
+
+    warn = warn or _warn
 
     for filename in REQUIRED_FILES:
         if not (root / filename).is_file():
@@ -162,6 +217,13 @@ def check(root: Path, previous: Optional[Path] = None, *, count_tools: bool = Tr
             del sys.modules[cached]
         spec_module = importlib.import_module(f"{package}._kit.spec")
         kit_module = importlib.import_module(f"{package}._kit")
+        try:
+            provenance_module = importlib.import_module(f"{package}._kit.provenance")
+        except ModuleNotFoundError as error:
+            # A kit vendored before 1.1.0 has no provenance module.
+            if error.name != f"{package}._kit.provenance":
+                raise
+            provenance_module = None
         spec = spec_module.load_adapter_spec((source / "adapter.json").read_text(encoding="utf-8"))
     finally:
         sys.path.remove(str(root / "src"))
@@ -196,6 +258,7 @@ def check(root: Path, previous: Optional[Path] = None, *, count_tools: bool = Tr
         path = root / relative
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise Refused(f"vendored kit file {relative} was changed or removed. Vendor the kit again.")
+    check_provenance(root, manifest, package, kit_module, provenance_module, warn)
 
     skills_dir = root / "skills"
     found = sorted(p.parent.name for p in skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []

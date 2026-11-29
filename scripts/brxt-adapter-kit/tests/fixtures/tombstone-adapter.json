@@ -23,5 +23,32 @@
   "skills": [
     {"name": "retired-lab-runs", "form": "moved", "moved_to": "laboratory-automation-planning"},
     {"name": "retired-protocols", "form": "moved", "moved_to": "laboratory-automation-planning"}
-  ]
+  ],
+  "copyright_year": "2026",
+  "provenance": {
+    "source": {
+      "origin": "in-house",
+      "upstreams": [],
+      "ideas_from": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Retired lab service",
+          "url": "https://retired.example",
+          "terms": "Test fixture terms; no service is reached.",
+          "credit": "Retired Example Lab",
+          "cite": null,
+          "how": "called by earlier releases; this release calls no service"
+        }
+      ],
+      "references": [],
+      "refused_sources": [],
+      "changes": null,
+      "content_moved_to": "laboratory-automation-planning",
+      "built_with": "brxt-adapter-kit 1.1.0"
+    },
+    "contributors": [
+      {"name": "Wanjun Gu", "affiliation": "Baranzini Lab, UCSF", "role": "author"}
+    ]
+  }
 }

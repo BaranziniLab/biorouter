@@ -13,8 +13,10 @@ Modules:
 * ``spec``: reads and validates an adapter's ``adapter.json``.
 * ``tools``: the three tool shapes (``<svc>_status``, ``<svc>_get``,
   ``<svc>_write``) and the sunset and tombstone servers.
+* ``provenance``: the adapter's provenance record, and the README section,
+  NOTICE and manifest ``credits`` rendered from it (kit 1.1.0).
 """
 
-KIT_VERSION = "1.0.1"
+KIT_VERSION = "1.1.0"
 
 __all__ = ["KIT_VERSION"]

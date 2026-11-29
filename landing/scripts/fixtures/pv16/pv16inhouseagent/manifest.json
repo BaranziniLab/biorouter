@@ -1,0 +1,9 @@
+{
+  "name": "pv16inhouseagent",
+  "version": "1.0.0",
+  "credits": {
+    "origin": "in-house",
+    "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+    "curated_by": "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
+  }
+}
