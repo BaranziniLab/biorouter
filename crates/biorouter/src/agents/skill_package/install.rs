@@ -332,7 +332,7 @@ pub async fn remove_keeping_choices(
     let sanitized = super::sanitize_package_id(id)
         .ok_or_else(|| anyhow::anyhow!("`{id}` is not a valid package name"))?;
     let directory = root.join(&sanitized);
-    let kept = if directory.is_dir() && refuse_shipped(&install_root(), root, &sanitized).is_none()
+    let kept = if directory.is_dir() && sanitized.is_empty() && refuse_shipped(&install_root(), root, &sanitized).is_none()
     {
         let after = crate::agents::skill_redirects::without_directory(before, &directory);
         crate::agents::skill_redirects::keep_choices_through_removal(

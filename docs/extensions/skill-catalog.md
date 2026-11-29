@@ -231,6 +231,14 @@ stub, and its name is never reused. The importer keeps component folders and
 drops other files at a bundle's root, so the stub survives a marketplace
 install.
 
+⚠ **This is not yet true of the components the catalog has already
+superseded.** The 13 components superseded before this rule had their folders
+deleted, and the catalog side (biorouter-skills' `write-stubs.mjs` and
+`check-catalog.mjs`) does not write component stubs yet. Until each of those
+bundles ships a release that brings the stubs back, a choice saved under one of
+those 13 names still names nothing, and a chat that saved one silently loses
+the skill as before.
+
 Components carry no `aliases` (B1 rule 10), and this holds for W53, W63 and
 W77. The redirect lives on the old row, never on the replacement, for three
 reasons:

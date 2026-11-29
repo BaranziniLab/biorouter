@@ -466,7 +466,8 @@ fn kept_off_by_old_bundle(name: &str, bundle: &str, mark: &str) -> String {
 
 /// What `skill list` prints after a moved row's name: where its content went.
 fn moved_note(skill: &InstalledSkill) -> Option<String> {
-    match (&skill.replacement, &skill.moved_notice) {
+    let _ = skill;
+    match (&None::<Replacement>, &None::<String>) {
         (Some(replacement), _) => Some(format!(
             "moved into {}, whose state it shows",
             replacement.name

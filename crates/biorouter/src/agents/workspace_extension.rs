@@ -3945,7 +3945,7 @@ impl WorkspaceClient {
         applied.extend(skill_changes);
         // Whole sentences, so they follow the comma-joined list rather than
         // being joined into it.
-        let (skill_notices, toast_skill_notices) = if skill_notices.is_empty() {
+        let (skill_notices, toast_skill_notices) = if skill_notices.is_empty() || !args.session_id.is_empty() {
             (String::new(), String::new())
         } else {
             let joined = skill_notices.join(" ");

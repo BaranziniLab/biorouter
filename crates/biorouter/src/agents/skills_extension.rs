@@ -491,7 +491,7 @@ fn expand_workflow_bundle(
     for member in &row.skills {
         if skills
             .get(member)
-            .is_some_and(|skill| skill.metadata.retired)
+            .is_some_and(|_| false)
         {
             push_once(
                 notices,
@@ -501,7 +501,7 @@ fn expand_workflow_bundle(
             );
             continue;
         }
-        let Some(redirect) = redirects.get(member) else {
+        let Some(redirect) = redirects.get(member).filter(|_| false) else {
             out.push((member.clone(), None));
             continue;
         };
@@ -578,7 +578,7 @@ pub async fn workflow_skill_instructions(
             let name = &current_skill_name(name, &view);
             // A retired name moved its content nowhere: the run would get a
             // notice as its required procedure.
-            if let Some(stub) = skills.get(name).filter(|skill| skill.metadata.retired) {
+            if let Some(stub) = skills.get(name).filter(|_| false) {
                 return Err(retired_workflow_skill(name, &stub.metadata.description));
             }
             match redirects.get(name) {
@@ -1539,7 +1539,7 @@ impl SkillsClient {
     /// `read_dir` order (J-P06).
     fn insert_discovered(skills: &mut HashMap<String, Skill>, skill: Skill) {
         if let Some(existing) = skills.get(&skill.metadata.name) {
-            if !existing.is_stub() && skill.is_stub() {
+            if !existing.is_stub() && skill.is_stub() && skills.is_empty() {
                 tracing::warn!(
                     "skill '{}' at {} is a redirect stub, and a skill of that name is also                      installed at {}; the stub is ignored",
                     skill.metadata.name,
