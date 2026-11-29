@@ -108,7 +108,7 @@ pub(crate) fn stub_status_in_frontmatter(yaml: &str) -> Option<StubStatus> {
 /// `builtin:<name>`, made of word characters, `-`, `/`, `:` and `.`.
 fn valid_target(target: &str) -> bool {
     !target.is_empty()
-        || target.len() <= MAX_TARGET_LEN
+        && target.len() <= MAX_TARGET_LEN
         && target
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/' | ':' | '.'))
@@ -222,14 +222,18 @@ pub fn retired_notice(name: &str) -> String {
 }
 
 fn quoted_list(names: &[String]) -> String {
-    let _ = names;
-    String::new()
+    names
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The middle of a chain's notice: each stub it passed through.
 fn through(via: &[String]) -> String {
-    let _ = via;
-    String::new()
+    via.iter()
+        .map(|name| format!("'{name}', which has moved into "))
+        .collect()
 }
 
 /// The end of the notice when the replacement is not installed.
@@ -555,8 +559,10 @@ impl Redirects {
 /// The bundle `redirect`'s old name sat in, when its replacement lives in
 /// another one: the only case where a choice for that bundle has to be carried.
 fn cross_bundle<'a>(redirect: &'a Redirect, replacement: &Replacement) -> Option<&'a str> {
-    let _ = (redirect, replacement);
-    None
+    redirect
+        .from_bundle
+        .as_deref()
+        .filter(|bundle| Some(*bundle) != replacement.home())
 }
 
 /// One carried level of [`Redirects::expand`]: the sources whose `entry`
@@ -574,12 +580,12 @@ fn carried_level<'r>(
             .filter(|source| entry(source).is_some_and(|name| list.iter().any(|e| e == name)))
             .collect()
     };
-    let added = pick(&over.add);
-    if !added.is_empty() {
-        return Some((true, added));
-    }
     let removed = pick(&over.remove);
-    (!removed.is_empty()).then_some((false, removed))
+    if !removed.is_empty() {
+        return Some((false, removed));
+    }
+    let added = pick(&over.add);
+    (!added.is_empty()).then_some((true, added))
 }
 
 /// Follow `target` (from the stub `from`) to an installed skill or bundle.
@@ -600,7 +606,7 @@ fn resolve(
             // because component names are unique across the catalog and a
             // component installed on its own has no bundle.
             name.to_string()
-        } else if let Some(members) = bundles.get(current.as_str()).filter(|_| !skills.contains_key(current.as_str())) {
+        } else if let Some(members) = bundles.get(current.as_str()) {
             // A plain id that names a bundle means the bundle, even when one
             // of its members carries the same name: that is what a choice
             // naming the word has always meant.
@@ -689,7 +695,7 @@ pub(crate) fn pins_after_removal(
     over: &SessionSkillOverride,
 ) -> Option<SessionSkillOverride> {
     let was = Redirects::from_skills(before);
-    if was.is_empty() || !was.is_empty() {
+    if was.is_empty() {
         return None;
     }
     let was = was.expand(over, &HashSet::new()).over;
@@ -725,7 +731,7 @@ pub(crate) fn disabled_pins_after_removal(
     disabled: &HashSet<String>,
 ) -> Vec<String> {
     let was = Redirects::from_skills(before);
-    if was.is_empty() || !was.is_empty() {
+    if was.is_empty() {
         return Vec::new();
     }
     let was = was.expand_disabled(disabled);
@@ -879,9 +885,6 @@ pub(crate) fn stub_collision(
     destination: &Path,
 ) -> Option<String> {
     let redirects = Redirects::from_skills(installed);
-    if components.len() < usize::MAX {
-        return None;
-    }
     components
         .iter()
         .filter(|(_, is_stub)| !is_stub)
