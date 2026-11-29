@@ -690,6 +690,90 @@ async fn a_background_read_only_spawn_reports_its_folder_check_to_the_parent() {
     );
 }
 
+/// Every preset on the supervised background path, the one every
+/// model-facing spawn takes: the parent's immediate answer names the preset,
+/// the child is told it, and the child's model is offered what the preset
+/// allows and nothing more. Only the verifier's result carries a folder check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial(workspace_services)]
+async fn every_preset_holds_on_the_background_path() {
+    type Allowed = fn(&[String]) -> bool;
+    let cases: [(Value, &str, &str, Allowed); 3] = [
+        (
+            json!({ "instructions": "Review this paragraph: ...", "preset": "no_tools" }),
+            "Preset no_tools",
+            "(the no_tools preset)",
+            |offered| offered.is_empty(),
+        ),
+        (
+            json!({
+                "instructions": "Find the chat where we chose the cohort.",
+                "preset": "only_extensions",
+                "extensions": ["Chat Recall"],
+            }),
+            "Preset only_extensions",
+            "(the only_extensions preset)",
+            |offered| {
+                offered.iter().any(|name| is_chat_recall_tool(name))
+                    && offered.iter().all(|name| is_chat_recall_tool(name))
+            },
+        ),
+        (
+            json!({ "instructions": "Check the claims in notes.md.", "preset": "read_only" }),
+            "Preset read_only",
+            "(the read_only preset)",
+            |offered| {
+                offered.iter().any(|name| is_chat_recall_tool(name))
+                    && offered.iter().all(|name| {
+                        !is_todo_tool(name)
+                            && (!is_platform_tool(name) || name == "platform__read_session_blob")
+                    })
+            },
+        ),
+    ];
+    for (body, parent_note, child_note, allowed) in cases {
+        let working = tempfile::TempDir::new().unwrap();
+        let child = Arc::new(ScriptedChild::default());
+        let spawned = spawn_with(
+            child.clone(),
+            body.clone(),
+            working.path(),
+            Setup {
+                background: true,
+                ..Setup::default()
+            },
+        )
+        .await;
+        let started = spawned
+            .result
+            .unwrap_or_else(|error| panic!("{body}: the background spawn starts: {error:?}"));
+        assert!(
+            text_of(&started).contains(parent_note),
+            "{body}: the parent is told the preset: {}",
+            text_of(&started)
+        );
+        let settled = spawned.background.expect("the handle settled");
+        assert_eq!(
+            settled.folder_check.is_some(),
+            body["preset"] == "read_only",
+            "{body}: only the verifier's result carries a folder check"
+        );
+        let offered = child.first_offer();
+        assert!(allowed(&offered), "{body}: offered {offered:?}");
+        let system = child
+            .systems
+            .lock()
+            .unwrap()
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            system.contains(child_note),
+            "{body}: the child is told its preset: {system}"
+        );
+    }
+}
+
 /// Door 1, failing first: a child holding the Extension Manager cannot turn
 /// an extension on with `manage_extensions`. Without the presets the call
 /// reaches the extension's start (and fails only because the fixture's

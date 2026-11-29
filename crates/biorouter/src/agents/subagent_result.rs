@@ -329,9 +329,9 @@ pub struct SubagentResult {
     pub decisions: Option<String>,
     /// J-P03: a read-only verifier's working folder, compared before and after
     /// its run by the chat that started it. `None` for every other child.
-    #[serde(skip_serializing_if = "Option::is_none")]
     /// Boxed for the reason `stopped_by_monitor` is: it is rare, and this
     /// envelope rides by value in several enums.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_check: Option<Box<crate::agents::subagent_presets::FolderCheck>>,
 }
 
