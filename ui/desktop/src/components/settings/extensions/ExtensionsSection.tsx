@@ -15,6 +15,7 @@ import {
 import { toastService } from '../../../toasts';
 import type { ExtensionConfig, ProviderTier } from '../../../api/types.gen';
 import { catalogFreshnessLine, loadRegistry, type RegistryLoad } from '../../baam/registry';
+import { extensionCredit, useMarketplaceCredits } from '../../baam/credits';
 import { EXTENSION_MODAL_COPY, EXTENSION_ROW_COPY } from './copy';
 import { EXTENSIONS_COPY } from '../../extensions/copy';
 
@@ -107,6 +108,8 @@ export default function ExtensionsSection({
    * twenty, which is exactly why `defaultProvider` above is passed through too.
    */
   const [catalog, setCatalog] = useState<RegistryLoad | null>(null);
+  // The BAAM credit lines, once for the screen like the catalogue (`baam/credits.ts`).
+  const credits = useMarketplaceCredits();
   useEffect(() => {
     let cancelled = false;
     loadRegistry()
@@ -371,6 +374,7 @@ export default function ExtensionsSection({
         searchTerm={searchTerm}
         defaultProvider={defaultProvider}
         catalog={catalog}
+        credits={credits}
         // §10.2's staleness line. The provenance under every row is only as good as the
         // catalogue it was read from, so how old that catalogue is belongs on the same screen,
         // once, in the first heading's help.
@@ -389,6 +393,7 @@ export default function ExtensionsSection({
           modalType={'edit'}
           startAtRemoval={startAtRemoval}
           onCloseAutoFocus={returnFocusToRow}
+          credit={extensionCredit(credits, catalog?.registry, selectedExtension.name)}
         />
       )}
 

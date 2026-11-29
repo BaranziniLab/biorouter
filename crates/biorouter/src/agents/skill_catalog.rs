@@ -61,9 +61,11 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use super::session_skills::{OverrideMatch, SessionSkillOverride};
+use super::skill_credits::SkillCredit;
 use super::skill_redirects::{CarriedChoice, Expanded, Redirects};
 use super::skills_extension::{self, Skill};
 use crate::config::paths::Paths;
+use crate::marketplace_credits::CreditOrigin;
 
 /// Which of the five kinds of root a skill came from.
 ///
@@ -300,6 +302,22 @@ pub struct CatalogSkill {
     /// not on an old name's row that mirrors it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_off_by: Vec<String>,
+    /// `metadata.origin` in the skill's front matter, when it is one of the
+    /// four (`skill_credits`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<CreditOrigin>,
+    /// `metadata.credit`: the credit line, in the BAAM page's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit: Option<String>,
+    /// `metadata.curated_by`, when the file states a curator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curated_by: Option<String>,
+    /// The item's `PROVENANCE.md`, when it is a regular file: the skill's own
+    /// folder, else, for a bundle member, the bundle's. What the interface's
+    /// "Show provenance" opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub credits_file: Option<PathBuf>,
 }
 
 /// A directory of skills installed and removed as one unit.
@@ -343,6 +361,21 @@ pub struct CatalogBundle {
     /// `CatalogSkill::kept_off_by`, for a bundle that replaced a skill.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_off_by: Vec<String>,
+    /// The origin its members' front matter agrees on ([`agreed_credit`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<CreditOrigin>,
+    /// The credit line its members' front matter agrees on. Absent when they
+    /// differ, as in a bundle with components written for Biorouter: the
+    /// interface then uses the BAAM catalog's line for the bundle's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit: Option<String>,
+    /// The curator line its members agree on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curated_by: Option<String>,
+    /// The bundle folder's `PROVENANCE.md`, when it is a regular file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub credits_file: Option<PathBuf>,
 }
 
 /// The part of an installed package's record the interface needs. The full
@@ -476,6 +509,9 @@ pub struct SkillCatalog {
     bundles: BTreeMap<(PathBuf, String), BundleRecord>,
     /// Source per root path, for attributing a skill to where it came from.
     root_sources: HashMap<PathBuf, SkillSource>,
+    /// Each skill's own folder's `PROVENANCE.md`, by frontmatter name, looked
+    /// up once per scan.
+    credits_files: HashMap<String, PathBuf>,
     /// (path, mtime) pairs whose change means this snapshot is stale.
     watched: Vec<(PathBuf, Option<SystemTime>)>,
 }
@@ -486,6 +522,42 @@ struct BundleRecord {
     source_root: PathBuf,
     members: Vec<String>,
     package: Option<PackageSummary>,
+    /// The bundle folder's `PROVENANCE.md`, looked up once per scan.
+    credits_file: Option<PathBuf>,
+}
+
+/// The file every item folder of the BAAM skills repository carries from
+/// format 2 on: the item's human-readable provenance and credits record.
+pub const CREDITS_RECORD_FILE: &str = "PROVENANCE.md";
+
+/// `<folder>/PROVENANCE.md` when it is a regular file. A symbolic link is not
+/// one: the side panel refuses to preview a link, so offering it would offer
+/// an action that fails.
+fn credits_record_in(folder: &Path) -> Option<PathBuf> {
+    let path = folder.join(CREDITS_RECORD_FILE);
+    std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(|meta| meta.file_type().is_file())
+        .map(|_| path)
+}
+
+/// The credit a bundle's members agree on: every member that states a credit
+/// states the same origin, line and curator, and at least one states one.
+/// `None` when they differ or none states one, so a bundle never shows one
+/// component's credit as the whole bundle's.
+fn agreed_credit<'a>(members: impl Iterator<Item = &'a Skill>) -> Option<SkillCredit> {
+    let mut agreed: Option<SkillCredit> = None;
+    for member in members {
+        let Some(credit) = member.metadata.credit.as_ref() else {
+            continue;
+        };
+        match &agreed {
+            None => agreed = Some(credit.clone()),
+            Some(seen) if seen == credit => {}
+            Some(_) => return None,
+        }
+    }
+    agreed
 }
 
 impl SkillCatalog {
@@ -515,6 +587,7 @@ impl SkillCatalog {
             let key = (skill.source_root.clone(), bundle_name);
             let entry = bundles.entry(key).or_insert_with(|| BundleRecord {
                 package: read_package_record(&directory),
+                credits_file: credits_record_in(&directory),
                 directory,
                 source_root: skill.source_root.clone(),
                 members: Vec::new(),
@@ -558,12 +631,20 @@ impl SkillCatalog {
             })
             .collect();
 
+        let credits_files = skills
+            .iter()
+            .filter_map(|(name, skill)| {
+                credits_record_in(&skill.directory).map(|path| (name.clone(), path))
+            })
+            .collect();
+
         Self {
             generation,
             roots,
             skills: Arc::new(skills),
             bundles,
             root_sources,
+            credits_files,
             watched,
         }
     }
@@ -608,6 +689,16 @@ impl SkillCatalog {
             .map(|skill| {
                 let name = &skill.metadata.name;
                 let state = composition.state(name, skill.bundle_name.as_deref());
+                let credit = skill.metadata.credit.clone().unwrap_or_default();
+                // The skill's own record, else its bundle's: a bundle's
+                // components share the one PROVENANCE.md at the bundle root.
+                let credits_file = self.credits_files.get(name).cloned().or_else(|| {
+                    let bundle = skill.bundle_name.as_ref()?;
+                    self.bundles
+                        .get(&(skill.source_root.clone(), bundle.clone()))?
+                        .credits_file
+                        .clone()
+                });
                 CatalogSkill {
                     name: name.clone(),
                     description: skill.metadata.description.clone(),
@@ -625,6 +716,10 @@ impl SkillCatalog {
                         .map(|replacement| replacement.name.clone()),
                     carried: composition.carried(name),
                     kept_off_by: composition.kept_off_by(name),
+                    origin: credit.origin,
+                    credit: credit.credit,
+                    curated_by: credit.curated_by,
+                    credits_file,
                 }
             })
             .collect();
@@ -635,6 +730,17 @@ impl SkillCatalog {
             .iter()
             .map(|((_, name), record)| {
                 let state = composition.state(name, None);
+                let credit = agreed_credit(
+                    record
+                        .members
+                        .iter()
+                        .filter_map(|member| self.skills.get(member))
+                        .filter(|member| {
+                            member.source_root == record.source_root
+                                && member.bundle_name.as_deref() == Some(name.as_str())
+                        }),
+                )
+                .unwrap_or_default();
                 CatalogBundle {
                     name: name.clone(),
                     display_name: record
@@ -657,6 +763,10 @@ impl SkillCatalog {
                     builtin: name == skills_extension::KNOWLEDGE_BUNDLE,
                     state,
                     kept_off_by: composition.kept_off_by(name),
+                    origin: credit.origin,
+                    credit: credit.credit,
+                    curated_by: credit.curated_by,
+                    credits_file: record.credits_file.clone(),
                 }
             })
             .collect();
@@ -1116,6 +1226,117 @@ mod tests {
         assert_eq!(bundles[0].skills, vec!["alpha", "beta"]);
         assert!(view.skills.iter().any(|s| s.name == "solo"));
         assert!(!view.skills.iter().any(|s| s.name == "broken"));
+    }
+
+    fn write_credited_skill(root: &Path, relative: &str, name: &str, origin: &str, credit: &str) {
+        let dir = root.join(relative);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: d\nmetadata:\n  version: \"1.0.0\"\n  origin: \"{origin}\"\n  credit: \"{credit}\"\n  curated_by: \"Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.\"\n---\n\nBody.\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
+    const FROM: &str =
+        "From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.";
+
+    #[test]
+    fn a_skills_front_matter_credit_and_record_reach_its_row() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        write_credited_skill(&root, "solo", "solo", "in-house", MADE);
+        fs::write(
+            root.join("solo").join(CREDITS_RECORD_FILE),
+            "# Provenance\n",
+        )
+        .unwrap();
+        write_skill(&root, "plain", "plain", "No credit");
+
+        let view = SkillCatalog::scan(vec![root_at(&root, biorouter_root())], 1)
+            .view(&SessionSkillOverride::default());
+        let solo = view.skills.iter().find(|s| s.name == "solo").unwrap();
+        assert_eq!(solo.origin, Some(CreditOrigin::InHouse));
+        assert_eq!(solo.credit.as_deref(), Some(MADE));
+        assert_eq!(
+            solo.curated_by.as_deref(),
+            Some("Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.")
+        );
+        assert_eq!(
+            solo.credits_file.as_deref(),
+            Some(root.join("solo").join(CREDITS_RECORD_FILE).as_path())
+        );
+
+        let plain = view.skills.iter().find(|s| s.name == "plain").unwrap();
+        assert_eq!((plain.origin, plain.credit.as_ref()), (None, None));
+        assert_eq!(plain.credits_file, None);
+        // Absent fields are not serialized, so an unchanged skill's JSON is unchanged.
+        let json = serde_json::to_value(plain).unwrap();
+        for key in ["origin", "credit", "curatedBy", "creditsFile"] {
+            assert!(json.get(key).is_none(), "{key}");
+        }
+        assert_eq!(
+            serde_json::to_value(solo).unwrap()["origin"],
+            serde_json::json!("in-house")
+        );
+    }
+
+    #[test]
+    fn a_bundle_states_the_credit_its_members_agree_on_and_its_own_record() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        write_credited_skill(&root, "agree/one", "agree-one", "third-party", FROM);
+        write_credited_skill(&root, "agree/two", "agree-two", "third-party", FROM);
+        write_skill(&root, "agree/three", "agree-three", "Says nothing");
+        fs::write(
+            root.join("agree").join(CREDITS_RECORD_FILE),
+            "# Provenance\n",
+        )
+        .unwrap();
+        write_credited_skill(&root, "mixed/copied", "mixed-copied", "third-party", FROM);
+        write_credited_skill(&root, "mixed/ours", "mixed-ours", "in-house", MADE);
+
+        let view = SkillCatalog::scan(vec![root_at(&root, biorouter_root())], 1)
+            .view(&SessionSkillOverride::default());
+        let bundle = |name: &str| view.bundles.iter().find(|b| b.name == name).unwrap();
+
+        let agree = bundle("agree");
+        assert_eq!(agree.origin, Some(CreditOrigin::ThirdParty));
+        assert_eq!(agree.credit.as_deref(), Some(FROM));
+        let record = root.join("agree").join(CREDITS_RECORD_FILE);
+        assert_eq!(agree.credits_file.as_deref(), Some(record.as_path()));
+        // A member with no record of its own points at its bundle's.
+        let member = view
+            .skills
+            .iter()
+            .find(|s| s.name == "agree-three")
+            .unwrap();
+        assert_eq!(member.credits_file.as_deref(), Some(record.as_path()));
+        assert_eq!(member.credit, None, "the member's own file states nothing");
+
+        // Components that differ: the bundle states no credit of its own.
+        let mixed = bundle("mixed");
+        assert_eq!((mixed.origin, mixed.credit.as_ref()), (None, None));
+        assert_eq!(mixed.credits_file, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_record_is_not_offered() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        write_skill(&root, "linked", "linked", "A skill");
+        let elsewhere = temp.path().join("elsewhere.md");
+        fs::write(&elsewhere, "# Provenance\n").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("linked").join(CREDITS_RECORD_FILE))
+            .unwrap();
+        let view = SkillCatalog::scan(vec![root_at(&root, biorouter_root())], 1)
+            .view(&SessionSkillOverride::default());
+        let linked = view.skills.iter().find(|s| s.name == "linked").unwrap();
+        assert_eq!(linked.credits_file, None);
     }
 
     #[test]

@@ -138,12 +138,12 @@ function serve(view: Partial<CatalogView>) {
 
 /** The row the modal renders for one registry entry. */
 function row(name: string) {
-  const label = screen
+  const row = screen
     .getAllByText(name)
-    .map((node) => node.closest('label'))
-    .find((node): node is HTMLLabelElement => node !== null);
-  if (!label) throw new Error(`no Browse skills row for ${name}`);
-  return label;
+    .map((node) => node.closest<HTMLElement>('[data-marketplace-row]'))
+    .find((node): node is HTMLElement => node !== null);
+  if (!row) throw new Error(`no Browse skills row for ${name}`);
+  return row;
 }
 
 /** Wait for the Biorouter group to list `count` entries. */

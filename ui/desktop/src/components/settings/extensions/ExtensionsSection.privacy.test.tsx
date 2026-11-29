@@ -26,6 +26,13 @@ const mocks = vi.hoisted(() => ({
   deleteExtension: vi.fn(async () => undefined),
 }));
 
+// The credit lines have their own suite (`baam/creditSurfaces.test.tsx`); here they stay
+// absent, so this spec sees what it saw before them and asks the daemon nothing.
+vi.mock('../../baam/credits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../baam/credits')>()),
+  useMarketplaceCredits: () => null,
+}));
+
 vi.mock('../../ConfigContext', () => ({
   useConfig: () => ({
     extensionsList: mocks.extensionsList,

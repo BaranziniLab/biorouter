@@ -88,6 +88,7 @@ pub mod session_extensions;
 // machine-wide `skills-config.json`.
 pub mod session_skills;
 pub mod skill_catalog;
+pub mod skill_credits;
 pub mod skill_package;
 pub mod skill_redirects;
 // Item 7: what a turn the user stopped leaves in the transcript — the prose it

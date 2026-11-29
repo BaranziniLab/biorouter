@@ -1,6 +1,10 @@
 ---
 name: office-word
 description: Read, create, and edit Word documents when a request names Word, DOCX, .docx, or a Word report, memo, letter, or template. Load only for a relevant document task.
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Word documents

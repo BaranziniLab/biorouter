@@ -2,6 +2,10 @@
 name: develop-biorouter
 description: "Guide for working on the Biorouter application itself: the Rust workspace and Electron/React desktop layout, where the agent loop, providers, extensions, sessions and UI code live, the build/test/lint commands, the OpenAPI regeneration step that server changes require, and the checks CI gates on. Load this skill whenever the user wants to build, change, debug, test, or review Biorouter's own source code, as opposed to authoring a skill (develop-biorouter-skill) or packaging an extension (develop-biorouter-extension)."
 user-invocable: true
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Developing Biorouter

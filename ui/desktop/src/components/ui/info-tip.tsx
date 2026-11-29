@@ -103,6 +103,22 @@ export const INFO_TIP_HOST_CONTROL_SELECTOR = [
 ].join(', ');
 
 /**
+ * For a row whose own click toggles or opens something (the InfoTip rule above: a row's
+ * click-to-toggle handler ignores events from the glyph): whether a click that reached the row
+ * is the row's own. It is not when it landed on a control inside the row (its checkbox, its
+ * disclosure button, an InfoTip's glyph), which does its own job, nor when it came from a
+ * portaled surface (an InfoTip's open tip, a menu), which React's tree carries to the row but
+ * which is not inside it on the page.
+ */
+export function isTheRowsOwnClick(event: React.MouseEvent<HTMLElement>): boolean {
+  const row = event.currentTarget;
+  const target = event.target;
+  if (!(target instanceof Element) || !row.contains(target)) return false;
+  const control = target.closest(INFO_TIP_HOST_CONTROL_SELECTOR);
+  return !control || control === row || !row.contains(control);
+}
+
+/**
  * For a component that may be drawn inside another control (a badge in a model chip or a picker
  * row): `inside` turns true once its node is found inside one of
  * {@link INFO_TIP_HOST_CONTROL_SELECTOR}, and the component then draws itself without an InfoTip,
