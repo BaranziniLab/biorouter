@@ -872,7 +872,7 @@ async fn another_chat_cannot_add_tools_to_a_preset_child() {
         arguments.as_object().cloned(),
         crate::agents::mcp_client::McpMeta::new(
             spawned.parent.clone(),
-            crate::privacy::CallCapability::public_enforced(),
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true),
         ),
         CancellationToken::new(),
     )

@@ -237,7 +237,7 @@ async fn a_clamped_managers_dispatch_refuses_every_tool_outside_the_clamp() {
         .dispatch_tool_call(
             &session.id,
             call("lab__write_row"),
-            crate::privacy::CallCapability::public_enforced(),
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true),
             CancellationToken::new(),
         )
         .await
@@ -254,7 +254,7 @@ async fn a_clamped_managers_dispatch_refuses_every_tool_outside_the_clamp() {
         .dispatch_tool_call(
             &session.id,
             call("lab__search"),
-            crate::privacy::CallCapability::public_enforced(),
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true),
             CancellationToken::new(),
         )
         .await
