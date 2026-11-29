@@ -1587,6 +1587,20 @@
               "Andrey Fedorov",
               "Steve Pieper"
             ],
+            "people_basis": [
+              {
+                "name": "Andrey Fedorov",
+                "basis": "file-author",
+                "commit": "eecff5de2765e1c3f4cfa2636ff507cfe8636a2e",
+                "file": "src/idc_api/mcp/server.py"
+              },
+              {
+                "name": "Steve Pieper",
+                "basis": "file-author",
+                "commit": "d8c2a8688b356fd120d6f4555293e4d3f9984498",
+                "file": "src/idc_api/rest/app.py"
+              }
+            ],
             "use": [
               "text",
               "hosted"
@@ -1714,7 +1728,7 @@
             "kind": "service",
             "name": "OpenAlex API",
             "url": "https://openalex.org",
-            "terms": "OpenAlex data is under CC0, in the public domain (attribution appreciated, not required); free API use is capped at 100,000 credits a day and 100 requests a second, more on a paid plan (OpenAlex's documentation source, ourresearch/openalex-docs license.md and how-to-use-the-api/rate-limits-and-authentication.md at 8cec9db, read 2026-11-27)",
+            "terms": "OpenAlex releases every record under CC0, in the public domain; a free account's API key gets $1 of API usage a day and calls without a key get $0.10 a day, and the API takes up to 10 requests a second without a key and 30 with a free key (OpenAlex's help pages https://help.openalex.org/access/pricing.md, https://help.openalex.org/access/example-costs.md and https://help.openalex.org/api/authentication.md, read 2026-11-28)",
             "credit": "OurResearch",
             "cite": null,
             "how": "read at run time"
@@ -1741,7 +1755,7 @@
             "kind": "service",
             "name": "bioRxiv and medRxiv API (api.biorxiv.org)",
             "url": "https://api.biorxiv.org",
-            "terms": "The API page states no terms of service; every record it returns carries its preprint's own licence, which governs reuse of that preprint (https://api.biorxiv.org/, read 2026-11-27)",
+            "terms": "The API page states no terms of use; the metadata it returns for each preprint includes its license (https://api.biorxiv.org/, read 2026-11-28)",
             "credit": "Cold Spring Harbor Laboratory",
             "cite": null,
             "how": "read at run time"
@@ -1750,7 +1764,7 @@
             "kind": "service",
             "name": "Unpaywall API v2",
             "url": "https://unpaywall.org",
-            "terms": "Not read: unpaywall.org's pages render only in a browser, and the API root (https://api.unpaywall.org/v2) names only its documentation page, whose terms were not read (checked 2026-11-27)",
+            "terms": "Unpaywall runs on the OpenAlex database and gives the same data in its own record format; its REST API looks up one DOI a call, with an email address in the request, and its data feed is for subscribers (OpenAlex's help page https://help.openalex.org/access/unpaywall.md, read 2026-11-28); OpenAlex releases every record of that data under CC0 (https://help.openalex.org/access/pricing.md)",
             "credit": "OurResearch",
             "cite": null,
             "how": "read at run time"
@@ -1941,6 +1955,14 @@
             "credit": "Helena Bioinformatics",
             "people": [
               "Vladimir Mitev"
+            ],
+            "people_basis": [
+              {
+                "name": "Vladimir Mitev",
+                "basis": "file-author",
+                "commit": "82e4f3802a908166424530f0989a7f7e20222ecb",
+                "file": "src/folklore_mcp_service/case_tools/data/phase1-export-contract.json"
+              }
             ],
             "use": [
               "bundled-modified"
@@ -3728,7 +3750,7 @@
             "kind": "service",
             "name": "bioRxiv and medRxiv API (api.biorxiv.org)",
             "url": "https://api.biorxiv.org",
-            "terms": "The API page states no terms of service; every record it returns carries its preprint's own licence, which governs reuse of that preprint (https://api.biorxiv.org/, read 2026-11-27)",
+            "terms": "The API page states no terms of use; the metadata it returns for each preprint includes its license (https://api.biorxiv.org/, read 2026-11-28)",
             "credit": "Cold Spring Harbor Laboratory",
             "cite": null,
             "how": "called at run time by 0.1.0, the last version that called a service; 0.2.0 calls none"
@@ -3746,7 +3768,7 @@
             "kind": "service",
             "name": "OpenAlex API (api.openalex.org)",
             "url": "https://api.openalex.org",
-            "terms": "OpenAlex data is under CC0, in the public domain (attribution appreciated, not required); free API use is capped at 100,000 credits a day and 100 requests a second, more on a paid plan (OpenAlex's documentation source, ourresearch/openalex-docs license.md and how-to-use-the-api/rate-limits-and-authentication.md at 8cec9db, read 2026-11-27)",
+            "terms": "OpenAlex releases every record under CC0, in the public domain; a free account's API key gets $1 of API usage a day and calls without a key get $0.10 a day, and the API takes up to 10 requests a second without a key and 30 with a free key (OpenAlex's help pages https://help.openalex.org/access/pricing.md, https://help.openalex.org/access/example-costs.md and https://help.openalex.org/api/authentication.md, read 2026-11-28)",
             "credit": "OurResearch",
             "cite": null,
             "how": "called at run time by 0.1.0, the last version that called a service; 0.2.0 calls none"
@@ -4472,10 +4494,39 @@
             "version": null,
             "licence": "MIT",
             "copyright": "Copyright (c) 2025 Cua AI, Inc.",
-            "copyright_note": "reached through Open Computer Use; revision and copyright line as vendor/open-computer-use/NOTICE carries them; people: the commit author of libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs at b8a0f32, the one file of that tree named for the SkyLight bridge (upstream's THIRD_PARTY_NOTICES.md names the recipe it derived, not files); the licence holder, Cua AI, Inc., names no person",
+            "copyright_note": "reached through Open Computer Use; revision and copyright line as vendor/open-computer-use/NOTICE carries them; people: the authors and co-authors of the lines still in libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs at b8a0f32, the one file of that tree named for the SkyLight bridge (upstream's THIRD_PARTY_NOTICES.md names the recipe it derived, not files), a one-word name as the history signs it; the licence holder, Cua AI, Inc., names no person",
             "credit": "Cua AI, Inc.",
             "people": [
-              "Francesco Bonacci"
+              "ddupont",
+              "cua",
+              "Francesco Bonacci",
+              "hippoley"
+            ],
+            "people_basis": [
+              {
+                "name": "ddupont",
+                "basis": "file-author",
+                "commit": "bb68021896b9142cac214defa1a2100a2ab0601f",
+                "file": "libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs"
+              },
+              {
+                "name": "cua",
+                "basis": "co-author",
+                "commit": "bb68021896b9142cac214defa1a2100a2ab0601f",
+                "file": "libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs"
+              },
+              {
+                "name": "Francesco Bonacci",
+                "basis": "file-author",
+                "commit": "ccf301304e385e23c6a02d0a95b05bc97d4588c9",
+                "file": "libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs"
+              },
+              {
+                "name": "hippoley",
+                "basis": "co-author",
+                "commit": "6c31427c763fcaf7277e1636772b064a38af9862",
+                "file": "libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs"
+              }
             ],
             "use": [
               "bundled-modified"
