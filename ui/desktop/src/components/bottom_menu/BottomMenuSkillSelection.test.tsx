@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   setSessionSkills: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
+  toastInfo: vi.fn(),
   /** Home's Context switches write config keys, as Settings → Contexts does. */
   upsert: vi.fn(async (): Promise<void> => undefined),
 }));
@@ -40,6 +41,7 @@ vi.mock('../../api', () => ({
 
 vi.mock('../../toasts', () => ({
   toastService: { success: mocks.toastSuccess, error: mocks.toastError },
+  toastInfo: mocks.toastInfo,
 }));
 
 function skill(name: string, extras: Partial<CatalogSkill> = {}): CatalogSkill {
@@ -974,5 +976,77 @@ describe('BottomMenuSkillSelection superseded names', () => {
       add: [],
       remove: ['frontend-design'],
     });
+  });
+});
+
+/**
+ * J-P06: `ggplot-visualization` replaced a component of `data-visualization`, which is switched
+ * off for new chats. On Home the switch writes that machine-wide preference, which cannot turn
+ * the replacement on while the bundle is off, so the list names the bundle and a switch that did
+ * not take says so; in a chat the chat's own choice decides, so neither appears.
+ */
+describe('BottomMenuSkillSelection a skill an old bundle keeps off', () => {
+  const off = {
+    machineEnabled: false,
+    session: 'default' as const,
+    sessionViaBundle: false,
+    hiddenContext: false,
+    effective: false,
+  };
+  const kept = () =>
+    view({
+      skills: [
+        skill('ggplot-visualization', { state: off, keptOffBy: ['data-visualization'] }),
+        skill('data-visualization-ggplot2-fundamentals', {
+          bundle: 'data-visualization',
+          state: off,
+          supersededBy: 'ggplot-visualization',
+          replacement: 'ggplot-visualization',
+          carried: ['machineBundleDisabled'],
+        }),
+      ],
+      bundles: [
+        bundle('data-visualization', ['data-visualization-ggplot2-fundamentals'], {
+          state: off,
+        }),
+      ],
+    });
+  const line = 'ggplot-visualization stays off while the data-visualization bundle is off.';
+
+  beforeEach(() => {
+    mocks.overrides.clear();
+    vi.clearAllMocks();
+  });
+
+  it('on Home, names the bundle that keeps it off, and says why a switch did not take', async () => {
+    serve(kept());
+    render(<BottomMenuSkillSelection sessionId={null} />);
+    const options = await openMenu();
+    const notice = screen.getByTestId('tools-skills-kept-off-notice');
+    expect(notice).toHaveTextContent(line);
+    expect(notice).toHaveTextContent(SKILLS_VIEW_COPY.keptOffTip);
+
+    const row = options.find((option) => option.textContent?.includes('ggplot-visualization'));
+    fireEvent.click(row!);
+    await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledTimes(1));
+    expect(mocks.toastInfo).toHaveBeenCalledWith({
+      title: SKILLS_VIEW_COPY.keptOffTitle,
+      msg: line,
+    });
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it('in a chat, says nothing about the machine-wide bundle', async () => {
+    serve(kept());
+    mocks.setSessionSkills.mockResolvedValue({
+      data: { catalog: kept(), sessionAdd: ['ggplot-visualization'], sessionRemove: [] },
+    });
+    render(<BottomMenuSkillSelection sessionId="20261129_1" />);
+    const options = await openMenu();
+    expect(screen.queryByTestId('tools-skills-kept-off-notice')).toBeNull();
+    const row = options.find((option) => option.textContent?.includes('ggplot-visualization'));
+    fireEvent.click(row!);
+    await waitFor(() => expect(mocks.setSessionSkills).toHaveBeenCalledTimes(1));
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
   });
 });

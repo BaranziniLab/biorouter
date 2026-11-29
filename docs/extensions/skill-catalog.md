@@ -132,9 +132,23 @@ metadata:
 The target is a skill or bundle id (`frontend-design`, `systems-biology`), a
 component as `<bundle>/<component name>` (`data-visualization/data-visualization-genome-tracks`)
 or `<bundle>/<folder>`, or a shipped skill as `builtin:<name>`. The catalog's
-rule D4 accepts both component spellings, so the app reads both: a member of
-that bundle with that name, then a member of that bundle in that folder, then a
-skill of that name anywhere, which is a component installed on its own. A target outside that id grammar (word
+rule D4 accepts both component spellings, so the app reads both, and only
+inside that bundle: a member with that name, then a member in that folder.
+
+⚠ Nothing outside the named bundle answers a `<bundle>/<part>` target, not even
+a skill named `<part>`. A folder is not unique, and today's catalog already has
+two folders that are another bundle's component name:
+`comparative-genomics/ortholog-inference` (the component
+`comparative-genomics-ortholog-inference`) beside `database-access`'s
+`ortholog-inference`, and `restriction-analysis/fragment-analysis` (the
+component `restriction-fragment-analysis`) beside `liquid-biopsy`'s
+`fragment-analysis`. Taking the namesake would switch, load and inline other
+content under the old name behind a notice that looks right. So a target whose
+bundle is not installed, or whose installed bundle predates the move, resolves
+to nothing and its line quotes the target as the stub writes it. A component
+installed on its own, outside its bundle, does not satisfy the target either.
+
+A target outside that id grammar (word
 characters, `-`, `/`, `:` and `.`, at most 200 characters) makes the file an
 ordinary skill, so no package can put prose into a notice. A plain id that names
 both a bundle and a member of the same name means the bundle. That frontmatter
@@ -171,13 +185,19 @@ that. The desktop has no switch for a bundle member, so that choice is made with
 `setSkillEnabled`, `workspace_set_tools` or `POST /skills/session` naming `R`
 (or the old name, which saves `R`).
 
-A write that names both directions at once is settled the same way: a list that
+A write that names both directions at once is settled the same way, at every
+writer (`POST /skills/session`, `workspace_set_tools` and a spawn's
+`add_skills` and `remove_skills` all call `choices_for_write`): a list that
 names `R` directly beats one that reaches it through an old name, and between
 two old names the removal wins. Machine-wide, `disabled[]` can only
 switch things off, so an entry naming an old name, or the other bundle it sat
 in, switches `R` off. A chat can still switch `R` on; machine-wide, turning the
-old bundle on is the only way, and `biorouter skill enable` says so rather than
-reporting `R` as on.
+old bundle on is the only way. `R`'s row then carries `keptOffBy`, the bundles
+that keep it off (`Redirects::bundles_keeping_off`), so no surface reports `R`
+as on or flips its switch back without a word: `biorouter skill enable` says
+so, and Settings › Skills and the composer's Skills list on Home show one line
+naming the bundle, with the way out in its InfoTip, and a switch that could not
+turn `R` on says the same line once.
 
 | Path | What happens |
 |---|---|
@@ -196,7 +216,13 @@ The stub is an ordinary pointer with a switch of its own, and nothing is
 carried. A workflow naming it, or naming a bundle that holds it, is refused
 with the replacement named and where to add it, and `loadSkill` and
 `setSkillEnabled` say the same in one line. When the chain passes through other
-stubs, the line names the last target, the one that is missing.
+stubs, the line names the last target, the one that is missing. A
+`<bundle>/<part>` target is quoted as written, never as a skill name, since
+`<part>` may be a folder: `'old' has moved into 'crispr/crispr-perturb', which is
+not installed here. Open Skills, choose Browse, and add the 'crispr' bundle.`
+When that bundle is installed but holds no such member, the line says the copy
+here does not include it and to add the bundle again for its newest version,
+rather than to add a bundle that is already there.
 
 A chain that ends at a retired stub, or comes back on itself, has no
 replacement anyone could add, so nothing is advised: `loadSkill` and
@@ -241,10 +267,11 @@ that saved one, sub-agent chats included (each holds its own copy of its
 parent's choices, read while it runs or is prompted again), inside the
 housekeeping scope so no chat moves under Last activity, and in
 `skills-config.json`. Removing a bundle that held a moved component, or a stub
-in the middle of a chain, is handled the same way. The plain
-`skill_package::remove` is private to the core crate, and a source census
-(`only_the_removal_door_calls_the_plain_remove`) keeps every door on the one
-that pins.
+in the middle of a chain, is handled the same way. The plain removal,
+`skill_package::install::remove_dropping_choices`, is private to the core crate,
+and a source census (`only_the_removal_door_calls_the_plain_remove`) counts
+every use of it, and of `remove_in`, by name, so a door that imports it and
+calls it bare fails as surely as a qualified call.
 
 The sweep is best-effort: a chat whose choices cannot be read or written is
 skipped, the removal goes ahead, and the daemon's log names it.
@@ -516,8 +543,9 @@ and is asked for by `skills/SkillsView.tsx` alone.
    Context has it on whatever Settings says. For a bundle member the switch is
    the **bundle's**: `knowledge-bases` is one Context row over five skills.
 5. `builtin: true` — on a skill row or a bundle row — means Biorouter seeded it,
-   so no surface offers a Delete, and `skill_package::remove` **and `install`**
-   both refuse that name under Biorouter's own skills root. It is restored on
+   so no surface offers a Delete, and the removal
+   (`skill_package::remove_keeping_choices`) **and `install`** both refuse that
+   name under Biorouter's own skills root. It is restored on
    every start; disable it instead.
 6. `replacement` on a row means the skill is a redirect stub and its state is
    its replacement's. `carried` names the saved choice made before the move
@@ -528,7 +556,10 @@ and is asked for by `skills/SkillsView.tsx` alone.
    name the replacement itself in a chat (`setSkillEnabled`,
    `workspace_set_tools`, `POST /skills/session`); a choice naming it wins. A
    switch on the replacement's own bundle does not: a carried choice ranks as
-   the member's own entry, which beats its bundle's.
+   the member's own entry, which beats its bundle's. `keptOffBy` on a live row
+   names the bundles in `disabled[]` that keep it off machine-wide through an
+   old name that sat in them; a machine-wide switch cannot clear them without
+   switching the rest of each bundle on.
 7. ⚠ **A knowledge skill disabled machine-wide before it became a bundle member
    is honoured but no longer reachable from the interface.** Those four were
    ordinary picker rows once, so `skills-config.json` may name one directly.

@@ -633,6 +633,12 @@ export type CatalogBundle = {
      */
     displayName: string;
     /**
+     * The bundles switched off machine-wide that keep this whole bundle off
+     * machine-wide, because a skill that moved into it sat in one of them:
+     * `CatalogSkill::kept_off_by`, for a bundle that replaced a skill.
+     */
+    keptOffBy?: Array<string>;
+    /**
      * The bundle directory name. This is the identifier `skills-config.json`
      * lists to disable the whole bundle.
      */
@@ -723,6 +729,15 @@ export type CatalogSkill = {
     carried?: Array<CarriedChoice>;
     description: string;
     directory: string;
+    /**
+     * The bundles switched off machine-wide that keep this skill off
+     * machine-wide, because a skill that moved into it sat in one of them
+     * ([`Redirects::bundles_keeping_off`]). A machine-wide switch cannot turn
+     * it on while they are off, and must say so rather than flip back; a
+     * chat's own choice still can. Reported on the live skill's row only,
+     * not on an old name's row that mirrors it.
+     */
+    keptOffBy?: Array<string>;
     /**
      * Frontmatter `name` — the identifier every enablement surface keys on.
      */

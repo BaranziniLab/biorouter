@@ -14871,6 +14871,13 @@
             "type": "string",
             "description": "The package's own display name when a manifest supplied one, else the\ndirectory name."
           },
+          "keptOffBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The bundles switched off machine-wide that keep this whole bundle off\nmachine-wide, because a skill that moved into it sat in one of them:\n`CatalogSkill::kept_off_by`, for a bundle that replaced a skill."
+          },
           "name": {
             "type": "string",
             "description": "The bundle directory name. This is the identifier `skills-config.json`\nlists to disable the whole bundle."
@@ -15060,6 +15067,13 @@
           },
           "directory": {
             "type": "string"
+          },
+          "keptOffBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The bundles switched off machine-wide that keep this skill off\nmachine-wide, because a skill that moved into it sat in one of them\n([`Redirects::bundles_keeping_off`]). A machine-wide switch cannot turn\nit on while they are off, and must say so rather than flip back; a\nchat's own choice still can. Reported on the live skill's row only,\nnot on an old name's row that mirrors it."
           },
           "name": {
             "type": "string",

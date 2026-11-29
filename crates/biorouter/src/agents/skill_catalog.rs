@@ -292,6 +292,14 @@ pub struct CatalogSkill {
     /// the interface's one-line "moved" notice reports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carried: Vec<CarriedChoice>,
+    /// The bundles switched off machine-wide that keep this skill off
+    /// machine-wide, because a skill that moved into it sat in one of them
+    /// ([`Redirects::bundles_keeping_off`]). A machine-wide switch cannot turn
+    /// it on while they are off, and must say so rather than flip back; a
+    /// chat's own choice still can. Reported on the live skill's row only,
+    /// not on an old name's row that mirrors it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_off_by: Vec<String>,
 }
 
 /// A directory of skills installed and removed as one unit.
@@ -330,6 +338,11 @@ pub struct CatalogBundle {
     /// bundle that is seeded but not a Context, should one ever ship.
     pub builtin: bool,
     pub state: SkillState,
+    /// The bundles switched off machine-wide that keep this whole bundle off
+    /// machine-wide, because a skill that moved into it sat in one of them:
+    /// `CatalogSkill::kept_off_by`, for a bundle that replaced a skill.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_off_by: Vec<String>,
 }
 
 /// The part of an installed package's record the interface needs. The full
@@ -611,6 +624,7 @@ impl SkillCatalog {
                         .replacement_of(name)
                         .map(|replacement| replacement.name.clone()),
                     carried: composition.carried(name),
+                    kept_off_by: composition.kept_off_by(name),
                 }
             })
             .collect();
@@ -642,6 +656,7 @@ impl SkillCatalog {
                     // predicate's own test rules out one level down.
                     builtin: name == skills_extension::KNOWLEDGE_BUNDLE,
                     state,
+                    kept_off_by: composition.kept_off_by(name),
                 }
             })
             .collect();
@@ -654,17 +669,15 @@ impl SkillCatalog {
         }
     }
 
-    /// The names a new skill choice is saved under: an old name becomes its
-    /// installed replacement, with one notice per old name (J-P06). Every
-    /// writer of a choice asks this, so a switch named by its old name lands
-    /// where its content now is.
-    pub fn names_for_write(&self, names: &[String]) -> (Vec<String>, Vec<String>) {
-        Redirects::from_skills(&self.skills).names_for_write(names)
-    }
-
-    /// A write's `add` and `remove` lists saved as [`Self::names_for_write`]
-    /// saves each, with a name both reach settled as a read would settle it
-    /// ([`Redirects::choices_for_write`]). Returns `(add, remove, notices)`.
+    /// The names a write's `add` and `remove` lists are saved under: an old
+    /// name becomes its installed replacement, with one notice per old name
+    /// (J-P06), and a name both lists reach is settled as a read would settle
+    /// it ([`Redirects::choices_for_write`]). Returns `(add, remove, notices)`.
+    ///
+    /// ⚠ The only write mapping the catalog offers. Mapping the two lists one
+    /// at a time is the bug this replaced: `{add: [old-a], remove: [old-b]}`
+    /// saved the replacement on, because `SessionSkillOverride::merge` keeps a
+    /// name in both lists in `add`.
     pub fn choices_for_write(
         &self,
         add: &[String],
@@ -686,6 +699,8 @@ pub struct Composition {
     redirects: Redirects,
     expanded: Expanded,
     hidden_contexts: HashSet<String>,
+    /// `skills-config.json`'s `disabled[]` as written, before any carry.
+    machine_disabled: HashSet<String>,
 }
 
 impl Composition {
@@ -699,6 +714,7 @@ impl Composition {
         Self {
             expanded: redirects.expand(over, machine_disabled),
             hidden_contexts,
+            machine_disabled: machine_disabled.clone(),
             redirects,
         }
     }
@@ -727,6 +743,18 @@ impl Composition {
     /// replacement ([`Redirects::expand`]).
     pub fn carried(&self, from: &str) -> Vec<CarriedChoice> {
         self.expanded.carried(from)
+    }
+
+    /// The bundles off machine-wide that keep the live skill or bundle `name`
+    /// off machine-wide through a skill that moved into it
+    /// ([`Redirects::bundles_keeping_off`]). Empty for an old name's row: it
+    /// mirrors its replacement, whose own row says it.
+    pub fn kept_off_by(&self, name: &str) -> Vec<String> {
+        if self.redirects.get(name).is_some() {
+            return Vec::new();
+        }
+        self.redirects
+            .bundles_keeping_off(name, &self.machine_disabled)
     }
 }
 
@@ -1564,15 +1592,17 @@ mod tests {
         // Serialized, the three fields are absent on an ordinary row, so the
         // wire shape of every other skill is unchanged.
         let json = serde_json::to_value(live).unwrap();
-        for field in ["supersededBy", "replacement", "carried"] {
+        for field in ["supersededBy", "replacement", "carried", "keptOffBy"] {
             assert!(json.get(field).is_none(), "{field} on an ordinary row");
         }
         let json = serde_json::to_value(stub).unwrap();
         assert_eq!(json["replacement"], "viz-new-tracks");
         assert_eq!(json["carried"], serde_json::json!(["sessionRemoved"]));
 
-        let (stored, notices) = catalog.names_for_write(&["viz-old-tracks".to_string()]);
+        let (stored, removed, notices) =
+            catalog.choices_for_write(&["viz-old-tracks".to_string()], &[]);
         assert_eq!(stored, ["viz-new-tracks"]);
+        assert!(removed.is_empty());
         assert_eq!(notices.len(), 1);
     }
 
@@ -1872,5 +1902,62 @@ mod tests {
         // A chat can still switch the moved component on.
         let view = catalog.view(&over(&["crispr-perturb"], &[]));
         assert!(row(&view, "crispr-perturb").state.effective);
+    }
+
+    /// A component that moved out of a bundle switched off machine-wide stays
+    /// off machine-wide, and its row names that bundle, so a machine-wide
+    /// switch can say why it did not turn on rather than flip back (J-P06). A
+    /// whole-bundle replacement says it on the bundle's row. The old name's
+    /// row mirrors the state but does not repeat the reason.
+    #[test]
+    fn a_row_kept_off_by_the_bundle_an_old_name_sat_in_names_it() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = temp.path().join("skills-here");
+        moved_out(&root);
+        write_skill(&root, "systems/flux", "systems-flux", "Flux");
+        write_stub(
+            &root,
+            "single/cobra",
+            "single-cobra",
+            "superseded_by:systems",
+        );
+        let catalog = SkillCatalog::scan(vec![root_at(&root, biorouter_root())], 1);
+        let config = Paths::config_dir();
+        fs::create_dir_all(&config).unwrap();
+
+        let view = catalog.view(&SessionSkillOverride::default());
+        assert!(row(&view, "crispr-perturb").kept_off_by.is_empty());
+
+        fs::write(
+            config.join("skills-config.json"),
+            r#"{"disabled":["single","crispr-perturb"]}"#,
+        )
+        .unwrap();
+        let view = catalog.view(&SessionSkillOverride::default());
+        let moved = row(&view, "crispr-perturb");
+        assert!(!moved.state.machine_enabled);
+        assert_eq!(
+            moved.kept_off_by,
+            ["single"],
+            "named even while the skill's own entry also keeps it off: clearing that entry is \
+             what a switch does, and the bundle is what is left"
+        );
+        assert_eq!(
+            serde_json::to_value(moved).unwrap()["keptOffBy"],
+            serde_json::json!(["single"])
+        );
+        assert!(row(&view, "single-perturb").kept_off_by.is_empty());
+        assert!(row(&view, "crispr-screens").kept_off_by.is_empty());
+        let systems = view
+            .bundles
+            .iter()
+            .find(|bundle| bundle.name == "systems")
+            .unwrap();
+        assert!(!systems.state.machine_enabled);
+        assert_eq!(systems.kept_off_by, ["single"]);
     }
 }

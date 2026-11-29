@@ -5790,6 +5790,132 @@ Working dir biorouter content
         skill_catalog::invalidate();
     }
 
+    /// J-P06 at the tool: removing a redirect stub pins what it carried in
+    /// every chat, and the result tells the calling chat's model about its own
+    /// chat only. The sweep reached another chat, which may be private, so its
+    /// id must not appear anywhere in the result, and neither may a count.
+    #[tokio::test(flavor = "current_thread")]
+    async fn removing_a_stub_reports_only_the_calling_chat() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let skills_root = crate::agents::skill_package::install::install_root();
+        for (name, text) in [
+            (
+                "frontend-design",
+                "---\nname: frontend-design\ndescription: design\n---\nBody\n",
+            ),
+            (
+                "taste-skill",
+                "---\nname: taste-skill\ndescription: \"Moved\"\nmetadata:\n  status: \
+                 \"superseded_by:frontend-design\"\n---\nPointer\n",
+            ),
+        ] {
+            fs::create_dir_all(skills_root.join(name)).unwrap();
+            fs::write(skills_root.join(name).join("SKILL.md"), text).unwrap();
+        }
+        skill_catalog::refresh();
+
+        let session_manager = Arc::new(SessionManager::new(temp.path().join("sessions")));
+        let mut chats = Vec::new();
+        for title in ["caller", "other"] {
+            let session = session_manager
+                .create_session(
+                    temp.path().to_path_buf(),
+                    title.to_string(),
+                    crate::session::SessionType::User,
+                )
+                .await
+                .unwrap();
+            crate::agents::session_skills::apply(
+                &session_manager,
+                &session.id,
+                &[],
+                &["taste-skill".to_string()],
+            )
+            .await
+            .unwrap();
+            chats.push(session.id);
+        }
+        let (caller, other) = (chats[0].clone(), chats[1].clone());
+        let client = SkillsClient::new(PlatformExtensionContext {
+            extension_manager: None,
+            session_manager: session_manager.clone(),
+        })
+        .unwrap();
+        let meta = McpMeta::new(
+            caller.clone(),
+            crate::privacy::CallCapability::for_test_restricted(),
+        );
+        let arguments = serde_json::json!({ "name": "taste-skill" })
+            .as_object()
+            .unwrap()
+            .clone();
+        let call = tokio::spawn(async move {
+            client
+                .call_tool(
+                    "removeSkillPackage",
+                    Some(arguments),
+                    meta,
+                    CancellationToken::new(),
+                )
+                .await
+        });
+        crate::action_required_manager::ActionRequiredManager::global()
+            .request_arrived(&caller)
+            .await;
+        let approval_id = crate::action_required_manager::ActionRequiredManager::global()
+            .drain_requests(&caller)
+            .iter()
+            .flat_map(|message| &message.content)
+            .find_map(|content| match content {
+                crate::conversation::message::MessageContent::ActionRequired(action) => {
+                    match &action.data {
+                        crate::conversation::message::ActionRequiredData::ToolConfirmation {
+                            id,
+                            ..
+                        } => Some(id.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .expect("removal must publish an approval card");
+        assert_eq!(
+            crate::pending_user_action::PendingUserActions::global().resolve_in_session(
+                &caller,
+                &approval_id,
+                crate::pending_user_action::UserActionOutcome::Approved {
+                    permission: crate::permission::Permission::AllowOnce,
+                },
+                crate::pending_user_action::DecisionAuthority::for_test_proven(),
+            ),
+            crate::pending_user_action::ResolveOutcome::Delivered
+        );
+        let removed = call.await.unwrap().unwrap();
+        let text = tool_text(&removed);
+        assert_ne!(removed.is_error, Some(true), "{text}");
+        let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            payload["results"][0]["keptChoices"],
+            serde_json::json!({ "thisChat": true }),
+            "{text}"
+        );
+        assert!(!text.contains(other.as_str()), "{text}");
+        for id in [&caller, &other] {
+            let over = crate::agents::session_skills::for_session(&session_manager, id)
+                .await
+                .unwrap();
+            assert!(
+                over.remove.contains(&"frontend-design".to_string()),
+                "the sweep pinned every chat: {over:?}"
+            );
+        }
+        skill_catalog::invalidate();
+    }
+
     #[tokio::test]
     async fn a_session_override_filters_the_catalog_without_touching_the_config_file() {
         let temp = TempDir::new().unwrap();
@@ -7224,9 +7350,9 @@ Working dir biorouter content
             .await
             .unwrap();
         let client = client_over_tree(&root, sm.clone());
-        let where_it_went = "'single-perturb' has moved into 'crispr-perturb' in the 'crispr' \
-                             bundle, which is not installed here. Open Skills, choose Browse, \
-                             and add the 'crispr' bundle.";
+        let where_it_went = "'single-perturb' has moved into 'crispr/crispr-perturb', which is \
+                             not installed here. Open Skills, choose Browse, and add the \
+                             'crispr' bundle.";
 
         let loaded = client
             .handle_load_skill(
@@ -8232,6 +8358,7 @@ mod installed_usability_tests {
             superseded_by: None,
             replacement: None,
             carried: Vec::new(),
+            kept_off_by: Vec::new(),
         }
     }
 
@@ -8368,6 +8495,7 @@ mod installed_usability_tests {
             package: None,
             builtin: false,
             state: state(SessionState::Removed),
+            kept_off_by: Vec::new(),
         };
         let (usable, blocked) = SkillsClient::installed_usability(
             &[package(

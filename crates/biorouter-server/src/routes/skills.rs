@@ -463,6 +463,11 @@ mod tests {
                 "---\nname: taste-skill\ndescription: \"Moved\"\nmetadata:\n  status: \
                  \"superseded_by:frontend-design\"\n---\n\npointer\n",
             ),
+            (
+                "design-lint",
+                "---\nname: design-lint\ndescription: \"Moved\"\nmetadata:\n  status: \
+                 \"superseded_by:frontend-design\"\n---\n\npointer\n",
+            ),
         ] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
             std::fs::write(root.join(dir).join("SKILL.md"), text).unwrap();
@@ -498,6 +503,33 @@ mod tests {
               its place."
             ]
         );
+
+        // Both directions in one request, through two old names of one
+        // replacement: saved as a read settles it, so the removal wins. Mapped
+        // one list at a time, the replacement landed in both and was saved on.
+        let both = state
+            .session_manager()
+            .create_session(
+                sandbox.path().to_path_buf(),
+                "both".into(),
+                biorouter::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let axum::Json(answer) = super::set_session_skills(
+            axum::extract::State(state.clone()),
+            axum::http::HeaderMap::new(),
+            axum::Json(super::SessionSkillsRequest {
+                session_id: both.id.clone(),
+                add: vec!["taste-skill".to_string()],
+                remove: vec!["design-lint".to_string()],
+            }),
+        )
+        .await
+        .expect("the switch lands");
+        assert!(answer.session_add.is_empty(), "{:?}", answer.session_add);
+        assert_eq!(answer.session_remove, ["frontend-design"]);
+        assert_eq!(answer.notices.len(), 2, "{:?}", answer.notices);
 
         // A choice saved under the old name before the move, then the stub
         // removed through the route: the replacement stays off.

@@ -3,6 +3,8 @@ import {
   applyOptimistically,
   bundleCatalogEntryKey,
   CATALOG_CHANGED_EVENT,
+  keptOffNotice,
+  keptOffRows,
   movedChoicesNotice,
   pickerBundles,
   resolveSkillKeys,
@@ -237,6 +239,58 @@ describe('superseded skill names', () => {
     expect(movedChoicesNotice(moved())).toBeNull();
     expect(movedChoicesNotice(moved(['sessionRemoved']))).toBe(
       SKILLS_COPY.movedChoices([['viz-old-tracks', 'viz-new-tracks']])
+    );
+  });
+});
+
+/**
+ * J-P06: `ggplot-visualization` replaced a component of `data-visualization`, and that bundle is
+ * switched off for new chats, which keeps the replacement off there too. Its own switch cannot
+ * clear that, so the line names the bundle, by the name the list shows it under.
+ */
+describe('a skill an old bundle keeps off', () => {
+  const kept: CatalogView = {
+    ...view,
+    skills: [
+      ...view.skills,
+      { ...skill('ggplot-visualization', null, false), keptOffBy: ['data-visualization'] },
+      {
+        ...skill('data-visualization-ggplot2-fundamentals', 'data-visualization', false),
+        supersededBy: 'ggplot-visualization',
+        replacement: 'ggplot-visualization',
+        carried: ['machineBundleDisabled'],
+        keptOffBy: ['data-visualization'],
+      },
+    ],
+    bundles: [
+      ...view.bundles,
+      { ...bundle('data-visualization', []), displayName: 'Data visualization' },
+    ],
+  };
+
+  it('names the skill and the bundle in one line, once, and not the old row', () => {
+    expect(keptOffRows(kept)).toEqual([['ggplot-visualization', ['Data visualization']]]);
+    expect(keptOffNotice(kept)).toBe(
+      'ggplot-visualization stays off while the Data visualization bundle is off.'
+    );
+    expect(keptOffNotice(view)).toBeNull();
+  });
+
+  it('limits the rows to the ones a switch named', () => {
+    expect(keptOffRows(kept, new Set(['solo']))).toEqual([]);
+    expect(keptOffRows(kept, new Set(['ggplot-visualization']))).toHaveLength(1);
+  });
+
+  it('groups skills one bundle keeps off, and names a bundle row too', () => {
+    expect(
+      SKILLS_COPY.keptOff([
+        ['ggplot-visualization', ['Data visualization']],
+        ['python-visualization', ['Data visualization']],
+        ['systems', ['a', 'b']],
+      ])
+    ).toBe(
+      'ggplot-visualization and python-visualization stay off while the Data visualization ' +
+        'bundle is off. systems stays off while the a and b bundles are off.'
     );
   });
 });

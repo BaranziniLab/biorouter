@@ -154,9 +154,18 @@ impl Replacement {
 /// Why a stub resolves to nothing installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unresolved {
-    /// The chain ends at `target`, which is not installed; `via` lists the
-    /// installed stubs it passed through after the first one.
+    /// The chain ends at `target`, as the stub writes it, which is not
+    /// installed; `via` lists the installed stubs it passed through after the
+    /// first one. For a `<bundle>/<part>` target, the bundle is not installed.
     NotInstalled { target: String, via: Vec<String> },
+    /// The chain ends at the `<bundle>/<part>` target `target`, as the stub
+    /// writes it: the bundle is installed and holds no member with that name
+    /// or in that folder, so the copy installed here is older than the move.
+    NotInBundle {
+        target: String,
+        bundle: String,
+        via: Vec<String>,
+    },
     /// The chain ends at a stub that was retired.
     Retired { name: String, via: Vec<String> },
     /// The chain comes back to a name it already passed, or is longer than
@@ -208,6 +217,12 @@ impl Redirect {
             (None, Some(Unresolved::NotInstalled { target, via })) => {
                 format!("'{from}' has moved into {}{}", through(via), missing(target))
             }
+            (None, Some(Unresolved::NotInBundle { target, bundle, via })) => format!(
+                "'{from}' has moved into {}'{target}', which the '{bundle}' bundle installed here \
+                 does not include. Remove '{bundle}' in Skills and add it again from Browse to \
+                 get its newest version.",
+                through(via)
+            ),
             (None, _) => format!(
                 "{}, so it is used as it is.",
                 self.dead_end().map(|end| end.clause).unwrap_or_default()
@@ -230,7 +245,7 @@ impl Redirect {
         }
         let from = &self.from;
         match &self.unresolved {
-            Some(Unresolved::NotInstalled { .. }) => None,
+            Some(Unresolved::NotInstalled { .. } | Unresolved::NotInBundle { .. }) => None,
             Some(Unresolved::Retired { name, via }) => Some(DeadEnd {
                 clause: format!(
                     "'{from}' has moved into {}'{name}', which has been retired",
@@ -280,6 +295,10 @@ fn through(via: &[String]) -> String {
 }
 
 /// The end of the notice when the replacement is not installed.
+///
+/// A `<bundle>/<part>` target is quoted as the stub writes it: `part` may be
+/// the component's name or its folder (rule D4), and a folder is not a name
+/// anything else answers to, so the line never presents it as one.
 fn missing(target: &str) -> String {
     if let Some(name) = target.strip_prefix(BUILTIN_PREFIX) {
         return format!(
@@ -287,10 +306,10 @@ fn missing(target: &str) -> String {
              Update Biorouter to use it."
         );
     }
-    if let Some((bundle, name)) = target.split_once('/') {
+    if let Some((bundle, _)) = target.split_once('/') {
         return format!(
-            "'{name}' in the '{bundle}' bundle, which is not installed here. Open Skills, \
-             choose Browse, and add the '{bundle}' bundle."
+            "'{target}', which is not installed here. Open Skills, choose Browse, and add the \
+             '{bundle}' bundle."
         );
     }
     format!("'{target}', which is not installed here. Open Skills, choose Browse, and add it.")
@@ -680,18 +699,28 @@ fn carried_level<'r>(
     (!added.is_empty()).then_some((true, added))
 }
 
-/// The frontmatter name of the component a `<bundle>/<part>` target names.
+/// The frontmatter name of the member of `bundle` that a `<bundle>/<part>`
+/// target names, or `None` when `bundle` holds no such member here.
 ///
 /// The catalog accepts `part` as the component's frontmatter name or as its
 /// folder (`landing/scripts/lib/catalog-rules.mjs`, rule D4), so both are
-/// read here: a member of `bundle` with that name, then a member of `bundle`
-/// in that folder, then a skill of that name anywhere, which is a component
-/// installed on its own (it has no bundle). Component names are unique across
-/// the catalog, so the last step cannot pick another bundle's component.
-fn component_name(bundle: &str, part: &str, skills: &HashMap<String, Skill>) -> String {
+/// read, and only inside `bundle`: a member with that name, then a member in
+/// that folder.
+///
+/// ⚠ **Nothing outside `bundle` answers, not even a skill named `part`.** A
+/// folder is not unique: `comparative-genomics/ortholog-inference` is the
+/// folder of `comparative-genomics-ortholog-inference`, while `database-access`
+/// has a component NAMED `ortholog-inference`, and `restriction-analysis`'s
+/// folder `fragment-analysis` meets `liquid-biopsy`'s `fragment-analysis` the
+/// same way. A skill of that name in another bundle or another root (a
+/// `~/.claude/skills` folder called `survival-analysis`) is some other
+/// content, and resolving to it would switch, load and inline it under the old
+/// name with a notice that looks right. So a target whose bundle is missing,
+/// or older than the move, resolves to nothing and says which.
+fn bundle_member(bundle: &str, part: &str, skills: &HashMap<String, Skill>) -> Option<String> {
     let in_bundle = |skill: &Skill| skill.bundle_name.as_deref() == Some(bundle);
     if skills.get(part).is_some_and(in_bundle) {
-        return part.to_string();
+        return Some(part.to_string());
     }
     skills
         .values()
@@ -702,10 +731,8 @@ fn component_name(bundle: &str, part: &str, skills: &HashMap<String, Skill>) -> 
                 .file_name()
                 .is_some_and(|folder| folder == part)
         })
-        .map(|skill| skill.metadata.name.as_str())
+        .map(|skill| skill.metadata.name.clone())
         .min()
-        .unwrap_or(part)
-        .to_string()
 }
 
 /// Follow `target` (from the stub `from`) to an installed skill or bundle.
@@ -722,7 +749,22 @@ fn resolve(
         let skill_name = if let Some(name) = current.strip_prefix(BUILTIN_PREFIX) {
             name.to_string()
         } else if let Some((bundle, part)) = current.split_once('/') {
-            component_name(bundle, part, skills)
+            match bundle_member(bundle, part, skills) {
+                Some(name) => name,
+                None if bundles.contains_key(bundle) => {
+                    return Err(Unresolved::NotInBundle {
+                        bundle: bundle.to_string(),
+                        target: current,
+                        via,
+                    })
+                }
+                None => {
+                    return Err(Unresolved::NotInstalled {
+                        target: current,
+                        via,
+                    })
+                }
+            }
         } else if let Some(members) = bundles.get(current.as_str()) {
             // A plain id that names a bundle means the bundle, even when one
             // of its members carries the same name: that is what a choice
@@ -1498,8 +1540,8 @@ mod tests {
         assert_eq!(
             notice.as_deref(),
             Some(
-                "'gone' has moved into 'crispr-perturb' in the 'crispr' bundle, which is not \
-                 installed here. Open Skills, choose Browse, and add the 'crispr' bundle."
+                "'gone' has moved into 'crispr/crispr-perturb', which is not installed here. \
+                 Open Skills, choose Browse, and add the 'crispr' bundle."
             )
         );
         assert_eq!(table.name_for_write("other"), ("other".to_string(), None));
@@ -1635,7 +1677,9 @@ mod tests {
 
     /// The catalog accepts a component target written with the component's
     /// folder as well as with its name (rule D4), so both resolve, and a
-    /// folder of the same name in another bundle is not taken.
+    /// folder of the same name in another bundle is not taken. (A skill of
+    /// that NAME elsewhere is not taken either:
+    /// `a_bundle_target_never_resolves_to_a_namesake_outside_its_bundle`.)
     #[test]
     fn a_component_target_in_folder_form_resolves() {
         let (name, mut medchem) = skill(
@@ -1674,6 +1718,189 @@ mod tests {
             .unwrap()
             .notice()
             .contains("so 'chemoinformatics-datamol-medchem' is used in its place"));
+    }
+
+    /// A skill named `name` in `bundle`, whose folder is `folder`.
+    fn in_folder(
+        name: &str,
+        bundle: Option<&str>,
+        folder: &str,
+        superseded_by: Option<&str>,
+    ) -> (String, Skill) {
+        let (name, mut skill) = skill(name, bundle, superseded_by);
+        skill.directory = PathBuf::from("/skills")
+            .join(bundle.unwrap_or_default())
+            .join(folder);
+        (name, skill)
+    }
+
+    /// The two folder-form targets today's catalog makes possible whose folder
+    /// is another bundle's component NAME: `comparative-genomics/ortholog-inference`
+    /// (component `comparative-genomics-ortholog-inference`) beside
+    /// `database-access`'s `ortholog-inference`, and
+    /// `restriction-analysis/fragment-analysis` (component
+    /// `restriction-fragment-analysis`) beside `liquid-biopsy`'s
+    /// `fragment-analysis`. With the target's bundle missing, the target
+    /// resolves to nothing and names itself as written; it never takes the
+    /// namesake, which is other content.
+    #[test]
+    fn a_bundle_target_never_resolves_to_a_namesake_outside_its_bundle() {
+        let pairs = [
+            (
+                "comparative-genomics",
+                "ortholog-inference",
+                "comparative-genomics-ortholog-inference",
+                "database-access",
+            ),
+            (
+                "restriction-analysis",
+                "fragment-analysis",
+                "restriction-fragment-analysis",
+                "liquid-biopsy",
+            ),
+        ];
+        for (bundle, folder, component, other_bundle) in pairs {
+            let target = format!("{bundle}/{folder}");
+            let namesake = in_folder(folder, Some(other_bundle), folder, None);
+            // The same word as a standalone skill from another root.
+            let (_, mut standalone) = skill(folder, None, None);
+            standalone.source_root = PathBuf::from("/home/.claude/skills");
+            let old = skill("old-name", None, Some(&target));
+
+            for installed in [
+                vec![namesake.clone(), old.clone()],
+                vec![(folder.to_string(), standalone.clone()), old.clone()],
+            ] {
+                let table = redirects(&installed);
+                let redirect = table.get("old-name").unwrap();
+                assert_eq!(redirect.replacement, None, "{target} took a namesake");
+                assert_eq!(
+                    redirect.unresolved,
+                    Some(Unresolved::NotInstalled {
+                        target: target.clone(),
+                        via: Vec::new(),
+                    })
+                );
+                assert_eq!(
+                    redirect.notice(),
+                    format!(
+                        "'old-name' has moved into '{target}', which is not installed here. \
+                         Open Skills, choose Browse, and add the '{bundle}' bundle."
+                    )
+                );
+                assert_eq!(redirect.dead_end(), None, "adding {bundle} resolves it");
+                assert_eq!(table.name_for_write("old-name").0, "old-name");
+                assert!(table
+                    .expand(&over(&[], &["old-name"]), &HashSet::new())
+                    .over
+                    .remove
+                    .iter()
+                    .all(|name| name != folder));
+            }
+
+            // Installed, the bundle's member answers by its folder, and the
+            // namesake still does not.
+            let table = redirects(&[
+                namesake,
+                in_folder(component, Some(bundle), folder, None),
+                old,
+            ]);
+            assert_eq!(
+                table.replacement_of("old-name").map(|r| r.name.as_str()),
+                Some(component)
+            );
+        }
+    }
+
+    /// The likely dedupe merge: `database-access`'s `ortholog-inference` is
+    /// itself superseded by `comparative-genomics/ortholog-inference`. Its own
+    /// name equals the target's folder, which once found the stub itself and
+    /// reported a loop, a dead end advising nothing; it is a missing bundle the
+    /// person can add.
+    #[test]
+    fn a_stub_named_like_its_targets_folder_is_not_a_loop() {
+        let stub = in_folder(
+            "ortholog-inference",
+            Some("database-access"),
+            "ortholog-inference",
+            Some("comparative-genomics/ortholog-inference"),
+        );
+        let table = redirects(&[
+            stub.clone(),
+            skill("database-access-sql", Some("database-access"), None),
+        ]);
+        let redirect = table.get("ortholog-inference").unwrap();
+        assert_eq!(
+            redirect.unresolved,
+            Some(Unresolved::NotInstalled {
+                target: "comparative-genomics/ortholog-inference".into(),
+                via: Vec::new(),
+            })
+        );
+        assert_eq!(redirect.dead_end(), None);
+        assert!(redirect
+            .notice()
+            .ends_with("Open Skills, choose Browse, and add the 'comparative-genomics' bundle."));
+
+        let table = redirects(&[
+            stub,
+            in_folder(
+                "comparative-genomics-ortholog-inference",
+                Some("comparative-genomics"),
+                "ortholog-inference",
+                None,
+            ),
+        ]);
+        assert_eq!(
+            table
+                .replacement_of("ortholog-inference")
+                .map(|r| r.name.as_str()),
+            Some("comparative-genomics-ortholog-inference")
+        );
+    }
+
+    /// The target's bundle is installed but holds no such member: the copy
+    /// here predates the move, and the line says so instead of advising to
+    /// add a bundle that is already there.
+    #[test]
+    fn a_bundle_target_its_installed_bundle_lacks_says_the_copy_is_older() {
+        let table = redirects(&[
+            skill("database-access-sql", Some("database-access"), None),
+            in_folder(
+                "ortholog-inference",
+                Some("database-access"),
+                "ortholog-inference",
+                None,
+            ),
+            skill(
+                "comparative-genomics-synteny",
+                Some("comparative-genomics"),
+                None,
+            ),
+            skill(
+                "old-name",
+                None,
+                Some("comparative-genomics/ortholog-inference"),
+            ),
+        ]);
+        let redirect = table.get("old-name").unwrap();
+        assert_eq!(redirect.replacement, None);
+        assert_eq!(
+            redirect.unresolved,
+            Some(Unresolved::NotInBundle {
+                target: "comparative-genomics/ortholog-inference".into(),
+                bundle: "comparative-genomics".into(),
+                via: Vec::new(),
+            })
+        );
+        assert_eq!(
+            redirect.notice(),
+            "'old-name' has moved into 'comparative-genomics/ortholog-inference', which the \
+             'comparative-genomics' bundle installed here does not include. Remove \
+             'comparative-genomics' in Skills and add it again from Browse to get its newest \
+             version."
+        );
+        assert_eq!(redirect.dead_end(), None);
     }
 
     /// A chain that ends at a retired stub, or loops, is a dead end: no

@@ -85,7 +85,7 @@ pub fn install_root() -> PathBuf {
 /// that [`install`] then refused (QA-D F10). Asking this instead of re-deriving
 /// the rule keeps the advice and the guard from disagreeing. Read-only: the
 /// guard itself stays the single choke point on both [`install`] and
-/// [`remove`].
+/// [`remove_dropping_choices`].
 pub fn shipped_refusal(plan: &ImportPlan, root: &Path) -> Option<String> {
     refuse_shipped(&install_root(), root, &plan.id)
 }
@@ -307,16 +307,17 @@ fn common_component_root(components: &[super::PlannedSkill]) -> Option<String> {
 /// Renamed aside first and then deleted, so the directory disappears from the
 /// catalog's view in one step rather than emptying out under a scan in flight.
 ///
-/// ⚠ **Crate-private on purpose: a door removes through
-/// [`remove_keeping_choices`].** A plain removal of a redirect stub switches
-/// back on what a chat had switched off under the old name (J-P06), so no other
-/// crate can reach this, and `only_the_removal_door_calls_the_plain_remove`
-/// (`skill_package/tests.rs`) holds this crate to the same rule.
-pub(crate) fn remove(id: &str, root: &Path) -> Result<PackageSummary> {
+/// ⚠ **Crate-private on purpose, and named for what it drops: a door removes
+/// through [`remove_keeping_choices`].** A plain removal of a redirect stub
+/// switches back on what a chat had switched off under the old name (J-P06), so
+/// no other crate can reach this, and `only_the_removal_door_calls_the_plain_remove`
+/// (`skill_package/tests.rs`) holds this crate to the same rule. The name is
+/// unique so that census can find every use, however it is imported.
+pub(crate) fn remove_dropping_choices(id: &str, root: &Path) -> Result<PackageSummary> {
     remove_in(&install_root(), id, root)
 }
 
-/// [`remove`], first pinning every saved choice a redirect stub inside the
+/// [`remove_dropping_choices`], first pinning every saved choice a redirect stub inside the
 /// package was carrying onto the replacement it decided (J-P06,
 /// `skill_redirects::keep_choices_through_removal`), in every chat and in
 /// `skills-config.json`. `before` is the catalog as the caller sees it now.
@@ -356,10 +357,11 @@ pub async fn remove_keeping_choices(
             "removing `{sanitized}`: some saved skill choices could not be kept: {problems:?}"
         );
     }
-    Ok((remove(&sanitized, root)?, kept))
+    Ok((remove_dropping_choices(&sanitized, root)?, kept))
 }
 
-/// [`remove`] against an explicit seeded root. See [`install_in`].
+/// [`remove_dropping_choices`] against an explicit seeded root. See
+/// [`install_in`].
 pub(super) fn remove_in(seeded_root: &Path, id: &str, root: &Path) -> Result<PackageSummary> {
     let sanitized = super::sanitize_package_id(id)
         .ok_or_else(|| anyhow::anyhow!("`{id}` is not a valid package name"))?;
@@ -400,14 +402,14 @@ pub(super) fn remove_in(seeded_root: &Path, id: &str, root: &Path) -> Result<Pac
 
 /// Why touching `id` under `root` is refused, or `None` to go ahead.
 ///
-/// Called from **both** [`install`] and [`remove`]. Guarding only one of them
-/// is worse than guarding neither: an install that shadows a shipped name then
-/// meets a `remove` that refuses it, and nothing can undo it.
+/// Called from **both** [`install`] and [`remove_dropping_choices`]. Guarding
+/// only one of them is worse than guarding neither: an install that shadows a
+/// shipped name then meets a `remove` that refuses it, and nothing can undo it.
 ///
 /// ⚠ **The one choke point, so the refusal lands on every surface.** Both
 /// `biorouter skill remove` and deleting from the Skills pane arrive at
-/// [`remove`]. Without this, removing a seeded skill or the knowledge bundle
-/// *succeeded*: the directory went, the CLI printed a tick, the toast confirmed
+/// [`remove_dropping_choices`]. Without this, removing a seeded skill or the
+/// knowledge bundle *succeeded*: the directory went, the CLI printed a tick, the toast confirmed
 /// it, and the next startup silently rewrote the folder — a control that reports
 /// success and reverts, which is regression 1 of #77.
 ///

@@ -64,8 +64,14 @@ import {
 } from '../../store/skillOverrides';
 import { SKILLS_COPY } from './copy';
 
-/** What one mutation did, with the daemon's own words when it refused. */
-export type SkillMutationResult = { ok: true } | { ok: false; error: string };
+/**
+ * What one mutation did, with the daemon's own words when it refused.
+ *
+ * `notApplied` is set when the write landed but a switch it turned on is still off for every new
+ * chat, because a bundle an old name of that skill sat in is switched off (`keptOffNotice`). The
+ * switch then reads off again, and this one line is what says why.
+ */
+export type SkillMutationResult = { ok: true; notApplied?: string } | { ok: false; error: string };
 
 /** One row in a skill picker: a standalone skill, or a whole bundle. */
 export type SkillCatalogEntry =
@@ -253,6 +259,42 @@ export function movedChoicesNotice(view: Pick<CatalogView, 'skills'>): string | 
   return moves.length > 0 ? SKILLS_COPY.movedChoices(moves) : null;
 }
 
+/**
+ * The rows a bundle switched off machine-wide keeps off for every new chat, each as its name and
+ * the bundles keeping it off, both as the list shows them (a bundle by its display name). The
+ * daemon reports it on the live row (`keptOffBy`): a skill that moved out of a bundle keeps that
+ * bundle's off switch, and turning the skill's own switch on cannot clear it without switching the
+ * rest of the bundle on. `only` limits it to the rows named.
+ *
+ * ⚠ Machine-wide only. In a chat the chat's own choice decides, so a chat surface never shows it.
+ */
+export function keptOffRows(
+  view: Pick<CatalogView, 'skills' | 'bundles'>,
+  only?: ReadonlySet<string>
+): Array<[string, string[]]> {
+  const shown = (name: string) =>
+    view.bundles.find((bundle) => bundle.name === name)?.displayName ?? name;
+  const wanted = (name: string) => !only || only.has(name);
+  const rows: Array<[string, string[]]> = [];
+  for (const bundle of view.bundles) {
+    if (wanted(bundle.name) && (bundle.keptOffBy?.length ?? 0) > 0) {
+      rows.push([bundle.displayName, (bundle.keptOffBy ?? []).map(shown)]);
+    }
+  }
+  for (const skill of view.skills) {
+    if (wanted(skill.name) && !skill.replacement && (skill.keptOffBy?.length ?? 0) > 0) {
+      rows.push([skill.name, (skill.keptOffBy ?? []).map(shown)]);
+    }
+  }
+  return rows;
+}
+
+/** The one line `keptOffRows` reads as, or `null` when no row is kept off. */
+export function keptOffNotice(view: Pick<CatalogView, 'skills' | 'bundles'>): string | null {
+  const rows = keptOffRows(view);
+  return rows.length > 0 ? SKILLS_COPY.keptOff(rows) : null;
+}
+
 /** Standalone skills — bundle members are reached through their bundle. */
 export function standaloneSkills(view: CatalogView): CatalogSkill[] {
   return view.skills.filter((skill) => !skill.bundle && isPickerSkill(skill));
@@ -369,6 +411,12 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
               throwOnError: true,
             });
             commit(response.data);
+            // A switch turned on that the old bundle still keeps off reads off
+            // again; say why instead of flipping back without a word.
+            const stillOff = enabled ? keptOffRows(response.data, new Set(saved)) : [];
+            if (stillOff.length > 0) {
+              return { ok: true, notApplied: SKILLS_COPY.keptOff(stillOff) };
+            }
           }
           return { ok: true };
         } catch (err) {

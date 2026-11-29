@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   overrides: new Map<string, boolean>(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
 }));
 
 vi.mock('../../api', () => ({
@@ -36,6 +37,7 @@ vi.mock('../../store/skillOverrides', () => ({
 vi.mock('../../toasts', () => ({
   toastSuccess: mocks.toastSuccess,
   toastError: mocks.toastError,
+  toastInfo: mocks.toastInfo,
 }));
 
 vi.mock('../Layout/MainPanelLayout', () => ({
@@ -828,5 +830,69 @@ describe('SkillsView superseded names', () => {
     render(<SkillsView />);
     await screen.findByText('frontend-design');
     expect(screen.queryByTestId('skills-moved-notice')).toBeNull();
+  });
+});
+
+/**
+ * J-P06: `ggplot-visualization` replaced a component of `data-visualization`, which is switched
+ * off machine-wide, so the replacement stays off and its own switch cannot turn it on. Settings
+ * says why in one line naming the bundle, and a switch that could not turn it on says so once,
+ * not in red, instead of flipping back with no word.
+ */
+describe('SkillsView a skill an old bundle keeps off', () => {
+  const off = { ...state, machineEnabled: false, effective: false };
+  const kept = () => ({
+    skills: [
+      skill('ggplot-visualization', { state: off, keptOffBy: ['data-visualization'] }),
+      skill('data-visualization-ggplot2-fundamentals', {
+        bundle: 'data-visualization',
+        state: off,
+        supersededBy: 'ggplot-visualization',
+        replacement: 'ggplot-visualization',
+        carried: ['machineBundleDisabled' as const],
+      }),
+    ],
+    bundles: [
+      bundle('data-visualization', ['data-visualization-ggplot2-fundamentals'], {
+        displayName: 'Data visualization',
+        state: off,
+      }),
+    ],
+  });
+  const line = 'ggplot-visualization stays off while the Data visualization bundle is off.';
+
+  it('names the bundle that keeps it off, with the way out in an InfoTip', async () => {
+    serve(kept());
+    render(<SkillsView />);
+    const note = await screen.findByTestId('skills-kept-off-notice');
+    expect(note).toHaveTextContent(line);
+    expect(
+      within(note).getByRole('button', { name: `About ${SKILLS_COPY.keptOffTipLabel}` })
+    ).toBeInTheDocument();
+    expect(note).toHaveTextContent(SKILLS_COPY.keptOffTip);
+  });
+
+  it('says why when its switch could not turn it on, and not as an error', async () => {
+    serve(kept());
+    render(<SkillsView />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'ggplot-visualization' }));
+
+    await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledTimes(1));
+    expect(mocks.toastInfo).toHaveBeenCalledWith({
+      title: SKILLS_COPY.keptOffTitle,
+      msg: line,
+    });
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.overrides.get('ggplot-visualization')).toBe(true);
+  });
+
+  it('says nothing once the bundle no longer keeps it off', async () => {
+    serve({ skills: [skill('ggplot-visualization', { state: off })] });
+    render(<SkillsView />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'ggplot-visualization' }));
+    await waitFor(() => expect(mocks.saveSkillOverrides).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.skillCatalogHandler).toHaveBeenCalledTimes(2));
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('skills-kept-off-notice')).toBeNull();
   });
 });

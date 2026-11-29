@@ -823,11 +823,11 @@ fn removing_a_package_takes_every_component_with_it() {
     .unwrap();
     install::install(&plan, &root).unwrap();
 
-    let removed = install::remove("pack", &root).unwrap();
+    let removed = install::remove_dropping_choices("pack", &root).unwrap();
     assert_eq!(removed.id, "pack");
     assert!(installed_names(&root).is_empty());
     assert!(!root.join("pack").exists());
-    assert!(install::remove("pack", &root).is_err());
+    assert!(install::remove_dropping_choices("pack", &root).is_err());
 }
 
 /// A package this importer wrote can be re-imported: the record is a manifest,
@@ -1118,8 +1118,8 @@ fn the_groups_map_is_empty_rather_than_absent_when_nothing_declares_one() {
 /// ⚠ **A seeded skill or bundle cannot be deleted from ANY surface.**
 ///
 /// `biorouter skill remove` and the Skills pane's Trash both land on
-/// `install::remove`, and before this guard both *succeeded* on a shipped
-/// skill: the folder went, the tick and the toast confirmed it, and the next
+/// `install::remove_dropping_choices`, and before this guard both *succeeded*
+/// on a shipped skill: the folder went, the tick and the toast confirmed it, and the next
 /// startup rewrote it. That is regression 1 of #77 — a control that reports
 /// success and reverts is worse than no control — and it survived the fix on
 /// the desktop side because the fix was a UI gate, not a refusal.
@@ -1289,9 +1289,13 @@ fn installing_a_live_skill_over_an_installed_stubs_name_is_refused_at_the_door()
 
 /// Every door that removes a package removes through
 /// `remove_keeping_choices`, which pins what a redirect stub was carrying
-/// first; the plain `remove` would switch back on what a chat switched off
+/// first; the plain removal would switch back on what a chat switched off
 /// under the old name. Other crates cannot reach it (`pub(crate)`); this holds
 /// the core crate to the same rule.
+///
+/// It matches the two plain functions by their names, which nothing else
+/// carries, so a `use super::install::{..}` import followed by a bare call is
+/// caught as surely as a qualified one.
 #[test]
 fn only_the_removal_door_calls_the_plain_remove() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1314,12 +1318,12 @@ fn only_the_removal_door_calls_the_plain_remove() {
                 .replace('\\', "/");
             let text = std::fs::read_to_string(&path).unwrap();
             for needle in [
-                concat!("install::", "remove("),
-                concat!("skill_package::", "remove("),
-                concat!("install::{", "remove"),
+                concat!("remove_dropping", "_choices"),
+                concat!("remove", "_in("),
             ] {
-                if text.contains(needle) {
-                    callers.push(format!("{relative}: {needle}"));
+                let uses = text.matches(needle).count();
+                if uses > 0 {
+                    callers.push(format!("{relative}: {needle} x{uses}"));
                 }
             }
         }
@@ -1327,10 +1331,22 @@ fn only_the_removal_door_calls_the_plain_remove() {
     callers.sort();
     assert_eq!(
         callers,
-        [concat!(
-            "agents/skill_package/tests.rs: install::",
-            "remove("
-        )],
+        [
+            // Its definition, the door's call, and five doc links.
+            concat!(
+                "agents/skill_package/install.rs: remove_dropping",
+                "_choices x7"
+            ),
+            // The plain function's body, and the definition.
+            concat!("agents/skill_package/install.rs: remove", "_in( x2"),
+            // The removal test, twice, and the shipped-skill test's doc.
+            concat!(
+                "agents/skill_package/tests.rs: remove_dropping",
+                "_choices x3"
+            ),
+            // The shipped-skill guard's two cases.
+            concat!("agents/skill_package/tests.rs: remove", "_in( x2"),
+        ],
         "a door must remove through `remove_keeping_choices`"
     );
 }
