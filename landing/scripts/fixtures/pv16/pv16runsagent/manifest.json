@@ -1,0 +1,9 @@
+{
+  "name": "pv16runsagent",
+  "version": "1.0.0",
+  "credits": {
+    "origin": "third-party",
+    "line": "Runs Fixture Program 2.0.0 by Fixture Program Authors (Apache-2.0) and 1 more; extension by the Baranzini Lab.",
+    "curated_by": "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
+  }
+}

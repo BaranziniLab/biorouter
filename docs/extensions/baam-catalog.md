@@ -68,7 +68,8 @@ The shared rules are in `landing/scripts/lib/catalog-rules.mjs`, a verbatim copy
 | `node landing/scripts/check-catalog.mjs` | The check above. |
 | `node landing/scripts/check-catalog.mjs --skills-repo <biorouter-skills checkout>` | Compares the mirror with that checkout's `catalog.json` at `source_commit`, and `landing/scripts/lib/catalog-rules.mjs` with that checkout's `scripts/lib/catalog-rules.mjs` at the same commit. |
 | `node landing/scripts/check-catalog.mjs --remote` | The same two comparisons against the copies on GitHub at `source_commit`. The landing deploy runs this. |
-| `node --test landing/scripts/check-catalog.test.mjs` | The calibration of D3 against the baseline catalog, and one mutant per rule, PV14 and PV15 included. |
+| `node landing/scripts/check-catalog.mjs --remote-repos` | PV16: each active extension repository's `README.md`, `NOTICE` and `manifest.json` on its default branch, against its row ([Provenance and credits](provenance.md#pv16-the-extension-repositories)). Opt-in, and not part of the deploy's run. |
+| `node --test landing/scripts/check-catalog.test.mjs` | The calibration of D3 against the baseline catalog, and one mutant per rule, PV14, PV15 and PV16 included. |
 | `node landing/scripts/write-credits.mjs` | Writes the credit lines, the curator lines and the skill cards' `data-version` and `data-license` into `landing/baam.html`. |
 | `node landing/scripts/write-credits.mjs --check` | Writes nothing; fails and names the first sites that differ. |
 | `node landing/scripts/build-registry.mjs --check` | Writes nothing; fails when any of the five generated files differs from what the page and the catalogs give. |
