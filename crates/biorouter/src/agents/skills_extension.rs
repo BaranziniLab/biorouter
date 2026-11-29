@@ -473,8 +473,13 @@ fn push_once(list: &mut Vec<String>, entry: &str) {
 /// * a retired component is left out with a notice: its publisher removed the
 ///   content, which is what deleting its folder would have done, and there is
 ///   nothing to install that would bring it back.
+///
+/// `via` is the notice of the old name that led to `bundle` (a name moved
+/// into a whole bundle), so a refusal for one of its members names the move
+/// too, as it does for a name moved into one skill.
 fn expand_workflow_bundle(
     bundle: &str,
+    via: Option<&str>,
     view: &skill_catalog::CatalogView,
     skills: &HashMap<String, Skill>,
     redirects: &crate::agents::skill_redirects::Redirects,
@@ -502,7 +507,7 @@ fn expand_workflow_bundle(
             continue;
         }
         let Some(redirect) = redirects.get(member) else {
-            out.push((member.clone(), None));
+            out.push((member.clone(), via.map(str::to_string)));
             continue;
         };
         match &redirect.replacement {
@@ -596,6 +601,7 @@ pub async fn workflow_skill_instructions(
                             }
                             ReplacementKind::Bundle => expand_workflow_bundle(
                                 &replacement.name,
+                                Some(&notice),
                                 &view,
                                 &skills,
                                 &redirects,
@@ -613,6 +619,7 @@ pub async fn workflow_skill_instructions(
                 None if view.bundles.iter().any(|bundle| bundle.name == *name) => {
                     expand_workflow_bundle(
                         name,
+                        None,
                         &view,
                         &skills,
                         &redirects,
@@ -7098,6 +7105,62 @@ Working dir biorouter content
             .to_string();
         assert!(refused.contains("skill bundle 'single'"), "{refused}");
         assert!(refused.contains("add the 'crispr' bundle"), "{refused}");
+        skill_catalog::invalidate();
+    }
+
+    /// A name moved into a whole bundle: a workflow naming it runs the
+    /// bundle's skills, never the pointer, and a refusal for one of them that
+    /// is switched off names the move, as it does for a name moved into one
+    /// skill.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_workflow_naming_a_name_moved_into_a_bundle_runs_the_bundle() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let config = Paths::config_dir();
+        let root = skills_root(&config);
+        write_plain_skill(&root, "systems/flux", "systems-flux", "FLUX-BODY");
+        write_plain_skill(&root, "systems/net", "systems-net", "NET-BODY");
+        write_redirect_stub(&root, "cobra-old", "cobra-old", "superseded_by:systems");
+        skill_catalog::invalidate();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "workflow whole bundle".into(),
+                crate::session::SessionType::Scheduled,
+            )
+            .await
+            .unwrap();
+        let names = vec!["cobra-old".to_string()];
+        let run = || workflow_skill_instructions(&manager, &session.id, &names);
+
+        let rendered = run().await.unwrap();
+        assert!(rendered.contains("FLUX-BODY"), "{rendered}");
+        assert!(rendered.contains("NET-BODY"), "{rendered}");
+        assert!(!rendered.contains("POINTER-BODY"), "{rendered}");
+        assert!(
+            rendered.contains("'cobra-old' has moved into the 'systems' bundle"),
+            "{rendered}"
+        );
+
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("skills-config.json"),
+            r#"{"disabled":["systems-net"]}"#,
+        )
+        .unwrap();
+        let refused = run().await.unwrap_err().to_string();
+        assert!(
+            refused.contains("'systems-net' in place of an old name"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("'cobra-old' has moved into the 'systems' bundle"),
+            "{refused}"
+        );
         skill_catalog::invalidate();
     }
 
