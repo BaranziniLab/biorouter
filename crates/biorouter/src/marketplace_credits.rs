@@ -49,6 +49,7 @@ use crate::marketplace::{
     atomic_write, validate_id, MarketplaceCatalogSource, MarketplaceError, RegistryFetcher,
     ReqwestRegistryFetcher,
 };
+use crate::utils::is_invisible_formatting;
 
 /// Where the BAAM page publishes the credits, beside `registry.json`.
 pub const CREDITS_URL: &str = "https://biorouter.ucsf.edu/credits.json";
@@ -133,27 +134,24 @@ pub enum CreditsError {
 }
 
 /// A line of text safe to show as one line: trimmed, non-empty, at most
-/// [`MAX_CREDIT_TEXT_BYTES`], with no control character and no bidirectional
-/// formatting character (which would let a value reorder the text around it).
-/// `None` otherwise. The interface's `cleanCreditText` applies the same rule.
+/// [`MAX_CREDIT_TEXT_BYTES`], and holding no character a reader cannot see: no
+/// control character and nothing [`is_invisible_formatting`] names (the bidi
+/// marks, which would let a value reorder the text around it, the zero-width
+/// run, the word joiners, the byte-order mark and the tag block). That set is
+/// the workspace's one definition, never a list kept here. `None` otherwise: a
+/// credit is shown as written or not at all. The interface's `cleanCreditText`
+/// keeps the same rule with the renderer's own one definition.
 pub fn clean_credit_text(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty()
         || value.len() > MAX_CREDIT_TEXT_BYTES
         || value
             .chars()
-            .any(|c| c.is_control() || is_bidi_formatting(c))
+            .any(|c| c.is_control() || is_invisible_formatting(c))
     {
         return None;
     }
     Some(value.to_string())
-}
-
-fn is_bidi_formatting(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
 }
 
 impl MarketplaceCredits {
@@ -462,6 +460,49 @@ mod tests {
             credits.skills["good"].origin,
             Some(CreditOrigin::ThirdParty)
         );
+    }
+
+    /// The workspace's one hidden-character rule (`is_invisible_formatting`, with every
+    /// control character), not a narrower list: a zero-width run, a word joiner, a byte-order
+    /// mark or a tag character would otherwise reach a credit line or the curator line unseen.
+    #[test]
+    fn a_line_holding_any_invisible_character_is_refused() {
+        for hidden in [
+            '\u{200B}',
+            '\u{200C}',
+            '\u{200D}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{FEFF}',
+            '\u{E0001}',
+            '\u{E0041}',
+            '\u{E007F}',
+            '\u{202E}',
+            '\u{2066}',
+            '\u{0007}',
+        ] {
+            let line = format!("Made by{hidden} the lab.");
+            assert_eq!(clean_credit_text(&line), None, "U+{:04X}", hidden as u32);
+        }
+        assert_eq!(
+            clean_credit_text("  Made by the lab.  ").as_deref(),
+            Some("Made by the lab.")
+        );
+
+        let doc = document(json!({
+            "skills": {
+                "ok": { "line": MADE },
+                "zero-width": { "line": "Made\u{200B} by the lab." },
+                "tag": { "line": "Made by the lab.\u{E0041}" }
+            }
+        }));
+        let credits = MarketplaceCredits::from_bytes(&bytes(&doc)).unwrap();
+        assert_eq!(credits.skills.keys().collect::<Vec<_>>(), ["ok"]);
+        let curator = document(json!({ "curated_by": CURATED.replace(" by", " \u{FEFF}by") }));
+        assert!(matches!(
+            MarketplaceCredits::from_bytes(&bytes(&curator)),
+            Err(CreditsError::Invalid(_))
+        ));
     }
 
     #[test]

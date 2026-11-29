@@ -3,7 +3,7 @@ import * as React from 'react';
 import { ModalShell } from '../ModalShell';
 import { Input } from '../ui/input';
 import { Skeleton } from '../ui/skeleton';
-import { InfoTip } from '../ui/info-tip';
+import { InfoTip, isTheRowsOwnClick } from '../ui/info-tip';
 import { TruncatedLine } from '../ui/truncated-line';
 import { Search } from '../icons/app-icons';
 import { cn } from '../../utils';
@@ -190,8 +190,9 @@ export function MarketplaceSection({ label, count, children }: MarketplaceSectio
 export interface MarketplaceRowProps {
   /**
    * `label` for a row whose whole surface toggles its `leading` checkbox (Browse
-   * skills); `div` for a row whose action is a trailing button (Browse
-   * extensions).
+   * skills): the checkbox sits in a `label`, and a press anywhere else on the row
+   * but a control clicks it. `div` for a row whose action is a trailing button
+   * (Browse extensions).
    */
   as?: 'div' | 'label';
   /** The entry's name. Rendered in a `span[data-marketplace-title]`. */
@@ -204,8 +205,8 @@ export interface MarketplaceRowProps {
   description?: string;
   /**
    * Where the item came from and who made it (`credits.ts`), drawn as an InfoTip
-   * after the text. Omitted or null until the credits arrive, or for an item the
-   * catalog has no line for.
+   * on the name's line, after the meta (or the badges). Omitted or null until the
+   * credits arrive, or for an item the catalog has no line for.
    */
   credit?: ItemCredit | null;
   /** A control before the text (the selection checkbox). */
@@ -229,36 +230,37 @@ export function MarketplaceRow({
   disabled = false,
   'data-testid': testId,
 }: MarketplaceRowProps) {
-  // ⚠ The row is always a `div`, and a `label` row's label is the box INSIDE it that holds the
-  // checkbox and the text. The credit InfoTip is a button, and an InfoTip never sits inside a
-  // `label` (`ui/info-tip.tsx`): it sits after the label, before the actions. The label is
-  // stretched over the row's padding (`.br-marketplace-hit`), so the whole surface but the
-  // glyph still toggles the checkbox.
-  const Hit = as;
+  // ⚠ The row is always a `div`, and in a row that toggles its checkbox the `label` holds the
+  // checkbox alone. The credit InfoTip is a button on the name's line, where it sits on every
+  // other credit surface, and an InfoTip never sits inside a `label` (`ui/info-tip.tsx`). So
+  // the rest of the surface reaches the checkbox through the row's own click, which clicks the
+  // box and leaves a press on a control (the box itself, the glyph) or on an open tip alone.
+  const toggles = as === 'label';
+  const onRowClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (disabled || !isTheRowsOwnClick(event)) return;
+    event.currentTarget.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
+  };
+  const Leading = toggles ? 'label' : 'span';
   return (
     <div
-      className="biorouter-list-row br-marketplace-row flex items-center gap-3 px-3 py-2"
+      className={cn(
+        'biorouter-list-row br-marketplace-row flex items-center gap-3 px-3 py-2',
+        toggles && !disabled && 'cursor-pointer'
+      )}
       data-marketplace-row=""
       data-disabled={disabled ? '' : undefined}
       data-testid={testId}
+      onClick={toggles ? onRowClick : undefined}
     >
-      <Hit
-        className={cn(
-          'flex min-w-0 flex-1 items-center gap-3',
-          as === 'label' && 'br-marketplace-hit',
-          as === 'label' && !disabled && 'cursor-pointer'
-        )}
-      >
-        {leading != null && <span className="br-marketplace-leading">{leading}</span>}
-        <MarketplaceRowText
-          as={as}
-          title={title}
-          badges={badges}
-          meta={meta}
-          description={description}
-        />
-      </Hit>
-      <CreditTip credit={credit ?? null} name={title} className="shrink-0" />
+      {leading != null && <Leading className="br-marketplace-leading">{leading}</Leading>}
+      <MarketplaceRowText
+        as={as}
+        title={title}
+        badges={badges}
+        meta={meta}
+        description={description}
+        credit={credit}
+      />
       {trailing != null && <span className="flex shrink-0 items-center gap-2">{trailing}</span>}
     </div>
   );
@@ -270,7 +272,8 @@ function MarketplaceRowText({
   badges,
   meta,
   description,
-}: Pick<MarketplaceRowProps, 'as' | 'title' | 'badges' | 'meta' | 'description'>) {
+  credit,
+}: Pick<MarketplaceRowProps, 'as' | 'title' | 'badges' | 'meta' | 'description' | 'credit'>) {
   return (
     <span className="flex min-w-0 flex-1 flex-col">
       <span className="flex min-w-0 items-center gap-2">
@@ -286,6 +289,7 @@ function MarketplaceRowText({
             {meta}
           </span>
         )}
+        <CreditTip credit={credit ?? null} name={title} className="shrink-0" />
       </span>
       {/* One line, and the clipped end a hover away (`TruncatedLine`): the registry's
             sentence was cut off with nowhere to read the rest. No Tab stop in a `label` row,

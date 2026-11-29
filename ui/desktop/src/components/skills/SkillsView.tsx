@@ -7,7 +7,7 @@ import { Switch } from '../ui/switch';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { EmptyState } from '../ui/empty-state';
 import { FilterInput } from '../ui/filter-input';
-import { InfoTip } from '../ui/info-tip';
+import { InfoTip, isTheRowsOwnClick } from '../ui/info-tip';
 import { Note } from '../ui/note';
 import { ScrollArea } from '../ui/scroll-area';
 import { Skeleton } from '../ui/skeleton';
@@ -42,7 +42,7 @@ import { SKILLS_COPY } from './copy';
 import ArtifactViewer from '../artifacts/ArtifactViewer';
 import { useArtifactPanel } from '../artifacts/useArtifactPanel';
 import { useIsMobile } from '../../hooks/use-mobile';
-import { CreditLine } from '../baam/CreditTip';
+import { CreditTip } from '../baam/CreditTip';
 import {
   bundleCredit,
   skillCredit,
@@ -598,7 +598,7 @@ function creditOfBundle(credits: CreditsView | null, bundle: CatalogBundle): Ite
 
 interface BundleRowProps {
   bundle: CatalogBundle;
-  /** Where the package came from (`baam/credits.ts`): the first line of its open area. */
+  /** Where the package came from (`baam/credits.ts`): an InfoTip after its name. */
   credit?: ItemCredit | null;
   /** Open the package's PROVENANCE.md in the side panel; omitted when it has none. */
   onShowProvenance?: () => void;
@@ -677,49 +677,58 @@ function BundleRow({
     <RowContextMenu items={menu}>
       <div className="biorouter-list-row px-3 py-2.5" data-skill-row="bundle">
         <div className="flex items-center gap-3">
-          {/* The disclosure. A bare text button rather than the `Button`
-              primitive: the row's TRAILING actions are the buttons; this is the
-              row's own name, opening in place. */}
-          <button
-            type="button"
-            onClick={onExpandToggle}
-            aria-expanded={expanded}
-            aria-controls={expanded ? membersId : undefined}
-            aria-label={
-              expanded
-                ? SKILLS_COPY.collapse(bundle.displayName)
-                : SKILLS_COPY.expand(bundle.displayName)
-            }
-            className="biorouter-focus-surface min-w-0 flex-1 cursor-pointer rounded-inner text-left"
+          {/* The text block opens the package in place, as it always has: the name is the
+              disclosure's button, and a press on the line under it reaches the same toggle
+              through the block's own click. The credit glyph sits after the name, outside the
+              button (an InfoTip never sits inside a control), as on a skill row. */}
+          <div
+            className="min-w-0 flex-1 cursor-pointer"
+            onClick={(event) => {
+              if (isTheRowsOwnClick(event)) onExpandToggle();
+            }}
           >
-            {/* ⚠ `min-w-0` on the name, `shrink-0` on the badge and the
-                chevron: a flex item's `min-width: auto` is its min-content
-                width, so a long package name would otherwise push them out. */}
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span id={titleId} className="min-w-0 truncate text-label text-text-default">
-                {bundle.displayName}
-              </span>
-              {builtin && <BuiltInBadge />}
-              <ChevronRight
-                aria-hidden
-                className={`h-4 w-4 shrink-0 text-text-muted transition-transform duration-[var(--dur-fast-max)] ease-[var(--ease-out)] ${
-                  expanded ? 'rotate-90' : ''
-                }`}
-              />
-            </span>
+            {/* ⚠ `min-w-0` on the name, `shrink-0` on the badge, the chevron and the glyph: a
+                flex item's `min-width: auto` is its min-content width, so a long package name
+                would otherwise push them out. */}
+            <div className="flex min-w-0 items-center gap-1.5">
+              {/* A bare text button rather than the `Button` primitive: the row's TRAILING
+                  actions are the buttons; this is the row's own name, opening in place. */}
+              <button
+                type="button"
+                onClick={onExpandToggle}
+                aria-expanded={expanded}
+                aria-controls={expanded ? membersId : undefined}
+                aria-label={
+                  expanded
+                    ? SKILLS_COPY.collapse(bundle.displayName)
+                    : SKILLS_COPY.expand(bundle.displayName)
+                }
+                className="biorouter-focus-surface flex min-w-0 cursor-pointer items-center gap-1.5 rounded-inner text-left"
+              >
+                <span id={titleId} className="min-w-0 truncate text-label text-text-default">
+                  {bundle.displayName}
+                </span>
+                {builtin && <BuiltInBadge />}
+                <ChevronRight
+                  aria-hidden
+                  className={`h-4 w-4 shrink-0 text-text-muted transition-transform duration-[var(--dur-fast-max)] ease-[var(--ease-out)] ${
+                    expanded ? 'rotate-90' : ''
+                  }`}
+                />
+              </button>
+              <CreditTip credit={credit} name={bundle.displayName} className="shrink-0" />
+            </div>
             {/* NOT `font-mono`: a version and a count are chrome, not data. */}
             <span className="block truncate text-supporting text-text-muted">
               {SKILLS_COPY.bundleSummary(bundle.skills.length, bundle.package?.version)}
             </span>
-          </button>
+          </div>
           <RowActions menu={menu} menuLabel={SKILLS_COPY.moreActionsNamed(bundle.displayName)} />
           <Switch checked={enabled} onCheckedChange={onToggle} aria-labelledby={titleId} />
         </div>
 
         {expanded && (
           <div id={membersId} className="mt-2 flex flex-col gap-1">
-            {/* Where the package came from comes first (provenance plan 1.7.6). */}
-            <CreditLine credit={credit} name={bundle.displayName} />
             {entryPoint && (
               <p className="text-supporting text-text-muted">
                 {SKILLS_COPY.entryPoint(entryPoint)}

@@ -12,6 +12,7 @@ import {
   resetMarketplaceCreditsForTest,
   sharedMarketplaceCredits,
   skillCredit,
+  CREDITS_LOAD_BUDGET_MS,
   CREDITS_TTL_MS,
   type CreditsView,
 } from './credits';
@@ -148,6 +149,42 @@ describe('cleanCreditText', () => {
     expect(cleanCreditText('é'.repeat(256))).not.toBeNull();
     expect(cleanCreditText('é'.repeat(257))).toBeNull();
   });
+
+  // The renderer's one hidden-character rule (`stripHiddenCharacters`, \p{Cc} and \p{Cf}), not
+  // a narrower list: a zero-width run, a word joiner, a byte-order mark or a tag character
+  // would otherwise reach an InfoTip or the curator line unseen.
+  it('refuses every character the renderer counts as hidden, not only the bidi marks', () => {
+    for (const hidden of [
+      '\u200b',
+      '\u200c',
+      '\u200d',
+      '\u2060',
+      '\u2064',
+      '\ufeff',
+      '\u{E0001}',
+      '\u{E0041}',
+      '\u{E007F}',
+    ]) {
+      const label = `U+${hidden.codePointAt(0)!.toString(16).toUpperCase()}`;
+      expect(cleanCreditText(`Made by${hidden} the lab.`), label).toBeNull();
+    }
+  });
+
+  it('drops an entry and refuses a curator that holds a zero-width or tag character', () => {
+    const view = readCreditsDocument(
+      doc({
+        skills: {
+          ok: { line: PHI },
+          zw: { line: `Made\u200b by the lab.` },
+          tag: { line: `Made by the lab.\u{E0041}` },
+        },
+      })
+    );
+    expect(Object.keys(view?.skills ?? {})).toEqual(['ok']);
+    expect(
+      readCreditsDocument(doc({ curated_by: CURATED.replace(' by', ' \ufeffby') }))
+    ).toBeNull();
+  });
 });
 
 describe('loadMarketplaceCredits', () => {
@@ -177,6 +214,22 @@ describe('loadMarketplaceCredits', () => {
   it('falls back when the daemon answers with something it cannot read', async () => {
     mocks.marketplaceCredits.mockResolvedValue({ data: { version: 2 } });
     expect((await loadMarketplaceCredits())?.source).toBe('bundled');
+  });
+
+  // The budget is what keeps every glyph from waiting on a daemon that never answers: without
+  // it, or with a longer one, a row would show no credit for as long as the request hangs.
+  it('reads the bundled copy once the budget is spent on a daemon that never answers', async () => {
+    vi.useFakeTimers();
+    mocks.marketplaceCredits.mockReturnValue(new Promise(() => {}));
+    let settled: CreditsView | null | undefined;
+    const pending = loadMarketplaceCredits().then((view) => (settled = view));
+    await vi.advanceTimersByTimeAsync(CREDITS_LOAD_BUDGET_MS - 1);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(settled?.source).toBe('bundled');
+    expect(settled?.skills['phi-deidentification']?.line).toBe(PHI);
+    expect(CREDITS_LOAD_BUDGET_MS).toBeLessThanOrEqual(16_000);
   });
 
   it('serves one answer per window until it is ten minutes old', async () => {
@@ -224,13 +277,78 @@ describe('the formatter', () => {
     });
   });
 
-  it("falls back to the catalog by the skill's folder, then its name", () => {
-    expect(skillCredit(credits, { name: 'deid', slug: 'phi-deidentification' })).toEqual({
-      line: PHI,
-      curator: CURATED,
-    });
-    expect(skillCredit(credits, { name: 'Phi-Deidentification' })?.line).toBe(PHI);
-    expect(skillCredit(credits, { name: 'my-own-skill' })).toBeNull();
+  const BIOROUTER = { kind: 'biorouter' } as const;
+
+  it("falls back to the catalog by the skill's folder, then its name, in Biorouter's root", () => {
+    expect(
+      skillCredit(credits, { name: 'deid', slug: 'phi-deidentification', source: BIOROUTER })
+    ).toEqual({ line: PHI, curator: CURATED });
+    expect(skillCredit(credits, { name: 'phi-deidentification', source: BIOROUTER })?.line).toBe(
+      PHI
+    );
+    expect(skillCredit(credits, { name: 'my-own-skill', source: BIOROUTER })).toBeNull();
+  });
+
+  it('matches a registry id exactly, never by case', () => {
+    expect(skillCredit(credits, { name: 'Phi-Deidentification', source: BIOROUTER })).toBeNull();
+    expect(bundleCredit(credits, { name: 'Single-Cell', source: BIOROUTER })).toBeNull();
+  });
+
+  // BAAM installs land in Biorouter's own root. A skill in another root that shares a BAAM id
+  // is somebody else's: Anthropic's own skill-creator in ~/.claude/skills, a person's own
+  // python-scripting, a project's or an extension's. It gets no catalog line and no lab curator.
+  it.each(['claudeHome', 'agentsHome', 'project', 'extension'] as const)(
+    'gives a skill in the %s root that shares a BAAM id no catalog credit',
+    (kind) => {
+      for (const name of ['phi-deidentification', 'single-cell']) {
+        expect(skillCredit(credits, { name, slug: name, source: { kind } }), name).toBeNull();
+        expect(bundleCredit(credits, { name, source: { kind } }), name).toBeNull();
+      }
+      expect(skillCredit(credits, { name: 'phi-deidentification' }), 'no source').toBeNull();
+    }
+  );
+
+  it("keeps such a skill's own front matter credit, and adds no lab curator to it", () => {
+    expect(
+      skillCredit(credits, {
+        name: 'phi-deidentification',
+        source: { kind: 'claudeHome' },
+        credit: 'Written by me.',
+      })
+    ).toEqual({ line: 'Written by me.', curator: null });
+  });
+
+  it('gives a package installed from another repository no catalog credit', () => {
+    for (const sourceUrl of [
+      'https://github.com/obra/superpowers',
+      'https://github.com/someone/single-cell',
+      'https://example.org/BaranziniLab/biorouter-skills/single-cell.zip',
+      'http://github.com/BaranziniLab/biorouter-skills',
+      'not a url',
+    ]) {
+      expect(
+        bundleCredit(credits, { name: 'single-cell', source: BIOROUTER, package: { sourceUrl } }),
+        sourceUrl
+      ).toBeNull();
+    }
+  });
+
+  it('credits a package from the BAAM release, or one with no recorded source', () => {
+    for (const sourceUrl of [
+      null,
+      undefined,
+      'https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-single-cell/single-cell.zip',
+      'https://github.com/baranzinilab/Biorouter-Skills',
+    ]) {
+      expect(
+        bundleCredit(credits, { name: 'single-cell', source: BIOROUTER, package: { sourceUrl } })
+          ?.line,
+        String(sourceUrl)
+      ).toMatch(/^From bioSkills/);
+    }
+    expect(
+      bundleCredit(credits, { name: 'single-cell', source: BIOROUTER, package: null })
+    ).toEqual({ line: 'From bioSkills by GPTomics (MIT).', curator: CURATED });
   });
 
   it("does not call a person's own skill curated by the lab, and does call a built-in so", () => {
@@ -245,19 +363,24 @@ describe('the formatter', () => {
   });
 
   it('ignores a front matter credit that is not one clean line', () => {
-    expect(skillCredit(credits, { name: 'phi-deidentification', credit: 'a\u202eb' })?.line).toBe(
-      PHI
-    );
+    expect(
+      skillCredit(credits, { name: 'phi-deidentification', credit: 'a\u202eb', source: BIOROUTER })
+        ?.line
+    ).toBe(PHI);
   });
 
-  it('finds a bundle by its folder, an alias or its display name', () => {
-    expect(bundleCredit(credits, { name: 'single-cell' })?.line).toMatch(/^From bioSkills/);
-    expect(
-      bundleCredit(credits, { name: 'd92c1c985d54-single-cell' }, ['single-cell'])?.line
-    ).toMatch(/^From bioSkills/);
-    expect(bundleCredit(credits, { name: 'sc', displayName: 'single-cell' })?.line).toMatch(
+  it('finds a bundle by its folder or an alias, never by its display name', () => {
+    expect(bundleCredit(credits, { name: 'single-cell', source: BIOROUTER })?.line).toMatch(
       /^From bioSkills/
     );
+    expect(
+      bundleCredit(credits, { name: 'd92c1c985d54-single-cell', source: BIOROUTER }, [
+        'single-cell',
+      ])?.line
+    ).toMatch(/^From bioSkills/);
+    // A manifest picks its own display name, so it names nothing the catalog keys on.
+    const named = { name: 'sc', displayName: 'single-cell', source: BIOROUTER };
+    expect(bundleCredit(credits, named)).toBeNull();
   });
 
   it('finds an installed extension through its registry entry', () => {

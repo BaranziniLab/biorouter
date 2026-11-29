@@ -136,7 +136,9 @@ function shownSkillNames(): string[] {
   return screen
     .queryAllByRole('checkbox')
     .map(
-      (box) => box.closest('label')?.querySelector('[data-marketplace-title]')?.textContent ?? ''
+      (box) =>
+        box.closest('[data-marketplace-row]')?.querySelector('[data-marketplace-title]')
+          ?.textContent ?? ''
     );
 }
 
@@ -259,9 +261,9 @@ describe('BrowseSkillsModal — browsing is grouped, a search is ranked', () => 
 
 /** The checkbox on the row whose name is `name`. */
 function rowCheckbox(name: string): HTMLElement {
-  const label = screen.getByText(name, { selector: 'span' }).closest('label');
-  if (!label) throw new Error(`no row named ${name}`);
-  return within(label as HTMLElement).getByRole('checkbox');
+  const row = screen.getByText(name, { selector: 'span' }).closest('[data-marketplace-row]');
+  if (!row) throw new Error(`no row named ${name}`);
+  return within(row as HTMLElement).getByRole('checkbox');
 }
 
 /** The dialog's install button, whatever it currently says. */

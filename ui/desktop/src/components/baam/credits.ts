@@ -18,6 +18,7 @@
 
 import { useEffect, useState } from 'react';
 import { marketplaceCredits } from '../../api';
+import { stripHiddenCharacters } from '../../utils/untrustedText';
 import { marketplaceEntryFor, type BaamRegistry } from './registry';
 
 /** The four origins (`docs/extensions/provenance.md`, "The four origins"). */
@@ -61,22 +62,23 @@ export const CREDITS_LOAD_BUDGET_MS = 16_000;
 /** How long one answer serves every surface in this window. */
 export const CREDITS_TTL_MS = 10 * 60_000;
 
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-const BIDI = /[؜‎‏‪-‮⁦-⁩]/;
 /** The registry's id grammar (`marketplace.rs`, `validate_id`). */
 const ID = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/;
 
 /**
  * A line of text safe to show as one line: trimmed, non-empty, at most 512
- * bytes, with no control character and no bidirectional formatting character
- * (which would let a value reorder the text around it). The daemon's
- * `clean_credit_text`, the same rule.
+ * bytes, and holding no character the renderer counts as hidden: a control
+ * character, or any format character (the bidi marks, which would let a value
+ * reorder the text around it, the zero-width run, the word joiners, the
+ * byte-order mark and the tag block). The set is `stripHiddenCharacters`'s,
+ * the renderer's one definition, never a list kept here. The value is refused
+ * rather than cleaned, so a credit is shown as written or not at all. The
+ * daemon's `clean_credit_text` keeps the same rule with its own one definition.
  */
 export function cleanCreditText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const text = value.trim();
-  if (!text || CONTROL.test(text) || BIDI.test(text)) return null;
+  if (!text || stripHiddenCharacters(text) !== text) return null;
   if (new TextEncoder().encode(text).length > MAX_CREDIT_TEXT_BYTES) return null;
   return text;
 }
@@ -211,15 +213,14 @@ export function useMarketplaceCredits(): CreditsView | null {
 // The formatter. Every surface goes through these, so a row in Browse, in
 // Settings and on the BAAM page says the same words.
 
+/** The entry for the first id the map holds, matched exactly: registry ids are lowercase. */
 function lookup(
   map: Record<string, CreditEntry> | undefined,
   ids: Array<string | null | undefined>
 ) {
   if (!map) return null;
   for (const id of ids) {
-    if (!id) continue;
-    const key = id.toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(map, key)) return map[key];
+    if (id && Object.prototype.hasOwnProperty.call(map, id)) return map[id];
   }
   return null;
 }
@@ -238,6 +239,42 @@ export function registryCredit(
 export interface OwnCredit {
   credit?: string | null;
   curatedBy?: string | null;
+  /** Which root it sits in (`SkillSource.kind`). Only `biorouter`'s can hold a BAAM install. */
+  source?: { kind: string } | null;
+}
+
+/** Where the BAAM page's skills are released from; every registry download names it. */
+const BAAM_SKILLS_REPOSITORY = ['baranzinilab', 'biorouter-skills'] as const;
+
+/**
+ * Whether an installed item may take the BAAM page's line for its id.
+ *
+ * Only Biorouter's own skills root holds BAAM installs: the Browse dialog and the model's
+ * marketplace install both write there, and nothing else does. A skill in another root that
+ * shares a BAAM id is somebody else's (Anthropic's own skill-creator in `~/.claude/skills`, a
+ * person's own `python-scripting`, a project's, an extension's), and a line naming the lab
+ * would name the wrong source and the wrong curator. A package also says where it came from:
+ * Browse installs from a downloaded file and records no source URL, the model's install
+ * records the BAAM release, and a package added from any other address (obra's superpowers
+ * from its own repository) is not the BAAM item that shares its name.
+ */
+function mayTakeCatalogCredit(
+  item: OwnCredit & { package?: { sourceUrl?: string | null } | null }
+): boolean {
+  if (item.source?.kind !== 'biorouter') return false;
+  const sourceUrl = item.package?.sourceUrl;
+  if (!sourceUrl) return true;
+  try {
+    const url = new URL(sourceUrl);
+    if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'github.com') return false;
+    const [owner, repository] = url.pathname.split('/').filter(Boolean);
+    return (
+      owner?.toLowerCase() === BAAM_SKILLS_REPOSITORY[0] &&
+      repository?.toLowerCase() === BAAM_SKILLS_REPOSITORY[1]
+    );
+  } catch {
+    return false;
+  }
 }
 
 function ownCredit(own: OwnCredit, fallbackCurator: string | null): ItemCredit | null {
@@ -248,10 +285,11 @@ function ownCredit(own: OwnCredit, fallbackCurator: string | null): ItemCredit |
 
 /**
  * An installed skill's credit: its own front matter first (what is installed),
- * else the BAAM line for its folder name or its name (what the page shows until
- * the item's next release carries the front matter). The curator is the file's
- * own, else the catalog's when the line came from the catalog or the skill is
- * Biorouter's own; a person's own skill is not curated by the lab.
+ * else, for a skill in Biorouter's own root, the BAAM line for its folder name or
+ * its name (what the page shows until the item's next release carries the front
+ * matter). The curator is the file's own, else the catalog's when the line came
+ * from the catalog or the skill is Biorouter's own; a person's own skill is not
+ * curated by the lab, and a skill in any other root takes no catalog line.
  */
 export function skillCredit(
   credits: CreditsView | null,
@@ -260,21 +298,31 @@ export function skillCredit(
   const labCurator = credits?.curatedBy ?? null;
   const own = ownCredit(skill, skill.builtin ? labCurator : null);
   if (own) return own;
+  if (!mayTakeCatalogCredit(skill)) return null;
   const folder = skill.slug ? (skill.slug.split('/').pop() ?? null) : null;
   const entry = lookup(credits?.skills, [folder, skill.name]);
   return entry ? { line: entry.line, curator: labCurator } : null;
 }
 
-/** An installed bundle's credit: its members' agreed front matter, else the BAAM line by name. */
+/**
+ * An installed bundle's credit: its members' agreed front matter, else, for a
+ * BAAM install ({@link mayTakeCatalogCredit}), the BAAM line for its folder or an
+ * alias of it. Never by its display name, which a manifest picks for itself.
+ */
 export function bundleCredit(
   credits: CreditsView | null,
-  bundle: OwnCredit & { name: string; displayName?: string | null; builtin?: boolean },
+  bundle: OwnCredit & {
+    name: string;
+    builtin?: boolean;
+    package?: { sourceUrl?: string | null } | null;
+  },
   aliases: Array<string | null | undefined> = []
 ): ItemCredit | null {
   const labCurator = credits?.curatedBy ?? null;
   const own = ownCredit(bundle, bundle.builtin ? labCurator : null);
   if (own) return own;
-  const entry = lookup(credits?.skills, [bundle.name, ...aliases, bundle.displayName]);
+  if (!mayTakeCatalogCredit(bundle)) return null;
+  const entry = lookup(credits?.skills, [bundle.name, ...aliases]);
   return entry ? { line: entry.line, curator: labCurator } : null;
 }
 

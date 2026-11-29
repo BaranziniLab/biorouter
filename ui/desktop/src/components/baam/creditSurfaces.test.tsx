@@ -4,7 +4,7 @@
  * area, an installed extension's row and its Configure dialog. And the one rule all of
  * them share: a credit value reaches the page as text, never as markup.
  */
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { CreditLine, CreditTip } from './CreditTip';
@@ -66,7 +66,43 @@ describe('CreditTip and CreditLine', () => {
 });
 
 describe('a Browse row', () => {
-  it('puts the credit InfoTip after the text, outside the label that toggles the checkbox', async () => {
+  // The glyph sits on the name's line, right after the meta, as on every other credit surface
+  // (a 14px glyph after a label, `ui/info-tip.tsx`), and never inside the label or the control
+  // that toggles the checkbox.
+  it('puts the credit InfoTip on the title line, after the meta, outside any label', () => {
+    render(
+      <MarketplaceRow
+        as="label"
+        title="PHI De-identification"
+        meta="User-invocable"
+        description="De-identifies clinical tables"
+        credit={credit}
+        leading={<input type="checkbox" aria-label="PHI De-identification" />}
+      />
+    );
+    const tip = tipOf('PHI De-identification');
+    expect(tip.closest('label')).toBeNull();
+    const row = tip.closest('[data-marketplace-row]') as HTMLElement;
+    expect(row.tagName).toBe('DIV');
+    const meta = within(row).getByText('User-invocable');
+    expect(meta.nextElementSibling).toBe(tip);
+    const title = within(row).getByText('PHI De-identification');
+    expect(title.parentElement?.contains(tip)).toBe(true);
+  });
+
+  it('puts the glyph after the name and badges when the row has no meta', () => {
+    render(
+      <MarketplaceRow
+        title="CDWAgent"
+        badges={<span data-testid="badge">Private</span>}
+        credit={credit}
+        trailing={<button type="button">Add</button>}
+      />
+    );
+    expect(screen.getByTestId('badge').nextElementSibling).toBe(tipOf('CDWAgent'));
+  });
+
+  it('toggles the checkbox from the text and the row, never from the glyph or its tip', async () => {
     const onChange = vi.fn();
     render(
       <MarketplaceRow
@@ -78,17 +114,44 @@ describe('a Browse row', () => {
         leading={<input type="checkbox" aria-label="PHI De-identification" onChange={onChange} />}
       />
     );
-    const tip = tipOf('PHI De-identification');
-    expect(tip.closest('label')).toBeNull();
-    const row = tip.closest('[data-marketplace-row]') as HTMLElement;
-    expect(row.tagName).toBe('DIV');
-
-    // The title still toggles the box; the glyph does not.
     const user = userEvent.setup();
+    const row = tipOf('PHI De-identification').closest('[data-marketplace-row]') as HTMLElement;
     await user.click(within(row).getByText('PHI De-identification'));
     expect(onChange).toHaveBeenCalledTimes(1);
-    await user.click(tip);
-    expect(onChange).toHaveBeenCalledTimes(1);
+    await user.click(within(row).getByText('De-identifies clinical tables'));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    await user.click(row);
+    expect(onChange).toHaveBeenCalledTimes(3);
+    // The box itself toggles once, not once for the box and again for the row.
+    await user.click(within(row).getByRole('checkbox'));
+    expect(onChange).toHaveBeenCalledTimes(4);
+
+    await user.click(tipOf('PHI De-identification'));
+    expect(onChange).toHaveBeenCalledTimes(4);
+    // A press on the kept tip, which React's tree carries to the row through the portal.
+    const content = await waitFor(() => {
+      const node = document.querySelector('[data-slot="info-tip-content"]');
+      if (!node) throw new Error('tip not open');
+      return node as HTMLElement;
+    });
+    await user.click(content);
+    expect(onChange).toHaveBeenCalledTimes(4);
+  });
+
+  it('toggles nothing from a disabled row', async () => {
+    const onChange = vi.fn();
+    render(
+      <MarketplaceRow
+        as="label"
+        disabled
+        title="Installed skill"
+        leading={
+          <input type="checkbox" aria-label="Installed skill" disabled onChange={onChange} />
+        }
+      />
+    );
+    await userEvent.setup().click(screen.getByText('Installed skill'));
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('shows no glyph until a credit is known', () => {

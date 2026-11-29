@@ -41,7 +41,8 @@ export const ContextsSection = () => {
   const values = (config ?? {}) as Record<string, unknown>;
   // Where each built-in came from (the owner's rule of 2026-11-27), read from the skills'
   // own front matter. The row has one glyph, so the line is its help's second sentence; the
-  // help says less until the catalog arrives, and a failed read leaves it as it was.
+  // help says less until the catalog arrives, and a failed read leaves it as it was. The
+  // curator is named once for the shelf, in the section header's tip (`chat/copy.ts`).
   const [catalog, setCatalog] = useState<CatalogView | null>(null);
   useEffect(() => {
     let cancelled = false;

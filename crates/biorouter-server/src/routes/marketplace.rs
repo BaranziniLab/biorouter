@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
 use biorouter::marketplace::MarketplaceCatalogSource;
-use biorouter::marketplace_credits::{
-    load_marketplace_credits, MarketplaceCreditLine, MarketplaceCreditsLoad,
-};
+#[cfg(not(test))]
+use biorouter::marketplace_credits::load_marketplace_credits;
+use biorouter::marketplace_credits::{CreditsError, MarketplaceCreditLine, MarketplaceCreditsLoad};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -74,10 +74,27 @@ pub struct MarketplaceCreditsResponse {
 pub async fn marketplace_credits(
     State(_state): State<Arc<AppState>>,
 ) -> Result<Json<MarketplaceCreditsResponse>, (StatusCode, String)> {
-    let loaded = load_marketplace_credits()
+    let loaded = load()
         .await
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(Json(response(loaded)))
+}
+
+/// What the route serves: the live credits, else the last good copy, else the built-in one.
+#[cfg(not(test))]
+async fn load() -> Result<MarketplaceCreditsLoad, CreditsError> {
+    load_marketplace_credits().await
+}
+
+/// A unit test of this crate reaches no network: the route serves the copy compiled into the
+/// binary, so the router-level test below checks the wiring and the secret-key gate, and
+/// `biorouter::marketplace_credits`'s own tests cover the live, cached and built-in loads.
+#[cfg(test)]
+async fn load() -> Result<MarketplaceCreditsLoad, CreditsError> {
+    Ok(MarketplaceCreditsLoad {
+        credits: biorouter::marketplace_credits::MarketplaceCredits::embedded()?,
+        source: MarketplaceCatalogSource::Embedded,
+    })
 }
 
 fn response(loaded: MarketplaceCreditsLoad) -> MarketplaceCreditsResponse {
@@ -122,6 +139,52 @@ mod tests {
             "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
         );
         assert_eq!(body["skills"]["phi-deidentification"]["origin"], "adapted");
+    }
+
+    /// The route as the daemon serves it: merged by `routes::configure` and behind the
+    /// secret-key middleware `commands/agent.rs` wraps every API route in. Dropping the
+    /// `.merge` line, or the route moving outside the gate, passes every test of `response`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_route_is_wired_behind_the_secret_key_and_answers_in_camel_case() {
+        use axum::{body::Body, http::Request, middleware};
+        use tower::ServiceExt;
+
+        const SECRET: &str = "the-daemons-secret-key";
+        let app = crate::routes::configure(AppState::new().await.unwrap(), SECRET.to_string())
+            .layer(middleware::from_fn_with_state(
+                SECRET.to_string(),
+                biorouter_server::auth::check_token,
+            ));
+        let request = |secret: Option<&str>| {
+            let mut builder = Request::builder().uri("/marketplace/credits");
+            if let Some(secret) = secret {
+                builder = builder.header("X-Secret-Key", secret);
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+
+        for refused in [None, Some("not-the-secret")] {
+            let response = app.clone().oneshot(request(refused)).await.unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{refused:?}");
+        }
+
+        let response = app.oneshot(request(Some(SECRET))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["source"], "embedded");
+        assert_eq!(
+            body["curatedBy"],
+            "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
+        );
+        assert!(body.get("curated_by").is_none(), "camelCase only: {body}");
+        assert_eq!(body["extensions"]["cdwagent"]["origin"], "in-house");
+        assert_eq!(
+            body["skills"]["phi-deidentification"]["line"],
+            "Adapted from medsci-skills by Aperivue (MIT)."
+        );
     }
 
     #[test]

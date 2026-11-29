@@ -910,7 +910,7 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
   const FROM = 'From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.';
   const CURATED = 'Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.';
 
-  it("opens a package's area with its credit line, and its menu offers its record", async () => {
+  it("shows a package's credit on its row, and its menu offers its record", async () => {
     serve({
       skills: [
         skill('single-cell-clustering', { bundle: 'single-cell', slug: 'single-cell/clustering' }),
@@ -925,8 +925,12 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
       ],
     });
     render(<SkillsView />);
+    expect(
+      await screen.findByRole('button', { name: `About ${CREDITS_COPY.tipLabel('single-cell')}` })
+    ).toHaveAccessibleDescription(`${FROM} ${CURATED}`);
+    // The credit is the row's glyph, as on a skill row; the open area does not say it again.
     fireEvent.click(await screen.findByLabelText('Expand single-cell'));
-    expect(screen.getByText(FROM, { exact: false })).toHaveAttribute('data-credit-line');
+    expect(document.querySelector('[data-credit-line]')).toBeNull();
 
     const { user } = await openRowMenu('single-cell');
     await user.click(screen.getByRole('menuitem', { name: CREDITS_COPY.showProvenance }));
@@ -960,5 +964,92 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
     expect(
       screen.queryByRole('button', { name: `About ${CREDITS_COPY.tipLabel('my-own-skill')}` })
     ).toBeNull();
+  });
+
+  const tipName = (name: string) => `About ${CREDITS_COPY.tipLabel(name)}`;
+
+  // Only Biorouter's own root holds BAAM installs. The same names in another root are somebody
+  // else's skills, and the catalog's line (and the lab's curator) would misname them.
+  it("credits no skill outside Biorouter's own root by its BAAM name", async () => {
+    serve({
+      skills: [
+        skill('skill-creator', {
+          directory: '/home/.claude/skills/skill-creator',
+          sourceRoot: '/home/.claude/skills',
+          source: { kind: 'claudeHome', extension: null, label: 'Claude' },
+        }),
+        skill('python-scripting', {
+          directory: '/home/.config/agents/skills/python-scripting',
+          sourceRoot: '/home/.config/agents/skills',
+          source: { kind: 'agentsHome', extension: null, label: 'Agents' },
+        }),
+        skill('r-scripting', {
+          directory: '/work/.agents/skills/r-scripting',
+          sourceRoot: '/work/.agents/skills',
+          source: { kind: 'project', extension: null, label: 'Project' },
+        }),
+        skill('frontend-design', {
+          directory: '/ext/biorroffice/skills/frontend-design',
+          sourceRoot: '/ext/biorroffice/skills',
+          source: { kind: 'extension', extension: 'biorroffice', label: 'BiorOffice' },
+        }),
+        skill('phi-deidentification'),
+      ],
+    });
+    render(<SkillsView />);
+    expect(
+      await screen.findByRole('button', { name: tipName('phi-deidentification') })
+    ).toBeTruthy();
+    for (const name of ['skill-creator', 'python-scripting', 'r-scripting', 'frontend-design']) {
+      expect(await screen.findByText(name)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: tipName(name) }), name).toBeNull();
+    }
+  });
+
+  it('credits no package that was installed from another repository', async () => {
+    serve({
+      skills: [skill('using-superpowers', { bundle: 'superpowers', slug: 'superpowers/using' })],
+      bundles: [
+        bundle('superpowers', ['using-superpowers'], {
+          package: {
+            id: 'superpowers',
+            displayName: 'superpowers',
+            sourceUrl: 'https://github.com/obra/superpowers',
+            installer: 'repository',
+          },
+        }),
+      ],
+    });
+    render(<SkillsView />);
+    expect(await screen.findByText('superpowers')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: tipName('superpowers') })).toBeNull();
+  });
+
+  // A package row shows its credit the way a skill row does: the glyph after the name, there
+  // without opening the row.
+  it("shows a collapsed package's credit after its name, as a skill row does", async () => {
+    serve({
+      skills: [
+        skill('single-cell-clustering', { bundle: 'single-cell', slug: 'single-cell/clustering' }),
+      ],
+      bundles: [bundle('single-cell', ['single-cell-clustering'])],
+    });
+    render(<SkillsView />);
+    const tip = await screen.findByRole('button', { name: tipName('single-cell') });
+    expect(tip).toHaveAccessibleDescription(`${FROM} ${CURATED}`);
+    // Outside the disclosure (an InfoTip never sits inside a button), on the name's line.
+    const disclosure = screen.getByRole('button', { name: SKILLS_COPY.expand('single-cell') });
+    expect(disclosure.contains(tip)).toBe(false);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    const nameLine = disclosure.parentElement as HTMLElement;
+    expect(nameLine.contains(tip)).toBe(true);
+
+    // The glyph opens its tip and leaves the row as it was.
+    const user = userEvent.setup();
+    await user.click(tip);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    // The text under the name still opens it, as the whole text block did.
+    await user.click(screen.getByText(SKILLS_COPY.bundleSummary(1, undefined)));
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
   });
 });
