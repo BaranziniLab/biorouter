@@ -72,8 +72,9 @@ An extension's row records a `dependency` upstream for every Python distribution
 It is not recorded for:
 
 - a package that only arrives as another one's dependency and that no shipped module imports, even when `pyproject.toml` names it to pin its version or to raise a floor: certifi in the Folklore bridge, cryptography in CDWAgent, UCSFOMOPAgent and SPOKEAgent, and the MCP Python SDK in the Folklore bridge, which imports only fastmcp and httpx;
-- a package only a script outside the shipped code, a test or a build step imports (openpyxl in CDWAgent's data dictionary script);
-- a program the extension launches or a component it bundles, which are recorded with those uses (BioMCPAgent's `biomcp-cli` is `dependency` and `launched`, because the package manager installs the program the extension runs).
+- a package only a script outside the shipped code, a test or a build step imports (openpyxl in CDWAgent's data dictionary script).
+
+The rule is about the Python packages an extension's code imports. A program the extension launches is recorded as `launched`, and also as `dependency` when the package manager installs it (BioMCPAgent's `biomcp-cli`); a launched program's own packages may be recorded as further upstreams it reaches them `via` (PlaywrightAgent's Playwright, which Playwright MCP depends on); and a program the person installs and the extension talks to is recorded as its row describes (GptrAgent's gptr).
 
 The import name and the distribution name can differ (`rowan` comes from `rowan-python`, `lamindb_setup` from `lamindb-setup`), so the row names the distribution, and the BRXT adapter kit's import map lists every pair the active repositories use ([The BRXT adapter kit](brxt-adapter-kit.md#what-counts-as-a-dependency)). The kit enforces the rule for an adapter (PV17); a repository the kit does not render follows it by hand, and its reviewer checks the imports against that map.
 
