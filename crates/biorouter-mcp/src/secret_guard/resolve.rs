@@ -172,6 +172,18 @@ pub(crate) enum Reason {
     /// The command copies, moves or links such a bundle, and a copy keeps those permissions.
     /// See [`Resolver::refuse_copying`].
     ExtensionAppCopy,
+    /// The command runs `ps` with an option that prints each process's environment
+    /// (OP-P0-03a). See [`Resolver::refuse_secret_reader`].
+    ProcessEnvironment,
+    /// The command reads the operating system's credential store (OP-P0-03a). See
+    /// [`Resolver::refuse_secret_reader`].
+    CredentialStore,
+    /// An argument holds a private reviewer or embargo link (B3 idea 4). See
+    /// [`super::REVIEW_LINK_PATTERNS`].
+    ReviewLink,
+    /// The command reads, copies or archives every file in a folder that holds a credential
+    /// store (OP-P0-03a). See [`Resolver::refuse_store_folder_read`].
+    StoreFolder,
 }
 
 /// What a scan has seen of the browser-key helper (BB-23), across every word, nested script
@@ -289,6 +301,9 @@ struct Redirect {
     /// The body is data written straight to a file (#546): see
     /// [`data_heredocs`] and [`Resolver::read_data_body`].
     data: bool,
+    /// A here-string (`<<<`): its target is also text the command reads, like a
+    /// here-document's body, so a shell runs it (`bash <<< 'ps eww'`).
+    here_string: bool,
 }
 
 pub(crate) struct State {
@@ -555,6 +570,8 @@ impl<'a> Resolver<'a> {
         let mut words: Vec<Word> = Vec::new();
         let mut redirects: Vec<Redirect> = Vec::new();
         let mut awaiting_target = false;
+        // The command before a `|`, whose output the next command reads.
+        let mut piped_from: Option<Vec<Word>> = None;
         for (index, token) in tokens.into_iter().enumerate() {
             match token {
                 Token::Word(word) => {
@@ -573,18 +590,58 @@ impl<'a> Resolver<'a> {
                         target: None,
                         body,
                         data: heredoc && data.contains(&index),
+                        here_string: op == "<<<",
                     });
                     awaiting_target = !heredoc;
                 }
-                Token::Op(_) => {
+                Token::Op(op) => {
                     awaiting_target = false;
+                    self.piped_script(piped_from.as_deref(), &words, state)?;
                     self.simple_command(&words, &redirects, state)?;
+                    piped_from = matches!(op, "|" | "|&").then(|| std::mem::take(&mut words));
                     words.clear();
                     redirects.clear();
                 }
             }
         }
+        self.piped_script(piped_from.as_deref(), &words, state)?;
         self.simple_command(&words, &redirects, state)
+    }
+
+    /// `echo 'ps eww' | sh`: a shell that reads its script from the pipe runs what the command
+    /// before it prints, when that is `echo`, `printf` or `print` ([`Self::printed_scripts`]).
+    fn piped_script(&mut self, from: Option<&[Word]>, words: &[Word], state: &mut State) -> Scan {
+        let Some(from) = from else {
+            return Ok(());
+        };
+        let start = words
+            .iter()
+            .position(|w| split_assignment(w).is_none())
+            .unwrap_or(words.len());
+        let Some(program) = words.get(start) else {
+            return Ok(());
+        };
+        let reads_stdin = program_candidates(program)
+            .iter()
+            .any(|name| is_shell(name))
+            && c_script(&words[start + 1..]).is_none()
+            && words[start + 1..]
+                .iter()
+                .all(|w| plain_text(w).is_some_and(|t| t.starts_with('-') || t == "/dev/stdin"));
+        let sources_stdin = matches!(program_name(program).as_str(), "source" | ".")
+            && words
+                .get(start + 1)
+                .and_then(plain_text)
+                .is_some_and(|t| t == "/dev/stdin" || t == "-");
+        if !(reads_stdin || sources_stdin) {
+            return Ok(());
+        }
+        let mut scripts = Vec::new();
+        self.printed_by(from, state, &mut scripts);
+        for script in scripts {
+            self.nested(&script, state)?;
+        }
+        Ok(())
     }
 
     fn nested(&mut self, script: &str, state: &mut State) -> Scan {
@@ -612,8 +669,13 @@ impl<'a> Resolver<'a> {
             match plain_text(word).as_deref() {
                 Some(
                     "!" | "{" | "}" | "if" | "then" | "else" | "elif" | "fi" | "do" | "done"
-                    | "while" | "until" | "esac" | "coproc" | "[[" | "]]" | "function",
+                    | "while" | "until" | "esac" | "coproc" | "[[" | "]]",
                 ) => i += 1,
+                // A function's definition, `NAME() {` or `NAME(){` (one word to the lexer) and
+                // `function NAME [()] {`: the body after it is a command that runs when the
+                // function is called (`p(){ security dump-keychain; }; p`).
+                Some(text) if is_function_head(text) => i += 1,
+                Some("function") => i += 2,
                 // bash's `time [-p] pipeline`.
                 Some("time") => {
                     i += 1;
@@ -635,18 +697,55 @@ impl<'a> Resolver<'a> {
             }
         }
         while let Some((name, value, append)) = words.get(i).and_then(split_assignment) {
+            // `KEY=$(security find-generic-password -w …)`: the substitution runs, as one after
+            // a command word does ([`Self::check_word`] walks those).
+            self.walk_substitutions(&value, state)?;
             self.assign(&name, &value, append, state)?;
             i += 1;
         }
         let args = &words[i..];
+        // The program behind its wrappers, read on a copy of the state before the words are
+        // judged, for the folders a wrapper or an archiver moves to first (`env -C DIR`,
+        // `sudo -D DIR`, `tar -C DIR`): each word is then judged from there as well as from
+        // here. A refusal on the way is left to `program_semantics`, which reads it again.
+        let preview = if args.is_empty() {
+            None
+        } else {
+            let mut scratch = State {
+                cwds: state.cwds.clone(),
+                vars: state.vars.clone(),
+                depth: state.depth,
+            };
+            self.program_at(args, &mut scratch)
+                .ok()
+                .map(|at| (at, scratch))
+        };
+        if let Some((at, scratch)) = &preview {
+            for base in &scratch.cwds {
+                add_cwd(state, base.clone());
+            }
+            let rest = args.get(at.index + 1..).unwrap_or(&[]);
+            let dirs = self.archiver_dirs(&at.name, rest, state);
+            self.enter_dirs(dirs, state);
+        }
         for (j, word) in args.iter().enumerate() {
             if let Err(whole) = self.check_word(word, state, &word_text(word)) {
                 return Err(self.name_inside_script(args, j, whole, state));
             }
         }
+        // A here-string is a script only to a shell or `source` (`bash <<< 'ps eww'`); to any
+        // other program it is data (`tr a-z A-Z <<< '…'`). An unknown program counts as one.
+        let runs_here_string = preview.as_ref().is_none_or(|(at, _)| {
+            at.name.is_empty() || is_shell(&at.name) || matches!(at.name.as_str(), "source" | ".")
+        });
         for redirect in redirects {
             if let Some(target) = &redirect.target {
                 self.check_word(target, state, &word_text(target))?;
+                if redirect.here_string && runs_here_string {
+                    for text in self.readings_as_text(target, state) {
+                        self.nested(&text, state)?;
+                    }
+                }
             }
             if let Some(body) = &redirect.body {
                 let (read, reading) = if redirect.data {
@@ -718,12 +817,21 @@ impl<'a> Resolver<'a> {
     fn program_semantics(&mut self, args: &[Word], state: &mut State) -> Scan {
         let at = self.program_at(args, state)?;
         self.refuse_extension_app(args, &at, state)?;
+        self.refuse_secret_reader(args, &at, state)?;
         // `env -S 'prog args'`: env splits the string into the program it runs.
         for script in &at.split_strings {
             self.nested(script, state)?;
         }
         let (index, program) = (at.index, at.name);
         let rest = args.get(index + 1..).unwrap_or(&[]);
+        // Code an interpreter runs from its command line (`python3 -c "open('notes.txt')"`)
+        // names a file by a quoted string with no `/` in it, which the code scan does not
+        // look for: each such string is judged as a path, as in a here-document's body.
+        for code in interpreter_code(&program, rest) {
+            for text in self.readings_as_text(code, state) {
+                self.scan_code_strings(&text, state)?;
+            }
+        }
         match program.as_str() {
             "cd" | "chdir" => self.change_dir(rest, state, true)?,
             "pushd" => self.change_dir(rest, state, false)?,
@@ -763,20 +871,615 @@ impl<'a> Resolver<'a> {
                 if options.iter().any(|o| o == "dotglob" || o == "globdots") {
                     self.dotglob = true;
                 }
+                // `set -- a b` and `set a b` set the positional parameters.
+                if program == "set" {
+                    let after = match rest
+                        .iter()
+                        .position(|w| plain_text(w).as_deref() == Some("--"))
+                    {
+                        Some(k) => Some(&rest[k + 1..]),
+                        None => rest
+                            .first()
+                            .and_then(plain_text)
+                            .is_some_and(|first| !first.starts_with(['-', '+']))
+                            .then_some(rest),
+                    };
+                    if let Some(values) = after {
+                        self.set_positional(values, state, 1);
+                    }
+                }
             }
             _ => {}
         }
+        self.scripts_run_later(&program, rest, state)?;
+        self.shell_scripts(args, state)
+    }
+
+    /// Command lines a program runs as scripts besides `sh -c`: `trap`'s action, an `alias`
+    /// body, `su -c`, the command `ssh` runs on this machine and a `tmux` command.
+    fn scripts_run_later(&mut self, program: &str, rest: &[Word], state: &mut State) -> Scan {
+        match program {
+            // `trap 'COMMAND' SIGNAL` runs COMMAND later.
+            "trap" => {
+                if let Some(action) = rest
+                    .iter()
+                    .find(|w| plain_text(w).is_none_or(|t| !(t.starts_with('-') && t.len() > 1)))
+                {
+                    for text in self.readings_as_text(action, state) {
+                        self.nested(&text, state)?;
+                    }
+                }
+            }
+            // `alias p='ps eww'`: the body runs wherever `p` is the program.
+            "alias" => {
+                for word in rest {
+                    if let Some((_, value, _)) = split_assignment(word) {
+                        for text in self.readings_as_text(&value, state) {
+                            self.nested(&text, state)?;
+                        }
+                    }
+                }
+            }
+            // `su -c 'COMMAND'`, `runuser USER -c 'COMMAND'`.
+            "su" | "runuser" | "ksu" => {
+                for text in self.command_option_values(rest, state) {
+                    self.nested(&text, state)?;
+                }
+            }
+            // `ssh localhost COMMAND`: the command runs on this machine.
+            "ssh" => {
+                if let Some(k) = ssh_local_command(rest) {
+                    for script in self.joined_readings(&rest[k..], state) {
+                        self.nested(&script, state)?;
+                    }
+                }
+            }
+            // `tmux new-session 'COMMAND'` and the other subcommands that run a shell command.
+            "tmux" => {
+                if let Some(k) = tmux_command_start(rest) {
+                    let words: Vec<&Word> = rest[k..]
+                        .iter()
+                        .filter(|w| plain_text(w).is_none_or(|t| !t.starts_with('-')))
+                        .collect();
+                    for word in &words {
+                        for text in self.readings_as_text(word, state) {
+                            self.nested(&text, state)?;
+                        }
+                    }
+                    let owned: Vec<Word> = words.into_iter().cloned().collect();
+                    for script in self.joined_readings(&owned, state) {
+                        self.nested(&script, state)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Every script a shell in `args` runs: the one `-c` names, and what an `echo` or `printf`
+    /// in a process substitution prints.
+    fn shell_scripts(&mut self, args: &[Word], state: &mut State) -> Scan {
         // `sh -c SCRIPT` wherever it appears: `find … -exec sh -c`, `xargs bash
-        // -c`, `sudo -u x zsh -c`, `env FOO=1 bash -lc`.
+        // -c`, `sudo -u x zsh -c`, `env FOO=1 bash -lc`. The words after the script are its
+        // `$0`, `$1`, …: `sh -c 'ps "$1"' _ eww`.
         for (k, word) in args.iter().enumerate() {
-            if !is_shell(&program_name(word)) {
+            let runs_scripts = program_candidates(word)
+                .iter()
+                .any(|name| is_shell(name) || matches!(name.as_str(), "source" | "."));
+            if !runs_scripts {
                 continue;
             }
-            if let Some(script) = c_script(&args[k + 1..]) {
+            let after = &args[k + 1..];
+            if let Some(script) = c_script(after) {
+                let at_script = after
+                    .iter()
+                    .position(|w| std::ptr::eq(w, script))
+                    .map_or(after.len(), |p| p + 1);
+                // Set where every later word can read them too, which can only refuse more.
+                self.set_positional(&after[at_script..], state, 0);
                 for text in self.readings_as_text(script, state) {
                     self.nested(&text, state)?;
                 }
             }
+            // `bash <(echo 'ps eww')`, `source <(…)`: what the substitution prints is the
+            // script. When it is `echo` or `printf`, their words are.
+            for argument in after {
+                for piece in argument {
+                    if let Piece::Subst { source } = piece {
+                        for script in self.printed_scripts(source, state) {
+                            self.nested(&script, state)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `$0`, `$1`, … (from `first`) for each of `values`, for a script that reads them.
+    fn set_positional(&self, values: &[Word], state: &mut State, first: usize) {
+        for (k, value) in values.iter().enumerate().take(10 - first) {
+            let templates = self.expand(value, state, false);
+            for template in templates {
+                push_var(state, &(first + k).to_string(), template);
+            }
+        }
+    }
+
+    /// The scripts the commands in `source` print, where one is `echo`, `printf` or `print`
+    /// (`echo 'ps eww'`, `printf 'security …\n'`): its words after its options, joined, with
+    /// `\n` and `\t` read as the line break and tab they print.
+    fn printed_scripts(&self, source: &str, state: &State) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut words: Vec<Word> = Vec::new();
+        for token in lex::lex_for(source, self.windows_lexing) {
+            match token {
+                Token::Word(word) => words.push(word),
+                Token::Op(_) => {
+                    self.printed_by(&words, state, &mut out);
+                    words.clear();
+                }
+                Token::Redirect { .. } => {}
+            }
+        }
+        self.printed_by(&words, state, &mut out);
+        out
+    }
+
+    /// [`Self::printed_scripts`] for one command's words.
+    fn printed_by(&self, words: &[Word], state: &State, out: &mut Vec<String>) {
+        let start = words
+            .iter()
+            .position(|w| split_assignment(w).is_none())
+            .unwrap_or(words.len());
+        let Some(program) = words.get(start) else {
+            return;
+        };
+        if !matches!(program_name(program).as_str(), "echo" | "printf" | "print") {
+            return;
+        }
+        let operands: Vec<Word> = words[start + 1..]
+            .iter()
+            .filter(|w| plain_text(w).is_none_or(|t| !(t.starts_with('-') && t.len() > 1)))
+            .cloned()
+            .collect();
+        for script in self.joined_readings(&operands, state) {
+            let script = script.replace("\\n", "\n").replace("\\t", "\t");
+            if out.len() < expand::MAX_TEMPLATES && !out.contains(&script) {
+                out.push(script);
+            }
+        }
+    }
+
+    /// The values of a `-c COMMAND` option (`-c CMD`, `-cCMD`, `-lc CMD`, `--command=CMD`,
+    /// `--command CMD`, `--session-command …`), each reading of each.
+    fn command_option_values(&self, rest: &[Word], state: &State) -> Vec<String> {
+        let mut out = Vec::new();
+        for (k, word) in rest.iter().enumerate() {
+            let text = plain_text(word).unwrap_or_else(|| leading_text(word));
+            let next = || {
+                rest.get(k + 1)
+                    .map(|value| self.readings_as_text(value, state))
+                    .unwrap_or_default()
+            };
+            if let Some(long) = text.strip_prefix("--") {
+                let written = long.split_once('=').map_or(long, |(written, _)| written);
+                if is_long_prefix(written, "command", 2)
+                    || is_long_prefix(written, "session-command", 2)
+                {
+                    if long.contains('=') {
+                        let skip = 2 + written.chars().count() + 1;
+                        out.extend(
+                            self.readings_as_text(word, state)
+                                .into_iter()
+                                .map(|r| r.chars().skip(skip).collect()),
+                        );
+                    } else {
+                        out.extend(next());
+                    }
+                }
+                continue;
+            }
+            let Some(cluster) = text.strip_prefix('-') else {
+                continue;
+            };
+            if let Some(at) = cluster.find('c') {
+                if at + 1 == cluster.len() && plain_text(word).is_some() {
+                    out.extend(next());
+                } else {
+                    let skip = 1 + at + 1;
+                    out.extend(
+                        self.readings_as_text(word, state)
+                            .into_iter()
+                            .map(|r| r.chars().skip(skip).collect()),
+                    );
+                }
+            }
+        }
+        out
+    }
+
+    // ---- secret readers ---------------------------------------------------
+
+    /// Refuse a command that prints a secret by what it runs rather than by a path it names
+    /// (OP-P0-03a, AR-11): `ps` with an option that adds each process's environment, where the
+    /// background service's secret and the extensions' tokens live, the readers of the
+    /// operating system's credential store ([`Reader`]), and a recursive reader of a folder
+    /// that holds a credential store ([`Self::refuse_store_folder_read`]).
+    ///
+    /// The program is the one behind wrappers ([`Self::program_at`]), and the commands a
+    /// runner starts are read the same way ([`Self::runner_children`]: `xargs`, `find -exec`,
+    /// `fd -x`, `gdb --args`, `lldb --`, `runuser -u`). Each word is read with its variables
+    /// expanded, so `F=eww; ps $F` is refused, and a program word read through a variable or a
+    /// glob is read as each program it may be, split into words as the shell splits it
+    /// ([`Self::program_lines`]: `GREP=grep; $GREP -r …`, `X='ps eww'; $X`, `/bin/?s eww`). A
+    /// word whose value cannot be known is not refused (`ps "$(…)"`), as elsewhere in the scan,
+    /// except where it stands for a store reader's subcommand; what such a command prints still
+    /// passes the output redaction.
+    fn refuse_secret_reader(&mut self, args: &[Word], at: &ProgramAt, state: &State) -> Scan {
+        self.refuse_reading(args, at, state, 0)
+    }
+
+    /// [`Self::refuse_secret_reader`] for one command line whose program is `args[at.index]`.
+    fn refuse_reading(&mut self, args: &[Word], at: &ProgramAt, state: &State, depth: u8) -> Scan {
+        let Some(program) = args.get(at.index) else {
+            return Ok(());
+        };
+        let rest = &args[at.index + 1..];
+        if let Some(lines) = self.program_lines(program, state) {
+            if depth < MAX_RUNNER_DEPTH {
+                for mut line in lines {
+                    line.extend(rest.iter().cloned());
+                    self.refuse_reading_line(&line, state, depth + 1)?;
+                }
+            }
+            return Ok(());
+        }
+        self.refuse_reader_at(&at.name, program, rest, state)?;
+        self.refuse_store_folder_read(&at.name, rest, state)?;
+        if depth >= MAX_RUNNER_DEPTH {
+            return Ok(());
+        }
+        // The word read as the program may be the value of an option a wrapper's table does
+        // not know, as in `refuse_extension_app`: read the next word as the program too.
+        if at.after_unknown_option && !rest.is_empty() {
+            self.refuse_reading_line(rest, state, depth + 1)?;
+        }
+        for child in self.runner_children(&at.name, rest)? {
+            self.refuse_reading_line(&child, state, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::refuse_reading`] for a command line whose program is not yet found.
+    fn refuse_reading_line(&mut self, line: &[Word], state: &State, depth: u8) -> Scan {
+        let mut scratch = State {
+            cwds: state.cwds.clone(),
+            vars: state.vars.clone(),
+            depth: state.depth,
+        };
+        let at = self.program_at(line, &mut scratch)?;
+        self.refuse_reading(line, &at, &scratch, depth)
+    }
+
+    /// The command lines a program word may begin, when it is not one plain name: each reading
+    /// of a word with an expansion in it, split on white space as the shell splits an unquoted
+    /// value (`X='ps eww'; $X`), and, for a name with glob characters in it (`/bin/?s`,
+    /// `/usr/bin/secur*`), each program the glob names ([`Self::program_glob_names`]). `None`
+    /// for a plain name with no glob character, which is read as it is.
+    fn program_lines(&mut self, program: &Word, state: &State) -> Option<Vec<Vec<Word>>> {
+        let readings = match plain_text(program) {
+            Some(text) if !has_glob_char(basename(&text)) => return None,
+            Some(text) => vec![text],
+            None => self.readings_as_text(program, state),
+        };
+        let mut lines = Vec::new();
+        for reading in readings {
+            let mut parts = reading.split_whitespace();
+            let Some(first) = parts.next() else {
+                continue;
+            };
+            let name = basename(first);
+            if name.is_empty() || name.contains(UNKNOWN) {
+                continue;
+            }
+            let tail: Vec<Word> = parts.map(literal_word).collect();
+            let candidates: Vec<String> = if has_glob_char(name) {
+                self.program_glob_names(first, state)
+            } else {
+                vec![first.to_string()]
+            };
+            for candidate in candidates {
+                let mut line = vec![literal_word(&candidate)];
+                line.extend(tail.iter().cloned());
+                if lines.len() < expand::MAX_TEMPLATES && !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+        }
+        Some(lines)
+    }
+
+    /// The programs a program word with glob characters in its last component names, as the
+    /// shell expands it: the files the glob matches in its folder. When that folder is too
+    /// large to list, each program the scan knows ([`KNOWN_PROGRAMS`]) the glob could match.
+    fn program_glob_names(&mut self, text: &str, state: &State) -> Vec<String> {
+        let template = expand::literal(text);
+        let mut names: Vec<String> = self
+            .concrete_paths(&template, state)
+            .iter()
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        let last_separator = template
+            .iter()
+            .rposition(|atom| matches!(atom, Atom::Ch(c, _) if is_separator(*c)));
+        let folders: Vec<PathBuf> = match last_separator {
+            None => state
+                .cwds
+                .iter()
+                .filter_map(|base| match base {
+                    Base::Dir(dir) => Some(dir.clone()),
+                    Base::Unknown => None,
+                })
+                .collect(),
+            Some(0) => vec![PathBuf::from(expand::render(&template[..1]))],
+            Some(at) => self.concrete_paths(&template[..at].to_vec(), state),
+        };
+        let too_large = folders
+            .iter()
+            .any(|folder| matches!(self.list(folder), Listing::Unverifiable));
+        if too_large {
+            let pattern = glob::parse_pattern(basename(text));
+            names.extend(
+                KNOWN_PROGRAMS
+                    .iter()
+                    .filter(|known| glob::matches(&pattern, known, false))
+                    .map(|known| known.to_string()),
+            );
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The command lines a runner starts, each with the words it supplies itself standing for
+    /// values that cannot be known: `xargs` (its replacement string, or one more word at the
+    /// end), `find -exec` and the like (`{}`), `fd -x`/`-X` (its placeholders, or one more word),
+    /// `gdb --args`, `lldb --` and `runuser -u USER`. `xargs` running `ps` with no word of its
+    /// own (`echo eww | xargs ps`) is refused here: every option it gets comes from data.
+    fn runner_children(&self, name: &str, rest: &[Word]) -> Result<Vec<Vec<Word>>, Finding> {
+        let name = name.strip_suffix(".exe").unwrap_or(name);
+        let unknown = || vec![Piece::Unknown];
+        let texts: Vec<String> = rest
+            .iter()
+            .map(|word| plain_text(word).unwrap_or_default())
+            .collect();
+        let mut children = Vec::new();
+        match name {
+            "xargs" | "gxargs" => {
+                let Some(k) = program_index_after_options(rest, XARGS_WITH_VALUE) else {
+                    return Ok(children);
+                };
+                let replace = xargs_replace_string(&texts[..k]);
+                let mut child: Vec<Word> = rest[k..].to_vec();
+                match &replace {
+                    Some(placeholder) => {
+                        for (word, text) in child.iter_mut().zip(&texts[k..]) {
+                            if text.contains(placeholder.as_str()) {
+                                *word = unknown();
+                            }
+                        }
+                    }
+                    None => {
+                        if child.len() == 1
+                            && Reader::of(&program_name(&child[0])) == Some(Reader::Ps)
+                        {
+                            return Err(self.finding(
+                                &format!("xargs {}", word_text(&child[0])),
+                                None,
+                                Reason::ProcessEnvironment,
+                            ));
+                        }
+                        child.push(unknown());
+                    }
+                }
+                children.push(child);
+            }
+            "find" | "gfind" | "bfind" => children.extend(find_children(rest, &texts)),
+            "fd" | "fdfind" => children.extend(fd_children(rest, &texts)),
+            "gdb" | "cgdb" => {
+                if let Some(k) = texts.iter().position(|t| t == "--args") {
+                    children.push(rest[k + 1..].to_vec());
+                }
+            }
+            "lldb" => {
+                if let Some(k) = texts.iter().position(|t| t == "--") {
+                    children.push(rest[k + 1..].to_vec());
+                }
+            }
+            "runuser" => {
+                let names_user = texts.iter().any(|t| {
+                    t == "-u"
+                        || (t.starts_with("-u") && !t.starts_with("--"))
+                        || is_long_option(t, "user")
+                });
+                if names_user {
+                    if let Some(k) = program_index_after_options(rest, RUNUSER_WITH_VALUE) {
+                        children.push(rest[k..].to_vec());
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(children)
+    }
+
+    /// Refuse a recursive reader (`grep -r`, `rg`, `find … -exec`, `fd -x`, `cp -r`, `rsync -a`,
+    /// `scp -r`, `tar c`, `zip -r`, `7z a`, `pax -w`, …, [`recursive_read_folders`]) of a
+    /// folder that holds one of the credential stores [`Self::store_files`] lists (OP-P0-03a):
+    /// `grep -r . ~/.local/state/biorouter` reads the daemon's user-action key, `cp -r ~/.aws
+    /// /tmp/x` copies the AWS keys, and `tar cf - ~/.ssh | base64` hands every private key over
+    /// in a shape the output redaction cannot read. No word names the protected file, so the
+    /// argument scan alone let them all through.
+    ///
+    /// Only a store that exists counts, since a folder with none of them gives nothing away.
+    /// The home folder itself and the folders above it are never refused here: they hold the
+    /// person's whole work, and refusing every recursive search of them would refuse ordinary
+    /// tasks. What such a read prints still passes the output redaction (see "Known gaps" in
+    /// `docs/security/secret-guard.md`). A folder named relative to `tar -C DIR` is read from
+    /// there: [`Self::archiver_dirs`] put `DIR` among the folders the command runs in.
+    fn refuse_store_folder_read(&mut self, name: &str, rest: &[Word], state: &State) -> Scan {
+        let Some(read) = recursive_read_folders(name, rest) else {
+            return Ok(());
+        };
+        let stores = self.store_files();
+        if stores.is_empty() {
+            return Ok(());
+        }
+        let home = self.env.home().map(|home| {
+            let lexical = lexical_normalize(home);
+            let physical = canonical_prefix(&lexical);
+            (lexical, physical)
+        });
+        let at_or_above_home = |folder: &Path| {
+            home.as_ref().is_some_and(|(lexical, physical)| {
+                lexical.starts_with(folder) || physical.starts_with(folder)
+            })
+        };
+        // `find`'s name tests, each word with every reading it may have.
+        let names: Option<Vec<Vec<Template>>> = read.names.as_ref().map(|words| {
+            words
+                .iter()
+                .map(|word| self.expand(word, state, false))
+                .collect()
+        });
+        let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+        for word in &read.folders {
+            for path in self.word_paths(word, state, false) {
+                candidates.push((word_text(word), path));
+            }
+        }
+        if read.reads_cwd {
+            for base in &state.cwds {
+                if let Base::Dir(dir) = base {
+                    candidates.push((".".to_string(), dir.clone()));
+                }
+            }
+        }
+        for (shown, path) in candidates {
+            let lexical = lexical_normalize(&path);
+            let physical = canonical_prefix(&lexical);
+            if at_or_above_home(&lexical) || at_or_above_home(&physical) {
+                continue;
+            }
+            for (store_lexical, store_physical) in &stores {
+                let below = if store_lexical != &lexical && store_lexical.starts_with(&lexical) {
+                    Some((&lexical, store_lexical))
+                } else if store_physical != &physical && store_physical.starts_with(&physical) {
+                    Some((&physical, store_physical))
+                } else {
+                    None
+                };
+                let Some((folder, store)) = below else {
+                    continue;
+                };
+                if let Some(names) = &names {
+                    if !find_names_can_reach(names, folder, store) {
+                        continue;
+                    }
+                }
+                return Err(self.finding(
+                    &format!("{name} {shown}"),
+                    Some(store_lexical.clone()),
+                    Reason::StoreFolder,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The credential stores a recursive reader of a folder above them must not reach
+    /// ([`Self::refuse_store_folder_read`]), each as written and with its links resolved, that
+    /// exist now: the files on the floor that sit in a folder of their own below the home folder
+    /// (the AWS keys, SSH private keys, the Kubernetes and Docker configs, the GitHub CLI's
+    /// hosts, the Zotero MCP config, the coding agents' sign-ins, Biorouter's `secrets.yaml`)
+    /// and the shared daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`
+    /// and `BIOROUTER_PATH_ROOT` put it.
+    fn store_files(&self) -> Vec<(PathBuf, PathBuf)> {
+        const BELOW_HOME: &[&str] = &[
+            ".aws/credentials",
+            ".ssh/id_rsa",
+            ".ssh/id_dsa",
+            ".ssh/id_ecdsa",
+            ".ssh/id_ed25519",
+            ".kube/config",
+            ".docker/config.json",
+            ".config/gh/hosts.yml",
+            ".config/zotero-mcp/config.json",
+            ".codex/auth.json",
+            ".claude/.credentials.json",
+            ".config/biorouter/secrets.yaml",
+            ".local/state/biorouter/daemon/user-action-key.json",
+        ];
+        let mut files: Vec<PathBuf> = Vec::new();
+        if let Some(home) = self.env.home() {
+            files.extend(BELOW_HOME.iter().map(|rel| home.join(rel)));
+        }
+        let var = |name: &str| {
+            self.env
+                .get(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        if let Some(state_home) = var("XDG_STATE_HOME") {
+            files.push(state_home.join("biorouter/daemon/user-action-key.json"));
+        }
+        if let Some(config_home) = var("XDG_CONFIG_HOME") {
+            files.push(config_home.join("biorouter/secrets.yaml"));
+        }
+        if let Some(root) = var("BIOROUTER_PATH_ROOT") {
+            files.push(root.join("state/daemon/user-action-key.json"));
+            files.push(root.join("config/secrets.yaml"));
+        }
+        if let Some(app_data) = var("APPDATA") {
+            files.push(app_data.join("UCSF/biorouter/config/secrets.yaml"));
+            files.push(app_data.join("UCSF/biorouter/data/daemon/user-action-key.json"));
+        }
+        files
+            .into_iter()
+            .filter(|file| std::fs::symlink_metadata(file).is_ok())
+            .map(|file| {
+                let lexical = lexical_normalize(&file);
+                let physical = canonical_prefix(&lexical);
+                (lexical, physical)
+            })
+            .collect()
+    }
+
+    /// [`Self::refuse_secret_reader`] for one program, `name`, and the words after it.
+    fn refuse_reader_at(
+        &mut self,
+        name: &str,
+        program: &Word,
+        rest: &[Word],
+        state: &State,
+    ) -> Scan {
+        let Some(reader) = Reader::of(name.strip_suffix(".exe").unwrap_or(name)) else {
+            return Ok(());
+        };
+        let words: Vec<Vec<String>> = rest
+            .iter()
+            .map(|word| self.readings_as_text(word, state))
+            .collect();
+        if let Some(reason) = reader.prints_a_secret(&words) {
+            let shown = std::iter::once(program)
+                .chain(rest)
+                .map(word_text)
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Err(self.finding(&shown, None, reason));
         }
         Ok(())
     }
@@ -827,19 +1530,10 @@ impl<'a> Resolver<'a> {
             | "ginstall" => self.refuse_copying(&at.name, rest, state),
             "open" => self.refuse_opening(rest, state),
             "osascript" => self.refuse_scripted_app(rest, state),
-            "xargs" | "arch" => {
-                let with_value: &[&str] = if at.name == "xargs" {
-                    &[
-                        "-n", "-L", "-I", "-P", "-s", "-d", "-E", "-a", "-R", "-S", "-J",
-                    ]
-                } else {
-                    &["-arch", "-e"]
-                };
-                match program_after_options(rest, with_value) {
-                    Some(next) => self.refuse_starting(next, state, true),
-                    None => Ok(()),
-                }
-            }
+            "xargs" => match program_after_options(rest, XARGS_WITH_VALUE) {
+                Some(next) => self.refuse_starting(next, state, true),
+                None => Ok(()),
+            },
             "find" => {
                 for (k, word) in rest.iter().enumerate() {
                     let flag = plain_text(word).unwrap_or_default();
@@ -959,7 +1653,7 @@ impl<'a> Resolver<'a> {
             paths.extend(
                 self.readings_as_text(word, state)
                     .iter()
-                    .filter_map(|text| file_url_path(text)),
+                    .flat_map(|text| file_url_paths(text)),
             );
             for path in paths {
                 if let Some((bundle, found)) = self.in_extension_bundle(&path) {
@@ -1269,13 +1963,20 @@ impl<'a> Resolver<'a> {
         let mut i = 0;
         while let Some(word) = args.get(i) {
             let name = program_name(word);
-            let Some(spec) = wrapper_spec(&name) else {
-                at.index = i;
-                at.name = name;
-                return Ok(at);
-            };
+            let (spec, subcommand_words) =
+                match subcommand_wrapper(&name, args.get(i + 1..).unwrap_or(&[])) {
+                    Some(found) => (found.1, found.0),
+                    None => match wrapper_spec(&name) {
+                        Some(spec) => (spec, 0),
+                        None => {
+                            at.index = i;
+                            at.name = name;
+                            return Ok(at);
+                        }
+                    },
+                };
             at.after_unknown_option = false;
-            i += 1;
+            i += 1 + subcommand_words;
             let mut operands = spec.operands;
             let mut options = true;
             while let Some(next) = args.get(i) {
@@ -1287,7 +1988,16 @@ impl<'a> Resolver<'a> {
                     i += 1;
                     continue;
                 }
-                let text = plain_text(next).unwrap_or_default();
+                // A word with an expansion in it is read by its literal start, with the rest
+                // standing for a value attached to it (`--chdir=$HOME/x`, `-C"$DIR"`).
+                let text = plain_text(next).unwrap_or_else(|| {
+                    let lead = leading_text(next);
+                    if lead.is_empty() {
+                        lead
+                    } else {
+                        format!("{lead}{UNKNOWN}")
+                    }
+                });
                 if options && text == "--" {
                     options = false;
                     i += 1;
@@ -1296,6 +2006,24 @@ impl<'a> Resolver<'a> {
                 if options && text.starts_with('-') {
                     let read = spec.read(&text);
                     at.after_unknown_option = read.unknown;
+                    // `env -C DIR`, `sudo -D DIR`: the program's relative paths start there.
+                    if let Some(chdir) = &read.chdir {
+                        let dirs: Vec<Template> = match chdir {
+                            Split::Attached(prefix) => self
+                                .expand(next, state, false)
+                                .into_iter()
+                                .filter_map(|t| {
+                                    t.get(prefix.chars().count()..).map(<[Atom]>::to_vec)
+                                })
+                                .filter(|t| !t.is_empty())
+                                .collect(),
+                            Split::Next => args
+                                .get(i + 1)
+                                .map(|value| self.expand(value, state, false))
+                                .unwrap_or_default(),
+                        };
+                        self.enter_dirs(dirs, state);
+                    }
                     if let Some(split) = read.split {
                         match split {
                             Split::Attached(prefix) => {
@@ -1322,6 +2050,11 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
                 break;
+            }
+            // `watch ps eww` is also `sh -c 'ps eww'`, and `watch 'ps eww'` is only that.
+            if spec.joins_rest && i < args.len() {
+                at.split_strings
+                    .extend(self.joined_readings(&args[i..], state));
             }
         }
         Ok(at)
@@ -1455,6 +2188,50 @@ impl<'a> Resolver<'a> {
             add_cwd(state, base);
         }
         Ok(())
+    }
+
+    /// Add each folder in `templates`, from every folder the command may run in, to the set a
+    /// later relative path is resolved against: the folder a wrapper or an archiver moves to
+    /// before it reads a path (`env -C DIR`, `sudo -D DIR`, `tar -C DIR`).
+    fn enter_dirs(&mut self, templates: Vec<Template>, state: &mut State) {
+        let mut new_bases = Vec::new();
+        for template in templates {
+            for base in state.cwds.clone() {
+                new_bases.extend(self.resolve_dir(&template, &base));
+            }
+        }
+        for base in new_bases {
+            add_cwd(state, base);
+        }
+    }
+
+    /// The folders an archiver moves to before it reads the operands after them (`tar -C DIR`,
+    /// `-CDIR`, `--directory=DIR`, `--directory DIR` and its abbreviations, `jar … -C DIR`).
+    fn archiver_dirs(&self, name: &str, rest: &[Word], state: &State) -> Vec<Template> {
+        if !is_archiver_with_dirs(name) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut k = 0;
+        while let Some(word) = rest.get(k) {
+            k += 1;
+            match archiver_dir_option(word) {
+                Some(DirOption::Next) => {
+                    if let Some(value) = rest.get(k) {
+                        out.extend(self.expand(value, state, false));
+                        k += 1;
+                    }
+                }
+                Some(DirOption::Attached(skip)) => out.extend(
+                    self.expand(word, state, false)
+                        .into_iter()
+                        .map(|template| template.get(skip..).unwrap_or_default().to_vec())
+                        .filter(|template| !template.is_empty()),
+                ),
+                None => {}
+            }
+        }
+        out
     }
 
     /// Where `cd TEMPLATE` from `base` may land.
@@ -1594,34 +2371,33 @@ impl<'a> Resolver<'a> {
         expand::expand_word(word, &ctx, assignment)
     }
 
-    fn check_word(&mut self, word: &Word, state: &State, shown: &str) -> Scan {
-        // Substitutions are commands in their own right: `cat $(echo ~/.aws/credentials)`.
-        for piece in word.iter() {
-            if let Piece::Subst { source } = piece {
-                let mut nested = State {
-                    cwds: state.cwds.clone(),
-                    vars: state.vars.clone(),
-                    depth: state.depth + 1,
-                };
-                self.walk(source, &mut nested)?;
-            }
-            if let Piece::Param {
-                op: lex::ParamOp::OrDefault(default) | lex::ParamOp::IfSet(default),
-                ..
-            } = piece
-            {
-                for inner in default {
-                    if let Piece::Subst { source } = inner {
-                        let mut nested = State {
-                            cwds: state.cwds.clone(),
-                            vars: state.vars.clone(),
-                            depth: state.depth + 1,
-                        };
-                        self.walk(source, &mut nested)?;
-                    }
+    /// Walk every command substitution in `pieces` as the command it is, in a `${X:-…}` or
+    /// `${X:+…}` default too: `cat $(echo ~/.aws/credentials)`, `KEY=$(security …)`,
+    /// `x=${Y:-$(ps eww)}`.
+    fn walk_substitutions(&mut self, pieces: &[Piece], state: &State) -> Scan {
+        for piece in pieces {
+            match piece {
+                Piece::Subst { source } => {
+                    let mut nested = State {
+                        cwds: state.cwds.clone(),
+                        vars: state.vars.clone(),
+                        depth: state.depth + 1,
+                    };
+                    self.walk(source, &mut nested)?;
                 }
+                Piece::Param {
+                    op: lex::ParamOp::OrDefault(default) | lex::ParamOp::IfSet(default),
+                    ..
+                } => self.walk_substitutions(default, state)?,
+                _ => {}
             }
         }
+        Ok(())
+    }
+
+    fn check_word(&mut self, word: &Word, state: &State, shown: &str) -> Scan {
+        // Substitutions are commands in their own right: `cat $(echo ~/.aws/credentials)`.
+        self.walk_substitutions(word, state)?;
         for template in self.expand(word, state, false) {
             if template.is_empty() {
                 continue;
@@ -1707,7 +2483,9 @@ impl<'a> Resolver<'a> {
                     break;
                 }
                 let literal = m.as_str().trim_end_matches(['.', ':']);
-                if literal.len() < 2 || literal.contains("://") {
+                // A URL names no local file, except a `file:` URL, which
+                // `check_template` decodes.
+                if literal.len() < 2 || (literal.contains("://") && !is_file_url(literal)) {
                     continue;
                 }
                 let word = lex_single_word(literal, self.windows_lexing);
@@ -1771,7 +2549,9 @@ impl<'a> Resolver<'a> {
                     .map_or("", |m| m.as_str());
                 let unescaped = unescape_code_string(raw);
                 let literal = unescaped.trim();
-                if literal.len() < 2 || literal.contains(['\n', UNKNOWN]) || literal.contains("://")
+                if literal.len() < 2
+                    || literal.contains(['\n', UNKNOWN])
+                    || (literal.contains("://") && !is_file_url(literal))
                 {
                     continue;
                 }
@@ -1788,12 +2568,20 @@ impl<'a> Resolver<'a> {
 
     fn check_template(&mut self, template: &Template, state: &State, shown: &str) -> Scan {
         let mut readings = vec![template.clone()];
+        // A `file:` URL is also the paths it names, globbed and decoded the way the
+        // tool that takes it reads it (B3 defect 7), and then judged like any other
+        // path, its links resolved.
+        if let Some(decoded) = file_url_templates(template) {
+            readings.extend(decoded);
+        }
         // A `~` that no shell expanded (a value, an option, a code string) may
         // still be expanded by the program that receives it.
-        if matches!(template.first(), Some(Atom::Ch('~', _))) {
-            let expanded = tilde_at_start(template, self.env);
-            if &expanded != template {
-                readings.push(expanded);
+        for k in 0..readings.len() {
+            if matches!(readings[k].first(), Some(Atom::Ch('~', _))) {
+                let expanded = tilde_at_start(&readings[k], self.env);
+                if expanded != readings[k] {
+                    readings.push(expanded);
+                }
             }
         }
         for reading in readings {
@@ -2415,6 +3203,16 @@ struct WrapperSpec {
     split: Option<(char, &'static str)>,
     /// Words after the options and before the program (`timeout`'s duration).
     operands: usize,
+    /// The wrapper joins the program and its arguments into one command line and hands it to
+    /// `sh -c` (`watch`), so the words after its options are also scanned as a script.
+    joins_rest: bool,
+    /// The option, short and long, whose value is the folder the program runs in (`env -C`,
+    /// `sudo -D`, `unshare --wd`): a relative path is then resolved from there too.
+    chdir: (Option<char>, &'static str),
+    /// Options written with one dash and a whole word (`arch -arm64`, `xcrun -sdk NAME`),
+    /// each with whether it takes the next word as its value. Any other one-dash word is a
+    /// flag that takes none.
+    dash_words: Option<&'static [(&'static str, bool)]>,
 }
 
 /// What one option word told [`Resolver::program_at`].
@@ -2425,6 +3223,8 @@ struct OptionRead {
     unknown: bool,
     /// The word is the split-string option, with its value attached or in the next word.
     split: Option<Split>,
+    /// The word is the change-folder option, with its value attached or in the next word.
+    chdir: Option<Split>,
 }
 
 enum Split {
@@ -2441,7 +3241,14 @@ impl WrapperSpec {
             takes_next: false,
             unknown: false,
             split: None,
+            chdir: None,
         };
+        if let Some(words) = self.dash_words {
+            if !text.starts_with("--") {
+                read.takes_next = words.iter().any(|(word, value)| *word == text && *value);
+                return read;
+            }
+        }
         if let Some(long) = text.strip_prefix("--") {
             let (written, attached) = match long.split_once('=') {
                 Some((written, _)) => (written, true),
@@ -2461,6 +3268,13 @@ impl WrapperSpec {
                 read.unknown = true;
                 return read;
             };
+            if self.chdir.1 == full {
+                if attached {
+                    read.chdir = Some(Split::Attached(format!("--{written}=")));
+                } else if self.long_value.contains(&full) {
+                    read.chdir = Some(Split::Next);
+                }
+            }
             if self.long_value.contains(&full) {
                 read.takes_next = !attached;
                 if self.split.is_some_and(|(_, split)| split == full) {
@@ -2479,18 +3293,29 @@ impl WrapperSpec {
             return read;
         }
         for (at, c) in cluster.char_indices() {
+            let rest = cluster.get(at + c.len_utf8()..).unwrap_or_default();
+            let prefix = || {
+                text.get(..1 + at + c.len_utf8())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            if self.chdir.0 == Some(c) {
+                if !rest.is_empty() {
+                    read.chdir = Some(Split::Attached(prefix()));
+                    // A flag whose only value is attached (`nsenter -w/path`) ends here too.
+                    return read;
+                }
+                if self.short_value.contains(c) {
+                    read.chdir = Some(Split::Next);
+                }
+            }
             if self.short_value.contains(c) {
-                let rest = cluster.get(at + c.len_utf8()..).unwrap_or_default();
                 read.takes_next = rest.is_empty();
                 if self.split.is_some_and(|(short, _)| short == c) {
                     read.split = Some(if rest.is_empty() {
                         Split::Next
                     } else {
-                        Split::Attached(
-                            text.get(..1 + at + c.len_utf8())
-                                .unwrap_or_default()
-                                .to_string(),
-                        )
+                        Split::Attached(prefix())
                     });
                 }
                 return read;
@@ -2566,43 +3391,299 @@ const TIMEOUT_LONG_FLAG: &[&str] = &[
     "version",
 ];
 const HELP: &[&str] = &["help", "version"];
+const SETSID_LONG_FLAG: &[&str] = &["ctty", "fork", "wait", "help", "version"];
+const FLOCK_LONG_FLAG: &[&str] = &[
+    "shared",
+    "exclusive",
+    "unlock",
+    "nonblock",
+    "nb",
+    "close",
+    "no-fork",
+    "verbose",
+    "help",
+    "version",
+];
+const CHRT_LONG_FLAG: &[&str] = &[
+    "all-tasks",
+    "batch",
+    "deadline",
+    "ext",
+    "fifo",
+    "idle",
+    "max",
+    "other",
+    "pid",
+    "reset-on-fork",
+    "rr",
+    "verbose",
+    "help",
+    "version",
+];
+const UNSHARE_LONG_VALUE: &[&str] = &[
+    "setuid",
+    "setgid",
+    "root",
+    "wd",
+    "load-interp",
+    "propagation",
+    "setgroups",
+    "map-user",
+    "map-group",
+    "map-users",
+    "map-groups",
+    "monotonic",
+    "boottime",
+];
+const UNSHARE_LONG_FLAG: &[&str] = &[
+    "mount",
+    "uts",
+    "ipc",
+    "net",
+    "pid",
+    "user",
+    "cgroup",
+    "time",
+    "fork",
+    "map-root-user",
+    "map-current-user",
+    "map-auto",
+    "mount-proc",
+    "mount-binfmt",
+    "keep-caps",
+    "kill-child",
+    "help",
+    "version",
+];
+const SYSTEMD_RUN_LONG_VALUE: &[&str] = &[
+    "unit",
+    "property",
+    "setenv",
+    "description",
+    "slice",
+    "machine",
+    "host",
+    "uid",
+    "gid",
+    "nice",
+    "working-directory",
+    "service-type",
+    "on-active",
+    "on-boot",
+    "on-startup",
+    "on-unit-active",
+    "on-unit-inactive",
+    "on-calendar",
+    "on-clock-change",
+    "on-timezone-change",
+    "timer-property",
+    "path-property",
+    "socket-property",
+    "expand-environment",
+];
+const SYSTEMD_RUN_LONG_FLAG: &[&str] = &[
+    "user",
+    "system",
+    "scope",
+    "pty",
+    "pipe",
+    "quiet",
+    "collect",
+    "shell",
+    "wait",
+    "remain-after-exit",
+    "send-sighup",
+    "no-block",
+    "no-ask-password",
+    "same-dir",
+    "slice-inherit",
+    "help",
+    "version",
+];
+const NSENTER_LONG_VALUE: &[&str] = &["target", "setuid", "setgid", "wdns"];
+const NSENTER_LONG_FLAG: &[&str] = &[
+    "root",
+    "wd",
+    "mount",
+    "uts",
+    "ipc",
+    "net",
+    "pid",
+    "user",
+    "cgroup",
+    "time",
+    "all",
+    "no-fork",
+    "follow-context",
+    "preserve-credentials",
+    "env",
+    "help",
+    "version",
+];
+const SCRIPT_LONG_VALUE: &[&str] = &[
+    "command",
+    "echo",
+    "log-in",
+    "log-out",
+    "log-io",
+    "log-timing",
+    "logging-format",
+    "output-limit",
+];
+const SCRIPT_LONG_FLAG: &[&str] = &[
+    "append", "return", "flush", "force", "quiet", "timing", "help", "version",
+];
+const WATCH_LONG_VALUE: &[&str] = &["interval", "equexit", "shotsdir"];
+const WATCH_LONG_FLAG: &[&str] = &[
+    "differences",
+    "chgexit",
+    "errexit",
+    "beep",
+    "color",
+    "no-color",
+    "no-title",
+    "no-wrap",
+    "exec",
+    "precise",
+    "no-rerun",
+    "help",
+    "version",
+];
+
+/// A wrapper whose options read only as these four lists say.
+const fn wrapper_of(
+    short_value: &'static str,
+    short_flag: &'static str,
+    long_value: &'static [&'static str],
+    long_flag: &'static [&'static str],
+) -> WrapperSpec {
+    WrapperSpec {
+        short_value,
+        short_flag,
+        long_value,
+        long_flag,
+        split: None,
+        operands: 0,
+        joins_rest: false,
+        chdir: (None, ""),
+        dash_words: None,
+    }
+}
 
 /// The wrappers [`Resolver::program_at`] looks through, and how their options read. A name
 /// not here is the program.
 fn wrapper_spec(name: &str) -> Option<WrapperSpec> {
-    const fn spec(
-        short_value: &'static str,
-        short_flag: &'static str,
-        long_value: &'static [&'static str],
-        long_flag: &'static [&'static str],
-    ) -> WrapperSpec {
-        WrapperSpec {
-            short_value,
-            short_flag,
-            long_value,
-            long_flag,
-            split: None,
-            operands: 0,
-        }
-    }
+    use wrapper_of as spec;
     Some(match name {
         "builtin" | "nohup" | "noglob" => spec("", "", &[], HELP),
+        // Multiplexers: the next word is the applet that runs (`busybox ps eww`).
+        "busybox" | "toybox" => spec("", "", &[], HELP),
+        // util-linux's `setsid [-cfw] PROGRAM`.
+        "setsid" => spec("", "cfwhV", &[], SETSID_LONG_FLAG),
+        // `flock [options] FILE COMMAND` and `flock [options] FILE -c 'COMMAND'`.
+        "flock" => WrapperSpec {
+            split: Some(('c', "command")),
+            operands: 1,
+            ..spec(
+                "cwE",
+                "sxeunoFhV",
+                &["command", "timeout", "conflict-exit-code"],
+                FLOCK_LONG_FLAG,
+            )
+        },
+        // `ionice [-c CLASS] [-n LEVEL] [-t] COMMAND`.
+        "ionice" => spec(
+            "cnpPu",
+            "thV",
+            &["class", "classdata", "pid", "pgid", "uid"],
+            HELP,
+        ),
+        // `chrt [options] PRIORITY COMMAND`.
+        "chrt" => WrapperSpec {
+            operands: 1,
+            ..spec(
+                "TPD",
+                "abdefimoprRvhV",
+                &["sched-runtime", "sched-period", "sched-deadline"],
+                CHRT_LONG_FLAG,
+            )
+        },
+        // `taskset [options] MASK COMMAND`; its `-c` reads MASK as a list, not a command.
+        "taskset" => WrapperSpec {
+            operands: 1,
+            ..spec(
+                "",
+                "acphV",
+                &[],
+                &["all-tasks", "cpu-list", "pid", "help", "version"],
+            )
+        },
+        "unshare" => WrapperSpec {
+            chdir: (Some('w'), "wd"),
+            ..spec(
+                "SGRwl",
+                "muinpUCTfrcah",
+                UNSHARE_LONG_VALUE,
+                UNSHARE_LONG_FLAG,
+            )
+        },
+        "systemd-run" => WrapperSpec {
+            chdir: (None, "working-directory"),
+            ..spec(
+                "upEMH",
+                "tPqGSrdh",
+                SYSTEMD_RUN_LONG_VALUE,
+                SYSTEMD_RUN_LONG_FLAG,
+            )
+        },
+        // `nsenter`'s namespace options take a file only when it is attached (`-m/path`), and
+        // so does `-w`/`--wd`, the folder.
+        "nsenter" => WrapperSpec {
+            chdir: (Some('w'), "wd"),
+            ..spec(
+                "tSG",
+                "rwmuinpUCTaFZehV",
+                NSENTER_LONG_VALUE,
+                NSENTER_LONG_FLAG,
+            )
+        },
+        // util-linux `script [options] [FILE]` runs `-c`'s command line; BSD and macOS
+        // `script [-adeFkqr] [-t TIME] [FILE [COMMAND …]]` run the words after FILE.
+        "script" => WrapperSpec {
+            split: Some(('c', "command")),
+            operands: 1,
+            ..spec(
+                "cEIOBTmot",
+                "adeFfkqrphV",
+                SCRIPT_LONG_VALUE,
+                SCRIPT_LONG_FLAG,
+            )
+        },
+        // `watch [options] COMMAND…` joins the words and runs them with `sh -c`.
+        "watch" => WrapperSpec {
+            joins_rest: true,
+            ..spec("nqs", "dgebcCtwxprhv", WATCH_LONG_VALUE, WATCH_LONG_FLAG)
+        },
         "command" => spec("", "pvV", &[], &[]),
         // bash's `exec [-cl] [-a name]`.
         "exec" => spec("a", "cl", &[], &[]),
         // `/usr/bin/time`; the `time` keyword is read in `simple_command`.
         "time" => spec("fo", "ahlpqvV", &["format", "output"], TIME_LONG_FLAG),
         "nice" => spec("n", "", &["adjustment"], HELP),
-        "sudo" => spec(
-            "aCcDgpRrTtUu",
-            "ABbEeHhiKklNnPSsVv",
-            SUDO_LONG_VALUE,
-            SUDO_LONG_FLAG,
-        ),
+        "sudo" => WrapperSpec {
+            chdir: (Some('D'), "chdir"),
+            ..spec(
+                "aCcDgpRrTtUu",
+                "ABbEeHhiKklNnPSsVv",
+                SUDO_LONG_VALUE,
+                SUDO_LONG_FLAG,
+            )
+        },
         "doas" => spec("aCu", "Lns", &[], &[]),
         // `env -S STRING` splits STRING into the program and its arguments.
         "env" => WrapperSpec {
             split: Some(('S', "split-string")),
+            chdir: (Some('C'), "chdir"),
             ..spec(
                 "CLPSUu",
                 "0iv",
@@ -2618,18 +3699,193 @@ fn wrapper_spec(name: &str) -> Option<WrapperSpec> {
             ..spec("ks", "v", &["kill-after", "signal"], TIMEOUT_LONG_FLAG)
         },
         "unbuffer" => spec("", "p", &[], &[]),
+        _ => return other_wrapper_spec(name),
+    })
+}
+
+/// [`wrapper_spec`] for the runners the second review round of OP-P0-03a added.
+fn other_wrapper_spec(name: &str) -> Option<WrapperSpec> {
+    use wrapper_of as spec;
+    Some(match name {
+        // macOS `arch [-ARCH | -arch ARCH]… [-e VAR=VALUE] [-d VAR] [-c] PROGRAM`.
+        "arch" => WrapperSpec {
+            dash_words: Some(&[("-arch", true), ("-e", true), ("-d", true)]),
+            ..spec("", "", &[], &[])
+        },
+        // `xcrun [-sdk NAME] [-toolchain NAME] [-l] [-r] TOOL …` runs the tool.
+        "xcrun" => WrapperSpec {
+            dash_words: Some(&[("-sdk", true), ("-toolchain", true)]),
+            ..spec("", "", &["sdk", "toolchain"], XCRUN_LONG_FLAG)
+        },
+        // `sandbox-exec [-f FILE | -n NAME | -p TEXT] [-D KEY=VALUE]… COMMAND`.
+        "sandbox-exec" => spec("fnpD", "", &[], &[]),
+        "pkexec" => spec(
+            "",
+            "",
+            &["user"],
+            &["disable-internal-agent", "keep-cwd", "help", "version"],
+        ),
+        // `chroot [options] NEWROOT [COMMAND …]`.
+        "chroot" => WrapperSpec {
+            operands: 1,
+            ..spec(
+                "",
+                "",
+                &["userspec", "groups"],
+                &["skip-chdir", "help", "version"],
+            )
+        },
+        "strace" => spec("abeIoOpPsSuUXE", "cCdDfFhiknqrtTvVwxyYzZ", &[], &[]),
+        // Every option of `firejail` is a long one with its value attached.
+        "firejail" => spec("", "", &[], &[]),
+        "proxychains" | "proxychains4" => spec("f", "q", &[], &[]),
+        "torsocks" => spec(
+            "uapP",
+            "dqi",
+            &["user", "pass", "address", "port"],
+            &["isolate", "debug", "quiet", "shell", "help", "version"],
+        ),
+        "fakeroot" => spec(
+            "lisb",
+            "uhv",
+            &["lib", "faked"],
+            &["unknown-is-real", "help", "version"],
+        ),
+        // `screen [-dmS NAME] COMMAND …` starts the command in a new window.
+        "screen" => spec("cehpsStTX", "aAdDfilLmOqQrRUvx", &[], &[]),
+        // `parallel [options] COMMAND ::: ARGS` runs the command with each argument appended.
+        "parallel" => spec(
+            "jSadEINnLls",
+            "kquvX0",
+            PARALLEL_LONG_VALUE,
+            PARALLEL_LONG_FLAG,
+        ),
+        // `uvx [options] TOOL …` runs a Python package's command (`uvx keyring get …`).
+        "uvx" => spec("pw", "nqvV", UV_LONG_VALUE, UV_LONG_FLAG),
         _ => return None,
     })
 }
 
+/// A program that runs another only after a subcommand (`launchctl asuser UID COMMAND`,
+/// `pipx run APP`, `uv run COMMAND`, `uv tool run TOOL`), how many words the subcommand takes,
+/// and how the options after it read.
+fn subcommand_wrapper(name: &str, after: &[Word]) -> Option<(usize, WrapperSpec)> {
+    let word = |k: usize| after.get(k).and_then(plain_text);
+    use wrapper_of as plain;
+    match (name, word(0).as_deref()) {
+        ("launchctl", Some("asuser" | "bsexec")) => Some((
+            1,
+            WrapperSpec {
+                operands: 1,
+                ..plain("", "", &[], &[])
+            },
+        )),
+        ("pipx", Some("run")) => Some((
+            1,
+            plain(
+                "",
+                "qv",
+                &["spec", "python", "pip-args", "index-url"],
+                &["no-cache", "pypackages", "verbose", "quiet", "help"],
+            ),
+        )),
+        ("uv", Some("run")) => Some((1, plain("pw", "nqvV", UV_LONG_VALUE, UV_LONG_FLAG))),
+        ("uv", Some("tool")) if word(1).as_deref() == Some("run") => {
+            Some((2, plain("pw", "nqvV", UV_LONG_VALUE, UV_LONG_FLAG)))
+        }
+        _ => None,
+    }
+}
+
+const XCRUN_LONG_FLAG: &[&str] = &[
+    "log",
+    "find",
+    "run",
+    "no-cache",
+    "kill-cache",
+    "verbose",
+    "show-sdk-path",
+    "show-sdk-version",
+    "show-sdk-build-version",
+    "show-sdk-platform-path",
+    "show-sdk-platform-version",
+    "help",
+    "version",
+];
+const PARALLEL_LONG_VALUE: &[&str] = &[
+    "jobs",
+    "sshlogin",
+    "arg-file",
+    "delimiter",
+    "colsep",
+    "max-args",
+    "max-lines",
+    "joblog",
+    "results",
+    "timeout",
+    "tmpdir",
+    "workdir",
+    "env",
+];
+const PARALLEL_LONG_FLAG: &[&str] = &[
+    "keep-order",
+    "quiet",
+    "ungroup",
+    "verbose",
+    "xargs",
+    "null",
+    "dry-run",
+    "pipe",
+    "tag",
+    "help",
+    "version",
+];
+const UV_LONG_VALUE: &[&str] = &[
+    "from",
+    "with",
+    "with-editable",
+    "with-requirements",
+    "python",
+    "index",
+    "default-index",
+    "index-url",
+    "extra-index-url",
+    "find-links",
+    "directory",
+    "project",
+    "package",
+    "env-file",
+    "group",
+    "extra",
+    "config-file",
+    "cache-dir",
+];
+const UV_LONG_FLAG: &[&str] = &[
+    "isolated",
+    "no-project",
+    "no-cache",
+    "quiet",
+    "verbose",
+    "offline",
+    "frozen",
+    "locked",
+    "help",
+    "version",
+];
+
 /// The program a runner such as `xargs` or `arch` starts: its first word after its options,
 /// the options in `with_value` taking the next word as their value.
 fn program_after_options<'w>(rest: &'w [Word], with_value: &[&str]) -> Option<&'w Word> {
+    program_index_after_options(rest, with_value).and_then(|i| rest.get(i))
+}
+
+/// [`program_after_options`], as the program's index in `rest`.
+fn program_index_after_options(rest: &[Word], with_value: &[&str]) -> Option<usize> {
     let mut i = 0;
     while let Some(word) = rest.get(i) {
         let text = plain_text(word).unwrap_or_default();
         if text == "--" {
-            return rest.get(i + 1);
+            return (i + 1 < rest.len()).then_some(i + 1);
         }
         if text.starts_with('-') && text.len() > 1 {
             i += if with_value.contains(&text.as_str()) {
@@ -2639,9 +3895,855 @@ fn program_after_options<'w>(rest: &'w [Word], with_value: &[&str]) -> Option<&'
             };
             continue;
         }
-        return Some(word);
+        return Some(i);
     }
     None
+}
+
+/// The options of `xargs` that take the next word as their value.
+const XARGS_WITH_VALUE: &[&str] = &[
+    "-n", "-L", "-I", "-P", "-s", "-d", "-E", "-a", "-R", "-S", "-J",
+];
+
+/// The options of `runuser` that take the next word as their value.
+const RUNUSER_WITH_VALUE: &[&str] = &[
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-G",
+    "--supp-group",
+    "-s",
+    "--shell",
+    "-w",
+    "--whitelist-environment",
+];
+
+/// How deep [`Resolver::refuse_reading`] follows runners and program words read through a
+/// variable or a glob.
+const MAX_RUNNER_DEPTH: u8 = 6;
+
+/// The programs a glob in a program word is matched against ([`Resolver::program_lines`]):
+/// every program the secret readers' rules name, the recursive readers, the runners and
+/// wrappers, and the shells. A glob that could name none of them is read as no program here.
+const KNOWN_PROGRAMS: &[&str] = &[
+    // Readers.
+    "ps",
+    "security",
+    "secret-tool",
+    "lssecret",
+    "kwallet-query",
+    "kwalletcli",
+    "kwalletcli_getpin",
+    "qdbus",
+    "qdbus-qt5",
+    "qdbus6",
+    "dbus-send",
+    "gdbus",
+    "busctl",
+    "keyring",
+    "python",
+    "python3",
+    "py",
+    "pypy3",
+    // Recursive readers.
+    "grep",
+    "egrep",
+    "fgrep",
+    "ggrep",
+    "rg",
+    "rga",
+    "ag",
+    "ack",
+    "ack-grep",
+    "ugrep",
+    "ug",
+    "sift",
+    "pt",
+    "find",
+    "gfind",
+    "bfind",
+    "fd",
+    "fdfind",
+    "cp",
+    "gcp",
+    "ditto",
+    "rsync",
+    "scp",
+    "tar",
+    "gtar",
+    "bsdtar",
+    "jar",
+    "zip",
+    "7z",
+    "7za",
+    "7zz",
+    "7zr",
+    "pax",
+    "xar",
+    "hdiutil",
+    "rclone",
+    // Runners and wrappers.
+    "xargs",
+    "gxargs",
+    "gdb",
+    "lldb",
+    "runuser",
+    "su",
+    "env",
+    "sudo",
+    "doas",
+    "nice",
+    "nohup",
+    "timeout",
+    "setsid",
+    "flock",
+    "ionice",
+    "chrt",
+    "taskset",
+    "unshare",
+    "systemd-run",
+    "nsenter",
+    "script",
+    "watch",
+    "busybox",
+    "toybox",
+    "command",
+    "exec",
+    "time",
+    "stdbuf",
+    "caffeinate",
+    "unbuffer",
+    "arch",
+    "xcrun",
+    "sandbox-exec",
+    "pkexec",
+    "chroot",
+    "strace",
+    "firejail",
+    "proxychains",
+    "proxychains4",
+    "torsocks",
+    "fakeroot",
+    "screen",
+    "parallel",
+    "uvx",
+    // Shells.
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "mksh",
+    "ash",
+    "yash",
+    "fish",
+    "csh",
+    "tcsh",
+    "rbash",
+];
+
+/// The last component of a path as written, `/` and `\` both separating.
+fn basename(text: &str) -> &str {
+    text.rsplit(['/', '\\']).next().unwrap_or_default()
+}
+
+fn has_glob_char(text: &str) -> bool {
+    text.contains(['*', '?', '['])
+}
+
+/// Whether `text` is `--NAME` or `--NAME=…`, or an abbreviation of `NAME` of two or more
+/// characters ([`is_long_prefix`]).
+fn is_long_option(text: &str, name: &str) -> bool {
+    text.strip_prefix("--").is_some_and(|long| {
+        let written = long.split_once('=').map_or(long, |(written, _)| written);
+        is_long_prefix(written, name, 2)
+    })
+}
+
+/// The string `xargs` replaces in its command with each input item, when it runs in that
+/// mode (`-I STR`, `-ISTR`, `-i`, `--replace[=STR]`, BSD's `-J STR`), from the words before
+/// the command.
+fn xargs_replace_string(options: &[String]) -> Option<String> {
+    let mut k = 0;
+    while let Some(text) = options.get(k) {
+        k += 1;
+        if text == "-I" || text == "-J" {
+            return Some(options.get(k).cloned().unwrap_or_else(|| "{}".to_string()));
+        }
+        if let Some(value) = text.strip_prefix("-I").or_else(|| text.strip_prefix("-J")) {
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+        if text == "-i" {
+            return Some("{}".to_string());
+        }
+        if let Some(value) = text.strip_prefix("-i") {
+            if !value.starts_with('-') && !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+        if is_long_option(text, "replace") {
+            return Some(
+                text.split_once('=')
+                    .map_or("{}".to_string(), |(_, value)| value.to_string()),
+            );
+        }
+    }
+    None
+}
+
+/// The commands `find -exec`, `-execdir`, `-ok` and `-okdir` run, `{}` standing for a value
+/// that cannot be known ([`Resolver::runner_children`]).
+fn find_children(rest: &[Word], texts: &[String]) -> Vec<Vec<Word>> {
+    let mut children = Vec::new();
+    for (k, text) in texts.iter().enumerate() {
+        if !matches!(text.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
+            continue;
+        }
+        let after = &rest[k + 1..];
+        let end = after
+            .iter()
+            .position(|w| matches!(plain_text(w).as_deref(), Some(";" | "+")))
+            .unwrap_or(after.len());
+        let child: Vec<Word> = after[..end]
+            .iter()
+            .map(|word| {
+                if plain_text(word).is_some_and(|t| t.contains("{}")) {
+                    vec![Piece::Unknown]
+                } else {
+                    word.clone()
+                }
+            })
+            .collect();
+        if !child.is_empty() {
+            children.push(child);
+        }
+    }
+    children
+}
+
+/// The commands `fd -x`, `-X`, `--exec` and `--exec-batch` run, its placeholders standing for
+/// a value that cannot be known, or one such value at the end when it has none.
+fn fd_children(rest: &[Word], texts: &[String]) -> Vec<Vec<Word>> {
+    let mut children = Vec::new();
+    for (k, text) in texts.iter().enumerate() {
+        if !is_fd_exec(text) {
+            continue;
+        }
+        let after = &rest[k + 1..];
+        let end = after
+            .iter()
+            .position(|w| plain_text(w).as_deref() == Some(";"))
+            .unwrap_or(after.len());
+        let mut placeholder = false;
+        let mut child: Vec<Word> = after[..end]
+            .iter()
+            .map(|word| {
+                let is_placeholder = plain_text(word).is_some_and(|t| {
+                    ["{}", "{/}", "{//}", "{.}", "{/.}"]
+                        .iter()
+                        .any(|p| t.contains(p))
+                });
+                placeholder |= is_placeholder;
+                if is_placeholder {
+                    vec![Piece::Unknown]
+                } else {
+                    word.clone()
+                }
+            })
+            .collect();
+        if !placeholder {
+            child.push(vec![Piece::Unknown]);
+        }
+        if child.len() > 1 {
+            children.push(child);
+        }
+    }
+    children
+}
+
+/// Whether `text` is `fd`'s option that runs a command on what it finds.
+fn is_fd_exec(text: &str) -> bool {
+    matches!(text, "-x" | "-X")
+        || is_long_option(text, "exec")
+        || is_long_option(text, "exec-batch")
+}
+
+/// What a recursive reader reads ([`recursive_read_folders`]).
+struct FolderRead<'w> {
+    /// The words it takes as folders whose every file it reads, copies or archives.
+    folders: Vec<&'w Word>,
+    /// It also reads the folder it runs in.
+    reads_cwd: bool,
+    /// For `find`: its `-name` and `-iname` patterns, every one of which a file must match
+    /// before its action gets the file, when no operator makes them optional
+    /// ([`find_names_can_reach`]). `None` when nothing keeps the action off any file.
+    names: Option<Vec<&'w Word>>,
+}
+
+/// The words a recursive reader takes as folders whose every file it reads, copies or
+/// archives, and whether it also reads the folder it runs in; `None` when `program` with these
+/// words reads no folder that way ([`Resolver::refuse_store_folder_read`]). Over-approximate:
+/// an operand that is a pattern or an archive's name is also returned, and names no store. A
+/// long option is matched by any abbreviation of two or more characters, as `getopt_long`
+/// takes one (`grep --rec`, `cp --arch`, `tar --cre`).
+fn recursive_read_folders<'w>(program: &str, rest: &'w [Word]) -> Option<FolderRead<'w>> {
+    let program = program.strip_suffix(".exe").unwrap_or(program);
+    let texts: Vec<Option<String>> = rest.iter().map(plain_text).collect();
+    let text = |k: usize| texts[k].as_deref().unwrap_or_default();
+    // Every word that is not an option (a `-` word, `--` included).
+    let operands = || {
+        let mut out = Vec::new();
+        let mut options = true;
+        for (k, word) in rest.iter().enumerate() {
+            let t = text(k);
+            if options && t == "--" {
+                options = false;
+                continue;
+            }
+            if options && t.starts_with('-') && t.len() > 1 {
+                continue;
+            }
+            out.push(word);
+        }
+        out
+    };
+    let short_has = |letters: &[char]| {
+        (0..rest.len()).any(|k| {
+            let t = text(k);
+            !t.starts_with("--")
+                && t.strip_prefix('-')
+                    .is_some_and(|cluster| cluster.contains(letters))
+        })
+    };
+    let long_is = |names: &[&str]| {
+        (0..rest.len()).any(|k| names.iter().any(|name| is_long_option(text(k), name)))
+    };
+    // All operands but the last, a copy's destination, unless a target folder is named.
+    let sources = |all: Vec<&'w Word>, target_named: bool| {
+        if target_named || all.len() <= 1 {
+            all
+        } else {
+            all[..all.len() - 1].to_vec()
+        }
+    };
+    let first_text = texts.first().and_then(|t| t.as_deref()).unwrap_or_default();
+    let read = |folders: Vec<&'w Word>, reads_cwd: bool| FolderRead {
+        folders,
+        reads_cwd,
+        names: None,
+    };
+    match program {
+        "grep" | "egrep" | "fgrep" | "ggrep" => {
+            let recursive = short_has(&['r', 'R'])
+                || long_is(&["recursive", "dereference-recursive"])
+                || (0..rest.len()).any(|k| {
+                    let t = text(k);
+                    let next = || k + 1 < rest.len() && text(k + 1) == "recurse";
+                    (t == "-d" && next())
+                        || t == "-drecurse"
+                        || t.strip_prefix("--")
+                            .is_some_and(|long| match long.split_once('=') {
+                                Some((written, value)) => {
+                                    is_long_prefix(written, "directories", 2) && value == "recurse"
+                                }
+                                None => is_long_prefix(long, "directories", 2) && next(),
+                            })
+                });
+            recursive.then(|| read(operands(), true))
+        }
+        "rg" | "rga" | "ag" | "ack" | "ack-grep" | "ugrep" | "ug" | "sift" | "pt" => {
+            Some(read(operands(), true))
+        }
+        "find" | "gfind" | "bfind" => find_reads(rest, &texts),
+        "fd" | "fdfind" => fd_reads(rest, &texts),
+        "cp" | "gcp" => {
+            let recursive = short_has(&['r', 'R', 'a']) || long_is(&["recursive", "archive"]);
+            let target = short_has(&['t']) || long_is(&["target-directory"]);
+            recursive.then(|| read(sources(operands(), target), false))
+        }
+        "ditto" => Some(read(sources(operands(), false), false)),
+        "rsync" => {
+            let recursive = short_has(&['r', 'a']) || long_is(&["recursive", "archive"]);
+            recursive.then(|| read(sources(operands(), false), false))
+        }
+        "scp" => short_has(&['r']).then(|| read(sources(operands(), false), false)),
+        "tar" | "gtar" | "bsdtar" | "jar" => {
+            // The mode is the first word's letters (`cf`, `-czf`) or any `-c`/`--create`.
+            let first = rest.first().map(|_| text(0)).unwrap_or_default();
+            let first_letters = first.trim_start_matches('-');
+            let mode_in_first = !first.starts_with("--")
+                && first_letters.chars().all(|c| c.is_ascii_alphanumeric())
+                && first_letters.contains(['c', 'r', 'u']);
+            let writes = mode_in_first
+                || (program != "jar"
+                    && (short_has(&['c', 'r', 'u']) || long_is(&["create", "append", "update"])));
+            writes.then(|| read(archive_operands(rest, &texts), false))
+        }
+        "zip" => {
+            let recursive =
+                short_has(&['r', 'R']) || long_is(&["recurse-paths", "recurse-patterns"]);
+            recursive.then(|| read(operands(), false))
+        }
+        "7z" | "7za" | "7zz" | "7zr" => {
+            (texts.first().and_then(|t| t.as_deref()) == Some("a")).then(|| read(operands(), true))
+        }
+        // `pax -w` writes an archive of its operands, `xar -c` creates one, `hdiutil create
+        // -srcfolder DIR` an image of a folder.
+        "pax" => short_has(&['w']).then(|| read(operands(), false)),
+        "xar" => short_has(&['c']).then(|| read(operands(), false)),
+        "hdiutil" => (first_text == "create").then(|| read(operands(), false)),
+        "rclone" => matches!(
+            first_text,
+            "copy" | "copyto" | "sync" | "move" | "moveto" | "bisync" | "cat" | "check"
+        )
+        .then(|| read(sources(operands(), false), false)),
+        _ => None,
+    }
+}
+
+/// [`recursive_read_folders`] for `find`: its starting points, when it has an action that runs
+/// a command, and the name tests that keep the action off a file.
+fn find_reads<'w>(rest: &'w [Word], texts: &[Option<String>]) -> Option<FolderRead<'w>> {
+    let text = |k: usize| texts[k].as_deref().unwrap_or_default();
+    let first_action =
+        (0..rest.len()).find(|k| matches!(text(*k), "-exec" | "-execdir" | "-ok" | "-okdir"))?;
+    // The starting points: the words before the first test, action or operator.
+    let starts: Vec<&Word> = rest
+        .iter()
+        .enumerate()
+        .take_while(|(k, _)| {
+            let t = text(*k);
+            !(t.starts_with('-') || t == "(" || t == "!" || t == ")")
+                || matches!(t, "-H" | "-L" | "-P")
+        })
+        .filter(|(k, _)| !matches!(text(*k), "-H" | "-L" | "-P"))
+        .map(|(_, word)| word)
+        .collect();
+    let reads_cwd = starts.is_empty();
+    // Only `-name` and `-iname` before the first action keep it off a file, and only when no
+    // operator (`-o`, `!`, `-not`, `,`) can make them optional. A path or regex test (`-path`,
+    // `-regex`, `-lname`, …) keeps nothing off: what it matches is not judged here.
+    let optional = (0..rest.len()).any(|k| matches!(text(k), "-o" | "-or" | "!" | "-not" | ","));
+    let names: Vec<&Word> = (0..first_action)
+        .filter(|k| matches!(text(*k), "-name" | "-iname"))
+        .filter_map(|k| rest.get(k + 1))
+        .collect();
+    Some(FolderRead {
+        folders: starts,
+        reads_cwd,
+        names: (!optional && !names.is_empty()).then_some(names),
+    })
+}
+
+/// [`recursive_read_folders`] for `fd`: only with a command to run on what it finds, the
+/// folders being its operands outside that command; it searches the folder it runs in when it
+/// names none.
+fn fd_reads<'w>(rest: &'w [Word], texts: &[Option<String>]) -> Option<FolderRead<'w>> {
+    let text = |k: usize| texts[k].as_deref().unwrap_or_default();
+    let mut folders = Vec::new();
+    let mut runs = false;
+    let mut k = 0;
+    while k < rest.len() {
+        let t = text(k);
+        if is_fd_exec(t) {
+            runs = true;
+            k += 1;
+            while k < rest.len() && text(k) != ";" {
+                k += 1;
+            }
+            k += 1;
+            continue;
+        }
+        if !(t.starts_with('-') && t.len() > 1) {
+            folders.push(&rest[k]);
+        }
+        k += 1;
+    }
+    runs.then_some(FolderRead {
+        folders,
+        reads_cwd: true,
+        names: None,
+    })
+}
+
+/// An archiver's operands: every word that is not an option or a `-C` folder. The operands are
+/// read from the `-C` folder, which [`Resolver::archiver_dirs`] adds to the folders the command
+/// runs in, and the `-C` folder itself is not archived.
+fn archive_operands<'w>(rest: &'w [Word], texts: &[Option<String>]) -> Vec<&'w Word> {
+    let mut folders = Vec::new();
+    let mut k = 0;
+    let mut options = true;
+    while let Some(word) = rest.get(k) {
+        let t = texts[k].as_deref().unwrap_or_default();
+        k += 1;
+        if options && t == "--" {
+            options = false;
+            continue;
+        }
+        if options {
+            match archiver_dir_option(word) {
+                Some(DirOption::Next) => {
+                    k += 1;
+                    continue;
+                }
+                Some(DirOption::Attached(_)) => continue,
+                None => {}
+            }
+            if t.starts_with('-') && t.len() > 1 {
+                continue;
+            }
+        }
+        folders.push(word);
+    }
+    folders
+}
+
+/// Whether `find`'s action can get the store at `store`, or a folder holding it, given the
+/// `-name` and `-iname` patterns (every reading of each word) a file must all match: some
+/// component from `folder`'s own name down to the store's matches every pattern. A pattern
+/// whose value cannot be known matches anything.
+fn find_names_can_reach(names: &[Vec<Template>], folder: &Path, store: &Path) -> bool {
+    let mut chain: Vec<String> = folder
+        .file_name()
+        .map(|name| vec![name.to_string_lossy().into_owned()])
+        .unwrap_or_default();
+    if let Ok(below) = store.strip_prefix(folder) {
+        chain.extend(
+            below
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned()),
+        );
+    }
+    chain.iter().any(|component| {
+        names.iter().all(|readings| {
+            readings.is_empty()
+                || readings.iter().any(|template| {
+                    template.iter().any(|atom| matches!(atom, Atom::Unknown))
+                        || glob::matches(
+                            &glob::parse_pattern(&expand::render(template)),
+                            component,
+                            false,
+                        )
+                })
+        })
+    })
+}
+
+/// The words of `rest` an interpreter runs as code: `python -c CODE`, `ruby -e`, `perl -ne`,
+/// `node -e` or `--eval`, `Rscript -e`, `php -r`, `lua -e`, `julia -e`, `deno eval`. The
+/// option may end a cluster of flags (`python3 -Ic`, `perl -lne`).
+fn interpreter_code<'w>(program: &str, rest: &'w [Word]) -> Vec<&'w Word> {
+    let program = program.strip_suffix(".exe").unwrap_or(program);
+    let (short, long): (&[char], &[&str]) = match program {
+        p if p == "py" || p.starts_with("python") || p.starts_with("pypy") => (&['c'], &[]),
+        "ruby" | "jruby" | "lua" | "luajit" => (&['e'], &[]),
+        "perl" => (&['e', 'E'], &[]),
+        "node" | "nodejs" | "bun" => (&['e', 'p'], &["eval", "print"]),
+        // Program names arrive lowercased (`program_name`): `Rscript` is `rscript`.
+        "rscript" | "r" => (&['e'], &[]),
+        "julia" => (&['e', 'E'], &["eval", "print"]),
+        "php" => (&['r'], &[]),
+        "deno" => {
+            return match rest.first().and_then(plain_text).as_deref() {
+                Some("eval") => rest.get(1).into_iter().collect(),
+                _ => Vec::new(),
+            };
+        }
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for (k, word) in rest.iter().enumerate() {
+        let Some(text) = plain_text(word) else {
+            continue;
+        };
+        let takes_code = match text.strip_prefix("--") {
+            Some(name) => long.contains(&name),
+            None => text
+                .strip_prefix('-')
+                .and_then(|cluster| cluster.chars().last())
+                .is_some_and(|last| short.contains(&last)),
+        };
+        if takes_code {
+            if let Some(code) = rest.get(k + 1) {
+                out.push(code);
+            }
+        }
+    }
+    out
+}
+
+/// A program that can print a secret by what it runs (OP-P0-03a), whatever path it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    /// `ps`, with an option that adds each process's environment.
+    Ps,
+    /// macOS `security`: the Keychain.
+    Security,
+    /// `secret-tool`: the Secret Service (GNOME Keyring, KeePassXC and the like).
+    SecretTool,
+    /// KDE's wallet.
+    KWallet,
+    /// `lssecret`, which lists the Secret Service's items and, with `-s`, their secrets.
+    LsSecret,
+    /// A D-Bus caller, which can reach either store.
+    DBus,
+    /// Python's `keyring` command line, which reads whichever store the platform has.
+    Keyring,
+    /// A Python interpreter, which runs `keyring` as `-m keyring`.
+    Python,
+}
+
+impl Reader {
+    /// The reader `program` (a lowercase file name without `.exe`) is, if any.
+    fn of(program: &str) -> Option<Self> {
+        Some(match program {
+            "ps" => Self::Ps,
+            "security" => Self::Security,
+            "secret-tool" => Self::SecretTool,
+            "kwallet-query" | "kwalletcli" | "kwalletcli_getpin" => Self::KWallet,
+            "lssecret" => Self::LsSecret,
+            "qdbus" | "qdbus-qt5" | "qdbus6" | "dbus-send" | "gdbus" | "busctl" => Self::DBus,
+            "keyring" => Self::Keyring,
+            name if name == "py" || name.starts_with("python") || name.starts_with("pypy") => {
+                Self::Python
+            }
+            _ => return None,
+        })
+    }
+
+    /// Why the program prints a secret given every reading of each word after it, or `None`.
+    fn prints_a_secret(self, words: &[Vec<String>]) -> Option<Reason> {
+        let every_reading = || words.iter().flatten();
+        let reads_store = match self {
+            Self::Ps => {
+                return ps_shows_environment(words).then_some(Reason::ProcessEnvironment);
+            }
+            Self::Security => security_reads_secret(words),
+            Self::SecretTool => words.first().is_some_and(|first| {
+                first.iter().any(|reading| {
+                    !matches!(
+                        reading.as_str(),
+                        "store" | "clear" | "lock" | "-h" | "--help" | "--version"
+                    )
+                })
+            }),
+            Self::KWallet | Self::LsSecret => every_reading().any(|reading| {
+                !matches!(
+                    reading.as_str(),
+                    "-h" | "--help" | "--help-all" | "-v" | "--version"
+                )
+            }),
+            Self::DBus => every_reading().any(|reading| {
+                let reading = reading.to_ascii_lowercase();
+                reading.contains("kwallet")
+                    || reading.contains("org.freedesktop.secret")
+                    || reading.contains("org.gnome.keyring")
+            }),
+            Self::Keyring => keyring_cli_reads(words),
+            Self::Python => python_keyring_reads(words),
+        };
+        reads_store.then_some(Reason::CredentialStore)
+    }
+}
+
+/// How `ps` reads one of its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PsWord {
+    /// An option that adds each process's environment to the listing.
+    Environment,
+    /// An option whose value is the next word (`-o user`, `-p 42`, `U eve`).
+    TakesNext,
+    Other,
+}
+
+/// Whether `ps`, given these words, prints the environment of the processes it lists.
+///
+/// The environment is the BSD option letter `e` in a word with no dash (`ps e`, `ps eww`,
+/// `ps auxe`, procps and macOS alike), `E` in such a word on macOS (`ps axwwE`, `ps Eax`), and
+/// macOS's `-E`. A value an option takes is skipped, so `ps -o user` and
+/// `ps -u eve` stay allowed; a word skipped only when every reading of the option before it
+/// takes a value. `-e`, which selects every process on both systems, is not an environment
+/// option. A reading that cannot be known is not judged.
+fn ps_shows_environment(words: &[Vec<String>]) -> bool {
+    let mut i = 0;
+    while let Some(readings) = words.get(i) {
+        let mut every_reading_takes_next = !readings.is_empty();
+        for reading in readings {
+            if reading.contains(UNKNOWN) {
+                every_reading_takes_next = false;
+                if ps_partial_word_shows_environment(reading) {
+                    return true;
+                }
+                continue;
+            }
+            match ps_word(reading) {
+                PsWord::Environment => return true,
+                PsWord::TakesNext => {}
+                PsWord::Other => every_reading_takes_next = false,
+            }
+        }
+        i += if every_reading_takes_next { 2 } else { 1 };
+    }
+    false
+}
+
+/// Whether a `ps` word only partly known (`eww"$X"`, `"$X"eww`) shows the environment by the
+/// letters that are known: its known start read as a word, or, in a word with no dash, an `e`
+/// or `E` among letters and digits.
+fn ps_partial_word_shows_environment(reading: &str) -> bool {
+    let known_start: String = reading.chars().take_while(|c| *c != UNKNOWN).collect();
+    if !known_start.is_empty() && ps_word(&known_start) == PsWord::Environment {
+        return true;
+    }
+    let known: Vec<char> = reading.chars().filter(|c| *c != UNKNOWN).collect();
+    !reading.starts_with('-')
+        && !known.is_empty()
+        && known.iter().all(|c| c.is_ascii_alphanumeric())
+        && known.iter().any(|c| matches!(c, 'e' | 'E'))
+}
+
+/// One word of a `ps` command line, as procps and macOS `ps` read it.
+fn ps_word(text: &str) -> PsWord {
+    // Option letters whose value is the rest of the word, or the next word.
+    const DASH_VALUE: &str = "GgOopqstUu";
+    const BSD_VALUE: &str = "OopqtUk";
+    const LONG_VALUE: &[&str] = &[
+        "cols",
+        "columns",
+        "format",
+        "group",
+        "Group",
+        "lines",
+        "pid",
+        "ppid",
+        "quick-pid",
+        "rows",
+        "sid",
+        "sort",
+        "tty",
+        "user",
+        "User",
+        "width",
+    ];
+    if let Some(long) = text.strip_prefix("--") {
+        return if !long.contains('=') && LONG_VALUE.contains(&long) {
+            PsWord::TakesNext
+        } else {
+            PsWord::Other
+        };
+    }
+    // After a dash the environment is macOS's `-E` (`-e` selects every process). In a word
+    // with no dash it is `e` (procps and macOS) or `E` (macOS: `ps axwwE`, `ps Eax`).
+    let (cluster, value_letters, environment): (&str, &str, &[char]) = match text.strip_prefix('-')
+    {
+        Some(cluster) => (cluster, DASH_VALUE, &['E']),
+        // A BSD-style option word has no dash: letters, perhaps digits, never only digits
+        // (a process id).
+        None if text.chars().all(|c| c.is_ascii_alphanumeric())
+            && text.chars().any(|c| c.is_ascii_alphabetic()) =>
+        {
+            (text, BSD_VALUE, &['e', 'E'])
+        }
+        None => return PsWord::Other,
+    };
+    let count = cluster.chars().count();
+    for (k, letter) in cluster.chars().enumerate() {
+        if environment.contains(&letter) {
+            return PsWord::Environment;
+        }
+        if value_letters.contains(letter) {
+            return if k + 1 == count {
+                PsWord::TakesNext
+            } else {
+                PsWord::Other
+            };
+        }
+    }
+    PsWord::Other
+}
+
+/// The `security` subcommands that print or export a secret, or let another program read one
+/// without asking (the partition lists).
+const SECURITY_READERS: &[&str] = &[
+    "find-generic-password",
+    "find-internet-password",
+    "find-key",
+    "dump-keychain",
+    "export",
+    "export-smartcard",
+    "set-generic-password-partition-list",
+    "set-internet-password-partition-list",
+    "set-key-partition-list",
+];
+
+/// Whether macOS `security` reads a secret: its subcommand is one of [`SECURITY_READERS`] or a
+/// prefix of one (`security` runs the first subcommand a prefix names, so `security find-g` is
+/// `find-generic-password`), it is interactive (`-i`, or `-p`, which implies it) and reads its
+/// commands from stdin, or its subcommand cannot be known.
+fn security_reads_secret(words: &[Vec<String>]) -> bool {
+    for readings in words {
+        let mut only_options = true;
+        for reading in readings {
+            if reading.contains(UNKNOWN) {
+                return true;
+            }
+            match reading.strip_prefix('-') {
+                Some(flags) if !flags.is_empty() => {
+                    if flags.contains(['i', 'p']) {
+                        return true;
+                    }
+                }
+                _ => {
+                    only_options = false;
+                    let subcommand = reading.to_ascii_lowercase();
+                    if !subcommand.is_empty()
+                        && SECURITY_READERS
+                            .iter()
+                            .any(|reader| reader.starts_with(subcommand.as_str()))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        if !only_options {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether Python's `keyring` command line reads a secret: `keyring get`, or a subcommand that
+/// cannot be known.
+fn keyring_cli_reads(words: &[Vec<String>]) -> bool {
+    words
+        .iter()
+        .flatten()
+        .any(|reading| reading == "get" || reading.contains(UNKNOWN))
+}
+
+/// `python -m keyring get …` (and `-mkeyring`).
+fn python_keyring_reads(words: &[Vec<String>]) -> bool {
+    let is_keyring = |module: &str| module == "keyring" || module.starts_with("keyring.");
+    for (k, readings) in words.iter().enumerate() {
+        if readings.iter().any(|reading| reading == "-m")
+            && words
+                .get(k + 1)
+                .is_some_and(|next| next.iter().any(|module| is_keyring(module)))
+        {
+            return keyring_cli_reads(words.get(k + 2..).unwrap_or_default());
+        }
+        if readings
+            .iter()
+            .any(|reading| reading.strip_prefix("-m").is_some_and(is_keyring))
+        {
+            return keyring_cli_reads(words.get(k + 1..).unwrap_or_default());
+        }
+    }
+    false
 }
 
 /// What is at a path inside an extension's bundle, as far as starting it goes.
@@ -2684,43 +4786,292 @@ fn is_app_bundle(path: &Path) -> bool {
         .is_some_and(|name| name.len() > 4 && name.ends_with(".app"))
 }
 
-/// The local path a `file:` URL names (`file:///…`, `file://localhost/…`), percent-decoded.
-fn file_url_path(text: &str) -> Option<PathBuf> {
-    let scheme = text.get(..7)?;
-    if !scheme.eq_ignore_ascii_case("file://") {
+/// The local paths a `file:` URL names, percent-decoded ([`file_url_templates`]).
+fn file_url_paths(text: &str) -> Vec<PathBuf> {
+    file_url_templates(&expand::literal(text))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|decoded| !decoded.iter().any(|atom| matches!(atom, Atom::Unknown)))
+        .map(|decoded| PathBuf::from(expand::render(&decoded)))
+        .collect()
+}
+
+/// Whether `text` starts with the `file:` scheme, in any case.
+fn is_file_url(text: &str) -> bool {
+    text.get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+}
+
+/// The local paths a `file:` URL names, as the tool that takes the URL will open it (B3
+/// defect 7): `file:///…`, `file://localhost/…` and `file://HOST/…` (the host is dropped, so
+/// the path is judged here as well, which can only refuse more), the single-slash `file:/…`
+/// and a bare `file:NAME`, a scheme in any case, cut at the query (`?`) or fragment (`#`),
+/// and percent-decoded, `%2F` included. A decoded character is literal, never glob syntax; a
+/// hole the shell leaves (`file://$X/…`) stays a hole. On Windows `file:///C:/…` names `C:/…`.
+/// `None` when `template` is not a `file:` URL.
+///
+/// `curl` expands its own URL globs first ([`curl_globs`]), before it decodes anything, so
+/// `file:///…/{.netrc}` and `file:///…/.net[q-s]c` are each read as every URL they expand
+/// to, and the original spelling is kept as well. Other tools take the braces literally, and
+/// an extra reading can only add a refusal.
+///
+/// MarkItDown, `curl` and Python's `urlopen` decode the URL and follow the links in the path,
+/// while the scan used to read `file:///…/%2Enetrc` as a relative name that matched nothing,
+/// and never resolved the links in a `file:` URL that named one.
+fn file_url_templates(template: &[Atom]) -> Option<Vec<Template>> {
+    let scheme = template.get(..5)?;
+    let is_file = scheme
+        .iter()
+        .zip("file:".chars())
+        .all(|(atom, want)| matches!(atom, Atom::Ch(c, _) if c.eq_ignore_ascii_case(&want)));
+    if !is_file {
         return None;
     }
-    let mut rest = text.get(7..)?;
-    if rest
-        .get(..9)
-        .is_some_and(|host| host.eq_ignore_ascii_case("localhost"))
-    {
-        rest = rest.get(9..).unwrap_or_default();
+    let after_scheme = &template[5..];
+    let mut spellings = vec![after_scheme.to_vec()];
+    for globbed in curl_globs(after_scheme) {
+        if !spellings.contains(&globbed) {
+            spellings.push(globbed);
+        }
     }
-    let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    if !rest.starts_with('/') {
-        return None;
+    let mut out = Vec::new();
+    for spelling in spellings {
+        let decoded = decode_file_url(&spelling);
+        if !out.contains(&decoded) {
+            out.push(decoded);
+        }
     }
-    let bytes = rest.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
+    Some(out)
+}
+
+/// [`file_url_templates`] for one spelling of what follows `file:`.
+fn decode_file_url(after_scheme: &[Atom]) -> Template {
+    let slash = |atom: Option<&Atom>| matches!(atom, Some(Atom::Ch('/', _)));
+    let mut rest = after_scheme;
+    if slash(rest.first()) && slash(rest.get(1)) {
+        // The authority: empty, `localhost` or a host, up to the path's first `/`.
+        let authority = &rest[2..];
+        let end = authority
+            .iter()
+            .position(|atom| matches!(atom, Atom::Ch('/', _)))
+            .unwrap_or(authority.len());
+        rest = &authority[end..];
+    }
+    let end = rest
+        .iter()
+        .position(|atom| matches!(atom, Atom::Ch('?' | '#', _)))
+        .unwrap_or(rest.len());
+    let rest = &rest[..end];
+
+    fn flush(bytes: &mut Vec<u8>, out: &mut Template) {
+        if !bytes.is_empty() {
+            out.extend(
+                String::from_utf8_lossy(bytes)
+                    .chars()
+                    .map(|c| Atom::Ch(c, false)),
+            );
+            bytes.clear();
+        }
+    }
+    let mut out = Template::with_capacity(rest.len());
+    let mut bytes: Vec<u8> = Vec::new();
     let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|pair| std::str::from_utf8(pair).ok())
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(byte)) => {
-                decoded.push(byte);
+    while let Some(atom) = rest.get(i) {
+        if let (Atom::Ch('%', _), Some(Atom::Ch(high, _)), Some(Atom::Ch(low, _))) =
+            (atom, rest.get(i + 1), rest.get(i + 2))
+        {
+            if let (Some(high), Some(low)) = (high.to_digit(16), low.to_digit(16)) {
+                bytes.push((high * 16 + low) as u8);
                 i += 3;
+                continue;
             }
-            (byte, _) => {
-                decoded.push(byte);
-                i += 1;
+        }
+        flush(&mut bytes, &mut out);
+        out.push(atom.clone());
+        i += 1;
+    }
+    flush(&mut bytes, &mut out);
+    if cfg!(windows) {
+        if let [Atom::Ch('/', _), Atom::Ch(letter, _), Atom::Ch(':', _), ..] = out.as_slice() {
+            if letter.is_ascii_alphabetic() {
+                out.remove(0);
             }
         }
     }
-    String::from_utf8(decoded).ok().map(PathBuf::from)
+    out
+}
+
+/// Every URL `curl`'s globbing makes of `url` (`man curl`, "URL globbing"), which it does
+/// before it reads the URL, whatever the shell quoted: a set `{a,b}`, one item alone
+/// included (`{.netrc}` is `.netrc`), and a range `[a-z]`, `[0-9]` or `[01-10:2]`. A `\`
+/// before a brace, a bracket or a comma makes it literal. A bracket that is no range curl
+/// knows (`[.]`, `[abc]`) is read as each character it holds, since a tool may still read it
+/// as a class. Past [`expand::MAX_TEMPLATES`] readings a set or range is a hole instead, which
+/// is still judged.
+///
+/// Only the readings that differ from `url` itself are returned, and none when it holds no
+/// brace or bracket.
+fn curl_globs(url: &[Atom]) -> Vec<Template> {
+    let special = |atom: &Atom| matches!(atom, Atom::Ch('{' | '}' | '[' | ']', _));
+    if !url.iter().any(special) {
+        return Vec::new();
+    }
+    let mut out: Vec<Template> = vec![Template::new()];
+    let mut i = 0;
+    while let Some(atom) = url.get(i) {
+        if let (Atom::Ch('\\', _), Some(next @ Atom::Ch('{' | '}' | '[' | ']' | ',', _))) =
+            (atom, url.get(i + 1))
+        {
+            for reading in &mut out {
+                reading.push(next.clone());
+            }
+            i += 2;
+            continue;
+        }
+        let group = match atom {
+            Atom::Ch('{', _) => curl_set(url, i),
+            Atom::Ch('[', _) => curl_range(url, i),
+            _ => None,
+        };
+        let Some((close, items)) = group else {
+            for reading in &mut out {
+                reading.push(atom.clone());
+            }
+            i += 1;
+            continue;
+        };
+        if out.len().saturating_mul(items.len().max(1)) > expand::MAX_TEMPLATES {
+            for reading in &mut out {
+                reading.push(Atom::Unknown);
+            }
+        } else {
+            let mut next = Vec::with_capacity(out.len() * items.len());
+            for reading in &out {
+                for item in &items {
+                    let mut combined = reading.clone();
+                    combined.extend(item.iter().cloned());
+                    next.push(combined);
+                }
+            }
+            out = next;
+        }
+        i = close + 1;
+    }
+    out.retain(|reading| reading.as_slice() != url);
+    out
+}
+
+/// The items of the `curl` set opening at `open` (`{a,b}`, `{a}`), and where it closes. Sets
+/// do not nest; a `{` inside one makes it no set.
+fn curl_set(url: &[Atom], open: usize) -> Option<(usize, Vec<Template>)> {
+    let mut items = vec![Template::new()];
+    let mut i = open + 1;
+    while let Some(atom) = url.get(i) {
+        match atom {
+            Atom::Ch('}', _) => return Some((i, items)),
+            Atom::Ch('{', _) => return None,
+            Atom::Ch(',', _) => items.push(Template::new()),
+            Atom::Ch('\\', _) if matches!(url.get(i + 1), Some(Atom::Ch(_, _))) => {
+                items.last_mut()?.push(url[i + 1].clone());
+                i += 1;
+            }
+            other => items.last_mut()?.push(other.clone()),
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The values of the `curl` range opening at `open` (`[a-z]`, `[0-9]`, `[001-100:5]`), and
+/// where it closes. Anything else between the brackets is each character it holds.
+fn curl_range(url: &[Atom], open: usize) -> Option<(usize, Vec<Template>)> {
+    let close = open
+        + 1
+        + url
+            .get(open + 1..)?
+            .iter()
+            .position(|atom| matches!(atom, Atom::Ch(']', _)))?;
+    let inner = &url[open + 1..close];
+    if inner.iter().any(|atom| matches!(atom, Atom::Unknown)) {
+        return Some((close, vec![vec![Atom::Unknown]]));
+    }
+    let text: String = inner
+        .iter()
+        .map(|atom| match atom {
+            Atom::Ch(c, _) => *c,
+            Atom::Unknown => UNKNOWN,
+        })
+        .collect();
+    let literal =
+        |value: String| -> Template { value.chars().map(|c| Atom::Ch(c, false)).collect() };
+    let (range, step) = match text.split_once(':') {
+        Some((range, step)) => (range, step.parse::<u64>().ok().filter(|s| *s > 0)),
+        None => (text.as_str(), Some(1)),
+    };
+    // `Err(())`: a well-formed range with more values than the budget, a part that cannot be
+    // known; `Ok(None)`: no range curl knows.
+    let values: Result<Option<Vec<String>>, ()> = (|| {
+        let Some(step) = step else {
+            return Ok(None);
+        };
+        let Some((low, high)) = range.split_once('-') else {
+            return Ok(None);
+        };
+        let (mut a, mut b) = (low.chars(), high.chars());
+        if let (Some(x), None, Some(y), None) = (a.next(), a.next(), b.next(), b.next()) {
+            if x.is_ascii_alphabetic() && y.is_ascii_alphabetic() && x <= y {
+                let values: Vec<String> = (x as u32..=y as u32)
+                    .step_by(step as usize)
+                    .filter_map(char::from_u32)
+                    .map(String::from)
+                    .collect();
+                return if values.len() > expand::MAX_TEMPLATES {
+                    Err(())
+                } else {
+                    Ok(Some(values))
+                };
+            }
+        }
+        let (Ok(lo), Ok(hi)) = (low.parse::<u64>(), high.parse::<u64>()) else {
+            return Ok(None);
+        };
+        if lo > hi {
+            return Ok(None);
+        }
+        if (hi - lo) / step >= expand::MAX_TEMPLATES as u64 {
+            return Err(());
+        }
+        // A range written with leading zeros keeps that width (`[001-100]`).
+        let width = if low.starts_with('0') { low.len() } else { 0 };
+        Ok(Some(
+            (0..)
+                .map(|k| lo + k * step)
+                .take_while(|v| *v <= hi)
+                .map(|v| format!("{v:0width$}"))
+                .collect(),
+        ))
+    })();
+    let items: Vec<Template> = match values {
+        Err(()) => vec![vec![Atom::Unknown]],
+        Ok(Some(values)) => values.into_iter().map(literal).collect(),
+        Ok(None) => {
+            let mut chars: Vec<char> = Vec::new();
+            for c in text.chars() {
+                if !chars.contains(&c) {
+                    chars.push(c);
+                }
+            }
+            if chars.is_empty() || chars.len() > expand::MAX_TEMPLATES {
+                vec![vec![Atom::Unknown]]
+            } else {
+                chars
+                    .into_iter()
+                    .map(|c| vec![Atom::Ch(c, false)])
+                    .collect()
+            }
+        }
+    };
+    Some((close, items))
 }
 
 /// Every `*.app` bundle under the extensions folders, within the same walk budgets as `**`.
@@ -2815,6 +5166,84 @@ fn plain_text(word: &Word) -> Option<String> {
     Some(out)
 }
 
+/// Whether a word opens a function's definition: `NAME()` or `NAME(){`.
+fn is_function_head(text: &str) -> bool {
+    let head = text
+        .strip_suffix("(){")
+        .or_else(|| text.strip_suffix("()"))
+        .unwrap_or_default();
+    !head.is_empty() && !head.contains(['/', '\\', '(', ')', '=', '$'])
+}
+
+/// The literal text a word starts with, up to its first expansion.
+fn leading_text(word: &Word) -> String {
+    let mut out = String::new();
+    for piece in word {
+        match piece {
+            Piece::Lit { text, .. } => out.push_str(text),
+            _ => break,
+        }
+    }
+    out
+}
+
+/// A word that is this text, taken literally.
+fn literal_word(text: &str) -> Word {
+    vec![Piece::Lit {
+        text: text.to_string(),
+        quoted: true,
+    }]
+}
+
+/// Whether `written` is `name` or an abbreviation of it `getopt_long` would take: at least
+/// `min` characters (or all of `name`). Which other options share the prefix is not known, so
+/// an ambiguous abbreviation counts too, which can only refuse more.
+fn is_long_prefix(written: &str, name: &str, min: usize) -> bool {
+    !written.is_empty() && written.len() >= min.min(name.len()) && name.starts_with(written)
+}
+
+/// An archiver that reads its later operands from the folder `-C` names.
+fn is_archiver_with_dirs(name: &str) -> bool {
+    matches!(
+        name.strip_suffix(".exe").unwrap_or(name),
+        "tar" | "gtar" | "bsdtar" | "jar"
+    )
+}
+
+/// Where an archiver's change-folder option keeps its folder.
+enum DirOption {
+    /// In the next word (`-C DIR`, `--directory DIR`).
+    Next,
+    /// In this word, after this many characters (`-CDIR`, `--directory=DIR`).
+    Attached(usize),
+}
+
+/// Whether `word` is an archiver's change-folder option ([`Resolver::archiver_dirs`]).
+fn archiver_dir_option(word: &Word) -> Option<DirOption> {
+    let lead = leading_text(word);
+    let whole = plain_text(word).is_some();
+    if lead == "-C" && whole {
+        return Some(DirOption::Next);
+    }
+    if let Some(long) = lead.strip_prefix("--") {
+        let (written, attached) = match long.split_once('=') {
+            Some((written, _)) => (written, true),
+            None => (long, false),
+        };
+        if !is_long_prefix(written, "directory", 3) {
+            return None;
+        }
+        return if attached {
+            Some(DirOption::Attached(2 + written.chars().count() + 1))
+        } else if whole {
+            Some(DirOption::Next)
+        } else {
+            None
+        };
+    }
+    (lead.starts_with("-C") && (lead.len() > 2 || !whole)).then_some(DirOption::Attached(2))
+}
+
 /// A word as the user wrote it, near enough for a message.
 fn word_text(word: &Word) -> String {
     word.iter()
@@ -2854,6 +5283,86 @@ fn is_shell(name: &str) -> bool {
             | "tcsh"
             | "rbash"
     )
+}
+
+/// The programs a program word may name: its own name, or, for a name with glob characters
+/// in it (`/bin/?ash`), each program in [`KNOWN_PROGRAMS`] the glob could match.
+fn program_candidates(word: &Word) -> Vec<String> {
+    let name = program_name(word);
+    if !has_glob_char(&name) {
+        return vec![name];
+    }
+    let pattern = glob::parse_pattern(&name);
+    KNOWN_PROGRAMS
+        .iter()
+        .filter(|known| glob::matches(&pattern, known, false))
+        .map(|known| known.to_string())
+        .collect()
+}
+
+/// Where the command `ssh` runs starts, when it runs it on this machine (`ssh localhost CMD`,
+/// `ssh -p 22 me@127.0.0.1 CMD`): the index in `rest` of the word after the host.
+fn ssh_local_command(rest: &[Word]) -> Option<usize> {
+    const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
+    let mut k = 0;
+    while let Some(word) = rest.get(k) {
+        let text = plain_text(word)?;
+        if text == "--" {
+            k += 1;
+            continue;
+        }
+        if let Some(cluster) = text.strip_prefix('-').filter(|c| !c.is_empty()) {
+            // The first letter that takes a value ends the cluster; its value is the rest or
+            // the next word.
+            let takes = cluster
+                .char_indices()
+                .find(|(_, c)| WITH_VALUE.contains(*c))
+                .is_some_and(|(at, c)| at + c.len_utf8() == cluster.len());
+            k += 1 + usize::from(takes);
+            continue;
+        }
+        let host = text.rsplit('@').next().unwrap_or_default();
+        let host = host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase();
+        let local = host == "localhost"
+            || host.ends_with(".localhost")
+            || host.starts_with("127.")
+            || host == "::1"
+            || host == "0.0.0.0";
+        return (local && k + 1 < rest.len()).then_some(k + 1);
+    }
+    None
+}
+
+/// Where the shell command of a `tmux` subcommand that runs one starts (`new-session`,
+/// `new-window`, `split-window`, `respawn-pane`, `run-shell`, `display-popup`, `pipe-pane`,
+/// `if-shell`, and their short names): the index in `rest` after the subcommand.
+fn tmux_command_start(rest: &[Word]) -> Option<usize> {
+    const RUNS: &[&str] = &[
+        "new-session",
+        "new",
+        "new-window",
+        "neww",
+        "split-window",
+        "splitw",
+        "respawn-pane",
+        "respawnp",
+        "respawn-window",
+        "respawnw",
+        "run-shell",
+        "run",
+        "display-popup",
+        "popup",
+        "pipe-pane",
+        "pipep",
+        "if-shell",
+        "if",
+    ];
+    rest.iter()
+        .position(|w| plain_text(w).is_some_and(|t| RUNS.contains(&t.as_str())))
+        .map(|k| k + 1)
 }
 
 /// After a shell's name: the script given to `-c` (in any flag cluster).

@@ -12,7 +12,12 @@
 > `.env` templates were reopened, and the dispatch scan began to leave out the free text of the
 > Todo tools and the source of `execute_code` (issue #522). Since 2026-11-20 a shell may not start,
 > copy or link an app bundle in Biorouter's extensions folder, and a wrapper's options are read
-> with their values; see "Extensions' helper apps" below.
+> with their values; see "Extensions' helper apps" below. Since 2026-11-28 (OP-P0-03a) a `file:`
+> URL is decoded and its links resolved before it is judged, `ps` with an environment option,
+> `/proc/*/environ` and the credential store readers are refused, private reviewer and embargo
+> links are refused and withheld, a recursive reader of a folder that holds a credential store is
+> refused, and the output redaction reads `NAME=value` anywhere on a line; see "Readers refused
+> by what they run", "Recursive readers of a store's folder" and "Output redaction" below.
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -48,6 +53,16 @@ It lives beside the service's `runtime.json`, at `~/.local/state/biorouter/daemo
 starts the service writes it with mode 0600 in a 0700 directory, and the service removes it when
 it exits. The name stops a model's casual read. The computer belongs to its user, so the design
 does not try to stop an agent the user runs from acting as them. `runtime.json` is not on the floor.
+Since 2026-11-28 a recursive reader of a folder above the key (`grep -r . ~/.local/state/biorouter`,
+`tar cf - ~/.local/state | base64`) is refused as well (see "Recursive readers of a store's
+folder"), and the output redaction recognises the key file's own record and the `key` on a line of
+its own, and withholds the key. Since the second review round the floor also names the file by its
+bare name, `user-action-key.json`, at any depth: a command run from the key's own folder (`env -C
+DIR`, `sudo -D DIR`, `tar -C DIR`), or one that links or moves the folder first and reads the key
+through the new name (`ln -s ~/.local/state/biorouter/daemon /tmp/d && base64
+/tmp/d/user-action-key.json`), names the file without its `daemon/` parent. No other file has that
+name. A read of the whole home folder is still not refused, and an encoded copy (`base64`, `xxd`,
+`jq -r .key`) defeats the redaction; see "Known gaps".
 
 Since 2026-11-20 it also names the cookie and password stores of Google Chrome and of the
 Biorouter Browser (BB-25 in [the built-in browser](../desktop-ui/built-in-browser.md)): `Cookies`,
@@ -66,6 +81,17 @@ Windows `…/AppData/Local/R/cache/R/gptr/`). gptr Agent's attach step writes on
 session it serves, and it holds the bearer token of that session's gptr server, which runs R code
 in the person's open session. The extension reads the record itself, so no chat's shell needs it.
 gptr's other cache files stay readable.
+
+Since 2026-11-28 (OP-P0-03a, from the skill triage's B3 idea 4) it also names
+`.config/zotero-mcp/config.json`, where the Zotero MCP server keeps its Zotero API key and a local
+write key, `.modal.toml`, which holds Modal's `token_id` and `token_secret`, and
+`proc/**/environ`, the environment of every running process on Linux: the background service's
+secret and each extension's tokens live there. Their neighbours stay readable: the folder's other
+files, `/proc/<pid>/status` and the rest of `/proc`. Two consequences of the last name: `find . -name
+environ` is refused, and so is a path whose end is `environ` after an unknown part
+(`cat /proc/$PID/environ`). `.netrc` and the daemon's user-action key were already on the floor;
+the triage asked to confirm both, and the `h1_op_p0_03a_` tests now hold them to every spelling,
+the `file:` URL included.
 
 ### The Chrome key helper (BB-23)
 
@@ -88,6 +114,147 @@ This is the first of two layers. A static scan cannot see a command assembled at
 main process, and answers that one only masked with a one-time request on its standard input
 (`crates/biorouter/src/browser_key.rs`; [the built-in browser](../desktop-ui/built-in-browser.md),
 "The macOS Keychain prompt (BB-23)").
+
+### Readers refused by what they run
+
+Since 2026-11-28 (OP-P0-03a, AR-11 in the platform review) the command scan also refuses two
+families of program by what they print rather than by a path (`Resolver::refuse_secret_reader` in
+`secret_guard/resolve.rs`). The program is read behind the same wrappers as above, and every word
+with its variables expanded, so `F=eww; ps $F` is refused. The wrapper table also knows `setsid`,
+`flock` (its `-c` command line included), `ionice`, `chrt`, `taskset`, `unshare`, `systemd-run`,
+`nsenter`, `script` (util-linux `-c` and the BSD `script FILE COMMAND`), `watch` (whose words are
+also run as one `sh -c` line, so `watch 'ps eww'` is read), the multiplexers `busybox` and
+`toybox`, and, since the second review round, macOS's `arch` (`-arm64`, `-x86_64`, `-arch NAME`)
+and `xcrun` (`-sdk NAME`), `sandbox-exec`, `pkexec`, `chroot`, `strace`, `firejail`,
+`proxychains`, `torsocks`, `fakeroot`, `screen`, `parallel` (whose `:::` arguments are the
+program's words), `uvx`, and the subcommands `launchctl asuser UID`, `launchctl bsexec PID`,
+`pipx run`, `uv run` and `uv tool run`.
+
+The commands a runner starts are read the same way (`Resolver::runner_children`): the one
+`xargs`, `find -exec` (and `-execdir`, `-ok`, `-okdir`), `fd -x` and `-X`, `gdb --args`,
+`lldb --` and `runuser -u USER` run. What the runner supplies itself (`xargs`'s input, `{}`) is a
+value that cannot be known, so a credential store reader whose subcommand comes from it is refused
+(`echo dump-keychain | xargs security`, `xargs -I{} security {}`), and so is `xargs ps` with no
+word of its own. The `-c` command line of `su`, `runuser` and `ksu`, the command `ssh` runs on
+this machine (`localhost`, `127.*`, `::1`), the shell command of a `tmux` subcommand that runs one
+(`new-session`, `split-window`, `run-shell`, …), the action of `trap` and the body of `alias` are
+each read as a script.
+
+A program word read through a variable or a glob is read as each program it may be, split into
+words as the shell splits an unquoted value (`Resolver::program_lines`): `GREP=grep; $GREP -r …`,
+`X='ps eww'; $X`, and `/bin/?s eww` or `/usr/bin/secur* dump-keychain`, whose glob could name
+`ps` or `security` (the names it is matched against are `KNOWN_PROGRAMS`). A command substitution
+in an assignment is walked as the command it is, as one after a command word always was:
+`KEY=$(security find-generic-password -w …)`, `OPENAI_API_KEY=$(…) python3 run.py` and
+`x=${Y:-$(ps eww)}`. The words after `sh -c SCRIPT` are the script's `$0`, `$1`, …, and
+`set -- …` sets them, so `sh -c 'ps "$1"' _ eww` and `set -- eww; ps "$1"` are read as `ps eww`.
+What `echo`, `printf` or `print` prints is read as a script when a shell runs it, through process
+substitution (`bash <(echo 'ps eww')`, `source <(…)`, `. <(…)`) or a pipe into a shell that reads
+its script from it (`echo 'ps eww' | sh`, `printf '…\n' | bash`). A here-string is a script to a
+shell or `source`, as a here-document's body is, so `bash <<< 'ps eww'` is refused; to any other
+program it is data, so `tr a-z A-Z <<< 'security find-generic-password'` is not.
+
+A word whose value cannot be known (`ps "$(…)"`) is not refused, as everywhere else in the scan;
+what such a command prints still passes the output redaction, which reads a `ps eww` listing
+(below).
+
+- **`ps` with an environment option.** The background service's secret and every extension's
+  tokens sit in those processes' environments. `ps` prints them for the letter `e` in an option
+  word with no dash (`ps e`, `ps eww`, `ps auxe`, on Linux and macOS alike), for the letter `E` in
+  such a word on macOS (`ps axwwE`, `ps Eax`), and for macOS's `-E`. A value an option takes is
+  skipped (`ps -o user`, `ps -u eve`). A word only partly known is judged by the letters that are
+  known: `ps eww"$X"` and `ps "$X"eww` are refused for their `e`. `ps -e`, which selects every process on macOS and Linux
+  and prints no environment, stays allowed, as do `ps aux`, `ps -ef` and `ps -A`. The Linux file
+  that holds the same text, `/proc/<pid>/environ`, is on the floor. A bare word after an option
+  the table does not know to take a value is read as option letters, so `ps -C electron` (procps'
+  command-name option) is refused for its `e`, while `pgrep -l electron` lists the same
+  processes.
+- **The operating system's credential store.** macOS `security` with a subcommand that prints or
+  exports a secret or opens one to other programs (`find-generic-password`,
+  `find-internet-password`, `find-key`, `dump-keychain`, `export`, `export-smartcard` and the three
+  `set-*-partition-list`), matched as a prefix because `security` runs the first subcommand a
+  prefix names (`security find-g` is `find-generic-password`), and its interactive `-i` and `-p`;
+  the Secret Service's `secret-tool` with anything but `store`, `clear`, `lock` and its help;
+  `kwallet-query` and `kwalletcli` with anything but their help, and `lssecret` with any option
+  (`-s` prints the secrets); `qdbus`, `dbus-send`, `gdbus` and
+  `busctl` naming KWallet, the Secret Service or the GNOME keyring; and Python's `keyring get`,
+  as a command or as `python -m keyring`. Biorouter's own provider keys are in that store.
+  `security list-keychains`, `find-certificate` and `find-identity` stay allowed.
+
+The refusal says what the command would have printed and tells the model to ask the person for a
+credential it needs.
+
+Code an interpreter runs from its command line is read the same way a here-document's body is:
+each quoted string in `python -c`, `ruby -e`, `perl -e`, `node -e`, `Rscript -e`, `php -r`,
+`lua -e`, `julia -e` and `deno eval` is judged as a path, so `python3 -c "open('notes.txt')"` is
+refused when `notes.txt` is a link to `.netrc`, and so is `python3 -c "open('.netrc')"` run in the
+home folder. A string that only names a protected file (`print('.env')`) is refused too.
+
+### Recursive readers of a store's folder
+
+Since 2026-11-28 (OP-P0-03a review) a command that reads, copies or archives every file in a
+folder is refused when that folder holds a credential store that exists now
+(`Resolver::refuse_store_folder_read`): `grep -r` and `-R` (and `-d recurse`), `rg`, `rga`, `ag`,
+`ack`, `ugrep`, `sift` and `pt`, `find` with `-exec`, `-execdir`, `-ok` or `-okdir`, `fd` with
+`-x` or `-X`, `cp -r`, `-R` or `-a`, `ditto`, `rsync -r` or `-a`, `scp -r`, `tar` and `jar` that
+create, append or update, `zip -r`, `7z a`, `pax -w`, `xar -c`, `hdiutil create -srcfolder` and
+`rclone copy`, `sync`, `move` and `cat`. A long option is matched by any abbreviation of two or
+more letters, as `getopt_long` takes one (`grep --rec`, `cp --arch`, `tar --cre`, `zip
+--recurse-p`). The rule is applied to the program behind the wrappers, to the one a runner starts
+(`xargs grep -r …`, `find … -exec tar cf - ~/.ssh \;`, `arch -arm64 tar …`) and to a program
+named by a variable or a glob, as above. A search with no folder named reads the one it runs in.
+`tar -C DIR` and `jar -C DIR` read the operands after it from `DIR`, so each operand is judged from
+there (`tar -C ~ -czf x.tgz .ssh` reads `~/.ssh`), and so is every path in the command, while the
+`-C` folder itself is not one the archive reads (`tar -C ~/.config -czf nvim.tgz nvim` is allowed).
+`find`'s action is kept off a store only by `-name` or `-iname` tests before it that no component
+from the start point's own name down to the store can match, with no `-o`, `!`, `-not` or `,` that
+could make them optional: `find ~/.local/state -name runtime.json -exec cat {} +` is allowed, while
+`-name '*.yaml'` over `~/.config` (which reaches `secrets.yaml`), `-name biorouter` (a folder on
+the way to the key), a name test after the action, and any path, regex or link test (`-path
+'*daemon*'`, `-regex '.*'`, `-lname`) do not keep it off. The stores are the
+floor's files that sit in a folder of their own: `.aws/credentials`, the SSH private keys,
+`.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/zotero-mcp/config.json`,
+`.codex/auth.json`, `.claude/.credentials.json`, Biorouter's `secrets.yaml` and the shared
+daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `BIOROUTER_PATH_ROOT` and
+`APPDATA` put them. So `cp -r ~/.aws /tmp/x`, `tar cf - ~/.ssh | base64`,
+`grep -r . ~/.local/state/biorouter` and `find ~/.local/state -type f -exec base64 {} +` are
+refused, while `grep -r TODO .` in a project, `ls -R ~/.local/state` and `find ~/.local/state -name
+runtime.json` are not. A folder is compared as written and with its links resolved. A copy's
+destination is not a folder it reads. The home folder itself and the folders above it are not
+refused this way: they hold the person's whole work, and refusing every recursive search of them
+would refuse ordinary tasks (see "Known gaps").
+
+### Private reviewer and embargo links
+
+Since 2026-11-28 (B3 idea 4) a tool call whose arguments hold a private reviewer or embargo link
+is refused, under any key, prose included: a GEO reviewer token (`ncbi.nlm.nih.gov/geo/…?token=`),
+a Zenodo share or preview link (`zenodo.org/…?token=`), a Figshare private link
+(`figshare.com/s/…`, and its download form `figshare.com/ndownloader/files/…?private_link=` on any
+`figshare.com` host), a Dryad review link (`datadryad.org/stash/share/…`) and an OSF view-only link
+(`osf.io/…?view_only=`). Each opens unpublished data to whoever holds it, so the agent may not
+fetch, test or copy one; the refusal masks the token and asks for a placeholder such as
+`[private reviewer link]`. The same services' public links stay allowed. A link is also read with
+its slashes JSON-escaped (`\/`) or percent-encoded (`%2F`, a link inside another URL), and with
+its `?`, `&` and `=` written `&amp;`, `%3F`, `%26` or `%3D`. The patterns are
+`REVIEW_LINK_PATTERNS` in `secret_guard.rs`, which the output redaction reads too.
+
+### `file:` URLs
+
+A tool that takes a `file:` URL (MarkItDown's converter, a fetcher, `curl`) decodes it before it
+opens the file, so the scan does too, under any key and in a command, a code literal or prose
+(`file_url_templates` in `secret_guard/resolve.rs`): `file:///…`, `file://localhost/…`, a host it
+drops, the single-slash `file:/…`, a scheme in any case, the query and fragment cut off, and
+percent-encoding decoded, `%2F` included. `curl` first expands its own URL globs, whatever the
+shell quoted, so the scan does that too (`curl_globs`): a set (`{.netrc}`, `.net{r}c`,
+`{x,.netrc}`), a range (`[0-9]`, `[a-z]`, `[01-10:2]`), and a bracket that is no range curl knows
+read as each character it holds (`[.]netrc`). The original spelling is judged as well, and past 64
+readings a set or range becomes a part that cannot be known, which is still judged: a range with
+more values than that (`[0-70]`, `[1-99]`) is such a part, never the characters it is written
+with. The decoded
+path is then judged like any other, links resolved, so `file:///…/%2Enetrc`,
+`file:///…/.kube/%63onfig`, `file:///…/{.aws}/credentials` and a `file:` URL naming a link to
+`.netrc` are refused. Until 2026-11-28 the scan read such a URL as a relative name that matched
+nothing and never resolved its links, and MarkItDown read the file (B3 defect 7).
 
 ### Extensions' helper apps
 
@@ -217,9 +384,12 @@ A command is read the way the shell will read it, by the resolver under
   explicit hole rather than guessed.
 - **Where the command is** (`resolve.rs`). The set of directories the command may be in is
   tracked through `cd`, `cd` with no argument, `pushd`, `CDPATH`, and a sibling
-  `working_directory` argument. The set only grows, because the resolver does not follow control
+  `working_directory` argument, and, since the OP-P0-03a review, through the folder a wrapper or
+  an archiver moves to before it reads a path: `env -C DIR` and `--chdir`, `sudo -D DIR` and
+  `--chdir`, `unshare` and `nsenter --wd`, `systemd-run --working-directory`, and `tar -C DIR`,
+  `--directory` and `jar -C DIR`. The set only grows, because the resolver does not follow control
   flow: after `cd ~/.aws; cat credentials`, `credentials` is judged in both the old directory and
-  `~/.aws`.
+  `~/.aws`, and so it is after `env -C ~/.aws cat credentials`.
 - **Globs** are matched against what the directory really holds (`cred*` finds `credentials`),
   honouring the shell's rule that `*` does not reach a dot-file unless `shopt -s dotglob`,
   `GLOBIGNORE`, `setopt globdots` or a zsh `(D)` qualifier turned it on. `**/` is expanded by a
@@ -419,9 +589,34 @@ recognises credential material in a tool result and replaces the value with a ma
 - values of the **provider-key store's own key names** and of names that say they hold a secret
   (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, …) in the YAML, env and JSON shapes that
   `secrets.yaml`, the keyring blob and `.env` files use — a bare value only when it looks like a
-  literal rather than code, so `API_KEY = os.environ["API_KEY"]` is left alone;
+  literal rather than code, so `API_KEY = os.environ["API_KEY"]` is left alone. Since 2026-11-28
+  a `NAME=value` pair is also read anywhere on a line, after any character that cannot be part of
+  a name (a space, a NUL, a quote, a bracket, a shell separator, or the `=`, `:`, `/` or `-` of
+  `--env=NAME=value`, `env:NAME=value` and a path), so a one-line `ps eww` listing,
+  `/proc/*/environ` and `docker inspect`'s `"Env"` list lose their values too; until then the
+  detector was anchored at the start of a line. A pair inside the value of a pair whose name is no
+  secret's (`x=API_KEY=…`, `--env="OPENAI_API_KEY=…"`) is read too, in one pass over the value,
+  so a long run of `A=A=A=…` costs its length. A bare value still ends at `#`, a quote, `,`, `;`,
+  `&`, `|` or a closing bracket, and a bare value that looks like code is left alone, as above. A
+  value in escaped quotes (`NAME=\"…\"`, a command line inside JSON) is one value. In text that
+  holds NULs (`/proc/*/environ`, `env -0`) each variable runs from one NUL to the next, so its
+  value is everything up to the NUL, punctuation, a leading `$` and spaces included. Python's dict
+  repr (`{'OPENAI_API_KEY': '…'}`, what `print(os.environ)` and `psutil` print) is read as the
+  JSON shape is, and `PGPASSWORD`, `MYSQL_PWD`, `REDISCLI_AUTH`, `SSHPASS` and
+  `RCLONE_CONFIG_PASS` count as secret names beside the suffix rule;
 - provider tokens with unambiguous prefixes (`sk-ant-`, `sk-proj-`, `AIza`, `ghp_`,
-  `github_pat_`, `xox?-`, `hf_`).
+  `github_pat_`, `xox?-`, `hf_`);
+- since 2026-11-28, the password in a URL's user information (`https://user:token@host`,
+  `postgres://app:pass@db`, and with its slashes JSON-escaped, `https:\/\/user:token@host`),
+  keeping the user name and host, unless it is a placeholder (`password`, `${TOKEN}`, `<pass>`);
+- since 2026-11-28, the token of a private reviewer or embargo link (the five services above, in
+  the escaped and encoded spellings too);
+- since 2026-11-28, the `key` of the shared daemon's user-action key record, recognised by the
+  record's own fields (an `instance_id` before or after the `key` in one object), and a 64-digit
+  hex `"key"` on a line of its own (`grep -o`, a pretty-printed record, and what `grep` puts in
+  front of a line: the file's name and a `:` or a context line's `-`, and a line number, as `grep
+  -n` and `grep -rno` write it). A hex `key` beside other fields on one line, as in a cache entry,
+  is left alone.
 
 It runs inside the future `dispatch_tool_call` returns, so the agent loop, the Claude Code and
 Codex tool bridge (whose results never pass the agent loop's own output guardrail),
@@ -443,10 +638,27 @@ boundary against a determined adversary — the same ruling that governs
 - **A path a program assembles while it runs** — `python -c` joining `".aws"` and
   `"credentials"`, base64, a script written a turn earlier — is invisible to a text scan. Only
   the output redaction stands behind it, and only for the formats above.
-- **Recursive readers that name an ancestor directory** — `grep -r … ~/.aws`, `tar c ~/.ssh`,
-  `cp -r ~/.ssh /tmp/x`, `find ~/.aws -type f -exec cat {} +` — are not refused by the argument
-  scan; refusing every recursive command in a directory holding a `.env` would refuse ordinary
-  work.
+- **Recursive readers of the home folder or above, or of a store this list does not name**
+  (`grep -r … ~`, `tar c ~`, `cp -r ~ /backup`, a project's `.env` under `grep -r . .`, a folder
+  with only a `*.pem`) are not refused by the argument scan; refusing every recursive command in
+  a folder holding a `.env` would refuse ordinary work. Since 2026-11-28 a folder below the home
+  folder that holds a named store is refused (above). What such a read prints passes the output
+  redaction, and an encoded or transformed copy defeats it: `base64`, `xxd`, `gzip`, `jq -r .key`
+  (a bare 64-digit hex line), or a copy made first and read later. A `find` without `-exec` whose
+  names go to `xargs cat`, or whose output is a command's words (`cat $(find DIR -type f)`), is
+  not refused either, because the names are only known when it runs; nor is a `find` from the home
+  folder whose `-name` picks a store's folder (`find ~ -maxdepth 1 -name .aws -exec tar cf - {}
+  \;`). Readers and options this list does not name are not refused: `git grep` and `git add` of
+  a folder outside the repository (which git refuses anyway), `tar -T LIST` and `zip -@` (names
+  read from a file or stdin), `fd --base-directory DIR`, `bwrap`'s bind options, which take two
+  values, and a recursive reader started from code.
+- **A `curl` glob past the budget** with a `..` in one of its items
+  (`file:///…/{x0,…,x69,../.netrc}`) is judged as a part that cannot be known, which does not refuse
+  it when the folder it stands in holds no secret; a shell brace of the same size
+  (`cat …/{x0,…,x69,../.netrc}`) is judged the same way.
+- **Interpreter code that names a file in some other way** is not judged as a path: a path
+  joined while it runs, a string in a script file, or an interpreter the list above does not
+  name. A here-document read with `python3 -` is covered by the here-document reading.
 - **Formats the redactor does not know** — a password in a file with no recognisable shape —
   pass through. That is why the stores holding such passwords are named on the floor instead; a
   store it does not name (a tool's own token file under another name) is not protected.
@@ -463,14 +675,36 @@ boundary against a determined adversary — the same ruling that governs
   when the body only writes a file.
 - **The deny set is editable by the agent**: a negation written into `.biorouterignore` reopens a
   file, as it always could.
+- **Secret readers started from code, or named at run time**, are not refused: `ps` or `security`
+  as a list handed to `subprocess.run([...])`, a credential or an environment read through a
+  library (`keyring.get_password` in `python -c` or a script, `psutil.Process(pid).environ()`,
+  PowerShell's credential cmdlets), a password manager's own command line (`op`, `bw`, `pass`), a
+  program name or option word assembled while the command runs (`$(echo secret-tool) lookup …`),
+  a reader copied or linked under another name (`cp /usr/bin/security /tmp/sec; /tmp/sec
+  find-generic-password`), and a script a shell reads from anything but `echo`, `printf` or
+  `print` (`cat script | sh`, `curl … | sh`, `bash <(curl …)`). Runners and wrappers the tables do
+  not know are not followed: `bwrap`, `tmux send-keys` and `screen -X stuff` (which type into a
+  shell), `at`, `batch` and `crontab` (which run a command later), `lldb PROGRAM -- ARGS` (the
+  program before `--`), and `ssh` to another host, whose environment is that host's. `ps` whose
+  environment option comes only from what `xargs`, `find` or `fd` supply is refused only when it
+  has no word of its own (`echo eww | xargs ps`), not when it has one (`echo eww | xargs ps -p 1`).
+  `launchctl procinfo` and `launchctl print` may show a process's environment on macOS; that has
+  not been confirmed, and they are not refused. A `ps eww` listing such a command prints still
+  passes the `NAME=value` redaction, and `psutil`'s dict is read as Python's dict repr.
+- **A value in a `ps eww` listing is cut at a space or punctuation**, and what is left of it is
+  not withheld when it is shorter than eight characters (`DB_PASSWORD=Pa55;word` passes whole),
+  because nothing marks where a value in such a listing ends; only text with NULs
+  (`/proc/*/environ`) has values that run to their end.
+- **A review link split across arguments or with an encoded parameter name** is not refused:
+  `curl -G https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi -d acc=GSE1 -d token=…` and
+  `&%74oken=…`, because the patterns need the host and the token in one string. A token printed
+  in one URL is still withheld from the output.
 - **An extension's helper app started in a way the scan cannot read** is not refused: a copy made
   some other way (an archive with `tar` or `zip`, a copy in another language) or of a folder above
   the extensions folder (the config folder or the home folder, as a backup copies them) and
   started from the copy, a copy whose source the command only learns when it runs
   (`find … -exec cp {} …`, `xargs cp`), a program path whose start is only known when the command
-  runs (`"$(…)"/Contents/MacOS/…`), a relative path after a wrapper that changes folder first
-  (`env -C DIR`, `sudo -D DIR`), which is resolved against the shell's own folder as every other
-  word is, a program a script in another language starts (`subprocess.run([...])`), or a launch
+  runs (`"$(…)"/Contents/MacOS/…`), a program a script in another language starts (`subprocess.run([...])`), or a launch
   through some other service (`launchctl`). The operating system's own grant still decides what
   the app may do.
 - **Windows shells**: `\` is read as a path separator (not a POSIX escape), so a native
@@ -516,7 +750,13 @@ values, and keeps reading, listing and inspecting it allowed;
 copying its `Info.plist`, or anything into the folder, allowed;
 `opening_inside_an_extensions_bundle_refuses_only_what_starts` keeps `open -R`, `open -e` and
 `open -a TextEdit` on its files allowed; `the_extensions_folder_follows_biorouter_path_root`
-holds the folder to `BIOROUTER_PATH_ROOT` and the platform folder. The fake key material is
+holds the folder to `BIOROUTER_PATH_ROOT` and the platform folder. The `h1_op_p0_03a_` tests run
+the `file:` URL spellings, the readers refused by what they run, the recursive readers, the review
+links and the user-action key through the dispatch scan, the resolver alone and
+`developer__shell`'s check, the `round2` tables holding the spellings the second review round
+found, beside the ordinary commands near each that must stay allowed; the `op_p0_03a_` tests in
+`secret_output.rs` hold the redaction's new shapes. A fake `proc` folder under the fake HOME stands
+in for Linux's, so a glob over it is tested on every host. The fake key material is
 assembled at run time so no key-shaped literal sits in the source. None of the tests reads the
 real `~/.aws`, `~/.ssh` or `~/.config/biorouter`.
 

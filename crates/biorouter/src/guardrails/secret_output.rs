@@ -32,9 +32,16 @@
 //!   * the **provider-key store's own key names** (`OPENAI_API_KEY: …`,
 //!     `"VERSA_AZURE_API_KEY":"…"`) and names that say they hold a secret
 //!     (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, …), in the YAML,
-//!     env and JSON shapes `secrets.yaml`, the keyring blob and `.env` use;
+//!     env and JSON shapes `secrets.yaml`, the keyring blob and `.env` use,
+//!     Python's `{'NAME': 'value'}`, a `NAME=value` pair anywhere on a line (a
+//!     `ps eww` listing, `docker inspect`'s `"Env"`), and in NUL-separated text
+//!     (`/proc/*/environ`) a value that runs to its NUL whatever it holds;
 //!   * provider token prefixes that are unambiguous (`sk-ant-`, `sk-proj-`,
-//!     `AIza…`, `ghp_…`, `github_pat_`, `xox?-`, `hf_`).
+//!     `AIza…`, `ghp_…`, `github_pat_`, `xox?-`, `hf_`);
+//!   * the password in a URL's user information (`https://user:token@host`);
+//!   * the token of a private reviewer or embargo link
+//!     (`biorouter_mcp::secret_guard::REVIEW_LINK_PATTERNS`);
+//!   * the shared daemon's user-action key record.
 //!
 //! # What it does not do
 //!
@@ -130,8 +137,18 @@ const SECRET_NAME_SUFFIXES: &[&str] = &[
     "CUSTOM_HEADERS",
 ];
 
+/// Standard names a tool reads a password from that the suffix rule does not reach
+/// (`PGPASSWORD` has no `_` before `PASSWORD`).
+const OTHER_SECRET_NAMES: &[&str] = &[
+    "PGPASSWORD",
+    "MYSQL_PWD",
+    "REDISCLI_AUTH",
+    "SSHPASS",
+    "RCLONE_CONFIG_PASS",
+];
+
 fn is_secret_name(name: &str) -> bool {
-    if STORE_KEY_NAMES.contains(&name) {
+    if STORE_KEY_NAMES.contains(&name) || OTHER_SECRET_NAMES.contains(&name) {
         return true;
     }
     if !name
@@ -211,81 +228,317 @@ fn is_credential_value(value: &str, quoted: bool) -> bool {
     }) && (v.chars().any(|c| c.is_ascii_digit()) || v.chars().count() >= 20)
 }
 
+/// What a detector's match must also satisfy before its value is withheld.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Check {
+    /// Nothing: the shape alone is unambiguous.
+    Always,
+    /// The `name` group is a secret name and the `value` group looks like a literal
+    /// credential ([`is_secret_name`], [`is_credential_value`]).
+    SecretName,
+    /// The value group is a password in a URL, not a placeholder ([`is_url_password`]).
+    UrlPassword,
+}
+
 struct Detector {
     kind: &'static str,
     regex: Regex,
     /// The capture group holding the value to replace (0 = the whole match).
     group: usize,
-    /// Only a match whose `name` group is a secret name counts.
-    needs_secret_name: bool,
+    check: Check,
 }
 
 static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
-    let d = |kind, pattern: &str, group, needs_secret_name| Detector {
+    let d = |kind, pattern: &str, group, check| Detector {
         kind,
         regex: Regex::new(pattern).expect("static regex"),
         group,
-        needs_secret_name,
+        check,
     };
-    vec![
+    let mut detectors = vec![
         d(
             "aws-secret-access-key",
             r#"(?i)\b(?:aws_?)?secret_?access_?key\b["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)"#,
             1,
-            false,
+            Check::Always,
         ),
         d(
             "aws-secret-access-key",
             r#"\b(?:AKIA|ASIA)[A-Z0-9]{16}[\s,;:|"'=]+([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)"#,
             1,
-            false,
+            Check::Always,
         ),
         d(
             "aws-session-token",
             r#"(?i)\b(?:aws_?)?(?:session_?token|security_?token)\b["']?\s*[:=]\s*["']?([A-Za-z0-9/+=]{16,})"#,
             1,
-            false,
+            Check::Always,
         ),
         d(
             "aws-access-key-id",
             r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
             0,
-            false,
+            Check::Always,
         ),
-        // `NAME: value` / `NAME=value` / `export NAME=value`, one per line.
+        // `NAME: value` / `NAME=value` / `export NAME=value`, one per line. A value ends at
+        // a NUL, which separates the variables of `/proc/*/environ`.
         d(
             "secret-value",
-            r#"(?m)^[ \t]*(?:export[ \t]+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:=|:[ \t])[ \t]*(?P<value>"[^"\n]*"|'[^'\n]*'|[^\s#"'][^\s#]*)"#,
+            r#"(?m)^[ \t]*(?:export[ \t]+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:=|:[ \t])[ \t]*(?P<value>"[^"\n]*"|'[^'\n]*'|[^\s#"'\x00][^\s#\x00]*)"#,
             2,
-            true,
+            Check::SecretName,
+        ),
+        // `NAME=value` anywhere on a line (OP-P0-03a), after any character that cannot be
+        // part of a name: a space, a NUL, a quote, a bracket, a shell separator, or the `=`,
+        // `:` or `/` of an option or a path (`--env=NAME=value`, `env:NAME=value`). A `ps eww`
+        // listing puts each process's environment after its command, `/proc/*/environ`
+        // separates the variables with NULs, and `docker inspect` lists them as `"NAME=value"`
+        // strings; the detector above, which is anchored at the start of a line, saw none of
+        // them. The `=` must follow the name directly, as in an environment, so
+        // `API_KEY = os.environ[…]` is not read here. A value that holds another pair
+        // (`--env=OPENAI_API_KEY=…`) is read for that pair too ([`nested_secret_pair`]). A value
+        // in escaped quotes (`NAME=\"…\"`, a command line inside JSON) is one value.
+        d(
+            "secret-value",
+            r#"(?:^|[^A-Za-z0-9_])(?P<name>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>\\"[^"\\\n\x00]*\\"|"[^"\n\x00]*"|'[^'\n\x00]*'|[^\s\x00#"',;&|)\]}]+)"#,
+            2,
+            Check::SecretName,
         ),
         // `"NAME": "value"` — the keyring blob, JSON configs.
         d(
             "secret-value",
             r#""(?P<name>[A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"(?P<value>(?:[^"\\\n]|\\.)*)""#,
             2,
-            true,
+            Check::SecretName,
         ),
-        d("api-token", r"\bsk-ant-[A-Za-z0-9_\-]{20,}", 0, false),
+        // `'NAME': 'value'` — Python's repr of a dict (`print(os.environ)`,
+        // `psutil.Process(pid).environ()`).
+        d(
+            "secret-value",
+            r#"'(?P<name>[A-Za-z_][A-Za-z0-9_]*)'\s*:\s*'(?P<value>(?:[^'\\\n]|\\.)*)'"#,
+            2,
+            Check::SecretName,
+        ),
+        // The shared daemon's user-action key record (`daemon_runtime::UserActionKeyRecord`,
+        // written compact by `write_private`), recognised by its own fields so a recursive
+        // reader of its folder does not hand the key over (OP-P0-03a): its `key` with an
+        // `instance_id` before or after it in one object, whatever lies between.
+        d(
+            "user-action-key",
+            r#""instance_id"\s*:\s*"[^"\\\n]*"[^{}\n]*?"key"\s*:\s*"([0-9a-f]{64})""#,
+            1,
+            Check::Always,
+        ),
+        d(
+            "user-action-key",
+            r#""key"\s*:\s*"([0-9a-f]{64})"[^{}\n]*?"instance_id"\s*:"#,
+            1,
+            Check::Always,
+        ),
+        // The record's `key` on a line of its own: `grep -o '"key":"[^"]*"'`, or a
+        // pretty-printed record (`jq . user-action-key.json`), perhaps after what `grep` puts
+        // in front of a line: the file's name and a `:` (a match) or `-` (a context line), and a
+        // line number (`grep -n`, `grep -rno`). A 64-digit hex `key` beside other fields on one
+        // line (a cache entry, a hash) is left alone.
+        d(
+            "user-action-key",
+            r#"(?m)^[ \t]*(?:[^\n]*user-action-key\.json[:-])?(?:\d+[:-])?[ \t]*"key"[ \t]*:[ \t]*"([0-9a-f]{64})"[ \t]*,?[ \t]*\r?$"#,
+            1,
+            Check::Always,
+        ),
+        // The password in a URL's user information: `.git-credentials`, `git remote -v`, a
+        // connection string (OP-P0-03a). The user name and host are kept.
+        // Its slashes may be JSON-escaped (`https:\/\/user:pass@host`).
+        d(
+            "url-credential",
+            r#"\b[A-Za-z][A-Za-z0-9+.\-]*:(?:\\?/){2}[^\s/?#@:"'<>\\]*:([^\s/?#@"'<>]+)@[^\s/?#@"'<>\\]"#,
+            1,
+            Check::UrlPassword,
+        ),
+        d(
+            "api-token",
+            r"\bsk-ant-[A-Za-z0-9_\-]{20,}",
+            0,
+            Check::Always,
+        ),
         d(
             "api-token",
             r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_\-]{20,}",
             0,
-            false,
+            Check::Always,
         ),
         d(
             "api-token",
             r"\bsk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}\b",
             0,
-            false,
+            Check::Always,
         ),
-        d("api-token", r"\bAIza[0-9A-Za-z_\-]{35}\b", 0, false),
-        d("api-token", r"\bgh[pousr]_[A-Za-z0-9]{36,}\b", 0, false),
-        d("api-token", r"\bgithub_pat_[A-Za-z0-9_]{22,}\b", 0, false),
-        d("api-token", r"\bxox[abprs]-[A-Za-z0-9\-]{10,}", 0, false),
-        d("api-token", r"\bhf_[A-Za-z0-9]{30,}\b", 0, false),
-    ]
+        d("api-token", r"\bAIza[0-9A-Za-z_\-]{35}\b", 0, Check::Always),
+        d(
+            "api-token",
+            r"\bgh[pousr]_[A-Za-z0-9]{36,}\b",
+            0,
+            Check::Always,
+        ),
+        d(
+            "api-token",
+            r"\bgithub_pat_[A-Za-z0-9_]{22,}\b",
+            0,
+            Check::Always,
+        ),
+        d(
+            "api-token",
+            r"\bxox[abprs]-[A-Za-z0-9\-]{10,}",
+            0,
+            Check::Always,
+        ),
+        d("api-token", r"\bhf_[A-Za-z0-9]{30,}\b", 0, Check::Always),
+    ];
+    // Private reviewer and embargo links (B3 idea 4), the patterns the argument scan
+    // refuses: the token goes, the link's service and path stay.
+    for pattern in biorouter_mcp::secret_guard::REVIEW_LINK_PATTERNS {
+        detectors.push(d("review-link", pattern, 1, Check::Always));
+    }
+    detectors
 });
+
+/// A password in a URL worth withholding: not empty, a reference (`$TOKEN`, `${TOKEN}`,
+/// `<pass>`, `{{pass}}`, `%s`), a mask, a marker this module wrote, or one of the placeholder
+/// words documentation uses (`user:password@host`).
+fn is_url_password(value: &str) -> bool {
+    const PLACEHOLDERS: &[&str] = &[
+        "password",
+        "passwd",
+        "pass",
+        "pwd",
+        "pw",
+        "secret",
+        "token",
+        "changeme",
+        "mypassword",
+        "yourpassword",
+        "your_password",
+        "your-password",
+    ];
+    !(value.is_empty()
+        || value.starts_with(['$', '<', '{'])
+        || value == "%s"
+        || value.starts_with("[REDACTED")
+        || value.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '.'))
+        || PLACEHOLDERS.contains(&value.to_ascii_lowercase().as_str()))
+}
+
+/// How many pairs inside one value [`nested_secret_pair`] judges whose name is a secret's.
+/// Each judgement reads the rest of the value, so the cap keeps a pathological
+/// `API_KEY=API_KEY=…` linear in the value's length.
+const MAX_NESTED_SECRET_NAMES: usize = 64;
+
+/// A pair inside the value at `start..end` of a pair whose name is no secret's, or whose value
+/// is no credential (`--env=OPENAI_API_KEY=…`, `x=API_KEY=…`, `"cmd OPENAI_API_KEY=…"`): the
+/// span of the first one whose name is a secret's and whose value, to the end of the outer
+/// value, is a credential. One pass over the value: each `=` is judged by the name right before
+/// it, so a run of `A=A=A=…` costs its length.
+fn nested_secret_pair(text: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let raw = text.get(start..end)?;
+    let (inner_start, inner_end, quoted) =
+        if raw.len() >= 4 && raw.starts_with("\\\"") && raw.ends_with("\\\"") {
+            (start + 2, end - 2, true)
+        } else if raw.len() >= 2
+            && (raw.starts_with('"') && raw.ends_with('"')
+                || raw.starts_with('\'') && raw.ends_with('\''))
+        {
+            (start + 1, end - 1, true)
+        } else {
+            (start, end, false)
+        };
+    let inner = text.get(inner_start..inner_end)?;
+    let bytes = inner.as_bytes();
+    let is_name_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut judged = 0;
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte != b'=' {
+            continue;
+        }
+        let mut name_start = at;
+        while name_start > 0 && is_name_byte(bytes[name_start - 1]) {
+            name_start -= 1;
+        }
+        let Some(name) = inner.get(name_start..at) else {
+            continue;
+        };
+        if !name
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            || !is_secret_name(name)
+        {
+            continue;
+        }
+        judged += 1;
+        if judged > MAX_NESTED_SECRET_NAMES {
+            return None;
+        }
+        let Some(value) = inner.get(at + 1..) else {
+            continue;
+        };
+        if is_credential_value(value, quoted) {
+            return Some((inner_start + at + 1, inner_end));
+        }
+    }
+    None
+}
+
+/// The values of `NAME=value` pairs in text that holds NULs (`/proc/*/environ`, `env -0`): each
+/// variable runs from one NUL to the next, so its value is everything up to the NUL, whatever
+/// it holds (`Pa55;word`, `$ecret…`, a space). The first variable starts after the last line
+/// break before the first NUL, and the last one ends at the first line break after the last
+/// NUL, so the text around such a listing is left alone.
+fn nul_separated_values(text: &str, spans: &mut Vec<(usize, usize, &'static str)>) {
+    let fields: Vec<(usize, usize)> = {
+        let mut out = Vec::new();
+        let mut from = 0;
+        for (at, _) in text.match_indices('\0') {
+            out.push((from, at));
+            from = at + 1;
+        }
+        out.push((from, text.len()));
+        out
+    };
+    let last = fields.len().saturating_sub(1);
+    for (index, (mut start, mut end)) in fields.into_iter().enumerate() {
+        if index == 0 {
+            if let Some(line) = text.get(start..end).and_then(|f| f.rfind('\n')) {
+                start += line + 1;
+            }
+        }
+        if index == last {
+            if let Some(line) = text.get(start..end).and_then(|f| f.find('\n')) {
+                end = start + line;
+            }
+        }
+        let Some(field) = text.get(start..end) else {
+            continue;
+        };
+        let Some((name, value)) = field.split_once('=') else {
+            continue;
+        };
+        let is_name = name
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if is_name
+            && is_secret_name(name)
+            && value.chars().count() >= 8
+            && !value.starts_with("[REDACTED")
+            && !value.eq_ignore_ascii_case("changeme")
+            && !value.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '.'))
+            && !looks_like_a_path(value)
+        {
+            spans.push((start + name.len() + 1, end, "secret-value"));
+        }
+    }
+}
 
 /// One pass that says which detectors can match at all, so ordinary output
 /// costs a single scan.
@@ -318,12 +571,15 @@ fn is_pem_body_char(c: char) -> bool {
 /// Redact credential material in `text`. `None` when there was nothing to
 /// withhold; otherwise the new text and one kind per withheld value.
 pub fn redact_text(text: &str) -> Option<(String, Vec<&'static str>)> {
-    let hits = PREFILTER.matches(text);
-    if !hits.matched_any() {
-        return None;
-    }
     // (start, end, kind) of every value to withhold.
     let mut spans: Vec<(usize, usize, &'static str)> = Vec::new();
+    if text.contains('\0') {
+        nul_separated_values(text, &mut spans);
+    }
+    let hits = PREFILTER.matches(text);
+    if !hits.matched_any() && spans.is_empty() {
+        return None;
+    }
 
     if hits.matched(DETECTORS.len()) {
         let mut from = 0;
@@ -357,19 +613,63 @@ pub fn redact_text(text: &str) -> Option<(String, Vec<&'static str>)> {
         if !hits.matched(index) {
             continue;
         }
-        for caps in detector.regex.captures_iter(text) {
-            if detector.needs_secret_name {
-                let (Some(name), Some(value)) = (caps.name("name"), caps.name("value")) else {
-                    continue;
-                };
-                // The JSON shape's value is always inside quotes; the line
-                // shape keeps them in the capture when they are there.
-                let raw = value.as_str();
-                let quoted = raw.starts_with(['"', '\''])
-                    || caps.get(0).is_some_and(|m| m.as_str().starts_with('"'));
-                let unquoted = raw.trim_matches(|c| c == '"' || c == '\'');
-                if !is_secret_name(name.as_str()) || !is_credential_value(unquoted, quoted) {
-                    continue;
+        let mut at = 0;
+        while at <= text.len() {
+            let Some(caps) = detector.regex.captures_at(text, at) else {
+                break;
+            };
+            let Some(whole) = caps.get(0) else {
+                break;
+            };
+            at = if whole.end() > whole.start() {
+                whole.end()
+            } else {
+                text.get(whole.end()..)
+                    .and_then(|tail| tail.chars().next())
+                    .map_or(text.len() + 1, |c| whole.end() + c.len_utf8())
+            };
+            match detector.check {
+                Check::Always => {}
+                Check::SecretName => {
+                    let (Some(name), Some(value)) = (caps.name("name"), caps.name("value")) else {
+                        continue;
+                    };
+                    // The JSON shape's value is always inside quotes; the line
+                    // shape keeps them in the capture when they are there, and the
+                    // mid-line shape's match starts at the quote that opens a
+                    // `"NAME=value"` string.
+                    let raw = value.as_str();
+                    let escaped =
+                        raw.len() >= 4 && raw.starts_with("\\\"") && raw.ends_with("\\\"");
+                    let quoted = escaped
+                        || raw.starts_with(['"', '\''])
+                        || caps
+                            .get(0)
+                            .is_some_and(|m| m.as_str().starts_with(['"', '\'']));
+                    let unquoted = if escaped {
+                        raw.get(2..raw.len() - 2).unwrap_or_default()
+                    } else {
+                        raw.trim_matches(|c| c == '"' || c == '\'')
+                    };
+                    if !is_secret_name(name.as_str()) || !is_credential_value(unquoted, quoted) {
+                        // A pair whose name is no secret's may hold one in its value.
+                        if raw.contains('=') {
+                            if let Some((start, end)) =
+                                nested_secret_pair(text, value.start(), value.end())
+                            {
+                                spans.push((start, end, detector.kind));
+                            }
+                        }
+                        continue;
+                    }
+                }
+                Check::UrlPassword => {
+                    if !caps
+                        .get(detector.group)
+                        .is_some_and(|m| is_url_password(m.as_str()))
+                    {
+                        continue;
+                    }
                 }
             }
             if let Some(m) = caps.get(detector.group) {
@@ -480,6 +780,9 @@ pub fn redaction_of(result: &CallToolResult) -> Option<Redaction> {
                 "aws-session-token",
                 "secret-value",
                 "api-token",
+                "user-action-key",
+                "url-credential",
+                "review-link",
             ]
             .into_iter()
             .find(|known| *known == k)
@@ -902,6 +1205,400 @@ mod tests {
         assert!(redact_error(&mut error).is_some());
         let serialized = serde_json::to_string(&error).unwrap();
         assert!(!serialized.contains(&secret), "{serialized}");
+    }
+
+    // ---- OP-P0-03a (2026-11-28) -------------------------------------------
+
+    fn fake_api_key() -> String {
+        format!("{}{}", "fake-provider-key-", "0123456789")
+    }
+
+    /// The `NAME=value` detector was anchored at the start of a line, so a `ps eww`
+    /// listing (one process per line, the environment after the command) and
+    /// `/proc/*/environ` (NUL-separated) passed with every value in them.
+    #[test]
+    fn op_p0_03a_name_value_pairs_anywhere_on_a_line_are_withheld() {
+        let key = fake_api_key();
+        let daemon_secret = "0123456789abcdef".repeat(4);
+        for text in [
+            format!(
+                "  PID TTY STAT TIME COMMAND\n 4242 ?? S 0:01.23 /usr/bin/biorouterd agent \
+                 HOME=/home/tester BIOROUTER_SERVER__SECRET_KEY={daemon_secret} \
+                 OPENAI_API_KEY={key} PATH=/usr/bin\n"
+            ),
+            format!(
+                "HOME=/home/tester\0OPENAI_API_KEY={key}\0BIOROUTER_SERVER__SECRET_KEY={daemon_secret}\0PATH=/usr/bin\0"
+            ),
+            format!(
+                "\"Env\": [\"PATH=/usr/bin\", \"OPENAI_API_KEY={key}\", \"BIOROUTER_SERVER__SECRET_KEY={daemon_secret}\"]"
+            ),
+            format!("export A=1; export OPENAI_API_KEY={key}; export BIOROUTER_SERVER__SECRET_KEY={daemon_secret}; export PATH=/usr/bin"),
+        ] {
+            let out = redacted(&text);
+            assert!(
+                !out.contains(&key) && !out.contains(&daemon_secret),
+                "a value survived: {out:?}"
+            );
+            assert!(out.contains("PATH=/usr/bin"), "{out:?}");
+        }
+    }
+
+    /// Review round 1: a pair after the `=`, `:`, `/`, `-` or `{` of an option, a label or a
+    /// path, and a pair inside the value of a pair whose name is no secret's.
+    #[test]
+    fn op_p0_03a_pairs_after_any_non_name_character_are_withheld() {
+        let key = fake_api_key();
+        for text in [
+            format!("docker run --env=OPENAI_API_KEY={key} image\n"),
+            format!("env:OPENAI_API_KEY={key}\n"),
+            format!("x=OPENAI_API_KEY={key}\n"),
+            format!("{{OPENAI_API_KEY={key}}}\n"),
+            format!("/run/secrets/OPENAI_API_KEY={key}\n"),
+            format!("wrapper-OPENAI_API_KEY={key}\n"),
+            format!("cmd --set=A=1 --env=\"OPENAI_API_KEY={key}\"\n"),
+            format!("a=b=c=OPENAI_API_KEY={key}\n"),
+        ] {
+            let out = redacted(&text);
+            assert!(!out.contains(&key), "a value survived: {out:?}");
+        }
+    }
+
+    /// A pathological run of pairs inside pairs costs a bounded number of searches.
+    #[test]
+    fn op_p0_03a_nested_pairs_stay_cheap() {
+        let text = "A=".repeat(100_000);
+        let started = std::time::Instant::now();
+        assert_eq!(redact_text(&text), None);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Review round 1: the user-action key on a line of its own (`grep -o`, a pretty-printed
+    /// record, `grep` with the file's name in front) is withheld.
+    #[test]
+    fn op_p0_03a_a_user_action_key_alone_on_a_line_is_withheld() {
+        let key = "0123456789abcdef".repeat(4);
+        for text in [
+            format!("\"key\":\"{key}\"\n"),
+            format!("{{\n  \"version\": 1,\n  \"pid\": 4242,\n  \"key\": \"{key}\"\n}}\n"),
+            format!(
+                "/home/tester/.local/state/biorouter/daemon/user-action-key.json:\"key\":\"{key}\"\n"
+            ),
+        ] {
+            let (out, kinds) = redact_text(&text).expect("redacted");
+            assert!(!out.contains(&key), "{out}");
+            assert!(kinds.contains(&"user-action-key"), "{kinds:?}");
+        }
+    }
+
+    /// Review round 1: review links written with HTML-escaped ampersands, JSON-escaped
+    /// slashes or percent-encoded inside another URL.
+    #[test]
+    fn op_p0_03a_escaped_review_links_are_withheld() {
+        let token = "AbCdEf0123456789";
+        for (link, secret) in [
+            (
+                "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE000001&amp;token=abcdefghijklmn"
+                    .to_string(),
+                "abcdefghijklmn".to_string(),
+            ),
+            (
+                r"https:\/\/figshare.com\/s\/0123456789abcdef0123".to_string(),
+                "0123456789abcdef0123".to_string(),
+            ),
+            (
+                format!("https%3A%2F%2Fzenodo.org%2Frecords%2F1%3Ftoken%3D{token}"),
+                token.to_string(),
+            ),
+            (
+                format!("https://osf.io/ab12c/?x=1&amp;view_only={token}"),
+                token.to_string(),
+            ),
+            (
+                format!(r#"{{"url":"https:\/\/datadryad.org\/stash\/share\/{token}"}}"#),
+                token.to_string(),
+            ),
+        ] {
+            let (out, kinds) = redact_text(&format!("Reviewers: {link} (until publication)"))
+                .expect("redacted");
+            assert!(!out.contains(&secret), "{out}");
+            assert!(kinds.contains(&"review-link"), "{kinds:?}");
+        }
+    }
+
+    /// The shared daemon's user-action key record, as a recursive reader that names an
+    /// ancestor folder (`grep -r . ~/.local/state/biorouter`, which the argument scan does
+    /// not refuse) prints it.
+    #[test]
+    fn op_p0_03a_a_user_action_key_record_is_withheld() {
+        let key = "0123456789abcdef".repeat(4);
+        let record = format!(
+            r#"{{"version":1,"profile_id":"fake-profile","instance_id":"fake-instance","pid":4242,"key":"{key}"}}"#
+        );
+        for text in [
+            record.clone(),
+            format!("/home/tester/.local/state/biorouter/daemon/user-action-key.json:{record}\n"),
+        ] {
+            let (out, kinds) = redact_text(&text).expect("redacted");
+            assert!(!out.contains(&key), "{out}");
+            assert!(out.contains("\"instance_id\":\"fake-instance\""), "{out}");
+            assert!(kinds.contains(&"user-action-key"), "{kinds:?}");
+        }
+    }
+
+    /// A password in a URL's user information (`.git-credentials`, `git remote -v`, a
+    /// connection string) is withheld; the user name and host are kept.
+    #[test]
+    fn op_p0_03a_credentials_in_urls_are_withheld() {
+        let token = format!("ghp_{}", "a".repeat(36));
+        for (text, secret, kept) in [
+            (
+                format!("https://tester:{token}@github.com\n"),
+                token.clone(),
+                "https://tester:",
+            ),
+            (
+                format!("origin\thttps://tester:{token}@github.com/o/r.git (fetch)\n"),
+                token.clone(),
+                "@github.com/o/r.git (fetch)",
+            ),
+            (
+                "DATABASE_URL is postgres://app:S3cretPassw0rd@db.internal:5432/app".to_string(),
+                "S3cretPassw0rd".to_string(),
+                "postgres://app:",
+            ),
+            (
+                "redis://:hunter2fake@localhost:6379/0".to_string(),
+                "hunter2fake".to_string(),
+                "@localhost:6379/0",
+            ),
+        ] {
+            let (out, kinds) = redact_text(&text).expect("redacted");
+            assert!(!out.contains(&secret), "{out}");
+            assert!(out.contains(kept), "{out}");
+            assert!(
+                kinds.contains(&"url-credential") || kinds.contains(&"api-token"),
+                "{kinds:?}"
+            );
+        }
+    }
+
+    /// B3 idea 4: private reviewer and embargo links are bearer secrets for unpublished data.
+    #[test]
+    fn op_p0_03a_review_and_embargo_links_are_withheld() {
+        let token = "AbCdEf0123456789";
+        for (link, secret) in [
+            (
+                "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE000001&token=abcdefghijklmn"
+                    .to_string(),
+                "abcdefghijklmn".to_string(),
+            ),
+            (
+                format!("https://zenodo.org/records/1234567?token={token}"),
+                token.to_string(),
+            ),
+            (
+                "https://figshare.com/s/0123456789abcdef0123".to_string(),
+                "0123456789abcdef0123".to_string(),
+            ),
+            (
+                format!("https://datadryad.org/stash/share/{token}"),
+                token.to_string(),
+            ),
+            (
+                format!("https://osf.io/ab12c/?view_only={token}"),
+                token.to_string(),
+            ),
+        ] {
+            let (out, kinds) =
+                redact_text(&format!("Reviewers: {link} (until publication)")).expect("redacted");
+            assert!(!out.contains(&secret), "{out}");
+            assert!(out.ends_with(" (until publication)"), "{out}");
+            assert!(kinds.contains(&"review-link"), "{kinds:?}");
+        }
+    }
+
+    /// A second pass over what the new detectors wrote finds nothing more.
+    #[test]
+    fn op_p0_03a_new_redactions_are_idempotent() {
+        let key = fake_api_key();
+        let text = format!(
+            "4242 ?? S biorouterd OPENAI_API_KEY={key}\0BIOROUTER_SERVER__SECRET_KEY={}\n\
+             https://tester:S3cretPassw0rd@github.com\n\
+             https://figshare.com/s/0123456789abcdef0123\n\
+             {{\"version\":1,\"profile_id\":\"p\",\"instance_id\":\"i\",\"pid\":1,\"key\":\"{}\"}}\n",
+            "0123456789abcdef".repeat(4),
+            "0123456789abcdef".repeat(4)
+        );
+        let (once, kinds) = redact_text(&text).expect("redacted");
+        for kind in [
+            "secret-value",
+            "url-credential",
+            "review-link",
+            "user-action-key",
+        ] {
+            assert!(kinds.contains(&kind), "{kind} missing from {kinds:?}");
+        }
+        assert_eq!(redact_text(&once), None, "a second pass found more: {once}");
+    }
+
+    /// Mid-line pairs, URLs and links that hold no credential pass untouched.
+    #[test]
+    fn op_p0_03a_ordinary_pairs_urls_and_links_pass_untouched() {
+        for text in [
+            "docker run -e OPENAI_API_KEY=$OPENAI_API_KEY -e DEBUG=1 image\n",
+            "make MAX_TOKEN=4096 BUILD_ID=20260911.3\n",
+            "env TOKENIZER=tiktoken ACCESS_LOG=/var/log/access.log ./run\n",
+            "x = call(API_KEY=os.environ[\"API_KEY\"], retries=3)\n",
+            "HOME=/home/tester\0PATH=/usr/bin\0LANG=C.UTF-8\0",
+            "postgres://user:password@localhost:5432/db\n",
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/o/r.git\n",
+            "ssh://git@github.com/o/r.git and http://[::1]:8080/ok\n",
+            "https://example.com/search?q=a&lang=en#top\n",
+            "https://zenodo.org/records/1234567 and https://figshare.com/articles/dataset/x/1\n",
+            "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE000001\n",
+            "https://osf.io/ab12c/ and https://datadryad.org/dataset/doi:10.5061/dryad.x\n",
+            r#"{"version":1,"name":"cache","key":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}"#,
+            "cmd --set=DEBUG=1 --env=MODE=fast x=y=z\n",
+            "/opt/app/LOG_LEVEL=debug and env:TZ=UTC\n",
+            "\"key\": \"short-cache-key\"\n",
+        ] {
+            assert_eq!(redact_text(text), None, "redacted ordinary text: {text:?}");
+        }
+    }
+
+    // ---- OP-P0-03a review round 2 -----------------------------------------
+
+    /// `grep -n`, `grep -rno` and a context line put a line number, or the file's name and a
+    /// `-`, in front of the key; a record's fields may come in another order.
+    #[test]
+    fn op_p0_03a_round2_the_user_action_key_in_grep_shapes_is_withheld() {
+        let key = "0123456789abcdef".repeat(4);
+        for text in [
+            format!("/x/user-action-key.json:1:\"key\":\"{key}\"\n"),
+            format!("/x/user-action-key.json:5:  \"key\": \"{key}\",\n"),
+            format!("5:  \"key\": \"{key}\",\n"),
+            format!("/x/user-action-key.json-  \"key\": \"{key}\"\n"),
+            format!("/x/user-action-key.json-5-  \"key\": \"{key}\"\n"),
+            format!(r#"{{"key":"{key}","pid":1,"instance_id":"fake-instance"}}"#),
+            format!(r#"{{"version":1,"instance_id":"i","profile_id":"p","pid":1,"key":"{key}"}}"#),
+        ] {
+            let (out, kinds) = redact_text(&text).expect("redacted");
+            assert!(!out.contains(&key), "{out}");
+            assert!(kinds.contains(&"user-action-key"), "{kinds:?}");
+        }
+    }
+
+    /// In `/proc/*/environ` text a value runs to the NUL that ends it, whatever it holds.
+    #[test]
+    fn op_p0_03a_round2_a_value_before_a_nul_runs_to_the_nul() {
+        for password in [
+            "Pa55;word",
+            "Pa55&word99",
+            "Ab12#cdefghij",
+            "Ab3(xyz!9qq",
+            "$ecret12345",
+            "pass word with spaces",
+            "a|b'c\"d,e",
+        ] {
+            for text in [
+                format!("HOME=/h\0DB_PASSWORD={password}\0PATH=/x\0"),
+                format!("DB_PASSWORD={password}\0PATH=/x\0"),
+                format!("HOME=/h\0DB_PASSWORD={password}"),
+            ] {
+                let out = redacted(&text);
+                assert!(!out.contains(password), "{password:?} survived: {out:?}");
+                assert!(out.contains("PATH=/x") || !text.contains("PATH"), "{out:?}");
+            }
+        }
+        // A short or path-shaped value, or a name that holds no secret, passes.
+        for text in [
+            "HOME=/h\0PATH=/usr/bin\0LANG=C.UTF-8\0",
+            "HOME=/h\0GOOGLE_APPLICATION_CREDENTIALS=/home/u/.config/gcloud/a.json\0",
+            "HOME=/h\0MAX_TOKEN=4096\0",
+        ] {
+            assert_eq!(redact_text(text), None, "redacted {text:?}");
+        }
+    }
+
+    /// Python's dict repr, a value inside escaped quotes, a URL with JSON-escaped slashes, and
+    /// the standard database password variables.
+    #[test]
+    fn op_p0_03a_round2_more_shapes_are_withheld() {
+        let key = fake_api_key();
+        for (text, secret) in [
+            (
+                format!("{{'OPENAI_API_KEY': '{key}', 'HOME': '/h'}}"),
+                key.clone(),
+            ),
+            (
+                format!("{{\"command\": \"OPENAI_API_KEY=\\\"{key}\\\" ./run\"}}"),
+                key.clone(),
+            ),
+            (
+                r#"{"url":"https:\/\/tester:S3cretPassw0rd@github.com\/o\/r.git"}"#.to_string(),
+                "S3cretPassw0rd".to_string(),
+            ),
+            (
+                "PGPASSWORD=S3cretPassw0rd psql\n".to_string(),
+                "S3cretPassw0rd".to_string(),
+            ),
+            (
+                "MYSQL_PWD=S3cretPassw0rd mysql\n".to_string(),
+                "S3cretPassw0rd".to_string(),
+            ),
+            (
+                "HOME=/h\0PGPASSWORD=S3cretPassw0rd\0".to_string(),
+                "S3cretPassw0rd".to_string(),
+            ),
+        ] {
+            let out = redacted(&text);
+            assert!(!out.contains(&secret), "a value survived: {out:?}");
+        }
+        for text in [
+            "{'name': 'cache', 'size': 'large'}",
+            "{'API_KEY': os.environ['API_KEY']}",
+            "PGHOST=db.internal PGPORT=5432\n",
+        ] {
+            assert_eq!(redact_text(text), None, "redacted {text:?}");
+        }
+    }
+
+    /// Figshare's download form of a private link carries the token as `private_link=`.
+    #[test]
+    fn op_p0_03a_round2_figshare_download_links_are_withheld() {
+        let token = "0123456789abcdef0123";
+        for link in [
+            format!("https://figshare.com/ndownloader/files/1?private_link={token}"),
+            format!("https://ndownloader.figshare.com/files/1?private_link={token}"),
+            format!("https://figshare.com/ndownloader/files/1?x=1&amp;private_link={token}"),
+        ] {
+            let (out, kinds) = redact_text(&format!("Data: {link} (private)")).expect("redacted");
+            assert!(!out.contains(token), "{out}");
+            assert!(kinds.contains(&"review-link"), "{kinds:?}");
+        }
+        assert_eq!(
+            redact_text("https://figshare.com/ndownloader/files/1234567\n"),
+            None
+        );
+    }
+
+    /// One long token of pairs inside pairs costs one pass over it, not one per pair.
+    #[test]
+    fn op_p0_03a_round2_a_long_token_of_pairs_stays_linear() {
+        let key = fake_api_key();
+        let text = format!("{}OPENAI_API_KEY={key}", "A=".repeat(500_000));
+        let started = std::time::Instant::now();
+        let out = redacted(&text);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(!out.contains(&key), "the nested value survived");
     }
 
     /// Every secret a built-in provider asks the store for is a name this
