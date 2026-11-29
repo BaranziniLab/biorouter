@@ -14811,11 +14811,14 @@
       },
       "CarriedChoice": {
         "type": "string",
-        "description": "A saved choice under an old name that now decides its replacement.",
+        "description": "A saved choice made before a move that now decides the replacement.",
         "enum": [
           "sessionAdded",
           "sessionRemoved",
-          "machineDisabled"
+          "sessionBundleAdded",
+          "sessionBundleRemoved",
+          "machineDisabled",
+          "machineBundleDisabled"
         ]
       },
       "CarriedPage": {
@@ -28301,6 +28304,13 @@
         "properties": {
           "catalog": {
             "$ref": "#/components/schemas/CatalogView"
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One sentence per old name the request used: it was saved under what\nreplaced it, or its replacement is not installed (J-P06,\n`skill_redirects::Redirect::notice`). Absent when there is none."
           },
           "sessionAdd": {
             "type": "array",

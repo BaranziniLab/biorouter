@@ -586,9 +586,9 @@ export type CancelTurnResponse = {
 };
 
 /**
- * A saved choice under an old name that now decides its replacement.
+ * A saved choice made before a move that now decides the replacement.
  */
-export type CarriedChoice = 'sessionAdded' | 'sessionRemoved' | 'machineDisabled';
+export type CarriedChoice = 'sessionAdded' | 'sessionRemoved' | 'sessionBundleAdded' | 'sessionBundleRemoved' | 'machineDisabled' | 'machineBundleDisabled';
 
 export type CarriedPage = {
     destination_path: string;
@@ -7553,6 +7553,12 @@ export type SessionSkillsRequest = {
  */
 export type SessionSkillsResponse = {
     catalog: CatalogView;
+    /**
+     * One sentence per old name the request used: it was saved under what
+     * replaced it, or its replacement is not installed (J-P06,
+     * `skill_redirects::Redirect::notice`). Absent when there is none.
+     */
+    notices?: Array<string>;
     /**
      * The persisted `workspace_skills/v1` value, echoed so a caller can tell a
      * per-chat deviation from a machine-wide default without re-deriving it.
