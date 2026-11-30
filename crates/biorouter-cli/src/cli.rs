@@ -16,6 +16,7 @@ use crate::commands::models::{
     handle_models_current, handle_models_list, handle_models_providers, handle_models_set,
 };
 use crate::commands::project::{handle_project_default, handle_projects_interactive};
+use crate::commands::provider_profiles::{handle_profile, ProfileCommand};
 use crate::commands::term::{
     handle_term_info, handle_term_init, handle_term_log, handle_term_run, Shell,
 };
@@ -1245,6 +1246,12 @@ enum ModelsCommand {
 
         #[arg(long = "model", value_name = "MODEL")]
         model: String,
+    },
+
+    /// Manage saved provider accounts
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
     },
 
     /// Manage on-disk local models (Llama Server)
@@ -3910,6 +3917,7 @@ async fn handle_models_subcommand(command: ModelsCommand) -> Result<()> {
         ModelsCommand::Providers { format } => handle_models_providers(&format).await,
         ModelsCommand::List { provider, format } => handle_models_list(provider, &format).await,
         ModelsCommand::Set { provider, model } => handle_models_set(provider, model).await,
+        ModelsCommand::Profile { command } => handle_profile(command).await,
         ModelsCommand::Local { command } => match command {
             LocalModelCommand::List { format } => {
                 crate::commands::models::handle_models_local_list(&format).await
@@ -4713,6 +4721,54 @@ mod cli_tests {
             Cli::try_parse_from(["biorouter", "decide"]).is_err(),
             "--ask is required"
         );
+    }
+
+    #[test]
+    fn models_profile_exec_forwards_native_options_after_separator() {
+        let parsed = Cli::try_parse_from([
+            "biorouter",
+            "models",
+            "profile",
+            "exec",
+            "codex@work",
+            "--",
+            "login",
+            "--device-auth",
+        ])
+        .unwrap();
+        let Some(Command::Models {
+            command:
+                ModelsCommand::Profile {
+                    command: ProfileCommand::Exec { selector, args },
+                },
+        }) = parsed.command
+        else {
+            panic!("expected models profile exec");
+        };
+        assert_eq!(selector, "codex@work");
+        assert_eq!(args, ["login", "--device-auth"]);
+        assert!(
+            Cli::try_parse_from(["biorouter", "models", "profile", "exec", "codex@work",]).is_ok()
+        );
+        assert!(Cli::try_parse_from([
+            "biorouter",
+            "models",
+            "profile",
+            "set",
+            "openai@work",
+            "--stdin",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "biorouter",
+            "models",
+            "set",
+            "--provider",
+            "openai@work",
+            "--model",
+            "gpt-5.5",
+        ])
+        .is_ok());
     }
 
     #[test]

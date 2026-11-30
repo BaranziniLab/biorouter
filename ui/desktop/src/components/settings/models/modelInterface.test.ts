@@ -213,16 +213,19 @@ describe('provider catalogue defaults', () => {
     expect(result.error).toBeNull();
   });
 
-  it('prefers the Codex account catalogue and its default over the bundled fallback', async () => {
-    const getModels = vi.fn().mockResolvedValue(['account-default', 'account-other']);
-    const [result] = await fetchModelsForProviders(
-      [provider(['bundled', 'bundled-other'], 'bundled', 'codex')],
-      getModels
-    );
+  it.each(['codex', 'codex@work'])(
+    'prefers the %s account catalogue and its default over the bundled fallback',
+    async (selector) => {
+      const getModels = vi.fn().mockResolvedValue(['account-default', 'account-other']);
+      const [result] = await fetchModelsForProviders(
+        [provider(['bundled', 'bundled-other'], 'bundled', selector)],
+        getModels
+      );
 
-    expect(result.models).toEqual(['account-default', 'account-other']);
-    expect(getModels).toHaveBeenCalledWith('codex');
-  });
+      expect(result.models).toEqual(['account-default', 'account-other']);
+      expect(getModels).toHaveBeenCalledWith(selector);
+    }
+  );
 
   it.each([
     ['unavailable', () => Promise.reject(new Error('CLI unavailable'))],

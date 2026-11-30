@@ -95,12 +95,11 @@ export default function ProviderSettings({
   }, [read]);
 
   // This function will be passed to the catalog for manual refreshes after config changes
-  const refreshProviders = useCallback(() => {
-    if (initialLoadDone.current) {
-      getProviders(true).then((result) => {
-        if (result) setProviders(result);
-      });
-    }
+  const refreshProviders = useCallback(async () => {
+    if (!initialLoadDone.current) return;
+    const result = await getProviders(true);
+    if (result) setProviders(result);
+    return result;
   }, [getProviders]);
 
   /**

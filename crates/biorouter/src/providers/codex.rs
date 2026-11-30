@@ -125,7 +125,7 @@ const DISABLED_CHILD_FEATURES: &[&str] = &[
 /// where the platform permits it. Windows cannot hard-link across volumes, so
 /// that case uses the OS copy operation into the same ephemeral home; its
 /// contents still never pass through a Biorouter-owned buffer.
-fn isolated_codex_home(source_home: &Path) -> Result<tempfile::TempDir, ProviderError> {
+pub(super) fn isolated_codex_home(source_home: &Path) -> Result<tempfile::TempDir, ProviderError> {
     let isolated = tempfile::Builder::new()
         .prefix("biorouter-codex-home-")
         .tempdir()
@@ -481,6 +481,8 @@ pub struct CodexProvider {
     command: PathBuf,
     model: ModelConfig,
     #[serde(skip)]
+    profile_home: Option<PathBuf>,
+    #[serde(skip)]
     name: String,
 }
 
@@ -550,6 +552,7 @@ impl CodexProvider {
         Self {
             command,
             model: ModelConfig::new(model).expect("a valid test model"),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         }
     }
@@ -576,6 +579,7 @@ impl CodexProvider {
         Ok(Self {
             command,
             model,
+            profile_home: super::provider_profiles::active_native_home(),
             name: KIND.provider_id().to_string(),
         })
     }
@@ -586,6 +590,13 @@ impl CodexProvider {
         features: &[&str],
     ) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new(&self.command);
+        if let Some(home) = isolated_home {
+            if self.profile_home.is_some() {
+                agent_env::select_native_profile(&mut cmd, KIND, home);
+            } else {
+                cmd.env("CODEX_HOME", home);
+            }
+        }
         cmd.arg("app-server");
         // Reject an older or changed CLI instead of silently ignoring one of
         // the isolation settings below and exposing a host-reading built-in.
@@ -619,12 +630,24 @@ impl CodexProvider {
         if let Ok(path) = search.path() {
             cmd.env("PATH", path);
         }
-        if let Some(home) = isolated_home {
-            cmd.env("CODEX_HOME", home);
-        }
         // LAST, after every arg and env — see the ordering note on the function.
         agent_env::configure_subscription_child(&mut cmd);
         cmd
+    }
+
+    fn isolated_home(&self) -> Result<tempfile::TempDir, ProviderError> {
+        match &self.profile_home {
+            Some(source_home) => {
+                let home = isolated_codex_home(source_home)?;
+                if !home.path().join("auth.json").is_file() {
+                    return Err(ProviderError::Authentication(
+                        "The selected Codex profile has no saved sign-in. Run `biorouter models profile login <provider@alias>` for this profile.".into(),
+                    ));
+                }
+                Ok(home)
+            }
+            None => isolated_codex_home(&discovery::codex_home()),
+        }
     }
 
     /// The name in `Error: Unknown feature flag: <name>`, if that is what killed
@@ -676,7 +699,7 @@ impl CodexProvider {
         let mut dropped: Vec<String> = Vec::new();
 
         for _ in 0..=DISABLED_CHILD_FEATURES.len() {
-            let home = isolated_codex_home(&discovery::codex_home())?;
+            let home = self.isolated_home()?;
             let command = self.app_server_command(Some(home.path()), &features);
             let server = AppServer::spawn_with_home(command, Some(home)).await?;
 
@@ -2103,7 +2126,12 @@ impl Provider for CodexProvider {
     /// The account's picker is authoritative; the bundled list is only an
     /// unavailable-catalog fallback. No thread or paid turn is started here.
     async fn fetch_supported_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
-        let availability = discovery::probe(KIND).await;
+        let availability = match &self.profile_home {
+            Some(home) => {
+                discovery::probe_resolved(KIND, Some(self.command.clone()), Some(home)).await
+            }
+            None => discovery::probe(KIND).await,
+        };
         if !availability.auth.is_subscription() {
             return Err(coding_agent::unavailable_error(KIND, &availability));
         }
@@ -2429,6 +2457,7 @@ for line in sys.stdin:
         CodexProvider {
             command: PathBuf::from("codex"),
             model: ModelConfig::new_or_fail("gpt-5.5"),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         }
     }
@@ -2672,6 +2701,44 @@ for line in sys.stdin:
             .and_then(|(_, value)| value)
             .expect("the isolated home is applied to the child");
         assert_eq!(Path::new(configured_home), isolated.path());
+    }
+
+    #[test]
+    fn named_codex_uses_the_profile_auth_file_in_an_isolated_home() {
+        let source = tempfile::tempdir().unwrap();
+        let mut provider = test_provider();
+        provider.profile_home = Some(source.path().to_path_buf());
+        assert!(matches!(
+            provider.isolated_home(),
+            Err(ProviderError::Authentication(_))
+        ));
+
+        let selected_auth = r#"{"auth_mode":"chatgpt","account":"selected"}"#;
+        std::fs::write(source.path().join("auth.json"), selected_auth).unwrap();
+        std::fs::write(source.path().join("config.toml"), "model = 'profile-model'").unwrap();
+        let isolated = provider.isolated_home().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(isolated.path().join("auth.json")).unwrap(),
+            selected_auth
+        );
+        assert!(!isolated.path().join("config.toml").exists());
+
+        let command = provider.app_server_command(Some(isolated.path()), &[]);
+        let envs: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("CODEX_HOME")),
+            Some(&Some(isolated.path().as_os_str()))
+        );
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert_eq!(
+            args,
+            [
+                "-c",
+                r#"cli_auth_credentials_store="file""#,
+                "app-server",
+                "--strict-config"
+            ]
+        );
     }
 
     #[test]
@@ -3355,6 +3422,7 @@ for line in sys.stdin:
         let bound = |model: ModelConfig| CodexProvider {
             command: PathBuf::from("codex"),
             model,
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         };
         assert_eq!(CODEX_CONTEXT_WINDOW, 258_400, "95% of 272,000");
@@ -3735,6 +3803,7 @@ for line in sys.stdin:
         CodexProvider {
             command: script.path().to_path_buf(),
             model: ModelConfig::new("gpt-5.5").unwrap(),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         }
     }
@@ -3783,6 +3852,7 @@ for line in sys.stdin:
         let provider = CodexProvider {
             command: script.path().to_path_buf(),
             model: ModelConfig::new("gpt-6-sol").unwrap(),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         };
 
@@ -4349,6 +4419,7 @@ for line in sys.stdin:
         let provider = CodexProvider {
             command: script.path().to_path_buf(),
             model: ModelConfig::new("gpt-5.5").unwrap(),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         };
         let messages = vec![Message::user().with_text("hello")];

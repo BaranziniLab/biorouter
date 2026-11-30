@@ -208,12 +208,15 @@ export default function ProviderGuard({ didSelectProvider, children }: ProviderG
    * Re-read the list after a setup changed it (a key saved, an agent's command written), so a
    * row's "Configured" follows what was just done. The first read is the effect above.
    */
-  const refreshProviders = useCallback(() => {
-    getProviders(true)
-      .then((result) => {
-        if (result) setProviders(result);
-      })
-      .catch((error: unknown) => console.error('Failed to refresh providers:', error));
+  const refreshProviders = useCallback(async () => {
+    try {
+      const result = await getProviders(true);
+      if (result) setProviders(result);
+      return result;
+    } catch (error) {
+      console.error('Failed to refresh providers:', error);
+      return undefined;
+    }
   }, [getProviders]);
 
   const resumingSession =

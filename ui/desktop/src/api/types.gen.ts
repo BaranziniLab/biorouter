@@ -6506,6 +6506,27 @@ export type ProviderMetadata = {
     tier?: ProviderTier;
 };
 
+export type ProviderProfile = {
+    alias: string;
+    configured_secrets: Array<string>;
+    provider: string;
+    selector: string;
+    settings: {
+        [key: string]: string;
+    };
+};
+
+export type ProviderProfileProvider = {
+    config_keys: Array<ConfigKey>;
+    native: boolean;
+    provider: string;
+};
+
+export type ProviderProfiles = {
+    profiles: Array<ProviderProfile>;
+    providers: Array<ProviderProfileProvider>;
+};
+
 /**
  * What `GET /config/provider_setup` answers: may the caller choose providers
  * and models on this daemon, and if not, why (SD-18).
@@ -9121,6 +9142,14 @@ export type UpsertPermissionsQuery = {
     tool_permissions: Array<ToolPermission>;
 };
 
+export type UpsertProviderProfile = {
+    alias: string;
+    provider: string;
+    values: {
+        [key: string]: string;
+    };
+};
+
 /**
  * How `get_usage_report` buckets the per-turn ledger.
  */
@@ -11142,6 +11171,97 @@ export type GetPricingResponses = {
 };
 
 export type GetPricingResponse = GetPricingResponses[keyof GetPricingResponses];
+
+export type ListProviderProfilesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/config/provider_profiles';
+};
+
+export type ListProviderProfilesResponses = {
+    /**
+     * Provider accounts and supported providers
+     */
+    200: ProviderProfiles;
+};
+
+export type ListProviderProfilesResponse = ListProviderProfilesResponses[keyof ListProviderProfilesResponses];
+
+export type UpsertProviderProfileData = {
+    body: UpsertProviderProfile;
+    path?: never;
+    query?: never;
+    url: '/config/provider_profiles';
+};
+
+export type UpsertProviderProfileErrors = {
+    /**
+     * Invalid profile or field
+     */
+    400: string;
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The profile changed during the update
+     */
+    409: string;
+};
+
+export type UpsertProviderProfileError = UpsertProviderProfileErrors[keyof UpsertProviderProfileErrors];
+
+export type UpsertProviderProfileResponses = {
+    /**
+     * Saved account with redacted credentials
+     */
+    200: ProviderProfile;
+};
+
+export type UpsertProviderProfileResponse = UpsertProviderProfileResponses[keyof UpsertProviderProfileResponses];
+
+export type DeleteProviderProfileData = {
+    body?: never;
+    path: {
+        /**
+         * Base provider ID
+         */
+        provider: string;
+        /**
+         * Account alias
+         */
+        alias: string;
+    };
+    query?: never;
+    url: '/config/provider_profiles/{provider}/{alias}';
+};
+
+export type DeleteProviderProfileErrors = {
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The profile does not exist
+     */
+    404: string;
+    /**
+     * The profile is in use as the default
+     */
+    409: string;
+};
+
+export type DeleteProviderProfileError = DeleteProviderProfileErrors[keyof DeleteProviderProfileErrors];
+
+export type DeleteProviderProfileResponses = {
+    /**
+     * Provider account removed
+     */
+    204: void;
+};
+
+export type DeleteProviderProfileResponse = DeleteProviderProfileResponses[keyof DeleteProviderProfileResponses];
 
 export type GetProviderSetupAccessData = {
     body?: never;

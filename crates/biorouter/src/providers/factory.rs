@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use super::{
     anthropic::AnthropicProvider,
     azure::AzureProvider,
-    base::{Provider, ProviderMetadata},
+    base::{ConfigKey, Provider, ProviderMetadata},
     claude_code::ClaudeCodeProvider,
     codex::CodexProvider,
     databricks::DatabricksProvider,
@@ -17,9 +17,11 @@ use super::{
     ollama::OllamaProvider,
     openai::OpenAiProvider,
     openrouter::OpenRouterProvider,
+    profiled_provider::{destination_digest, settings_digest, ProfiledProvider},
     provider_binding::{
         ensure_no_restore_marker, PersistedStandaloneProviderBinding, ProviderRestoreBinding,
     },
+    provider_profiles::{get_profile, list_profiles, parse_profile_selector, with_profile_config},
     provider_registry::ProviderRegistry,
     snowflake::SnowflakeProvider,
     tetrate::TetrateProvider,
@@ -138,11 +140,90 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
 }
 
 pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
-    get_registry()
+    let mut providers = get_registry()
         .await
         .read()
         .unwrap()
-        .all_metadata_with_types()
+        .all_metadata_with_types();
+    let profiles = match list_profiles() {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            tracing::warn!(%error, "Failed to read provider profiles");
+            return providers;
+        }
+    };
+    let aliases: Vec<_> = profiles
+        .into_iter()
+        .filter_map(|profile| {
+            let (base, kind) = providers
+                .iter()
+                .find(|(base, _)| base.name == profile.provider)?;
+            let mut metadata = profile_metadata(base.clone(), *kind)?;
+            metadata.name = profile.selector();
+            metadata.display_name = format!("{} ({})", metadata.display_name, profile.alias);
+            Some((metadata, *kind))
+        })
+        .collect();
+    providers.extend(aliases);
+    providers
+}
+
+fn profile_metadata(
+    mut metadata: ProviderMetadata,
+    provider_type: ProviderType,
+) -> Option<ProviderMetadata> {
+    let kind = metadata.name.as_str();
+    if metadata.runs_locally || super::decision::chat::is_decision_chat_provider(kind) {
+        return None;
+    }
+    if matches!(
+        provider_type,
+        ProviderType::Custom | ProviderType::Declarative
+    ) {
+        metadata
+            .config_keys
+            .retain(|key| key.required && key.secret && !key.oauth_flow);
+        return (!metadata.config_keys.is_empty()).then_some(metadata);
+    }
+    if super::coding_agent::discovery::CodingAgentKind::from_provider_id(kind).is_some() {
+        metadata.config_keys.clear();
+        return Some(metadata);
+    }
+    match kind {
+        "aws_bedrock" => {
+            metadata.config_keys.retain(|key| key.name != "AWS_PROFILE");
+            metadata.config_keys.extend([
+                ConfigKey::new("AWS_BEARER_TOKEN_BEDROCK", true, true, None),
+                ConfigKey::new("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", false, false, None),
+            ]);
+        }
+        "versa_azure" => metadata.config_keys.extend([
+            ConfigKey::new("VERSA_AZURE_ENDPOINT", false, false, None),
+            ConfigKey::new("VERSA_AZURE_DEPLOYMENT_NAME", false, false, None),
+            ConfigKey::new("VERSA_AZURE_API_VERSION", false, false, None),
+        ]),
+        "versa_bedrock" => metadata.config_keys.extend([
+            ConfigKey::new("VERSA_BEDROCK_ENDPOINT", false, false, None),
+            ConfigKey::new("VERSA_BEDROCK_REGION", false, false, None),
+        ]),
+        "azure_openai" | "databricks" => {
+            let key = metadata.config_keys.iter_mut().find(|key| key.secret)?;
+            key.required = true;
+            key.default = None;
+        }
+        _ => {}
+    }
+    metadata
+        .config_keys
+        .iter()
+        .any(|key| key.secret && !key.oauth_flow)
+        .then_some(metadata)
+}
+
+pub async fn provider_profile_metadata(name: &str) -> Result<ProviderMetadata> {
+    let entry = get_from_registry(name).await?;
+    profile_metadata(entry.metadata, entry.provider_type)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{name}' does not support account profiles"))
 }
 
 pub async fn refresh_custom_providers() -> Result<()> {
@@ -221,6 +302,10 @@ pub(crate) async fn create_from_persisted(
         return create_provider_from_binding(persisted.into_binding(name)?, get_registry().await)
             .await;
     }
+    anyhow::ensure!(
+        parse_profile_selector(name)?.is_none(),
+        "Saved session has no account binding for '{name}'"
+    );
     if let Some(persisted) = PersistedProviderConfig::from_model_config(&model)? {
         return create_lead_worker_from_persisted(persisted, get_registry().await).await;
     }
@@ -237,12 +322,30 @@ pub(crate) async fn create_from_persisted(
 /// session that was SAVED as a composite still restores as one, through
 /// [`create_from_persisted`], so an old chat keeps working the way it did.
 async fn create_unpersisted(name: &str, model: ModelConfig) -> Result<Arc<dyn Provider>> {
-    let constructor = get_from_registry(name).await?.constructor.clone();
-    constructor(model).await
+    let Some((kind, _)) = parse_profile_selector(name)? else {
+        let constructor = get_from_registry(name).await?.constructor;
+        return constructor(model).await;
+    };
+    let profile = get_profile(name)?;
+    let entry = get_from_registry(kind).await?;
+    let metadata = profile_metadata(entry.metadata, entry.provider_type)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{kind}' does not support account profiles"))?;
+    super::readiness::ensure_profile_credentials(&profile, &metadata)?;
+    let constructor = entry.constructor;
+    let provider = with_profile_config(&profile, &metadata.config_keys, async {
+        constructor(model).await
+    })
+    .await??;
+    Ok(Arc::new(ProfiledProvider::new(provider, &profile)))
 }
 
 pub async fn create_with_default_model(name: impl AsRef<str>) -> Result<Arc<dyn Provider>> {
-    get_from_registry(name.as_ref())
+    let name = name.as_ref();
+    if let Some((kind, _)) = parse_profile_selector(name)? {
+        let entry = get_from_registry(kind).await?;
+        return create(name, ModelConfig::new(&entry.metadata.default_model)?).await;
+    }
+    get_from_registry(name)
         .await?
         .create_with_default_model()
         .await
@@ -304,6 +407,30 @@ async fn create_provider_from_binding(
 ) -> Result<Arc<dyn Provider>> {
     binding.validate()?;
     match binding {
+        ProviderRestoreBinding::Profile {
+            selector,
+            profile_id,
+            settings_digest: saved_settings,
+            destination_digest: saved_destination,
+            provider,
+        } => {
+            let profile = get_profile(&selector)?;
+            anyhow::ensure!(
+                profile.id == profile_id && settings_digest(&profile) == saved_settings,
+                "Provider profile '{selector}' has changed. Select an account for this chat again."
+            );
+            let metadata = provider_profile_metadata(&profile.provider).await?;
+            super::readiness::ensure_profile_credentials(&profile, &metadata)?;
+            let provider = with_profile_config(&profile, &metadata.config_keys, async {
+                Box::pin(create_provider_from_binding(*provider, registry)).await
+            })
+            .await??;
+            anyhow::ensure!(
+                destination_digest(provider.as_ref()) == saved_destination,
+                "Provider profile '{selector}' has a different destination. Select an account for this chat again."
+            );
+            Ok(Arc::new(ProfiledProvider::new(provider, &profile)))
+        }
         ProviderRestoreBinding::Registry {
             provider_name,
             model,

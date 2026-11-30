@@ -268,7 +268,7 @@ fn openai_tiered_gpt(provider: &str, model: &str) -> Option<&'static str> {
 /// single rate (or the tier is not confirmed). Only tiers confirmed against a
 /// published price sheet are listed.
 pub fn long_context_tier(provider: &str, model: &str) -> Option<LongContextTier> {
-    let provider = provider.to_ascii_lowercase();
+    let provider = super::provider_profiles::canonical_provider_name(provider).to_ascii_lowercase();
     let model = model.to_ascii_lowercase();
     if openai_tiered_gpt(&provider, &model).is_some() {
         return Some(OPENAI_LONG_CONTEXT);
@@ -470,7 +470,7 @@ pub fn cost_with_pricing(
 }
 
 pub fn provider_model_pricing(provider: &str, model: &str) -> Option<ProviderModelPricing> {
-    let provider = provider.to_ascii_lowercase();
+    let provider = super::provider_profiles::canonical_provider_name(provider).to_ascii_lowercase();
     let model = model.to_ascii_lowercase();
     if let Some(live) = crate::providers::live_catalog::pricing(&provider, &model) {
         return Some(live);
@@ -489,7 +489,7 @@ pub async fn resolved_provider_model_pricing(
     provider: &str,
     model: &str,
 ) -> Option<ProviderModelPricing> {
-    let provider = provider.to_ascii_lowercase();
+    let provider = super::provider_profiles::canonical_provider_name(provider).to_ascii_lowercase();
     let model = model.to_ascii_lowercase();
     let metadata = crate::providers::providers()
         .await

@@ -1035,6 +1035,7 @@ pub mod llamacpp;
 pub mod marketplace;
 pub mod memory;
 pub mod ollama;
+pub mod provider_profiles;
 pub mod reply;
 pub mod reset;
 pub mod schedule;
@@ -1078,6 +1079,7 @@ pub fn configure(state: Arc<crate::state::AppState>, secret_key: String) -> Rout
         .merge(browser_use::routes(state.clone()))
         .merge(apps::routes(state.clone()))
         .merge(config_management::routes(state.clone()))
+        .merge(provider_profiles::routes())
         .merge(workflow::routes(state.clone()))
         .merge(session::routes(state.clone()))
         .merge(session_subagents::routes(state.clone()))

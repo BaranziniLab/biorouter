@@ -504,6 +504,38 @@ describe('SwitchModelModal — the predefined-model list is the same pre-flight'
     ];
   });
 
+  it('restores and submits the exact provider for a model allowed under two accounts', async () => {
+    const name = 'gpt-test';
+    mocks.getProviders.mockResolvedValue([
+      provider('codex@personal', 'public', 'Codex · personal'),
+      provider('codex@work', 'public', 'Codex · work'),
+      provider('codex@unlisted', 'public', 'Codex · unlisted'),
+    ]);
+    mocks.predefinedModels = [
+      { name, provider: 'codex@personal' },
+      { name, provider: 'codex@work' },
+    ];
+    render(
+      <SwitchModelModal
+        sessionId={null}
+        initialModel={name}
+        initialProvider="codex@work"
+        onClose={vi.fn()}
+        setView={vi.fn()}
+      />
+    );
+
+    const [personal, work] = await screen.findAllByRole('radio');
+    expect(personal).not.toBeChecked();
+    expect(work).toBeChecked();
+    expect(screen.queryByText('codex@unlisted')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select model' }));
+    await waitFor(() =>
+      expect(mocks.changeModel.mock.calls[0]?.[1]).toMatchObject({ name, provider: 'codex@work' })
+    );
+  });
+
   it('refuses a public predefined model in a private chat, with the same reason', async () => {
     render(
       <SwitchModelModal sessionId="s1" privacyTier="private" onClose={vi.fn()} setView={vi.fn()} />

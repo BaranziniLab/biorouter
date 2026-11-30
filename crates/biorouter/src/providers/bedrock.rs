@@ -6,7 +6,7 @@ use crate::model::ModelConfig;
 use crate::providers::utils::RequestLog;
 use anyhow::Result;
 use async_trait::async_trait;
-use aws_sdk_bedrockruntime::config::ProvideCredentials;
+use aws_sdk_bedrockruntime::config::{ProvideCredentials, Region, Token};
 use aws_sdk_bedrockruntime::{types as bedrock, Client};
 use rmcp::model::Tool;
 
@@ -97,6 +97,28 @@ pub struct BedrockProvider {
 impl BedrockProvider {
     pub async fn from_env(model: ModelConfig) -> Result<Self> {
         let config = crate::config::Config::global();
+        if super::provider_profiles::profile_config_is_active() {
+            let token: String = config.get_secret("AWS_BEARER_TOKEN_BEDROCK")?;
+            let region = config
+                .get_param::<String>("AWS_REGION")
+                .unwrap_or_else(|_| "us-west-2".into());
+            let mut builder = aws_sdk_bedrockruntime::config::Builder::new()
+                .behavior_version_latest()
+                .token_provider(Token::new(token, None))
+                .auth_scheme_preference(["httpBearerAuth".into()])
+                .region(Region::new(region));
+            if let Ok(endpoint) = config.get_param::<String>("AWS_ENDPOINT_URL_BEDROCK_RUNTIME") {
+                builder = builder.endpoint_url(endpoint);
+            }
+            if let Some(timeout) = super::formats::bedrock::bedrock_timeout_config(config) {
+                builder = builder.timeout_config(timeout);
+            }
+            return Ok(Self::with_client(
+                model,
+                Client::from_conf(builder.build()),
+                config,
+            ));
+        }
 
         // The `AWS_*` keys BioRouter's own stores hold, read WITHOUT touching the
         // process environment.
@@ -181,17 +203,17 @@ impl BedrockProvider {
             .await
             .map_err(|e| anyhow::anyhow!("Failed to load AWS credentials: {}. Make sure to run 'aws sso login --profile <your-profile>' if using SSO", e))?;
 
-        let client = Client::new(&sdk_config);
-        let retry_config = Self::load_retry_config(config);
-        let prompt_caching = BedrockPromptCaching::from_config(config);
+        Ok(Self::with_client(model, Client::new(&sdk_config), config))
+    }
 
-        Ok(Self {
+    fn with_client(model: ModelConfig, client: Client, config: &crate::config::Config) -> Self {
+        Self {
             client,
             model,
-            retry_config,
+            retry_config: Self::load_retry_config(config),
             name: Self::metadata().name,
-            prompt_caching,
-        })
+            prompt_caching: BedrockPromptCaching::from_config(config),
+        }
     }
 
     /// The same client with only its HTTP transport replaced. Everything

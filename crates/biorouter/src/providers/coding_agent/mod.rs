@@ -64,9 +64,36 @@ pub mod mirror;
 pub mod transcript;
 
 pub use discovery::{
-    codex_home, configured_command, probe, probe_all, resolve_binary, AgentAvailability, AuthState,
-    CodingAgentKind,
+    codex_home, configured_command, probe, probe_all, probe_native_profile, resolve_binary,
+    AgentAvailability, AuthState, CodingAgentKind,
 };
+
+/// Start the vendor's CLI with its selected account home and inherited terminal I/O.
+pub fn native_profile_command(
+    provider: &str,
+    home: &std::path::Path,
+) -> anyhow::Result<std::process::Command> {
+    let kind = CodingAgentKind::from_provider_id(provider)
+        .ok_or_else(|| anyhow::anyhow!("{provider} does not have a native account CLI"))?;
+    let executable = discovery::resolve_configured(kind).ok_or_else(|| {
+        anyhow::anyhow!("{}. {}", kind.not_installed_summary(), kind.install_hint())
+    })?;
+    let mut command = tokio::process::Command::new(&executable);
+    let mut search = crate::config::search_path::SearchPaths::builder()
+        .with_npm()
+        .with_node_runtimes();
+    if let Some(dir) = executable.parent() {
+        search = search.with_leading_dir(dir);
+    }
+    if let Ok(path) = search.path() {
+        command.env("PATH", path);
+    }
+    env::select_native_profile(&mut command, kind, home);
+    env::scrub_diverting_credentials(&mut command);
+    let mut command = command.into_std();
+    biorouter_mcp::developer::shell::strip_daemon_private_env_std(&mut command);
+    Ok(command)
+}
 
 use std::future::Future;
 use std::time::Duration;
@@ -255,7 +282,7 @@ pub fn unavailable_error(kind: CodingAgentKind, availability: &AgentAvailability
              Biorouter deliberately does not perform the sign-in: the credential stays between \
              you and the vendor, and never passes through Biorouter.",
             kind.display_name(),
-            kind.login_command(),
+            availability.login_command,
         )),
         AuthState::SignedInWithApiKey => ProviderError::Authentication(format!(
             "{} is signed in with an API key rather than a subscription, so this provider cannot \
@@ -264,7 +291,7 @@ pub fn unavailable_error(kind: CodingAgentKind, availability: &AgentAvailability
              Either sign in with your subscription:\n    {}\n\n\
              or use the metered provider for this vendor instead.",
             kind.display_name(),
-            kind.login_command(),
+            availability.login_command,
         )),
         AuthState::Indeterminate { detail } => ProviderError::ExecutionError(format!(
             "Could not determine whether {} is usable: {detail}",

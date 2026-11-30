@@ -447,6 +447,9 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::config_management::read_all_config,
         super::routes::config_management::providers,
         super::routes::config_management::get_provider_models,
+        super::routes::provider_profiles::list_provider_profiles,
+        super::routes::provider_profiles::upsert_provider_profile,
+        super::routes::provider_profiles::delete_provider_profile,
         super::routes::config_management::get_slash_commands,
         super::routes::config_management::upsert_permissions,
         super::routes::config_management::create_custom_provider,
@@ -784,6 +787,10 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::config_management::ConfigRecoveryReport,
         super::routes::config_management::ProvidersResponse,
         super::routes::config_management::ProviderDetails,
+        super::routes::provider_profiles::ProviderProfile,
+        super::routes::provider_profiles::ProviderProfileProvider,
+        super::routes::provider_profiles::ProviderProfiles,
+        super::routes::provider_profiles::UpsertProviderProfile,
         // `ProviderDetails.affiliation` is `Option<ProviderAffiliation>`, and
         // utoipa does NOT register nested types transitively — it emits a `$ref`
         // to a component that was never added. The spec then still generates
