@@ -54,3 +54,17 @@ export const BROWSE_SKILLS_COPY = {
   cancel: 'Cancel',
   installing: 'Installing…',
 } as const;
+
+/**
+ * The provenance and credits surfaces (`credits.ts`, `CreditTip.tsx`): the
+ * credit text itself is the catalog's, word for word; only these labels are
+ * the app's.
+ */
+export const CREDITS_COPY = {
+  /** The InfoTip's subject: its accessible name is "About provenance and credits for {name}". */
+  tipLabel: (name: string) => `provenance and credits for ${name}`,
+  /** The curator InfoTip beside a visible credit line. */
+  curatorLabel: (name: string) => `who curates ${name}`,
+  /** The row menu item that opens an item's PROVENANCE.md in the side panel. */
+  showProvenance: 'Show provenance',
+} as const;

@@ -88,7 +88,9 @@ pub mod session_extensions;
 // machine-wide `skills-config.json`.
 pub mod session_skills;
 pub mod skill_catalog;
+pub mod skill_credits;
 pub mod skill_package;
+pub mod skill_redirects;
 // Item 7: what a turn the user stopped leaves in the transcript — the prose it
 // had streamed and a durable "Stopped." notice.
 pub mod stopped_turn;
@@ -109,6 +111,7 @@ pub mod subagent_execution_tool;
 // parent waits on with `workspace_watch`, instead of blocking the turn.
 pub mod subagent_handle;
 pub mod subagent_handler;
+pub mod subagent_presets;
 pub mod subagent_result;
 pub mod subagent_roster;
 pub(crate) mod subagent_runtime_profile;

@@ -3,10 +3,15 @@ import {
   applyOptimistically,
   bundleCatalogEntryKey,
   CATALOG_CHANGED_EVENT,
+  keptOffNotice,
+  keptOffRows,
+  movedChoicesNotice,
   pickerBundles,
+  resolveSkillKeys,
   skillCatalogToggleKey,
   standaloneSkills,
 } from './useSkillCatalog';
+import { SKILLS_COPY } from './copy';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 
 const state = (effective: boolean, machineEnabled = true) => ({
@@ -192,5 +197,100 @@ describe('Context bundles are not picker rows', () => {
       bundles: [],
     };
     expect(standaloneSkills(stray).map((s) => s.name)).toEqual(['solo', 'knowledge-lint']);
+  });
+});
+
+/**
+ * J-P06: `viz-old-tracks` was merged into `viz-new-tracks`; its folder holds a
+ * redirect stub the daemon reports with `replacement`.
+ */
+describe('superseded skill names', () => {
+  const stub = (carried: CatalogSkill['carried'] = []): CatalogSkill => ({
+    ...skill('viz-old-tracks', 'viz'),
+    supersededBy: 'viz/viz-new-tracks',
+    replacement: 'viz-new-tracks',
+    carried,
+  });
+  const moved = (carried?: CatalogSkill['carried']): CatalogView => ({
+    ...view,
+    skills: [...view.skills, skill('viz-new-tracks', 'viz'), stub(carried)],
+  });
+
+  it('saves a switch named by the old name under its replacement', () => {
+    expect(resolveSkillKeys(moved(), ['viz-old-tracks'], false)).toEqual({
+      keys: ['viz-new-tracks'],
+      cleared: [],
+    });
+  });
+
+  /**
+   * The machine-wide trap: `disabled[]` still listing the old name would keep
+   * the replacement off after its own switch was turned on.
+   */
+  it('clears the old names when the replacement is switched on machine-wide', () => {
+    expect(resolveSkillKeys(moved(), ['viz-new-tracks'], true)).toEqual({
+      keys: ['viz-new-tracks'],
+      cleared: ['viz-old-tracks'],
+    });
+    expect(resolveSkillKeys(moved(), ['solo'], true)).toEqual({ keys: ['solo'], cleared: [] });
+  });
+
+  it('says in one line when a saved choice was carried, and only then', () => {
+    expect(movedChoicesNotice(moved())).toBeNull();
+    expect(movedChoicesNotice(moved(['sessionRemoved']))).toBe(
+      SKILLS_COPY.movedChoices([['viz-old-tracks', 'viz-new-tracks']])
+    );
+  });
+});
+
+/**
+ * J-P06: `ggplot-visualization` replaced a component of `data-visualization`, and that bundle is
+ * switched off for new chats, which keeps the replacement off there too. Its own switch cannot
+ * clear that, so the line names the bundle, by the name the list shows it under.
+ */
+describe('a skill an old bundle keeps off', () => {
+  const kept: CatalogView = {
+    ...view,
+    skills: [
+      ...view.skills,
+      { ...skill('ggplot-visualization', null, false), keptOffBy: ['data-visualization'] },
+      {
+        ...skill('data-visualization-ggplot2-fundamentals', 'data-visualization', false),
+        supersededBy: 'ggplot-visualization',
+        replacement: 'ggplot-visualization',
+        carried: ['machineBundleDisabled'],
+        keptOffBy: ['data-visualization'],
+      },
+    ],
+    bundles: [
+      ...view.bundles,
+      { ...bundle('data-visualization', []), displayName: 'Data visualization' },
+    ],
+  };
+
+  it('names the skill and the bundle in one line, once, and not the old row', () => {
+    expect(keptOffRows(kept)).toEqual([['ggplot-visualization', ['Data visualization']]]);
+    expect(keptOffNotice(kept)).toBe(
+      'ggplot-visualization stays off while the Data visualization bundle is off.'
+    );
+    expect(keptOffNotice(view)).toBeNull();
+  });
+
+  it('limits the rows to the ones a switch named', () => {
+    expect(keptOffRows(kept, new Set(['solo']))).toEqual([]);
+    expect(keptOffRows(kept, new Set(['ggplot-visualization']))).toHaveLength(1);
+  });
+
+  it('groups skills one bundle keeps off, and names a bundle row too', () => {
+    expect(
+      SKILLS_COPY.keptOff([
+        ['ggplot-visualization', ['Data visualization']],
+        ['python-visualization', ['Data visualization']],
+        ['systems', ['a', 'b']],
+      ])
+    ).toBe(
+      'ggplot-visualization and python-visualization stay off while the Data visualization ' +
+        'bundle is off. systems stays off while the a and b bundles are off.'
+    );
   });
 });

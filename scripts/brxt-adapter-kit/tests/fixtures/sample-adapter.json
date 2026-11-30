@@ -82,5 +82,147 @@
   },
   "skills": [
     {"name": "sample-tools", "description": "How to call SampleAgent's tools.", "form": "tools", "method_skill": "scientific-research"}
-  ]
+  ],
+  "copyright_year": "2026",
+  "provenance": {
+    "source": {
+      "origin": "in-house",
+      "upstreams": [
+        {
+          "kind": "package",
+          "repo": "example/alpha-client",
+          "display": "alpha-client",
+          "url": "https://example.org/alpha-client",
+          "path": null,
+          "commit": null,
+          "version": "1.2.3",
+          "licence": "MIT",
+          "copyright": "Copyright (c) 2026 Example Alpha Authors",
+          "copyright_note": "a test fixture; no such package exists",
+          "credit": "Example Alpha Authors",
+          "people": [],
+          "use": ["dependency"],
+          "what": "Python dependency of a typed tool",
+          "files": [],
+          "via": null,
+          "upstream_notice": false,
+          "owner": "external",
+          "taken": null
+        },
+        {
+          "kind": "package",
+          "repo": "PrefectHQ/fastmcp",
+          "display": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "path": null,
+          "commit": null,
+          "version": "4.2.3",
+          "licence": "Apache-2.0",
+          "copyright": null,
+          "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": ["dependency"],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "files": [],
+          "via": null,
+          "upstream_notice": false,
+          "owner": "external",
+          "taken": null
+        },
+        {
+          "kind": "package",
+          "repo": "encode/httpx",
+          "display": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "path": null,
+          "commit": null,
+          "version": "0.28.1",
+          "licence": "BSD-3-Clause",
+          "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+          "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": ["dependency"],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "files": [],
+          "via": null,
+          "upstream_notice": false,
+          "owner": "external",
+          "taken": null
+        },
+        {
+          "kind": "package",
+          "repo": "pydantic/pydantic",
+          "display": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "path": null,
+          "commit": null,
+          "version": "2.13.4",
+          "licence": "MIT",
+          "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+          "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": ["dependency"],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "files": [],
+          "via": null,
+          "upstream_notice": false,
+          "owner": "external",
+          "taken": null
+        },
+        {
+          "kind": "package",
+          "repo": "modelcontextprotocol/python-sdk",
+          "display": "MCP Python SDK",
+          "name": "mcp",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "path": null,
+          "commit": null,
+          "version": "2.3.0",
+          "licence": "MIT",
+          "copyright": "Copyright (c) 2024 Anthropic, PBC",
+          "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": ["dependency"],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "files": [],
+          "via": null,
+          "upstream_notice": false,
+          "owner": "external",
+          "taken": null
+        }
+      ],
+      "ideas_from": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Alpha REST API",
+          "url": "https://api.alpha.example/v1",
+          "terms": "Test fixture terms; no service is reached.",
+          "credit": "Alpha Example Org",
+          "cite": null,
+          "how": "read and written at run time"
+        },
+        {
+          "kind": "dataset",
+          "name": "Open public data",
+          "url": "https://open.example/data",
+          "terms": "CC0-1.0",
+          "credit": "Open Example",
+          "cite": "Open Example. A test dataset. 2026.",
+          "how": "read at run time"
+        }
+      ],
+      "references": [],
+      "refused_sources": [],
+      "changes": null,
+      "built_with": "brxt-adapter-kit 1.1.0"
+    },
+    "contributors": [
+      {"name": "Wanjun Gu", "affiliation": "Baranzini Lab, UCSF", "role": "author"}
+    ]
+  }
 }

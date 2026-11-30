@@ -20,6 +20,7 @@ import {
   type LandedInstall,
 } from './installCopy';
 import { reportInstallRun, type FailedRow } from './installReport';
+import { registryCredit, useMarketplaceCredits } from './credits';
 import { MarketplaceDialog, MarketplaceRow, MarketplaceSection } from './MarketplaceDialog';
 import { BROWSE_SKILLS_COPY, MARKETPLACE_COPY } from './copy';
 
@@ -37,6 +38,8 @@ type Filter = 'All' | SkillCategory;
 
 export default function BrowseSkillsModal({ onClose, onInstalled, installedIds }: Props) {
   const [registry, setRegistry] = useState<BaamRegistry | null>(null);
+  // Where each row came from, in the BAAM page's words; null until it arrives.
+  const credits = useMarketplaceCredits();
   const [live, setLive] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
@@ -310,6 +313,7 @@ export default function BrowseSkillsModal({ onClose, onInstalled, installedIds }
                 // for data, sans for chrome.
                 meta={skill.type}
                 description={skill.description}
+                credit={registryCredit(credits, 'skills', skill.id)}
               />
             );
           })}

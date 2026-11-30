@@ -488,7 +488,7 @@ fn validate_skill(raw: RawSkill) -> Result<MarketplaceSkillDescriptor, Marketpla
     })
 }
 
-fn validate_id(value: &str, field: &str) -> Result<(), MarketplaceError> {
+pub(crate) fn validate_id(value: &str, field: &str) -> Result<(), MarketplaceError> {
     if value.is_empty()
         || value.len() > MAX_ID_BYTES
         || !value
@@ -607,7 +607,7 @@ impl MarketplaceCatalogLoad {
 }
 
 pub async fn load_marketplace_catalog() -> Result<MarketplaceCatalogLoad, MarketplaceError> {
-    let fetcher = ReqwestRegistryFetcher::new()?;
+    let fetcher = ReqwestRegistryFetcher::new(REGISTRY_URL, MAX_REGISTRY_BYTES)?;
     load_with(
         &fetcher,
         &Paths::in_state_dir("marketplace/registry-last-good.json"),
@@ -617,33 +617,41 @@ pub async fn load_marketplace_catalog() -> Result<MarketplaceCatalogLoad, Market
     .await
 }
 
+/// Fetches one published document. The registry and its sibling `credits.json`
+/// (`crate::marketplace_credits`) share it, so both are fetched under the same
+/// rules: one timeout, no redirects, a byte limit checked before and while the
+/// body streams.
 #[async_trait]
-trait RegistryFetcher: Sync {
+pub(crate) trait RegistryFetcher: Sync {
     async fn fetch(&self) -> Result<Vec<u8>, MarketplaceError>;
 }
 
-struct ReqwestRegistryFetcher {
+pub(crate) struct ReqwestRegistryFetcher {
     client: reqwest::Client,
+    url: &'static str,
+    limit: usize,
 }
 
 impl ReqwestRegistryFetcher {
-    fn new() -> Result<Self, MarketplaceError> {
+    /// A fetcher for one fixed `url`, refusing a body over `limit` bytes.
+    pub(crate) fn new(url: &'static str, limit: usize) -> Result<Self, MarketplaceError> {
         let client = reqwest::Client::builder()
             .timeout(FETCH_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| MarketplaceError::Fetch(error.to_string()))?;
-        Ok(Self { client })
+        Ok(Self { client, url, limit })
     }
 }
 
 #[async_trait]
 impl RegistryFetcher for ReqwestRegistryFetcher {
     async fn fetch(&self) -> Result<Vec<u8>, MarketplaceError> {
+        let limit = self.limit;
         let response = self
             .client
-            .get(REGISTRY_URL)
+            .get(self.url)
             .header(reqwest::header::ACCEPT, "application/json")
             .header(
                 reqwest::header::USER_AGENT,
@@ -654,13 +662,14 @@ impl RegistryFetcher for ReqwestRegistryFetcher {
             .map_err(|error| MarketplaceError::Fetch(error.to_string()))?
             .error_for_status()
             .map_err(|error| MarketplaceError::Fetch(error.to_string()))?;
-        if response.content_length().is_some_and(|size| {
-            size > u64::try_from(MAX_REGISTRY_BYTES).expect("registry size limit fits in u64")
-        }) {
+        if response
+            .content_length()
+            .is_some_and(|size| size > u64::try_from(limit).unwrap_or(u64::MAX))
+        {
             return Err(MarketplaceError::RegistryTooLarge {
                 actual: usize::try_from(response.content_length().unwrap_or(u64::MAX))
                     .unwrap_or(usize::MAX),
-                limit: MAX_REGISTRY_BYTES,
+                limit,
             });
         }
         let mut bytes = Vec::new();
@@ -668,11 +677,8 @@ impl RegistryFetcher for ReqwestRegistryFetcher {
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|error| MarketplaceError::Fetch(error.to_string()))?;
             let actual = bytes.len().saturating_add(chunk.len());
-            if actual > MAX_REGISTRY_BYTES {
-                return Err(MarketplaceError::RegistryTooLarge {
-                    actual,
-                    limit: MAX_REGISTRY_BYTES,
-                });
+            if actual > limit {
+                return Err(MarketplaceError::RegistryTooLarge { actual, limit });
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -724,7 +730,7 @@ async fn load_with(
     })
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), MarketplaceError> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), MarketplaceError> {
     let parent = path
         .parent()
         .ok_or_else(|| MarketplaceError::Cache("cache path has no parent".to_owned()))?;
@@ -740,17 +746,17 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), MarketplaceError> {
 }
 
 #[cfg(test)]
-struct FakeFetcher {
+pub(crate) struct FakeFetcher {
     result: Result<Vec<u8>, String>,
 }
 
 #[cfg(test)]
 impl FakeFetcher {
-    fn bytes(bytes: Vec<u8>) -> Self {
+    pub(crate) fn bytes(bytes: Vec<u8>) -> Self {
         Self { result: Ok(bytes) }
     }
 
-    fn offline() -> Self {
+    pub(crate) fn offline() -> Self {
         Self {
             result: Err("offline".to_owned()),
         }

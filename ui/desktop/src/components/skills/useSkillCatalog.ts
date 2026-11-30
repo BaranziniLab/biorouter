@@ -62,9 +62,16 @@ import {
   saveSkillOverrides,
   setSkillOverride,
 } from '../../store/skillOverrides';
+import { SKILLS_COPY } from './copy';
 
-/** What one mutation did, with the daemon's own words when it refused. */
-export type SkillMutationResult = { ok: true } | { ok: false; error: string };
+/**
+ * What one mutation did, with the daemon's own words when it refused.
+ *
+ * `notApplied` is set when the write landed but a switch it turned on is still off for every new
+ * chat, because a bundle an old name of that skill sat in is switched off (`keptOffNotice`). The
+ * switch then reads off again, and this one line is what says why.
+ */
+export type SkillMutationResult = { ok: true; notApplied?: string } | { ok: false; error: string };
 
 /** One row in a skill picker: a standalone skill, or a whole bundle. */
 export type SkillCatalogEntry =
@@ -207,6 +214,87 @@ export async function fetchSkillCatalog(sessionId?: string | null): Promise<Cata
   return response.data;
 }
 
+/**
+ * The names a switch is saved under, and the old names it also clears.
+ *
+ * A redirect stub (a skill the catalog merged into another; the daemon reports
+ * its installed `replacement`) IS its replacement: its row shows the
+ * replacement's state, so a switch on either row is saved under the
+ * replacement. The daemon does the same for a per-chat write; this is the
+ * machine-wide half, which the renderer writes itself.
+ *
+ * ⚠ **`cleared` is not optional.** `skills-config.json` may still list the old
+ * name, and the daemon carries that entry to the replacement, so switching the
+ * replacement on without clearing it would move the switch and change nothing.
+ */
+export function resolveSkillKeys(
+  view: CatalogView,
+  keys: string[],
+  enabled: boolean
+): { keys: string[]; cleared: string[] } {
+  const replacementOf = new Map(
+    view.skills
+      .filter((skill) => skill.replacement)
+      .map((skill) => [skill.name, skill.replacement as string])
+  );
+  const resolved = [...new Set(keys.map((key) => replacementOf.get(key) ?? key))];
+  const cleared = enabled
+    ? view.skills
+        .filter((skill) => skill.replacement && resolved.includes(skill.replacement))
+        .map((skill) => skill.name)
+    : [];
+  return { keys: resolved, cleared };
+}
+
+/**
+ * The one line saying choices saved under an old name now decide its
+ * replacement, or `null` when nothing was carried. The stub's own row already
+ * says it moved (its description begins "Moved:"); this covers the choice the
+ * person made before the move, which no row would otherwise show.
+ */
+export function movedChoicesNotice(view: Pick<CatalogView, 'skills'>): string | null {
+  const moves = view.skills
+    .filter((skill) => skill.replacement && (skill.carried?.length ?? 0) > 0)
+    .map((skill): [string, string] => [skill.name, skill.replacement as string]);
+  return moves.length > 0 ? SKILLS_COPY.movedChoices(moves) : null;
+}
+
+/**
+ * The rows a bundle switched off machine-wide keeps off for every new chat, each as its name and
+ * the bundles keeping it off, both as the list shows them (a bundle by its display name). The
+ * daemon reports it on the live row (`keptOffBy`): a skill that moved out of a bundle keeps that
+ * bundle's off switch, and turning the skill's own switch on cannot clear it without switching the
+ * rest of the bundle on. `only` limits it to the rows named.
+ *
+ * ⚠ Machine-wide only. In a chat the chat's own choice decides, so a chat surface never shows it.
+ */
+export function keptOffRows(
+  view: Pick<CatalogView, 'skills' | 'bundles'>,
+  only?: ReadonlySet<string>
+): Array<[string, string[]]> {
+  const shown = (name: string) =>
+    view.bundles.find((bundle) => bundle.name === name)?.displayName ?? name;
+  const wanted = (name: string) => !only || only.has(name);
+  const rows: Array<[string, string[]]> = [];
+  for (const bundle of view.bundles) {
+    if (wanted(bundle.name) && (bundle.keptOffBy?.length ?? 0) > 0) {
+      rows.push([bundle.displayName, (bundle.keptOffBy ?? []).map(shown)]);
+    }
+  }
+  for (const skill of view.skills) {
+    if (wanted(skill.name) && !skill.replacement && (skill.keptOffBy?.length ?? 0) > 0) {
+      rows.push([skill.name, (skill.keptOffBy ?? []).map(shown)]);
+    }
+  }
+  return rows;
+}
+
+/** The one line `keptOffRows` reads as, or `null` when no row is kept off. */
+export function keptOffNotice(view: Pick<CatalogView, 'skills' | 'bundles'>): string | null {
+  const rows = keptOffRows(view);
+  return rows.length > 0 ? SKILLS_COPY.keptOff(rows) : null;
+}
+
 /** Standalone skills — bundle members are reached through their bundle. */
 export function standaloneSkills(view: CatalogView): CatalogSkill[] {
   return view.skills.filter((skill) => !skill.bundle && isPickerSkill(skill));
@@ -288,9 +376,15 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
 
       const run = async (): Promise<SkillMutationResult> => {
         const previous = committed.current;
+        // A switch named by a superseded name is saved under its replacement
+        // (`resolveSkillKeys`), and the rows that mirror it move with it.
+        const { keys: saved, cleared } = resolveSkillKeys(previous, keys, enabled);
+        const mirrors = previous.skills
+          .filter((skill) => skill.replacement && saved.includes(skill.replacement))
+          .map((skill) => skill.name);
         // Optimistic, so the switch does not lag the click — and reverted below
         // if the write is refused.
-        commit(applyOptimistically(previous, keys, enabled, sessionId !== null));
+        commit(applyOptimistically(previous, [...saved, ...mirrors], enabled, sessionId !== null));
 
         try {
           if (sessionId) {
@@ -299,15 +393,16 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
             const response = await setSessionSkills<true>({
               body: {
                 sessionId,
-                add: enabled ? keys : [],
-                remove: enabled ? [] : keys,
+                add: enabled ? saved : [],
+                remove: enabled ? [] : saved,
               },
               headers: await userActionHeaders(),
               throwOnError: true,
             });
             commit(response.data.catalog);
           } else {
-            keys.forEach((key) => setSkillOverride(key, enabled));
+            saved.forEach((key) => setSkillOverride(key, enabled));
+            cleared.forEach((key) => setSkillOverride(key, true));
             await saveSkillOverrides();
             // `skills-config.json` is read fresh on every catalog view, so a
             // plain refetch already reflects the write — no rescan needed.
@@ -316,6 +411,12 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
               throwOnError: true,
             });
             commit(response.data);
+            // A switch turned on that the old bundle still keeps off reads off
+            // again; say why instead of flipping back without a word.
+            const stillOff = enabled ? keptOffRows(response.data, new Set(saved)) : [];
+            if (stillOff.length > 0) {
+              return { ok: true, notApplied: SKILLS_COPY.keptOff(stillOff) };
+            }
           }
           return { ok: true };
         } catch (err) {

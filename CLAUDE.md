@@ -1023,9 +1023,10 @@ was removed to make it true:
   (the panel), `useArtifactPanel.ts` (its geometry + open/close state machine),
   `artifactUtils.ts` (detection + parsing helpers), `artifactTypes.ts`.
   Collection lives in `collectArtifactsFromMessages` in `components/BaseChat.tsx`.
-- **Three surfaces mount it, from one hook.** `BaseChat.tsx`,
+- **Three transcript surfaces mount it, from one hook.** `BaseChat.tsx`,
   `sessions/SessionHistoryView.tsx` (History + a schedule's run detail) and
-  `sessions/SharedSessionView.tsx`. ⚠ **`onOpenArtifact` is REQUIRED down the
+  `sessions/SharedSessionView.tsx`; Settings › Skills (`skills/SkillsView.tsx`)
+  mounts it too, read-only, only for "Show provenance" (an item's `PROVENANCE.md`). ⚠ **`onOpenArtifact` is REQUIRED down the
   whole transcript chain** (`ProgressiveMessageList` → `BioRouterMessage` →
   `ToolCallWithResponse` → `MCPUIResourceRenderer`), so a transcript surface with
   nowhere to put an artifact does not compile. That is deliberate: the split this
@@ -2052,7 +2053,12 @@ and the capability itself by [`docs/extensions/built-in/workspace.md`](docs/exte
   `remove_extensions`, `add_skills` and `remove_skills` change that for one child
   (`subagent_tool::resolve_child_extension_changes`, `resolve_child_skills`). An add the chat does
   not hold takes the one agent enable gate, `extension_enable_refusal`, on the spawning call's
-  admitted capability, and every add still passes `judge_child`'s tier filter.
+  admitted capability, and every add still passes `judge_child`'s tier filter. `extensions`
+  narrows by key or by the label a person sees (`names_extension`, the rule the adds use). A
+  spawn `preset` (`no_tools`, `only_extensions`, `read_only`; `agents/subagent_presets.rs`) runs
+  last in `judge_child`, only removes, never moves the tier, and is held by one `ToolClamp` on
+  the child's `ExtensionManager`, which seals it and refuses at its dispatch every tool outside
+  the clamp ([subagents.md](docs/agent-loop/subagents.md#presets-a-reviewer-an-allowlist-a-verifier)).
 - **GUI tab/pane layer:** `ui/desktop/src/components/chatGroups/`.
 
 **The delegation gate** (`Agent::subagents_enabled`, `agents/agent.rs`) has

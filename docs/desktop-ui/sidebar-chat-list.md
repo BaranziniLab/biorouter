@@ -191,7 +191,10 @@ from what the row records (`bind_provider_if_allowed`). So picking the same mode
 resume that types the recorded model all keep its place, while a different model moves it. And
 housekeeping on the machine that touches many chats at once is not activity in any of them:
 uninstalling an extension prunes it from every saved roster inside
-`biorouter::session::activity::housekeeping`, and no chat moves.
+`biorouter::session::activity::housekeeping`, and no chat moves. Removing a skill redirect stub
+is the second such door: before the stub goes, `skill_redirects::keep_choices_through_removal`
+writes each choice it was carrying onto the replacement in every chat that saved one, sub-agent
+chats included, inside the same scope, and no chat moves.
 
 And a decision model's usage never moves a chat. Each decision about a chat (a monitor check, a
 `decide` chunk, a phase gate, a decision chat's reply, or an ad hoc decision from
@@ -215,7 +218,8 @@ other door enters a scope), the cold restore in `agents/agent.rs`,
 private chat, then a rename; a same-model `update_provider`, a model switch, and the composer's
 extension toggle on and off), `opening_is_not_activity_app_tests` (`routes/apps.rs`, the connect,
 and pages loaded and closed over the real socket), `pruning_an_uninstalled_extension_moves_no_chat`
-(`agents/extension_manager_extension.rs`), the resume cases in
+(`agents/extension_manager_extension.rs`), `removing_a_stub_pins_a_sub_agents_copy_and_moves_no_chat`
+(`agents/skill_redirects.rs`), the resume cases in
 `biorouter-cli/tests/non_interactive.rs`, `test_acp_load_session_is_not_activity` in
 `biorouter-acp/tests/server_test.rs`, and in the renderer
 `useSidebarSessions.renameActivity.test.tsx` and `SessionListView.renameActivity.test.tsx` (a rename

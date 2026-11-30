@@ -59,6 +59,12 @@
   margin-inline-start: -4px;
 }
 
+/* A ROW THAT TOGGLES ITS CHECKBOX (Browse skills) is a `div` whose `label` holds the checkbox
+   alone; the row's own click (`MarketplaceRow`) clicks the box for a press anywhere else on it
+   but a control. So the credit InfoTip, a button that never sits inside a label
+   (`ui/info-tip.tsx`), keeps its place on the name's line after the meta, where every other
+   credit surface puts it. */
+
 /* A row's muted fact gives way before its name does. */
 .br-marketplace-row [data-marketplace-title] {
   flex-shrink: 1;

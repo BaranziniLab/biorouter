@@ -20,6 +20,13 @@ const mocks = vi.hoisted(() => ({
 // createContext<ConfigContextType | undefined>(undefined);`, no `export`), so it
 // cannot be wrapped — the component must be given a mocked hook. Same shape as
 // the sibling `capabilities/CapabilitiesSection.test.tsx`.
+// The credit lines have their own suite (`baam/creditSurfaces.test.tsx`); here they stay
+// absent, so this spec sees what it saw before them and asks the daemon nothing.
+vi.mock('../../baam/credits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../baam/credits')>()),
+  useMarketplaceCredits: () => null,
+}));
+
 vi.mock('../../ConfigContext', () => ({
   useConfig: () => ({
     extensionsList: mocks.extensionsList,

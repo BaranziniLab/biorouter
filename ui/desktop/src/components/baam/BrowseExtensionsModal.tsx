@@ -9,6 +9,7 @@ import {
   type BaamRegistry,
   type RegistryExtension,
 } from './registry';
+import { registryCredit, useMarketplaceCredits } from './credits';
 import { MarketplaceDialog, MarketplaceRow } from './MarketplaceDialog';
 import { BROWSE_EXTENSIONS_COPY, MARKETPLACE_COPY } from './copy';
 import { PrivacyBadge } from '../ui/PrivacyBadge';
@@ -50,6 +51,8 @@ export default function BrowseExtensionsModal({
   onConfigureInstalled,
 }: Props) {
   const [registry, setRegistry] = useState<BaamRegistry | null>(null);
+  // Where each row came from, in the BAAM page's words; null until it arrives.
+  const credits = useMarketplaceCredits();
   const [live, setLive] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
@@ -195,6 +198,7 @@ export default function BrowseExtensionsModal({
               }
               meta={[ext.organization, ext.version].filter(Boolean).join(' · ')}
               description={ext.description}
+              credit={registryCredit(credits, 'extensions', ext.id)}
               trailing={
                 installed ? (
                   // Issue #116: an installed row is a destination, not a dead
