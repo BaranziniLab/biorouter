@@ -509,6 +509,27 @@ enum Stamp {
 }
 
 impl Stamp {
+    fn read_file(entry: &ignore::DirEntry, hashed_bytes: &mut u64) -> Option<Self> {
+        let metadata = entry.metadata().ok()?;
+        let len = metadata.len();
+        let hashable = len <= FOLDER_CHECK_MAX_HASHED_FILE_BYTES
+            && *hashed_bytes + len <= FOLDER_CHECK_MAX_TOTAL_HASHED_BYTES;
+        let hash = if hashable {
+            // A failed content read still makes the file unreadable even
+            // when its size and modification time are known.
+            let hash = hash_file(entry.path())?;
+            *hashed_bytes += len;
+            Some(hash)
+        } else {
+            None
+        };
+        Some(Self::File {
+            len,
+            modified: metadata.modified().ok(),
+            hash,
+        })
+    }
+
     /// Equal content: by hash where both sides have one, else by size and
     /// modification time, so the hashing budget can never read as a change.
     fn same_as(&self, other: &Stamp) -> bool {
@@ -733,17 +754,7 @@ impl FolderSnapshot {
             let entry = match item {
                 Ok(entry) => entry,
                 Err(error) => {
-                    // A rule in an ignore file that does not parse is skipped
-                    // by the walk itself and costs nothing here; a read that
-                    // failed leaves its path out of the comparison.
-                    if error.io_error().is_some() {
-                        match error_path(&error).and_then(|path| key_of(&canonical_root, path)) {
-                            Some(key) => {
-                                snapshot.unreadable.insert(key);
-                            }
-                            None => snapshot.pathless_errors += 1,
-                        }
-                    }
+                    snapshot.record_walk_error(&canonical_root, &error);
                     continue;
                 }
             };
@@ -770,44 +781,10 @@ impl FolderSnapshot {
                 if file_type.is_symlink() {
                     let target = std::fs::read_link(entry.path()).unwrap_or_default();
                     snapshot.entries.insert(key.clone(), Stamp::Link(target));
+                } else if let Some(stamp) = Stamp::read_file(&entry, &mut hashed_bytes) {
+                    snapshot.entries.insert(key.clone(), stamp);
                 } else {
-                    match entry.metadata() {
-                        Ok(metadata) => {
-                            let len = metadata.len();
-                            let hashable = len <= FOLDER_CHECK_MAX_HASHED_FILE_BYTES
-                                && hashed_bytes + len <= FOLDER_CHECK_MAX_TOTAL_HASHED_BYTES;
-                            let hash = if hashable {
-                                match hash_file(entry.path()) {
-                                    Some(hash) => {
-                                        hashed_bytes += len;
-                                        Some(hash)
-                                    }
-                                    // Its size reads but its content does not
-                                    // (permission denied on open): named as
-                                    // unreadable, never compared by size and
-                                    // time alone without a word.
-                                    None => {
-                                        snapshot.unreadable.insert(key.clone());
-                                        snapshot.last_visited = Some(key);
-                                        continue;
-                                    }
-                                }
-                            } else {
-                                None
-                            };
-                            snapshot.entries.insert(
-                                key.clone(),
-                                Stamp::File {
-                                    len,
-                                    modified: metadata.modified().ok(),
-                                    hash,
-                                },
-                            );
-                        }
-                        Err(_) => {
-                            snapshot.unreadable.insert(key.clone());
-                        }
-                    }
+                    snapshot.unreadable.insert(key.clone());
                 }
             }
             snapshot.last_visited = Some(key);
@@ -820,6 +797,20 @@ impl FolderSnapshot {
         snapshot.opaque = pruned.opaque;
         snapshot.other_device = pruned.other_device;
         snapshot
+    }
+
+    fn record_walk_error(&mut self, canonical_root: &Path, error: &ignore::Error) {
+        // A rule in an ignore file that does not parse is skipped
+        // by the walk itself and costs nothing here; a read that
+        // failed leaves its path out of the comparison.
+        if error.io_error().is_some() {
+            match error_path(error).and_then(|path| key_of(canonical_root, path)) {
+                Some(key) => {
+                    self.unreadable.insert(key);
+                }
+                None => self.pathless_errors += 1,
+            }
+        }
     }
 
     /// The folder this snapshot records.
@@ -867,6 +858,41 @@ impl FolderSnapshot {
             .map(path_of)
             .collect();
 
+        let mut not_compared = self.comparison_gaps(after, &unreadable);
+        // A check that found no file in either walk, and has no other reason
+        // for it, covered nothing, and the folder may well hold files: an
+        // ignore rule in a parent folder, or a global one (a `*` in a
+        // dotfiles `.gitignore` above the folder), can leave every one of them
+        // out. So it is never `unchanged`, and says why, rather than reading
+        // as a clean check over zero files. A walk that stopped before its
+        // first file says that instead, and blames no ignore rule.
+        if compared == 0 && added.is_empty() && not_compared.is_empty() {
+            not_compared.push(
+                "no file in it was in scope (an ignore rule, one in a parent folder or a global \
+                 one included, may leave every file out)"
+                    .to_string(),
+            );
+        }
+        let ignore_rules_changed = changed
+            .iter()
+            .chain(&added)
+            .chain(&removed)
+            .any(|path| IGNORE_FILE_NAMES.contains(&path.rsplit('/').next().unwrap_or(path)));
+        let left_out: Vec<String> = self.left_out.union(&after.left_out).cloned().collect();
+        let mut check = FolderCheck::from_lists(
+            folder,
+            compared,
+            changed,
+            added,
+            removed,
+            not_compared,
+            left_out,
+        );
+        check.ignore_rules_changed = ignore_rules_changed;
+        check
+    }
+
+    fn comparison_gaps(&self, after: &Self, unreadable: &BTreeSet<&Key>) -> Vec<String> {
         let mut not_compared = Vec::new();
         if let Some(stop) = self.stopped.as_ref().or(after.stopped.as_ref()) {
             not_compared.push(stop.describe());
@@ -928,37 +954,7 @@ impl FolderSnapshot {
                 )
             });
         }
-        // A check that found no file in either walk, and has no other reason
-        // for it, covered nothing, and the folder may well hold files: an
-        // ignore rule in a parent folder, or a global one (a `*` in a
-        // dotfiles `.gitignore` above the folder), can leave every one of them
-        // out. So it is never `unchanged`, and says why, rather than reading
-        // as a clean check over zero files. A walk that stopped before its
-        // first file says that instead, and blames no ignore rule.
-        if compared == 0 && added.is_empty() && not_compared.is_empty() {
-            not_compared.push(
-                "no file in it was in scope (an ignore rule, one in a parent folder or a global \
-                 one included, may leave every file out)"
-                    .to_string(),
-            );
-        }
-        let ignore_rules_changed = changed
-            .iter()
-            .chain(&added)
-            .chain(&removed)
-            .any(|path| IGNORE_FILE_NAMES.contains(&path.rsplit('/').next().unwrap_or(path)));
-        let left_out: Vec<String> = self.left_out.union(&after.left_out).cloned().collect();
-        let mut check = FolderCheck::from_lists(
-            folder,
-            compared,
-            changed,
-            added,
-            removed,
-            not_compared,
-            left_out,
-        );
-        check.ignore_rules_changed = ignore_rules_changed;
-        check
+        not_compared
     }
 }
 

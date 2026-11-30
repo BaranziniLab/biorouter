@@ -119,6 +119,22 @@ impl SubagentRuntimeProfile {
         Ok(())
     }
 
+    fn resolve_granted_extensions(&self) -> Result<Vec<ExtensionConfig>> {
+        let mut extensions = Vec::new();
+        for grant in &self.extension_grants {
+            let config = crate::config::get_extension_by_name(&grant.name).ok_or_else(|| {
+                anyhow!(
+                    "subagent extension '{}' is no longer present in the local catalog",
+                    grant.name
+                )
+            })?;
+            if let Some(config) = restricted_config(config, grant)? {
+                extensions.push(config);
+            }
+        }
+        Ok(extensions)
+    }
+
     fn load(extension_data: &ExtensionData) -> Result<Option<(Self, bool)>> {
         let prefix = format!("{EXTENSION_NAME}.");
         let versions: Vec<&str> = extension_data
@@ -460,18 +476,7 @@ impl Agent {
             .map(|grant| super::normalize(&grant.name))
             .collect();
 
-        let mut expected = Vec::new();
-        for grant in &profile.extension_grants {
-            let config = crate::config::get_extension_by_name(&grant.name).ok_or_else(|| {
-                anyhow!(
-                    "subagent extension '{}' is no longer present in the local catalog",
-                    grant.name
-                )
-            })?;
-            if let Some(config) = restricted_config(config, grant)? {
-                expected.push(config);
-            }
-        }
+        let expected = profile.resolve_granted_extensions()?;
 
         for existing in self.persistable_extension_configs().await {
             let existing_name = existing.name();
