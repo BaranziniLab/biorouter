@@ -4201,8 +4201,9 @@ mod tests {
         use biorouter_server::auth::UserActionProof::{NoKeyInstalled, Unproven};
 
         let mut headers = HeaderMap::new();
-        let allowed =
-            |headers| package_removal_allowed(NoKeyInstalled, false, false, true, headers);
+        let allowed = |headers: &HeaderMap| {
+            package_removal_allowed(NoKeyInstalled, false, false, true, headers)
+        };
         assert!(!allowed(&headers));
 
         headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));

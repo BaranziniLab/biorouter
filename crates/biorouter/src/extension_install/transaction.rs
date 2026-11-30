@@ -498,14 +498,7 @@ impl ExtensionInstallTransaction {
         };
         let skills = bundle.skills().to_vec();
         let key = name_to_key(&manifest.name);
-        self.undo.install_lease = Some(acquire_package_lease(&key)?);
-        crate::extension_rename::check_package_target(&key, &bundle.manifest().name)?;
-        if let Some(expected) = self.expected_extension.as_deref() {
-            crate::extension_rename::check_package_target(&key, expected)?;
-        }
-        if let InstallSource::Marketplace { registry_id, .. } = &self.source {
-            crate::extension_rename::check_marketplace_identity(&key, registry_id)?;
-        }
+        self.lease_package_and_check_identity(&key, &bundle.manifest().name)?;
         // #42. Sampled HERE — the first point the extension's real name is
         // known, and still before this run has written a byte of config — so
         // the register step below decides against the operator's switch as it
@@ -634,6 +627,22 @@ impl ExtensionInstallTransaction {
             &skills,
             &env_keys,
         ))
+    }
+
+    fn lease_package_and_check_identity(
+        &mut self,
+        key: &str,
+        bundled_name: &str,
+    ) -> anyhow::Result<()> {
+        self.undo.install_lease = Some(acquire_package_lease(key)?);
+        crate::extension_rename::check_package_target(key, bundled_name)?;
+        if let Some(expected) = self.expected_extension.as_deref() {
+            crate::extension_rename::check_package_target(key, expected)?;
+        }
+        if let InstallSource::Marketplace { registry_id, .. } = &self.source {
+            crate::extension_rename::check_marketplace_identity(key, registry_id)?;
+        }
+        Ok(())
     }
 
     fn stage_package(

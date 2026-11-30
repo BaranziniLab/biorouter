@@ -3871,8 +3871,7 @@ impl WorkspaceClient {
     ) -> Result<Vec<Content>, String> {
         // See `handle_send_prompt`: the record half asks `crossing_payload`
         // with the same raw arguments the inspector did.
-        let raw_arguments = arguments.clone();
-        let args: WorkspaceSetToolsParams = parse_args(arguments)?;
+        let args: WorkspaceSetToolsParams = parse_args(arguments.clone())?;
 
         // ---- Resolve, gate and validate EVERYTHING before mutating anything,
         // so a bad request is a clean no-op rather than a half-applied change.
@@ -4003,7 +4002,7 @@ impl WorkspaceClient {
             caller_session_id,
             &args.session_id,
             "workspace_set_tools",
-            raw_arguments.as_ref(),
+            arguments.as_ref(),
         );
 
         let next_turn_note = if applied.iter().any(|a| a.starts_with("model=")) {

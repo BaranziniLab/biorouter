@@ -12,6 +12,21 @@ use biorouter_server::state::AppState;
 use std::collections::BTreeMap;
 use tower::ServiceExt;
 
+const USER_ACTION_KEY: &str = "extension-removal-fixture-user-action";
+
+fn package_removal_request(name: &str) -> Request<Body> {
+    let digest: [u8; 32] =
+        <sha2::Sha256 as sha2::Digest>::digest(USER_ACTION_KEY.as_bytes()).into();
+    biorouter_server::auth::install_user_action_digest(Some(digest));
+    Request::post("/headless/brxt/uninstall")
+        .header("content-type", "application/json")
+        .header("X-User-Action", USER_ACTION_KEY)
+        .body(Body::from(
+            serde_json::json!({ "extensionName": name }).to_string(),
+        ))
+        .unwrap()
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn deleting_either_configured_id_prunes_choices_and_preserves_the_other_roster() {
@@ -76,14 +91,8 @@ async fn deleting_either_configured_id_prunes_choices_and_preserves_the_other_ro
         let response = if package {
             std::fs::create_dir_all(root.join(removed)).unwrap();
             std::fs::create_dir_all(root.join(remaining)).unwrap();
-            let body = serde_json::json!({ "extensionName": removed }).to_string();
             biorouter_server::routes::shell::routes(app.clone())
-                .oneshot(
-                    Request::post("/headless/brxt/uninstall")
-                        .header("content-type", "application/json")
-                        .body(Body::from(body))
-                        .unwrap(),
-                )
+                .oneshot(package_removal_request(removed))
                 .await
                 .unwrap()
         } else {
@@ -159,14 +168,8 @@ async fn deleting_either_configured_id_prunes_choices_and_preserves_the_other_ro
         let selected = biorouter::config::extensions::get_extension_entry_by_name("gptr").unwrap();
         biorouter::config::extensions::try_set_extension(selected).unwrap();
         let retry = if package {
-            let body = serde_json::json!({"extensionName": removed}).to_string();
             biorouter_server::routes::shell::routes(app.clone())
-                .oneshot(
-                    Request::post("/headless/brxt/uninstall")
-                        .header("content-type", "application/json")
-                        .body(Body::from(body))
-                        .unwrap(),
-                )
+                .oneshot(package_removal_request(removed))
                 .await
                 .unwrap()
         } else {
@@ -220,17 +223,12 @@ async fn a_failed_permission_write_restores_the_staged_package() {
     let folder = biorouter::extension_install::brxt::extensions_root().join("gptr");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("note.txt"), "example").unwrap();
-    let body = serde_json::json!({"extensionName":"gptr"}).to_string();
     let response = biorouter_server::routes::shell::routes(state)
-        .oneshot(
-            Request::post("/headless/brxt/uninstall")
-                .header("content-type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-        )
+        .oneshot(package_removal_request("gptr"))
         .await
         .unwrap();
     std::fs::set_permissions(path, original).unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
     let body = axum::body::to_bytes(response.into_body(), 8192)
         .await
         .unwrap();
@@ -276,14 +274,19 @@ async fn a_package_delete_cannot_remove_a_folder_claimed_by_another_selector() {
     )]);
     Config::global().set_param("extensions", &rows).unwrap();
     let routes = biorouter_server::routes::shell::routes(app);
+    let mut unproven = package_removal_request("fixture-unconfigured");
+    unproven.headers_mut().remove("X-User-Action");
+    let refused = routes.clone().oneshot(unproven).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(standalone.join("note.txt").is_file());
+
     for name in ["gptr", "fixture-unconfigured"] {
-        let request = Request::post("/headless/brxt/uninstall")
-            .header("content-type", "application/json")
-            .body(Body::from(
-                serde_json::json!({ "extensionName": name }).to_string(),
-            ))
+        let response = routes
+            .clone()
+            .oneshot(package_removal_request(name))
+            .await
             .unwrap();
-        let response = routes.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), 8192)
             .await
             .unwrap();

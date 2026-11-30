@@ -322,6 +322,36 @@ pub(crate) async fn prune_extension_from_sessions(
     .await
 }
 
+async fn sessions_mentioning_any_extension(
+    session_manager: &SessionManager,
+    extension_name: &str,
+    ids: &[&str],
+) -> Result<Vec<String>> {
+    // For a renamed extension the prefilter looks for each id it has had,
+    // since a roster may spell any of them. Any other extension has one id and
+    // is looked for by its name, exactly as before.
+    let mut needles = vec![extension_name.to_owned()];
+    if ids.len() > 1 {
+        for id in ids {
+            if !needles.iter().any(|needle| needle == id) {
+                needles.push((*id).to_owned());
+            }
+        }
+    }
+    let mut candidates = Vec::new();
+    for needle in &needles {
+        for session_id in session_manager
+            .sessions_mentioning_extension(needle)
+            .await?
+        {
+            if !candidates.contains(&session_id) {
+                candidates.push(session_id);
+            }
+        }
+    }
+    Ok(candidates)
+}
+
 pub(crate) async fn prune_extension_from_sessions_with_survivor(
     session_manager: &SessionManager,
     extension_name: &str,
@@ -353,30 +383,11 @@ pub(crate) async fn prune_extension_from_sessions_with_survivor(
                 crate::config::extension_renames::same_installation(config, survivor)
             })
     };
-    // For a renamed extension the prefilter looks for each id it has had,
-    // since a roster may spell any of them. Any other extension has one id and
-    // is looked for by its name, exactly as before.
-    let mut needles = vec![extension_name.to_owned()];
-    if ids.len() > 1 {
-        for id in &ids {
-            if !needles.iter().any(|needle| needle == id) {
-                needles.push((*id).to_owned());
-            }
-        }
-    }
-    let mut candidates: Vec<String> = Vec::new();
-    for needle in &needles {
-        match session_manager.sessions_mentioning_extension(needle).await {
-            Ok(found) => {
-                for session_id in found {
-                    if !candidates.contains(&session_id) {
-                        candidates.push(session_id);
-                    }
-                }
-            }
+    let candidates =
+        match sessions_mentioning_any_extension(session_manager, extension_name, &ids).await {
+            Ok(candidates) => candidates,
             Err(error) => return (0, vec![format!("could not scan sessions: {error}")]),
-        }
-    }
+        };
 
     let mut updated = 0_usize;
     let mut problems = Vec::new();
