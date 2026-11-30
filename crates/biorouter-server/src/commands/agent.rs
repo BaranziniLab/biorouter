@@ -497,6 +497,7 @@ fn spawn_serve_updater(settings: &configuration::Settings, exit_with_parent: Opt
 async fn attach_web_ui(
     app: axum::Router,
     serve_ui: Option<&str>,
+    bind_address: std::net::SocketAddr,
     secret_key: &str,
     public_url: Option<&crate::routes::PublicUrl>,
 ) -> Result<axum::Router> {
@@ -524,6 +525,7 @@ async fn attach_web_ui(
         );
         biorouter_server::auth::install_served_operator(token.to_string(), capability);
     }
+    let tokenless_loopback = browser_token.is_none() && bind_address.ip().is_loopback();
     let ui = crate::routes::web_ui::WebUi::new(
         &web_dir,
         secret_key,
@@ -537,6 +539,14 @@ async fn attach_web_ui(
         )
     })?;
     info!("serving the web interface from {}", web_dir.display());
+    let app = if tokenless_loopback {
+        // Explicit tokenless serving trusts access to the local port.
+        app.layer(axum::Extension(
+            crate::routes::shell::TokenlessServedPackageRemoval,
+        ))
+    } else {
+        app
+    };
     Ok(crate::routes::web_ui::attach(app, web_dir, ui))
 }
 
@@ -684,9 +694,11 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // `routes::web_ui` for what gates them instead, and
     // `docs/deployment/serve-architecture.md` for why the daemon serves them at
     // all rather than a separate binary proxying to it.
+    let bind_address = settings.socket_addr();
     let app = attach_web_ui(
         app,
         settings.serve_ui.as_deref(),
+        bind_address,
         &secret_key,
         public_url.as_ref(),
     )
@@ -705,7 +717,7 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // of them that outlives the daemon keeps the port listening, which on a fixed
     // port stops the next daemon from binding it. See
     // `biorouter::net::bind_non_inheritable`.
-    let listener = biorouter::net::bind_non_inheritable(settings.socket_addr()).await?;
+    let listener = biorouter::net::bind_non_inheritable(bind_address).await?;
     let local_addr = listener.local_addr()?;
     info!("listening on {}", local_addr);
     // Publish the base URL so in-process MCP tools (e.g. Application Drafter's

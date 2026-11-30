@@ -20,14 +20,18 @@ describe('package operations use the selected window daemon', () => {
     expect(install).toMatch(
       /postPackageBytes\(\s*client,\s*'\/headless\/brxt\/upload-install',\s*bytes,/
     );
-    expect(install).toContain('reviewedBrxt.verify(event.sender, client');
+    expect(install).toMatch(/reviewedBrxt\.verify\(\s*event\.sender,\s*client,/);
     expect(install).toContain('reviewedManifest');
     expect(install).not.toContain('installCheckedZip');
   });
 
-  it('sends removal to the same window daemon', () => {
+  it('sends removal with the same window daemon’s user action proof', () => {
     const uninstall = handlerBody('brxt:uninstall');
-    expect(uninstall).toContain('biorouterdClients.get(windowId)');
+    expect(uninstall).toContain('biorouterdClients.get(owner.id)');
+    expect(uninstall).toContain("attachedDaemonKey(windowDaemons, owner.id, 'userActionKey'");
+    expect(uninstall.indexOf('if (!proof)')).toBeGreaterThan(-1);
+    expect(uninstall.indexOf('if (!proof)')).toBeLessThan(uninstall.indexOf('client.post'));
+    expect(uninstall).toContain("headers: { 'X-User-Action': proof }");
     expect(uninstall).toContain("url: '/headless/brxt/uninstall'");
   });
 });

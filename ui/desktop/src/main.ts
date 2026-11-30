@@ -6977,9 +6977,17 @@ ipcMain.handle('brxt:uninstall', async (event, { extensionName }: { extensionNam
     ) {
       return { error: 'Invalid extension name.' };
     }
-    const windowId = BrowserWindow.fromWebContents(event.sender)?.id;
-    const client = windowId === undefined ? undefined : biorouterdClients.get(windowId);
-    if (!client) return { error: 'The extension service is unavailable.' };
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const client = owner && biorouterdClients.get(owner.id);
+    if (!owner || !client) return { error: 'The extension service is unavailable.' };
+    const proof = attachedDaemonKey(windowDaemons, owner.id, 'userActionKey', () =>
+      getUserActionKey(loadSettings())
+    );
+    if (!proof) {
+      return {
+        error: 'The selected service needs a desktop user action key before removing a package.',
+      };
+    }
     const { data } = await client.post<
       { 200: { success?: boolean; error?: string } },
       unknown,
@@ -6987,6 +6995,7 @@ ipcMain.handle('brxt:uninstall', async (event, { extensionName }: { extensionNam
     >({
       url: '/headless/brxt/uninstall',
       body: { extensionName },
+      headers: { 'X-User-Action': proof },
       throwOnError: true,
     });
     if (data.success !== true) return { error: data.error ?? 'Uninstall failed.' };

@@ -2432,10 +2432,44 @@ where
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct TokenlessServedPackageRemoval;
+
+fn package_removal_allowed(
+    proof: biorouter_server::auth::UserActionProof,
+    has_provider: bool,
+    key_expected: bool,
+    served_person: bool,
+    tokenless_serve: bool,
+) -> bool {
+    use biorouter_server::auth::UserActionProof;
+    !has_provider
+        && match proof {
+            UserActionProof::Proven => true,
+            UserActionProof::Unproven => false,
+            UserActionProof::NoKeyInstalled => !key_expected && (served_person || tokenless_serve),
+        }
+}
+
 async fn brxt_uninstall(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
     Json(request): Json<BrxtUninstallRequest>,
-) -> Json<serde_json::Value> {
+) -> Response {
+    if !package_removal_allowed(
+        biorouter_server::auth::user_action_proof(&headers),
+        headers.contains_key("X-Caller-Provider"),
+        biorouter_server::launch::expected_a_user_action_key(),
+        biorouter_server::auth::served_person_present(&headers),
+        tokenless_serve.is_some(),
+    ) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "Package removal requires the selected daemon's user action proof."})),
+        )
+            .into_response();
+    }
     Json(
         match biorouter::extension_install::removal::uninstall_package(
             &request.extension_name,
@@ -2447,6 +2481,7 @@ async fn brxt_uninstall(
             Err(e) => serde_json::json!({ "error": format!("Uninstall failed: {e}") }),
         },
     )
+    .into_response()
 }
 
 // ---------------------------------------------------------------------------
@@ -4120,6 +4155,54 @@ mod tests {
         assert!(!desktop_package_proof(Proven, true));
     }
 
+    #[test]
+    fn package_removal_requires_native_proof_or_the_launched_browser_policy() {
+        use biorouter_server::auth::UserActionProof::{NoKeyInstalled, Proven, Unproven};
+
+        assert!(package_removal_allowed(Proven, false, true, false, false));
+        assert!(!package_removal_allowed(Proven, true, true, false, false));
+        assert!(!package_removal_allowed(
+            Unproven, false, true, false, false
+        ));
+        assert!(!package_removal_allowed(
+            NoKeyInstalled,
+            false,
+            false,
+            false,
+            false
+        ));
+        for (served_person, tokenless_serve) in [(true, false), (false, true)] {
+            assert!(package_removal_allowed(
+                NoKeyInstalled,
+                false,
+                false,
+                served_person,
+                tokenless_serve
+            ));
+            assert!(!package_removal_allowed(
+                NoKeyInstalled,
+                false,
+                true,
+                served_person,
+                tokenless_serve
+            ));
+            assert!(!package_removal_allowed(
+                Unproven,
+                false,
+                false,
+                served_person,
+                tokenless_serve
+            ));
+            assert!(!package_removal_allowed(
+                NoKeyInstalled,
+                true,
+                false,
+                served_person,
+                tokenless_serve
+            ));
+        }
+    }
+
     #[tokio::test]
     async fn selected_daemon_update_restores_before_releasing_ownership() {
         use sha2::Digest;
@@ -4354,6 +4437,18 @@ mod tests {
         assert!(path.starts_with(Paths::config_dir()));
         assert!(path.ends_with(Path::new("headless").join("settings.json")));
         assert!(extensions_dir().starts_with(Paths::config_dir()));
+    }
+
+    #[test]
+    fn the_existing_package_removal_route_checks_proof_before_removing() {
+        let source = include_str!("shell.rs");
+        assert!(source.contains(r#".route("/headless/brxt/uninstall", post(brxt_uninstall))"#));
+        let (_, handler) = source.split_once("async fn brxt_uninstall(").unwrap();
+        let (handler, _) = handler.split_once("\n}").unwrap();
+        let gate = handler.find("if !package_removal_allowed(").unwrap();
+        let refusal = handler.find("StatusCode::FORBIDDEN").unwrap();
+        let removal = handler.find("removal::uninstall_package(").unwrap();
+        assert!(gate < refusal && refusal < removal);
     }
 
     /// Every route the retired binary served is still served, at the same path.

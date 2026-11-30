@@ -39,7 +39,7 @@ vi.mock('./registry', async (importOriginal) => ({
 }));
 
 vi.mock('../ConfigContext', () => ({
-  useConfig: () => ({ addExtension: vi.fn() }),
+  useConfig: () => ({ addExtension: vi.fn(), getExtensions: vi.fn(async () => []) }),
   // `PrivacyBadge` reads the master switch off this same context and fails
   // loudly if the mock omits it — see the warning in `ui/PrivacyBadge.tsx`.
   usePrivacyTiersEnabled: () => true,
