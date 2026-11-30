@@ -4681,6 +4681,33 @@ impl ExtensionManager {
         tool_name.to_string()
     }
 
+    async fn authorize_requested_tool(
+        &self,
+        session_id: &str,
+        tool_call: &CallToolRequestParams,
+    ) -> Result<(String, Arc<crate::crew::CrewManager>)> {
+        // Some models strip the tool prefix, so auto-add it for known code_execution tools.
+        let prefixed_name = self.prefixed_tool_name(tool_call.name.as_ref()).await;
+        // J-P03: a preset child's fixed tools. Here because this is the choke
+        // point every path shares (the agent loop, `POST /agent/call_tool`, a
+        // Code Execution script, the coding-agent bridge), so a tool an
+        // extension added in the middle of the run, or one no list offered, is
+        // refused whoever names it.
+        if let Some(refusal) = self.tool_clamp.get().and_then(|clamp| {
+            clamp.refusal_for_extension_call(&prefixed_name, tool_call.arguments.as_ref())
+        }) {
+            anyhow::bail!(refusal);
+        }
+        // Crew: a chat a grant restricts calls only its worker tools and the checklist (gate
+        // B-1), and a Crew tool a chat is not offered is refused here as well as left off its
+        // tool list (AO-12). This is the choke point every path shares: the agent loop,
+        // `POST /agent/call_tool`, a Code Execution script and the coding-agent bridge.
+        let crew =
+            crate::agents::crew_extension::authorize_dispatch(self, session_id, &prefixed_name)
+                .await?;
+        Ok((prefixed_name, crew))
+    }
+
     /// Dispatch one tool call to the extension that owns it.
     ///
     /// Issue #56: `cap` is the capability this call was ADMITTED on, sampled
@@ -4733,26 +4760,9 @@ impl ExtensionManager {
         cap: crate::privacy::CallCapability,
         cancellation_token: CancellationToken,
     ) -> Result<ToolCallResult> {
-        // Some models strip the tool prefix, so auto-add it for known code_execution tools.
-        let prefixed_name = self.prefixed_tool_name(tool_call.name.as_ref()).await;
-        // J-P03: a preset child's fixed tools. Here because this is the choke
-        // point every path shares (the agent loop, `POST /agent/call_tool`, a
-        // Code Execution script, the coding-agent bridge), so a tool an
-        // extension added in the middle of the run, or one no list offered, is
-        // refused whoever names it.
-        if let Some(refusal) = self.tool_clamp.get().and_then(|clamp| {
-            clamp.refusal_for_extension_call(&prefixed_name, tool_call.arguments.as_ref())
-        }) {
-            anyhow::bail!(refusal);
-        }
-        // Crew: a chat a grant restricts calls only its worker tools and the checklist (gate
-        // B-1), and a Crew tool a chat is not offered is refused here as well as left off its
-        // tool list (AO-12). This is the choke point every path shares: the agent loop,
-        // `POST /agent/call_tool`, a Code Execution script and the coding-agent bridge.
-        let crew =
-            crate::agents::crew_extension::authorize_dispatch(self, session_id, &prefixed_name)
-                .await?;
-
+        let (prefixed_name, crew) = self
+            .authorize_requested_tool(session_id, &tool_call)
+            .await?;
         // Dispatch tool call based on the prefix naming convention. The client
         // and the config that authorizes it come out of ONE snapshot — see
         // `get_client_for_tool`.
