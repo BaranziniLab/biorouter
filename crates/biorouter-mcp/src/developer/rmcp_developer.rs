@@ -6103,7 +6103,7 @@ mod tests {
             let command = if cfg!(windows) {
                 "1..150 | ForEach-Object { 'Line ' + $_ }"
             } else {
-                "for i in {1..150}; do echo \"Line $i\"; done"
+                "seq 1 150 | sed 's/^/Line /'"
             };
 
             let result = server

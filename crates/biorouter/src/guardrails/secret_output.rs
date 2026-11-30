@@ -1461,7 +1461,7 @@ mod tests {
     fn op_p0_03a_new_redactions_are_idempotent() {
         let key = fake_api_key();
         let text = format!(
-            "4242 ?? S biorouterd OPENAI_API_KEY={key}\0BIOROUTER_SERVER__SECRET_KEY={}\n\
+            "4242 ?? S biorouterd OPENAI_API_KEY={key}\0BIOROUTER_SERVER__SECRET_KEY={}\0\n\
              https://tester:S3cretPassw0rd@github.com\n\
              https://figshare.com/s/0123456789abcdef0123\n\
              {{\"version\":1,\"profile_id\":\"p\",\"instance_id\":\"i\",\"pid\":1,\"key\":\"{}\"}}\n",
