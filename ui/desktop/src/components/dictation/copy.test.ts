@@ -292,10 +292,10 @@ describe('dictation copy', () => {
       'Typed into the app. The text is still on your clipboard, because Biorouter could not put back what was there.'
     );
     expect(insertRestoreMessage('cleared')).toBe(
-      'Typed into the app. Your clipboard held a password, so Biorouter cleared it instead of putting it back.'
+      'Typed into the app. Biorouter cleared the concealed item that was on your clipboard.'
     );
     expect(DICTATION_MESSAGES['MSG-INSERT-HELP']).toBe(
-      'Biorouter pastes the text into the app you are using, then puts back what was on your clipboard. A copied password is cleared, and password fields are skipped.'
+      'Biorouter pastes the text, then tries to restore your clipboard. It clears concealed items and skips pasting while macOS Secure Event Input is on.'
     );
   });
 

@@ -74,6 +74,7 @@ export function addRequestOf(fields: {
   match: DictionaryMatch | null;
   always: boolean;
   origin?: TermOrigin;
+  historyPublicConfirmed?: boolean;
 }): DictionaryAddRequest {
   const note = fields.note.trim();
   return {
@@ -83,8 +84,17 @@ export function addRequestOf(fields: {
     private: fields.private,
     ...(fields.match ? { match: fields.match } : {}),
     ...(fields.always ? { bias: 'always' as const } : {}),
-    ...(fields.origin?.kind === 'chat' ? { origin_session_id: fields.origin.sessionId } : {}),
-    ...(fields.origin?.kind === 'unresolved' ? { origin_unresolved: true } : {}),
+    ...(fields.origin?.history
+      ? {
+          origin_dictation_id: fields.origin.history.entryId,
+          ...(fields.historyPublicConfirmed ? { history_public_confirmed: true } : {}),
+          ...(fields.origin.kind === 'none' ? {} : { origin_unresolved: true }),
+        }
+      : fields.origin?.kind === 'chat'
+        ? { origin_session_id: fields.origin.sessionId }
+        : fields.origin?.kind === 'unresolved'
+          ? { origin_unresolved: true }
+          : {}),
   };
 }
 
@@ -138,7 +148,9 @@ export default function TermDialog({ mode, authority, onClose }: TermDialogProps
   );
   const [spoken, setSpoken] = useState(editing ? editing.spoken_forms.join('\n') : '');
   const [note, setNote] = useState(editing?.note ?? '');
-  const fromHistory = mode.kind === 'add' ? historyStartsPrivate(mode.origin) : null;
+  const [fromHistory, setFromHistory] = useState(
+    mode.kind === 'add' ? historyStartsPrivate(mode.origin) : null
+  );
   const initialPrivate = editing
     ? editing.tier === 'private'
     : (fromHistory ?? (mode.kind === 'add' && mode.startPrivate === true));
@@ -192,8 +204,21 @@ export default function TermDialog({ mode, authority, onClose }: TermDialogProps
       if (!editing) {
         const origin = mode.kind === 'add' ? mode.origin : undefined;
         const outcome = await addTerm(
-          addRequestOf({ written, spoken, note, private: onlyPrivate, match, always, origin })
+          addRequestOf({
+            written,
+            spoken,
+            note,
+            private: onlyPrivate,
+            match,
+            always,
+            origin,
+            historyPublicConfirmed: fromHistory === true && !onlyPrivate,
+          })
         );
+        if (!outcome.ok && outcome.error.code === 'private_history_source') {
+          setFromHistory(true);
+          setOnlyPrivate(true);
+        }
         if (!finish(outcome) || !outcome.ok) return;
         if (outcome.data.warning) {
           setSameLetters(outcome.data.warning);

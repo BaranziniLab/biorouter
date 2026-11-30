@@ -22,6 +22,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use biorouter::agents::Agent;
 use biorouter::dictation::history::{
     self, history_stamp, HistoryEntry, HistoryStore, HistoryTarget, Surface,
 };
@@ -30,7 +31,8 @@ use biorouter::dictation::{chat_reach, ChatReach, DictionaryRequest};
 use biorouter::managed::{ManagedPolicy, Rule};
 use biorouter::privacy::affiliation::{dictionary_row_institutions, InstitutionId, WriterModel};
 use biorouter::privacy::{ModelAffiliation, ProviderTier, SessionClassification};
-use biorouter::security::dictionary_store::{self, store};
+#[cfg(test)]
+use biorouter::security::dictionary_store::store;
 use chrono::{DateTime, Utc};
 
 use super::consent::CaptureConsent;
@@ -49,17 +51,15 @@ pub struct Dictation {
     pub dictionary: Option<Arc<DictionaryRequest>>,
 }
 
+pub(super) type LiveModel = (ProviderTier, Option<ModelAffiliation>);
+
 /// Where a terminal dictation's text went.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DictatedInto {
     /// Printed or copied: no chat.
     NoChat,
-    /// A chat, named by its id, with the affiliation its live agent's model states:
-    /// `None` when there is no live agent or the model states none, which reads as unknown.
-    Chat {
-        id: String,
-        model: Option<ModelAffiliation>,
-    },
+    /// A chat, whose live model is observed separately.
+    Chat { id: String },
 }
 
 impl DictatedInto {
@@ -67,9 +67,103 @@ impl DictatedInto {
     /// says which model it runs on.
     pub fn from_session(session: Option<String>) -> Self {
         match session.filter(|id| !id.trim().is_empty()) {
-            Some(id) => Self::Chat { id, model: None },
+            Some(id) => Self::Chat { id },
             None => Self::NoChat,
         }
+    }
+}
+
+#[derive(Clone)]
+struct CapturedTerms {
+    scope: BiasScope,
+    institutions: Vec<Option<Vec<String>>>,
+}
+
+#[derive(Clone)]
+pub struct BoundDestination {
+    into: DictatedInto,
+    incarnation: Option<i64>,
+    target_at_start: HistoryTarget,
+    original_terms: Option<CapturedTerms>,
+}
+
+impl DictatedInto {
+    pub async fn bind(self, agent: Option<&Agent>) -> BoundDestination {
+        let facts = match &self {
+            Self::Chat { id } => biorouter::session::SessionManager::instance()
+                .history_session_facts(id)
+                .await
+                .ok()
+                .flatten(),
+            Self::NoChat => None,
+        };
+        let mut bound = BoundDestination {
+            incarnation: facts.as_ref().map(|row| row.incarnation),
+            target_at_start: if self == Self::NoChat {
+                HistoryTarget::Outside
+            } else {
+                HistoryTarget::Unreachable
+            },
+            original_terms: None,
+            into: self,
+        };
+        if let Some(before) = facts {
+            bound.target_at_start = bound.observe_chat(before, agent).await;
+        }
+        bound
+    }
+
+    /// A retry whose original recording target can no longer be identified.
+    pub fn unbound(self) -> BoundDestination {
+        BoundDestination {
+            into: self,
+            incarnation: None,
+            target_at_start: HistoryTarget::Unreachable,
+            original_terms: None,
+        }
+    }
+}
+
+impl BoundDestination {
+    async fn current(&self) -> Option<biorouter::session::session_manager::HistorySessionFacts> {
+        let DictatedInto::Chat { id } = &self.into else {
+            return None;
+        };
+        biorouter::session::SessionManager::instance()
+            .history_session_facts(id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|row| Some(row.incarnation) == self.incarnation)
+    }
+
+    pub async fn dictionary_tier(&self) -> Option<SessionClassification> {
+        self.current().await.map(|row| row.tier)
+    }
+
+    async fn observe_chat(
+        &self,
+        before: biorouter::session::session_manager::HistorySessionFacts,
+        agent: Option<&Agent>,
+    ) -> HistoryTarget {
+        let model = live_model(agent).await;
+        let Some(after) = self.current().await else {
+            return HistoryTarget::Unreachable;
+        };
+        let mut target = chat_target(before.tier, model, before.affiliations);
+        target.include_chat_state(chat_target(after.tier, model, after.affiliations));
+        target
+    }
+
+    pub fn remember_terms(&mut self, dictionary: Option<&DictionaryRequest>) {
+        self.original_terms = Some(CapturedTerms {
+            scope: dictionary.map_or(BiasScope::Public, |d| d.eligible.history_scope()),
+            institutions: dictionary.map_or_else(Vec::new, |d| d.eligible.private_rows().to_vec()),
+        });
+    }
+
+    pub fn matches(&self, target: &DictatedInto) -> bool {
+        self.original_terms.is_some() && self.into == *target
     }
 }
 
@@ -94,50 +188,66 @@ impl Destination {
     }
 
     /// Read `into` now, from this process's session store.
-    async fn read(into: DictatedInto) -> Self {
-        let DictatedInto::Chat { id, model } = into else {
+    async fn read(mut bound: BoundDestination, agent: Option<&Agent>) -> Self {
+        let unavailable = || Self {
+            target: HistoryTarget::Unreachable,
+            session_id: None,
+            session_incarnation: None,
+        };
+        if bound.into == DictatedInto::NoChat && bound.target_at_start == HistoryTarget::Outside {
             return Self::outside();
+        }
+        if bound.target_at_start == HistoryTarget::Unreachable {
+            return unavailable();
+        }
+        let Some(before) = bound.current().await else {
+            return unavailable();
         };
-        let manager = biorouter::session::SessionManager::instance();
-        let Ok(session) = manager.get_session(&id, false).await else {
-            return Self {
-                target: HistoryTarget::Unreachable,
-                session_id: None,
-                session_incarnation: None,
-            };
+        let after = bound.observe_chat(before, agent).await;
+        if after == HistoryTarget::Unreachable {
+            return unavailable();
+        }
+        bound.target_at_start.include_chat_state(after);
+        let DictatedInto::Chat { id } = bound.into else {
+            return unavailable();
         };
-        let touched = manager.session_affiliations(&id).await;
-        let incarnation = manager.session_incarnation(&id).await.ok().flatten();
         Self {
-            target: chat_target(session.privacy_tier, model, touched),
-            session_id: incarnation.map(|_| id),
-            session_incarnation: incarnation,
+            target: bound.target_at_start,
+            session_id: Some(id),
+            session_incarnation: bound.incarnation,
         }
     }
 }
 
+pub(super) async fn live_model(agent: Option<&Agent>) -> Option<LiveModel> {
+    agent?
+        .provider()
+        .await
+        .ok()
+        .map(|provider| (provider.tier(), provider.affiliation()))
+}
+
 /// A chat the terminal could read, as a stamp target.
 ///
-/// Its reach is the stored tier, raised to private when its model states an affiliation,
-/// which only a private model does (a public model has none): a chat on a private model
-/// may still be stored Public before its first turn ratchets it. Its institutions, for a
-/// private entry, are a private dictionary row's for the same chat (O-35, P-16): those
-/// behind its model and those whose connectors it touched. A model that states no
-/// affiliation reads as unknown, which fails toward a model on this computer only, since
-/// the terminal cannot tell an unstated affiliation from an unread one. A chat stored and
-/// bound public held nothing private, so it adds none.
+/// The live provider states its tier independently of affiliation. A read private
+/// provider with no affiliation contributes no institution. A missing provider gives
+/// an unknown writer for a private chat.
 pub fn chat_target(
     stored: SessionClassification,
-    model: Option<ModelAffiliation>,
+    model: Option<LiveModel>,
     touched: anyhow::Result<BTreeSet<InstitutionId>>,
 ) -> HistoryTarget {
-    let live = model.map(|_| ProviderTier::Private);
-    let reach = chat_reach(Some(stored), live);
+    let live = model.map(|(tier, _)| tier);
+    let reach = if model.is_none() && !stored.is_private() {
+        ChatReach::Unknown
+    } else {
+        chat_reach(Some(stored), live)
+    };
     let institutions = match reach {
         ChatReach::Public => None,
         ChatReach::Private | ChatReach::Unknown => {
-            let writer = model.map_or(WriterModel::Unknown, |affiliation| {
-                WriterModel::Known(Some(affiliation))
+            let writer = model.map_or(WriterModel::Unknown, |(_, affiliation)| {
+                WriterModel::Known(affiliation)
             });
             dictionary_row_institutions(writer, touched).stored_ids()
         }
@@ -164,21 +274,27 @@ pub enum Recorded {
 
 /// Record `dictation` in this account's history, once its text is out. Only a person at
 /// this terminal holds `person`.
-pub async fn record(person: &CaptureConsent, dictation: Dictation, into: DictatedInto) -> Recorded {
+pub async fn record(
+    person: &CaptureConsent,
+    dictation: Dictation,
+    mut into: BoundDestination,
+    agent: Option<&Agent>,
+) -> Recorded {
     let _person_started_it = person;
     let policy = ManagedPolicy::load().dictation().history.clone();
     let store = history::open_history();
     if !keeps(&store, &policy) {
         return Recorded::Off;
     }
-    let destination = Destination::read(into).await;
+    let original = into.original_terms.take();
+    let destination = Destination::read(into, agent).await;
     tokio::task::spawn_blocking(move || {
         record_in(
             &store,
-            &policy,
+            || ManagedPolicy::load().dictation().history.is_allowed(),
             dictation,
             &destination,
-            || dictionary_store::open_store().view().ok(),
+            original,
             Utc::now(),
         )
     })
@@ -193,83 +309,70 @@ fn keeps(store: &HistoryStore, policy: &Rule) -> bool {
 }
 
 /// [`record`]'s work on a given store, policy, dictionary and clock, so a test needs no
-/// terminal. `dictionary_view` is read only when the dictation used a private row.
-pub fn record_in(
+/// terminal. The recording already holds the dictionary facts that admitted its rows.
+fn record_in(
     store: &HistoryStore,
-    policy: &Rule,
+    history_allowed: impl Fn() -> bool,
     dictation: Dictation,
     destination: &Destination,
-    dictionary_view: impl FnOnce() -> Option<Arc<store::StoreView>>,
+    original: Option<CapturedTerms>,
     at: DateTime<Utc>,
 ) -> Recorded {
     if dictation.text.trim().is_empty() {
         return Recorded::Empty;
     }
-    let settings = store.settings();
-    if !policy.is_allowed() || !settings.keep_history {
+    if !store.settings().keep_history {
         return Recorded::Off;
     }
-    let public_by_default = settings.public_by_default;
     let dictionary = dictation.dictionary.as_deref();
-    let scope = dictionary.map_or(BiasScope::Public, DictionaryRequest::scope);
-    let rows = private_rows(dictionary, dictionary_view);
-    let stamp = history_stamp(public_by_default, scope, &destination.target, &rows);
-    let entry = HistoryEntry {
-        id: history::store::new_entry_id(),
-        created_at: at,
-        text: dictation.text,
-        tier: stamp.tier,
-        institutions: stamp.institutions,
-        surface: dictation.surface,
-        duration_ms: dictation.duration_ms,
-        model: dictation.model,
-        private_terms: scope == BiasScope::Private,
-        session_id: destination.session_id.clone(),
-        session_incarnation: destination.session_incarnation,
-        truncated: None,
+    let CapturedTerms {
+        scope: original_scope,
+        institutions: mut rows,
+    } = original.unwrap_or(CapturedTerms {
+        scope: BiasScope::Public,
+        institutions: Vec::new(),
+    });
+    let scope = if original_scope == BiasScope::Private {
+        original_scope
+    } else {
+        dictionary.map_or(BiasScope::Public, |d| d.eligible.history_scope())
     };
-    match store.append(entry) {
-        Ok(()) => Recorded::Kept,
+    if let Some(dictionary) = dictionary {
+        rows.extend_from_slice(dictionary.eligible.private_rows());
+    }
+    let result = store.append_recording(|settings| {
+        if !history_allowed() {
+            return None;
+        }
+        let stamp = history_stamp(
+            settings.public_by_default,
+            scope,
+            &destination.target,
+            &rows,
+        );
+        Some(HistoryEntry {
+            id: history::store::new_entry_id(),
+            created_at: at,
+            text: dictation.text,
+            tier: stamp.tier,
+            institutions: stamp.institutions,
+            surface: dictation.surface,
+            duration_ms: dictation.duration_ms,
+            model: dictation.model,
+            private_terms: scope == BiasScope::Private,
+            session_id: destination.session_id.clone(),
+            session_incarnation: destination.session_incarnation,
+            truncated: None,
+        })
+    });
+    match result {
+        Ok(true) => Recorded::Kept,
+        Ok(false) => Recorded::Off,
         Err(_) => {
             tracing::warn!("dictation history entry dropped");
             Recorded::Dropped
         }
     }
-}
-
-/// The stored institutions of every private row in the dictation's bias set, each in the
-/// row's own meaning; unknown (`[]`) for a row the dictionary no longer holds or when the
-/// dictionary cannot be read. Empty when no private row was eligible.
-fn private_rows(
-    dictionary: Option<&DictionaryRequest>,
-    view: impl FnOnce() -> Option<Arc<store::StoreView>>,
-) -> Vec<Option<Vec<String>>> {
-    let ids: Vec<&str> = dictionary
-        .map(|dictionary| {
-            dictionary
-                .eligible
-                .entries()
-                .iter()
-                .filter(|entry| entry.tier.is_private())
-                .map(|entry| entry.id.as_str())
-                .collect()
-        })
-        .unwrap_or_default();
-    if ids.is_empty() {
-        return Vec::new();
-    }
-    let view = view();
-    ids.into_iter()
-        .map(|id| {
-            view.as_deref()
-                .zip(store::EntryId::parse(id))
-                .and_then(|(view, id)| view.find(&id))
-                .map_or_else(
-                    || Some(Vec::new()),
-                    |row| row.affiliation.as_ref().map(|a| a.institutions.clone()),
-                )
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -308,7 +411,7 @@ mod tests {
     }
 
     fn keep(store: &HistoryStore, d: Dictation, destination: &Destination) -> Recorded {
-        record_in(store, &Rule::Allowed, d, destination, || None, at())
+        record_in(store, || true, d, destination, None, at())
     }
 
     /// `dictate` records `terminal`, `dictate --copy` records `clipboard`, each once, with
@@ -363,10 +466,10 @@ mod tests {
         assert_eq!(
             record_in(
                 &store,
-                &forbidden,
+                || forbidden.is_allowed(),
                 dictation("EPAS1", Surface::Terminal),
                 &Destination::outside(),
-                || None,
+                None,
                 at()
             ),
             Recorded::Off
@@ -465,13 +568,17 @@ mod tests {
         assert_eq!(
             chat_target(SessionClassification::Public, None, touched()),
             HistoryTarget::Chat {
-                reach: ChatReach::Public,
-                institutions: None
+                reach: ChatReach::Unknown,
+                institutions: Some(vec![])
             },
-            "a public chat on a model that states nothing adds no institution"
+            "an unobserved model cannot make the entry public"
         );
         assert_eq!(
-            chat_target(SessionClassification::Public, Some(ucsf), touched()),
+            chat_target(
+                SessionClassification::Public,
+                Some((ProviderTier::Private, Some(ucsf))),
+                touched()
+            ),
             HistoryTarget::Chat {
                 reach: ChatReach::Private,
                 institutions: Some(vec!["stanford".into(), "ucsf".into()])
@@ -481,7 +588,7 @@ mod tests {
         assert_eq!(
             chat_target(
                 SessionClassification::Private,
-                Some(ModelAffiliation::Local),
+                Some((ProviderTier::Private, Some(ModelAffiliation::Local))),
                 Ok(BTreeSet::new())
             ),
             HistoryTarget::Chat {
@@ -489,6 +596,17 @@ mod tests {
                 institutions: None
             },
             "a local model adds none"
+        );
+        assert_eq!(
+            chat_target(
+                SessionClassification::Public,
+                Some((ProviderTier::Private, None)),
+                touched()
+            ),
+            HistoryTarget::Chat {
+                reach: ChatReach::Private,
+                institutions: Some(vec!["stanford".into()])
+            }
         );
         assert_eq!(
             chat_target(SessionClassification::Private, None, touched()),
@@ -501,7 +619,7 @@ mod tests {
         assert_eq!(
             chat_target(
                 SessionClassification::Private,
-                Some(ucsf),
+                Some((ProviderTier::Private, Some(ucsf))),
                 Err(anyhow::anyhow!("unreadable"))
             ),
             HistoryTarget::Chat {
@@ -522,8 +640,7 @@ mod tests {
         assert_eq!(
             DictatedInto::from_session(Some("20261126_3".into())),
             DictatedInto::Chat {
-                id: "20261126_3".into(),
-                model: None
+                id: "20261126_3".into()
             }
         );
     }
@@ -570,15 +687,15 @@ mod tests {
         ));
         assert_eq!(request.scope(), BiasScope::Private);
 
-        let mut rows = private_rows(Some(&request), || Some(Arc::clone(&view)));
+        let mut rows = request.eligible.private_rows().to_vec();
         rows.sort();
         assert_eq!(rows, [None, Some(vec!["ucsf".to_string()])]);
-        assert_eq!(
-            private_rows(Some(&request), || None),
-            [Some(vec![]), Some(vec![])],
-            "an unreadable dictionary is unknown"
-        );
-        assert!(private_rows(None, || panic!("no dictionary, no read")).is_empty());
+        // All-rows recognition still has a public decoder scope when enforcement is off.
+        let all = bias_set(&view, &target, standing, false);
+        assert_eq!(all.scope(), BiasScope::Public);
+        assert_eq!(all.history_scope(), BiasScope::Private);
+        // A fresh dictionary after capture cannot change these institutions.
+        drop(view);
 
         let (_root, history) = fresh();
         history
@@ -588,22 +705,34 @@ mod tests {
             })
             .unwrap();
         let mut d = dictation("EPAS1 and PHD2", Surface::Terminal);
-        d.dictionary = Some(request);
+        d.dictionary = Some(Arc::clone(&request));
         assert_eq!(
-            record_in(
-                &history,
-                &Rule::Allowed,
-                d,
-                &Destination::outside(),
-                || Some(Arc::clone(&view)),
-                at()
-            ),
+            record_in(&history, || true, d, &Destination::outside(), None, at()),
             Recorded::Kept
         );
         let entry = entries(&history).remove(0);
         assert_eq!(entry.tier, EntryTier::Private);
         assert!(entry.private_terms);
         assert_eq!(entry.institutions, Some(vec!["ucsf".to_string()]));
+
+        let mut pending = dictation("later fixture", Surface::Terminal);
+        pending.dictionary = Some(request);
+        history
+            .set_settings(SettingsChange {
+                keep_history: Some(false),
+                public_by_default: None,
+            })
+            .unwrap();
+        let changed = record_in(
+            &history,
+            || true,
+            pending,
+            &Destination::outside(),
+            None,
+            at(),
+        );
+        assert_eq!(changed, Recorded::Off);
+        assert_eq!(entries(&history).len(), 1);
     }
 
     /// `history_stamp` has one caller in this crate, this file, and `biorouter transcribe`

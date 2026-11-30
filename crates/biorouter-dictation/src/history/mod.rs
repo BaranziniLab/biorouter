@@ -279,7 +279,34 @@ impl HistoryStore {
     /// and the time to whole seconds. Refused when the history cannot be read, when the
     /// entry does not validate or its id is taken, and dropped with
     /// [`HistoryError::Busy`] when the lock does not come free within [`APPEND_BUDGET`].
-    pub fn append(&self, mut entry: HistoryEntry) -> Result<(), HistoryError> {
+    pub fn append(&self, entry: HistoryEntry) -> Result<(), HistoryError> {
+        let entry = Self::prepare_entry(entry)?;
+        self.append_locked(self.append_lock()?, entry)
+    }
+
+    /// Decide whether and how to retain a new recording with the same lock that protects
+    /// settings changes. The caller supplies its current managed permission and privacy stamp.
+    pub fn append_recording(
+        &self,
+        build: impl FnOnce(HistorySettings) -> Option<HistoryEntry>,
+    ) -> Result<bool, HistoryError> {
+        let lock = self.append_lock()?;
+        let settings = self.settings();
+        if !settings.keep_history {
+            return Ok(false);
+        }
+        let Some(entry) = build(settings) else {
+            return Ok(false);
+        };
+        self.append_locked(lock, Self::prepare_entry(entry)?)?;
+        Ok(true)
+    }
+
+    fn append_lock(&self) -> Result<HistoryLock, HistoryError> {
+        HistoryLock::within(&self.dir, APPEND_BUDGET)?.ok_or(HistoryError::Busy)
+    }
+
+    fn prepare_entry(mut entry: HistoryEntry) -> Result<HistoryEntry, HistoryError> {
         let (cut, was_cut) = cut_text(&entry.text, MAX_TEXT_BYTES);
         if was_cut {
             entry.text = cut.to_string();
@@ -287,10 +314,10 @@ impl HistoryStore {
         }
         entry.created_at = whole_seconds(entry.created_at);
         schema::validate_entry(&entry).map_err(HistoryError::Invalid)?;
+        Ok(entry)
+    }
 
-        let Some(_lock) = HistoryLock::within(&self.dir, APPEND_BUDGET)? else {
-            return Err(HistoryError::Busy);
-        };
+    fn append_locked(&self, _lock: HistoryLock, entry: HistoryEntry) -> Result<(), HistoryError> {
         let path = self.history_path();
         let current = self.fresh()?;
         if current.entries.iter().any(|e| e.id == entry.id) {
@@ -377,6 +404,17 @@ impl HistoryStore {
     /// One entry by id, whoever may see it: the caller decides.
     pub fn get(&self, id: &str) -> Result<Option<HistoryEntry>, HistoryError> {
         Ok(self.view()?.entries.iter().find(|e| e.id == id).cloned())
+    }
+
+    /// Keep a selected source stable while a dictionary write records the user's choice.
+    pub fn with_entry_locked<T>(
+        &self,
+        id: &str,
+        apply: impl FnOnce(Option<&HistoryEntry>) -> T,
+    ) -> Result<T, HistoryError> {
+        let _lock = self.append_lock()?;
+        let entry = self.get(id)?;
+        Ok(apply(entry.as_ref()))
     }
 
     /// Delete the named entries `admits` lets the caller touch; the others are skipped as

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getSession } from '../../api';
 import type { DictionaryAuthority } from '../../api';
 import { toastError } from '../../toasts';
@@ -25,6 +25,7 @@ export async function startsPrivate(
   origin: TermOrigin,
   readTier: (sessionId: string) => Promise<string | null> = readChatTier
 ): Promise<boolean> {
+  if (origin.history) return origin.history.tier === 'private';
   if (origin.kind === 'none') return false;
   if (origin.kind === 'unresolved') return true;
   const tier = await readTier(origin.sessionId);
@@ -48,10 +49,13 @@ export async function readChatTier(sessionId: string): Promise<string | null> {
 /** What the door needs to open a dialog, before the dialog itself. */
 export async function prepareAddFromMenu(
   payload: DictionaryAddTermPayload,
-  deps: OriginDeps & { readTier?: (sessionId: string) => Promise<string | null> } = {}
+  deps: OriginDeps & {
+    selected?: TermOrigin;
+    readTier?: (sessionId: string) => Promise<string | null>;
+  } = {}
 ): Promise<Extract<TermDialogMode, { kind: 'add' }>> {
   // The point is read at once: the layout can change while the tier is read.
-  const origin = originAt(payload.x, payload.y, deps);
+  const origin = deps.selected ?? originAt(payload.x, payload.y, deps);
   const startPrivate = await startsPrivate(origin, deps.readTier);
   return { kind: 'add', text: payload.text, origin, startPrivate };
 }
@@ -89,11 +93,32 @@ export default function DictionaryTermDoor() {
   const [opened, setOpened] = useState(0);
   const offer = useSyncExternalStore(subscribeDictationStatus, dictionaryOffer, unknownOffer);
 
+  const selection = useRef<{ x: number; y: number; origin: TermOrigin } | null>(null);
+  useEffect(() => {
+    const capture = (event: MouseEvent) => {
+      const x = Math.round(event.clientX);
+      const y = Math.round(event.clientY);
+      const target = event.target;
+      selection.current = {
+        x,
+        y,
+        origin: originAt(x, y, {
+          elementAt: () => (target instanceof Element ? target : null),
+        }),
+      };
+    };
+    document.addEventListener('contextmenu', capture, true);
+    return () => document.removeEventListener('contextmenu', capture, true);
+  }, []);
   const open = useCallback(async (payload: DictionaryAddTermPayload) => {
+    const selected = selection.current;
+    selection.current = null;
+    if (!selected || selected.x !== payload.x || selected.y !== payload.y) return;
+    const origin = selected.origin;
     // Each read fails toward the dialog: no authority leaves the daemon to refuse what it
     // must, and no status leaves the policy to the daemon too.
     const [next, settings, status] = await Promise.all([
-      prepareAddFromMenu(payload),
+      prepareAddFromMenu(payload, { selected: origin }),
       loadDictionarySettings().catch(() => null),
       ensureDictationStatus().catch(() => null),
     ]);

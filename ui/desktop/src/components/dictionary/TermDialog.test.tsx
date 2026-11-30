@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatGroupsState } from '../chatGroups/chatGroupsTypes';
@@ -207,32 +207,50 @@ describe('where a word came from', () => {
 
 describe('a word taken from a dictation (history-design.md 10.6)', () => {
   it('names the dictation’s verified chat, an unresolved chat, or none, by tier and surface', () => {
-    expect(historyEntryOrigin({ tier: 'private', sessionId: 'c1', surface: 'composer' })).toEqual({
+    expect(
+      historyEntryOrigin({
+        entryId: 'dch_fixture',
+        tier: 'private',
+        sessionId: 'c1',
+        surface: 'composer',
+      })
+    ).toEqual({
       kind: 'chat',
       sessionId: 'c1',
-      history: { tier: 'private' },
+      history: { entryId: 'dch_fixture', tier: 'private' },
     });
     // A composer or a terminal that names no chat: a chat gone, reissued, unlisted, or never saved.
     for (const surface of ['composer', 'terminal'] as const) {
-      expect(historyEntryOrigin({ tier: 'private', sessionId: null, surface })).toEqual({
+      expect(
+        historyEntryOrigin({ entryId: 'dch_fixture', tier: 'private', sessionId: null, surface })
+      ).toEqual({
         kind: 'unresolved',
-        history: { tier: 'private' },
+        history: { entryId: 'dch_fixture', tier: 'private' },
       });
     }
     for (const surface of ['crew', 'clipboard', 'other_app', 'app_preview'] as const) {
-      expect(historyEntryOrigin({ tier: 'private', surface })).toEqual({
+      expect(historyEntryOrigin({ entryId: 'dch_fixture', tier: 'private', surface })).toEqual({
         kind: 'none',
-        history: { tier: 'private' },
+        history: { entryId: 'dch_fixture', tier: 'private' },
       });
     }
-    expect(historyEntryOrigin({ tier: 'public', sessionId: 'c2', surface: 'composer' })).toEqual({
+    expect(
+      historyEntryOrigin({
+        entryId: 'dch_fixture',
+        tier: 'public',
+        sessionId: 'c2',
+        surface: 'composer',
+      })
+    ).toEqual({
       kind: 'chat',
       sessionId: 'c2',
-      history: { tier: 'public' },
+      history: { entryId: 'dch_fixture', tier: 'public' },
     });
-    expect(historyEntryOrigin({ tier: 'public', surface: 'composer' })).toEqual({
+    expect(
+      historyEntryOrigin({ entryId: 'dch_fixture', tier: 'public', surface: 'composer' })
+    ).toEqual({
       kind: 'none',
-      history: { tier: 'public' },
+      history: { entryId: 'dch_fixture', tier: 'public' },
     });
   });
 
@@ -242,12 +260,15 @@ describe('a word taken from a dictation (history-design.md 10.6)', () => {
     expect(at('history-private-in-public-chat')).toEqual({
       kind: 'chat',
       sessionId: 'public-chat',
-      history: { tier: 'private' },
+      history: { entryId: 'dch_1', tier: 'private' },
     });
-    expect(at('history-private-elsewhere')).toEqual({ kind: 'none', history: { tier: 'private' } });
+    expect(at('history-private-elsewhere')).toEqual({
+      kind: 'none',
+      history: { entryId: 'dch_3', tier: 'private' },
+    });
     expect(at('history-unknown-tier')).toEqual({
       kind: 'unresolved',
-      history: { tier: 'private' },
+      history: { entryId: 'dch_4', tier: 'private' },
     });
   });
 
@@ -258,6 +279,7 @@ describe('a word taken from a dictation (history-design.md 10.6)', () => {
           kind: 'add',
           text: 'VHL',
           origin: historyEntryOrigin({
+            entryId: 'dch_fixture',
             tier: 'public',
             sessionId: 'private-chat',
             surface: 'composer',
@@ -281,10 +303,12 @@ describe('a word taken from a dictation (history-design.md 10.6)', () => {
     };
     page();
     render(<DictionaryTermDoor />);
-    document.elementFromPoint = vi.fn(() =>
-      document.getElementById('history-private-in-public-chat')
-    );
+    const selected = document.getElementById('history-private-in-public-chat')!;
+    fireEvent.contextMenu(selected, { clientX: 10, clientY: 10 });
+    selected.remove();
+    document.elementFromPoint = vi.fn(() => document.body);
     await act(async () => deliver!({ text: 'EPAS1', x: 10, y: 10 }));
+    expect(api.getSession).not.toHaveBeenCalled();
     const box = await screen.findByTestId('dictionary-term-private');
     expect(box).toBeChecked();
     await userEvent.click(box);
@@ -297,11 +321,46 @@ describe('a word taken from a dictation (history-design.md 10.6)', () => {
     expect(api.addDictionaryEntry.mock.calls[0][0].body).toMatchObject({
       written: 'EPAS1',
       private: true,
-      origin_session_id: 'public-chat',
+      origin_dictation_id: 'dch_1',
+      origin_unresolved: true,
     });
   });
 
-  it('sends no origin for a private dictation outside any chat', () => {
+  it('asks for an explicit public choice when the selected public dictation becomes private', async () => {
+    api.addDictionaryEntry.mockResolvedValueOnce({
+      response: { ok: false, status: 409 },
+      error: {
+        code: 'private_history_source',
+        message: DICTIONARY_MESSAGES['MSG-PUBLICIZE-WARN-HISTORY'],
+      },
+    });
+    render(
+      <TermDialog
+        mode={{
+          kind: 'add',
+          text: 'Fixture',
+          origin: { kind: 'none', history: { entryId: 'dch_fixture', tier: 'public' } },
+        }}
+        authority={null}
+        onClose={vi.fn()}
+      />
+    );
+    await userEvent.click(screen.getByTestId('dictionary-term-save'));
+    const box = screen.getByTestId('dictionary-term-private');
+    await waitFor(() => expect(box).toBeChecked());
+    expect(api.addDictionaryEntry.mock.calls[0][0].body.history_public_confirmed).toBeUndefined();
+    await userEvent.click(box);
+    expect(screen.getByTestId('dictionary-term-private-help')).toHaveTextContent(
+      DICTIONARY_MESSAGES['MSG-PUBLICIZE-WARN-HISTORY']
+    );
+    await userEvent.click(screen.getByTestId('dictionary-term-save'));
+    expect(api.addDictionaryEntry.mock.calls[1][0].body).toMatchObject({
+      private: false,
+      history_public_confirmed: true,
+    });
+  });
+
+  it('sends the History entry for a private dictation outside any chat', () => {
     expect(
       addRequestOf({
         written: 'HIF1A',
@@ -310,9 +369,18 @@ describe('a word taken from a dictation (history-design.md 10.6)', () => {
         private: true,
         match: null,
         always: false,
-        origin: historyEntryOrigin({ tier: 'private', surface: 'clipboard' }),
+        origin: historyEntryOrigin({
+          entryId: 'dch_fixture',
+          tier: 'private',
+          surface: 'clipboard',
+        }),
       })
-    ).toEqual({ written: 'HIF1A', spoken_forms: [], private: true });
+    ).toEqual({
+      written: 'HIF1A',
+      spoken_forms: [],
+      private: true,
+      origin_dictation_id: 'dch_fixture',
+    });
   });
 });
 
@@ -549,7 +617,8 @@ describe('the context menu door', () => {
   });
 
   async function pick(target: HTMLElement, text: string) {
-    document.elementFromPoint = vi.fn(() => target);
+    document.elementFromPoint = vi.fn(() => document.body);
+    fireEvent.contextMenu(target, { clientX: 120, clientY: 340 });
     await act(async () => deliver!({ text, x: 120, y: 340 }));
   }
 
@@ -559,7 +628,7 @@ describe('the context menu door', () => {
     await pick(inPrivatePane, 'EPAS1');
     expect(await screen.findByTestId('dictionary-term-written')).toHaveValue('EPAS1');
     expect(screen.getByTestId('dictionary-term-private')).toBeChecked();
-    expect(document.elementFromPoint).toHaveBeenCalledWith(120, 340);
+    expect(document.elementFromPoint).not.toHaveBeenCalled();
     await userEvent.click(screen.getByTestId('dictionary-term-save'));
     await waitFor(() => expect(api.addDictionaryEntry).toHaveBeenCalled());
     expect(api.addDictionaryEntry.mock.calls[0][0].body).toMatchObject({

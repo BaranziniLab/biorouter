@@ -169,12 +169,12 @@ export const DICTATION_MESSAGES = {
   'MSG-INSERT-NO-PERMISSION':
     'Copied, because Biorouter is not allowed to type into other apps. Allow it in Settings > Models > Speech models.',
   'MSG-INSERT-SECURE':
-    'A password field had focus, so Biorouter did not type there. The text is on the clipboard.',
+    'macOS Secure Event Input was on. Biorouter put the text on the clipboard.',
   'MSG-INSERT-TARGET-CHANGED':
     'You switched apps before the text was ready, so Biorouter copied it. Paste with <key>.',
   'MSG-INSERT-FAILED': 'Biorouter could not type the text, so it copied it. Paste with <key>.',
   'MSG-INSERT-HELP':
-    'Biorouter pastes the text into the app you are using, then puts back what was on your clipboard. A copied password is cleared, and password fields are skipped.',
+    'Biorouter pastes the text, then tries to restore your clipboard. It clears concealed items and skips pasting while macOS Secure Event Input is on.',
   'MSG-INSERT-PERMISSION':
     'Allow Biorouter in Privacy & Security > Accessibility so it can type into other apps.',
   // After a paste that worked, what the helper could not put back on the clipboard (DD-102,
@@ -184,7 +184,7 @@ export const DICTATION_MESSAGES = {
   'MSG-INSERT-CLIPBOARD-KEPT':
     'Typed into the app. The text is still on your clipboard, because Biorouter could not put back what was there.',
   'MSG-INSERT-PASSWORD-CLEARED':
-    'Typed into the app. Your clipboard held a password, so Biorouter cleared it instead of putting it back.',
+    'Typed into the app. Biorouter cleared the concealed item that was on your clipboard.',
   'MSG-CHORD-HELP':
     'In a message box, tap <chord> to start or stop, or hold it to talk. Windows and Linux do not let apps see the fn key, so Biorouter uses this key combination here.',
   'MSG-SHORTCUT-HELP':
@@ -342,6 +342,8 @@ export const DICTATION_LABELS = {
   announceRecording: 'Recording',
   announceTranscribing: 'Transcribing',
   announceInserted: 'Inserted',
+  copied: 'Copied',
+  copyFailed: 'The clipboard did not keep the text.',
   /** The titles of the two MSG-PRIVATE-DRAFT questions; the catalog gives their sentences. */
   privateDraftTitle: 'Send to a public model?',
   privateDraftSwitchTitle: 'Switch to a public model?',

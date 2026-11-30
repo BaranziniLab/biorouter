@@ -25,7 +25,7 @@ use objc2_foundation::{NSArray, NSData, NSString};
 
 pub use crate::protocol::RestoreOutcome;
 use crate::protocol::{
-    restored, should_restore, snapshot_restorable, Restored, ACCESS_BEHAVIOR_ALWAYS_DENY,
+    restored, should_restore, snapshot_restorable, Refusal, Restored, ACCESS_BEHAVIOR_ALWAYS_DENY,
     CONCEALED_TYPE, MAX_SNAPSHOT_BYTES, TRANSIENT_TYPE,
 };
 
@@ -162,52 +162,88 @@ fn item_with_text(text: &str) -> Option<Retained<NSPasteboardItem>> {
     ok.then_some(item)
 }
 
-/// Put `text` on `pasteboard` as its only item, marked transient and concealed so clipboard
-/// managers leave it out, and kept to this Mac so Universal Clipboard does not send it on.
-pub fn write_transient_text(pasteboard: &NSPasteboard, text: &str) -> Written {
-    // The count after the clear is the one the helper owns: `writeObjects` does not change it,
-    // which `the_count_kept_is_the_count_after_the_write` measures, so reading it here leaves no
-    // gap in which another app's copy could be taken for the helper's own.
+/// Refuse to use a board once another process has claimed it.
+pub fn require_owner(pasteboard: &NSPasteboard, expected: isize) -> Result<(), Refusal> {
+    if should_restore(expected, pasteboard.changeCount()) {
+        Ok(())
+    } else {
+        Err(Refusal::ClipboardChanged)
+    }
+}
+
+/// Publish the transient, concealed, current-host-only text while this is still the snapshotted board.
+pub fn write_transient_text(
+    pasteboard: &NSPasteboard,
+    text: &str,
+    original: isize,
+    before_write: impl FnOnce() -> Result<(), Refusal>,
+) -> Result<Written, Refusal> {
+    let item = item_with_text(text).ok_or(Refusal::Failed)?;
+    let items = NSArray::from_retained_slice(&[ProtocolObject::from_retained(item)]);
+    require_owner(pasteboard, original)?;
+    before_write()?;
     let count =
         pasteboard.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
-    let ok = item_with_text(text).is_some_and(|item| {
-        let items = NSArray::from_retained_slice(&[ProtocolObject::from_retained(item)]);
-        pasteboard.writeObjects(&items)
-    });
-    Written { count, ok }
+    require_owner(pasteboard, count)?;
+    let ok = pasteboard.writeObjects(&items);
+    Ok(Written { count, ok })
 }
 
 /// Put `snapshot` back on `pasteboard`, only if the pasteboard still holds what the helper wrote
 /// (its change count is still `written.count`). An empty snapshot of a readable pasteboard clears
 /// the text, and so does a concealed one, which is never refilled.
 pub fn restore(pasteboard: &NSPasteboard, snapshot: Snapshot, written: Written) -> RestoreOutcome {
-    if !should_restore(written.count, pasteboard.changeCount()) {
+    restore_with(
+        pasteboard,
+        snapshot,
+        written,
+        |item, data, kind| item.setData_forType(data, kind),
+        |board| board.clearContents(),
+    )
+}
+
+fn restore_with(
+    pasteboard: &NSPasteboard,
+    snapshot: Snapshot,
+    written: Written,
+    mut set_representation: impl FnMut(&NSPasteboardItem, &NSData, &NSString) -> bool,
+    clear: impl FnOnce(&NSPasteboard) -> isize,
+) -> RestoreOutcome {
+    if require_owner(pasteboard, written.count).is_err() {
+        return RestoreOutcome::Moved;
+    }
+    if !snapshot.restorable && !snapshot.concealed {
+        return RestoreOutcome::NotRead;
+    }
+    let mut refused = false;
+    let mut items: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = Vec::new();
+    for saved in &snapshot.items {
+        let item = NSPasteboardItem::new();
+        let mut has_data = false;
+        for (kind, data) in saved {
+            if set_representation(&item, data, kind) {
+                has_data = true;
+            } else {
+                refused = true;
+            }
+        }
+        if has_data {
+            items.push(ProtocolObject::from_retained(item));
+        }
+    }
+    let items = NSArray::from_retained_slice(&items);
+    if require_owner(pasteboard, written.count).is_err() {
+        return RestoreOutcome::Moved;
+    }
+    let cleared = clear(pasteboard);
+    if require_owner(pasteboard, cleared).is_err() {
         return RestoreOutcome::Moved;
     }
     if snapshot.concealed {
-        pasteboard.clearContents();
         return RestoreOutcome::Cleared;
     }
-    if !snapshot.restorable {
-        return RestoreOutcome::NotRead;
-    }
-    pasteboard.clearContents();
-    if snapshot.items.is_empty() {
-        return RestoreOutcome::Restored;
-    }
-    let items: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = snapshot
-        .items
-        .iter()
-        .map(|saved| {
-            let item = NSPasteboardItem::new();
-            for (kind, data) in saved {
-                // A type the pasteboard refuses is skipped; the rest still go back.
-                item.setData_forType(data, kind);
-            }
-            ProtocolObject::from_retained(item)
-        })
-        .collect();
-    if pasteboard.writeObjects(&NSArray::from_retained_slice(&items)) {
+    let wrote = items.count() == 0 || pasteboard.writeObjects(&items);
+    if wrote && !refused {
         RestoreOutcome::Restored
     } else {
         RestoreOutcome::Failed
@@ -223,6 +259,10 @@ pub fn put_back(pasteboard: &NSPasteboard, snapshot: Snapshot, written: Written)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write_transient_text(board: &NSPasteboard, text: &str) -> Written {
+        super::write_transient_text(board, text, board.changeCount(), || Ok(())).unwrap()
+    }
     use crate::protocol::Restored;
     use objc2::msg_send;
     use objc2::rc::autoreleasepool;
@@ -571,6 +611,50 @@ mod tests {
             let written = write_transient_text(&pasteboard, "dictated");
             assert_eq!(put_back(&pasteboard, kept, written), Restored::All);
             assert!(contents(&pasteboard).is_empty());
+        });
+    }
+
+    #[test]
+    fn an_intervening_copy_survives_both_restore_boundaries() {
+        autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            for after_clear in [false, true] {
+                let kind = NSString::from_str("public.utf8-plain-text");
+                put(&board, &[&[(&kind, b"first")]]);
+                let saved = snapshot(&board);
+                let written = write_transient_text(&board, "fixture");
+                let newer = || put(&board, &[&[(&kind, b"newer")]]);
+                let result = restore_with(
+                    &board,
+                    saved,
+                    written,
+                    |item, data, ty| {
+                        if !after_clear {
+                            newer();
+                        }
+                        item.setData_forType(data, ty)
+                    },
+                    |board| {
+                        let count = board.clearContents();
+                        if after_clear {
+                            newer();
+                        }
+                        count
+                    },
+                );
+                assert_eq!(result, RestoreOutcome::Moved);
+                assert_eq!(the_text(&board).as_deref(), Some("newer"));
+            }
+            let saved = snapshot(&board);
+            let written = write_transient_text(&board, "fixture");
+            let refused = restore_with(
+                &board,
+                saved,
+                written,
+                |_, _, _| false,
+                |board| board.clearContents(),
+            );
+            assert_eq!(restored(refused, false), Restored::Partial);
         });
     }
 

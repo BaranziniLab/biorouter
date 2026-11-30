@@ -262,11 +262,10 @@ import {
 import type { ImportConfirmationText } from './browser/chromeImport/confirm';
 import { heicToPng } from './utils/heicConvert';
 import {
-  embeddedViewHasFocusedField,
+  captureEmbeddedDictationTarget,
   focusedEmbeddedViewId,
-  insertIntoEmbeddedFocusedField,
   managedAppHasFocusedField,
-  insertIntoManagedAppFocusedField,
+  type EmbeddedDictationTarget,
 } from './utils/embeddedBrowser';
 import {
   DEFAULT_ANYWHERE_SETTINGS,
@@ -274,11 +273,14 @@ import {
   INITIAL_ANYWHERE_STATE,
   REVIEW_TEXT_MS,
   anywhereClipboardTarget,
+  copyAndVerify,
+  copyShownReview,
   anywhereSurface,
   capturesInsertTarget,
   captureWindowStaysWarm,
   defaultInsertSettings,
   deliverAnywhereTranscript,
+  deliverPreviewTranscript,
   dictationTestSeams,
   heldLastDictation,
   historyBroadcastDelay,
@@ -320,7 +322,6 @@ import {
   namesTextInsertTestPasteboard,
   textInsertHelperArgs,
   textInsertHelperPath,
-  type InsertResult,
 } from './utils/textInsertHelper';
 import {
   defaultFnKeySettings,
@@ -3683,7 +3684,7 @@ function isDictationSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMain
 // The dictation test seams (DESIGN 3.12), read once and only in an unpackaged app: the fn trace,
 // a file in place of the clipboard, and the insert log. `dictationTestSeams` answers "none" for a
 // packaged app whatever its environment holds, and main spells none of the variables itself.
-const dictationSeams = dictationTestSeams(app, process.env);
+const dictationSeams = dictationTestSeams(app, process.env, path.isAbsolute);
 // A run that names a test pasteboard for the insertion helper (unpackaged only) is a live test:
 // the helper posts no paste then, and the copy paths write no clipboard unless the clipboard
 // seam names a file (`anywhereClipboard`).
@@ -3704,6 +3705,7 @@ let anywherePendingStart: {
   privateConfirmed: boolean;
   generation: number;
   pressedAtEpochMs: number;
+  awaitingRemoteConsent: boolean;
   settingsRevision: number;
   /** Where the text goes, for the dictation history; settled before the page gets its start. */
   surface: AnywhereSurface;
@@ -3715,7 +3717,9 @@ let anywherePendingStart: {
  */
 let anywhereStopWhenStarted: number | null = null;
 let anywhereGeneration = 0;
+let externalPaste: AbortController | null = null;
 let anywhereCaptureOpening: Promise<BrowserWindow | null> | null = null;
+let anywhereReviewOpening: Promise<BrowserWindow | null> | null = null;
 let anywhereCaptureIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let anywhereCaptureBlocker: number | null = null;
 let anywhereStartSentGeneration: number | null = null;
@@ -3736,7 +3740,10 @@ let anywhereReviewRevision = 0;
 let anywhereReviewMessage = '';
 let anywhereReviewPrivateChoice: ((include: boolean | null) => void) | null = null;
 let anywhereReviewTimer: ReturnType<typeof setTimeout> | null = null;
-let anywherePreviewTarget: AnywherePreviewTarget | null = null;
+let anywherePreviewTarget: EmbeddedDictationTarget | null = null;
+let anywhereGuestCancellation: Promise<boolean> | null = null;
+let anywhereGuestDelivery: { target: EmbeddedDictationTarget; held: LastDictation } | null = null;
+let anywhereFinishedGeneration: number | null = null;
 // A failed tray or shortcut dictation whose recording the capture page keeps for **Retry**
 // (owner decision, 2026-11-13; `keepsFailedRecording`), as the composer keeps one. Main owns the
 // hold: it ends at `HELD_FOR_RETRY_MS`, when Retry runs, when the card closes or shows something
@@ -3745,6 +3752,7 @@ let anywherePreviewTarget: AnywherePreviewTarget | null = null;
 let anywhereHeld: {
   generation: number;
   source: AnywhereSource;
+  expiresAt: number;
   timer: ReturnType<typeof setTimeout>;
 } | null = null;
 // Whether the card's current sentence is the failure the held recording belongs to.
@@ -3857,12 +3865,12 @@ function captureStaysWarm(): boolean {
 }
 
 /** Keep a failed recording for **Retry** until `HELD_FOR_RETRY_MS` passes. */
-function holdAnywhereRecording(generation: number, source: AnywhereSource) {
+function holdAnywhereRecording(generation: number, source: AnywhereSource, expiresAt: number) {
   dropAnywhereHeld();
   const timer = setTimeout(() => {
     if (anywhereHeld?.timer === timer) endAnywhereHold();
-  }, HELD_FOR_RETRY_MS);
-  anywhereHeld = { generation, source, timer };
+  }, Math.max(0, expiresAt - Date.now()));
+  anywhereHeld = { generation, source, expiresAt, timer };
 }
 
 /** Drop a held recording: the capture page zeroes the audio, and an idle window may close. */
@@ -3910,21 +3918,20 @@ function clearLastDictation() {
  * to the clipboard (or its test file). A copy the clipboard did not keep shows on the review card.
  */
 function copyLastDictation() {
-  const text = lastDictationBeforeExpiry(lastDictation, Date.now());
-  if (text === null) {
+  const held = lastDictation;
+  const text = lastDictationBeforeExpiry(held, Date.now());
+  if (!held || text === null) {
     clearLastDictation();
     return;
   }
-  const board = anywhereClipboard();
-  board.write(text);
-  if (board.read() === text)
+  if (copyDictationToClipboard(text))
     notifyAnywhere(
       dictationMessage('MSG-CLIPBOARD-COPIED', {
         n: String(wordCount(text)),
         key: anywherePasteKey(),
       })
     );
-  else void showAnywhereReview(REVIEW_COPY_FAILED, text);
+  else void showAnywhereRecovery(REVIEW_COPY_FAILED, held, () => lastDictation === held);
 }
 
 /**
@@ -4140,7 +4147,7 @@ async function createAnywhereWindow(
   const win = new BrowserWindow({
     width: hidden ? 1 : 480,
     height: hidden ? 1 : 300,
-    show: !hidden,
+    show: false,
     focusable: !hidden,
     skipTaskbar: hidden,
     // The card's canvas before its page paints, in main's appearance (DD-99), so it never shows
@@ -4203,30 +4210,43 @@ async function createAnywhereWindow(
       dropAnywhereHeld();
     }
   });
-  const url = rendererEntryUrl();
-  url.hash = `/${hash}`;
-  await win.loadURL(formatUrl(url));
-  return win;
+  try {
+    const url = rendererEntryUrl();
+    url.hash = `/${hash}`;
+    await win.loadURL(formatUrl(url));
+    return win;
+  } catch {
+    if (!win.isDestroyed()) win.close();
+    return null;
+  }
 }
 
 /**
  * What main lends `deliverAnywhereTranscript` for one finished dictation: the insertion helper,
  * the clipboard (or its test file), notifications and the review card.
  */
-function anywhereDelivery(): AnywhereDelivery {
+function anywhereDelivery(current: () => boolean): AnywhereDelivery {
   const board = anywhereClipboard();
   const host =
     (anywhereCaptureWindow && windowDaemons.get(anywhereCaptureWindow.id)?.baseUrl) ||
     'this computer';
   return {
-    insert: (pid, text) =>
-      textInsertService
-        ? textInsertService.insert(pid, text)
-        : Promise.resolve<InsertResult>({ ok: false, reason: 'failed' }),
+    insert: async (pid, text) => {
+      if (!textInsertService || !current()) return { ok: false, reason: 'failed' };
+      const attempt = new AbortController();
+      externalPaste = attempt;
+      try {
+        return await textInsertService.insert(pid, text, attempt.signal);
+      } finally {
+        if (externalPaste === attempt) externalPaste = null;
+      }
+    },
     write: board.write,
     read: board.read,
     notify: notifyAnywhere,
-    review: (message, text) => void showAnywhereReview(message, text),
+    review: async (message, text) => {
+      await showAnywhereRecovery(message, text ? heldLastDictation(text, Date.now()) : null, current);
+    },
     pasteKey: anywherePasteKey(),
     oldBackendMessage: `The Biorouter service on ${host} is a version without local dictation. Update it to ${app.getVersion()} or later, or turn off Use external server in Settings > App.`,
     log: dictationSeams.insertLog === null ? undefined : appendInsertLog,
@@ -4238,46 +4258,86 @@ function anywhereDelivery(): AnywhereDelivery {
  * into a managed app preview only; fn's route (`anyView`) also into an in-app browser tab. When the
  * field is gone the review card holds the text.
  */
-async function insertIntoAnywherePreview(target: AnywherePreviewTarget, text: string) {
-  const inserted = target.anyView
-    ? await insertIntoEmbeddedFocusedField(target.owner, target.viewId, text)
-    : await insertIntoManagedAppFocusedField(target.owner, target.viewId, text);
-  appendInsertLog({
-    route: 'app_preview',
-    method: 'embedded',
-    bundle: null,
-    result: inserted ? 'inserted' : 'refused',
-    chars: text.length,
-  });
-  if (!inserted)
-    void showAnywhereReview(
-      "Click into the application's text field, then use Dictate into this application.",
-      text
-    );
+async function insertIntoAnywherePreview(
+  target: EmbeddedDictationTarget,
+  text: string,
+  current: () => boolean
+) {
+  const delivery = { target, held: heldLastDictation(text, Date.now()) };
+  anywhereGuestDelivery = delivery;
+  try {
+    await deliverPreviewTranscript(text, current, {
+      insert: target.insert,
+      log: appendInsertLog,
+      review: () =>
+        showAnywhereRecovery(
+          "Biorouter could not confirm the full insertion. Check the field before using the text on this card.",
+          delivery.held,
+          current
+        ),
+    });
+  } finally {
+    if (anywhereGuestDelivery === delivery) anywhereGuestDelivery = null;
+  }
+}
+
+async function showAnywhereRecovery(
+  message: string,
+  held: LastDictation | null,
+  current: () => boolean
+): Promise<void> {
+  const shown = await showAnywhereReview(message, held?.text, false, false, current, held?.expiresAt)
+    .catch(() => false);
+  if (shown || !current()) return;
+  if (held && held.expiresAt > Date.now() && tray) {
+    holdLastDictation(held);
+    notifyAnywhere('The dictation review could not open. Use Copy last dictation in the tray.');
+  } else {
+    notifyAnywhere('The dictation review could not open.');
+  }
 }
 
 async function showAnywhereReview(
   message: string,
   text: string | null = null,
   confirmPrivate = false,
-  retry = false
-) {
+  retry = false,
+  current: () => boolean = () => true,
+  expiresAt = Date.now() + REVIEW_TEXT_MS
+): Promise<boolean> {
+  if (!current()) return false;
   // **Retry** belongs to the one failure it was shown for: anything else the card shows next
   // takes it away, and with it the held recording, which nothing could then reach.
   anywhereReviewRetry = retry;
   if (!retry) dropAnywhereHeld();
   clearAnywhereReview();
+  const openingRevision = anywhereReviewRevision;
+  if (!anywhereReviewWindow || anywhereReviewWindow.isDestroyed() || anywhereReviewOpening) {
+    anywhereReviewOpening ??= createAnywhereWindow('dictation-review').finally(() => {
+      anywhereReviewOpening = null;
+    });
+    const opened = await anywhereReviewOpening.catch(() => null);
+    if (!opened || opened.isDestroyed()) {
+      if (confirmPrivate && openingRevision === anywhereReviewRevision) {
+        const resolve = anywhereReviewPrivateChoice;
+        anywhereReviewPrivateChoice = null;
+        resolve?.(null);
+      }
+      return false;
+    }
+  }
+  if (!current() || openingRevision !== anywhereReviewRevision || (text && expiresAt <= Date.now()))
+    return false;
   anywhereReviewText = text;
-  anywhereReviewExpiresAt = text ? Date.now() + REVIEW_TEXT_MS : null;
+  anywhereReviewExpiresAt = text ? expiresAt : null;
   anywhereReviewMessage = message;
   anywhereReviewRevision += 1;
   if (!confirmPrivate) anywhereReviewPrivateChoice = null;
-  if (text) anywhereReviewTimer = setTimeout(clearAnywhereReview, REVIEW_TEXT_MS);
-  if (!anywhereReviewWindow || anywhereReviewWindow.isDestroyed())
-    anywhereReviewWindow = await createAnywhereWindow('dictation-review');
+  if (text) anywhereReviewTimer = setTimeout(clearAnywhereReview, expiresAt - Date.now());
   anywhereReviewWindow?.show();
   anywhereReviewWindow?.focus();
   anywhereReviewWindow?.webContents.send('dictation:anywhere:review', anywhereReviewPayload());
+  return true;
 }
 
 async function promptAnywherePrivateTerms(): Promise<boolean | null> {
@@ -4367,7 +4427,8 @@ async function acknowledgeAnywhereViewer(win: BrowserWindow, keyValue: string): 
 
 async function confirmAnywhereRemote(
   backend: AnywhereBackendIdentity,
-  stillCurrent: () => boolean
+  stillCurrent: () => boolean,
+  requestConsent: () => boolean
 ): Promise<string | null> {
   if (backend.managed) return '';
   if (!backend.url) return null;
@@ -4397,6 +4458,7 @@ async function confirmAnywhereRemote(
   }
   if (!stillCurrent() || !sameAnywhereBackend(backend) || !laptopDictationCaptureAllowed())
     return null;
+  if (!requestConsent()) return null;
   const options = {
     type: 'warning' as const,
     message: dictationMessage('MSG-DISCLOSE-REMOTE', { host: address.host }),
@@ -4436,6 +4498,7 @@ async function startAnywhere(
   /** fn down began this start: while it answers true for its generation, a refusal is silent. */
   quiet?: (generation: number) => boolean
 ) {
+  if (anywhereGuestCancellation || textInsertService?.cancellingPaste()) return false;
   const switchOn = anywhereSettings.enabled && !anywhereOffRequested;
   if (source === 'shortcut' && !switchOn) return false;
   const pressedAtEpochMs = performance.timeOrigin + performance.now();
@@ -4476,6 +4539,13 @@ async function startAnywhere(
   if (!canStartAnywhere(anywhereState.phase, source, switchOn) || !laptopDictationCaptureAllowed())
     return false;
   const generation = ++anywhereGeneration;
+  const previewAsked = preview
+    ? captureEmbeddedDictationTarget(
+        preview.owner,
+        preview.viewId,
+        preview.anyView ? 'fn' : 'toolbar'
+      )
+    : null;
   const settingsRevision = anywhereSettingsRevision;
   anywhereState = nextAnywhereState(anywhereState, { type: 'start', source, privateConfirmed });
   // A new dictation ends the last one's hold; the page gets `drop` before this one's `start`.
@@ -4486,6 +4556,7 @@ async function startAnywhere(
     privateConfirmed,
     generation,
     pressedAtEpochMs,
+    awaitingRemoteConsent: false,
     settingsRevision,
     surface: anywhereSurface(source, false),
   };
@@ -4519,7 +4590,30 @@ async function startAnywhere(
     cancelAnywhere();
     return false;
   }
-  const consentKey = await confirmAnywhereRemote(backend, current);
+  if (previewAsked) {
+    const target = await previewAsked;
+    if (!current()) {
+      target?.revoke();
+      return false;
+    }
+    if (!target) {
+      anywherePendingStart = null;
+      anywhereState = nextAnywhereState(anywhereState, {
+        type: 'refuse',
+        reason: 'capture-failed',
+      });
+      return false;
+    }
+    anywherePreviewTarget = target;
+  } else {
+    anywherePreviewTarget = null;
+  }
+  const consentKey = await confirmAnywhereRemote(backend, current, () => {
+    const pending = anywherePendingStart;
+    if (pending?.generation !== generation || anywhereStopWhenStarted === generation) return false;
+    pending.awaitingRemoteConsent = true;
+    return true;
+  });
   if (
     !current() ||
     !sameAnywhereBackend(backend) ||
@@ -4529,6 +4623,8 @@ async function startAnywhere(
     if (current()) cancelAnywhere();
     return false;
   }
+  if (anywherePendingStart?.generation === generation)
+    anywherePendingStart.awaitingRemoteConsent = false;
   const availability = await anywhereAvailability(backend);
   if (!current() || !sameAnywhereBackend(backend) || !laptopDictationCaptureAllowed()) {
     if (current()) cancelAnywhere();
@@ -4552,21 +4648,6 @@ async function startAnywhere(
     if (anywherePendingStart?.generation === generation)
       anywherePendingStart.surface = anywhereSurface(source, anywhereInsertTarget !== null);
   }
-  if (preview) {
-    const focused = preview.anyView
-      ? await embeddedViewHasFocusedField(preview.owner, preview.viewId)
-      : await managedAppHasFocusedField(preview.owner, preview.viewId);
-    if (!current()) return false;
-    if (!focused) {
-      anywherePendingStart = null;
-      anywhereState = nextAnywhereState(anywhereState, {
-        type: 'refuse',
-        reason: 'capture-failed',
-      });
-      return false;
-    }
-  }
-  anywherePreviewTarget = preview ?? null;
   if (!anywhereCaptureWindow || anywhereCaptureWindow.isDestroyed()) {
     anywhereCaptureReady = false;
     anywhereCaptureOpening ??= createAnywhereWindow('dictation-capture').finally(() => {
@@ -4605,10 +4686,16 @@ async function startAnywhere(
   return true;
 }
 
+let anywhereNativeCancellation: Promise<boolean> | null = null;
+
 function cancelAnywhere() {
-  anywhereGeneration += 1;
+  if (anywhereGuestCancellation || anywhereNativeCancellation) return;
+  const generation = ++anywhereGeneration;
+  externalPaste?.abort();
+  const target = anywherePreviewTarget;
+  const delivery = anywhereGuestDelivery?.target === target ? anywhereGuestDelivery : null;
+  const committing = target?.revoke() ?? null;
   anywhereCaptureWindow?.webContents.send('dictation:anywhere:capture-command', { type: 'cancel' });
-  anywhereState = nextAnywhereState(anywhereState, { type: 'cancel' });
   anywherePreviewTarget = null;
   anywhereInsertTarget = null;
   anywhereStopWhenStarted = null;
@@ -4616,8 +4703,46 @@ function cancelAnywhere() {
   anywhereStartSentGeneration = null;
   stopAnywherePowerBlocker();
   endAnywhereHold();
-  closeCaptureAfterIdle();
-  updateTrayMenu(getUpdateAvailable());
+  const finish = () => {
+    anywhereGuestCancellation = null;
+    anywhereNativeCancellation = null;
+    anywhereState = nextAnywhereState(anywhereState, { type: 'cancel' });
+    closeCaptureAfterIdle();
+    updateTrayMenu(getUpdateAvailable());
+  };
+  const nativeStopped = textInsertService?.cancellingPaste();
+  if (nativeStopped) {
+    anywhereNativeCancellation = nativeStopped;
+    void nativeStopped.then((restored) => {
+      if (!restored) notifyAnywhere('Biorouter could not confirm that the clipboard was restored.');
+      finish();
+    });
+    return;
+  }
+  if (committing) {
+    anywhereGuestCancellation = committing;
+    void committing.then((landed) => {
+      finish();
+      if (!delivery || generation !== anywhereGeneration) return;
+      appendInsertLog({
+        route: 'app_preview',
+        method: 'embedded',
+        bundle: null,
+        result: landed ? 'inserted' : 'refused',
+        chars: delivery.held.text.length,
+      });
+      broadcastDictationHistoryChanged();
+      if (landed) {
+        notifyAnywhere('The dictation reached the field before cancellation.');
+      } else {
+        void showAnywhereRecovery(
+          'Biorouter could not confirm the insertion. Check the field before using the text on this card.',
+          delivery.held,
+          () => generation === anywhereGeneration
+        );
+      }
+    });
+  } else finish();
 }
 
 // The two other windows a dictation IPC handler answers, each the main frame of a window
@@ -4691,11 +4816,17 @@ ipcMain.on('dictation:anywhere:capture-ready', (event) => {
   sendAnywhereStartIfReady();
 });
 
-ipcMain.on('dictation:anywhere:capture-reply', (event, reply: unknown) => {
+ipcMain.on('dictation:anywhere:capture-reply', async (event, reply: unknown) => {
   if (!isDictationCaptureSender(event)) return;
   if (!reply || typeof reply !== 'object') return;
   const result = reply as Record<string, unknown>;
   if (result.generation !== anywhereGeneration) return;
+  const generation = anywhereGeneration;
+  const source = anywhereState.source;
+  if (!source || (anywhereFinishedGeneration === generation && result.type !== 'cancelled')) return;
+  const current = () =>
+    generation === anywhereGeneration &&
+    (!switchGovernsSource(source) || (anywhereSettings.enabled && !anywhereOffRequested));
   if (result.type === 'started') {
     anywhereState = nextAnywhereState(anywhereState, { type: 'capture-ready' });
   } else if (result.type === 'finished') {
@@ -4709,26 +4840,37 @@ ipcMain.on('dictation:anywhere:capture-reply', (event, reply: unknown) => {
     )
       return;
     const typed = transcript as Transcript;
+    anywhereFinishedGeneration = generation;
+    if (!current()) return;
     // The app this dictation types into, if it kept one when it started (DD-97).
     const insertTarget =
       anywhereInsertTarget?.generation === result.generation ? anywhereInsertTarget : null;
     anywhereInsertTarget = null;
     if (anywherePreviewTarget && (typed.no_speech || !typed.text.trim())) {
+      anywherePreviewTarget.revoke();
       anywherePreviewTarget = null;
       notifyAnywhere(dictationMessage('MSG-CLIPBOARD-NOTHING'));
     } else if (anywherePreviewTarget) {
       const target = anywherePreviewTarget;
-      anywherePreviewTarget = null;
-      void insertIntoAnywherePreview(target, typed.text);
+      await insertIntoAnywherePreview(target, typed.text, current);
+      if (anywherePreviewTarget === target) {
+        target.revoke();
+        anywherePreviewTarget = null;
+      }
     } else {
       // Typed into the app that was in front, or copied when there is none or it cannot take it;
       // the review card only when the clipboard did not keep the copy. A paste nothing can
       // confirm leaves its text for **Copy last dictation** (F10).
-      void deliverAnywhereTranscript(typed, insertTarget, anywhereDelivery()).then((delivered) => {
-        if (holdsLastDictation(delivered))
-          holdLastDictation(heldLastDictation(typed.text, Date.now()));
-      });
+      const delivered = await deliverAnywhereTranscript(
+        typed,
+        insertTarget,
+        anywhereDelivery(current),
+        current
+      );
+      if (current() && holdsLastDictation(delivered))
+        holdLastDictation(heldLastDictation(typed.text, Date.now()));
     }
+    if (!current()) return;
     // The daemon keeps this dictation in the history: an open History tab anywhere reads again.
     broadcastDictationHistoryChanged();
     // A start that waited for this transcript begins now (F13).
@@ -4739,28 +4881,30 @@ ipcMain.on('dictation:anywhere:capture-reply', (event, reply: unknown) => {
   } else if (result.type === 'failed') {
     stopAnywherePowerBlocker();
     anywherePendingStart = null;
+    anywherePreviewTarget?.revoke();
     anywherePreviewTarget = null;
     // The failure card takes focus, so a Retry's text is copied rather than typed somewhere else.
     anywhereInsertTarget = null;
-    const source = anywhereState.source;
     anywhereState = nextAnywhereState(anywhereState, { type: 'refuse', reason: 'capture-failed' });
     // A transcription failure the page kept the recording for offers **Retry** while it is held
     // (owner decision, 2026-11-13). A refusal before capture, a microphone that never started and
     // a preview dictation have nothing held, and keep the plain sentence.
-    const retry = result.held === true && keepsFailedRecording(source, true);
-    if (retry && source) holdAnywhereRecording(anywhereGeneration, source);
+    const now = Date.now();
+    const expiresAt = typeof result.heldExpiresAt === 'number' ? result.heldExpiresAt : 0;
+    const retry =
+      result.held === true &&
+      expiresAt > now &&
+      expiresAt <= now + HELD_FOR_RETRY_MS &&
+      keepsFailedRecording(source, true);
+    if (retry) holdAnywhereRecording(anywhereGeneration, source, expiresAt);
     else if (result.held === true)
       anywhereCaptureWindow?.webContents.send('dictation:anywhere:capture-command', {
         type: 'drop',
       });
-    void showAnywhereReview('Biorouter could not finish dictation. Try again.', null, false, retry);
+    void showAnywhereReview('Biorouter could not finish dictation. Try again.', null, false, retry, current);
     if (!retry) closeCaptureAfterIdle();
   } else if (result.type === 'cancelled') {
-    stopAnywherePowerBlocker();
-    anywherePendingStart = null;
-    anywhereInsertTarget = null;
-    anywhereState = nextAnywhereState(anywhereState, { type: 'cancel' });
-    closeCaptureAfterIdle();
+    cancelAnywhere();
   }
   updateTrayMenu(getUpdateAvailable());
 });
@@ -4877,7 +5021,11 @@ ipcMain.handle('dictation:anywhere:set', async (event, raw: unknown) => {
     updateTrayMenu(getUpdateAvailable());
     return { ...anywhereSnapshot(), shortcutTaken: !shortcutRegistered };
   };
-  const pending = anywhereSettingsQueue.then(apply);
+  const restoration = next.enabled ? null : anywhereNativeCancellation;
+  const pending = anywhereSettingsQueue.then(async () => {
+    if (restoration) await restoration;
+    return apply();
+  });
   anywhereSettingsQueue = pending.then(
     () => undefined,
     () => undefined
@@ -5218,6 +5366,11 @@ function runFnAction(action: FnAction, intent: FnIntent, world: FnWorld): void {
         forget();
         return;
       }
+      if (anywherePendingStart?.awaitingRemoteConsent) {
+        forget();
+        cancelAnywhere();
+        return;
+      }
       forget();
       stopAnywhere();
       return;
@@ -5450,7 +5603,7 @@ function textInsertServiceOnce(): TextInsertService | null {
       // that would snapshot and write the general pasteboard. A helper on a test pasteboard posts
       // no paste (a Command-V would paste the general one), so a live test never reaches the
       // person's clipboard through it.
-      helperPath: args === null ? null : textInsertHelperPath(app),
+      helperPath: args === null || (dictationSeams.clipboardFile !== null && !insertTestPasteboard) ? null : textInsertHelperPath(app),
       args: args ?? [],
       // No environment, as for the fn helper. windowsHide is stated for the console-window
       // census, which reads every spawn site, platform-blind.
@@ -5637,6 +5790,7 @@ function retryAnywhere(): boolean {
   if (!held || !anywhereReviewRetry) return false;
   const backend = anywhereBackendIdentity();
   if (
+    Date.now() >= held.expiresAt ||
     held.generation !== anywhereGeneration ||
     !captureWindow ||
     captureWindow.isDestroyed() ||
@@ -5673,16 +5827,22 @@ ipcMain.handle('dictation:anywhere:review-retry', (event) => {
   return retryAnywhere();
 });
 
-ipcMain.handle('dictation:anywhere:review-copy', (event) => {
-  if (!isDictationReviewSender(event)) return false;
-  const text = reviewTextBeforeExpiry(anywhereReviewText, anywhereReviewExpiresAt, Date.now());
-  if (!text) {
-    if (anywhereReviewText) clearAnywhereReview();
-    return false;
-  }
+function copyDictationToClipboard(text: string): boolean {
   const board = anywhereClipboard();
-  board.write(text);
-  return board.read() === text;
+  return copyAndVerify(text, board.write, board.read);
+}
+
+ipcMain.handle('dictation:copy-text', (event, text: unknown) => {
+  if (!isDictationSender(event)) return false;
+  return typeof text === 'string' && text.length > 0 && copyDictationToClipboard(text);
+});
+
+ipcMain.handle('dictation:anywhere:review-copy', (event, revision: unknown) => {
+  if (!isDictationReviewSender(event)) return false;
+  return copyShownReview(
+    revision, anywhereReviewRevision, anywhereReviewText, anywhereReviewExpiresAt,
+    Date.now(), copyDictationToClipboard, clearAnywhereReview
+  );
 });
 
 ipcMain.handle('dictation:mic-status', (event) => {
@@ -10122,6 +10282,23 @@ async function getAllowList(): Promise<string[]> {
     return [];
   }
 }
+
+let waitingForDictationQuit = false;
+app.on('before-quit', (event) => {
+  if (waitingForDictationQuit) {
+    event.preventDefault();
+    return;
+  }
+  const restoration = textInsertService?.stop();
+  if (!restoration) return;
+  event.preventDefault();
+  waitingForDictationQuit = true;
+  void restoration.then((restored) => {
+    if (!restored) notifyAnywhere('Biorouter could not confirm that the clipboard was restored.');
+    waitingForDictationQuit = false;
+    app.quit();
+  });
+});
 
 app.on('will-quit', async () => {
   if (historyChangedTimer) clearTimeout(historyChangedTimer);

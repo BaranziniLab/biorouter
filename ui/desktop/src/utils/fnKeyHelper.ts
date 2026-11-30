@@ -44,9 +44,9 @@ export type FnPermission = 'granted' | 'denied';
  * The helper ships inside the app, so a ready line with any other version is a helper from
  * another build, and it is refused rather than half understood. Version 3 (DD-101) added the
  * modifier on fn down and the `chord` and `listeners` lines, and changed when `other` and `held`
- * are written, so a version 2 helper is refused like version 1.
+ * are written. Version 4 identifies a tap interruption before a recovery release.
  */
-export const FN_PROTOCOL_VERSION = 3;
+export const FN_PROTOCOL_VERSION = 4;
 
 export type FnHelperMessage =
   | {
@@ -75,7 +75,7 @@ export type FnHelperMessage =
    */
   | { type: 'listeners'; apps: string[]; t: number | null }
   | { type: 'permission'; permission: FnPermission }
-  | { type: 'listener-lost' };
+  | { type: 'listener-lost' | 'reset' };
 
 /** The longest line the protocol allows, in UTF-8 bytes (512 before version 3). */
 export const MAX_LINE = 4096;
@@ -156,8 +156,9 @@ export function parseFnHelperLine(line: string): FnHelperMessage | null {
       return isPermission(row.permission)
         ? { type: 'permission', permission: row.permission }
         : null;
+    case 'reset':
     case 'listener-lost':
-      return { type: 'listener-lost' };
+      return { type: row.type };
     default:
       return null;
   }
@@ -284,6 +285,7 @@ export type FnTraceLineType =
   | 'listeners'
   | 'permission'
   | 'listener-lost'
+  | 'reset'
   | 'unreadable'
   /** Not a line: the service restarted the helper because a listed app started after it. */
   | 'restart';
@@ -741,6 +743,11 @@ export class FnKeyService {
         if (changed) this.publish();
         return;
       }
+      case 'reset':
+        trace('reset');
+        this.driver.feed({ type: 'reset' });
+        this.maybeRestartForListeners();
+        return;
       case 'listener-lost':
         trace('listener-lost');
         this.state = { ...this.state, listening: false };

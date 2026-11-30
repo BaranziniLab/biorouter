@@ -199,12 +199,16 @@ describe('insertDictatedText', () => {
     expect(fallback).toHaveBeenCalledWith('xyz def', 7);
   });
 
-  it('takes the state path during an IME composition', () => {
+  it('leaves an IME candidate and its selection alone', () => {
     const field = mount('abc');
     field.focus();
     const exec = fakeExecCommand();
     const setByState = vi.fn();
-    expect(insertDictatedText(field, at(3), 'def', setByState, { composing: true })).toBe('state');
+    field.setSelectionRange(1, 3);
+    expect(insertDictatedText(field, at(3), 'def', setByState, { composing: true })).toBe('refused');
+    expect(field.value).toBe('abc');
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3]);
+    expect(setByState).not.toHaveBeenCalled();
     expect(exec).not.toHaveBeenCalled();
   });
 

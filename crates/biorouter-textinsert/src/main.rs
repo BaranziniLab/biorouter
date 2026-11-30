@@ -107,27 +107,28 @@ mod source_guards {
     fn a_test_pasteboard_never_posts_a_paste() {
         let tests = MAC.find("#[cfg(test)]").unwrap_or(MAC.len());
         let mac = code(MAC.get(..tests).expect("a char boundary"));
-        let before = |at: usize| mac.get(..at).expect("a char boundary");
-
-        let post = "desk.post(";
-        assert_eq!(mac.matches(post).count(), 1, "one post, in paste()");
-        let call = mac.find(post).expect("the post");
-        let gate = before(call)
-            .rfind("if desk.posts_paste()")
-            .expect("the post sits behind the test pasteboard's gate");
-        assert!(call - gate < 200, "the post belongs to the gate's branch");
-
-        let command_v = "post_command_v(";
+        let effect = "CGEvent::post_to_pid(";
         assert_eq!(
-            mac.matches(command_v).count(),
+            mac.matches(effect).count(),
             2,
-            "its definition and the one call in MacDesk::post"
+            "one key down and one key up"
         );
-        let real = mac.rfind(command_v).expect("the call");
-        let asked = before(real)
-            .rfind("self.posts_paste()")
-            .expect("MacDesk::post asks the gate itself");
-        assert!(real - asked < 100, "and asks it right before the Command-V");
+        let body = mac
+            .split_once("impl Desk for MacDesk")
+            .unwrap()
+            .1
+            .split_once("fn pause(")
+            .unwrap()
+            .0;
+        let gate = body
+            .find("dispatch_for_board(")
+            .expect("the real board gates event construction");
+        assert!(body
+            .get(gate..)
+            .is_some_and(|rest| rest.contains("OPTIONS.get()")));
+        let events = body.find("with_paste_events(").unwrap();
+        let post = body.find(effect).unwrap();
+        assert!(gate < events && events < post);
     }
 
     #[test]

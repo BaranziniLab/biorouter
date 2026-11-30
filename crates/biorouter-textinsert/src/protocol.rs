@@ -7,9 +7,9 @@
 //!
 //! | Request | Answer |
 //! |---|---|
-//! | (start) | `{"type":"ready","v":1,"postAllowed":bool}` |
+//! | (start) | `{"type":"ready","v":3,"postAllowed":bool}` |
 //! | `{"id":n,"op":"front"}` | `{"id":n,"type":"front","pid":int\|null,"bundle":string\|null,"secureInput":bool,"postAllowed":bool}` |
-//! | `{"id":n,"op":"insert","pid":int,"text":string}` | `{"id":n,"type":"inserted","restored":...}` or `{"id":n,"type":"refused","reason":...}`; with `--test-pasteboard` only, `{"id":n,"type":"inserted","restored":...,"posted":false}` |
+//! | `{"id":n,"op":"insert-if-owned","pid":int,"text":string,"expires_at_ms":int}` | `{"id":n,"type":"inserted","restored":...}` or `{"id":n,"type":"refused","reason":...}`; with `--test-pasteboard` only, `{"id":n,"type":"inserted","restored":...,"posted":false}` |
 //! | `{"id":n,"op":"access"}` | `{"id":n,"type":"access","postAllowed":bool}` |
 //! | `{"id":n,"op":"request-access"}` | the same, after asking macOS for Accessibility |
 //!
@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The longest request line the helper reads, in bytes without its newline. A longer line is
 /// refused without being parsed or kept.
@@ -59,15 +59,13 @@ pub const MIN_RESTORE_DELAY: Duration = Duration::from_millis(400);
 /// The longest the pasted text stays there ([`restore_delay`]), however long it is.
 pub const MAX_RESTORE_DELAY: Duration = Duration::from_millis(1_500);
 
-/// After this long from when an insert begins the helper no longer pastes: the app gives up on an
-/// insert after `INSERT_TIMEOUT_MS` (`ui/desktop/src/utils/textInsertHelper.ts`) and copies the
-/// text instead, and a paste after that would be a second copy of it. An insert begins when its
+/// After this long from when an insert begins the helper no longer pastes. An insert begins when its
 /// request arrives, or, queued behind another, when that one has finished ([`may_post`]).
 pub const POST_DEADLINE: Duration = Duration::from_millis(2_000);
 
 /// The app's `INSERT_TIMEOUT_MS` (`ui/desktop/src/utils/textInsertHelper.ts`, whose test pins the
-/// two equal): how long after sending an insert it waits for the answer before it copies the text
-/// instead. Counted from the request's arrival, so it binds an insert that waited in the queue.
+/// two equal): how long the app waits for an insert before offering its text for review. This
+/// starts at request arrival and includes time spent in the queue.
 pub const APP_INSERT_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 /// The most an answer needs after its restore delay: putting the pasteboard back, writing the
@@ -84,9 +82,6 @@ pub const CONCEALED_TYPE: &str = "org.nspasteboard.ConcealedType";
 
 /// The longest bundle identifier the helper reports; a longer one is reported as unknown.
 pub const MAX_BUNDLE_LEN: usize = 255;
-
-/// The longest name `--test-pasteboard` takes.
-pub const MAX_PASTEBOARD_NAME: usize = 128;
 
 /// Overwrite `bytes` with zeros in a way the compiler keeps.
 pub fn zero_bytes(bytes: &mut [u8]) {
@@ -142,7 +137,11 @@ pub enum Op {
     /// The app in front, whether secure input is on and whether posting is allowed.
     Front,
     /// Paste `text` into `pid`, which must still be the app in front.
-    Insert { pid: i32, text: Text },
+    Insert {
+        pid: i32,
+        text: Text,
+        expires_at_ms: u64,
+    },
     /// Read Accessibility (event posting) without asking.
     Access,
     /// Ask macOS for Accessibility, then read it. Sent only from a person's click in Settings.
@@ -173,6 +172,7 @@ struct WireRequest {
     pid: Option<i64>,
     #[serde(default)]
     text: Option<String>,
+    expires_at_ms: Option<u64>,
 }
 
 /// One request line, as the app writes it.
@@ -182,21 +182,33 @@ pub fn parse_request(line: &[u8]) -> Parsed {
         Err(_) => {
             return Parsed::Unusable {
                 id: recover_id(line),
-            }
+            };
         }
     };
-    let WireRequest { id, op, pid, text } = wire;
+    let WireRequest {
+        id,
+        op,
+        pid,
+        text,
+        expires_at_ms,
+    } = wire;
     let text = text.map(Text::new);
     let op = match op.as_str() {
         "front" => Op::Front,
         "access" => Op::Access,
         "request-access" => Op::RequestAccess,
-        "insert" => {
+        "insert-if-owned" => {
             let pid = pid
                 .and_then(|pid| i32::try_from(pid).ok())
                 .filter(|pid| *pid > 0);
-            match (pid, text) {
-                (Some(pid), Some(text)) if !text.as_str().is_empty() => Op::Insert { pid, text },
+            match (pid, text, expires_at_ms) {
+                (Some(pid), Some(text), Some(expires_at_ms)) if !text.as_str().is_empty() => {
+                    Op::Insert {
+                        pid,
+                        text,
+                        expires_at_ms,
+                    }
+                }
                 _ => return Parsed::Unusable { id: Some(id) },
             }
         }
@@ -240,6 +252,10 @@ pub enum Refusal {
     SecureInput,
     /// The app in front is no longer the one the dictation started in.
     TargetChanged,
+    /// The person or another application copied something while this insert was pending.
+    ClipboardChanged,
+    /// The helper wrote temporary text and could not confirm recovery.
+    Unconfirmed,
     /// Anything else: an unusable request, a pasteboard that would not take the text, an
     /// event that could not be made, or a paste that would come too late.
     Failed,
@@ -251,6 +267,8 @@ impl Refusal {
             Self::NoPermission => "no-permission",
             Self::SecureInput => "secure-input",
             Self::TargetChanged => "target-changed",
+            Self::ClipboardChanged => "clipboard-changed",
+            Self::Unconfirmed => "unconfirmed",
             Self::Failed => "failed",
         }
     }
@@ -420,7 +438,7 @@ pub fn past_deadline(since_request: Duration) -> bool {
 /// [`POST_DEADLINE`] of the start, so an insert queued behind a slow one still gets its own two
 /// seconds, and early enough that the answer, after this text's [`restore_delay`] and
 /// [`ANSWER_MARGIN`], reaches the app inside [`APP_INSERT_TIMEOUT`] from the request, before the
-/// app copies the text itself. For an insert that did not wait the first rule alone decides.
+/// app offers the text for review. For an insert that did not wait the first rule alone decides.
 pub fn may_post(since_request: Duration, since_start: Duration, chars: usize) -> bool {
     !past_deadline(since_start)
         && since_request
@@ -464,15 +482,19 @@ impl Options {
     }
 }
 
-/// A pasteboard name `--test-pasteboard` accepts: letters, digits, `.`, `_` and `-`. The system's
-/// own pasteboards (`Apple CFPasteboard general` and the rest) all contain spaces, so none of
-/// them can be named.
+/// A private run namespace and a lowercase UUID, so a test cannot select a system pasteboard.
 pub fn valid_pasteboard_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_PASTEBOARD_NAME
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    let Some(run) = name.strip_prefix("biorouter.dictation.") else {
+        return false;
+    };
+    run.len() == 36
+        && run.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+            }
+        })
 }
 
 /// The helper's arguments, without the program name. `None` for anything else.
@@ -507,16 +529,14 @@ pub fn front_line(id: u64, facts: &FrontFacts) -> String {
     }))
 }
 
-/// The text was pasted; `restored` says how the person's clipboard was left. The app reads the
-/// field leniently, so an older app ignores it and the protocol stays version 1.
+/// The text was pasted. `restored` describes the clipboard after the paste.
 pub fn inserted_line(id: u64, restored: Restored) -> String {
     line(serde_json::json!({ "id": id, "type": "inserted", "restored": restored.as_str() }))
 }
 
 /// A test pasteboard's insert ([`Options::posts_paste`]): every step ran but the paste, so nothing
 /// reached the app, and `restored` says how the named board was left. Only a helper started with
-/// `--test-pasteboard` writes it; the app reads the field leniently, so the protocol stays
-/// version 1.
+/// `--test-pasteboard` writes it.
 pub fn inserted_unposted_line(id: u64, restored: Restored) -> String {
     line(serde_json::json!({
         "id": id,
@@ -673,7 +693,14 @@ mod tests {
         Op::Insert {
             pid: 501,
             text: Text::new(text.to_string()),
+            expires_at_ms: 12345,
         }
+    }
+
+    #[test]
+    fn a_paste_without_its_senders_deadline_is_refused() {
+        let request = br#"{"id":6,"op":"insert-if-owned","pid":41,"text":"fixture"}"#;
+        assert_eq!(parse_request(request), Parsed::Unusable { id: Some(6) });
     }
 
     #[test]
@@ -686,7 +713,9 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_request(br#"{"id":2,"op":"insert","pid":501,"text":"hello \"there\"\n"}"#),
+            parse_request(
+                br#"{"id":2,"op":"insert-if-owned","pid":501,"expires_at_ms":12345,"text":"hello \"there\"\n"}"#
+            ),
             Parsed::Request(Request {
                 id: 2,
                 op: insert("hello \"there\"\n")
@@ -716,7 +745,9 @@ mod tests {
         );
         // Text outside the Basic Multilingual Plane survives the escapes.
         assert_eq!(
-            parse_request(br#"{"id":6,"op":"insert","pid":501,"text":"caf\u00e9 \ud83c\udf0d"}"#),
+            parse_request(
+                br#"{"id":6,"op":"insert-if-owned","pid":501,"expires_at_ms":12345,"text":"caf\u00e9 \ud83c\udf0d"}"#
+            ),
             Parsed::Request(Request {
                 id: 6,
                 op: insert("café 🌍")
@@ -728,14 +759,15 @@ mod tests {
     fn a_request_it_cannot_serve_is_answered_by_id_when_it_has_one() {
         for line in [
             &br#"{"id":7,"op":"paste"}"#[..],
-            br#"{"id":7,"op":"insert","text":"words"}"#,
-            br#"{"id":7,"op":"insert","pid":0,"text":"words"}"#,
-            br#"{"id":7,"op":"insert","pid":-4,"text":"words"}"#,
-            br#"{"id":7,"op":"insert","pid":9999999999,"text":"words"}"#,
-            br#"{"id":7,"op":"insert","pid":501,"text":""}"#,
-            br#"{"id":7,"op":"insert","pid":501}"#,
-            br#"{"id":7,"op":"insert","pid":501,"text":5}"#,
-            br#"{"id":7, "op":"insert""#,
+            br#"{"id":7,"op":"insert-if-owned","text":"words"}"#,
+            br#"{"id":7,"op":"insert-if-owned","pid":0,"text":"words"}"#,
+            br#"{"id":7,"op":"insert-if-owned","pid":-4,"text":"words"}"#,
+            br#"{"id":7,"op":"insert-if-owned","pid":9999999999,"text":"words"}"#,
+            br#"{"id":7,"op":"insert-if-owned","pid":501,"text":""}"#,
+            br#"{"id":7,"op":"insert-if-owned","pid":501}"#,
+            br#"{"id":7,"op":"insert-if-owned","pid":501,"text":5}"#,
+            br#"{"id":7,"op":"insert","pid":501,"text":"legacy request"}"#,
+            br#"{"id":7, "op":"insert-if-owned""#,
         ] {
             assert_eq!(
                 parse_request(line),
@@ -759,7 +791,7 @@ mod tests {
         let parsed = |line: String| serde_json::from_str::<serde_json::Value>(&line).unwrap();
         assert_eq!(
             parsed(ready_line(true)),
-            serde_json::json!({"type":"ready","v":1,"postAllowed":true})
+            serde_json::json!({"type":"ready","v":3,"postAllowed":true})
         );
         assert_eq!(
             parsed(front_line(
@@ -801,6 +833,7 @@ mod tests {
             (Refusal::NoPermission, "no-permission"),
             (Refusal::SecureInput, "secure-input"),
             (Refusal::TargetChanged, "target-changed"),
+            (Refusal::ClipboardChanged, "clipboard-changed"),
             (Refusal::Failed, "failed"),
         ] {
             assert_eq!(
@@ -826,7 +859,7 @@ mod tests {
     fn a_request_and_its_answer_round_trip() {
         let mut reader = LineReader::new(
             Cursor::new(
-                b"{\"id\":21,\"op\":\"front\"}\n{\"id\":22,\"op\":\"insert\",\"pid\":77,\"text\":\"two words\"}\r\n\n{\"id\":23,\"op\":\"access\"}\n".to_vec(),
+                b"{\"id\":21,\"op\":\"front\"}\n{\"id\":22,\"op\":\"insert-if-owned\",\"pid\":77,\"expires_at_ms\":12345,\"text\":\"two words\"}\r\n\n{\"id\":23,\"op\":\"access\"}\n".to_vec(),
             ),
             MAX_REQUEST_LINE,
         );
@@ -851,7 +884,7 @@ mod tests {
                                 post_allowed: true,
                             },
                         ),
-                        Op::Insert { pid, text } => {
+                        Op::Insert { pid, text, .. } => {
                             assert_eq!((pid, text.as_str()), (77, "two words"));
                             inserted_line(request.id, Restored::All)
                         }
@@ -877,7 +910,7 @@ mod tests {
 
     #[test]
     fn a_line_over_256_kib_is_refused_and_the_next_one_is_still_read() {
-        let head = br#"{"id":31,"op":"insert","pid":501,"text":""#;
+        let head = br#"{"id":31,"op":"insert-if-owned","pid":501,"expires_at_ms":12345,"text":""#;
         let tail = br#""}"#;
         let fill = |total: usize| {
             let mut line = head.to_vec();
@@ -925,7 +958,7 @@ mod tests {
     #[test]
     fn a_partial_last_line_is_never_handed_on() {
         let mut reader = LineReader::new(
-            Cursor::new(br#"{"id":41,"op":"insert","pid":5,"text":"half"#.to_vec()),
+            Cursor::new(br#"{"id":41,"op":"insert-if-owned","pid":5,"text":"half"#.to_vec()),
             MAX_REQUEST_LINE,
         );
         assert_eq!(reader.next().unwrap(), Next::End);
@@ -934,11 +967,14 @@ mod tests {
 
     #[test]
     fn the_id_is_found_only_at_the_start_of_a_refused_line() {
-        assert_eq!(recover_id(br#"{"id":12345,"op":"insert""#), Some(12345));
+        assert_eq!(
+            recover_id(br#"{"id":12345,"op":"insert-if-owned""#),
+            Some(12345)
+        );
         assert_eq!(recover_id(br#"{ "id" : 8 ,"op""#), Some(8));
         // Cut inside the number: the number cannot be trusted.
         assert_eq!(recover_id(br#"{"id":123"#), None);
-        assert_eq!(recover_id(br#"{"op":"insert","text":"id"}"#), None);
+        assert_eq!(recover_id(br#"{"op":"insert-if-owned","text":"id"}"#), None);
         let mut late = vec![b' '; ID_PREFIX];
         late.extend_from_slice(br#""id":3,"#);
         assert_eq!(recover_id(&late), None);
@@ -1258,10 +1294,12 @@ mod tests {
         assert_eq!(
             parse_args(&[
                 "--test-pasteboard".into(),
-                "biorouter.insert-probe_1".into()
+                "biorouter.dictation.12345678-1234-4234-8234-0123456789ab".into()
             ]),
             Some(Options {
-                test_pasteboard: Some("biorouter.insert-probe_1".into())
+                test_pasteboard: Some(
+                    "biorouter.dictation.12345678-1234-4234-8234-0123456789ab".into()
+                )
             })
         );
         for bad in [
@@ -1272,10 +1310,12 @@ mod tests {
             ],
             vec!["--test-pasteboard".into(), String::new()],
             vec!["--test-pasteboard".into(), "a/b".into()],
+            vec!["--test-pasteboard".into(), "NSGeneralPboard".into()],
             vec![
                 "--test-pasteboard".into(),
-                "x".repeat(MAX_PASTEBOARD_NAME + 1),
+                "biorouter.dictation.shared".into(),
             ],
+            vec!["--test-pasteboard".into(), "x".repeat(129)],
             vec!["--other".into()],
             vec!["--test-pasteboard".into(), "a".into(), "extra".into()],
         ] {
@@ -1289,8 +1329,11 @@ mod tests {
     fn only_a_helper_without_a_test_pasteboard_posts_the_paste() {
         assert!(Options::default().posts_paste());
         assert!(parse_args(&[]).is_some_and(|options| options.posts_paste()));
-        let seam =
-            parse_args(&["--test-pasteboard".into(), "br-live2-pb".into()]).expect("a plain name");
+        let seam = parse_args(&[
+            "--test-pasteboard".into(),
+            "biorouter.dictation.12345678-1234-4234-8234-0123456789ab".into(),
+        ])
+        .expect("a plain name");
         assert!(!seam.posts_paste());
 
         let parsed = |line: String| serde_json::from_str::<serde_json::Value>(&line).unwrap();

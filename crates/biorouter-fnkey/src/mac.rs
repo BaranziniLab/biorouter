@@ -23,7 +23,7 @@ use crate::protocol::{
     classify_event, counts_as_listener, event_ms, listener_bundles, listeners_line,
     listeners_to_write, outermost_app, parse_command, permission_line, ready_line, signal_line,
     CGEventTapInformation, Command, EventClass, FnTracker, KeyFacts, ListenerTap, Permission,
-    Signal, Source, EVENT_MASK, LISTENERS_POLL, LISTENER_LOST_LINE, MAX_BUNDLE_ID,
+    Signal, Source, EVENT_MASK, LISTENERS_POLL, LISTENER_LOST_LINE, MAX_BUNDLE_ID, RESET_LINE,
 };
 
 type CFTypeRef = *const c_void;
@@ -343,6 +343,9 @@ fn on_tap_disabled() {
     }
     // SAFETY: `tap` is the port this process created; it is never freed.
     unsafe { CGEventTapEnable(tap, true) };
+    // No release observed across this gap can confirm a tap. Reset Electron before
+    // the tracker balances its down/up stream, including when the gap was between taps.
+    emit(LineKind::Reset, RESET_LINE.to_string());
     // The tap was blind while it was off and may have missed fn's release, which
     // would leave the app holding fn until some later modifier event.
     track(now_ms(), |tracker| {

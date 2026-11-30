@@ -6,6 +6,7 @@ author:
   
 activities:
   - Initialize test workspace and logging infrastructure
+  - Verify dictation delivery and recovery using synthetic fixtures
   - Test file operations (create, read, update, delete, undo)
   - Validate shell command execution and error handling
   - Analyze code structure and parsing capabilities
@@ -41,13 +42,13 @@ parameters:
     input_type: string
     requirement: optional
     default: "all"
-    description: "Which test phases to run: all, basic, extensions, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access"
+    description: "Which test phases to run: all, basic, extensions, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access, dictation"
   
   - key: test_depth
     input_type: string
     requirement: optional
     default: "standard"
-    description: "Testing depth: fixture_only (native Biorouter Copilot fixtures only; terminal report; no builds or other capabilities), quick (smoke tests), standard (normal coverage), deep (exhaustive)"
+    description: "Testing depth: fixture_only (native Biorouter Copilot fixtures by default, or the selected dictation fixtures and a terminal report), quick (smoke tests), standard (normal coverage), deep (exhaustive)"
   
   - key: workspace_dir
     input_type: string
@@ -139,7 +140,9 @@ instructions: |
   - Handle errors gracefully - a test failure shouldn't stop the suite
   
   Execute only the selected phases ({{ test_phases }}). Unselected phases are not tasks.
-  {% if test_depth == "fixture_only" %}
+  {% if test_phases == "dictation" %}
+  This run uses the named dictation fixtures and reports their results in the terminal.
+  {% elif test_depth == "fixture_only" %}
   This run authorizes only native Biorouter Copilot against {{ computer_use_fixture }}.
   Do not run repository tests, builds, shell commands, scripts, subagents, or other capabilities.
   Do not create a report file, alter configuration, restart helpers, switch providers, or enable tools.
@@ -150,6 +153,11 @@ instructions: |
 
   ## Test Execution Framework
   
+  {% if test_phases == "dictation" or (test_depth != "fixture_only" and (test_phases == "all" or "dictation" in test_phases)) %}
+  Run the dictation fixture phase with the synthetic text, audio and guest DOM already present
+  in the named test targets. Use the dedicated checkout and run the commands sequentially.
+  {% endif %}
+
   {% if test_depth != "fixture_only" and (test_phases == "all" or "basic" in test_phases) %}
   ### Phase 1: Environment Setup & Basic Tool Validation
   Create a structured test workspace and validate core developer tools:
@@ -337,7 +345,9 @@ instructions: |
   {% endif %}
 
   ### Phase 5: Report Generation
-  {% if test_depth == "fixture_only" %}
+  {% if test_phases == "dictation" %}
+  Report the commands and observed dictation fixture outcomes in the terminal.
+  {% elif test_depth == "fixture_only" %}
   Summarize only observed native fixture outcomes in the terminal. Mark all unobserved
   coverage NOT OBSERVABLE; do not label the comprehensive suite passed.
   {% else %}
@@ -356,14 +366,14 @@ instructions: |
   - Each test logs: setup → execute → validate → result → cleanup
 
 extensions:
-# {% if test_depth != "fixture_only" and test_phases != "crew" %}
+# {% if test_depth != "fixture_only" and test_phases != "crew" and test_phases != "dictation" %}
   - type: platform
     name: skills
     bundled: true
     description: Discover and load the built-in contexts under test
 
 # {% endif %}
-# {% if test_depth != "fixture_only" %}
+# {% if test_depth != "fixture_only" or test_phases == "dictation" %}
   - type: builtin
     name: developer
     display_name: Developer
@@ -379,7 +389,7 @@ extensions:
 # {% endif %}
 
 # {% endif %}
-# {% if test_phases != "crew" and not (test_phases == "providers" and test_depth == "quick") %}
+# {% if test_phases != "crew" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
   - type: builtin
     name: computercontroller
     display_name: Biorouter Copilot
@@ -389,7 +399,7 @@ extensions:
 
 # {% endif %}
 # {% if test_depth != "fixture_only" %}
-# {% if test_phases != "crew" and not (test_phases == "providers" and test_depth == "quick") %}
+# {% if test_phases != "crew" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
   - type: builtin
     name: webdocuments
     display_name: Web & Documents
@@ -428,8 +438,10 @@ prompt: |
   Never stage, commit, or push test artifacts or source changes. Leave every generated report
   untracked in the test workspace for the caller to inspect and remove.
   
-  {% if test_depth == "fixture_only" %}
-  Run only PHASE 2D below. Keep results in the terminal; do not create workspace files.
+  {% if test_phases == "dictation" %}
+  Run only the dictation fixture phase and report in the terminal.
+  {% elif test_depth == "fixture_only" %}
+  Run only PHASE 2D below. Keep results in the terminal. Keep the workspace free of new files.
   {% else %}
   ## 🚀 INITIALIZATION
   Create test workspace: {{ workspace_dir }}/ for all test artifacts and reports.
@@ -1091,9 +1103,32 @@ prompt: |
      Run sequentially with other builds and tests to respect the resource budget.
   {% endif %}
 
+  {% if test_phases == "dictation" or (test_depth != "fixture_only" and (test_phases == "all" or "dictation" in test_phases)) %}
+  ## Dictation fixtures
+
+  In the dedicated Biorouter checkout, run these existing fixture suites sequentially with
+  `BIOROUTER_DISABLE_KEYRING=true`. Use dependencies already present in the checkout.
+
+  1. From `ui/desktop`, run `npm run test:run -- src/components/dictation/DictationCapturePage.test.tsx src/components/dictation/fnGestureClient.test.ts src/components/dictation/transport.test.ts src/hooks/chatStreamStore.test.ts src/utils/dictationAnywhereMain.test.ts src/utils/textInsertHelper.test.ts src/utils/embeddedBrowserManagedApp.test.ts`.
+     Check the synthetic capture and retry deadline, shortcut cancellation, History identity,
+     and guest insertion and handoff.
+  2. From the repository root, run `cargo test --offline --locked -p biorouter-textinsert --bin biorouter-textinsert -- --test-threads=1`.
+     The macOS fixture uses private named pasteboards and an in-memory event recorder. Other
+     platforms exercise the request and response protocol.
+
+  Use only synthetic PCM and transcript inputs, in-memory renderer state, and the private
+  named pasteboard fixtures. Leave the real microphone, system clipboard, accessibility and
+  Input Monitoring permissions, provider credentials and normal profile untouched. Keep the
+  exact commands, checkout commit and exit codes. Report unavailable prerequisites as BLOCKED
+  and any physical microphone or native shortcut exercise as NOT OBSERVABLE in this phase.
+  {% endif %}
+
   ## 📊 PHASE 5: Final Report Generation
   
-  {% if test_depth == "fixture_only" %}
+  {% if test_phases == "dictation" %}
+  Display a terminal report for the selected fixture results, with the assertion outcomes,
+  command exit codes and remaining physical verification.
+  {% elif test_depth == "fixture_only" %}
   Display a concise terminal report for the native fixture run only: PASS, FAIL, BLOCKED,
   or NOT OBSERVABLE for each requested action, with evidence and remaining gaps.
   Do not create files or claim comprehensive suite success.
@@ -1168,7 +1203,7 @@ prompt: |
   - The ability to complete this test IS itself a test
   - Document everything - your future self (or another BioRouter instance) will thank you
   
-  {% if test_depth != "fixture_only" %}
+  {% if test_depth != "fixture_only" and test_phases != "dictation" %}
   Use your todo extension to track progress throughout.
   {% endif %}
   Handle errors gracefully - a failed test shouldn't crash the suite.

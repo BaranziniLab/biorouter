@@ -339,6 +339,16 @@ pub async fn run_turn(
     turn_guard: crate::state::TurnGuard,
     cancel_token: CancellationToken,
 ) {
+    run_turn_for_session(state, request, turn_guard, cancel_token, None).await;
+}
+
+pub(crate) async fn run_turn_for_session(
+    state: Arc<AppState>,
+    request: TurnRequest,
+    turn_guard: crate::state::TurnGuard,
+    cancel_token: CancellationToken,
+    expected_incarnation: Option<i64>,
+) {
     let session_id = request.session_id.clone();
     if turn_guard.session_id() != session_id {
         tracing::error!(
@@ -364,7 +374,24 @@ pub async fn run_turn(
     // the task-local wrapper, `supervise_turn`), then holds a box rather than
     // the whole turn, and they all sit under the reply loop's frame.
     let outcome_for_body = Arc::clone(&outcome);
-    let turn = biorouter::agents::boxed_off_frame(move || {
+    let turn = biorouter::agents::boxed_off_frame(move || async move {
+        if let Err(refusal) = crate::routes::session_reach::confirm_session_incarnation(
+            state.session_manager(),
+            &request.session_id,
+            expected_incarnation,
+        )
+        .await
+        {
+            publish_turn_error(
+                &request.session_id,
+                refusal.message.to_owned(),
+                "session_changed",
+                TurnErrorScope::Session,
+                false,
+                None,
+            );
+            return;
+        }
         run_turn_body(
             state,
             request,
@@ -372,7 +399,9 @@ pub async fn run_turn(
             cancel_token,
             outcome_for_body,
             (stop_record, frame_log),
+            expected_incarnation,
         )
+        .await
     });
     supervise_turn(session_id, turn_guard, outcome, turn).await;
 }
@@ -581,6 +610,7 @@ async fn prepare_turn(
     user_message: Message,
     reasoning_effort: Option<biorouter::agents::ReasoningEffort>,
     conversation_so_far: Option<Conversation>,
+    expected_incarnation: Option<i64>,
 ) -> Option<TurnSetup> {
     // ⚠ WAIT for this session's extensions before running a turn on it.
     //
@@ -636,7 +666,16 @@ async fn prepare_turn(
     let _ = state.take_extension_loading_task(session_id).await;
     state.remove_extension_loading_task(session_id).await;
 
-    let session = match state.session_manager().get_session(session_id, true).await {
+    let manager = state.session_manager();
+    let read = if let Some(incarnation) = expected_incarnation {
+        manager
+            .session_for_history(session_id, incarnation, true, |_| true)
+            .await
+            .and_then(|row| row.ok_or_else(|| anyhow::anyhow!("The chat is no longer available")))
+    } else {
+        manager.get_session(session_id, true).await
+    };
+    let session = match read {
         Ok(s) => s,
         Err(e) => {
             tracing::error!("turn: failed to read session: {e}");
@@ -841,6 +880,20 @@ fn register_detached_turn_work(
     })
 }
 
+async fn history_turn_still_current(
+    state: &AppState,
+    session_id: &str,
+    expected_incarnation: Option<i64>,
+) -> bool {
+    crate::routes::session_reach::confirm_session_incarnation(
+        state.session_manager(),
+        session_id,
+        expected_incarnation,
+    )
+    .await
+    .is_ok()
+}
+
 async fn run_turn_body(
     state: Arc<AppState>,
     request: TurnRequest,
@@ -851,6 +904,7 @@ async fn run_turn_body(
         crate::state::TurnStopRecord,
         Arc<crate::turn_stream::TurnStream>,
     ),
+    expected_incarnation: Option<i64>,
 ) {
     let TurnRequest {
         session_id,
@@ -900,20 +954,38 @@ async fn run_turn_body(
             user_message,
             extras.reasoning_effort,
             extras.conversation_so_far,
+            expected_incarnation,
         )
     })
     .await
     else {
-        record_setup_failure(
-            &state,
-            &session_id,
-            &cancel_token,
-            &setup_failure_messages,
-            &outcome,
-        )
-        .await;
+        if history_turn_still_current(&state, &session_id, expected_incarnation).await {
+            record_setup_failure(
+                &state,
+                &session_id,
+                &cancel_token,
+                &setup_failure_messages,
+                &outcome,
+            )
+            .await;
+        }
         return;
     };
+
+    if !history_turn_still_current(&state, &session_id, expected_incarnation).await {
+        abandon_prepared_turn(&session_id, &agent).await;
+        publish_turn_error(
+            &session_id,
+            crate::routes::session_reach::session_changed()
+                .message
+                .to_owned(),
+            "session_changed",
+            TurnErrorScope::Session,
+            false,
+            None,
+        );
+        return;
+    }
 
     // Item A: the decision markers this chat already holds, taken before the
     // turn runs, so a child's result names this turn's marker and never an
@@ -1978,6 +2050,7 @@ mod tests {
             Message::user().with_text("continue"),
             None,
             None,
+            None,
         )
         .await;
 
@@ -2373,6 +2446,7 @@ mod tests {
             Message::user().with_text("continue"),
             None,
             None,
+            None,
         )
         .await;
 
@@ -2428,6 +2502,7 @@ mod tests {
             Message::user().with_text("continue"),
             None,
             None,
+            None,
         )
         .await;
 
@@ -2468,6 +2543,7 @@ mod tests {
             &state,
             &session_id,
             Message::user().with_text("continue"),
+            None,
             None,
             None,
         )

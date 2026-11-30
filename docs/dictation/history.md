@@ -12,8 +12,8 @@ Identifiers: DD numbers are the [decision register](../history/local-dictation-2
 
 | Rule | What it says | Where it is held |
 |---|---|---|
-| P-2, as amended | A transcript is kept in two places only: the composer it went into and, while **Dictation history** is on, the history of the host that transcribed it. Never in notifications, logs, `messages.metadata_json`, telemetry or the worker's stderr | `a_stream_leaves_nothing_on_disk_or_in_a_log_line` in `crates/biorouter-server/tests/dictation_routes.rs` (history off or no proof changes nothing on disk; with the proof and history on only `history.jsonl` changes; no log line holds the text) |
-| P-17 | The history is the person's. The person lists, changes and deletes it; an agent only reads it, through one tool, under the tier rules. Private entries are listed over HTTP to the person alone | the route binaries below; `crates/biorouter/tests/dictation_history_readers.rs` |
+| P-2, as amended | A transcript goes to its selected destination, such as a composer, clipboard or another app. The desktop can hold it temporarily for recovery, even when **Dictation history** is off. The transcribing host writes its History entry only while History is on. Never in notifications, logs, `messages.metadata_json`, telemetry or the worker's stderr | `a_stream_leaves_nothing_on_disk_or_in_a_log_line` in `crates/biorouter-server/tests/dictation_routes.rs` (history off or no proof changes nothing on disk; with the proof and history on only `history.jsonl` changes; no log line holds the text) |
+| P-17 | The history is the person's. The person lists, changes and deletes it; an agent only reads it, through one tool, under the tier rules. With privacy tiers on, HTTP lists private entries only to the person. With tiers off, an admitted HTTP caller can list them. | the route binaries below; `crates/biorouter/tests/dictation_history_readers.rs` |
 | P-18 | The history never reaches recognition. The bias set, the chat extractor, usage counts and observations never read it; the path inspector refuses an agent's file tools that name it; diagnostics bundles leave it out | `recognition_never_names_the_dictation_history` in `dictation_history_readers.rs`; the inspector tests in `crates/biorouter/src/security/dictionary_store.rs`; `a_bundle_never_holds_the_dictation_history` in `crates/biorouter/src/session/diagnostics.rs` |
 
 P-18 matters because Whisper copies its prompt into the transcript on silence ([dictionary](dictionary.md#the-bias-set)), so a prompt built from earlier dictations would put them into new ones.
@@ -84,6 +84,7 @@ The leaf crate's `crates/biorouter-dictation/src/history/` decides nothing about
 | Route | Answer |
 |---|---|
 | `GET /dictation/history?q=&cursor=&limit=` | `{entries, next_cursor, total}`, newest first, `limit` at most 200 (100 by default), `q` at most 200 characters; an `ETag` over this caller's own filtered page, and 304 on `If-None-Match` |
+| `GET /dictation/history/{id}/chat` | Exact linked chat and its incarnation. `metadata_only=true` omits the transcript. A changed or unavailable link returns 404. |
 | `DELETE /dictation/history/{id}` | 204 |
 | `POST /dictation/history/delete` `{ids}` | `{deleted}` |
 | `POST /dictation/history/clear` `{through}` | `{deleted}`, for the entries the caller can list up to that time |
@@ -91,6 +92,12 @@ The leaf crate's `crates/biorouter-dictation/src/history/` decides nothing about
 | `GET` and `POST /dictation/history/settings` | `{keep_history, public_by_default, authority}`, where `authority` holds `list_private`, `write`, `tier_change` and `raise_settings`, each `{allowed, reason}`, so a control that would be refused is disabled before the click |
 
 An entry is shown without its incarnation and institutions, with the model's display name; `private_terms` only to a caller that may list private entries; and `session_id` only while the chat holding that id still has the recorded incarnation and the caller may list it, so an entry made public from a private chat never hands that chat's id to a public caller. Every `{id}` route sits behind `session_reach::gate_dictation_history_entry`, which answers 404 with MSG-HISTORY-NOT-FOUND for a missing id and an unlistable one alike, before the id is read. No answer counts withheld entries, and a refusal names no text. There is no route that adds an entry or edits its text: the stream route is the only writer.
+
+**Open the chat** uses the History entry to read the exact linked chat. A matching live tab keeps its current messages. A cold tab reads the transcript through the same entry. A browser subagent’s read-only observer follows that exact incarnation. Starting a turn rechecks the link, and agent loading, binding refreshes and replies carry the verified incarnation. An older daemon without the History chat route leaves the person in History.
+
+A dictation into an existing chat carries the identity the composer displayed when capture began. The history writer retains the captured terms and their institutions and checks the same chat's current privacy and live model again at completion. Replayed audio keeps the earlier stream's restrictions. A reusable chat ID without its incarnation cannot select chat vocabulary or link History. A replay without an acknowledged stream is kept private and unlinked. Terminal captures into a chat with unverifiable live provider privacy are also kept private.
+
+A dictionary term selected in History keeps its original entry when the list moves. Saving checks the current row. When a public source becomes private, the term dialog starts again with **Only in private chats** checked and lets the person choose whether to publish the term. A replaced chat contributes no institutions from its replacement.
 
 The decisions are three `HttpCaller` methods in `crates/biorouter-server/src/routes/session_reach.rs`:
 
@@ -103,7 +110,7 @@ The decisions are three `HttpCaller` methods in `crates/biorouter-server/src/rou
 | A program that states a private `X-Caller-Provider` | no | as its daemon's row above |
 | Any caller, with the privacy master switch off (DR-15) | yes | as its daemon's row above |
 
-The stated capability row is stricter than the dictionary on purpose: such a program is a model, and the history is a record of the person's speech from every surface, not one chat's data, so no model lists it over HTTP. A model reads the history only through the agent's search, below. The served person is a field of `HttpCaller` that only these three methods read; `session_reach` never reads it (`the_transcript_gate_does_not_read_the_served_person`).
+The stated capability row is stricter than the dictionary on purpose: with privacy tiers on, HTTP gives this caller public entries. The agent’s search below has its own tier checks. The served person is a field of `HttpCaller` that only these three methods read; `session_reach` never reads it (`the_transcript_gate_does_not_read_the_served_person`).
 
 ### In the terminal
 
@@ -141,7 +148,7 @@ All of it is accident prevention for cooperative actors, as everywhere in Biorou
 
 - A shell can read `history.jsonl` directly. The inspector stops a cooperative agent's file tools and named paths, not a command that assembles the path.
 - On a `biorouter serve` daemon, a model with a shell that reads the browser token and the secret from the daemon's environment and forges the served page's headers with `curl` is treated as the person (SD-20, the residual SD-18 accepted).
-- A `--no-token` `serve` daemon cannot tell its page from any other local caller, so nobody there is the served person: nothing is recorded and private entries are listed to nobody.
+- A `--no-token` `serve` daemon cannot tell its page from any other local caller, so that caller cannot start a recording that writes History. With privacy tiers on, it can list public entries. With tiers off, an admitted caller can also list private entries.
 - Pruning at the caps is silent, and an entry is kept until the person deletes it or the caps drop it.
 
 ## Tests

@@ -91,8 +91,8 @@ use biorouter::dictation::{
 };
 use biorouter::managed::{Allowance, DictationPolicy, ManagedPolicy};
 use biorouter::privacy::affiliation::{self, WriterModel};
-use biorouter::privacy::{ModelAffiliation, ProviderTier, SessionClassification};
-use biorouter::security::dictionary_store::store::{EntryId, StoreView};
+use biorouter::privacy::{ModelAffiliation, ProviderTier};
+use biorouter::session::session_manager::HistorySessionFacts;
 use biorouter_server::auth::{user_action_proof, UserActionProof};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -101,7 +101,7 @@ use tokio_util::sync::CancellationToken;
 use utoipa::{IntoParams, ToSchema};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::routes::session_reach::{self, TargetTier};
+use crate::routes::session_reach;
 use crate::state::AppState;
 
 // ── limits (DD-28, DD-32) ────────────────────────────────────────────────────────────
@@ -228,6 +228,12 @@ pub struct DictationStreamRequest {
     /// `chat` and `editor` only.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Exact identity of the chat painted when the person began recording.
+    #[serde(default)]
+    pub session_incarnation: Option<String>,
+    /// Retained audio from an earlier stream. Use `unacknowledged` if no stream ID was received.
+    #[serde(default)]
+    pub retry_of: Option<String>,
     /// `new_chat` only: the tab's provider pick, honoured only with the user action proof.
     #[serde(default)]
     pub new_chat_provider: Option<String>,
@@ -281,6 +287,8 @@ impl DictationStreamRequest {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DictationStreamCreated {
     pub stream_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_incarnation: Option<String>,
     pub max_chunk_bytes: u64,
     pub idle_timeout_s: u64,
     pub max_seconds: u64,
@@ -726,6 +734,7 @@ struct LiveStream {
 /// bias target, from what the daemon read: never from a tier the client states.
 #[derive(Clone, Debug)]
 struct HistoryFacts {
+    state: Weak<AppState>,
     /// `HttpCaller::records_dictation_history`: a stream the person started.
     records: bool,
     target: HistoryTarget,
@@ -741,10 +750,104 @@ struct HistoryFacts {
     chat: Option<(String, i64)>,
 }
 
+fn history_chat_observation(
+    before: HistorySessionFacts,
+    after: HistorySessionFacts,
+    live: Option<(ProviderTier, Option<ModelAffiliation>)>,
+    live_agent: bool,
+) -> HistoryTarget {
+    let stored = if before.tier.is_private() {
+        before.tier
+    } else {
+        after.tier
+    };
+    let reach = if live_agent && live.is_none() {
+        biorouter::dictation::ChatReach::Unknown
+    } else {
+        biorouter::dictation::chat_reach(Some(stored), live.map(|(tier, _)| tier))
+    };
+    let writer = live.map_or(WriterModel::Unknown, |(_, affiliation)| {
+        WriterModel::Known(affiliation)
+    });
+    let mut target = HistoryTarget::Chat {
+        reach,
+        institutions: None,
+    };
+    for touched in [before.affiliations, after.affiliations] {
+        target.include_chat_state(HistoryTarget::Chat {
+            reach,
+            institutions: affiliation::dictionary_row_institutions(writer, touched).stored_ids(),
+        });
+    }
+    target
+}
+
 impl HistoryFacts {
+    async fn recheck_chat(&mut self) {
+        let Some((id, incarnation)) = &self.chat else {
+            return;
+        };
+        let Some(state) = self.state.upgrade() else {
+            self.unlink();
+            return;
+        };
+        let manager = state.session_manager();
+        let before = manager.history_session_facts(id).await.ok().flatten();
+        let Some(before) = before.filter(|row| row.incarnation == *incarnation) else {
+            self.unlink();
+            return;
+        };
+        let agent = state.peek_agent(id).await;
+        let live = match &agent {
+            Some(agent) => live_model(agent, id).await,
+            None => None,
+        };
+        let after = manager.history_session_facts(id).await.ok().flatten();
+        let Some(after) = after.filter(|row| row.incarnation == *incarnation) else {
+            self.unlink();
+            return;
+        };
+        self.target.include_chat_state(history_chat_observation(
+            before,
+            after,
+            live,
+            agent.is_some(),
+        ));
+    }
+
+    fn unlink(&mut self) {
+        self.chat = None;
+        self.target = HistoryTarget::Unreachable;
+    }
+
+    fn restrict_retry(&mut self, original: Option<&Self>) {
+        let Some(original) = original.filter(|facts| {
+            facts.records && facts.chat == self.chat && facts.target != HistoryTarget::Unreachable
+        }) else {
+            self.unlink();
+            return;
+        };
+        if original.scope == BiasScope::Private {
+            self.scope = BiasScope::Private;
+        }
+        self.private_rows.extend_from_slice(&original.private_rows);
+        match (&self.target, &original.target) {
+            (HistoryTarget::Chat { .. }, HistoryTarget::Chat { .. }) => {
+                self.target.include_chat_state(original.target.clone())
+            }
+            (HistoryTarget::NewChat(_), HistoryTarget::NewChat(tier)) if tier.is_private() => {
+                self.target = original.target.clone()
+            }
+            (HistoryTarget::Outside, HistoryTarget::Outside)
+            | (HistoryTarget::NewChat(_), HistoryTarget::NewChat(_)) => {}
+            _ => self.unlink(),
+        }
+    }
+
     /// Nothing is recorded.
     fn none() -> HistoryFacts {
         HistoryFacts {
+            state: Weak::new(),
             records: false,
             target: HistoryTarget::Unreachable,
             scope: BiasScope::Private,
@@ -1370,50 +1473,49 @@ impl LiveStream {
     /// so one turned off while the person spoke is honoured. A history that cannot be
     /// read is skipped silently, and an entry that cannot be written is dropped with one
     /// fixed line naming the stream's log id: a dictation never fails for its history.
-    fn record_history(&self, draft: HistoryDraft) {
+    async fn record_history(&self, draft: HistoryDraft) {
         if self.history_recorded.swap(true, Ordering::SeqCst) {
             return;
         }
-        let Some(facts) = self.history.get().cloned() else {
+        let Some(mut facts) = self.history.get().cloned() else {
             return;
         };
+        facts.recheck_chat().await;
         let surface = self.surface;
         let log_id = self.log_id.clone();
         tokio::task::spawn_blocking(move || {
-            if !ManagedPolicy::load().dictation().history.is_allowed() {
-                return;
-            }
             let store = super::dictation_history::shared_history();
-            let settings = store.settings();
-            if !settings.keep_history {
-                return;
-            }
-            let stamp = history::history_stamp(
-                settings.public_by_default,
-                facts.scope,
-                &facts.target,
-                &facts.private_rows,
-            );
-            let (session_id, session_incarnation) = match facts.chat {
-                Some((id, incarnation)) => (Some(id), Some(incarnation)),
-                None => (None, None),
-            };
-            let entry = history::HistoryEntry {
-                id: history::store::new_entry_id(),
-                created_at: draft.created_at,
-                text: draft.text.as_str().to_string(),
-                tier: stamp.tier,
-                institutions: stamp.institutions,
-                surface,
-                duration_ms: draft.duration_ms,
-                model: draft.model.clone(),
-                private_terms: facts.scope == BiasScope::Private,
-                session_id,
-                session_incarnation,
-                truncated: None,
-            };
-            match store.append(entry) {
-                Ok(()) | Err(history::HistoryError::Unreadable { .. }) => {}
+            let result = store.append_recording(|settings| {
+                if !ManagedPolicy::load().dictation().history.is_allowed() {
+                    return None;
+                }
+                let stamp = history::history_stamp(
+                    settings.public_by_default,
+                    facts.scope,
+                    &facts.target,
+                    &facts.private_rows,
+                );
+                let (session_id, session_incarnation) = match facts.chat {
+                    Some((id, incarnation)) => (Some(id), Some(incarnation)),
+                    None => (None, None),
+                };
+                Some(history::HistoryEntry {
+                    id: history::store::new_entry_id(),
+                    created_at: draft.created_at,
+                    text: draft.text.as_str().to_string(),
+                    tier: stamp.tier,
+                    institutions: stamp.institutions,
+                    surface,
+                    duration_ms: draft.duration_ms,
+                    model: draft.model.clone(),
+                    private_terms: facts.scope == BiasScope::Private,
+                    session_id,
+                    session_incarnation,
+                    truncated: None,
+                })
+            });
+            match result {
+                Ok(_) | Err(history::HistoryError::Unreadable { .. }) => {}
                 Err(_) => tracing::warn!(stream = %log_id, "dictation history entry dropped"),
             }
             drop(draft);
@@ -1566,7 +1668,7 @@ async fn decode(
         stream.retire_outcome();
     } else if let Some(draft) = draft {
         // DD-96: the text is out, so the person's history keeps one copy, off this task.
-        stream.record_history(draft);
+        tokio::spawn(async move { stream.record_history(draft).await });
     }
 }
 
@@ -2155,60 +2257,67 @@ async fn stream_target(
             // Resolve the tier before touching the session; a refusal degrades to public
             // terms silently, so the answer says nothing about another chat.
             let manager = state.session_manager();
-            match session_reach::session_reach(manager, id, headers).await {
-                Ok(()) => {
-                    let stored = match session_reach::target_tier(manager, id).await {
-                        TargetTier::Private => Some(SessionClassification::Private),
-                        TargetTier::Public => Some(SessionClassification::Public),
-                        TargetTier::Unreadable => None,
-                    };
-                    // One read of the live agent's bound provider: its tier and its
-                    // model's affiliation. No live agent: the affiliation is unstated.
-                    let live = match state.peek_agent(id).await {
-                        Some(agent) => live_model(&agent, id).await,
-                        None => None,
-                    };
-                    let reach = biorouter::dictation::chat_reach(
-                        stored,
-                        live.as_ref().map(|(tier, _)| *tier),
-                    );
-                    // The history's stamp: the chat's institutions as a private row written
-                    // there records them (O-35), unknown when its model was not read, and
-                    // the incarnation that keeps a reissued id from naming another chat.
-                    let (institutions, chat) = if records {
-                        let model = match &live {
-                            Some((_, affiliation)) => WriterModel::Known(*affiliation),
-                            None => WriterModel::Unknown,
-                        };
-                        let institutions = affiliation::dictionary_row_institutions(
-                            model,
-                            manager.session_affiliations(id).await,
-                        )
-                        .stored_ids();
-                        let chat = manager
-                            .session_incarnation(id)
-                            .await
-                            .ok()
-                            .flatten()
-                            .map(|incarnation| (id.to_string(), incarnation));
-                        (institutions, chat)
-                    } else {
-                        (Some(Vec::new()), None)
-                    };
-                    StreamTarget {
-                        bias: BiasTarget {
-                            private: reach.target_private(),
-                            affiliation: live.and_then(|(_, affiliation)| affiliation),
-                            person_included: false,
-                        },
-                        history: HistoryTarget::Chat {
-                            reach,
-                            institutions,
-                        },
-                        chat,
-                    }
-                }
-                Err(_) => StreamTarget::new(BiasTarget::public(), HistoryTarget::Unreachable),
+            let unavailable =
+                || StreamTarget::new(BiasTarget::public(), HistoryTarget::Unreachable);
+            let Some(expected) = request
+                .session_incarnation
+                .as_deref()
+                .and_then(|token| token.parse::<i64>().ok())
+            else {
+                return unavailable();
+            };
+            if session_reach::session_reach(manager, id, headers)
+                .await
+                .is_err()
+            {
+                return unavailable();
+            }
+            let caller = session_reach::http_caller(headers).await;
+            let Ok(Some(bound)) = manager.history_session_facts(id).await else {
+                return unavailable();
+            };
+            if bound.incarnation != expected || !caller.reaches_stored_session(bound.tier) {
+                return unavailable();
+            }
+            let agent = state.peek_agent(id).await;
+            let live = match &agent {
+                Some(agent) => live_model(agent, id).await,
+                None => None,
+            };
+            let Ok(Some(current)) = manager.history_session_facts(id).await else {
+                return unavailable();
+            };
+            if current.incarnation != bound.incarnation
+                || !caller.reaches_stored_session(current.tier)
+            {
+                return unavailable();
+            }
+            let stored = if bound.tier.is_private() {
+                bound.tier
+            } else {
+                current.tier
+            };
+            let reach = biorouter::dictation::chat_reach(
+                Some(stored),
+                live.as_ref().map(|(tier, _)| *tier),
+            );
+            let (history, chat) = if records {
+                let incarnation = current.incarnation;
+                (
+                    history_chat_observation(bound, current, live, agent.is_some()),
+                    Some((id.to_owned(), incarnation)),
+                )
+            } else {
+                (HistoryTarget::Unreachable, None)
+            };
+            StreamTarget {
+                bias: BiasTarget {
+                    private: reach.target_private(),
+                    affiliation: live.and_then(|(_, affiliation)| affiliation),
+                    person_included: false,
+                },
+                history,
+                chat,
             }
         }
         (DictationTargetKind::NewChat, _) => {
@@ -2338,6 +2447,8 @@ async fn stream_dictionary(
     headers: HeaderMap,
     request: DictationStreamRequest,
     log_id: String,
+    admitted: Option<StreamTarget>,
+    original: Option<HistoryFacts>,
 ) -> (DictionaryRequest, HistoryFacts) {
     let started = Instant::now();
     // DD-30: the target and the caller's standing, decided here, once.
@@ -2348,13 +2459,26 @@ async fn stream_dictionary(
     // DD-96: whether this stream is the person's, so its text is kept; decided here, once.
     let records = caller.records_dictation_history();
     let StreamTarget {
-        bias: target,
+        bias: mut target,
         history: history_target,
         chat,
-    } = stream_target(
-        &state, &request, &headers, standing, proven, enforced, records,
-    )
-    .await;
+    } = match admitted {
+        Some(target) => target,
+        None => {
+            stream_target(
+                &state, &request, &headers, standing, proven, enforced, records,
+            )
+            .await
+        }
+    };
+    let replay = request.retry_of.is_some();
+    if replay
+        && original.as_ref().is_none_or(|facts| {
+            facts.chat != chat || !facts.records || facts.target == HistoryTarget::Unreachable
+        })
+    {
+        target = BiasTarget::public();
+    }
     let target_ms = started.elapsed().as_millis() as u64;
     let context = request.context.unwrap_or_default();
     let channels = BiasChannels::for_dictation();
@@ -2375,7 +2499,7 @@ async fn stream_dictionary(
                 let dictionary = dictionary_cache()
                     .bias_request(&view, &target, standing, enforced, &context, channels);
                 let private_rows = if records {
-                    private_rows_of(&view, &dictionary.eligible)
+                    dictionary.eligible.private_rows().to_vec()
                 } else {
                     Vec::new()
                 };
@@ -2399,7 +2523,8 @@ async fn stream_dictionary(
     })
     .await
     .unwrap_or_else(|_| (DictionaryRequest::none(), Vec::new(), 0, 0));
-    let facts = HistoryFacts {
+    let mut facts = HistoryFacts {
+        state: Arc::downgrade(&state),
         records,
         target: history_target,
         scope: if private_rows.is_empty() {
@@ -2410,6 +2535,9 @@ async fn stream_dictionary(
         private_rows,
         chat,
     };
+    if replay {
+        facts.restrict_retry(original.as_ref());
+    }
     let dictionary_us = started.elapsed().as_micros() as u64;
     tracing::debug!(
         stream = %log_id,
@@ -2421,44 +2549,6 @@ async fn stream_dictionary(
         "dictation stream target decided"
     );
     (dictionary, facts)
-}
-
-/// The stored institutions of every private dictionary row `eligible` holds, each in the
-/// row's own meaning (P-16), for the history's stamp. A merged twin carries its public
-/// row's id (DD-35), so in a set that may hold private rows each private twin of a public
-/// entry's written form counts too, which can only add institutions, the stricter
-/// direction. A row the view no longer holds counts as unknown (`[]`).
-fn private_rows_of(
-    view: &StoreView,
-    eligible: &biorouter::dictation::recognize::EligibleEntries,
-) -> Vec<Option<Vec<String>>> {
-    use biorouter::dictation::recognize::BonusTable;
-    let may_hold_private = !matches!(eligible.table(), BonusTable::PublicRows);
-    let institutions = |row: &biorouter::security::dictionary_store::store::Entry| {
-        row.affiliation
-            .as_ref()
-            .map(|affiliation| affiliation.institutions.clone())
-    };
-    let mut rows = Vec::new();
-    for used in eligible.entries() {
-        let Some(row) = EntryId::parse(&used.id).and_then(|id| view.find(&id)) else {
-            if used.tier.is_private() || may_hold_private {
-                rows.push(Some(Vec::new()));
-            }
-            continue;
-        };
-        if row.tier.is_private() {
-            rows.push(institutions(row));
-        } else if may_hold_private {
-            rows.extend(
-                view.entries()
-                    .iter()
-                    .filter(|twin| twin.tier.is_private() && twin.written == row.written)
-                    .map(institutions),
-            );
-        }
-    }
-    rows
 }
 
 /// The daemon's one [`DictionaryCache`]: what its dictations built from an unchanged
@@ -2518,17 +2608,47 @@ async fn open_stream(
     let streams = &state.dictation;
     let id = new_stream_id();
     let log_id = log_id_of(&id);
-    // DD-30's target and the dictionary it admits, beside the model load and after the
-    // 201: the answer does not depend on them, so a slow decision (a new chat's first
-    // provider build) never holds the stream's creation.
+    // An existing chat is bound before acknowledging the capture. New-chat provider
+    // resolution and dictionary construction may run alongside the model load.
     let target_kind = request.target_kind;
     let rate = request.sample_rate;
     let surface = request.history_surface();
+    let original = request
+        .retry_of
+        .as_deref()
+        .and_then(|old| streams.get(old))
+        .and_then(|old| old.history.get().cloned());
+    let admitted = if matches!(
+        target_kind,
+        DictationTargetKind::Chat | DictationTargetKind::Editor
+    ) {
+        let caller = session_reach::http_caller(headers).await;
+        Some(
+            stream_target(
+                state,
+                &request,
+                headers,
+                caller.dictation_standing(),
+                user_action_proof(headers) == UserActionProof::Proven,
+                biorouter::privacy::privacy_tiers_enabled(),
+                caller.records_dictation_history(),
+            )
+            .await,
+        )
+    } else {
+        None
+    };
+    let session_incarnation = admitted
+        .as_ref()
+        .and_then(|target| target.chat.as_ref())
+        .map(|(_, token)| token.to_string());
     let dictionary = tokio::spawn(stream_dictionary(
         Arc::clone(state),
         headers.clone(),
         request,
         log_id.clone(),
+        admitted,
+        original,
     ));
 
     let (jobs, queue) = mpsc::unbounded_channel();
@@ -2579,6 +2699,7 @@ async fn open_stream(
     );
     Ok(DictationStreamCreated {
         stream_id: stream.id.clone(),
+        session_incarnation,
         max_chunk_bytes: MAX_CHUNK_BYTES as u64,
         idle_timeout_s: streams.limits().idle.as_secs(),
         max_seconds: MAX_STREAM_SECONDS,
@@ -3486,6 +3607,64 @@ pub fn routes(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_live_model_switch_adds_its_tier_and_institutions_to_the_recording() {
+        use biorouter::privacy::{affiliation::InstitutionId, SessionClassification};
+        let row = || HistorySessionFacts {
+            incarnation: -9,
+            tier: SessionClassification::Public,
+            affiliations: Ok(Default::default()),
+        };
+        let mut recorded =
+            history_chat_observation(row(), row(), Some((ProviderTier::Public, None)), true);
+        for institution in ["one", "two"] {
+            let model = ModelAffiliation::institution(InstitutionId::new(institution));
+            recorded.include_chat_state(history_chat_observation(
+                row(),
+                row(),
+                Some((ProviderTier::Private, Some(model))),
+                true,
+            ));
+        }
+        let stamp = history::history_stamp(true, BiasScope::Public, &recorded, &[]);
+        assert!(stamp.tier.is_private());
+        assert_eq!(stamp.institutions, Some(vec!["one".into(), "two".into()]));
+    }
+
+    #[test]
+    fn a_retry_keeps_original_model_and_term_restrictions_or_drops_the_link() {
+        use biorouter::dictation::ChatReach;
+        let facts = |id, tier, owner: &str| HistoryFacts {
+            target: HistoryTarget::Chat {
+                reach: tier,
+                institutions: Some(vec![owner.into()]),
+            },
+            records: true,
+            scope: BiasScope::Public,
+            private_rows: vec![],
+            chat: Some(("fixture".into(), id)),
+            ..HistoryFacts::none()
+        };
+        let mut first = facts(-9, ChatReach::Private, "one");
+        first.scope = BiasScope::Private;
+        first.private_rows.push(Some(vec!["term".into()]));
+        let mut current = facts(-9, ChatReach::Public, "two");
+        current.restrict_retry(Some(&first));
+        let stamp =
+            history::history_stamp(true, current.scope, &current.target, &current.private_rows);
+        assert!(stamp.tier.is_private());
+        assert_eq!(
+            stamp.institutions,
+            Some(vec!["one".into(), "term".into(), "two".into()])
+        );
+        for original in [Some(facts(10, ChatReach::Public, "other")), None] {
+            let mut current = facts(-9, ChatReach::Public, "two");
+            current.restrict_retry(original.as_ref());
+            assert!(current.chat.is_none());
+            assert_eq!(current.target, HistoryTarget::Unreachable);
+        }
+    }
 
     fn chunk(samples: &[i16]) -> Vec<u8> {
         samples.iter().flat_map(|s| s.to_le_bytes()).collect()

@@ -61,6 +61,8 @@ export interface StreamRequest {
   target_kind: DictationTargetKind;
   /** `chat` and `editor` only. */
   session_id?: string;
+  session_incarnation?: string;
+  retry_of?: string;
   /** `new_chat` only; honoured only with the user action proof. */
   new_chat_provider?: string;
   /** `new_chat` only, beside `new_chat_provider` and under the same rule. */
@@ -95,6 +97,7 @@ export function streamDecisionModels(
 
 export interface StreamCreated {
   stream_id: string;
+  session_incarnation?: string;
   max_chunk_bytes: number;
   idle_timeout_s: number;
   max_seconds: number;

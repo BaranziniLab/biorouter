@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use biorouter::agents::Agent;
 use biorouter::dictation::service::{self, TranscribeRequest};
 use biorouter::dictation::{bias_set, cli_bias, BiasChannels, CliTerminal, DictionaryRequest};
 use biorouter::security::dictionary_store;
@@ -88,6 +89,7 @@ pub struct FrontendSession(Arc<Mutex<SessionState>>);
 struct SessionState {
     failures: controller::Failures,
     retry: controller::RetryHold,
+    history_target: Option<history_record::BoundDestination>,
     next_operation: u64,
     active: Option<ActiveOperation>,
 }
@@ -113,6 +115,7 @@ impl FrontendSession {
             active.cancelled = true;
         }
         state.retry.clear();
+        state.history_target = None;
     }
 
     fn begin_capture(&self) -> Option<u64> {
@@ -121,6 +124,7 @@ impl FrontendSession {
             return None;
         }
         state.retry.clear();
+        state.history_target = None;
         state.next_operation = state.next_operation.wrapping_add(1);
         let id = state.next_operation;
         state.active = Some(ActiveOperation {
@@ -128,6 +132,37 @@ impl FrontendSession {
             cancelled: false,
         });
         Some(id)
+    }
+
+    fn remember_history_target(&self, operation: u64, target: history_record::BoundDestination) {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state
+            .active
+            .is_some_and(|active| active.id == operation && !active.cancelled)
+        {
+            state.history_target = Some(target);
+        }
+    }
+
+    fn retry_history_target(
+        &self,
+        operation: u64,
+        target: history_record::DictatedInto,
+    ) -> history_record::BoundDestination {
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state
+            .active
+            .is_some_and(|active| active.id == operation && !active.cancelled)
+        {
+            if let Some(bound) = state
+                .history_target
+                .as_ref()
+                .filter(|bound| bound.matches(&target))
+            {
+                return bound.clone();
+            }
+        }
+        target.unbound()
     }
 
     fn begin_retry(&self) -> Result<(u64, Vec<i16>), &'static str> {
@@ -157,6 +192,7 @@ impl FrontendSession {
         {
             active.cancelled = true;
             state.retry.clear();
+            state.history_target = None;
         }
     }
 
@@ -255,7 +291,7 @@ impl Frontend {
     }
     pub fn start(
         session_id: Option<String>,
-        model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+        agent: Option<Arc<Agent>>,
         state: FrontendSession,
     ) -> Self {
         let dispatch_started = Instant::now();
@@ -265,7 +301,7 @@ impl Frontend {
         if let Some(operation) = operation {
             tokio::spawn(run(
                 session_id,
-                model_affiliation,
+                agent,
                 state.clone(),
                 operation,
                 dispatch_started,
@@ -289,7 +325,7 @@ impl Frontend {
 
     pub fn retry(
         session_id: Option<String>,
-        model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+        agent: Option<Arc<Agent>>,
         state: FrontendSession,
     ) -> Self {
         let (events_tx, events) = mpsc::unbounded_channel();
@@ -298,7 +334,7 @@ impl Frontend {
             Ok((operation, audio)) => {
                 tokio::spawn(retry_run(
                     session_id,
-                    model_affiliation,
+                    agent,
                     state.clone(),
                     operation,
                     commands_rx,
@@ -328,7 +364,7 @@ impl Frontend {
 
 async fn retry_run(
     session_id: Option<String>,
-    model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+    agent: Option<Arc<Agent>>,
     state: FrontendSession,
     operation: u64,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -339,7 +375,10 @@ async fn retry_run(
     let _ = events.send(Event::Transcribing(messages::line_transcribing(
         duration_ms,
     )));
-    let chat = session_id.clone();
+    let history_target = state.retry_history_target(
+        operation,
+        history_record::DictatedInto::from_session(session_id),
+    );
     let result = async {
         let svc = service::service();
         svc.spawn_ahead().map_err(|e| e.to_string())?;
@@ -347,7 +386,7 @@ async fn retry_run(
         let spec = svc.resolve_for(None, Some(&language)).await.map_err(|e| e.to_string())?;
         svc.prepare_with(spec.clone()).await.map_err(|e| e.to_string())?;
         let model = service::model_id(&spec);
-        let dictionary = dictionary(session_id, model_affiliation).await;
+        let dictionary = dictionary(&history_target, agent.as_deref()).await;
         let cancel = CancellationToken::new();
         let request = TranscribeRequest { language, cancel: cancel.clone(), dictionary: dictionary.clone(), decode: None };
         let engine: Arc<dyn controller::Engine> = match controller::test_text() {
@@ -374,7 +413,7 @@ async fn retry_run(
             let kept = terminal_dictation(&text, duration_ms, model, dictionary);
             if state.send_text_if_live(operation, &events, text) {
                 if let Ok(person) = CaptureConsent::at_this_terminal() {
-                    keep_in_history(&person, chat, model_affiliation, kept).await;
+                    history_record::record(&person, kept, history_target, agent.as_deref()).await;
                 }
             }
         }
@@ -398,18 +437,18 @@ async fn retry_run(
 
 pub async fn capture_in_terminal(
     session_id: Option<String>,
-    model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+    agent: Option<Arc<Agent>>,
     state: FrontendSession,
 ) -> Result<Option<String>, String> {
-    interact(Frontend::start(session_id, model_affiliation, state)).await
+    interact(Frontend::start(session_id, agent, state)).await
 }
 
 pub async fn retry_in_terminal(
     session_id: Option<String>,
-    model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+    agent: Option<Arc<Agent>>,
     state: FrontendSession,
 ) -> Result<Option<String>, String> {
-    interact(Frontend::retry(session_id, model_affiliation, state)).await
+    interact(Frontend::retry(session_id, agent, state)).await
 }
 
 /// The classic REPL's one status row while a recording runs. The terminal is in raw mode,
@@ -860,8 +899,8 @@ pub async fn add_term(
 }
 
 async fn dictionary(
-    session_id: Option<String>,
-    model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+    origin: &history_record::BoundDestination,
+    agent: Option<&Agent>,
 ) -> Option<Arc<DictionaryRequest>> {
     if !biorouter::managed::ManagedPolicy::load()
         .dictation()
@@ -870,21 +909,15 @@ async fn dictionary(
     {
         return None;
     }
-    let tier = match session_id {
-        Some(id) => biorouter::session::SessionManager::instance()
-            .get_session(&id, false)
-            .await
-            .ok()
-            .map(|session| session.privacy_tier),
-        None => None,
-    };
+    let live_model = history_record::live_model(agent).await;
+    let tier = origin.dictionary_tier().await;
     let (mut target, standing) = cli_bias(CliTerminal {
         session: tier,
         interactive: true,
         caller_private: true,
         agent_shell: false,
     });
-    target.affiliation = model_affiliation;
+    target.affiliation = live_model.and_then(|(_, affiliation)| affiliation);
     let eligible = match dictionary_store::open_store().view() {
         Ok(view) => bias_set(
             &view,
@@ -905,7 +938,7 @@ async fn dictionary(
 
 async fn run(
     session_id: Option<String>,
-    model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+    agent: Option<Arc<Agent>>,
     state: FrontendSession,
     operation: u64,
     dispatch_started: Instant,
@@ -915,7 +948,7 @@ async fn run(
     let _ = events.send(Event::Starting);
     let result = run_inner(
         session_id,
-        model_affiliation,
+        agent,
         &state,
         operation,
         dispatch_started,
@@ -930,7 +963,7 @@ async fn run(
 
 async fn run_inner(
     session_id: Option<String>,
-    model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+    agent: Option<Arc<Agent>>,
     state: &FrontendSession,
     operation: u64,
     dispatch_started: Instant,
@@ -938,6 +971,10 @@ async fn run_inner(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<(), Failure> {
     let consent = refuse_before_start()?;
+    let history_target = history_record::DictatedInto::from_session(session_id)
+        .bind(agent.as_deref())
+        .await;
+    state.remember_history_target(operation, history_target.clone());
     let language = service::configured_language();
     let svc = service::service();
     svc.spawn_ahead().map_err(|e| e.to_string())?;
@@ -965,8 +1002,17 @@ async fn run_inner(
         async move { svc.prepare_with(spec).await }
     });
     let model = service::model_id(&spec);
-    let chat = session_id.clone();
-    let dictionary = tokio::spawn(dictionary(session_id, model_affiliation));
+    let dictionary = tokio::spawn({
+        let remembered = state.clone();
+        let mut origin = history_target.clone();
+        let agent = agent.clone();
+        async move {
+            let request = dictionary(&origin, agent.as_deref()).await;
+            origin.remember_terms(request.as_deref());
+            remembered.remember_history_target(operation, origin);
+            request
+        }
+    });
     open_microphone(&mut child, &consent).await?;
     let title = TerminalTitle::push();
     let cancel = CancellationToken::new();
@@ -1027,7 +1073,7 @@ async fn run_inner(
     }
     let kept = terminal_dictation(&text, duration_ms, model, dictionary);
     if state.send_text_if_live(operation, events, text) {
-        keep_in_history(&consent, chat, model_affiliation, kept).await;
+        history_record::record(&consent, kept, history_target, agent.as_deref()).await;
     }
     Ok(())
 }
@@ -1046,25 +1092,6 @@ fn terminal_dictation(
         model,
         dictionary,
     }
-}
-
-/// The dictation history's entry for a capture whose text reached the front end (DD-96):
-/// `terminal`, for the chat the front end dictates into, by the person who opened the
-/// microphone. A history that cannot be written never fails the dictation.
-async fn keep_in_history(
-    person: &CaptureConsent,
-    session_id: Option<String>,
-    model_affiliation: Option<biorouter::privacy::ModelAffiliation>,
-    dictation: history_record::Dictation,
-) {
-    let into = match session_id {
-        Some(id) => history_record::DictatedInto::Chat {
-            id,
-            model: model_affiliation,
-        },
-        None => history_record::DictatedInto::NoChat,
-    };
-    history_record::record(person, dictation, into).await;
 }
 
 /// The live decode for this capture, on the worker's model (or a test's fixed text): its

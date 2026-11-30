@@ -89,6 +89,29 @@ pub enum HistoryTarget {
     Outside,
 }
 
+impl HistoryTarget {
+    /// Keep the restrictions from both observations of the same chat.
+    pub fn include_chat_state(&mut self, next: Self) {
+        if let Self::Chat {
+            reach,
+            institutions,
+        } = next
+        {
+            let owners = private_institutions(self, &[institutions]);
+            if let Self::Chat {
+                reach: initial,
+                institutions,
+            } = self
+            {
+                if reach.stamp_private() {
+                    *initial = ChatReach::Private;
+                }
+                *institutions = owners;
+            }
+        }
+    }
+}
+
 /// What a new entry is recorded with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryStamp {

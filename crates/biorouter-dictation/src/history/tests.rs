@@ -124,6 +124,56 @@ fn an_entry_that_does_not_validate_or_reuses_an_id_is_refused() {
     assert_eq!(everything(&store).len(), 1);
 }
 
+#[test]
+fn recording_uses_the_settings_that_won_the_writer_lock() {
+    let (_root, store) = store();
+    store
+        .set_settings(SettingsChange {
+            keep_history: None,
+            public_by_default: Some(true),
+        })
+        .unwrap();
+    let initial = store.settings();
+    assert!(initial.keep_history && initial.public_by_default);
+    let second = HistoryStore::open(store.dir());
+    let write = |text, lock: &HistoryStore| {
+        lock.append_recording(|settings| {
+            assert!(HistoryLock::within(lock.dir(), Duration::ZERO)
+                .unwrap()
+                .is_none());
+            let tier = if settings.public_by_default {
+                EntryTier::Public
+            } else {
+                EntryTier::Private
+            };
+            Some(entry(0, text, tier))
+        })
+        .unwrap()
+    };
+
+    second
+        .set_settings(SettingsChange {
+            keep_history: None,
+            public_by_default: Some(false),
+        })
+        .unwrap();
+    assert!(write("fixture one", &store));
+    let kept = everything(&store);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].tier, EntryTier::Private);
+
+    second
+        .set_settings(SettingsChange {
+            keep_history: Some(false),
+            public_by_default: None,
+        })
+        .unwrap();
+    assert!(!write("fixture two", &store));
+    fs::write(second.settings_path(), b"unreadable").unwrap();
+    assert!(!write("fixture three", &store));
+    assert_eq!(everything(&store), kept);
+}
+
 /// Every way a file can be one this version does not read: each refuses every write and
 /// every read, and the file stays byte identical.
 #[test]

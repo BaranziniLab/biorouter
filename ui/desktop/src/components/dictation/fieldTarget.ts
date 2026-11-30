@@ -112,7 +112,7 @@ export function focusedLooseField(
 }
 
 /** The element whose content is edited: `el`, or the outermost editable ancestor of a region. */
-function editingHost(el: Element): Element {
+export function editingHost(el: Element): Element {
   if (el.localName === 'textarea' || el.localName === 'input') return el;
   let host = el;
   for (let node = el.parentElement; node; node = node.parentElement) {

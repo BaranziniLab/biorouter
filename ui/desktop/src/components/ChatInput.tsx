@@ -70,7 +70,7 @@ import { ConfirmationModal } from './ui/ConfirmationModal';
 import type { UserAttachment } from '../types/message';
 import { useStopAcknowledgement } from '../hooks/useStopAcknowledgement';
 import { isRunningState, type PinnedModelView } from '../hooks/chatStreamStore';
-import { toastWarning } from '../toasts';
+import { toastError, toastSuccess, toastWarning } from '../toasts';
 import { useCrewComposerHold } from './crew/access/ChatCrewAccessBar';
 import { cn } from '../utils';
 import {
@@ -173,7 +173,10 @@ function DictationComposerNotes({
             variant="link"
             size="xs"
             className={action}
-            onClick={() => void notes.copyLost()}
+            onClick={async () => {
+              if (await notes.copyLost()) toastSuccess({ title: DICTATION_LABELS.copied });
+              else toastError({ title: DICTATION_ACTIONS.copy, msg: DICTATION_LABELS.copyFailed });
+            }}
           >
             {DICTATION_ACTIONS.copy}
           </Button>
@@ -410,6 +413,7 @@ interface ModelLimit {
 }
 
 interface ChatInputProps {
+  sessionIncarnation?: string;
   sessionId: string | null;
   /**
    * The chat's classification as the chat stream's cached session row holds it.
@@ -571,6 +575,7 @@ interface ChatInputProps {
 }
 
 export default function ChatInput({
+  sessionIncarnation,
   sessionId,
   sessionRowPrivacyTier,
   effectiveModel,
@@ -1985,7 +1990,15 @@ export default function ChatInput({
     const at = Math.min(field?.selectionStart ?? prose.length, prose.length);
     const context = dictationContext(prose.slice(0, at));
     const withContext = context ? { context } : {};
-    if (sessionId) return { target_kind: 'chat', session_id: sessionId, ...withContext };
+    if (sessionId) {
+      return {
+        target_kind: 'chat',
+        ...withContext,
+        ...(sessionIncarnation
+          ? { session_id: sessionId, session_incarnation: sessionIncarnation }
+          : {}),
+      };
+    }
     // Home and a new tab: the daemon judges the tier the new chat's bind would
     // produce, from the tab's own pick when it has one (DD-30), with the decision
     // models its draft names, which the start will carry (DR-33).

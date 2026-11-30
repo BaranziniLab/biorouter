@@ -30,6 +30,7 @@ import type { ChatGroupsState } from '../chatGroups/chatGroupsTypes';
 
 /** A word taken from a dictation in the history: the dictation's tier decides the private box. */
 export interface HistoryOrigin {
+  entryId: string;
   tier: DictionaryTier;
 }
 
@@ -53,6 +54,7 @@ const CHAT_SURFACES: ReadonlySet<DictationHistorySurface> = new Set(['composer',
 
 /** What a History row says of its dictation; `sessionId` only a chat the daemon verified for this caller. */
 export interface HistoryEntryFacts {
+  entryId: string;
   tier: DictionaryTier;
   sessionId?: string | null;
   surface: DictationHistorySurface;
@@ -74,7 +76,7 @@ export interface HistoryEntryFacts {
  * narrower stamp, unresolved (local models only, the `[]` of P-16).
  */
 export function historyEntryOrigin(facts: HistoryEntryFacts): TermOrigin {
-  const history: HistoryOrigin = { tier: facts.tier };
+  const history: HistoryOrigin = { entryId: facts.entryId, tier: facts.tier };
   const sessionId = facts.sessionId?.trim() ?? '';
   if (sessionId) return { kind: 'chat', sessionId, history };
   if (facts.tier === 'private' && CHAT_SURFACES.has(facts.surface)) {
@@ -107,6 +109,7 @@ export function historyFactsOf(row: Element): HistoryEntryFacts | null {
   const tier = row.getAttribute(HISTORY_TIER_ATTRIBUTE) ?? '';
   const surface = row.getAttribute(HISTORY_SURFACE_ATTRIBUTE) ?? '';
   return {
+    entryId: row.getAttribute(HISTORY_ENTRY_ATTRIBUTE) ?? '',
     tier: TIERS.has(tier) ? (tier as DictionaryTier) : 'private',
     sessionId: row.getAttribute(HISTORY_SESSION_ATTRIBUTE),
     surface: SURFACES.has(surface) ? (surface as DictationHistorySurface) : 'composer',

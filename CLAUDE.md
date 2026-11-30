@@ -2455,12 +2455,12 @@ binary, from `BaranziniLab/biorouter-models`.
   (`ui/desktop/src/utils/fnGesture.ts`; routing in `utils/dictationFnKey.ts`, the composer side in
   `components/dictation/fnGestureClient.ts`). Electron cannot see fn, so `crates/biorouter-fnkey`,
   a listen-only Quartz event tap with no dependencies, runs as the app's child while the shortcut
-  is on and speaks protocol v3: fn down (with `mod`, the one of Shift, Control or Option held with
+  is on and speaks protocol v4: fn down (with `mod`, the one of Shift, Control or Option held with
   it, or none), fn up, `chord` (one of those three joined a bare press within 100 ms), `held` (the
   press is still down 300 ms later) and "another key" (while fn is down, or a real hardware key or
   Command soon after a release; Shift, Control and Option after a release no longer count), each
   with the event's own time; it judges key codes, autorepeat and the event source inside itself
-  and writes none of them, and the app refuses a v1 or v2 helper (DD-98, DD-101). A modifier plus
+  and writes none of them. Version 4 also reports when the listener drops or resets a gesture. The app requires protocol v4. A modifier plus
   fn does what fn does (owner ruling O-46): **Dictation key** is Automatic (fn, plus the modifier
   plus fn at any time, and fn alone left to a listed app while it runs), fn, or the modifier plus
   fn; **Key held with fn** is Option (`DEFAULT_FN_MODIFIER`, O-49: Wispr Flow binds Control+fn
@@ -2481,8 +2481,10 @@ binary, from `BaranziniLab/biorouter-models`.
   the app in front (DD-97) is a second, post-only helper, `crates/biorouter-textinsert`, staged
   and checked the same way (`scripts/check-text-insert-helper-bundled.sh`, which also requires the
   daemon's Team ID), with its setting in `<config>/dictation/insert.json`; its `inserted` answer
-  says how it left the clipboard (`restored`), and a copied password is cleared rather than put
-  back (DD-102, kept by O-50, as is the tray's **Copy last dictation** for 5 minutes). ⚠ Same
+  says how it left the clipboard (`restored`). It clears originals marked concealed and skips
+  the paste while macOS Secure Event Input is on. The v3 insert request carries the sender’s
+  absolute deadline. Main waits for a timed-out insert’s original helper to finish recovery
+  before review. **Copy last dictation** and its review card share one five-minute deadline. ⚠ Same
   rule for its Accessibility grant: only the Settings button's
   `dictation:insert:open-settings` may call `requestAccess` (the one path to
   `CGRequestPostEventAccess`), and its tests use a named pasteboard, never the general one. The

@@ -34,6 +34,8 @@ function ReviewCard() {
   // did; a copy the clipboard did not keep says so here rather than looking done.
   const [copyFailed, setCopyFailed] = useState(false);
   const lastRevision = useRef(-1);
+  const [displayedRevision, setDisplayedRevision] = useState(-1);
+  const expiresAt = useRef<number | null>(null);
   const expiryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     let mounted = true;
@@ -48,6 +50,8 @@ function ReviewCard() {
       if (!mounted || next.revision < lastRevision.current) return;
       const changed = next.revision !== lastRevision.current;
       lastRevision.current = next.revision;
+      expiresAt.current = next.expiresAt;
+      setDisplayedRevision(next.revision);
       if (expiryTimer.current) clearTimeout(expiryTimer.current);
       const live = next.expiresAt !== null && Date.now() < next.expiresAt;
       setText(live ? (next.text ?? '') : '');
@@ -72,19 +76,27 @@ function ReviewCard() {
     });
     return () => {
       mounted = false;
+      lastRevision.current = -1;
+      expiresAt.current = null;
       remove?.();
       if (expiryTimer.current) clearTimeout(expiryTimer.current);
     };
   }, []);
   const copy = async () => {
+    const revision = displayedRevision;
+    const live = () =>
+      revision === lastRevision.current &&
+      expiresAt.current !== null &&
+      Date.now() < expiresAt.current;
+    if (!live()) return;
     setCopyFailed(false);
     let copied = false;
     try {
-      copied = (await window.electron.dictationAnywhereReviewCopy?.()) === true;
+      copied = (await window.electron.dictationAnywhereReviewCopy?.(revision)) === true;
     } catch {
       copied = false;
     }
-    setCopyFailed(!copied);
+    if (live()) setCopyFailed(!copied);
   };
   return (
     <main className="min-h-screen bg-background-canvas" aria-label="Dictation review">

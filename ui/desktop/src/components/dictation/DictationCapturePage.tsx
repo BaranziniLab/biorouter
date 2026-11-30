@@ -48,7 +48,7 @@ type CaptureReply =
       stopToTextMs: number;
     }
   /** `held`: the recording is kept for **Retry** (`keepsFailedRecording`). */
-  | { type: 'failed'; reason: string; held?: boolean }
+  | { type: 'failed'; reason: string; held?: boolean; heldExpiresAt?: number }
   | { type: 'cancelled' };
 
 export default function DictationCapturePage() {
@@ -77,7 +77,11 @@ export default function DictationCapturePage() {
     // `dictationSession.ts`): its stream, which holds the audio already sent, and the timer that
     // drops it. Main owns the hold and says `drop` when it ends; this page drops the audio at the
     // same deadline on its own as well, so the audio never outlives it, whatever main does.
-    let held: { stream: DictationStream; timer: ReturnType<typeof setTimeout> } | null = null;
+    let held: {
+      stream: DictationStream;
+      timer: ReturnType<typeof setTimeout>;
+      expiresAt: number;
+    } | null = null;
     const reply = (value: CaptureReply, token = generation) => {
       if (token === generation)
         window.electron.dictationAnywhereCaptureReply?.({ ...value, generation: mainGeneration });
@@ -95,16 +99,22 @@ export default function DictationCapturePage() {
      * A finish or a retry failed. A tray or shortcut dictation whose failure the stream can send
      * again keeps its recording for **Retry**; anything else drops it at once.
      */
-    const fail = (token: number, failed: DictationStream, error: unknown) => {
+    const fail = (
+      token: number,
+      failed: DictationStream,
+      error: unknown,
+      expiresAt = Date.now() + HELD_FOR_RETRY_MS
+    ) => {
       const current = sameCaptureOperation(token, generation, cancelled);
       const retryable = error instanceof DictationStreamError && error.retryable;
-      if (current && keepsFailedRecording(startedFrom, retryable)) {
+      const remaining = expiresAt - Date.now();
+      if (current && remaining > 0 && keepsFailedRecording(startedFrom, retryable)) {
         drop();
         const timer = setTimeout(() => {
           if (held?.stream === failed) drop();
-        }, HELD_FOR_RETRY_MS);
-        held = { stream: failed, timer };
-        reply({ type: 'failed', reason: 'engine-failed', held: true });
+        }, remaining);
+        held = { stream: failed, timer, expiresAt };
+        reply({ type: 'failed', reason: 'engine-failed', held: true, heldExpiresAt: expiresAt });
         return;
       }
       void failed.cancel();
@@ -218,7 +228,8 @@ export default function DictationCapturePage() {
     const retry = async () => {
       if (capture || stream || starting || finishingStream) return;
       const kept = held;
-      if (!kept) {
+      if (!kept || Date.now() >= kept.expiresAt) {
+        drop();
         // The hold ended here first: there is nothing to send again.
         reply({ type: 'failed', reason: 'engine-failed' });
         return;
@@ -235,7 +246,7 @@ export default function DictationCapturePage() {
         kept.stream.release();
         reply({ type: 'finished', transcript, stopToTextMs: performance.now() - retriedAt });
       } catch (error) {
-        fail(token, kept.stream, error);
+        fail(token, kept.stream, error, kept.expiresAt);
       } finally {
         if (finishingStream === kept.stream) finishingStream = null;
         if (token === generation) setPhase('idle');

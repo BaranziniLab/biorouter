@@ -21,7 +21,7 @@ import fs from 'node:fs';
 export const TEXT_INSERT_HELPER_NAME = 'biorouter-textinsert';
 
 /** `PROTOCOL_VERSION` in `crates/biorouter-textinsert/src/protocol.rs`. */
-export const TEXT_INSERT_PROTOCOL_VERSION = 1;
+export const TEXT_INSERT_PROTOCOL_VERSION = 3;
 
 /** The longest request line the helper reads, in UTF-8 bytes without its newline. */
 export const MAX_REQUEST_LINE_BYTES = 256 * 1024;
@@ -31,6 +31,7 @@ const MAX_ANSWER_LINE = 4096;
 
 /** How long each request may take before it counts as failed. */
 export const FRONT_TIMEOUT_MS = 300;
+export const READY_TIMEOUT_MS = 2_000;
 /**
  * Longer than the helper's `POST_DEADLINE` plus its longest restore delay (`MAX_RESTORE_DELAY`)
  * plus 500 ms (`textInsertHelper.test.ts` reads both from the helper's source): a client that gave
@@ -59,7 +60,13 @@ export const STOP_GRACE_MS = 6_000;
 export const TEXT_INSERT_HELPER_ENV = 'BIOROUTER_TEXTINSERT_HELPER';
 export const TEXT_INSERT_TEST_PASTEBOARD_ENV = 'BIOROUTER_TEXTINSERT_TEST_PASTEBOARD';
 
-export type InsertRefusal = 'no-permission' | 'secure-input' | 'target-changed' | 'failed';
+export type InsertRefusal =
+  | 'no-permission'
+  | 'secure-input'
+  | 'target-changed'
+  | 'clipboard-changed'
+  | 'unconfirmed'
+  | 'failed';
 /**
  * How the helper left the clipboard after a paste that worked (DD-102, `restored` in its
  * `inserted` answer): `all` put everything back, `moved` left alone a copy made during the paste,
@@ -111,6 +118,8 @@ const REFUSALS: readonly InsertRefusal[] = [
   'no-permission',
   'secure-input',
   'target-changed',
+  'clipboard-changed',
+  'unconfirmed',
   'failed',
 ];
 
@@ -235,7 +244,8 @@ export function textInsertHelperPath(
 }
 
 /** A pasteboard name the helper's `--test-pasteboard` accepts (`valid_pasteboard_name`). */
-const TEST_PASTEBOARD_NAME = /^[A-Za-z0-9._-]{1,128}$/;
+const TEST_PASTEBOARD_NAME =
+  /^biorouter\.dictation\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * The helper's arguments. In an unpackaged app only, `BIOROUTER_TEXTINSERT_TEST_PASTEBOARD` makes
@@ -252,9 +262,8 @@ export function textInsertHelperArgs(
 ): string[] | null {
   if (app.isPackaged) return [];
   const raw = env[TEXT_INSERT_TEST_PASTEBOARD_ENV];
-  if (raw === undefined || raw.trim() === '') return [];
-  const name = raw.trim();
-  return TEST_PASTEBOARD_NAME.test(name) ? ['--test-pasteboard', name] : null;
+  if (raw === undefined) return [];
+  return raw === raw.trim() && TEST_PASTEBOARD_NAME.test(raw) ? ['--test-pasteboard', raw] : null;
 }
 
 /**
@@ -309,6 +318,9 @@ export interface TextInsertServiceOptions {
 type RequestKind = 'front' | 'insert' | 'access';
 
 interface Pending {
+  sent: boolean;
+  send: () => void;
+  cleanUp: () => void;
   kind: RequestKind;
   settle: (answer: TextInsertAnswer | null) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -323,6 +335,9 @@ const FAILED: InsertResult = { ok: false, reason: 'failed' };
  */
 export class TextInsertService {
   private child: TextInsertProcess | null = null;
+  private verified = false;
+  private cancelledPaste: Promise<boolean> | null = null;
+  private readyTimer: ReturnType<typeof setTimeout> | null = null;
   private wanted = false;
   private postAllowed: boolean | null = null;
   private failed = false;
@@ -365,13 +380,14 @@ export class TextInsertService {
     this.publish();
   }
 
-  /** Stop the helper. Requests waiting on it settle as failed at once. */
-  stop(): void {
-    if (!this.wanted && !this.child) return;
+  /** Stop the helper, waiting for a dispatched paste to finish restoring. */
+  stop(): Promise<boolean> | null {
+    if (!this.wanted && !this.child) return this.cancelledPaste;
     this.wanted = false;
     this.clearRestart();
     this.retire();
     this.publish();
+    return this.cancelledPaste;
   }
 
   /** The app in front, or null when there is none, or the helper is not there to say. */
@@ -387,9 +403,14 @@ export class TextInsertService {
   }
 
   /** Type `text` into the app whose process is `pid`, which must still be in front. */
-  async insert(pid: number, text: string): Promise<InsertResult> {
+  async insert(pid: number, text: string, signal?: AbortSignal): Promise<InsertResult> {
     if (!isPid(pid) || typeof text !== 'string' || text.length === 0) return FAILED;
-    const answer = await this.request('insert', { op: 'insert', pid, text }, INSERT_TIMEOUT_MS);
+    const answer = await this.request(
+      'insert',
+      { op: 'insert-if-owned', pid, text, expires_at_ms: Date.now() + INSERT_TIMEOUT_MS },
+      INSERT_TIMEOUT_MS,
+      signal
+    );
     if (answer?.type === 'inserted')
       return {
         ok: true,
@@ -434,7 +455,7 @@ export class TextInsertService {
    * for it and let go after (unless the service was started meanwhile and kept it).
    */
   private async withHelper(work: () => Promise<boolean>): Promise<boolean> {
-    if (this.child || this.wanted || !this.supported) return work();
+    if (this.child || this.wanted || !this.supported || this.cancelledPaste) return work();
     const own = this.launch();
     if (!own) return false;
     try {
@@ -461,25 +482,46 @@ export class TextInsertService {
     );
   }
 
+  /** A cancelled, dispatched paste is quiescent once its original helper exits after restoring. */
+  cancellingPaste(): Promise<boolean> | null {
+    return this.cancelledPaste;
+  }
+
   private request(
     kind: RequestKind,
     body: Record<string, unknown>,
-    timeoutMs: number
+    timeoutMs: number,
+    signal?: AbortSignal
   ): Promise<TextInsertAnswer | null> {
     const child = this.child;
-    if (!child?.stdin) return Promise.resolve(null);
+    if (!child?.stdin || signal?.aborted) return Promise.resolve(null);
     const id = this.nextId++;
-    // `id` first: the helper can still answer a line it refuses to read whole.
     const line = JSON.stringify({ id, ...body });
     if (Buffer.byteLength(line, 'utf8') > MAX_REQUEST_LINE_BYTES) return Promise.resolve(null);
     return new Promise((resolve) => {
-      const timer = setTimeout(() => this.settle(id, null), timeoutMs);
-      this.pending.set(id, { kind, settle: resolve, timer });
-      try {
-        child.stdin!.write(`${line}\n`);
-      } catch {
-        this.settle(id, null);
-      }
+      const abort = () => {
+        if (this.child === child && pending.sent && kind === 'insert') this.retire();
+        else this.settle(id, null);
+      };
+      const pending: Pending = {
+        kind,
+        sent: false,
+        settle: resolve,
+        timer: setTimeout(abort, timeoutMs),
+        cleanUp: () => signal?.removeEventListener('abort', abort),
+        send: () => {
+          if (pending.sent || this.child !== child || !this.verified) return;
+          pending.sent = true;
+          try {
+            child.stdin!.write(line + '\n');
+          } catch {
+            abort();
+          }
+        },
+      };
+      this.pending.set(id, pending);
+      signal?.addEventListener('abort', abort, { once: true });
+      pending.send();
     });
   }
 
@@ -488,7 +530,14 @@ export class TextInsertService {
     if (!pending) return;
     this.pending.delete(id);
     clearTimeout(pending.timer);
-    pending.settle(answer);
+    pending.cleanUp();
+    // A dispatched paste with no matching reply may already have reached the app or its clipboard.
+    pending.settle(
+      answer ??
+        (pending.kind === 'insert' && pending.sent
+          ? { id, type: 'refused', reason: 'unconfirmed' }
+          : null)
+    );
   }
 
   private failAll(): void {
@@ -500,7 +549,7 @@ export class TextInsertService {
   }
 
   private spawn(): void {
-    if (!this.supported || !this.wanted || this.child) return;
+    if (!this.supported || !this.wanted || this.child || this.cancelledPaste) return;
     if (!this.launch()) this.scheduleRestart();
   }
 
@@ -514,6 +563,13 @@ export class TextInsertService {
       return null;
     }
     this.child = child;
+    this.verified = false;
+    this.readyTimer = setTimeout(() => {
+      if (this.child === child && !this.verified) {
+        this.retire();
+        this.scheduleRestart();
+      }
+    }, READY_TIMEOUT_MS);
     this.spawnedAt = this.now();
     const lines = new AnswerSplitter((line) => {
       if (this.child === child) this.handle(parseTextInsertLine(line));
@@ -535,31 +591,55 @@ export class TextInsertService {
   private retire(): void {
     const child = this.child;
     this.child = null;
-    this.failAll();
+    this.verified = false;
+    if (this.readyTimer) clearTimeout(this.readyTimer);
+    this.readyTimer = null;
     if (!child) return;
-    let gone = false;
-    child.on('exit', () => {
-      gone = true;
-    });
-    try {
-      child.stdin?.end();
-    } catch {
-      // Already closed.
+
+    const restoreIds = [...this.pending]
+      .filter(([, pending]) => pending.kind === 'insert' && pending.sent)
+      .map(([id]) => id);
+    for (const [id, pending] of this.pending) {
+      if (pending.kind === 'insert' && pending.sent) {
+        clearTimeout(pending.timer);
+        pending.cleanUp();
+      } else this.settle(id, null);
     }
-    const timer = setTimeout(() => {
-      if (gone) return;
+
+    const stopped = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Already gone.
+        }
+        resolve(false);
+      }, STOP_GRACE_MS);
+      (timer as unknown as { unref?: () => void }).unref?.();
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        resolve(code === 0);
+      });
       try {
-        child.kill('SIGTERM');
+        child.stdin?.end();
       } catch {
-        // Already gone.
+        // Already closed.
       }
-    }, STOP_GRACE_MS);
-    // Never what keeps a quitting app alive.
-    (timer as unknown as { unref?: () => void }).unref?.();
+    });
+    if (restoreIds.length === 0) return;
+    this.cancelledPaste = stopped;
+    void stopped.then(() => {
+      for (const id of restoreIds) this.settle(id, null);
+      this.cancelledPaste = null;
+      this.spawn();
+    });
   }
 
   private exited(): void {
     this.child = null;
+    this.verified = false;
+    if (this.readyTimer) clearTimeout(this.readyTimer);
+    this.readyTimer = null;
     this.failAll();
     this.publish();
     this.scheduleRestart();
@@ -598,11 +678,15 @@ export class TextInsertService {
         this.publish();
         return;
       }
+      if (this.readyTimer) clearTimeout(this.readyTimer);
+      this.readyTimer = null;
+      this.verified = true;
       this.notePermission(answer.postAllowed);
+      for (const pending of this.pending.values()) pending.send();
       return;
     }
     const pending = this.pending.get(answer.id);
-    if (!pending) return;
+    if (!this.verified || !pending?.sent) return;
     if (answer.type === 'front' || answer.type === 'access')
       this.notePermission(answer.postAllowed);
     if (answer.type === 'refused' && answer.reason === 'no-permission') this.notePermission(false);
@@ -610,7 +694,8 @@ export class TextInsertService {
       (pending.kind === 'front' && answer.type === 'front') ||
       (pending.kind === 'insert' && (answer.type === 'inserted' || answer.type === 'refused')) ||
       (pending.kind === 'access' && answer.type === 'access');
-    this.settle(answer.id, fits ? answer : null);
+    if (!fits && pending.kind === 'insert') this.retire();
+    else this.settle(answer.id, fits ? answer : null);
   }
 
   private notePermission(postAllowed: boolean): void {

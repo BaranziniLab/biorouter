@@ -1382,9 +1382,15 @@ async fn seed_chat(state: &Arc<AppState>, private: bool) -> String {
     chat.id
 }
 
-fn chat_request(session_id: &str) -> Value {
+async fn chat_request(state: &AppState, session_id: &str) -> Value {
     let mut body = request("chat");
     body["session_id"] = json!(session_id);
+    body["session_incarnation"] = json!(state
+        .session_manager()
+        .session_incarnation(session_id)
+        .await
+        .unwrap()
+        .map(|token| token.to_string()));
     body
 }
 
@@ -1404,14 +1410,14 @@ async fn a_refused_chat_gives_public_scope_and_the_same_answer() {
     let into_private = dictate(
         &app,
         Caller::SecretOnly,
-        chat_request(&private),
+        chat_request(&state, &private).await,
         near_silence(2.0),
     )
     .await;
     let into_nothing = dictate(
         &app,
         Caller::SecretOnly,
-        chat_request("20261106_no_such_chat"),
+        chat_request(&state, "20261106_no_such_chat").await,
         near_silence(2.0),
     )
     .await;
@@ -1424,7 +1430,7 @@ async fn a_refused_chat_gives_public_scope_and_the_same_answer() {
     let stated = dictate(
         &app,
         Caller::StatedPrivate,
-        chat_request(&private),
+        chat_request(&state, &private).await,
         near_silence(2.0),
     )
     .await;
@@ -1433,7 +1439,7 @@ async fn a_refused_chat_gives_public_scope_and_the_same_answer() {
     let proven = dictate(
         &app,
         Caller::Proof,
-        chat_request(&private),
+        chat_request(&state, &private).await,
         near_silence(2.0),
     )
     .await;
@@ -1456,7 +1462,13 @@ async fn a_chat_bound_to_a_private_model_is_private_before_its_row_says_so() {
     let state = state().await;
     let app = app(&state);
     let chat = seed_chat(&state, false).await;
-    let before = dictate(&app, Caller::Proof, chat_request(&chat), near_silence(1.0)).await;
+    let before = dictate(
+        &app,
+        Caller::Proof,
+        chat_request(&state, &chat).await,
+        near_silence(1.0),
+    )
+    .await;
     assert_eq!(
         before["bias_scope"], "public",
         "a public chat with no agent"
@@ -1481,12 +1493,18 @@ async fn a_chat_bound_to_a_private_model_is_private_before_its_row_says_so() {
         .unwrap();
     assert_eq!(row.privacy_tier, SessionClassification::Public);
 
-    let bound = dictate(&app, Caller::Proof, chat_request(&chat), near_silence(1.0)).await;
+    let bound = dictate(
+        &app,
+        Caller::Proof,
+        chat_request(&state, &chat).await,
+        near_silence(1.0),
+    )
+    .await;
     assert_eq!(bound["bias_scope"], "private");
     let unproven = dictate(
         &app,
         Caller::SecretOnly,
-        chat_request(&chat),
+        chat_request(&state, &chat).await,
         near_silence(1.0),
     )
     .await;
@@ -1812,7 +1830,7 @@ async fn a_started_chat_whose_slot_carries_a_public_decision_model_gets_no_priva
     // Before its decision model: a private row that names no institution reaches the chat
     // its live Versa makes private.
     let term = add_private_row("Startanine");
-    let before = eligible_terms(&state, &app, chat_request(&chat)).await;
+    let before = eligible_terms(&state, &app, chat_request(&state, &chat).await).await;
     assert!(before.iter().any(|t| t == "Startanine"), "{before:?}");
     let settings = DecisionSettings {
         default_model: Some(DecisionModelRef::new(JOEY.0, JOEY.1)),
@@ -1853,15 +1871,27 @@ async fn a_started_chat_whose_slot_carries_a_public_decision_model_gets_no_priva
         "the slot folds joey-1 into Versa"
     );
 
-    let started = dictate(&app, Caller::Proof, chat_request(&chat), near_silence(1.0)).await;
+    let started = dictate(
+        &app,
+        Caller::Proof,
+        chat_request(&state, &chat).await,
+        near_silence(1.0),
+    )
+    .await;
     assert_eq!(started["bias_scope"], "public");
-    let after = eligible_terms(&state, &app, chat_request(&chat)).await;
+    let after = eligible_terms(&state, &app, chat_request(&state, &chat).await).await;
     assert!(!after.iter().any(|t| t == "Startanine"), "{after:?}");
     for effort in [ReasoningEffort::Quick, ReasoningEffort::Deep] {
         agent.set_reasoning_effort(&chat, effort).await;
-        let at = dictate(&app, Caller::Proof, chat_request(&chat), near_silence(1.0)).await;
+        let at = dictate(
+            &app,
+            Caller::Proof,
+            chat_request(&state, &chat).await,
+            near_silence(1.0),
+        )
+        .await;
         assert_eq!(at["bias_scope"], "public", "{effort:?}");
-        let terms = eligible_terms(&state, &app, chat_request(&chat)).await;
+        let terms = eligible_terms(&state, &app, chat_request(&state, &chat).await).await;
         assert!(
             !terms.iter().any(|t| t == "Startanine"),
             "{effort:?} {terms:?}"
@@ -2067,9 +2097,15 @@ async fn an_institution_row_left_out_changes_no_field() {
     agent.update_provider(provider, &chat).await.unwrap();
 
     add_institution_row("Ucsfanine", "ucsf");
-    let without = dictate(&app, Caller::Proof, chat_request(&chat), near_silence(1.0)).await;
+    let without = dictate(
+        &app,
+        Caller::Proof,
+        chat_request(&state, &chat).await,
+        near_silence(1.0),
+    )
+    .await;
     add_institution_row("Stanfordine", "stanford");
-    let terms = eligible_terms(&state, &app, chat_request(&chat)).await;
+    let terms = eligible_terms(&state, &app, chat_request(&state, &chat).await).await;
     assert!(
         terms.iter().any(|t| t == "Ucsfanine"),
         "a row UCSF's model may read: {terms:?}"
@@ -2078,13 +2114,19 @@ async fn an_institution_row_left_out_changes_no_field() {
         !terms.iter().any(|t| t == "Stanfordine"),
         "a row another institution wrote: {terms:?}"
     );
-    let with = dictate(&app, Caller::Proof, chat_request(&chat), near_silence(1.0)).await;
+    let with = dictate(
+        &app,
+        Caller::Proof,
+        chat_request(&state, &chat).await,
+        near_silence(1.0),
+    )
+    .await;
     assert_eq!(with["bias_scope"], "private");
     assert_eq!(untimed(&with), untimed(&without));
 
     // With no live agent the affiliation is unstated, and both rows are left out.
     state.clear_cached_agents().await;
-    let unstated = eligible_terms(&state, &app, chat_request(&chat)).await;
+    let unstated = eligible_terms(&state, &app, chat_request(&state, &chat).await).await;
     assert!(
         !unstated
             .iter()

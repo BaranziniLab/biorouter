@@ -2283,6 +2283,63 @@ impl SessionManager {
         self.storage.session_incarnation(id).await
     }
 
+    /// The identity, tier and institutions of one stored row, from a single read.
+    pub async fn history_session_facts(&self, id: &str) -> Result<Option<HistorySessionFacts>> {
+        use sqlx::Row;
+        let pool = self.storage.pool().await?;
+        let Some(row) = sqlx::query(
+            "SELECT incarnation, privacy_tier, session_affiliations FROM sessions WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        else {
+            return Ok(None);
+        };
+        let incarnation: i64 = row.try_get("incarnation")?;
+        anyhow::ensure!(incarnation != 0, "Session has no known incarnation");
+        Ok(Some(HistorySessionFacts {
+            incarnation,
+            tier: read_privacy_tier(&row),
+            affiliations: decode_session_affiliations(row.try_get("session_affiliations")?),
+        }))
+    }
+
+    /// Check the expected identity and authorize metadata before reading the transcript.
+    /// The metadata, messages and any externalized message payloads share one snapshot.
+    pub async fn session_for_history(
+        &self,
+        id: &str,
+        incarnation: i64,
+        include_messages: bool,
+        admits: impl FnOnce(&Session) -> bool,
+    ) -> Result<Option<Session>> {
+        let pool = self.storage.pool().await?;
+        let mut tx = pool.begin().await?;
+        if incarnation == 0 || SessionStorage::read_incarnation(&mut tx, id).await? != incarnation {
+            return Ok(None);
+        }
+        let mut session = SessionStorage::session_metadata(&mut *tx, id).await?;
+        if !admits(&session) {
+            return Ok(None);
+        }
+        if include_messages {
+            let conv =
+                SessionStorage::conversation_on(&mut tx, id, !message_blobs::lazy_load_enabled())
+                    .await?;
+            session.message_count = conv.messages().len();
+            session.conversation = Some(conv);
+        } else {
+            session.message_count =
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE session_id = ?")
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await? as usize;
+        }
+        tx.commit().await?;
+        Ok(Some(session))
+    }
+
     pub fn instance() -> Self {
         Self {
             storage: Arc::clone(&SESSION_STORAGE),
@@ -4163,6 +4220,26 @@ fn trim_to_last_complete_answer_cut(msgs: &[Message], cut: BranchCut) -> Convers
     }
 }
 
+pub struct HistorySessionFacts {
+    pub incarnation: i64,
+    pub tier: SessionClassification,
+    pub affiliations:
+        Result<std::collections::BTreeSet<crate::privacy::affiliation::InstitutionId>>,
+}
+
+fn decode_session_affiliations(
+    raw: Option<String>,
+) -> Result<std::collections::BTreeSet<crate::privacy::affiliation::InstitutionId>> {
+    let Some(raw) = raw.filter(|value| !value.is_empty()) else {
+        return Ok(Default::default());
+    };
+    let ids: Vec<String> = serde_json::from_str(&raw)?;
+    Ok(ids
+        .iter()
+        .map(|id| crate::privacy::affiliation::InstitutionId::new(id))
+        .collect())
+}
+
 /// The fail-closed read of `sessions.privacy_tier`, shared by every row reader
 /// so the two cannot drift.
 ///
@@ -4475,17 +4552,7 @@ impl SessionStorage {
                 .fetch_optional(pool)
                 .await?
                 .flatten();
-        let Some(raw) = raw.filter(|s| !s.is_empty()) else {
-            // NULL, absent or empty: this chat has touched no institution's
-            // extension, or predates the column. The Missing direction — a fact,
-            // not an unknown.
-            return Ok(Default::default());
-        };
-        let ids: Vec<String> = serde_json::from_str(&raw)?;
-        Ok(ids
-            .iter()
-            .map(|id| crate::privacy::affiliation::InstitutionId::new(id))
-            .collect())
+        decode_session_affiliations(raw)
     }
 
     /// Bind a provider, atomically refusing a public one on a private session
@@ -7015,9 +7082,11 @@ impl SessionStorage {
         }
     }
 
-    async fn get_session(&self, id: &str, include_messages: bool) -> Result<Session> {
-        let pool = self.pool().await?;
-        let mut session = sqlx::query_as::<_, Session>(
+    async fn session_metadata<'e>(
+        db: impl sqlx::Executor<'e, Database = Sqlite>,
+        id: &str,
+    ) -> Result<Session> {
+        sqlx::query_as::<_, Session>(
             r#"
         SELECT id, working_dir, name, description, user_set_name, session_type, created_at, updated_at, extension_data,
                total_tokens, input_tokens, output_tokens,
@@ -7030,9 +7099,14 @@ impl SessionStorage {
     "#,
         )
             .bind(id)
-            .fetch_optional(pool)
+            .fetch_optional(db)
             .await?
-            .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+            .ok_or_else(|| anyhow::anyhow!("Session not found"))
+    }
+
+    async fn get_session(&self, id: &str, include_messages: bool) -> Result<Session> {
+        let pool = self.pool().await?;
+        let mut session = Self::session_metadata(pool, id).await?;
 
         if include_messages {
             let conv = self.get_conversation(&session.id).await?;
@@ -7748,11 +7822,20 @@ impl SessionStorage {
         hydrate_blobs: bool,
     ) -> Result<Conversation> {
         let pool = self.pool().await?;
+        let mut connection = pool.acquire().await?;
+        Self::conversation_on(&mut connection, session_id, hydrate_blobs).await
+    }
+
+    async fn conversation_on(
+        connection: &mut sqlx::SqliteConnection,
+        session_id: &str,
+        hydrate_blobs: bool,
+    ) -> Result<Conversation> {
         let rows = sqlx::query_as::<_, (String, String, i64, Option<String>, Option<String>)>(
             "SELECT role, content_json, created_timestamp, metadata_json, msg_uid FROM messages WHERE session_id = ? ORDER BY id",
         )
             .bind(session_id)
-            .fetch_all(pool)
+            .fetch_all(&mut *connection)
             .await?;
 
         // The payloads to splice back into any externalized tool result. Fetched
@@ -7764,7 +7847,7 @@ impl SessionStorage {
                 .iter()
                 .any(|(_, content_json, ..)| message_blobs::content_json_has_stub(content_json));
         let blobs = if hydrate {
-            self.load_blobs(session_id).await?
+            Self::blobs_on(&mut *connection, session_id).await?
         } else {
             HashMap::new()
         };
@@ -7801,11 +7884,18 @@ impl SessionStorage {
     /// Every externalized payload of one session, keyed by blob handle (BR-7).
     async fn load_blobs(&self, session_id: &str) -> Result<HashMap<String, String>> {
         let pool = self.pool().await?;
+        Self::blobs_on(pool, session_id).await
+    }
+
+    async fn blobs_on<'e>(
+        db: impl sqlx::Executor<'e, Database = Sqlite>,
+        session_id: &str,
+    ) -> Result<HashMap<String, String>> {
         let rows = sqlx::query_as::<_, (String, String)>(
             "SELECT blob_uid, content FROM message_blobs WHERE session_id = ?",
         )
         .bind(session_id)
-        .fetch_all(pool)
+        .fetch_all(db)
         .await?;
         Ok(rows.into_iter().collect())
     }
@@ -21458,6 +21548,36 @@ mod deleted_chat_side_rows_tests {
     /// it, so the next chat to hold a deleted chat's id listed that chat's
     /// checkpoints as its own — and restoring one would roll the new chat's
     /// working directory and transcript back to a point in a different chat.
+    #[tokio::test]
+    async fn history_reads_only_the_incarnation_selected_before_id_reuse() {
+        let dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(dir.path().to_path_buf());
+        let id = new_chat(&sm, &dir).await;
+        let old = sm.history_session_facts(&id).await.unwrap().unwrap();
+        assert!(sm
+            .session_for_history(&id, old.incarnation, true, |_| true)
+            .await
+            .unwrap()
+            .is_some());
+        let new_id = delete_and_reissue(&sm, &dir, &id).await;
+        let new = sm.history_session_facts(&new_id).await.unwrap().unwrap();
+        assert_ne!(old.incarnation, new.incarnation);
+        for messages in [false, true] {
+            assert!(sm
+                .session_for_history(&id, old.incarnation, messages, |_| panic!(
+                    "replacement metadata offered"
+                ))
+                .await
+                .unwrap()
+                .is_none());
+            assert!(sm
+                .session_for_history(&id, new.incarnation, messages, |_| false)
+                .await
+                .unwrap()
+                .is_none());
+        }
+    }
+
     #[tokio::test]
     async fn a_reissued_session_id_does_not_list_the_deleted_chats_checkpoints() {
         let dir = TempDir::new().unwrap();

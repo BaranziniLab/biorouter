@@ -210,7 +210,7 @@ fn layout_v_key_code() -> u16 {
 /// The pasteboard an insert goes through: a named one for a live test, the general one
 /// otherwise. The only place the general pasteboard is named. A named board keeps the person's
 /// clipboard out of the snapshot, the write and the restore only; what stops a test run pasting
-/// it is that no Command-V is posted then ([`Desk::posts_paste`]).
+/// it is that no Command-V is posted then ([`Options::posts_paste`]).
 fn target_pasteboard() -> Retained<NSPasteboard> {
     match OPTIONS
         .get()
@@ -236,21 +236,41 @@ fn with_paste_events<T>(
     Some(use_them(&down, &up))
 }
 
-/// Post Command-V to `pid` alone: if another app came to the front since the last look, the
-/// paste still cannot reach it.
-fn post_command_v(pid: i32, key_code: u16) -> bool {
-    with_paste_events(key_code, |down, up| {
-        CGEvent::post_to_pid(pid, Some(down));
-        CGEvent::post_to_pid(pid, Some(up));
-    })
-    .is_some()
+/// Order the final observations and the effect inside a single main-queue visit, after any
+/// keyboard events have been constructed. A private-board fake supplies the same effect boundary.
+fn commit_paste(
+    board: &NSPasteboard,
+    count: isize,
+    check_target: impl FnOnce() -> Result<(), Refusal>,
+    deadline: impl FnOnce() -> Result<(), Refusal>,
+    cancelled: impl FnOnce() -> bool,
+    post: impl FnOnce() -> Result<bool, Refusal>,
+) -> Result<bool, Refusal> {
+    check_target()?;
+    pasteboard::require_owner(board, count)?;
+    deadline()?;
+    if cancelled() {
+        return Err(Refusal::Failed);
+    }
+    post()
 }
 
-/// Whether `pid` may receive the paste now.
-fn check(pid: i32) -> Result<(), Refusal> {
+fn dispatch_for_board(
+    options: Option<&Options>,
+    rehearse: impl FnOnce() -> Result<bool, Refusal>,
+    post: impl FnOnce() -> Result<bool, Refusal>,
+) -> Result<bool, Refusal> {
+    if options.is_some_and(|options| !options.posts_paste()) {
+        rehearse()
+    } else {
+        post()
+    }
+}
+
+fn check_on_main(pid: i32) -> Result<(), Refusal> {
     let post_allowed = post_allowed();
     let secure_input = secure_input();
-    let front_pid = on_main(frontmost_pid);
+    let front_pid = frontmost_pid();
     match insert_refusal(
         pid,
         &InsertFacts {
@@ -270,12 +290,14 @@ fn check(pid: i32) -> Result<(), Refusal> {
 struct Times {
     received: Instant,
     started: Instant,
+    budget: Duration,
 }
 
 /// Whether the paste of `chars` characters may still be posted at `now` ([`may_post`]).
 fn in_time(now: Instant, times: Times, chars: usize) -> Result<(), Refusal> {
     if may_post(
-        now.saturating_duration_since(times.received),
+        now.saturating_duration_since(times.received)
+            .saturating_add(crate::protocol::APP_INSERT_TIMEOUT.saturating_sub(times.budget)),
         now.saturating_duration_since(times.started),
         chars,
     ) {
@@ -297,6 +319,9 @@ unsafe impl Send for Kept {}
 /// What an insert needs from the system. [`MacDesk`] is the real one; a test's stands in with a
 /// private pasteboard and a post that records.
 trait Desk {
+    fn closing(&self) -> &AtomicBool {
+        &CLOSING
+    }
     /// Whether `pid` may receive the paste now.
     fn check(&self, pid: i32) -> Result<(), Refusal>;
     /// The key code that types `v` in the current layout.
@@ -305,11 +330,15 @@ trait Desk {
     fn with_pasteboard<T: Send>(&self, work: impl FnOnce(&NSPasteboard) -> T + Send) -> T;
     /// The modifiers the HID system says are down now.
     fn modifier_flags(&self) -> u64;
-    /// Whether an insert posts its Command-V: not with a test pasteboard
-    /// ([`Options::posts_paste`]).
-    fn posts_paste(&self) -> bool;
-    /// Post Command-V to `pid`.
-    fn post(&self, pid: i32, key_code: u16) -> bool;
+    /// At the post boundary, verify the helper still owns the transient board.
+    fn post_if_owned(
+        &self,
+        pid: i32,
+        key_code: u16,
+        count: isize,
+        times: Times,
+        chars: usize,
+    ) -> Result<bool, Refusal>;
     /// Wait this long.
     fn pause(&self, wait: Duration);
     /// The clock an insert's times are kept on, callable from the main thread too.
@@ -321,7 +350,7 @@ struct MacDesk;
 
 impl Desk for MacDesk {
     fn check(&self, pid: i32) -> Result<(), Refusal> {
-        check(pid)
+        on_main(|| check_on_main(pid))
     }
 
     fn v_key_code(&self) -> u16 {
@@ -336,13 +365,33 @@ impl Desk for MacDesk {
         CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).0
     }
 
-    fn posts_paste(&self) -> bool {
-        OPTIONS.get().is_none_or(Options::posts_paste)
-    }
-
-    fn post(&self, pid: i32, key_code: u16) -> bool {
-        // Asked again here: with a test pasteboard a Command-V would paste the general one.
-        self.posts_paste() && post_command_v(pid, key_code)
+    fn post_if_owned(
+        &self,
+        pid: i32,
+        key_code: u16,
+        count: isize,
+        times: Times,
+        chars: usize,
+    ) -> Result<bool, Refusal> {
+        self.with_pasteboard(|board| {
+            let check = || check_on_main(pid);
+            let deadline = || in_time(Instant::now(), times, chars);
+            let cancelled = || self.closing().load(Ordering::Acquire);
+            dispatch_for_board(
+                OPTIONS.get(),
+                || commit_paste(board, count, check, deadline, cancelled, || Ok(false)),
+                || {
+                    with_paste_events(key_code, |down, up| {
+                        commit_paste(board, count, check, deadline, cancelled, || {
+                            CGEvent::post_to_pid(pid, Some(down));
+                            CGEvent::post_to_pid(pid, Some(up));
+                            Ok(true)
+                        })
+                    })
+                    .ok_or(Refusal::Failed)?
+                },
+            )
+        })
     }
 
     fn pause(&self, wait: Duration) {
@@ -355,7 +404,7 @@ impl Desk for MacDesk {
 }
 
 /// What an insert that was not refused did: how it left the pasteboard, and whether its Command-V
-/// was posted (never with a test pasteboard, [`Desk::posts_paste`]).
+/// was posted (never with a test pasteboard, [`Options::posts_paste`]).
 struct Pasted {
     restored: Restored,
     posted: bool,
@@ -368,19 +417,32 @@ struct Pasted {
 ///
 /// The pasteboard is read and written on the main thread: reading a type the pasteboard derives
 /// (or another app promised) fulfils it synchronously, which AppKit expects there.
-fn paste(desk: &impl Desk, pid: i32, text: &Text, times: Times) -> Result<Pasted, Refusal> {
+fn paste(
+    desk: &impl Desk,
+    pid: i32,
+    text: &Text,
+    times: Times,
+    restored_cleanly: &mut bool,
+) -> Result<Pasted, Refusal> {
     desk.check(pid)?;
-    let key_code = desk.v_key_code();
     let now = desk.clock();
     let chars = text.as_str().chars().count();
-    let prepared = desk.with_pasteboard(|pasteboard| {
-        let kept = pasteboard::snapshot(pasteboard);
-        // A slow snapshot (another app fulfilling what it promised) can use up the time.
-        in_time(now(), times, chars)?;
-        let written = pasteboard::write_transient_text(pasteboard, text.as_str());
-        Ok((Kept(kept), written))
+    in_time(now(), times, chars)?;
+    let key_code = desk.v_key_code();
+    let (original, kept) = desk.with_pasteboard(|board| {
+        let original = board.changeCount();
+        (original, Kept(pasteboard::snapshot(board)))
     });
-    let (kept, written) = prepared?;
+    let closing = desk.closing();
+    let written = desk.with_pasteboard(|board| {
+        pasteboard::write_transient_text(board, text.as_str(), original, || {
+            in_time(now(), times, chars)?;
+            if closing.load(Ordering::Acquire) {
+                return Err(Refusal::Failed);
+            }
+            Ok(())
+        })
+    })?;
     let outcome = if written.ok {
         // Wait, briefly, for the person to let go of the modifiers: an Option still down after
         // Option plus fn (the default) would otherwise reach the app as Option-Command-V, and a
@@ -395,19 +457,7 @@ fn paste(desk: &impl Desk, pid: i32, text: &Text, times: Times) -> Result<Pasted
         // text was being prepared.
         desk.check(pid)
             .and_then(|()| in_time(now(), times, chars))
-            .and_then(|()| {
-                if desk.posts_paste() {
-                    if desk.post(pid, key_code) {
-                        Ok(true)
-                    } else {
-                        Err(Refusal::Failed)
-                    }
-                } else {
-                    // A test pasteboard: the app would paste the general pasteboard, the person's
-                    // own clipboard, so nothing is posted and nothing reaches the app.
-                    Ok(false)
-                }
-            })
+            .and_then(|()| desk.post_if_owned(pid, key_code, written.count, times, chars))
     } else {
         Err(Refusal::Failed)
     };
@@ -420,7 +470,13 @@ fn paste(desk: &impl Desk, pid: i32, text: &Text, times: Times) -> Result<Pasted
         let kept = kept;
         pasteboard::put_back(pasteboard, kept.0, written)
     });
-    outcome.map(|posted| Pasted { restored, posted })
+    *restored_cleanly = !matches!(restored, Restored::Partial | Restored::KeptText);
+    match outcome {
+        Ok(posted) => Ok(Pasted { restored, posted }),
+        Err(_) if restored == Restored::Moved => Err(Refusal::ClipboardChanged),
+        Err(_) if !*restored_cleanly => Err(Refusal::Unconfirmed),
+        Err(refusal) => Err(refusal),
+    }
 }
 
 struct Job {
@@ -429,24 +485,27 @@ struct Job {
     text: Text,
     /// When its request was read, on the desk's clock.
     received: Instant,
+    budget: Duration,
 }
 
-fn insert(desk: &impl Desk, job: Job) -> String {
+fn insert(desk: &impl Desk, job: Job, restored_cleanly: &mut bool) -> String {
     let Job {
         id,
         pid,
         text,
         received,
+        budget,
     } = job;
-    if CLOSING.load(Ordering::Acquire) {
+    if desk.closing().load(Ordering::Acquire) {
         return refused_line(id, Refusal::Failed);
     }
     // Begun now: after the insert before it, its restore included, for one that waited (F13).
     let times = Times {
         received,
         started: (desk.clock())(),
+        budget,
     };
-    let outcome = autoreleasepool(|_| paste(desk, pid, &text, times));
+    let outcome = autoreleasepool(|_| paste(desk, pid, &text, times, restored_cleanly));
     // Zeroed here, before the answer is written.
     drop(text);
     match outcome {
@@ -464,10 +523,14 @@ fn insert(desk: &impl Desk, job: Job) -> String {
 
 /// The worker: one insert at a time, in the order the app asked, each answered once it is
 /// finished, its restore included, and before the next one begins.
-fn run_worker(desk: &impl Desk, queue: mpsc::Receiver<Job>, mut answer: impl FnMut(&str)) {
+fn run_worker(desk: &impl Desk, queue: mpsc::Receiver<Job>, mut answer: impl FnMut(&str)) -> bool {
+    let mut recovered = true;
     for job in queue {
-        answer(&insert(desk, job));
+        let mut restored_cleanly = true;
+        answer(&insert(desk, job, &mut restored_cleanly));
+        recovered &= restored_cleanly;
     }
+    recovered
 }
 
 /// Requests from the app, until its end of the pipe closes.
@@ -497,12 +560,31 @@ fn serve(jobs: &mpsc::Sender<Job>) {
                     CGRequestPostEventAccess();
                     emit(&access_line(id, post_allowed()));
                 }
-                Op::Insert { pid, text } => {
+                Op::Insert {
+                    pid,
+                    text,
+                    expires_at_ms,
+                } => {
+                    let received = Instant::now();
+                    let Ok(now) =
+                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    else {
+                        emit(&refused_line(id, Refusal::Failed));
+                        continue;
+                    };
+                    let deadline = Duration::from_millis(expires_at_ms);
+                    let Some(budget) = deadline.checked_sub(now).filter(|budget| {
+                        !budget.is_zero() && *budget <= crate::protocol::APP_INSERT_TIMEOUT
+                    }) else {
+                        emit(&refused_line(id, Refusal::Failed));
+                        continue;
+                    };
                     let job = Job {
                         id,
                         pid,
                         text,
-                        received: Instant::now(),
+                        received,
+                        budget,
                     };
                     if let Err(mpsc::SendError(job)) = jobs.send(job) {
                         emit(&refused_line(job.id, Refusal::Failed));
@@ -511,6 +593,10 @@ fn serve(jobs: &mpsc::Sender<Job>) {
             },
         }
     }
+}
+
+fn restoration_exit_code(result: Result<bool, mpsc::RecvTimeoutError>) -> i32 {
+    i32::from(result != Ok(true))
 }
 
 pub fn run() {
@@ -524,17 +610,15 @@ pub fn run() {
     emit(&ready_line(post_allowed()));
 
     let (jobs, queue) = mpsc::channel::<Job>();
-    let (finished, worker_done) = mpsc::channel::<()>();
+    let (finished, worker_done) = mpsc::channel::<bool>();
     std::thread::spawn(move || {
-        run_worker(&MacDesk, queue, emit);
-        let _ = finished.send(());
+        let _ = finished.send(run_worker(&MacDesk, queue, emit));
     });
     std::thread::spawn(move || {
         serve(&jobs);
         CLOSING.store(true, Ordering::Release);
         drop(jobs);
-        let _ = worker_done.recv_timeout(EXIT_WAIT);
-        std::process::exit(0);
+        std::process::exit(restoration_exit_code(worker_done.recv_timeout(EXIT_WAIT)));
     });
 
     loop {
@@ -565,12 +649,22 @@ mod tests {
     /// `kCGEventFlagMaskControl`.
     const CONTROL: u64 = 0x0004_0000;
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CopyAt {
+        AfterSnapshot,
+        DuringModifierWait,
+    }
+
     /// The worker's system for a test: a private pasteboard of its own (released when the test
     /// ends, so no test touches the general one), a post that records the text the pasteboard
     /// held when it was posted, pauses that are only recorded, and the modifiers it is told. Its
     /// clock moves only by those pauses and by the time it is told the pasteboard work takes.
     struct TestDesk {
+        closing: AtomicBool,
+        cancel_after_snapshot: bool,
         pasteboard: Retained<NSPasteboard>,
+        copy_at: Cell<Option<CopyAt>>,
+        copied_count: Cell<isize>,
         /// Answers to `modifier_flags`, one per read; nothing held once they run out.
         flags: RefCell<VecDeque<u64>>,
         reads: Cell<usize>,
@@ -599,7 +693,11 @@ mod tests {
             let start = Instant::now();
             let read = Arc::clone(&ticks);
             Self {
+                closing: AtomicBool::new(false),
+                cancel_after_snapshot: false,
                 pasteboard: NSPasteboard::pasteboardWithUniqueName(),
+                copy_at: Cell::new(None),
+                copied_count: Cell::new(0),
                 flags: RefCell::new(VecDeque::new()),
                 reads: Cell::new(0),
                 posts: RefCell::new(Vec::new()),
@@ -666,6 +764,15 @@ mod tests {
                 .unwrap_or_default()
         }
 
+        fn copy_if(&self, point: CopyAt) {
+            if self.copy_at.get() == Some(point) {
+                self.copy_at.set(None);
+                let string = unsafe { NSPasteboardTypeString };
+                self.put(&[(string, b"new personal copy")]);
+                self.copied_count.set(self.pasteboard.changeCount());
+            }
+        }
+
         fn put(&self, types: &[(&NSString, &[u8])]) {
             self.pasteboard.clearContents();
             let item = NSPasteboardItem::new();
@@ -689,6 +796,9 @@ mod tests {
     }
 
     impl Desk for TestDesk {
+        fn closing(&self) -> &AtomicBool {
+            &self.closing
+        }
         fn check(&self, _pid: i32) -> Result<(), Refusal> {
             self.checks.set(self.checks.get() + 1);
             if Some(self.checks.get()) == self.refuse_check {
@@ -706,23 +816,48 @@ mod tests {
             if let Some(cost) = self.pasteboard_costs.borrow_mut().pop_front() {
                 self.advance(cost);
             }
-            work(&self.pasteboard)
+            let result = work(&self.pasteboard);
+            if self.cancel_after_snapshot {
+                self.closing.store(true, Ordering::Release);
+            }
+            self.copy_if(CopyAt::AfterSnapshot);
+            result
         }
 
         fn modifier_flags(&self) -> u64 {
+            self.copy_if(CopyAt::DuringModifierWait);
             self.reads.set(self.reads.get() + 1);
             self.flags.borrow_mut().pop_front().unwrap_or(0)
         }
 
-        fn posts_paste(&self) -> bool {
-            self.posts_paste
-        }
-
-        fn post(&self, _pid: i32, _key_code: u16) -> bool {
-            self.posts
-                .borrow_mut()
-                .push((self.text(), self.reads.get()));
-            !self.fail_post
+        fn post_if_owned(
+            &self,
+            pid: i32,
+            _key_code: u16,
+            count: isize,
+            times: Times,
+            chars: usize,
+        ) -> Result<bool, Refusal> {
+            commit_paste(
+                &self.pasteboard,
+                count,
+                || self.check(pid),
+                || in_time((self.clock())(), times, chars),
+                || false,
+                || {
+                    if !self.posts_paste {
+                        return Ok(false);
+                    }
+                    self.posts
+                        .borrow_mut()
+                        .push((self.text(), self.reads.get()));
+                    if self.fail_post {
+                        Err(Refusal::Failed)
+                    } else {
+                        Ok(true)
+                    }
+                },
+            )
         }
 
         fn pause(&self, wait: Duration) {
@@ -736,6 +871,97 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cancellation_during_snapshot_leaves_the_named_board_untouched() {
+        autoreleasepool(|_| {
+            let mut desk = TestDesk::new();
+            desk.cancel_after_snapshot = true;
+            desk.put(&[(unsafe { NSPasteboardTypeString }, b"original fixture")]);
+            let original = desk.pasteboard.changeCount();
+            let replies = worker_answers(&desk, vec![job(&desk, 1, "temporary fixture")]);
+            assert!(desk.closing.load(Ordering::Acquire));
+            assert_eq!(
+                desk.pasteboard.changeCount(),
+                original,
+                "a restored write still changed the board"
+            );
+            assert_eq!(desk.text().as_deref(), Some("original fixture"));
+            assert!(desk.posts.borrow().is_empty());
+            assert_eq!(replies, vec![refused_line(1, Refusal::Failed)]);
+        });
+    }
+
+    #[test]
+    fn only_confirmed_worker_restoration_has_a_clean_exit() {
+        assert_eq!(restoration_exit_code(Ok(true)), 0);
+        assert_ne!(restoration_exit_code(Ok(false)), 0);
+        assert_ne!(
+            restoration_exit_code(Err(mpsc::RecvTimeoutError::Timeout)),
+            0
+        );
+        assert_ne!(
+            restoration_exit_code(Err(mpsc::RecvTimeoutError::Disconnected)),
+            0
+        );
+    }
+
+    #[test]
+    fn a_late_refusal_or_cancellation_blocks_the_actual_post_sink() {
+        autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let count = board.changeCount();
+            let named = Options {
+                test_pasteboard: Some(
+                    "biorouter.dictation.12345678-1234-4234-8234-0123456789ab".into(),
+                ),
+            };
+            assert_eq!(
+                dispatch_for_board(
+                    Some(&named),
+                    || commit_paste(&board, count, || Ok(()), || Ok(()), || false, || Ok(false)),
+                    || panic!("named board posted")
+                ),
+                Ok(false)
+            );
+            for target in [
+                Err(Refusal::SecureInput),
+                Err(Refusal::NoPermission),
+                Err(Refusal::TargetChanged),
+            ] {
+                assert_eq!(
+                    commit_paste(
+                        &board,
+                        count,
+                        || target,
+                        || Ok(()),
+                        || false,
+                        || panic!("posted")
+                    )
+                    .err(),
+                    target.err()
+                );
+            }
+            assert!(commit_paste(
+                &board,
+                count,
+                || Ok(()),
+                || Err(Refusal::Failed),
+                || false,
+                || panic!("posted")
+            )
+            .is_err());
+            assert!(commit_paste(
+                &board,
+                count,
+                || Ok(()),
+                || Ok(()),
+                || true,
+                || panic!("posted")
+            )
+            .is_err());
+        });
+    }
+
     /// A request read now on `desk`'s clock.
     fn job(desk: &TestDesk, id: u64, text: &str) -> Job {
         job_at(id, text, (desk.now)())
@@ -747,6 +973,7 @@ mod tests {
             pid: 501,
             text: Text::new(text.to_string()),
             received,
+            budget: crate::protocol::APP_INSERT_TIMEOUT,
         }
     }
 
@@ -761,6 +988,29 @@ mod tests {
             answers.push(serde_json::from_str(line).expect("an answer is JSON"))
         });
         answers
+    }
+
+    #[test]
+    fn an_intervening_copy_survives_both_replacement_and_post_boundaries() {
+        autoreleasepool(|_| {
+            for point in [CopyAt::AfterSnapshot, CopyAt::DuringModifierWait] {
+                let mut desk = TestDesk::new();
+                desk.posts_paste = false;
+                let string = unsafe { NSPasteboardTypeString };
+                desk.put(&[(string, b"original")]);
+                desk.copy_at.set(Some(point));
+                let answers = worker_answers(&desk, vec![job(&desk, 11, "fixture dictation")]);
+                assert_eq!(
+                    answers,
+                    vec![
+                        serde_json::json!({"id":11,"type":"refused","reason":"clipboard-changed"})
+                    ]
+                );
+                assert!(desk.posts.borrow().is_empty());
+                assert_eq!(desk.text().as_deref(), Some("new personal copy"));
+                assert_eq!(desk.pasteboard.changeCount(), desk.copied_count.get());
+            }
+        });
     }
 
     /// F13 (W-A4): two dictations in a row into another app. The worker finishes the first,

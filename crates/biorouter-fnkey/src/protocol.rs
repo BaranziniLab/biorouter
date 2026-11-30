@@ -102,7 +102,7 @@ pub const FN_KEY_CODES: [i64; 2] = [63, 179];
 /// press, and Shift, Control and Option no longer `other` after a release) and the
 /// `listeners` line. The app refuses a ready line of any other version, so a helper and an
 /// app always agree on what `other` and `held` mean.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// `kCGEventKeyDown`.
 pub const EVENT_KEY_DOWN: u32 = 10;
@@ -559,6 +559,9 @@ pub fn permission_line(permission: Permission) -> String {
 
 /// macOS turned the listener off and it could not be turned on again.
 pub const LISTENER_LOST_LINE: &str = r#"{"type":"listener-lost"}"#;
+
+/// The tap was blind, including a recoverable gap between presses.
+pub const RESET_LINE: &str = r#"{"type":"reset"}"#;
 
 /// The longest line the app reads (`MAX_LINE` in `ui/desktop/src/utils/fnKeyHelper.ts`).
 /// Every line here fits; [`listeners_line`] leaves out what would not.
@@ -1133,7 +1136,7 @@ mod tests {
     /// new; the held, other, permission and listener-lost lines are unchanged.
     #[test]
     fn the_fn_down_chord_and_listeners_lines_are_the_lines_the_app_parses() {
-        assert_eq!(PROTOCOL_VERSION, 3);
+        assert_eq!(PROTOCOL_VERSION, 4);
         assert_eq!(
             signal_line(Signal::FnDown(None), 1200),
             r#"{"type":"fn","down":true,"mod":null,"t":1200}"#
@@ -1163,15 +1166,15 @@ mod tests {
         assert_eq!(signal_line(Signal::Other, 7), r#"{"type":"other","t":7}"#);
         assert_eq!(
             ready_line(Permission::Granted, true, Some(2), 900),
-            r#"{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":2,"t":900}"#
+            r#"{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":2,"t":900}"#
         );
         assert_eq!(
             ready_line(Permission::Denied, false, None, 0),
-            r#"{"type":"ready","v":3,"permission":"denied","listening":false,"fnUsage":null,"t":0}"#
+            r#"{"type":"ready","v":4,"permission":"denied","listening":false,"fnUsage":null,"t":0}"#
         );
         assert_eq!(
             ready_line(Permission::Granted, true, Some(9), 1),
-            r#"{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":null,"t":1}"#
+            r#"{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":null,"t":1}"#
         );
         assert_eq!(
             permission_line(Permission::Granted),

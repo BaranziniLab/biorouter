@@ -26,7 +26,12 @@
  * MSG-FN-USE-ALT-COLLISION for each app Biorouter's own list names, MSG-FN-USE-ALT-CHOSEN when the
  * person chose the modifier ({@link handleFnNotice}).
  */
-import { setFieldTextByState, type DictationField } from '../../utils/dictatedText';
+import {
+  fieldSelection,
+  fieldText,
+  setFieldTextByState,
+  type DictationField,
+} from '../../utils/dictatedText';
 import { fnKeyLabel } from '../../utils/dictationFnKey';
 import type { FnIntent } from '../../utils/fnGesture';
 import { dictationMessage, FN_USAGE_ACTIONS } from './copy';
@@ -37,7 +42,10 @@ import {
   cancelDictation,
   getDictationSnapshot,
   isDictationHolding,
+  isDictationInserting,
+  noteDictationEdit,
   noteDictationUnavailable,
+  pendingDictationKey,
   requestDictationSetup,
   startDictation,
   stopDictation,
@@ -46,6 +54,7 @@ import {
 import { noteDictationInterest } from './dictationStore';
 import {
   chooseFnComposer,
+  editingHost,
   focusedLooseField,
   isLiveField,
   visibleComposer,
@@ -83,6 +92,7 @@ let lastFocused: string | null = null;
  * a tap or another key acts on that one and no other.
  */
 let holdToken: object | null = null;
+let handsFreeToken: object | null = null;
 /**
  * The capture a tap's release asked to discard. A double-tap's toggle that still finds it running
  * (it is closing) cancels it and starts a fresh recording, rather than stopping it as if it were a
@@ -97,6 +107,7 @@ let discardedToken: object | null = null;
  * drops either.
  */
 let waitingStart: 'hold' | 'hands-free' | null = null;
+let waitingGeneration = 0;
 let waitingWatch: (() => void) | null = null;
 let focusListening = false;
 
@@ -104,6 +115,14 @@ let focusListening = false;
 const loose = new Map<string, { element: DictationField; detach: () => void }>();
 let looseSeq = 0;
 let looseWatch: (() => void) | null = null;
+let composingFields = new WeakSet<Element>();
+
+function onFieldComposition(event: CompositionEvent): void {
+  if (!(event.target instanceof Element)) return;
+  const host = editingHost(event.target);
+  if (event.type === 'compositionend') composingFields.delete(host);
+  else if (isLiveField(host)) composingFields.add(host);
+}
 
 let conflictNote: FnConflictNote | null = null;
 /** This window decided about the fn note: it showed it, or there was nothing to show. */
@@ -185,10 +204,28 @@ function looseKey(element: DictationField): string {
     field: () => (isLiveField(element) ? element : null),
     // No React state to write: the field's own value setter, read back.
     setByState: (value, caret) => (control ? setFieldTextByState(control, value, caret) : false),
+    isComposing: () => composingFields.has(element),
     storesDraft: false,
     loose: true,
   });
-  loose.set(key, { element, detach });
+  // A loose field has no composer's change handler to map the anchor through a candidate edit.
+  let previous = fieldText(element);
+  const onInput = () => {
+    if (!isLiveField(element)) return;
+    const value = fieldText(element);
+    if (!isDictationInserting(key)) {
+      noteDictationEdit(key, previous, value, fieldSelection(element)?.end);
+    }
+    previous = value;
+  };
+  element.addEventListener('input', onInput);
+  loose.set(key, {
+    element,
+    detach: () => {
+      element.removeEventListener('input', onInput);
+      detach();
+    },
+  });
   looseWatch ??= subscribeDictation(() => sweepLoose());
   return key;
 }
@@ -230,6 +267,7 @@ function pressLoose(key: string): void {
 }
 
 function startInTarget(): boolean {
+  if (pendingDictationKey()) return false;
   const key = fnTargetKey();
   if (!key) return false;
   const target = targets.get(key);
@@ -250,6 +288,7 @@ function waitForTranscript(kind: 'hold' | 'hands-free'): void {
 }
 
 function dropWaitingStart(): void {
+  waitingGeneration += 1;
   waitingStart = null;
   waitingWatch?.();
   waitingWatch = null;
@@ -263,11 +302,22 @@ function onSessionChange(): void {
   const kind = waitingStart;
   dropWaitingStart();
   if (activity !== 'idle') return;
-  // After the publish that brought the session to rest, not inside it.
+  const generation = waitingGeneration;
+  // Leave the completed transcript's publish before starting another capture.
   queueMicrotask(() => {
-    if (recordingNow() || transcribingNow()) return;
-    if (startInTarget() && kind === 'hold') holdToken = activeDictationToken();
+    if (generation !== waitingGeneration || recordingNow() || transcribingNow()) return;
+    if (kind === 'hands-free') startHandsFree();
+    else if (startInTarget()) holdToken = activeDictationToken();
   });
+}
+
+function startHandsFree(): void {
+  if (startInTarget()) handsFreeToken = activeDictationToken();
+}
+
+function forgetQueuedFnStart(): void {
+  dropWaitingStart();
+  handsFreeToken = null;
 }
 
 export function handleFnIntent(intent: FnIntent): void {
@@ -285,7 +335,7 @@ export function handleFnIntent(intent: FnIntent): void {
       // The hold is confirmed. A capture its press started goes on; otherwise it starts now, as
       // the microphone button would, setup popover and all.
       discardedToken = null;
-      if (holdIsLive(holdToken)) return;
+      if (holdIsLive(holdToken) || pendingDictationKey(holdToken)) return;
       holdToken = null;
       if (recordingNow()) return;
       // This window's last dictation still transcribes: a press now would only stop it again, so
@@ -306,8 +356,7 @@ export function handleFnIntent(intent: FnIntent): void {
       if (intent === 'end-hold') discardedToken = null;
       // Only the recording this press started: the microphone may have stopped it and started
       // another while fn was held. A tap's release and fn with another key discard it.
-      if (!holdIsLive(token)) return;
-      const { key } = getDictationSnapshot();
+      const key = holdIsLive(token) ? getDictationSnapshot().key : pendingDictationKey(token);
       if (!key) return;
       if (intent === 'end-hold') {
         stopDictation(key);
@@ -323,14 +372,23 @@ export function handleFnIntent(intent: FnIntent): void {
       holdToken = null;
       discardedToken = null;
       // The double-tap's second press already started a recording: it goes on, hands-free.
-      if (holdIsLive(token)) return;
+      if (holdIsLive(token) || pendingDictationKey(token)) {
+        handsFreeToken = token;
+        return;
+      }
+      const pendingHandsFree = pendingDictationKey(handsFreeToken);
+      handsFreeToken = null;
+      if (pendingHandsFree) {
+        cancelDictation(pendingHandsFree);
+        return;
+      }
       const { key, activity } = getDictationSnapshot();
       if ((activity === 'arming' || activity === 'recording') && key) {
         if (discarded !== null && activeDictationToken() === discarded) {
           // What runs is the first tap's capture, still closing: no dictation the person meant.
           // It goes, and this double-tap starts the one it asks for.
           cancelDictation(key);
-          if (!recordingNow()) startInTarget();
+          if (!recordingNow()) startHandsFree();
           return;
         }
         stopDictation(key);
@@ -342,7 +400,7 @@ export function handleFnIntent(intent: FnIntent): void {
         else waitForTranscript('hands-free');
         return;
       }
-      startInTarget();
+      startHandsFree();
       return;
     }
   }
@@ -487,12 +545,21 @@ let installed: (() => void) | null = null;
 /** Listen for main's fn intents in this window. Once; answers the disposer. */
 export function installFnGestureClient(): () => void {
   if (installed) return installed;
+  // A loose field may already own an IME candidate when Fn first chooses it.
+  document.addEventListener('compositionstart', onFieldComposition, true);
+  document.addEventListener('compositionend', onFieldComposition, true);
   const off = window.electron?.onDictationFnIntent?.(handleFnIntent) ?? (() => undefined);
+  const offLock = window.electron?.onDictationLockScreen?.(forgetQueuedFnStart);
   const offNotice = window.electron?.onDictationFnNotice?.(handleFnNotice) ?? (() => undefined);
   // The fn status (`fnUsage`) the first press's note reads, loaded before that press.
   const offStatus = subscribeFnKey(() => undefined);
   installed = () => {
+    document.removeEventListener('compositionstart', onFieldComposition, true);
+    document.removeEventListener('compositionend', onFieldComposition, true);
+    composingFields = new WeakSet();
     off();
+    offLock?.();
+    forgetQueuedFnStart();
     offNotice();
     offStatus();
     installed = null;
@@ -510,7 +577,7 @@ export function resetFnGestureClientForTests(): void {
   lastFocused = null;
   holdToken = null;
   discardedToken = null;
-  dropWaitingStart();
+  forgetQueuedFnStart();
   conflictNote = null;
   conflictDecided = false;
   altNoticesShown.clear();

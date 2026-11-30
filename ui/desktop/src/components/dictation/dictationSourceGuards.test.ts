@@ -198,6 +198,7 @@ const DICTATION_CHANNELS: Record<string, Array<keyof typeof SENDER_CHECKS>> = {
   'dictation:anywhere:set': ['app'],
   'dictation:anywhere:settings-ready': ['app'],
   'dictation:busy': ['app'],
+  'dictation:copy-text': ['app'],
   // The fn key shortcut's setting and the system settings panes it points to (macOS).
   'dictation:fn:get': ['app'],
   'dictation:fn:open-settings': ['app'],
@@ -323,8 +324,10 @@ describe('the main process answers dictation IPC only from a Biorouter window', 
         'anywhereCaptureWindow = null',
         'anywhereReviewWindow = null',
         'anywhereCaptureWindow = opened',
-        "anywhereReviewWindow = await createAnywhereWindow('dictation-review')",
       ])
+    );
+    expect(flat(functionText('showAnywhereReview'))).toContain(
+      "anywhereReviewOpening ??= createAnywhereWindow('dictation-review')"
     );
     const create = flat(functionText('createAnywhereWindow'));
     expect(create).toContain('const win = new BrowserWindow(');
@@ -443,9 +446,9 @@ describe('where an fn dictation may go, and what it may do there', () => {
 
   it('kept text reaches the clipboard only from the person’s click on Copy', () => {
     // The session writes it in one function, and nothing else in these modules writes the clipboard.
-    expect(session.match(/navigator\.clipboard/g)).toHaveLength(1);
+    expect(session).not.toContain('navigator.clipboard');
     const copy = session.slice(session.indexOf('export async function copyLostDictation'));
-    expect(copy.slice(0, copy.indexOf('\n}\n'))).toMatch(/navigator\.clipboard\.writeText\(text\)/);
+    expect(copy.slice(0, copy.indexOf('\n}\n'))).toMatch(/copyDictationText\(text\)/);
     expect(client).not.toMatch(/clipboard/);
     // It reaches a composer only through the composer's notes, and is called from a click.
     const names = (pattern: RegExp) =>
@@ -461,7 +464,7 @@ describe('where an fn dictation may go, and what it may do there', () => {
     expect(names(/\.copyLost\(/)).toEqual(['components/ChatInput.tsx']);
     const composer = read(join(src, 'components/ChatInput.tsx'));
     expect(composer.match(/\.copyLost\(/g)).toHaveLength(1);
-    expect(composer).toMatch(/onClick=\{\(\) => void notes\.copyLost\(\)\}/);
+    expect(composer).toMatch(/onClick=\{async \(\) => \{\s*if \(await notes\.copyLost\(\)\)/);
   });
 
   it('the one-time fn note touches storage only inside try', () => {

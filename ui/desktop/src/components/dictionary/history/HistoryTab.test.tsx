@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DictationHistoryEntryView, DictationHistorySettings } from '../../../api';
-import { DICTATION_MESSAGES } from '../../dictation/copy';
+import { DICTATION_LABELS, DICTATION_MESSAGES } from '../../dictation/copy';
 import type { DictationStatus } from '../../dictation/dictationApi';
 import { resetDictationStoreForTests } from '../../dictation/dictationStore';
 import { fakeStatusApi, speechStatus } from '../../dictation/dictationTestKit';
@@ -211,16 +211,43 @@ describe('the rows', () => {
     expect(body).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('copies the whole text from the hover action', async () => {
-    const writeText = vi.fn(async () => undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
-    rows = [dictation({ text: 'Copy me whole' })];
-    renderPage();
-    await screen.findByText('Copy me whole');
-    await userEvent.click(within(rowOf('Copy me whole')).getByTestId('history-row-copy'));
-    expect(writeText).toHaveBeenCalledWith('Copy me whole');
-    expect(toasts.toastSuccess).toHaveBeenCalledWith({ title: DICTIONARY_LABELS.history.copied });
-  });
+  it.each([true, false])(
+    'shows the desktop Copy outcome (%s) without using the browser clipboard',
+    async (kept) => {
+      const system = vi.fn();
+      const copy = vi.fn(async () => kept);
+      const saved = window.electron;
+      const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: system },
+      });
+      Object.assign(window, { electron: { ...saved, dictationCopyText: copy } });
+      try {
+        rows = [dictation({ text: 'Copy me whole' })];
+        renderPage();
+        await screen.findByText('Copy me whole');
+        await userEvent.click(within(rowOf('Copy me whole')).getByTestId('history-row-copy'));
+        expect(copy).toHaveBeenCalledExactlyOnceWith('Copy me whole');
+        expect(system).not.toHaveBeenCalled();
+        if (kept)
+          expect(toasts.toastSuccess).toHaveBeenCalledWith({
+            title: DICTIONARY_LABELS.history.copied,
+          });
+        else {
+          expect(toasts.toastSuccess).not.toHaveBeenCalled();
+          expect(toasts.toastError).toHaveBeenCalledWith({
+            title: DICTIONARY_LABELS.history.copy,
+            msg: DICTATION_LABELS.copyFailed,
+          });
+        }
+      } finally {
+        Object.assign(window, { electron: saved });
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+        else delete (navigator as { clipboard?: unknown }).clipboard;
+      }
+    }
+  );
 
   it('offers Open the chat only for a dictation whose chat the daemon names', async () => {
     rows = [
@@ -234,7 +261,9 @@ describe('the rows', () => {
     await userEvent.keyboard('{Escape}');
     await openMenu('in a chat');
     await userEvent.click(screen.getByTestId('history-open-chat'));
-    expect(screen.getByTestId('where')).toHaveTextContent('/pair?resumeSessionId=20261126_3');
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      `/dictionary/history/chat?entry=${rows[0].id}&session=20261126_3`
+    );
   });
 
   it('asks the warning that names private terms before Make public…', async () => {
@@ -389,7 +418,8 @@ describe('Add to dictionary…', () => {
     expect(api.addDictionaryEntry.mock.calls[0][0].body).toMatchObject({
       written: 'EPAS1',
       private: true,
-      origin_session_id: 'chat-1',
+      origin_dictation_id: rows[0].id,
+      origin_unresolved: true,
     });
   });
 

@@ -52,14 +52,14 @@ use biorouter::dictation::history::{
     SettingsChange, Surface, TimeWindow,
 };
 use biorouter::managed::{Allowance, ManagedPolicy};
-use biorouter::privacy::SessionClassification;
+use biorouter::session::Session;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::routes::dictionary::DictionaryTier;
-use crate::routes::session_reach::{self, HistoryRefusal, HistoryWrite, HttpCaller, TargetTier};
+use crate::routes::session_reach::{self, HistoryRefusal, HistoryWrite, HttpCaller};
 use crate::state::AppState;
 
 // ── limits ───────────────────────────────────────────────────────────────────────────
@@ -210,6 +210,18 @@ async fn on_history<T: Send + 'static>(
         .map_err(store_refusal)
 }
 
+/// Resolve a row at the point where an action consumes it, using the listing's reach.
+pub(crate) async fn visible_entry(caller: &HttpCaller, id: &str) -> Answer<HistoryEntry> {
+    if !is_entry_id(id) {
+        return Err(not_found());
+    }
+    let id = id.to_owned();
+    on_history(move |store| store.get(&id))
+        .await?
+        .filter(|entry| caller.lists_dictation_history_entry(entry.tier))
+        .ok_or_else(not_found)
+}
+
 /// A JSON body of at most `limit` bytes, refused with this module's answers.
 fn json_body<T: for<'de> Deserialize<'de>>(
     body: Result<Bytes, BytesRejection>,
@@ -336,18 +348,14 @@ async fn linked_chats(
         if linked.contains_key(&key) {
             continue;
         }
-        let same_chat = manager
-            .session_incarnation(id)
+        let listed = manager
+            .history_session_facts(id)
             .await
             .ok()
             .flatten()
-            .is_some_and(|now| now == incarnation);
-        let listed = same_chat
-            && match session_reach::target_tier(manager, id).await {
-                TargetTier::Public => caller.lists_session(SessionClassification::Public),
-                TargetTier::Private => caller.lists_session(SessionClassification::Private),
-                TargetTier::Unreadable => false,
-            };
+            .is_some_and(|current| {
+                current.incarnation == incarnation && caller.lists_session(current.tier)
+            });
         linked.insert(key, listed);
     }
     linked
@@ -484,6 +492,61 @@ pub async fn list_dictation_history(
     };
     response.headers_mut().insert(header::ETAG, tag_value);
     Ok(response)
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DictationHistoryChat {
+    pub initializing: bool,
+    pub session: Session,
+    pub session_incarnation: String,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct HistoryChatQuery {
+    #[serde(default)]
+    pub metadata_only: bool,
+}
+
+/// Read the linked chat and its attachments in one authorized snapshot. This route
+/// only reads the transcript, including when a browser opens a public subagent.
+#[utoipa::path(get, path = "/dictation/history/{id}/chat",
+    params(("id" = String, Path, description = "History entry"), HistoryChatQuery),
+    responses((status = 200, body = DictationHistoryChat), (status = 404, description = "Entry or chat unavailable", body = DictationHistoryErrorBody)))]
+pub async fn get_dictation_history_chat(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<HistoryChatQuery>,
+) -> Answer<Json<DictationHistoryChat>> {
+    let caller = session_reach::http_caller(&headers).await;
+    let selected = visible_entry(&caller, &id).await?;
+    let session_id = selected.session_id.as_deref().ok_or_else(not_found)?;
+    let incarnation = selected.session_incarnation.ok_or_else(not_found)?;
+    let manager = state.session_manager();
+    session_reach::session_reach(manager, session_id, &headers)
+        .await
+        .map_err(|_| not_found())?;
+    let session = manager
+        .session_for_history(session_id, incarnation, !query.metadata_only, |row| {
+            caller.reaches_stored_session(row.privacy_tier)
+                && caller.lists_session(row.privacy_tier)
+        })
+        .await
+        .map_err(|_| not_found())?
+        .ok_or_else(not_found)?;
+    let latest = visible_entry(&caller, &id).await?;
+    if latest.session_id.as_deref() != Some(session_id)
+        || latest.session_incarnation != Some(incarnation)
+    {
+        return Err(not_found());
+    }
+    let initializing = session.session_type == biorouter::session::SessionType::SubAgent
+        && biorouter::agents::subagent_handle::is_child_initializing(session_id);
+    Ok(Json(DictationHistoryChat {
+        initializing,
+        session,
+        session_incarnation: incarnation.to_string(),
+    }))
 }
 
 // ── deleting ─────────────────────────────────────────────────────────────────────────
@@ -825,6 +888,10 @@ pub async fn change_dictation_history_settings(
 /// gated (`route_layer` wraps only the routes present when it is called).
 fn entry_routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route(
+            "/dictation/history/{id}/chat",
+            get(get_dictation_history_chat),
+        )
         .route(
             "/dictation/history/{id}",
             delete(delete_dictation_history_entry),

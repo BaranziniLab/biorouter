@@ -85,7 +85,7 @@ describe('the Dictate to clipboard review card', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     await settle();
-    expect(electron.dictationAnywhereReviewCopy).toHaveBeenCalledTimes(1);
+    expect(electron.dictationAnywhereReviewCopy).toHaveBeenCalledExactlyOnceWith(1);
     expect(screen.getByText(sentence)).toBeInTheDocument();
 
     // A copy that lands takes the sentence away, and so does a new review.
@@ -99,6 +99,26 @@ describe('the Dictate to clipboard review card', () => {
     expect(screen.getByText(sentence)).toBeInTheDocument();
     act(() => push({ message: KEPT, text: 'EPAS1 variant', expiresAt, revision: 2 }));
     expect(screen.queryByText(sentence)).toBeNull();
+  });
+
+  it('ignores a delayed Copy reply after the displayed card changes', async () => {
+    let finish!: (value: boolean) => void;
+    electron.dictationAnywhereReviewCopy.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      })
+    );
+    render(<DictationReviewCard />);
+    await settle();
+    const expiresAt = Date.now() + 60_000;
+    act(() => push({ message: KEPT, text: 'fixture one', expiresAt, revision: 3 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(electron.dictationAnywhereReviewCopy).toHaveBeenCalledExactlyOnceWith(3);
+    act(() => push({ message: KEPT, text: 'fixture two', expiresAt, revision: 4 }));
+    await act(async () => finish(false));
+    expect(
+      screen.queryByText(dictationMessage('MSG-CLIPBOARD-COPY-FAILED', { key: '⌘C' }))
+    ).toBeNull();
   });
 
   it('names the copy key for Windows and Linux', async () => {

@@ -925,6 +925,9 @@ pub struct UpdateWorkingDirRequest {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct ResumeAgentRequest {
+    /// Include the exact chat identity when painting a dictation-capable composer.
+    #[serde(default)]
+    include_dictation_identity: bool,
     session_id: String,
     load_model_and_extensions: bool,
     /// Stable per-window label used only to rehydrate that same window's
@@ -1007,6 +1010,8 @@ pub struct CallToolResponse {
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct ResumeAgentResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_incarnation: Option<String>,
     pub session: Session,
     /// True only while a delegated child is queued before its exact runtime
     /// profile has been installed. Clients must wait instead of fetching tools
@@ -1814,11 +1819,30 @@ async fn resume_agent(
 
     // The paint resume carries the transcript; the agent load answers with the
     // metadata row (ruling 28, see `read_resume_session`).
+    let manager = state.session_manager();
+    let expected = crate::routes::session_reach::expected_session_incarnation(&headers)?;
+    let painted_identity = if expected.is_some()
+        || (payload.include_dictation_identity && !payload.load_model_and_extensions)
+    {
+        manager
+            .session_incarnation(&payload.session_id)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let session = read_resume_session(
         state.session_manager(),
         &payload.session_id,
         &headers,
         !payload.load_model_and_extensions,
+    )
+    .await?;
+    crate::routes::session_reach::confirm_session_incarnation(
+        manager,
+        &payload.session_id,
+        expected,
     )
     .await?;
 
@@ -1861,7 +1885,22 @@ async fn resume_agent(
             continuation_lease: pending.continuation_lease,
         });
 
+    let session_incarnation = if let Some(before) = painted_identity {
+        manager
+            .session_incarnation(&payload.session_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|after| *after == before)
+            .map(|id| id.to_string())
+    } else {
+        None
+    };
+    if expected.is_some() && session_incarnation.is_none() {
+        return Err(crate::routes::session_reach::session_changed().into());
+    }
     Ok(Json(ResumeAgentResponse {
+        session_incarnation,
         session,
         initializing: child_initializing,
         extension_results,
@@ -1897,6 +1936,13 @@ async fn update_from_session(
 
     let session =
         read_update_session(state.session_manager(), &payload.session_id, &headers).await?;
+    let expected = crate::routes::session_reach::expected_session_incarnation(&headers)?;
+    crate::routes::session_reach::confirm_session_incarnation(
+        state.session_manager(),
+        &payload.session_id,
+        expected,
+    )
+    .await?;
 
     if session.session_type == SessionType::SubAgent {
         return Ok(StatusCode::OK);
@@ -6236,6 +6282,7 @@ mod resume_update_security_tests {
                 let (extension_results, initialization_error) = load_resumed_agent_extensions(
                     &state,
                     &ResumeAgentRequest {
+                        include_dictation_identity: false,
                         session_id: child.id().to_string(),
                         load_model_and_extensions: true,
                         continuation_owner_id: None,

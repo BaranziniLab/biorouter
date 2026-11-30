@@ -334,6 +334,7 @@ fn stricter(a: MatchPolicy, b: MatchPolicy) -> MatchPolicy {
 #[derive(Clone, Debug)]
 pub struct EligibleEntries {
     entries: Arc<[RecognitionEntry]>,
+    private_rows: Arc<[Option<Vec<String>>]>,
     table: BonusTable,
     scope: BiasScope,
     revision: u64,
@@ -348,6 +349,7 @@ impl EligibleEntries {
     #[doc(hidden)]
     pub fn new_filtered(
         entries: Vec<RecognitionEntry>,
+        private_rows: Vec<Option<Vec<String>>>,
         table: BonusTable,
         scope: BiasScope,
         generation: u64,
@@ -359,6 +361,7 @@ impl EligibleEntries {
         let revision = revision_of(generation, &table, &entries);
         EligibleEntries {
             entries: entries.into(),
+            private_rows: private_rows.into(),
             table,
             scope,
             revision,
@@ -369,6 +372,7 @@ impl EligibleEntries {
     pub fn empty() -> EligibleEntries {
         EligibleEntries {
             entries: Arc::from(Vec::new()),
+            private_rows: Arc::from([]),
             table: BonusTable::PublicRows,
             scope: BiasScope::Public,
             revision: 0,
@@ -377,6 +381,19 @@ impl EligibleEntries {
 
     pub fn entries(&self) -> &[RecognitionEntry] {
         &self.entries
+    }
+
+    /// Institutions of the private rows admitted at capture, before recognition merges twins.
+    pub fn private_rows(&self) -> &[Option<Vec<String>>] {
+        &self.private_rows
+    }
+
+    pub fn history_scope(&self) -> BiasScope {
+        if self.private_rows.is_empty() {
+            self.scope
+        } else {
+            BiasScope::Private
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -651,6 +668,7 @@ mod tests {
                 with(entry("VHL"), |e| e.bias = BiasPolicy::Never),
             ]
             .into(),
+            private_rows: Arc::from([]),
             table: BonusTable::PrivateRows("ucsf".into()),
             scope: BiasScope::Private,
             revision: 9,
@@ -692,6 +710,7 @@ mod tests {
         assert!(!entry("EPAS1").occurs_in(""));
         let set = EligibleEntries {
             entries: vec![entry("EPAS1"), entry("UCSF"), entry("metformin")].into(),
+            private_rows: Arc::from([]),
             table: BonusTable::PublicRows,
             scope: BiasScope::Public,
             revision: 1,
@@ -720,6 +739,7 @@ mod tests {
                 entry("SPOKE"),
             ]
             .into(),
+            private_rows: Arc::from([]),
             table: BonusTable::PublicRows,
             scope: BiasScope::Public,
             revision: 1,
@@ -756,6 +776,7 @@ mod tests {
         assert!(!EligibleEntries::empty().dictionary_only("EPAS1"));
         let wordy = EligibleEntries {
             entries: vec![entry("Good Morning")].into(),
+            private_rows: Arc::from([]),
             table: BonusTable::PublicRows,
             scope: BiasScope::Public,
             revision: 2,

@@ -6,6 +6,7 @@ import type { FnKeyView } from '../../utils/dictationFnKey';
 const session = vi.hoisted(() => ({
   snapshot: { key: null as string | null, activity: 'idle' as string },
   token: null as object | null,
+  pendingKey: null as string | null,
   quiet: true,
   stop: vi.fn(),
   cancel: vi.fn(),
@@ -20,6 +21,9 @@ const session = vi.hoisted(() => ({
 vi.mock('./dictationSession', () => ({
   getDictationSnapshot: () => session.snapshot,
   activeDictationToken: () => session.token,
+  pendingDictationKey: (token = session.token) => token === session.token ? session.pendingKey : null,
+  isDictationInserting: () => false,
+  noteDictationEdit: vi.fn(),
   canStartDictationQuietly: () => session.quiet,
   stopDictation: (key?: string) => session.stop(key),
   cancelDictation: (key?: string) => {
@@ -31,6 +35,7 @@ vi.mock('./dictationSession', () => ({
     }
     session.snapshot = { key: null, activity: 'idle' };
     session.token = null;
+    session.pendingKey = null;
   },
   attachDictationComposer: (composer: { key: string }) => {
     session.attach(composer);
@@ -70,6 +75,7 @@ import {
   getFnConflictNote,
   handleFnIntent,
   handleFnNotice,
+  installFnGestureClient,
   registerFnGestureTarget,
   resetFnGestureClientForTests,
 } from './fnGestureClient';
@@ -116,6 +122,7 @@ beforeEach(() => {
   resetFnGestureClientForTests();
   session.snapshot = { key: null, activity: 'idle' };
   session.token = null;
+  session.pendingKey = null;
   session.quiet = true;
   session.closingCancels = 0;
   session.holding.clear();
@@ -316,6 +323,49 @@ describe('the fn intents in a window', () => {
     handleFnIntent('toggle');
     expect(a.press).toHaveBeenCalledTimes(1);
     expect(session.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second toggle withdraws its own pending remote confirmation', () => {
+    const a = composer('a');
+    a.press.mockImplementation(() => {
+      session.pendingKey = 'a';
+      session.token = { pending: 'gesture' };
+    });
+    handleFnIntent('toggle');
+    handleFnIntent('toggle');
+    expect(a.press).toHaveBeenCalledTimes(1);
+    expect(session.cancel).toHaveBeenCalledWith('a');
+
+    session.pendingKey = 'a';
+    session.token = { pending: 'microphone button' };
+    handleFnIntent('toggle');
+    expect(session.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('screen lock invalidates a hands-free start scheduled by the previous transcript', async () => {
+    const a = composer('a');
+    let locked: (() => void) | undefined;
+    const previous = window.electron;
+    window.electron = {
+      ...previous,
+      onDictationLockScreen: (callback: () => void) => {
+        locked = callback;
+        return () => undefined;
+      },
+    } as typeof window.electron;
+    const uninstall = installFnGestureClient();
+    try {
+      session.snapshot = { key: 'a', activity: 'transcribing' };
+      handleFnIntent('toggle');
+      session.snapshot = { key: null, activity: 'idle' };
+      for (const listener of session.listeners) listener();
+      locked?.();
+      await Promise.resolve();
+      expect(a.press).not.toHaveBeenCalled();
+    } finally {
+      uninstall();
+      window.electron = previous;
+    }
   });
 
   it('fn down starts capturing at once, and the hold keeps that recording', () => {

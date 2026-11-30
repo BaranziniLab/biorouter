@@ -38,7 +38,7 @@ import {
 import { windowDictationActivity } from '../components/dictation/indicatorReport';
 import { planFnIntent, type FnAction, type FnLatch, type FnWorld } from './dictationFnKey';
 import type { FnIntent, FnNote } from './fnGesture';
-import { FnKeyService, type HelperProcess } from './fnKeyHelper';
+import { FN_PROTOCOL_VERSION, FnKeyService, type HelperProcess } from './fnKeyHelper';
 
 /** The helper process, as `fnKeyHelper.test.ts` fakes it: what it writes is what the test says. */
 class FakeHelper extends EventEmitter implements HelperProcess {
@@ -52,8 +52,8 @@ class FakeHelper extends EventEmitter implements HelperProcess {
 
 const WINDOW = 1;
 const KEY = 'tab:a';
-// Protocol version 3 (DD-101); this was version 2, which the app now refuses.
-const READY = '{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":0,"t":0}';
+// Version 4 reports interruptions even between two taps.
+const READY = JSON.stringify({ type: 'ready', v: FN_PROTOCOL_VERSION, permission: 'granted', listening: true, fnUsage: 0, t: 0 });
 /** What the helper reports when Wispr Flow runs: a listed app beside one Biorouter ignores. */
 const WISPR_RUNS =
   '{"type":"listeners","apps":["com.example.hotkeys","com.electron.wispr-flow"],"t":0}';
@@ -237,6 +237,27 @@ describe('fn from the helper to the composer', () => {
     // The wait for a second tap ends by itself: a press much later is a new gesture.
     await fn(3000, true);
     expect(intents[2]).toEqual({ intent: 'prime', gesture: intents[0].gesture + 1 });
+  });
+
+  it.each(['between taps', 'during the second press'])('resets an interrupted gesture %s', async (when) => {
+    await fn(1000, true);
+    await fn(1080, false);
+    if (when === 'between taps') await line(1100, '{"type":"reset"}');
+    await fn(1200, true);
+    if (when === 'during the second press') await line(1240, '{"type":"reset"}');
+    await fn(1280, false);
+    expect(intents.map((step) => step.intent)).not.toContain('toggle');
+    expect(isDictationRunning()).toBe(false);
+  });
+
+  it('ends a confirmed hold once across a tap interruption', async () => {
+    await fn(1000, true);
+    await line(1300, '{"type":"held","t":1300}');
+    captures[0].speak(1);
+    await line(1400, '{"type":"reset"}');
+    await fn(1410, false);
+    expect(intents.map((step) => step.intent)).toEqual(['prime', 'start-hold', 'end-hold']);
+    expect(captures[0].stopped).toBe(true);
   });
 
   it('a hold talks while held and puts the text in at the release', async () => {

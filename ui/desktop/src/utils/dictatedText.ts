@@ -1,4 +1,5 @@
 import { locateEdit, mapPosition } from './dictationLedger';
+import { DICTATION_INPUT_TYPES } from './dictationFieldTypes';
 
 /**
  * Placing a transcript in a Biorouter field (DD-63, "Inserting text" in
@@ -102,7 +103,7 @@ export function mapAnchor(
 export type DictationField = HTMLTextAreaElement | HTMLInputElement | HTMLElement;
 
 /** The `input` types whose text has a caret dictation can put words at. Never `password`. */
-const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel']);
+const TEXT_INPUT_TYPES = new Set<string>(DICTATION_INPUT_TYPES);
 
 /** Whether `el`'s content is editable, read from the attribute where a DOM has no `isContentEditable`. */
 function contentEditable(el: Element): boolean {
@@ -328,7 +329,7 @@ function insertIntoEditable(
  *   `onChange`; measured on Electron 39.8.10). The result is read back; if the
  *   text is not where it should be, the state path below writes the intended
  *   value over whatever happened.
- * - `'state'`: focus is elsewhere, a composition is running, `execCommand`
+ * - `'state'`: focus is elsewhere, `execCommand`
  *   refused, or the read back failed. A textarea or `input` hands `setByState`
  *   the full new value and the caret (a composer's React state, or
  *   {@link setFieldTextByState} for a field with no composer); an editable
@@ -337,7 +338,7 @@ function insertIntoEditable(
  * - `'draft'`: there is no field any more (the composer unmounted). Nothing is
  *   written here; the caller splices the text into the stored draft with
  *   `insertIntoComposerDraft`, or keeps it for the person.
- * - `'refused'`: the field did not keep the text (`setByState` answered false,
+ * - `'refused'`: an IME owns the field, or the field did not keep the text (`setByState` answered false,
  *   or the region's text did not read back). Nothing went in.
  *
  * A caller that knows a composition is running should wait for its
@@ -351,13 +352,14 @@ export function insertDictatedText(
   options: { composing?: boolean } = {}
 ): InsertResult {
   if (!field || !field.isConnected) return 'draft';
+  if (options.composing) return 'refused';
   const value = fieldText(field);
   const planned = spliceDictation(value, anchor, text);
   if (!planned.inserted) return 'state';
   const start = Math.min(planned.caret - planned.inserted.length, value.length);
   const replaceEnd = clamp(Math.max(anchor.start, anchor.end), start, value.length);
   const kind = dictationFieldKind(field);
-  const undoable = !options.composing && kind !== null && composerOwnsFocus(field);
+  const undoable = kind !== null && composerOwnsFocus(field);
 
   if (!isTextControl(field)) {
     if (kind !== 'contenteditable') return 'refused';

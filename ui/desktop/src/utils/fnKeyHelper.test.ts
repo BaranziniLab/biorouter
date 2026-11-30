@@ -21,17 +21,17 @@ import { KNOWN_FN_APPS } from './fnCollision';
 const last = <T>(items: T[]): T | undefined => items[items.length - 1];
 
 describe('the helper protocol', () => {
-  // Rewritten for protocol version 3 (DD-101): the ready line says v 3, an fn down line names
+  // Rewritten for protocol version 3 (DD-101): the ready line says v 4, an fn down line names
   // the modifier held with it (null for none), and the chord and listeners lines are new.
   it('reads every line the helper writes (crates/biorouter-fnkey/src/protocol.rs)', () => {
     expect(
       parseFnHelperLine(
-        '{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":2,"t":900}'
+        '{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":2,"t":900}'
       )
     ).toEqual({ type: 'ready', permission: 'granted', listening: true, fnUsage: 2, t: 900 });
     expect(
       parseFnHelperLine(
-        '{"type":"ready","v":3,"permission":"denied","listening":false,"fnUsage":null}'
+        '{"type":"ready","v":4,"permission":"denied","listening":false,"fnUsage":null}'
       )
     ).toEqual({ type: 'ready', permission: 'denied', listening: false, fnUsage: null, t: null });
     expect(parseFnHelperLine('{"type":"fn","down":true,"mod":null,"t":1200}')).toEqual({
@@ -89,7 +89,7 @@ describe('the helper protocol', () => {
   it('ignores fields a known line does not use, so a later optional field needs no new version', () => {
     expect(
       parseFnHelperLine(
-        '{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":0,"t":5,"tapOwner":"x"}'
+        '{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":0,"t":5,"tapOwner":"x"}'
       )
     ).toEqual({ type: 'ready', permission: 'granted', listening: true, fnUsage: 0, t: 5 });
     // An fn up line names no modifier; a stray one is a field it does not use.
@@ -119,7 +119,7 @@ describe('the helper protocol', () => {
   // Rewritten for protocol version 3 (DD-101): a version 2 helper is now another build's, refused
   // like version 1, because `other` and `held` mean something else there.
   it('names a ready line of another protocol version, whatever else it says', () => {
-    expect(FN_PROTOCOL_VERSION).toBe(3);
+    expect(FN_PROTOCOL_VERSION).toBe(4);
     expect(
       parseFnHelperLine(
         '{"type":"ready","v":1,"permission":"granted","listening":true,"fnUsage":0,"t":900}'
@@ -130,7 +130,7 @@ describe('the helper protocol', () => {
         '{"type":"ready","v":2,"permission":"granted","listening":true,"fnUsage":0,"t":900}'
       )
     ).toEqual({ type: 'incompatible', v: 2 });
-    expect(parseFnHelperLine('{"type":"ready","v":4}')).toEqual({ type: 'incompatible', v: 4 });
+    expect(parseFnHelperLine('{"type":"ready","v":3}')).toEqual({ type: 'incompatible', v: 3 });
   });
 
   it('refuses anything else', () => {
@@ -149,10 +149,10 @@ describe('the helper protocol', () => {
       '{"type":"ready","permission":"granted","listening":true,"fnUsage":null}',
       '{"type":"ready","v":"2","permission":"granted","listening":true,"fnUsage":null}',
       '{"type":"ready","v":3.5,"permission":"granted","listening":true,"fnUsage":null}',
-      '{"type":"ready","v":3,"permission":"maybe","listening":true,"fnUsage":null}',
-      '{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":7}',
-      '{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":0,"t":-5}',
-      '{"type":"ready","v":3,"permission":"granted","fnUsage":null}',
+      '{"type":"ready","v":4,"permission":"maybe","listening":true,"fnUsage":null}',
+      '{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":7}',
+      '{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":0,"t":-5}',
+      '{"type":"ready","v":4,"permission":"granted","fnUsage":null}',
       '{"type":"permission","permission":"yes"}',
       '{"type":"key","code":0}',
       // A line longer than the protocol allows (4096 bytes since version 3; it was 512).
@@ -333,11 +333,11 @@ describe('the fn key service', () => {
     now += ms;
     vi.advanceTimersByTime(ms);
   };
-  // Protocol version 3 (DD-101); these were version 2.
-  const READY = '{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":0}';
-  const DENIED = '{"type":"ready","v":3,"permission":"denied","listening":false,"fnUsage":2}';
+  // The fixture is the helper version packaged with this app.
+  const READY = '{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":0}';
+  const DENIED = '{"type":"ready","v":4,"permission":"denied","listening":false,"fnUsage":2}';
   const readyAt = (t: number) =>
-    `{"type":"ready","v":3,"permission":"granted","listening":true,"fnUsage":0,"t":${t}}`;
+    `{"type":"ready","v":4,"permission":"granted","listening":true,"fnUsage":0,"t":${t}}`;
   const fnLine = (down: boolean, t?: number) =>
     t === undefined ? `{"type":"fn","down":${down}}` : `{"type":"fn","down":${down},"t":${t}}`;
 
@@ -698,7 +698,7 @@ describe('the fn key service', () => {
     const fnKey = service();
     fnKey.setActive(true);
     last(helpers)!.say(
-      '{"type":"ready","v":3,"permission":"granted","listening":false,"fnUsage":0}'
+      '{"type":"ready","v":4,"permission":"granted","listening":false,"fnUsage":0}'
     );
     expect(fnKey.status()).toMatchObject({ failed: true, listening: false });
     fnKey.setActive(false);

@@ -363,6 +363,9 @@ mod live {
             language,
         } = admit(&args).await?;
         let policy = managed.dictation();
+        let history_target = history_record::DictatedInto::from_session(args.session.clone())
+            .bind(None)
+            .await;
 
         // The capture child and the worker start together; the probe, the model's
         // resolution and then its load overlap each other and the person's speech.
@@ -395,8 +398,15 @@ mod live {
                 (loaded, started.elapsed())
             })
         };
-        let dictionary =
-            start_dictionary(&args, private_ask, policy, agent_shell, interactive).await;
+        let dictionary = start_dictionary(
+            &args,
+            history_target.clone(),
+            private_ask,
+            policy,
+            agent_shell,
+            interactive,
+        )
+        .await;
 
         // Step 9: the device.
         let device = std::env::var(DEVICE_ENV).ok().filter(|d| !d.is_empty());
@@ -434,6 +444,7 @@ mod live {
         let (screen, pcm, audio_ms) = ended(&take, screen, recorder, &env)?;
         let stopped = Stopped {
             consent,
+            history_target,
             language,
             model_id,
             prepared,
@@ -604,6 +615,7 @@ mod live {
     /// the microphone opens, and prepared while the person speaks.
     async fn start_dictionary(
         args: &DictateArgs,
+        destination: history_record::BoundDestination,
         private_ask: Option<PrivateTermsAsk>,
         policy: &DictationPolicy,
         agent_shell: bool,
@@ -621,7 +633,7 @@ mod live {
         let no_dictionary = args.no_dictionary || !policy.dictionary.is_allowed();
         tokio::spawn(prepare_dictionary(
             no_dictionary,
-            args.session.clone(),
+            destination,
             included,
             agent_shell,
             interactive,
@@ -860,6 +872,7 @@ mod live {
         /// The person at this terminal who opened the microphone; the dictation history
         /// records only what they started.
         consent: CaptureConsent,
+        history_target: history_record::BoundDestination,
         language: String,
         model_id: String,
         prepared: JoinHandle<(Result<Loaded, DictationError>, Duration)>,
@@ -883,6 +896,7 @@ mod live {
     ) -> Result<(), Failure> {
         let Stopped {
             consent,
+            history_target,
             language,
             model_id,
             prepared,
@@ -969,7 +983,7 @@ mod live {
             audio_ms,
             timings,
         };
-        deliver(args, &consent, text, dictionary, report).await
+        deliver(args, &consent, text, dictionary, report, history_target).await
     }
 
     /// The decode's own timings, and the model's load once it has finished.
@@ -1034,10 +1048,12 @@ mod live {
         text: String,
         dictionary: Option<Arc<DictionaryRequest>>,
         report: Report,
+        history_target: history_record::BoundDestination,
     ) -> Result<(), Failure> {
         let kept = KeptDictation {
             model: report.model_id.clone(),
             duration_ms: report.audio_ms,
+            history_target,
         };
         // The text goes out, and only then does the dictionary learn which terms it used.
         let destination;
@@ -1092,6 +1108,7 @@ mod live {
 
     /// What the history keeps of a recording beside its text.
     struct KeptDictation {
+        history_target: history_record::BoundDestination,
         model: String,
         duration_ms: u64,
     }
@@ -1116,8 +1133,7 @@ mod live {
             model: kept.model,
             dictionary: dictionary.cloned(),
         };
-        let into = history_record::DictatedInto::from_session(args.session.clone());
-        history_record::record(consent, dictation, into).await;
+        history_record::record(consent, dictation, kept.history_target, None).await;
     }
 
     /// `--format json`'s object for `text`, sent to `destination`.
@@ -1317,7 +1333,7 @@ mod live {
     /// terminal rule. A store that cannot be read gives no terms.
     async fn prepare_dictionary(
         no_dictionary: bool,
-        session: Option<String>,
+        destination: history_record::BoundDestination,
         included: Option<(
             biorouter::dictation::BiasTarget,
             biorouter::dictation::Standing,
@@ -1341,16 +1357,12 @@ mod live {
                     caller_private: false,
                     agent_shell,
                 };
-                if let Some(id) = session.filter(|_| interactive && !agent_shell) {
+                if interactive && !agent_shell {
                     terminal.caller_private = crate::session::privacy::caller_capability()
                         .await
                         .is_private();
                     if terminal.caller_private {
-                        terminal.session = biorouter::session::SessionManager::instance()
-                            .get_session(&id, false)
-                            .await
-                            .ok()
-                            .map(|s| s.privacy_tier);
+                        terminal.session = destination.dictionary_tier().await;
                     }
                 }
                 cli_bias(terminal)

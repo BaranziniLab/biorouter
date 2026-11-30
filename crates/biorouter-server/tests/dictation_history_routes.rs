@@ -234,6 +234,10 @@ fn app(state: &Arc<AppState>) -> Router {
     Router::new()
         .merge(dictation::routes(Arc::clone(state)))
         .merge(dictation_history::routes(Arc::clone(state)))
+        .merge(biorouter_server::routes::agent::routes(Arc::clone(state)))
+        .merge(biorouter_server::routes::dictionary::routes(Arc::clone(
+            state,
+        )))
         .layer(axum::middleware::from_fn_with_state(
             SECRET.to_string(),
             biorouter_server::auth::check_token,
@@ -483,6 +487,80 @@ fn listed<'a>(listing: &'a Value, id: &str) -> &'a Value {
 
 // ── recording ────────────────────────────────────────────────────────────────────────
 
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn capture_acknowledges_the_displayed_chat_before_audio_and_privately_unlinks_a_replaced_one()
+{
+    if !engine_runs() {
+        return;
+    }
+    let store = empty_history();
+    drop(EmptiedDictionary);
+    let _emptied = EmptiedDictionary;
+    store
+        .set_settings(history::SettingsChange {
+            keep_history: None,
+            public_by_default: Some(true),
+        })
+        .unwrap();
+    let state = state().await;
+    let app = app(&state);
+    let id = seed_chat(&state, false).await;
+    let token = state
+        .session_manager()
+        .session_incarnation(&id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut capture = chat_request(&id);
+    capture["session_incarnation"] = json!(token.to_string());
+    let acknowledged = post(&app, "/dictation/streams", Caller::Proof, capture.clone()).await;
+    assert_eq!(
+        acknowledged.status,
+        StatusCode::CREATED,
+        "{}",
+        acknowledged.body
+    );
+    assert_eq!(acknowledged.body["session_incarnation"], token.to_string());
+    let old_stream = acknowledged.body["stream_id"].as_str().unwrap();
+    delete_stream(&app, old_stream).await;
+    capture["session_incarnation"] = json!("0");
+    capture["retry_of"] = json!(old_stream);
+    let answer = dictate(&app, Caller::Proof, capture, hum(1.0)).await;
+    assert_eq!(answer["text"], SPOKEN);
+    let held = until_entries(1).await;
+    assert!(held[0].tier.is_private());
+    assert!(held[0].session_id.is_none());
+    assert_eq!(held[0].institutions, Some(vec![]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_legacy_chat_or_unacknowledged_retry_stays_private_and_unlinked() {
+    if !engine_runs() {
+        return;
+    }
+    let store = empty_history();
+    store
+        .set_settings(history::SettingsChange {
+            keep_history: None,
+            public_by_default: Some(true),
+        })
+        .unwrap();
+    let state = state().await;
+    let app = app(&state);
+    let id = seed_chat(&state, false).await;
+
+    dictate(&app, Caller::Proof, chat_request(&id), hum(1.0)).await;
+    let mut unknown_retry = request("external");
+    unknown_retry["retry_of"] = json!("unacknowledged");
+    dictate(&app, Caller::Proof, unknown_retry, hum(1.0)).await;
+    for entry in until_entries(2).await {
+        assert!(entry.tier.is_private());
+        assert!(entry.session_id.is_none());
+    }
+}
+
 /// A stream the person started records one entry: the corrected text, the surface the
 /// target implies, the model, the duration, the default private tier, the chat with its
 /// incarnation, and the institutions a private row written there would record (none
@@ -501,7 +579,11 @@ async fn a_proven_stream_records_one_entry_with_its_facts() {
     let app = app(&state);
     let chat = seed_chat(&state, false).await;
 
-    let transcript = dictate(&app, Caller::Proof, chat_request(&chat), hum(1.0)).await;
+    let transcript = {
+        let mut request = chat_request(&chat);
+        request["session_incarnation"] = json!(incarnation(&state, &chat).await.to_string());
+        dictate(&app, Caller::Proof, request, hum(1.0)).await
+    };
     assert_eq!(transcript["text"], SPOKEN);
     let held = until_entries(1).await;
     assert_eq!(held.len(), 1, "one stream, one entry");
@@ -567,7 +649,11 @@ async fn public_by_default_keeps_private_terms_private_with_their_institutions()
     let app = app(&state);
     let chat = seed_chat(&state, false).await;
 
-    dictate(&app, Caller::Proof, chat_request(&chat), hum(1.0)).await;
+    {
+        let mut request = chat_request(&chat);
+        request["session_incarnation"] = json!(incarnation(&state, &chat).await.to_string());
+        dictate(&app, Caller::Proof, request, hum(1.0)).await
+    };
     let mut with_terms = request("external");
     with_terms["include_private_terms"] = json!(true);
     let transcript = dictate(&app, Caller::Proof, with_terms, hum(1.0)).await;
@@ -1136,6 +1222,73 @@ async fn a_chat_id_is_shown_only_for_a_listable_chat_that_still_holds_its_incarn
         listed(&person.body, &publicized)["session_id"],
         private_chat.as_str()
     );
+    assert!(listed(&person.body, &in_public)
+        .get("session_incarnation")
+        .is_none());
+    for entry_id in [&in_public, &reissued] {
+        let response = get(
+            &app,
+            &format!("/dictation/history/{entry_id}/chat"),
+            Caller::Proof,
+        )
+        .await;
+        if *entry_id == in_public {
+            assert_eq!(response.status, StatusCode::OK, "{}", response.body);
+            assert_eq!(
+                response.body["session_incarnation"],
+                public_incarnation.to_string()
+            );
+        } else {
+            assert_eq!(response.status, StatusCode::NOT_FOUND);
+            assert!(response.body.get("session").is_none());
+        }
+    }
+    let moved = post(
+        &app,
+        &format!("/dictation/history/{in_public}/tier"),
+        Caller::Proof,
+        json!({"tier": "private"}),
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::OK);
+    let add =
+        json!({"written": "Ordinary fixture", "private": false, "origin_dictation_id": in_public});
+    let refused = post(&app, "/dictionary/entries", Caller::Proof, add.clone()).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(refused.body["code"], "private_history_source");
+    let mut explicit = add;
+    explicit["history_public_confirmed"] = json!(true);
+    let accepted = post(&app, "/dictionary/entries", Caller::Proof, explicit).await;
+    assert!(accepted.status.is_success(), "{}", accepted.body);
+    let restored = post(
+        &app,
+        &format!("/dictation/history/{in_public}/tier"),
+        Caller::Proof,
+        json!({"tier": "public"}),
+    )
+    .await;
+    assert_eq!(restored.status, StatusCode::OK);
+    let stale_add = post(
+        &app,
+        "/dictionary/entries",
+        Caller::Proof,
+        json!({
+            "written": "Fixture amber", "private": true, "origin_dictation_id": reissued,
+            "origin_session_id": public_chat,
+        }),
+    )
+    .await;
+    assert!(stale_add.status.is_success(), "{}", stale_add.body);
+    let view = open_store().view().unwrap();
+    let saved = view
+        .entries()
+        .iter()
+        .find(|row| row.written == "Fixture amber")
+        .unwrap();
+    assert!(saved
+        .affiliation
+        .as_ref()
+        .is_some_and(|a| a.institutions.is_empty()));
     for id in [&reissued, &gone] {
         assert!(listed(&person.body, id).get("session_id").is_none());
     }

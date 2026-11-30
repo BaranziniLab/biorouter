@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { DictationHistoryEntryView } from '../../../api';
+import { copyDictationText } from '../../../utils/clipboard';
 import { toastError, toastSuccess } from '../../../toasts';
 import { isBrowserSurface } from '../../../utils/surface';
 import { ReadableContent } from '../../Layout/ReadableContent';
-import { dictationMessage } from '../../dictation/copy';
+import { DICTATION_LABELS, dictationMessage } from '../../dictation/copy';
 import { remoteOldValues } from '../../dictation/dictationStore';
 import { Mic } from '../../icons/app-icons';
 import { PrivacyTiersOffNote } from '../../privacy/PrivacyTiersOffNote';
@@ -48,12 +49,8 @@ function settledFor(confirm: Confirm): HistorySettledKind {
 }
 
 async function copyText(entry: DictationHistoryEntryView): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(entry.text);
-    toastSuccess({ title: LABELS.copied });
-  } catch {
-    toastError({ title: LABELS.copy, msg: dictationMessage('MSG-SETTINGS-UNREACHABLE') });
-  }
+  if (await copyDictationText(entry.text)) toastSuccess({ title: LABELS.copied });
+  else toastError({ title: LABELS.copy, msg: DICTATION_LABELS.copyFailed });
 }
 
 export interface HistoryTabProps {
@@ -135,6 +132,7 @@ export default function HistoryTab({
                 kind: 'add',
                 text: selection,
                 origin: historyEntryOrigin({
+                  entryId: entry.id,
                   tier: entry.tier,
                   sessionId: entry.session_id,
                   surface: entry.surface,
@@ -143,8 +141,14 @@ export default function HistoryTab({
               }),
           }
         : {}),
-      onOpenChat: (entry) =>
-        navigateRef.current(`/pair?resumeSessionId=${encodeURIComponent(entry.session_id ?? '')}`),
+      onOpenChat: (entry) => {
+        if (!entry.session_id) return;
+        const query = new URLSearchParams({
+          entry: entry.id,
+          session: entry.session_id,
+        });
+        navigateRef.current(`/dictionary/history/chat?${query}`);
+      },
       onMakePublic: (entry) => setConfirm({ kind: 'publicize', entry }),
       onMakePrivate: (entry) => {
         // Making a dictation private only narrows who may read it: one step, no question.

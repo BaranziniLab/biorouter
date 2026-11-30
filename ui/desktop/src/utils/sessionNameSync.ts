@@ -69,7 +69,7 @@ export function isDefaultSessionName(name: string | null | undefined): boolean {
 // lifetime.
 
 const RESULTS_CACHE_MAX = 10;
-type CacheEntry = { messages: Message[]; session: Session };
+type CacheEntry = { messages: Message[]; session: Session; sessionIncarnation?: string };
 const resultsCache = new Map<string, CacheEntry>();
 
 export function cacheGet(key: string): CacheEntry | undefined {

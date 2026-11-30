@@ -56,6 +56,7 @@
  *
  * Two windows may each record; the daemon queues their streams.
  */
+import { copyDictationText } from '../../utils/clipboard';
 import { insertIntoComposerDraft, type DictationRecording } from '../../utils/composerDrafts';
 import {
   fieldSelection,
@@ -109,7 +110,7 @@ export const NO_AUDIO_RMS = 0.001;
 export const NO_AUDIO_AFTER_S = 3;
 /** A recording whose transcription failed is kept this long for **Retry**. */
 export const KEEP_FAILED_MS = 5 * 60 * 1000;
-/** How long an insert waits for an IME composition to end before taking the state path. */
+/** Recheck that a composing field still exists if removal never dispatched compositionend. */
 export const COMPOSITION_WAIT_MS = 3_000;
 /** A transcript whose field was gone is kept this long for **Insert here** and **Copy**. */
 export const KEEP_LOST_MS = 5 * 60 * 1000;
@@ -309,6 +310,7 @@ export interface LostDictation {
 }
 let lost:
   | (LostDictation & {
+      expiresAt: number;
       transcript: Transcript;
       streamId: string | null;
       timer: ReturnType<typeof setTimeout>;
@@ -336,7 +338,12 @@ export function getDictationSnapshot(): DictationSnapshot {
  * (`fnGestureClient.ts`).
  */
 export function activeDictationToken(): object | null {
-  return active;
+  return active?.token ?? pendingRemoteStart;
+}
+
+/** The confirmed hold can end its own remote request before the microphone has opened. */
+export function pendingDictationKey(token: object | null = pendingRemoteStart): string | null {
+  return pendingRemoteStart && pendingRemoteStart === token ? pendingRemoteStart.key : null;
 }
 
 /**
@@ -624,6 +631,7 @@ export function anchorOutsideWord(value: string, anchor: Anchor): Anchor {
 
 class Dictation {
   readonly key: string;
+  private readonly originalField: DictationField | null;
   private anchor: Anchor;
   private capture: Capture | null = null;
   private captureSettled = false;
@@ -657,17 +665,23 @@ class Dictation {
   /** The composer's {@link DictationComposer.draftPrefix}, as last read. */
   draftPrefix: number;
 
-  constructor(private readonly options: StartDictationOptions) {
+  constructor(private readonly options: StartDictationOptions, readonly token: object) {
     this.key = options.key;
-    this.storesDraft = composers.get(options.key)?.storesDraft ?? false;
-    this.loose = composers.get(options.key)?.loose === true;
-    this.draftPrefix = composers.get(options.key)?.draftPrefix?.() ?? 0;
-    const field = composers.get(options.key)?.field() ?? null;
+    const composer = composers.get(options.key);
+    this.storesDraft = composer?.storesDraft ?? false;
+    this.loose = composer?.loose === true;
+    this.draftPrefix = composer?.draftPrefix?.() ?? 0;
+    const field = composer?.field() ?? null;
+    this.originalField = field;
     const value = field ? fieldText(field) : '';
     const end = value.length;
     const selection = field ? fieldSelection(field) : null;
     const anchor = options.anchor ?? selection ?? { start: end, end };
-    this.anchor = field ? anchorOutsideWord(value, anchor) : anchor;
+    // The IME may select its provisional text. Keep that text even if the commit leaves it identical.
+    this.anchor =
+      !options.anchor && composer?.isComposing?.()
+        ? { start: anchor.end, end: anchor.end }
+        : anchorOutsideWord(value, anchor);
   }
 
   private isCurrent(): boolean {
@@ -990,13 +1004,21 @@ class Dictation {
     }
     // The daemon may now hold it in the dictation history (DD-96); the History tab reads again.
     notifyDictationTranscribed();
-    let composer = composers.get(this.key);
+    const originalComposer = () => {
+      const mounted = composers.get(this.key);
+      return mounted?.field() === this.originalField ? mounted : undefined;
+    };
+    let composer = originalComposer();
     let field = composer?.field() ?? null;
-    if (composer?.isComposing?.() && field) {
+    while (
+      field?.isConnected &&
+      composer?.isComposing?.() &&
+      field.contains(field.ownerDocument.activeElement)
+    ) {
       await waitForCompositionEnd(field);
       // Escape during the wait: the person cancelled, and nothing goes in.
       if (this.cancelled) return;
-      composer = composers.get(this.key);
+      composer = originalComposer();
       field = composer?.field() ?? null;
     }
     const anchor = this.anchor;
@@ -1172,12 +1194,16 @@ class Dictation {
 function waitForCompositionEnd(field: Element): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
-      clearTimeout(timer);
-      field.removeEventListener('compositionend', done);
+      field.removeEventListener('compositionend', committed);
       resolve();
     };
+    // Let the browser's final input and the composer's change handler map the anchor first.
+    const committed = () => {
+      clearTimeout(timer);
+      setTimeout(done, 0);
+    };
     const timer = setTimeout(done, COMPOSITION_WAIT_MS);
-    field.addEventListener('compositionend', done, { once: true });
+    field.addEventListener('compositionend', committed, { once: true });
   });
 }
 
@@ -1234,6 +1260,7 @@ function outcomeFor(decision: PhaseDecision): StartOutcome {
 type PendingRemoteStart = {
   key: string;
   composer: DictationComposer;
+  field: DictationField | null;
   backendUrl: string;
   token: number;
 };
@@ -1245,6 +1272,7 @@ function remoteStartCurrent(pending: PendingRemoteStart): boolean {
     pendingRemoteStart === pending &&
     pendingRemoteStart.token === pending.token &&
     composers.get(pending.key) === pending.composer &&
+    pending.composer.field() === pending.field &&
     remoteHttpBackend()?.url === pending.backendUrl;
   if (!current && pendingRemoteStart === pending) pendingRemoteStart = null;
   return current;
@@ -1262,6 +1290,7 @@ export function startDictation(options: StartDictationOptions): Promise<StartOut
   const pending: PendingRemoteStart = {
     key: options.key,
     composer,
+    field: composer.field(),
     backendUrl: backend.url,
     token: ++nextRemoteStartToken,
   };
@@ -1298,11 +1327,11 @@ export function startDictation(options: StartDictationOptions): Promise<StartOut
     }
     if (!remoteStartCurrent(pending)) return { kind: 'cancelled' };
     pendingRemoteStart = null;
-    return startDictationBody(options);
+    return startDictationBody(options, pending);
   })();
 }
 
-function startDictationBody(options: StartDictationOptions): Promise<StartOutcome> {
+function startDictationBody(options: StartDictationOptions, token: object = {}): Promise<StartOutcome> {
   if (active?.key !== options.key && needsSharedOriginNotice())
     return Promise.resolve({ kind: 'origin-notice' });
   installLockScreen();
@@ -1328,7 +1357,7 @@ function startDictationBody(options: StartDictationOptions): Promise<StartOutcom
   pendingFailure = null;
 
   const statusLoaded = deps.statusSnapshot().load === 'loaded';
-  const dictation = new Dictation(options);
+  const dictation = new Dictation(options, token);
   active = dictation;
   running.add(dictation);
   publish({ ...IDLE, key: options.key, activity: 'arming' });
@@ -1483,7 +1512,7 @@ function holdLostDictation(
   const timer = setTimeout(() => {
     if (lost?.timer === timer) dismissLostDictation();
   }, KEEP_LOST_MS);
-  lost = { home, text: transcript.text, transcript, streamId, timer };
+  lost = { home, text: transcript.text, transcript, streamId, timer, expiresAt: Date.now() + KEEP_LOST_MS };
   lostView = { home, text: transcript.text };
   // A dictation another pane displaced publishes nothing when it ends: its offer still shows.
   for (const listener of [...listeners]) listener();
@@ -1495,7 +1524,7 @@ function holdLostDictation(
  * stable object: read it with {@link subscribeDictation}, whose listeners run whenever it changes.
  */
 export function getLostDictation(): LostDictation | null {
-  return lostView;
+  return lost && Date.now() < lost.expiresAt ? lostView : null;
 }
 
 /**
@@ -1504,7 +1533,7 @@ export function getLostDictation(): LostDictation | null {
  * went in; the kept text is then forgotten.
  */
 export function insertLostDictation(key: string): boolean {
-  const held = lost;
+  const held = liveLostDictation();
   const composer = composers.get(key);
   const field = composer?.field() ?? null;
   if (!held || !composer || !field) return false;
@@ -1548,14 +1577,13 @@ export function insertLostDictation(key: string): boolean {
  * clipboard took it. The text stays kept, so **Insert here** still works after it.
  */
 export async function copyLostDictation(): Promise<boolean> {
-  const text = lost?.transcript.text;
-  if (!text) return false;
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
+  const text = liveLostDictation()?.transcript.text;
+  return text ? copyDictationText(text) : false;
+}
+
+function liveLostDictation() {
+  if (lost && Date.now() >= lost.expiresAt) dismissLostDictation();
+  return lost;
 }
 
 /** Forget the kept text (**Dismiss**, or five minutes passed). */

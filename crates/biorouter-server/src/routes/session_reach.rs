@@ -696,6 +696,44 @@ pub async fn target_tier(manager: &SessionManager, session_id: &str) -> TargetTi
     }
 }
 
+pub const SESSION_INCARNATION_HEADER: &str = "x-biorouter-session-incarnation";
+
+pub(crate) fn expected_session_incarnation(
+    headers: &HeaderMap,
+) -> Result<Option<i64>, SessionOutOfReach> {
+    headers
+        .get(SESSION_INCARNATION_HEADER)
+        .map(|header| {
+            header
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<i64>().ok())
+                .filter(|token| *token != 0)
+                .ok_or_else(session_changed)
+        })
+        .transpose()
+}
+
+pub(crate) fn session_changed() -> SessionOutOfReach {
+    SessionOutOfReach {
+        status: StatusCode::NOT_FOUND,
+        message: "This chat could not be opened from this dictation.",
+    }
+}
+
+pub(crate) async fn confirm_session_incarnation(
+    manager: &SessionManager,
+    id: &str,
+    expected: Option<i64>,
+) -> Result<(), SessionOutOfReach> {
+    if let Some(expected) = expected {
+        if manager.session_incarnation(id).await.ok().flatten() != Some(expected) {
+            return Err(session_changed());
+        }
+    }
+    Ok(())
+}
+
 /// The whole gate, as one call: **resolve the target session's tier first, and
 /// require the user-action proof when that tier is Private.**
 ///
@@ -729,15 +767,15 @@ pub async fn session_reach(
     let enforced = biorouter::privacy::privacy_tiers_enabled();
     // Short-circuit BEFORE the store read, so the opt-out costs nothing per
     // request rather than a database round trip per request.
-    if !enforced {
-        return Ok(());
+    if enforced {
+        refuse_unless_reachable(
+            enforced,
+            target_tier(manager, session_id).await,
+            caller_capability(headers).await,
+            user_action_proof(headers),
+        )?;
     }
-    refuse_unless_reachable(
-        enforced,
-        target_tier(manager, session_id).await,
-        caller_capability(headers).await,
-        user_action_proof(headers),
-    )
+    confirm_session_incarnation(manager, session_id, expected_session_incarnation(headers)?).await
 }
 
 /// The gate for RUNNING WORK a caller named by its own handle — `POST
@@ -1008,6 +1046,17 @@ impl HttpCaller {
     /// already applies to a model.
     pub fn lists_session(&self, classification: SessionClassification) -> bool {
         self.admits(TargetTier::from(classification))
+    }
+
+    /// The singular session gate for a tier read inside the caller's database snapshot.
+    pub(crate) fn reaches_stored_session(&self, classification: SessionClassification) -> bool {
+        refuse_unless_reachable(
+            self.enforced,
+            classification.into(),
+            self.stated,
+            self.proof,
+        )
+        .is_ok()
     }
 
     /// May this caller be shown a chat's id that a row merely NAMES — the chat a
@@ -2344,7 +2393,7 @@ mod tests {
                 dictionary_rs,
                 "async fn read_chat(",
                 "session_reach(",
-                "session_affiliations(",
+                "history_session_facts(",
                 "the institutions whose connectors the chat touched",
             ),
             // ── PR-15: a dictation stream into a chat (DD-29, DD-30) ──
@@ -2383,7 +2432,7 @@ mod tests {
                 dictation_rs,
                 "async fn stream_target(",
                 "session_reach(",
-                "session_incarnation(",
+                "history_session_facts(",
                 "the incarnation of the chat now holding the id, which says whether it exists",
             ),
             (

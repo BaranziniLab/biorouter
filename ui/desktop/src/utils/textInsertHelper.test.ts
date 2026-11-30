@@ -9,6 +9,7 @@ import {
   INSERT_RESTORED,
   INSERT_TIMEOUT_MS,
   MAX_REQUEST_LINE_BYTES,
+  READY_TIMEOUT_MS,
   STOP_GRACE_MS,
   TextInsertService,
   namesTextInsertTestPasteboard,
@@ -19,14 +20,21 @@ import {
   type TextInsertStatus,
 } from './textInsertHelper';
 
+const TEST_BOARD = 'biorouter.dictation.12345678-1234-4234-8234-0123456789ab';
+
 const last = <T>(items: T[]): T | undefined => items[items.length - 1];
 
 describe('the helper protocol', () => {
   it('reads every answer the helper writes (crates/biorouter-textinsert/src/protocol.rs)', () => {
-    expect(parseTextInsertLine('{"type":"ready","v":1,"postAllowed":true}')).toEqual({
+    expect(parseTextInsertLine('{"type":"ready","v":3,"postAllowed":true}')).toEqual({
       type: 'ready',
-      v: 1,
+      v: 3,
       postAllowed: true,
+    });
+    expect(parseTextInsertLine('{"id":2,"type":"refused","reason":"clipboard-changed"}')).toEqual({
+      id: 2,
+      type: 'refused',
+      reason: 'clipboard-changed',
     });
     expect(
       parseTextInsertLine(
@@ -81,7 +89,7 @@ describe('the helper protocol', () => {
       '[]',
       'null',
       '{"type":"ready","postAllowed":true}',
-      '{"type":"ready","v":1,"postAllowed":"yes"}',
+      '{"type":"ready","v":3,"postAllowed":"yes"}',
       '{"type":"inserted"}',
       '{"id":0,"type":"inserted"}',
       '{"id":1.5,"type":"inserted"}',
@@ -201,17 +209,25 @@ describe('where the helper is, and how it is started', () => {
   });
 
   it('names a test pasteboard only in an unpackaged app, and never falls back to the real one', () => {
-    const env = { BIOROUTER_TEXTINSERT_TEST_PASTEBOARD: 'biorouter.insert-probe_1' };
+    const env = { BIOROUTER_TEXTINSERT_TEST_PASTEBOARD: TEST_BOARD };
     expect(textInsertHelperArgs({ isPackaged: true }, env)).toEqual([]);
     expect(textInsertHelperArgs({ isPackaged: false }, env)).toEqual([
       '--test-pasteboard',
-      'biorouter.insert-probe_1',
+      TEST_BOARD,
     ]);
     expect(textInsertHelperArgs({ isPackaged: false }, {})).toEqual([]);
     expect(
       textInsertHelperArgs({ isPackaged: false }, { BIOROUTER_TEXTINSERT_TEST_PASTEBOARD: '  ' })
-    ).toEqual([]);
-    for (const bad of ['Apple CFPasteboard general', 'a/b', 'x'.repeat(129), '--flag;rm']) {
+    ).toBeNull();
+    for (const bad of [
+      'Apple CFPasteboard general',
+      'a/b',
+      'x'.repeat(129),
+      '--flag;rm',
+      'NSGeneralPboard',
+      'biorouter.dictation.shared',
+      env.BIOROUTER_TEXTINSERT_TEST_PASTEBOARD + '\n',
+    ]) {
       expect(
         textInsertHelperArgs({ isPackaged: false }, { BIOROUTER_TEXTINSERT_TEST_PASTEBOARD: bad })
       ).toBeNull();
@@ -219,7 +235,7 @@ describe('where the helper is, and how it is started', () => {
   });
 
   it('calls a run that names a test pasteboard a test run, a name the helper refuses included', () => {
-    const named = { BIOROUTER_TEXTINSERT_TEST_PASTEBOARD: 'biorouter.insert-probe_1' };
+    const named = { BIOROUTER_TEXTINSERT_TEST_PASTEBOARD: TEST_BOARD };
     expect(namesTextInsertTestPasteboard({ isPackaged: false }, named)).toBe(true);
     expect(
       namesTextInsertTestPasteboard(
@@ -233,7 +249,7 @@ describe('where the helper is, and how it is started', () => {
         { isPackaged: false },
         { BIOROUTER_TEXTINSERT_TEST_PASTEBOARD: ' ' }
       )
-    ).toBe(false);
+    ).toBe(true);
     // A packaged app has no seams, whatever its environment holds.
     expect(namesTextInsertTestPasteboard({ isPackaged: true }, named)).toBe(false);
   });
@@ -243,7 +259,13 @@ class FakeHelper extends EventEmitter implements TextInsertProcess {
   written: string[] = [];
   ended = false;
   killed = false;
-  stdout = new EventEmitter();
+  private readonly output = new EventEmitter();
+  readonly stdout = {
+    on: (event: 'data', listener: (chunk: Buffer | string) => void) => {
+      this.output.on(event, listener);
+      if (this.readyOnStart) this.say('{"type":"ready","v":3,"postAllowed":true}');
+    },
+  };
   stdin = {
     write: (text: string) => this.written.push(text),
     end: () => {
@@ -251,14 +273,17 @@ class FakeHelper extends EventEmitter implements TextInsertProcess {
     },
     on: () => undefined,
   };
-  constructor(readonly args: readonly string[]) {
+  constructor(
+    readonly args: readonly string[],
+    private readonly readyOnStart = true
+  ) {
     super();
   }
   kill() {
     this.killed = true;
   }
   say(line: string) {
-    this.stdout.emit('data', Buffer.from(`${line}\n`));
+    this.output.emit('data', Buffer.from(`${line}\n`));
   }
   exit(code: number | null = 0) {
     this.emit('exit', code);
@@ -287,14 +312,15 @@ describe('the text insertion service', () => {
   const service = (
     platform: string = 'darwin',
     helperPath: string | null = '/h',
-    args: readonly string[] = []
+    args: readonly string[] = [],
+    readyOnStart = true
   ) =>
     new TextInsertService({
       platform,
       helperPath,
       args,
       spawn: (_file, spawnArgs) => {
-        const helper = new FakeHelper(spawnArgs);
+        const helper = new FakeHelper(spawnArgs, readyOnStart);
         helpers.push(helper);
         return helper;
       },
@@ -305,7 +331,7 @@ describe('the text insertion service', () => {
     now += ms;
     await vi.advanceTimersByTimeAsync(ms);
   };
-  const READY = '{"type":"ready","v":1,"postAllowed":true}';
+  const READY = '{"type":"ready","v":3,"postAllowed":true}';
 
   it('starts nothing off macOS or without the program, and every request then fails at once', async () => {
     for (const idle of [service('win32'), service('linux'), service('darwin', null)]) {
@@ -320,11 +346,11 @@ describe('the text insertion service', () => {
   });
 
   it('passes its arguments, and asks nothing before it is started', async () => {
-    const insert = service('darwin', '/h', ['--test-pasteboard', 'probe']);
+    const insert = service('darwin', '/h', ['--test-pasteboard', TEST_BOARD]);
     await expect(insert.front()).resolves.toBeNull();
     expect(helpers).toHaveLength(0);
     insert.start();
-    expect(helpers[0].args).toEqual(['--test-pasteboard', 'probe']);
+    expect(helpers[0].args).toEqual(['--test-pasteboard', TEST_BOARD]);
     helpers[0].say(READY);
     expect(insert.status()).toEqual({
       supported: true,
@@ -341,7 +367,7 @@ describe('the text insertion service', () => {
     const second = insert.insert(777, 'two words');
     const [a, b] = helpers[0].requests();
     expect(a).toEqual({ id: 1, op: 'front' });
-    expect(b).toEqual({ id: 2, op: 'insert', pid: 777, text: 'two words' });
+    expect(b).toEqual({ id: 2, op: 'insert-if-owned', pid: 777, text: 'two words', expires_at_ms: expect.any(Number) });
     // `id` comes first on the line, so a line the helper refuses whole can still be answered.
     expect(helpers[0].written[1].startsWith('{"id":2,')).toBe(true);
     expect(helpers[0].written.every((line) => line.endsWith('\n'))).toBe(true);
@@ -386,7 +412,7 @@ describe('the text insertion service', () => {
   });
 
   it('a test pasteboard’s insert says that no paste was posted', async () => {
-    const insert = service('darwin', '/h', ['--test-pasteboard', 'probe']);
+    const insert = service('darwin', '/h', ['--test-pasteboard', TEST_BOARD]);
     insert.start();
     const result = insert.insert(501, 'words');
     helpers[0].say(
@@ -436,10 +462,35 @@ describe('the text insertion service', () => {
     await expect(refused).resolves.toBeNull();
     const crossed = insert.insert(501, 'words');
     helpers[0].say(`{"id":${helpers[0].lastId()},"type":"access","postAllowed":true}`);
-    await expect(crossed).resolves.toEqual({ ok: false, reason: 'failed' });
+    helpers[0].exit(0);
+    await expect(crossed).resolves.toEqual({ ok: false, reason: 'unconfirmed' });
   });
 
-  it('a late or silent helper gives failed, and its late answer changes nothing', async () => {
+  it('waits for the original helper to exit after a sent insert times out, before offering recovery', async () => {
+    const insert = service();
+    insert.start();
+    const cutoff = Date.now() + INSERT_TIMEOUT_MS;
+    const result = insert.insert(501, 'deadline fixture');
+    const original = helpers[0];
+    const sent = last(original.requests())!;
+    expect(sent.expires_at_ms).toBe(cutoff);
+    let recovered = false;
+    void result.then(() => { recovered = true; });
+    await advance(INSERT_TIMEOUT_MS);
+    expect(original.ended).toBe(true);
+    expect(recovered).toBe(false);
+    expect(helpers).toHaveLength(1);
+    const cleanup = insert.cancellingPaste();
+    expect(cleanup).not.toBeNull();
+    original.say(JSON.stringify({ id: sent.id, type: 'inserted' }));
+    await Promise.resolve();
+    expect(recovered).toBe(false);
+    original.exit(1);
+    await expect(cleanup).resolves.toBe(false);
+    await expect(result).resolves.toEqual({ ok: false, reason: 'unconfirmed' });
+  });
+
+  it('a silent helper leaves a dispatched paste unconfirmed, and its late answer changes nothing', async () => {
     const insert = service();
     insert.start();
 
@@ -455,7 +506,8 @@ describe('the text insertion service', () => {
     const words = insert.insert(501, 'words');
     const id = helpers[0].lastId();
     await advance(INSERT_TIMEOUT_MS);
-    await expect(words).resolves.toEqual({ ok: false, reason: 'failed' });
+    helpers[0].exit(0);
+    await expect(words).resolves.toEqual({ ok: false, reason: 'unconfirmed' });
     // The answer that comes after the timeout is ignored.
     helpers[0].say(`{"id":${id},"type":"inserted"}`);
 
@@ -471,7 +523,7 @@ describe('the text insertion service', () => {
     const words = insert.insert(501, 'words');
     helpers[0].exit(1);
     await expect(front).resolves.toBeNull();
-    await expect(words).resolves.toEqual({ ok: false, reason: 'failed' });
+    await expect(words).resolves.toEqual({ ok: false, reason: 'unconfirmed' });
     // While it is down, a request fails at once rather than waiting.
     await expect(insert.front()).resolves.toBeNull();
 
@@ -515,27 +567,70 @@ describe('the text insertion service', () => {
     expect(helpers).toHaveLength(1);
   });
 
-  it('a helper speaking another protocol is stopped, not trusted', async () => {
-    const insert = service();
+  it('keeps a transcript off the pipe until the matching helper is ready', async () => {
+    const insert = service('darwin', '/h', [], false);
     insert.start();
-    const front = insert.front();
-    helpers[0].say('{"type":"ready","v":2,"postAllowed":true}');
-    await expect(front).resolves.toBeNull();
+    const words = insert.insert(501, 'fixture');
+    expect(helpers[0].written).toEqual([]);
+    helpers[0].say('{"id":1,"type":"inserted","restored":"all"}');
+    expect(helpers[0].written).toEqual([]);
+    helpers[0].say(READY);
+    expect(last(helpers[0].requests())).toEqual({
+      id: 1,
+      op: 'insert-if-owned',
+      pid: 501,
+      text: 'fixture',
+      expires_at_ms: expect.any(Number),
+    });
+    helpers[0].say('{"id":1,"type":"refused","reason":"target-changed"}');
+    await expect(words).resolves.toEqual({ ok: false, reason: 'target-changed' });
+  });
+
+  it.each(['wrong version', 'missing handshake'])('withholds the text on %s', async (failure) => {
+    const insert = service('darwin', '/h', [], false);
+    insert.start();
+    const words = insert.insert(501, 'fixture');
+    if (failure === 'wrong version') helpers[0].say('{"type":"ready","v":1,"postAllowed":true}');
+    else await advance(READY_TIMEOUT_MS);
+    await expect(words).resolves.toEqual({ ok: false, reason: 'failed' });
+    expect(helpers[0].written).toEqual([]);
     expect(helpers[0].ended).toBe(true);
-    expect(insert.status()).toMatchObject({ failed: true, postAllowed: null });
-    await advance(10_000);
-    expect(helpers).toHaveLength(1);
+  });
+
+  it('cancels before readiness or closes the dispatched helper before accepting another paste', async () => {
+    const insert = service('darwin', '/h', [], false);
+    insert.start();
+    const queued = new AbortController();
+    const first = insert.insert(501, 'queued fixture', queued.signal);
+    queued.abort();
+    helpers[0].say(READY);
+    await expect(first).resolves.toEqual({ ok: false, reason: 'failed' });
+    expect(helpers[0].written).toEqual([]);
+    const dispatched = new AbortController();
+    const second = insert.insert(501, 'second fixture', dispatched.signal);
+    dispatched.abort();
+    expect(helpers[0].ended).toBe(true);
+    const stopped = insert.cancellingPaste();
+    expect(stopped).not.toBeNull();
+    helpers[0].exit(0);
+    await stopped;
+    expect(insert.cancellingPaste()).toBeNull();
+    helpers[0].say('{"id":2,"type":"inserted","restored":"all"}');
+    await expect(second).resolves.toEqual({ ok: false, reason: 'unconfirmed' });
+    expect(helpers).toHaveLength(2);
   });
 
   it('stop closes the helper’s input, settles what waits, and terminates it only after a grace', async () => {
     const insert = service();
     insert.start();
     const words = insert.insert(501, 'words');
-    insert.stop();
-    await expect(words).resolves.toEqual({ ok: false, reason: 'failed' });
+    const recovery = insert.stop();
+    expect(recovery).not.toBeNull();
     expect(helpers[0].ended).toBe(true);
     expect(helpers[0].killed).toBe(false);
     await advance(STOP_GRACE_MS);
+    await expect(recovery).resolves.toBe(false);
+    await expect(words).resolves.toEqual({ ok: false, reason: 'unconfirmed' });
     expect(helpers[0].killed).toBe(true);
     expect(insert.status().active).toBe(false);
     // Stopped, it is not restarted.
@@ -561,7 +656,7 @@ describe('the text insertion service', () => {
     expect(helpers[0].requests().map((request) => request.op)).toEqual([
       'access',
       'front',
-      'insert',
+      'insert-if-owned',
     ]);
 
     const ask = insert.requestAccess();

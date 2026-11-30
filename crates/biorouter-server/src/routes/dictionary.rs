@@ -50,7 +50,7 @@ use axum::{Json, Router};
 use biorouter::dictation::{bias_set, BiasTarget};
 use biorouter::managed::ManagedPolicy;
 use biorouter::privacy::affiliation::{self, InstitutionId, RowInstitutions, WriterModel};
-use biorouter::privacy::{ModelAffiliation, ProviderTier, SessionClassification};
+use biorouter::privacy::{ModelAffiliation, ProviderTier};
 use biorouter::security::dictionary_store::{self, store};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -64,9 +64,7 @@ use store::{
 };
 use utoipa::{IntoParams, ToSchema};
 
-use crate::routes::session_reach::{
-    self, DictionaryRefusal, DictionaryWrite, HttpCaller, TargetTier,
-};
+use crate::routes::session_reach::{self, DictionaryRefusal, DictionaryWrite, HttpCaller};
 use crate::state::AppState;
 
 // ── limits ───────────────────────────────────────────────────────────────────────────
@@ -859,6 +857,12 @@ pub struct DictionaryAddRequest {
     /// the caller.
     #[serde(default)]
     pub origin_session_id: Option<String>,
+    /// Resolve a word selected from dictation History against that entry at submission.
+    #[serde(default)]
+    pub origin_dictation_id: Option<String>,
+    /// The person saw the private dictation warning and chose a public term.
+    #[serde(default)]
+    pub history_public_confirmed: bool,
     /// The add started in a chat the renderer could not resolve (a shared transcript): a
     /// private row's institutions are unknown, `[]`.
     #[serde(default)]
@@ -945,25 +949,45 @@ fn stored_institutions(row: RowInstitutions) -> Option<RowAffiliation> {
 /// Read a chat for a stamp: `None` when `session_reach` refuses the caller, which reads
 /// nothing of the chat first.
 async fn read_chat(state: &AppState, session_id: &str, headers: &HeaderMap) -> Option<ChatRead> {
+    read_chat_identity(state, session_id, headers, None).await
+}
+
+async fn read_chat_identity(
+    state: &AppState,
+    session_id: &str,
+    headers: &HeaderMap,
+    expected: Option<i64>,
+) -> Option<ChatRead> {
     let manager = state.session_manager();
     session_reach::session_reach(manager, session_id, headers)
         .await
         .ok()?;
-    let stored = match session_reach::target_tier(manager, session_id).await {
-        TargetTier::Private => Some(SessionClassification::Private),
-        TargetTier::Public => Some(SessionClassification::Public),
-        TargetTier::Unreadable => None,
-    };
+    let caller = session_reach::http_caller(headers).await;
+    let bound = manager.history_session_facts(session_id).await.ok()??;
+    if expected.is_some_and(|value| value != bound.incarnation)
+        || !caller.reaches_stored_session(bound.tier)
+    {
+        return None;
+    }
     let (live_tier, model) = match live_model(state, session_id).await {
         LiveModel::NotLive => (None, None),
         LiveModel::Unanswered => (Some(ProviderTier::Private), None),
         LiveModel::Read(tier, affiliation) => (Some(tier), Some(affiliation)),
     };
-    let reach = biorouter::dictation::chat_reach(stored, live_tier);
+    let current = manager.history_session_facts(session_id).await.ok()??;
+    if current.incarnation != bound.incarnation || !caller.reaches_stored_session(current.tier) {
+        return None;
+    }
+    let stored = if bound.tier.is_private() {
+        bound.tier
+    } else {
+        current.tier
+    };
+    let reach = biorouter::dictation::chat_reach(Some(stored), live_tier);
     Some(ChatRead {
         private: reach.stamp_private(),
         model,
-        touched: manager.session_affiliations(session_id).await,
+        touched: current.affiliations,
     })
 }
 
@@ -1014,8 +1038,40 @@ pub async fn add_dictionary_entry(
     let tier = caller.dictionary_write_stamp(chosen, None);
     // The person's add with no chat carries no institution; one inside a chat takes the
     // chat's; one the renderer could not place carries the unknown value (O-36).
+    let missing_source = || {
+        DictionaryError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            super::dictation_history::MSG_HISTORY_NOT_FOUND,
+        )
+    };
+    let history_entry = if let Some(id) = request.origin_dictation_id.as_deref() {
+        Some(
+            super::dictation_history::visible_entry(&caller, id)
+                .await
+                .map_err(|_| missing_source())?,
+        )
+    } else {
+        None
+    };
     let affiliation = if !tier.is_private() {
         None
+    } else if let Some(entry) = &history_entry {
+        use biorouter::dictation::history::Surface;
+        match (&entry.session_id, entry.session_incarnation) {
+            (Some(session), Some(incarnation)) => {
+                match read_chat_identity(&state, session, &headers, Some(incarnation)).await {
+                    Some(chat) => chat.institutions(),
+                    None => Some(RowAffiliation::unknown()),
+                }
+            }
+            _ if entry.tier.is_private()
+                && matches!(entry.surface, Surface::Composer | Surface::Terminal) =>
+            {
+                Some(RowAffiliation::unknown())
+            }
+            _ => None,
+        }
     } else if let Some(origin) = request.origin_session_id.as_deref() {
         match read_chat(&state, origin, &headers).await {
             Some(chat) => chat.institutions(),
@@ -1040,7 +1096,7 @@ pub async fn add_dictionary_entry(
     let standing = caller.dictation_standing().is_private();
     // The answer's row is the one this write left, read under the store's lock, so a
     // row the terminal moves to the other tier right after is never shown as it is then.
-    let (outcome, entry, view) = on_store(move |store| {
+    let write = move |store: &DictionaryStore| -> Result<_, StoreError> {
         let (outcome, entry) = store.write(|file| {
             let outcome = file.add(term, reach, store::schema::now())?;
             let entry = match &outcome {
@@ -1052,8 +1108,25 @@ pub async fn add_dictionary_entry(
             Ok((outcome, entry))
         })?;
         Ok((outcome, entry, store.view()?))
-    })
-    .await?;
+    };
+    let confirmed = request.history_public_confirmed;
+    let (outcome, entry, view) = if let Some(selected) = history_entry {
+        tokio::task::spawn_blocking(move || {
+            super::dictation_history::shared_history().with_entry_locked(&selected.id, |current| {
+                let row = current.filter(|row| caller.lists_dictation_history_entry(row.tier)
+                    && row.session_id == selected.session_id && row.session_incarnation == selected.session_incarnation)
+                    .ok_or_else(missing_source)?;
+                if !tier.is_private() && row.tier.is_private() && !confirmed {
+                    return Err(DictionaryError::new(StatusCode::CONFLICT, "private_history_source",
+                        "This word came from a private dictation. Making it public lets it appear when you dictate into chats on public models."));
+                }
+                write(&shared_store()).map_err(DictionaryError::from)
+            }).map_err(|_| DictionaryError::from(write_failed()))?
+        }).await.map_err(|_| DictionaryError::from(write_failed()))??
+    } else {
+        on_store(write).await?
+    };
+
     warm_after_write();
     let (created, warning) = match outcome {
         AddOutcome::Created { same_letters, .. } => {

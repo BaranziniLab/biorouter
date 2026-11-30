@@ -275,6 +275,15 @@ export function wordCount(text: string): number {
   return text.trim().split(/\s+/u).filter(Boolean).length;
 }
 
+export function copyAndVerify(text: string, write: (text: string) => void, read: () => string): boolean {
+  try {
+    write(text);
+    return read() === text;
+  } catch {
+    return false;
+  }
+}
+
 export function clipboardOutcome(
   transcript: Transcript,
   write: (text: string) => void,
@@ -283,8 +292,7 @@ export function clipboardOutcome(
   if (transcript.no_speech || !transcript.text.trim()) return { kind: 'nothing' };
   if (transcript.dictionary_only === undefined) return { kind: 'old-backend' };
   if (transcript.dictionary_only) return { kind: 'echo' };
-  write(transcript.text);
-  if (read() !== transcript.text) return { kind: 'review', text: transcript.text };
+  if (!copyAndVerify(transcript.text, write, read)) return { kind: 'review', text: transcript.text };
   return { kind: 'copied', words: wordCount(transcript.text) };
 }
 
@@ -304,6 +312,24 @@ export function reviewTextBeforeExpiry(
   now: number
 ): string | null {
   return text !== null && expiresAt !== null && now < expiresAt ? text : null;
+}
+
+export function copyShownReview(
+  requested: unknown,
+  revision: number,
+  text: string | null,
+  expiresAt: number | null,
+  now: number,
+  copy: (value: string) => boolean,
+  expire: () => void
+): boolean {
+  if (requested !== revision) return false;
+  const live = reviewTextBeforeExpiry(text, expiresAt, now);
+  if (live === null) {
+    if (text !== null) expire();
+    return false;
+  }
+  return copy(live);
 }
 
 // ── Copy last dictation (F10, F15, DD-102) ───────────────────────────────────
@@ -526,7 +552,7 @@ export interface InsertLogEntry {
   method: 'paste' | 'copy' | 'embedded';
   /** The target app's bundle id, or null when there was none or the helper did not say. */
   bundle: string | null;
-  result: 'inserted' | 'copied' | 'review' | 'refused' | InsertRefusal;
+  result: 'inserted' | 'unposted' | 'copied' | 'review' | 'refused' | InsertRefusal;
   /** Why a paste was refused, beside the copy that replaced it. */
   reason?: InsertRefusal;
   /** How a paste that worked left the clipboard, when the helper said. */
@@ -575,7 +601,7 @@ export interface AnywhereDelivery {
   /** A system notification. */
   notify: (body: string) => void;
   /** The focused review card, with its sentence and the text to copy from it. */
-  review: (message: string, text: string | null) => void;
+  review: (message: string, text: string | null) => void | Promise<void>;
   /** The paste shortcut the sentences name (⌘V on macOS). */
   pasteKey: string;
   /** The review card's sentence for a daemon too old to say whether the text is dictionary words only. */
@@ -585,13 +611,43 @@ export interface AnywhereDelivery {
 
 /** What {@link deliverAnywhereTranscript} did, for its tests. */
 export type AnywhereDelivered =
-  | { kind: 'inserted'; restored?: InsertRestored }
+  | { kind: 'inserted' | 'unposted'; restored?: InsertRestored }
   | { kind: 'copied'; reason?: InsertRefusal }
   | { kind: 'review'; reason?: InsertRefusal }
-  | { kind: 'nothing' | 'echo' | 'old-backend' };
+  | { kind: 'nothing' | 'echo' | 'old-backend' | 'cancelled' };
 
 /** The review card's sentence when the clipboard did not keep a copy (also main's Copy last dictation). */
+export const REVIEW_PASTE_UNCONFIRMED = 'Biorouter could not confirm the paste. Check the target before using the text on this card.';
+export const REVIEW_CLIPBOARD_CHANGED = 'Your clipboard changed. Your dictation is on this card.';
 export const REVIEW_COPY_FAILED = 'The clipboard did not keep the text. Copy it from this card.';
+
+/** A guest receives the words through its bound field. A current refusal keeps them on the card. */
+export async function deliverPreviewTranscript(
+  text: string,
+  current: () => boolean,
+  delivery: {
+    insert: (text: string, current: () => boolean) => Promise<boolean>;
+    log: (entry: InsertLogEntry) => void;
+    review: (text: string) => Promise<void>;
+  }
+): Promise<void> {
+  if (!current()) return;
+  let inserted = false;
+  try {
+    inserted = await delivery.insert(text, current);
+  } catch {
+    // A guest can close while Electron is sending the command.
+  }
+  if (!current()) return;
+  delivery.log({
+    route: 'app_preview',
+    method: 'embedded',
+    bundle: null,
+    result: inserted ? 'inserted' : 'refused',
+    chars: text.length,
+  });
+  if (!inserted) await delivery.review(text);
+}
 
 /**
  * A finished Dictate to clipboard dictation's text, delivered:
@@ -611,8 +667,10 @@ export const REVIEW_COPY_FAILED = 'The clipboard did not keep the text. Copy it 
 export async function deliverAnywhereTranscript(
   transcript: Transcript,
   target: InsertTarget | null,
-  delivery: AnywhereDelivery
+  delivery: AnywhereDelivery,
+  current: () => boolean = () => true
 ): Promise<AnywhereDelivered> {
+  if (!current()) return { kind: 'cancelled' };
   const text = insertableText(transcript);
   let refused: InsertRefusal | undefined;
   if (target && text !== null) {
@@ -620,21 +678,22 @@ export async function deliverAnywhereTranscript(
     try {
       result = await delivery.insert(target.pid, text);
     } catch {
-      result = { ok: false, reason: 'failed' };
+      result = { ok: false, reason: 'unconfirmed' };
     }
+    if (!current()) return { kind: 'cancelled' };
     if (result.ok) {
       const { restored, posted } = result;
       delivery.log?.({
         route: 'other_app',
         method: 'paste',
         bundle: target.bundle,
-        result: 'inserted',
+        result: posted === false ? 'unposted' : 'inserted',
         ...(restored ? { restored } : {}),
-        // A test pasteboard's insert: it counts as inserted (no copy stands in for it), and the
-        // log says that no paste reached the app.
+        // The named-board rehearsal finishes without sending a paste to an application.
         ...(posted === false ? { posted } : {}),
         chars: text.length,
       });
+      if (posted === false) return restored ? { kind: 'unposted', restored } : { kind: 'unposted' };
       // Nothing to say when everything came back, or the person copied something meanwhile.
       const message = insertRestoreMessage(restored);
       if (message) delivery.notify(message);
@@ -648,6 +707,11 @@ export async function deliverAnywhereTranscript(
       result: refused,
       chars: text.length,
     });
+  }
+  if (refused === 'clipboard-changed' || refused === 'unconfirmed') {
+    const message = refused === 'clipboard-changed' ? REVIEW_CLIPBOARD_CHANGED : REVIEW_PASTE_UNCONFIRMED;
+    await delivery.review(message, transcript.text);
+    return { kind: 'review', reason: refused };
   }
   const outcome = clipboardOutcome(transcript, delivery.write, delivery.read);
   const logCopy = (result: 'copied' | 'review') =>
@@ -673,7 +737,7 @@ export async function deliverAnywhereTranscript(
       return refused ? { kind: 'copied', reason: refused } : { kind: 'copied' };
     case 'review':
       logCopy('review');
-      delivery.review(REVIEW_COPY_FAILED, outcome.text);
+      await delivery.review(REVIEW_COPY_FAILED, outcome.text);
       return refused ? { kind: 'review', reason: refused } : { kind: 'review' };
     case 'nothing':
       delivery.notify(dictationMessage('MSG-CLIPBOARD-NOTHING'));
@@ -682,7 +746,7 @@ export async function deliverAnywhereTranscript(
       delivery.notify(dictationMessage('MSG-CLIPBOARD-ECHO'));
       return { kind: 'echo' };
     case 'old-backend':
-      delivery.review(delivery.oldBackendMessage, null);
+      await delivery.review(delivery.oldBackendMessage, null);
       return { kind: 'old-backend' };
     case 'failed':
       // `clipboardOutcome` never answers `failed`; the type allows it.
@@ -730,18 +794,18 @@ export interface DictationTestSeams {
   /** Log each fn helper line and intent (`formatFnTrace`): never a key code or any text. */
   fnTrace: boolean;
   /** A file that stands in for the system clipboard in the copy paths. */
-  clipboardFile: string | null;
+  clipboardFile: string | null | false;
   /** A file that takes one {@link insertLogLine} per insertion attempt. */
   insertLog: string | null;
 }
 
 const NO_SEAMS: DictationTestSeams = { fnTrace: false, clipboardFile: null, insertLog: null };
 
-/** An absolute path, on either system's spelling, with no NUL; anything else is not believed. */
-function seamPath(raw: string | undefined): string | null {
+/** A path the host treats as absolute. */
+function seamPath(raw: string | undefined, isAbsolute: (value: string) => boolean): string | null {
   const value = raw?.trim();
   if (!value || value.includes('\0') || value.length > 4096) return null;
-  return /^(?:\/|[A-Za-z]:[\\/])/.test(value) ? value : null;
+  return isAbsolute(value) ? value : null;
 }
 
 /** Where main's copy paths write and read back the text: see {@link anywhereClipboardTarget}. */
@@ -762,6 +826,7 @@ export function anywhereClipboardTarget(
   seams: Pick<DictationTestSeams, 'clipboardFile'>,
   testPasteboardNamed: boolean
 ): AnywhereClipboardTarget {
+  if (seams.clipboardFile === false) return { kind: 'none' };
   if (seams.clipboardFile !== null) return { kind: 'file', file: seams.clipboardFile };
   return testPasteboardNamed ? { kind: 'none' } : { kind: 'system' };
 }
@@ -773,12 +838,14 @@ export function anywhereClipboardTarget(
  */
 export function dictationTestSeams(
   app: { isPackaged: boolean },
-  env: Readonly<Record<string, string | undefined>>
+  env: Readonly<Record<string, string | undefined>>,
+  isAbsolute: (value: string) => boolean
 ): DictationTestSeams {
   if (app.isPackaged) return NO_SEAMS;
+  const clipboard = env[DICTATION_TEST_SEAM_ENV.clipboardFile];
   return {
     fnTrace: env[DICTATION_TEST_SEAM_ENV.fnTrace]?.trim() === '1',
-    clipboardFile: seamPath(env[DICTATION_TEST_SEAM_ENV.clipboardFile]),
-    insertLog: seamPath(env[DICTATION_TEST_SEAM_ENV.insertLog]),
+    clipboardFile: clipboard === undefined ? null : (seamPath(clipboard, isAbsolute) ?? false),
+    insertLog: seamPath(env[DICTATION_TEST_SEAM_ENV.insertLog], isAbsolute),
   };
 }

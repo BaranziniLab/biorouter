@@ -120,16 +120,20 @@ describe('where fn dictates', () => {
     );
     const run = slice('function runFnAction(', 'function stopAnywhere(');
     expect(run).toContain('preview = { owner, viewId: action.viewId, anyView: true };');
-    // Its focus check and insert admit a browser tab; the preview button's keep the managed ones.
     const start = slice('async function startAnywhere(', 'function cancelAnywhere()');
-    expect(start).toContain(
-      'const focused = preview.anyView ? await embeddedViewHasFocusedField(preview.owner, preview.viewId) : await managedAppHasFocusedField(preview.owner, preview.viewId);'
+    const bind = start.indexOf(
+      "captureEmbeddedDictationTarget(preview.owner, preview.viewId, preview.anyView ? 'fn' : 'toolbar')"
     );
-    expect(
-      slice('async function insertIntoAnywherePreview(', 'async function showAnywhereReview(')
-    ).toContain(
-      'const inserted = target.anyView ? await insertIntoEmbeddedFocusedField(target.owner, target.viewId, text) : await insertIntoManagedAppFocusedField(target.owner, target.viewId, text);'
-    );
+    expect(bind).toBeGreaterThan(0);
+    expect(bind).toBeLessThan(start.indexOf('await confirmAnywhereRemote('));
+    const accepted = start.indexOf('const target = await previewAsked;');
+    expect(accepted).toBeGreaterThan(bind);
+    expect(accepted).toBeLessThan(start.indexOf('await confirmAnywhereRemote('));
+    expect(start).toContain('if (!current()) { target?.revoke(); return false; }');
+    expect(start.indexOf('if (!target) {', accepted)).toBeLessThan(start.indexOf('await confirmAnywhereRemote('));
+    expect(start).toContain('anywherePreviewTarget = target;');
+    const delivery = slice('async function insertIntoAnywherePreview(', 'async function showAnywhereReview(');
+    expect(delivery).toContain('await deliverPreviewTranscript(text, current, { insert: target.insert,');
   });
 
   it('a release or another key reaches only what its own press started there', () => {
@@ -137,6 +141,7 @@ describe('where fn dictates', () => {
     const stop = run.slice(run.indexOf("case 'stop':"), run.indexOf("case 'cancel':"));
     expect(stop).toContain("if (intent !== 'toggle' && !fnAnywhereLive()) {");
     expect(stop).toContain('stopAnywhere();');
+    expect(stop).toContain("if (anywherePendingStart?.awaitingRemoteConsent) { forget(); cancelAnywhere(); return; }");
     const cancel = run.slice(run.indexOf("case 'cancel':"));
     expect(cancel).toContain('if (fnAnywhereLive()) cancelAnywhere();');
     expect(slice('function fnAnywhereLive()', 'function fnMayPrimeAnywhere()')).toContain(
@@ -350,34 +355,20 @@ describe('fn’s preview route in the embedded browser', () => {
     );
   });
 
-  it('checks and inserts in the isolated world the page cannot reach, never while an agent types', () => {
-    const entry = part(
-      'function dictationEntry(',
-      'export async function embeddedViewHasFocusedField('
-    );
+  it('confines field binding and editing to an isolated world and respects the agent input guard', () => {
+    const entry = part('function dictationEntry(', 'export async function captureEmbeddedDictationTarget(');
     expect(entry).toContain('if (entry.managed && !entry.managed.isActive()) return null;');
-    expect(entry).toContain('if (entry.agentInputDepth > 0) return null;');
-    const check = part(
-      'export async function embeddedViewHasFocusedField(',
-      'export async function insertIntoEmbeddedFocusedField('
-    );
-    expect(check).toContain(
-      'executeJavaScriptInIsolatedWorld(DICTATION_FOCUS_WORLD_ID, [ { code: FOCUSED_EDITABLE_EXPRESSION }, ])'
-    );
-    const insert = part('export async function insertIntoEmbeddedFocusedField(', '\u0000');
-    expect(insert).toContain(
-      'if (!text || text.length > 32_000 || !(await embeddedViewHasFocusedField(window, viewId))) return false;'
-    );
-    expect(insert).toContain('entry.view.webContents.insertText(text);');
-    // The preview button's own pair is unchanged: managed previews only.
-    expect(
-      part(
-        'export async function managedAppHasFocusedField(',
-        'export async function insertIntoManagedAppFocusedField('
-      )
-    ).toContain(
-      'if (!entry?.managed?.isActive() || entry.view.webContents.isDestroyed()) return false;'
-    );
+    expect(entry).toContain('entry.agentInputDepth > 0) return null;');
+    expect(entry).toContain("if (route === 'toolbar' && !entry.managed) return null;");
+    const world = part('async function inDictationWorld(', 'export async function managedAppHasFocusedField(');
+    expect(world).toContain('executeJavaScriptInIsolatedWorld(DICTATION_FOCUS_WORLD_ID, [{ code }])');
+    expect(world).toContain('return result === true;');
+    const bound = part('export async function captureEmbeddedDictationTarget(', '\u0000');
+    expect(bound).toContain('sourceRevision(entry) === revision');
+    expect(bound).toContain('if (!prepared || !current() || !valid()) return false;');
+    expect(bound).toContain('const commit = inDictationWorld(');
+    expect(bound).toContain('entry.dictationCommit = commit;');
+    expect(bound).not.toContain('webContents.insertText(');
   });
 });
 

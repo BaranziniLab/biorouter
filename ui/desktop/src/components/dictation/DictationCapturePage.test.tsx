@@ -130,6 +130,7 @@ describe('a clipboard dictation whose transcription failed', () => {
       type: 'failed',
       reason: 'engine-failed',
       held: true,
+      heldExpiresAt: expect.any(Number),
       generation: 7,
     });
     expect(failed.cancelled).toBe(false);
@@ -152,12 +153,27 @@ describe('a clipboard dictation whose transcription failed', () => {
 
   it('keeps it again when the Retry fails the same way', async () => {
     const failed = await failedDictation('shortcut', new DictationStreamError('tooManyStreams'));
+    const initial = lastReply();
     act(() => send({ type: 'retry' }));
     await settle();
     failed.retries[0].reject(new DictationStreamError('engineFailed'));
     await settle();
-    expect(lastReply()).toMatchObject({ type: 'failed', held: true });
+    expect(lastReply()).toEqual(initial);
     expect(failed.cancelled).toBe(false);
+  });
+
+  it('refuses Retry at the original absolute expiry even when its timer was suspended', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(10_000);
+    try {
+      const failed = await failedDictation('tray', new DictationStreamError('engineFailed'));
+      clock.mockReturnValue(10_000 + HELD_FOR_RETRY_MS);
+      act(() => send({ type: 'retry' }));
+      await settle();
+      expect(failed.retries).toHaveLength(0);
+      expect(failed.cancelled).toBe(true);
+      expect(lastReply()).toEqual({ type: 'failed', reason: 'engine-failed', generation: 7 });
+    } finally { clock.mockRestore(); }
   });
 
   it('drops the audio when the hold times out, and a later Retry has nothing to send', async () => {

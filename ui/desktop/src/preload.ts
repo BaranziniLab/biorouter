@@ -443,7 +443,8 @@ type ElectronAPI = {
       revision: number;
     }) => void
   ) => () => void;
-  dictationAnywhereReviewCopy?: () => Promise<boolean>;
+  dictationAnywhereReviewCopy?: (revision: number) => Promise<boolean>;
+  dictationCopyText?: (text: string) => Promise<boolean>;
   dictationAnywhereReviewGet?: () => Promise<{
     text?: string;
     message: string;
@@ -1062,7 +1063,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('dictation:anywhere:review', listener);
     return () => ipcRenderer.removeListener('dictation:anywhere:review', listener);
   },
-  dictationAnywhereReviewCopy: () => ipcRenderer.invoke('dictation:anywhere:review-copy'),
+  dictationAnywhereReviewCopy: (revision) => ipcRenderer.invoke('dictation:anywhere:review-copy', revision),
+  dictationCopyText: (text) => ipcRenderer.invoke('dictation:copy-text', text),
   dictationAnywhereReviewGet: () => ipcRenderer.invoke('dictation:anywhere:review-get'),
   dictationAnywhereReviewRetry: () => ipcRenderer.invoke('dictation:anywhere:review-retry'),
   dictationAnywherePrivateChoice: (include) =>

@@ -28,12 +28,12 @@
 //! a hold the app saw begin is always seen to end (a blind gap's reset in
 //! `FnTracker::reset_after_blind_gap` reports its fn up through the same queue).
 //!
-//! With none of those left to drop, the queue holds at most thirteen lines: an fn up, an fn
+//! With none of those left to drop, the queue holds at most sixteen lines: an fn up, an fn
 //! down, one `other` in each of the three stretches around them, the `chord` and the `held` of
-//! each of the two presses and one line of each of the four status kinds. So with any bound
-//! above thirteen a full queue always has a line to drop, and the queue never grows past
-//! [`CAPACITY`]. (Were it ever to have none, the new line would be queued anyway: a line the app
-//! needs is worth more than the bound.)
+//! each of the two presses, one line of each of the four status kinds and at most one reset
+//! in each stretch between Fn edges. Above sixteen a full queue always has a line to drop.
+//! The queue stays within [`CAPACITY`]. If it ever has nothing safe to drop, the new line
+//! is queued anyway so the app can finish a gesture.
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -44,7 +44,7 @@ use crate::protocol::Signal;
 
 /// Lines the queue holds before it drops one. A busy app reads far fewer behind.
 pub const CAPACITY: usize = 256;
-const _: () = assert!(CAPACITY > 13);
+const _: () = assert!(CAPACITY > 16);
 
 /// What a queued line is, for the overflow policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +57,7 @@ pub enum LineKind {
     Ready,
     Permission,
     ListenerLost,
+    Reset,
     Listeners,
 }
 
@@ -139,6 +140,19 @@ impl<T> Outbox<T> {
     }
 
     fn make_room(&mut self) -> bool {
+        // A reset can stand in for another reset only when there is no intervening Fn edge.
+        let mut previous_reset = None;
+        for (index, (kind, _)) in self.lines.iter().enumerate() {
+            if kind.is_fn() {
+                previous_reset = None;
+            } else if *kind == LineKind::Reset {
+                if let Some(previous) = previous_reset {
+                    self.remove(&[previous]);
+                    return true;
+                }
+                previous_reset = Some(index);
+            }
+        }
         if let Some(index) = self.first_redundant_other() {
             self.remove(&[index]);
             return true;
@@ -317,7 +331,7 @@ mod tests {
         signal_line, FnTracker, KeyFacts, Mod, Source, CONTROL_FLAG, FN_HOLD_MS, OPTION_FLAG,
         SECONDARY_FN, SHIFT_FLAG,
     };
-    use LineKind::{Chord, FnDown, FnUp, Held, Listeners, Other};
+    use LineKind::{Chord, FnDown, FnUp, Held, Listeners, Other, Reset};
 
     /// A key down of one of the kinds the tracker tells apart: a letter from the keyboard,
     /// the globe key, a made-up letter, a repeat.
@@ -550,6 +564,21 @@ mod tests {
             }
         }
         assert!(written.contains(&Signal::Held), "no hold was ever written");
+    }
+
+    #[test]
+    fn a_reset_before_a_release_survives_backpressure() {
+        let mut outbox = Outbox::new(3);
+        outbox.push(FnDown, "down");
+        assert_eq!(outbox.pop(), Some("down"));
+        outbox.push(Reset, "reset");
+        outbox.push(FnUp, "up");
+        outbox.push(Reset, "later gap");
+        outbox.push(Reset, "new gap");
+        assert_eq!(
+            drain(&mut outbox),
+            vec!["reset", "up", "later gap", "new gap"]
+        );
     }
 
     /// The same, checked over the whole written stream: every up follows a down, no down
