@@ -4313,22 +4313,11 @@ impl ExtensionManager {
         }
     }
 
-    /// Dispatch one tool call to the extension that owns it.
-    ///
-    /// Issue #56: `cap` is the capability this call was ADMITTED on, sampled
-    /// once at the entry that admitted it. This function has **no way to
-    /// sample** — deliberately. Every barrier downstream (Gate C here, the
-    /// built-in `_meta` bit, and the Platform extensions through `McpMeta`)
-    /// reads that one value, so they cannot disagree, and none of them can
-    /// re-derive a *newer* provider tier from inside the driven future, which is
-    /// what would let a Public-admitted call run with Private reach.
-    pub async fn dispatch_tool_call(
+    async fn authorize_requested_tool(
         &self,
         session_id: &str,
-        tool_call: CallToolRequestParams,
-        cap: crate::privacy::CallCapability,
-        cancellation_token: CancellationToken,
-    ) -> Result<ToolCallResult> {
+        tool_call: &CallToolRequestParams,
+    ) -> Result<(String, Arc<crate::crew::CrewManager>)> {
         // Some models strip the tool prefix, so auto-add it for known code_execution tools.
         let prefixed_name = self.prefixed_tool_name(tool_call.name.as_ref()).await;
         // J-P03: a preset child's fixed tools. Here because this is the choke
@@ -4348,7 +4337,28 @@ impl ExtensionManager {
         let crew =
             crate::agents::crew_extension::authorize_dispatch(self, session_id, &prefixed_name)
                 .await?;
+        Ok((prefixed_name, crew))
+    }
 
+    /// Dispatch one tool call to the extension that owns it.
+    ///
+    /// Issue #56: `cap` is the capability this call was ADMITTED on, sampled
+    /// once at the entry that admitted it. This function has **no way to
+    /// sample** — deliberately. Every barrier downstream (Gate C here, the
+    /// built-in `_meta` bit, and the Platform extensions through `McpMeta`)
+    /// reads that one value, so they cannot disagree, and none of them can
+    /// re-derive a *newer* provider tier from inside the driven future, which is
+    /// what would let a Public-admitted call run with Private reach.
+    pub async fn dispatch_tool_call(
+        &self,
+        session_id: &str,
+        tool_call: CallToolRequestParams,
+        cap: crate::privacy::CallCapability,
+        cancellation_token: CancellationToken,
+    ) -> Result<ToolCallResult> {
+        let (prefixed_name, crew) = self
+            .authorize_requested_tool(session_id, &tool_call)
+            .await?;
         // Dispatch tool call based on the prefix naming convention. The client
         // and the config that authorizes it come out of ONE snapshot — see
         // `get_client_for_tool`.
