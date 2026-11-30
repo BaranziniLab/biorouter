@@ -4481,7 +4481,10 @@ mod tests {
         let (_, handler) = source.split_once("async fn brxt_uninstall(").unwrap();
         let (handler, _) = handler.split_once("\n}").unwrap();
         let gate = handler.find("if !package_removal_allowed(").unwrap();
-        assert!(handler[gate..].contains("tokenless_serve.is_some(),\n        &headers,"));
+        assert!(handler
+            .get(gate..)
+            .unwrap()
+            .contains("tokenless_serve.is_some(),\n        &headers,"));
         let refusal = handler.find("StatusCode::FORBIDDEN").unwrap();
         let removal = handler.find("removal::uninstall_package(").unwrap();
         assert!(gate < refusal && refusal < removal);
