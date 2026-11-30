@@ -2437,17 +2437,21 @@ pub(crate) struct TokenlessServedPackageRemoval;
 
 fn package_removal_allowed(
     proof: biorouter_server::auth::UserActionProof,
-    has_provider: bool,
     key_expected: bool,
     served_person: bool,
     tokenless_serve: bool,
+    headers: &axum::http::HeaderMap,
 ) -> bool {
-    use biorouter_server::auth::UserActionProof;
-    !has_provider
+    use biorouter_server::auth::{sent_by_same_origin_page_script, UserActionProof};
+    !headers.contains_key("X-Caller-Provider")
         && match proof {
             UserActionProof::Proven => true,
             UserActionProof::Unproven => false,
-            UserActionProof::NoKeyInstalled => !key_expected && (served_person || tokenless_serve),
+            UserActionProof::NoKeyInstalled => {
+                !key_expected
+                    && (served_person
+                        || (tokenless_serve && sent_by_same_origin_page_script(headers)))
+            }
         }
 }
 
@@ -2459,10 +2463,10 @@ async fn brxt_uninstall(
 ) -> Response {
     if !package_removal_allowed(
         biorouter_server::auth::user_action_proof(&headers),
-        headers.contains_key("X-Caller-Provider"),
         biorouter_server::launch::expected_a_user_action_key(),
         biorouter_server::auth::served_person_present(&headers),
         tokenless_serve.is_some(),
+        &headers,
     ) {
         return (
             StatusCode::FORBIDDEN,
@@ -4157,50 +4161,80 @@ mod tests {
 
     #[test]
     fn package_removal_requires_native_proof_or_the_launched_browser_policy() {
+        use axum::http::{HeaderMap, HeaderValue};
         use biorouter_server::auth::UserActionProof::{NoKeyInstalled, Proven, Unproven};
 
-        assert!(package_removal_allowed(Proven, false, true, false, false));
-        assert!(!package_removal_allowed(Proven, true, true, false, false));
+        let mut headers = HeaderMap::new();
+        for (proof, key_expected, served_person, allowed) in [
+            (Proven, true, false, true),
+            (Unproven, true, false, false),
+            (NoKeyInstalled, true, false, false),
+            (NoKeyInstalled, false, false, false),
+            (NoKeyInstalled, false, true, true),
+            (NoKeyInstalled, true, true, false),
+        ] {
+            assert_eq!(
+                package_removal_allowed(proof, key_expected, served_person, false, &headers),
+                allowed
+            );
+        }
+
+        headers.insert(
+            "x-caller-provider",
+            HeaderValue::from_static("fixture-provider"),
+        );
         assert!(!package_removal_allowed(
-            Unproven, false, true, false, false
+            Proven, true, false, false, &headers
         ));
+        assert!(!package_removal_allowed(
+            NoKeyInstalled,
+            false,
+            true,
+            false,
+            &headers
+        ));
+    }
+
+    #[test]
+    fn tokenless_package_removal_requires_same_origin_page_metadata() {
+        use axum::http::{HeaderMap, HeaderValue};
+        use biorouter_server::auth::UserActionProof::{NoKeyInstalled, Unproven};
+
+        let mut headers = HeaderMap::new();
+        let allowed =
+            |headers| package_removal_allowed(NoKeyInstalled, false, false, true, headers);
+        assert!(!allowed(&headers));
+
+        headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        headers.insert("sec-fetch-mode", HeaderValue::from_static("cors"));
+        headers.insert("sec-fetch-dest", HeaderValue::from_static("empty"));
+        assert!(!allowed(&headers));
+
+        headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(allowed(&headers));
         assert!(!package_removal_allowed(
             NoKeyInstalled,
             false,
             false,
             false,
-            false
+            &headers
         ));
-        for (served_person, tokenless_serve) in [(true, false), (false, true)] {
-            assert!(package_removal_allowed(
-                NoKeyInstalled,
-                false,
-                false,
-                served_person,
-                tokenless_serve
-            ));
-            assert!(!package_removal_allowed(
-                NoKeyInstalled,
-                false,
-                true,
-                served_person,
-                tokenless_serve
-            ));
-            assert!(!package_removal_allowed(
-                Unproven,
-                false,
-                false,
-                served_person,
-                tokenless_serve
-            ));
-            assert!(!package_removal_allowed(
-                NoKeyInstalled,
-                true,
-                false,
-                served_person,
-                tokenless_serve
-            ));
-        }
+        assert!(!package_removal_allowed(
+            NoKeyInstalled,
+            true,
+            false,
+            true,
+            &headers
+        ));
+        assert!(!package_removal_allowed(
+            Unproven, false, false, true, &headers
+        ));
+
+        headers.insert(
+            "x-caller-provider",
+            HeaderValue::from_static("fixture-provider"),
+        );
+        assert!(!allowed(&headers));
     }
 
     #[tokio::test]
@@ -4446,6 +4480,7 @@ mod tests {
         let (_, handler) = source.split_once("async fn brxt_uninstall(").unwrap();
         let (handler, _) = handler.split_once("\n}").unwrap();
         let gate = handler.find("if !package_removal_allowed(").unwrap();
+        assert!(handler[gate..].contains("tokenless_serve.is_some(),\n        &headers,"));
         let refusal = handler.find("StatusCode::FORBIDDEN").unwrap();
         let removal = handler.find("removal::uninstall_package(").unwrap();
         assert!(gate < refusal && refusal < removal);
