@@ -5023,8 +5023,8 @@ fn valid_unc_component(atoms: &[Atom]) -> bool {
         && !matches!(atoms, [Atom::Ch('.', _)] | [Atom::Ch('.', _), Atom::Ch('.', _)])
         && atoms.iter().all(|atom| {
             matches!(atom, Atom::Ch(c, active)
-                if !c.is_control() && !matches!(c, '/' | '\\' | '%' | '?' | '#' | ':' | '@' | '<' | '>' | '|' | '"' | '*')
-                    && !(*active && matches!(c, '[' | ']')))
+                if !(c.is_control() || matches!(c, '/' | '\\' | '%' | '?' | '#' | ':' | '@' | '<' | '>' | '|' | '"' | '*')
+                    || (*active && matches!(c, '[' | ']'))))
         })
 }
 
