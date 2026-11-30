@@ -14,6 +14,7 @@ use crate::{
     workflow::Workflow,
 };
 use anyhow::{anyhow, Context, Result};
+use biorouter_mcp::active_work::{ActiveWorkGuard, ActiveWorkKind};
 use futures::StreamExt;
 use rmcp::model::Role;
 use serde::Serialize;
@@ -564,24 +565,12 @@ pub(crate) async fn run_complete_subagent_task_outcome(
     // return or panic never leaks a phantom "still running" entry. Cancel routes
     // to the run's own token — always present now, so the run is addressable
     // whether or not the parent supplied one.
-    let _active_work = {
-        use biorouter_mcp::active_work::{ActiveWorkGuard, ActiveWorkKind};
-        let title = subagent_work_title(&workflow);
-        // Was `cancellation_token.clone().map(...)`, i.e. None when the parent
-        // supplied no token. Now always Some, built from `run_token`, so the
-        // active-work cancel reaches the run whether or not the parent had one.
-        let cancel: std::sync::Arc<dyn Fn() + Send + Sync> = {
-            let token = run_token.clone();
-            std::sync::Arc::new(move || token.cancel())
-        };
-        ActiveWorkGuard::register(
-            ActiveWorkKind::Subagent,
-            title,
-            Some(format!("child session {session_id}")),
-            Some(task_config.parent_session_id.clone()),
-            Some(cancel),
-        )
-    };
+    let _active_work = register_active_subagent(
+        &workflow,
+        &session_id,
+        &task_config.parent_session_id,
+        &run_token,
+    );
 
     // J-P03: a read-only verifier's parent records the working folder right
     // before the run and again once it settles, on both spawn paths (both run
@@ -739,6 +728,23 @@ pub(crate) fn child_model_label(provider: &dyn crate::providers::base::Provider)
         "{}/{}",
         provider.get_name(),
         provider.get_model_config().model_name
+    )
+}
+
+fn register_active_subagent(
+    workflow: &Workflow,
+    session_id: &str,
+    parent_session_id: &str,
+    run_token: &CancellationToken,
+) -> ActiveWorkGuard {
+    let title = subagent_work_title(workflow);
+    let token = run_token.clone();
+    ActiveWorkGuard::register(
+        ActiveWorkKind::Subagent,
+        title,
+        Some(format!("child session {session_id}")),
+        Some(parent_session_id.to_owned()),
+        Some(Arc::new(move || token.cancel())),
     )
 }
 
