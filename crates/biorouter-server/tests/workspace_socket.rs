@@ -24,23 +24,10 @@
 //! handshake. Asserting the *precise* status (403, not merely "refused") is what
 //! separates 3 and 4 from a working gate.
 //!
-//! **Why it is here and not beside the code it tests.** Two constraints meet:
-//!
-//! - `tower::ServiceExt::oneshot` cannot reach this handler at all. axum's
-//!   `WebSocketUpgrade` extractor requires a `hyper::upgrade::OnUpgrade` request
-//!   extension that only exists on a connection hyper is really serving
-//!   (`axum-0.8.4` `extract/ws.rs::from_request_parts` → `ConnectionNotUpgradable`),
-//!   so an in-memory request is rejected with 426 *before* the handler body runs
-//!   and the 403 this test is about never happens. It has to be a real socket.
-//! - Naming `check_token` from inside `src/routes/` is not possible: that
-//!   directory is compiled into both the lib and the `biorouterd` binary
-//!   (`main.rs` re-declares the module tree), and only the lib has `mod auth` —
-//!   the binary pulls it from the lib, as `commands::agent` does
-//!   (`use biorouter_server::auth::check_token`). A `crate::auth::…` path there
-//!   is E0433 in the bin's test target and breaks `clippy --all-targets`.
-//!
-//! So it lives where this crate already puts router-level tests, beside
-//! `knowledge_routes.rs` and `llamacpp_routes.rs`.
+//! This is an integration test because `tower::ServiceExt::oneshot` cannot
+//! supply the `hyper::upgrade::OnUpgrade` extension that axum's
+//! `WebSocketUpgrade` extracts. An in-memory request returns 426 before the
+//! handler runs. A real connection lets the test observe the handler's 403.
 //!
 //! ⚠ **It is therefore NOT reachable from Task 23's `--lib` gate.** Run both:
 //!

@@ -32,7 +32,13 @@ pub fn setup_logging(name: Option<&str>) -> Result<()> {
         EnvFilter::new("")
             .add_directive("mcp_client=info".parse().unwrap())
             .add_directive("biorouter=debug".parse().unwrap())
-            .add_directive("biorouter_server=info".parse().unwrap())
+            // The daemon's modules now share the library target prefix. Keep
+            // the former library-only modules at info and the rest at debug.
+            .add_directive("biorouter_server::auth=info".parse().unwrap())
+            .add_directive("biorouter_server::crew=info".parse().unwrap())
+            .add_directive("biorouter_server::daemon_service=info".parse().unwrap())
+            .add_directive("biorouter_server::launch=info".parse().unwrap())
+            .add_directive("biorouter_server::native_client=info".parse().unwrap())
             .add_directive("tower_http=info".parse().unwrap())
             .add_directive(LevelFilter::WARN.into())
     });

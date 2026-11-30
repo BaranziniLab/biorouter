@@ -497,10 +497,7 @@ jobs:
       - name: Fetch crate sources
         run: cargo fetch --locked
 
-      # The bin targets' own unit tests. `biorouterd` re-declares `mod routes;`
-      # rather than using the library, so its test target compiles the routes
-      # a second way, and a lib-only path (`crate::auth`) that passes the
-      # library build fails here.
+      # The bin targets' own unit tests, including biorouterd's CLI parser.
       - name: cargo test (workspace, bin targets)
         if: matrix.shard == 1
         env:
