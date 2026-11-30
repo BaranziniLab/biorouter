@@ -556,7 +556,7 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
         // record provenance receives it. Today's server ignores the field,
         // which leaves the daemon on the config-name join — the pre-Task-43
         // behaviour, never a downgrade below it.
-        registrySource?: { registryId: string; sourceUrl?: string }
+        registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string }
       ) =>
         (await headlessPost(headlessConfig.headlessBaseUrl, '/brxt/install', {
           filePath,

@@ -4697,6 +4697,42 @@ impl ExtensionManager {
         cap: crate::privacy::CallCapability,
         cancellation_token: CancellationToken,
     ) -> Result<ToolCallResult> {
+        let is_renamed = tool_call
+            .name
+            .split_once("__")
+            .is_some_and(|(id, _)| crate::config::extension_renames::rename_touching(id).is_some());
+        if !is_renamed {
+            return self
+                .dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token)
+                .await;
+        }
+        let identities = match self
+            .context
+            .session_manager
+            .get_session(session_id, false)
+            .await
+        {
+            Ok(session) => crate::config::extension_renames::approval_identities(
+                &session,
+                &self.get_extension_configs().await,
+            ),
+            Err(_) => Vec::new(),
+        };
+        crate::config::extension_renames::APPROVAL_IDENTITIES
+            .scope(
+                identities,
+                self.dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token),
+            )
+            .await
+    }
+
+    async fn dispatch_resolved_tool_call(
+        &self,
+        session_id: &str,
+        tool_call: CallToolRequestParams,
+        cap: crate::privacy::CallCapability,
+        cancellation_token: CancellationToken,
+    ) -> Result<ToolCallResult> {
         // Some models strip the tool prefix, so auto-add it for known code_execution tools.
         let prefixed_name = self.prefixed_tool_name(tool_call.name.as_ref()).await;
         // J-P03: a preset child's fixed tools. Here because this is the choke

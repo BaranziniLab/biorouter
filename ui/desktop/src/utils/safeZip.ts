@@ -1,3 +1,4 @@
+import { sameExtension } from './extensionRenames';
 import AdmZip from 'adm-zip';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -729,15 +730,38 @@ export function readCheckedZip(
  * `CheckedArchive::read` refuses it, then read once by {@link readCheckedZip}.
  */
 export function readCheckedZipFile(filePath: string): CheckedZip {
-  const size = fs.statSync(filePath).size;
-  if (size > MAX_BUNDLE_BYTES) {
-    throw new Error(`The bundle is larger than ${MAX_BUNDLE_BYTES} bytes`);
+  return readCheckedZip(readBoundedFile(filePath, MAX_BUNDLE_BYTES, 'bundle'));
+}
+
+/** One opened descriptor supplies both the size and all bytes. */
+export function readBoundedFile(
+  filePath: string,
+  limit: number,
+  description: string,
+  rejectLinks = false
+): Buffer {
+  const flags =
+    fs.constants.O_RDONLY |
+    (fs.constants.O_NONBLOCK ?? 0) |
+    (rejectLinks ? (fs.constants.O_NOFOLLOW ?? 0) : 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    const file = fs.fstatSync(fd);
+    if (!file.isFile()) throw new Error(`The ${description} must be a regular file.`);
+    if (file.size > limit) throw new Error(`The ${description} is larger than ${limit} bytes`);
+    const bytes = Buffer.alloc(file.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (count === 0) throw new Error(`The ${description} changed while it was read.`);
+      offset += count;
+    }
+    if (fs.readSync(fd, Buffer.alloc(1), 0, 1, null))
+      throw new Error(`The ${description} changed while it was read.`);
+    return bytes;
+  } finally {
+    fs.closeSync(fd);
   }
-  const bytes = fs.readFileSync(filePath);
-  if (bytes.length > MAX_BUNDLE_BYTES) {
-    throw new Error(`The bundle is larger than ${MAX_BUNDLE_BYTES} bytes`);
-  }
-  return readCheckedZip(bytes);
 }
 
 /**
@@ -848,11 +872,36 @@ function fileIdentity(target: string): string | undefined {
  * archive written: an installer calls {@link installCheckedZip}, which puts
  * the folder back.
  */
+export function checkInstalledPackageIdentity(dir: string, expected: string): void {
+  checkPackageRoot(dir);
+  const manifestPath = path.join(dir, 'manifest.json');
+  const file = fs.lstatSync(manifestPath, { throwIfNoEntry: false });
+  if (!file) return;
+  if (!file.isFile() || file.size > 1024 * 1024)
+    throw new Error('The installed package manifest cannot be verified.');
+  const manifest = JSON.parse(
+    readBoundedFile(manifestPath, 1024 * 1024, 'installed manifest', true).toString('utf8')
+  ) as { name?: unknown };
+  if (typeof manifest.name !== 'string' || !sameExtension(expected, manifest.name))
+    throw new Error('A different package occupies this install directory.');
+}
+
+export function checkPackageRoot(directory: string): void {
+  const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (entry && (!entry.isDirectory() || entry.isSymbolicLink())) {
+    throw new Error('The package root must be a directory and cannot be a link.');
+  }
+}
+
 export function safeExtractZip(source: AdmZip | CheckedZip, destinationDir: string): void {
   const checked = source instanceof CheckedZip ? source : readCheckedZip(source);
   const base = path.resolve(destinationDir);
+  checkPackageRoot(base);
   fs.mkdirSync(base, { recursive: true });
   const physicalBase = fs.realpathSync(base);
+  if (path.dirname(physicalBase) !== fs.realpathSync(path.dirname(base))) {
+    throw new Error('The package root must stay inside the extensions directory.');
+  }
 
   const landed = new Map<string, CheckedZipEntry>();
   const targets = checked.entries.map((entry) => {
@@ -928,8 +977,10 @@ export interface InstallUndo {
  */
 export async function installCheckedZip(
   checked: CheckedZip,
-  installDir: string
+  installDir: string,
+  checkLease?: () => void
 ): Promise<InstallUndo> {
+  checkPackageRoot(installDir);
   let backupRoot: string | undefined;
   let backupDir: string | undefined;
   if (fs.existsSync(installDir)) {
@@ -944,6 +995,7 @@ export async function installCheckedZip(
   };
   const undo: InstallUndo = {
     async restore() {
+      checkLease?.();
       await fsp.rm(installDir, { recursive: true, force: true });
       if (backupDir) {
         try {
@@ -957,12 +1009,14 @@ export async function installCheckedZip(
       await drop();
     },
     async finish() {
+      checkLease?.();
       await drop().catch(() => {
         /* best effort: a leftover backup holds no manifest a scan reads */
       });
     },
   };
   try {
+    checkLease?.();
     safeExtractZip(checked, installDir);
   } catch (err) {
     try {

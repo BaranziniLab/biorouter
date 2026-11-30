@@ -222,7 +222,7 @@ struct Undo {
     /// Armed before extraction so even a partial first extraction is owned.
     created_install_dir: bool,
     previous_install: Option<tempfile::TempDir>,
-    install_lock: Option<std::fs::File>,
+    install_lease: Option<PackageLease>,
     config_key: Option<String>,
     written_secrets: Vec<StoredSecretUndo>,
 }
@@ -251,7 +251,7 @@ pub(crate) fn open_install_lock_file_in(
     key: &str,
 ) -> anyhow::Result<std::fs::File> {
     std::fs::create_dir_all(lock_root)?;
-    let lock_name = format!("{:x}.lock", Sha256::digest(key.as_bytes()));
+    let lock_name = lock_filename(key);
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -259,6 +259,72 @@ pub(crate) fn open_install_lock_file_in(
         .write(true)
         .open(lock_root.join(lock_name))?;
     Ok(lock)
+}
+
+fn lock_filename(key: &str) -> String {
+    format!("{:x}.lock", Sha256::digest(key.as_bytes()))
+}
+
+#[derive(Debug)]
+pub struct PackageLease {
+    _locks: Vec<std::fs::File>,
+    marker: PathBuf,
+    generation: String,
+}
+
+impl PackageLease {
+    pub fn marker(&self) -> &Path {
+        &self.marker
+    }
+    pub fn generation(&self) -> &str {
+        &self.generation
+    }
+    pub fn check(&self) -> anyhow::Result<()> {
+        use std::io::Read;
+        let mut marker = String::new();
+        std::fs::File::open(&self.marker)?
+            .take(self.generation.len() as u64 + 1)
+            .read_to_string(&mut marker)?;
+        anyhow::ensure!(
+            marker == self.generation,
+            "The installed extension was replaced by another operation"
+        );
+        Ok(())
+    }
+}
+
+/// Rust and Electron hold these same sidecar locks across package mutation and rollback.
+pub fn acquire_package_lease(name: &str) -> anyhow::Result<PackageLease> {
+    use std::io::Write;
+    let key = name_to_key(name);
+    let mut ids = match crate::config::extension_renames::rename_touching(&key) {
+        Some(rename) => vec![rename.from.as_str(), rename.to.as_str()],
+        None => vec![key.as_str()],
+    };
+    ids.sort_unstable();
+    let marker = install_lock_root().join(lock_filename(ids[0]));
+    let mut locks = Vec::with_capacity(ids.len());
+    for id in ids {
+        let lock = open_install_lock_file(id)?;
+        if let Err(error) = fs2::FileExt::try_lock_exclusive(&lock) {
+            if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+                anyhow::bail!(
+                    "An install for `{name}` is already in progress. Retry when it finishes."
+                );
+            }
+            return Err(error.into());
+        }
+        locks.push(lock);
+    }
+    let generation = uuid::Uuid::new_v4().to_string();
+    locks[0].set_len(0)?;
+    locks[0].write_all(generation.as_bytes())?;
+    locks[0].sync_data()?;
+    Ok(PackageLease {
+        _locks: locks,
+        marker,
+        generation,
+    })
 }
 
 impl ExtensionInstallTransaction {
@@ -385,22 +451,14 @@ impl ExtensionInstallTransaction {
         };
         let skills = bundle.skills().to_vec();
         let key = name_to_key(&manifest.name);
-        let lock = open_install_lock_file(&key)?;
-        if let Err(error) = fs2::FileExt::try_lock_exclusive(&lock) {
-            if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
-                return Ok(InstallReport::failed(
-                    self.install_id.clone(),
-                    format!(
-                        "An install for `{}` is already in progress. Retry when it finishes.",
-                        manifest.name
-                    ),
-                ));
-            }
-            return Err(error.into());
+        self.undo.install_lease = Some(acquire_package_lease(&key)?);
+        crate::extension_rename::check_package_target(&key, &bundle.manifest().name)?;
+        if let Some(expected) = self.expected_extension.as_deref() {
+            crate::extension_rename::check_package_target(&key, expected)?;
         }
-        // Keep the sidecar open through rollback; replacing the package must
-        // not release its lease while another transaction can still write it.
-        self.undo.install_lock = Some(lock);
+        if let InstallSource::Marketplace { registry_id, .. } = &self.source {
+            crate::extension_rename::check_marketplace_identity(&key, registry_id)?;
+        }
         // #42. Sampled HERE — the first point the extension's real name is
         // known, and still before this run has written a byte of config — so
         // the register step below decides against the operator's switch as it
@@ -417,6 +475,7 @@ impl ExtensionInstallTransaction {
         if !install_dir.starts_with(&root) {
             anyhow::bail!("Refusing to install under an invalid extension name");
         }
+        super::brxt::check_installed_identity(&install_dir, &manifest.name)?;
         let existed = install_dir.exists();
         let ctx = InstallContext {
             manifest: &manifest,
@@ -502,7 +561,7 @@ impl ExtensionInstallTransaction {
         set_extension_silent(ExtensionEntry {
             enabled: enable,
             config: config.clone(),
-        });
+        })?;
         self.undo.config_key = Some(key.clone());
         self.registered_enabled = Some(enable);
         announce_install(&key, &manifest, &config, enable, &skills);
@@ -903,6 +962,17 @@ impl ExtensionInstallTransaction {
 
     /// Undo everything this run created.
     fn rollback(&mut self) -> anyhow::Result<()> {
+        if let Some(lease) = &self.undo.install_lease {
+            if let Err(error) = lease.check() {
+                if let Some(previous) = self.undo.previous_install.take() {
+                    anyhow::bail!(
+                        "{error}. The earlier package was kept at {}",
+                        previous.keep().display()
+                    );
+                }
+                return Err(error);
+            }
+        }
         let credentials = self.rollback_config_only();
         let restored = self.restore_previous_install();
         let removed = if self.undo.created_install_dir {
@@ -1243,19 +1313,76 @@ async fn download_bundle(url: &str) -> anyhow::Result<(PathBuf, tempfile::TempDi
     if !response.status().is_success() {
         anyhow::bail!("Could not download the bundle: HTTP {}", response.status());
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| anyhow::anyhow!("Could not read the bundle: {e}"))?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("bundle.brxt");
-    std::fs::write(&path, &bytes)?;
+    write_bounded_response(response, &path, super::archive::MAX_ARCHIVE_BYTES).await?;
     Ok((path, dir))
+}
+
+/// Stream the received bytes to a new staging file. Its owner discards incomplete downloads.
+pub async fn write_bounded_response(
+    mut response: reqwest::Response,
+    path: &Path,
+    limit: u64,
+) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    anyhow::ensure!(
+        response.content_length().is_none_or(|size| size <= limit),
+        "Download too large."
+    );
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await?;
+    let mut left = limit;
+    while let Some(chunk) = response.chunk().await? {
+        left = left
+            .checked_sub(chunk.len() as u64)
+            .ok_or_else(|| anyhow::anyhow!("Download too large."))?;
+        file.write_all(&chunk).await?;
+    }
+    file.flush().await?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_names_hold_one_lease_until_the_operation_finishes() {
+        let original = acquire_package_lease("gptr").unwrap();
+        assert!(acquire_package_lease("gptragent").is_err());
+        original.check().unwrap();
+        std::fs::write(original.marker(), "different generation").unwrap();
+        assert!(original.check().is_err());
+        drop(original);
+        assert!(acquire_package_lease("gptragent").is_ok());
+    }
+
+    #[tokio::test]
+    async fn streamed_downloads_enforce_the_measured_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let response = |parts: Vec<&'static str>| {
+            let chunks = futures::stream::iter(parts.into_iter().map(Ok::<_, std::io::Error>));
+            reqwest::Response::from(axum::http::Response::new(reqwest::Body::wrap_stream(
+                chunks,
+            )))
+        };
+        let target = root.path().join("notes");
+        write_bounded_response(response(vec!["ab", "cd"]), &target, 4)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"abcd");
+        let limited = root.path().join("limited");
+        assert!(
+            write_bounded_response(response(vec!["ab", "cde"]), &limited, 4)
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(limited).unwrap(), b"ab");
+    }
 
     /// The report is what a tool result carries back to the model. Nothing in
     /// its shape can hold a value, and this asserts that against a state that

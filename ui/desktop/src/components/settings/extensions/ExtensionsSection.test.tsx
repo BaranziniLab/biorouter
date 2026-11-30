@@ -176,32 +176,39 @@ describe('ExtensionsSection — the groups and the row menu', () => {
     mocks.extensionsList = [customEntry];
   });
 
-  it.each(['/sandbox/config/extensions/medcp', 'C:\\sandbox\\config\\extensions\\medcp'])(
-    'removes the installed uv package once from Settings (%s)',
-    async (dir) => {
-      const uninstall = vi.fn().mockResolvedValue({ success: true });
-      vi.stubGlobal('electron', { ...window.electron, uninstallBrxtExtension: uninstall });
-      try {
-        mocks.extensionsList = [
-          { ...customEntry, cmd: 'uv', args: ['run', '--directory', dir, 'medcp'] },
-        ];
-        mocks.deleteExtension.mockImplementationOnce(async ({ name, removeFromConfig }) =>
-          removeFromConfig(name)
-        );
-        const user = userEvent.setup({ delay: null });
-        render(<ExtensionsSection />);
-        await user.click(await screen.findByRole('button', { name: 'More actions for Medcp' }));
-        await user.click(await screen.findByRole('menuitem', { name: 'Remove…' }));
-        const dialog = await screen.findByRole('dialog', { name: 'Remove "medcp"?' });
-        await user.click(within(dialog).getByRole('button', { name: 'Confirm removal' }));
-        await waitFor(() => expect(uninstall).toHaveBeenCalledWith('medcp'));
-        expect(uninstall).toHaveBeenCalledTimes(1);
-        expect(mocks.removeExtension).not.toHaveBeenCalled();
-      } finally {
-        vi.unstubAllGlobals();
-      }
+  it.each([
+    ['/sandbox/config/extensions/medcp', 'medcp', 'medcp'],
+    ['C:\\sandbox\\config\\extensions\\medcp', 'medcp', 'medcp'],
+    ['/sandbox/config/extensions/GptrAgent', 'gptr', 'gptragent'],
+  ])('removes the installed uv package once from Settings (%s)', async (dir, name, selector) => {
+    const uninstall = vi.fn().mockResolvedValue({ success: true });
+    vi.stubGlobal('electron', { ...window.electron, uninstallBrxtExtension: uninstall });
+    try {
+      mocks.extensionsList = [
+        {
+          ...customEntry,
+          name,
+          removalId: selector,
+          cmd: 'uv',
+          args: ['run', '--directory', dir, name],
+        },
+      ];
+      mocks.deleteExtension.mockImplementationOnce(async ({ name, removeFromConfig }) =>
+        removeFromConfig(name)
+      );
+      const user = userEvent.setup({ delay: null });
+      render(<ExtensionsSection />);
+      await user.click(await screen.findByRole('button', { name: /More actions for / }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Remove…' }));
+      const dialog = await screen.findByRole('dialog', { name: `Remove "${name}"?` });
+      await user.click(within(dialog).getByRole('button', { name: 'Confirm removal' }));
+      await waitFor(() => expect(uninstall).toHaveBeenCalledWith(selector));
+      expect(uninstall).toHaveBeenCalledTimes(1);
+      expect(mocks.removeExtension).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
     }
-  );
+  });
 
   it('labels the groups in the caps style with a count and no dot', async () => {
     mocks.extensionsList = [customEntry, { ...customEntry, name: 'zzz', enabled: false }];

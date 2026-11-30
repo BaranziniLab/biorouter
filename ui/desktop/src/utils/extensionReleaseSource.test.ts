@@ -405,17 +405,27 @@ describe('an extension BAAM does not list takes <name>.brxt from releases/latest
   });
 });
 
-describe('a folder under an old id waits for the daemon', () => {
-  it('skips extensions/gptragent without asking anything', async () => {
+describe('existing extension folder spellings', () => {
+  it('skips the old folder when both installs exist', async () => {
     const fetchJson = api({});
     const decision = await chooseExtensionRelease({
       folderName: 'gptragent',
+      hasRenamedSibling: true,
       manifest: GPTRAGENT_INSTALLED,
       registry: registryOf(gptragentRow()),
       fetchJson,
     });
     expect(decision.kind).toBe('skip');
     expect(fetchJson).not.toHaveBeenCalled();
+  });
+  it('keeps a lone mixed-case folder eligible for its registry update', async () => {
+    const decision = await chooseExtensionRelease({
+      folderName: 'GptrAgent',
+      manifest: GPTRAGENT_INSTALLED,
+      registry: registryOf(gptragentRow()),
+      fetchJson: api({}),
+    });
+    expect(decision.kind).not.toBe('skip');
   });
 });
 

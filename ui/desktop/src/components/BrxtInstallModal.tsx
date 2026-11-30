@@ -16,7 +16,7 @@ import { activateExtensionDefault } from './settings/extensions';
 import { classifyExtension } from './settings/extensions/extensionPrivacy';
 import { upsertConfig } from '../api';
 import { userActionHeaders } from '../utils/userAction';
-import { installedExtensionName } from '../utils/extensionRenames';
+import { installedExtensionName, sameExtension } from '../utils/extensionRenames';
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
 import {
@@ -119,46 +119,56 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { addExtension } = useConfig();
 
-  const processFile = useCallback(async (fp: string) => {
-    // An empty path means the surface could not supply one -- a browser tab
-    // cannot know where a dropped file lives, and the daemon that would open it
-    // is on another machine. Refusing here is the point: passing the bare file
-    // name on would make the daemon resolve it against ITS working directory
-    // and possibly validate some unrelated bundle.
-    if (!fp) {
-      setError(NO_LOCAL_PATH_MESSAGE);
-      return;
-    }
-    setError(null);
-    setManifest(null);
-    setSkillsPreview([]);
-    setIsValidating(true);
-    setFilePath(fp);
-
-    try {
-      const result = await window.electron.validateBrxtBundle(fp);
-      if ('error' in result) {
-        setError(result.error);
-      } else {
-        setManifest(result.manifest);
-        setSkillsPreview(result.skillsPreview);
-        setEnvEntries(
-          result.manifest.env_vars.map((v: BrxtEnvVar) => ({
-            key: v.key,
-            value: v.auto_propagate && v.default ? v.default : '',
-            secret: v.secret,
-            required: v.required,
-            description: v.description,
-            auto_propagate: v.auto_propagate,
-          }))
-        );
+  const advertisedName = registrySource?.expectedExtension;
+  const processFile = useCallback(
+    async (fp: string) => {
+      // An empty path means the surface could not supply one -- a browser tab
+      // cannot know where a dropped file lives, and the daemon that would open it
+      // is on another machine. Refusing here is the point: passing the bare file
+      // name on would make the daemon resolve it against ITS working directory
+      // and possibly validate some unrelated bundle.
+      if (!fp) {
+        setError(NO_LOCAL_PATH_MESSAGE);
+        return;
       }
-    } catch (error) {
-      setError(error instanceof Error ? error.message : COPY.readFailed);
-    } finally {
-      setIsValidating(false);
-    }
-  }, []);
+      setError(null);
+      setManifest(null);
+      setSkillsPreview([]);
+      setIsValidating(true);
+      setFilePath(fp);
+
+      try {
+        const result = await window.electron.validateBrxtBundle(fp);
+        if ('error' in result) {
+          setError(result.error);
+        } else {
+          if (advertisedName && !sameExtension(result.manifest.name, advertisedName)) {
+            setError(
+              `The marketplace selected "${advertisedName}", but this bundle declares "${result.manifest.name}".`
+            );
+            return;
+          }
+          setManifest(result.manifest);
+          setSkillsPreview(result.skillsPreview);
+          setEnvEntries(
+            result.manifest.env_vars.map((v: BrxtEnvVar) => ({
+              key: v.key,
+              value: v.auto_propagate && v.default ? v.default : '',
+              secret: v.secret,
+              required: v.required,
+              description: v.description,
+              auto_propagate: v.auto_propagate,
+            }))
+          );
+        }
+      } catch (error) {
+        setError(error instanceof Error ? error.message : COPY.readFailed);
+      } finally {
+        setIsValidating(false);
+      }
+    },
+    [advertisedName]
+  );
 
   useEffect(() => {
     if (preloadedFilePath) {
@@ -218,7 +228,13 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
     setError(null);
 
     try {
-      const installName = installNameFor(manifest.name);
+      const expected = registrySource?.expectedExtension;
+      if (expected && !sameExtension(manifest.name, expected)) {
+        throw new Error(
+          `The marketplace selected "${expected}", but this bundle declares "${manifest.name}".`
+        );
+      }
+      const installName = installNameFor(expected ?? manifest.name);
       const result = await window.electron.installBrxtBundle(filePath, installName, registrySource);
 
       if ('error' in result) {

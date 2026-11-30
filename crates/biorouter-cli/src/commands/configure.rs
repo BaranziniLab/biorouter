@@ -2206,7 +2206,7 @@ pub async fn remove_extension_dialog() -> anyhow::Result<()> {
         eprintln!("{}", style(format!("Warning: {}", warning)).yellow());
     }
 
-    let extensions = biorouter::config::extensions::extension_management_entries();
+    let (extensions, selectors) = biorouter::config::extensions::management_inventory();
 
     // Create a list of extension names and their enabled status
     let mut extension_status: Vec<(String, bool)> = extensions
@@ -2251,9 +2251,10 @@ pub async fn remove_extension_dialog() -> anyhow::Result<()> {
         .interact()?;
 
     for name in selected {
+        let stored = selectors.get(name).unwrap_or(name);
         anyhow::ensure!(
             biorouter::extension_install::removal::remove_configured_extension(
-                name,
+                stored,
                 &biorouter::session::SessionManager::instance(),
                 false
             )

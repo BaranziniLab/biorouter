@@ -228,12 +228,12 @@ impl PermissionManager {
         let level_of = |spelling: &str| {
             let listed = |list: &Vec<String>| list.iter().any(|p| p == spelling);
             // Check the permission levels for the given tool
-            if listed(&permission_config.always_allow) {
-                Some(PermissionLevel::AlwaysAllow)
+            if listed(&permission_config.never_allow) {
+                Some(PermissionLevel::NeverAllow)
             } else if listed(&permission_config.ask_before) {
                 Some(PermissionLevel::AskBefore)
-            } else if listed(&permission_config.never_allow) {
-                Some(PermissionLevel::NeverAllow)
+            } else if listed(&permission_config.always_allow) {
+                Some(PermissionLevel::AlwaysAllow)
             } else {
                 None
             }
@@ -242,11 +242,8 @@ impl PermissionManager {
         // lost; an allow counts only under a spelling `tool_name_aliases`
         // gives, which is the exact name alone while both ids are configured
         // (`tool_name_spellings`).
-        let mut found: Option<PermissionLevel> = level_of(principal_name);
+        let mut found: Option<PermissionLevel> = None;
         for alias in crate::config::extension_renames::tool_name_spellings(principal_name) {
-            if alias.as_ref() == principal_name {
-                continue;
-            }
             if let Some(level) = level_of(&alias) {
                 if level == PermissionLevel::AlwaysAllow && !allow_spellings.contains(&alias) {
                     continue;
@@ -283,9 +280,20 @@ impl PermissionManager {
                 .into_iter()
                 .map(|alias| alias.into_owned())
                 .collect();
-        let principal_name =
-            crate::config::extension_renames::current_tool_name(principal_name).into_owned();
-        let principal_name = principal_name.as_str();
+        if level == PermissionLevel::AlwaysAllow && spellings.is_empty() {
+            return;
+        }
+        let principal_name = spellings
+            .first()
+            .map(String::as_str)
+            .unwrap_or(principal_name);
+        // Older clients look up the serialized extension id exactly. A restriction
+        // on either spelling of a renamed tool therefore stays on both spellings.
+        let restrictive_names: Vec<String> =
+            crate::config::extension_renames::tool_name_spellings(principal_name)
+                .into_iter()
+                .map(|name| name.into_owned())
+                .collect();
         if let Err(error) = self.change_map(|map| {
             // Get or create a new PermissionConfig for the specified category
             let permission_config = map.entry(name.to_string()).or_default();
@@ -302,12 +310,25 @@ impl PermissionManager {
                 PermissionLevel::AlwaysAllow => permission_config
                     .always_allow
                     .push(principal_name.to_string()),
-                PermissionLevel::AskBefore => permission_config
-                    .ask_before
-                    .push(principal_name.to_string()),
-                PermissionLevel::NeverAllow => permission_config
-                    .never_allow
-                    .push(principal_name.to_string()),
+                PermissionLevel::AskBefore => {
+                    for name in &restrictive_names {
+                        permission_config.always_allow.retain(|x| x != name);
+                        if !permission_config.never_allow.contains(name)
+                            && !permission_config.ask_before.contains(name)
+                        {
+                            permission_config.ask_before.push(name.clone());
+                        }
+                    }
+                }
+                PermissionLevel::NeverAllow => {
+                    for name in &restrictive_names {
+                        permission_config.always_allow.retain(|x| x != name);
+                        permission_config.ask_before.retain(|x| x != name);
+                        if !permission_config.never_allow.contains(name) {
+                            permission_config.never_allow.push(name.clone());
+                        }
+                    }
+                }
             }
         }) {
             tracing::warn!(%error, "Could not write tool permissions");
@@ -578,10 +599,11 @@ user:
     /// categories, and a deny is among them.
     #[test]
     fn a_choice_written_for_an_old_tool_name_judges_the_new_name() {
-        let temp = TempDir::new().unwrap();
-        fs::write(
-            temp.path().join(PERMISSION_FILE),
-            r#"
+        crate::config::extension_renames::APPROVAL_IDENTITIES.sync_scope(vec!["gptr"], || {
+            let temp = TempDir::new().unwrap();
+            fs::write(
+                temp.path().join(PERMISSION_FILE),
+                r#"
 user:
   always_allow: [gptragent__r]
   ask_before: [gptragent__inspect]
@@ -591,28 +613,29 @@ smart_approve:
   ask_before: []
   never_allow: [gptragent__inspect]
 "#,
-        )
-        .unwrap();
-        let manager = PermissionManager::new(temp.path().to_owned());
+            )
+            .unwrap();
+            let manager = PermissionManager::new(temp.path().to_owned());
 
-        assert_eq!(
-            manager.get_user_permission("gptr__r"),
-            Some(PermissionLevel::AlwaysAllow)
-        );
-        assert_eq!(
-            manager.get_user_permission("gptr__inspect"),
-            Some(PermissionLevel::AskBefore)
-        );
-        assert_eq!(
-            manager.get_user_permission("gptr__sessions"),
-            Some(PermissionLevel::NeverAllow)
-        );
-        assert_eq!(
-            manager.get_smart_approve_permission("gptr__inspect"),
-            Some(PermissionLevel::NeverAllow)
-        );
-        // A tool of an extension that was never renamed is judged exactly as before.
-        assert_eq!(manager.get_user_permission("developer__shell"), None);
+            assert_eq!(
+                manager.get_user_permission("gptr__r"),
+                Some(PermissionLevel::AlwaysAllow)
+            );
+            assert_eq!(
+                manager.get_user_permission("gptr__inspect"),
+                Some(PermissionLevel::AskBefore)
+            );
+            assert_eq!(
+                manager.get_user_permission("gptr__sessions"),
+                Some(PermissionLevel::NeverAllow)
+            );
+            assert_eq!(
+                manager.get_smart_approve_permission("gptr__inspect"),
+                Some(PermissionLevel::NeverAllow)
+            );
+            // A tool of an extension that was never renamed is judged exactly as before.
+            assert_eq!(manager.get_user_permission("developer__shell"), None);
+        });
     }
 
     /// A deny under either spelling is never shadowed by an allow under the
@@ -645,28 +668,30 @@ smart_approve:
     /// newest choice is the one that holds.
     #[test]
     fn writing_a_choice_clears_the_old_spellings_of_the_same_tool() {
-        let temp = TempDir::new().unwrap();
-        fs::write(
-            temp.path().join(PERMISSION_FILE),
-            "user:\n  always_allow: []\n  ask_before: []\n  never_allow: [gptragent__r]\n",
-        )
-        .unwrap();
-        let manager = PermissionManager::new(temp.path().to_owned());
-        manager.update_user_permission("gptr__r", PermissionLevel::AlwaysAllow);
-        assert_eq!(
-            manager.get_user_permission("gptr__r"),
-            Some(PermissionLevel::AlwaysAllow)
-        );
-        let map = manager.read_map().unwrap();
-        let config = map.get(USER_PERMISSION).unwrap();
-        for list in [
-            &config.always_allow,
-            &config.ask_before,
-            &config.never_allow,
-        ] {
-            assert!(!list.iter().any(|name| name == "gptragent__r"), "{list:?}");
-        }
-        assert_eq!(config.always_allow, vec!["gptr__r".to_string()]);
+        crate::config::extension_renames::APPROVAL_IDENTITIES.sync_scope(vec!["gptr"], || {
+            let temp = TempDir::new().unwrap();
+            fs::write(
+                temp.path().join(PERMISSION_FILE),
+                "user:\n  always_allow: []\n  ask_before: []\n  never_allow: [gptragent__r]\n",
+            )
+            .unwrap();
+            let manager = PermissionManager::new(temp.path().to_owned());
+            manager.update_user_permission("gptr__r", PermissionLevel::AlwaysAllow);
+            assert_eq!(
+                manager.get_user_permission("gptr__r"),
+                Some(PermissionLevel::AlwaysAllow)
+            );
+            let map = manager.read_map().unwrap();
+            let config = map.get(USER_PERMISSION).unwrap();
+            for list in [
+                &config.always_allow,
+                &config.ask_before,
+                &config.never_allow,
+            ] {
+                assert!(!list.iter().any(|name| name == "gptragent__r"), "{list:?}");
+            }
+            assert_eq!(config.always_allow, vec!["gptr__r".to_string()]);
+        });
     }
 
     /// An application's `needs_approval` list written with an old tool name

@@ -696,3 +696,44 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
     );
   });
 });
+
+it('shows a mismatched marketplace identity before configuration or installation', async () => {
+  const install = vi.fn();
+  vi.stubGlobal('electron', {
+    ...window.electron,
+    validateBrxtBundle: async () => ({
+      manifest: {
+        name: 'fixture-library',
+        display_name: 'Library',
+        description: '',
+        version: '1.0.0',
+        entry_point: 'notes',
+        env_vars: [],
+      },
+      skillsPreview: [],
+    }),
+    installBrxtBundle: install,
+  });
+  try {
+    render(
+      <BrxtInstallModal
+        onClose={() => {}}
+        onInstalled={() => {}}
+        preloadedFilePath="/tmp/notes.brxt"
+        origin={{
+          kind: 'marketplace',
+          registrySource: { registryId: 'fixture-notes', expectedExtension: 'fixture-notes' },
+          entry: { name: 'Notes' },
+          downloading: false,
+          onRetry: () => {},
+        }}
+      />
+    );
+    expect(
+      await screen.findByText(/selected "fixture-notes".*declares "fixture-library"/)
+    ).toBeTruthy();
+    expect(install).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -223,6 +223,16 @@ pub struct FilePathRequest {
 pub struct BrxtInstallRequest {
     pub file_path: String,
     pub extension_name: String,
+    #[serde(default)]
+    pub registry_source: Option<BrxtRegistryIdentity>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrxtRegistryIdentity {
+    pub registry_id: String,
+    pub source_url: Option<String>,
+    pub expected_extension: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1961,20 +1971,6 @@ async fn fetch_registry_asset(raw_url: &str) -> Result<PathBuf, String> {
     if !response.status().is_success() {
         return Err(format!("Download failed: HTTP {}", response.status()));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_REGISTRY_DOWNLOAD_BYTES)
-    {
-        return Err("Download too large.".to_string());
-    }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-    if bytes.len() as u64 > MAX_REGISTRY_DOWNLOAD_BYTES {
-        return Err("Download too large.".to_string());
-    }
-
     let safe_name = url
         .path_segments()
         .and_then(Iterator::last)
@@ -1982,13 +1978,20 @@ async fn fetch_registry_asset(raw_url: &str) -> Result<PathBuf, String> {
         .map(sanitize_asset_name)
         .unwrap_or_else(|| "asset.zip".to_string());
     let dir = staging_dir(&std::env::temp_dir(), &random_suffix());
-    tokio::fs::create_dir_all(&dir)
+    tokio::fs::create_dir(&dir)
         .await
         .map_err(|e| format!("Download failed: {e}"))?;
     let dest = dir.join(safe_name);
-    tokio::fs::write(&dest, bytes)
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
+    if let Err(error) = biorouter::extension_install::transaction::write_bounded_response(
+        response,
+        &dest,
+        MAX_REGISTRY_DOWNLOAD_BYTES,
+    )
+    .await
+    {
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        return Err(format!("Download failed: {error}"));
+    }
     Ok(dest)
 }
 
@@ -2063,12 +2066,28 @@ async fn brxt_validate(Json(request): Json<FilePathRequest>) -> Response {
 }
 
 async fn brxt_install(Json(request): Json<BrxtInstallRequest>) -> Response {
+    if request
+        .registry_source
+        .as_ref()
+        .and_then(|source| source.expected_extension.as_deref())
+        .is_some_and(|expected| {
+            !biorouter::extension_rename::is_same_extension(&request.extension_name, expected)
+        })
+    {
+        return Json(serde_json::json!({"error":"The bundle does not match the selected marketplace extension."})).into_response();
+    }
     let path = match PathGuard::current().resolve(&request.file_path) {
         Ok(path) => path,
         Err(refusal) => return refusal.into_response(),
     };
     Json(
-        match install_brxt_bundle(&path, &request.extension_name).await {
+        match install_brxt_bundle(
+            &path,
+            &request.extension_name,
+            request.registry_source.as_ref(),
+        )
+        .await
+        {
             // The manifest this request checked and installed: the page writes
             // the config entry from it, not from the earlier validation's.
             Ok((install_dir, manifest)) => serde_json::json!({
@@ -2242,9 +2261,64 @@ fn install_dir_for(extension_name: &str) -> anyhow::Result<PathBuf> {
 async fn install_brxt_bundle(
     file_path: &Path,
     extension_name: &str,
+    registry: Option<&BrxtRegistryIdentity>,
 ) -> anyhow::Result<(PathBuf, serde_json::Value)> {
+    install_brxt_bundle_with(file_path, extension_name, registry, |dir| async move {
+        run_uv_sync(&dir).await
+    })
+    .await
+}
+
+async fn install_brxt_bundle_with<F, Fut>(
+    file_path: &Path,
+    extension_name: &str,
+    registry: Option<&BrxtRegistryIdentity>,
+    build: F,
+) -> anyhow::Result<(PathBuf, serde_json::Value)>
+where
+    F: FnOnce(PathBuf) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let lease = biorouter::extension_install::transaction::acquire_package_lease(extension_name)?;
+    if let Some(source) = registry {
+        if let Some(expected) = source.expected_extension.as_deref() {
+            biorouter::extension_rename::check_package_target(
+                &biorouter::extension_rename::installed_name(extension_name),
+                expected,
+            )?;
+        }
+        biorouter::extension_rename::check_marketplace_identity(
+            extension_name,
+            &source.registry_id,
+        )?;
+    }
+    biorouter::extension_install::brxt::check_installed_identity(
+        &install_dir_for(extension_name)?,
+        extension_name,
+    )?;
     let staged = stage_brxt_bundle(file_path, extension_name)?;
-    if let Err(error) = run_uv_sync(&staged.install_dir).await {
+    let result = build(staged.install_dir.clone()).await;
+    if let Err(error) = lease.check() {
+        let backup = staged.undo.preserve_backup();
+        anyhow::bail!("{error}. Earlier package backup: {backup:?}");
+    }
+    let result = result.and_then(|()| {
+        if let Some(source) = registry {
+            biorouter::privacy::provenance::record(
+                extension_name,
+                biorouter::privacy::provenance::ExtensionProvenance {
+                    install_id: None,
+                    registry_id: source.registry_id.clone(),
+                    install_dir: Some(path_string(&staged.install_dir)),
+                    source_url: source.source_url.clone(),
+                    bundle_sha256: None,
+                    recorded_at: Some(chrono::Utc::now().to_rfc3339()),
+                },
+            )?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
         return Err(match staged.undo.restore() {
             Ok(()) => error,
             Err(undo_error) => error.context(format!("{undo_error:#}")),
@@ -2286,6 +2360,10 @@ fn stage_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<S
             "The bundle's manifest names the extension {declared:?}, not {extension_name:?}"
         ));
     }
+    biorouter::extension_rename::check_package_target(
+        &biorouter::extension_rename::installed_name(extension_name),
+        declared,
+    )?;
     let undo = archive.install_into(&install_dir)?;
     Ok(StagedBundle {
         install_dir,
@@ -3587,6 +3665,64 @@ mod tests {
             validate_brxt_bundle(&path).is_ok(),
             "an ordinary bundle validates"
         );
+    }
+
+    #[tokio::test]
+    async fn a_late_build_failure_restores_one_package_before_another_install_can_start() {
+        let tmp = TempDir::new().unwrap();
+        let name = "notes-lease-fixture";
+        let manifest = serde_json::json!({
+            "name": name, "display_name": "Notes", "description": "A test note", "version": "1.0.0",
+            "entry_point": name, "repository": "https://example.test/notes", "env_vars": []
+        })
+        .to_string();
+        let bundle = tmp.path().join("notes.brxt");
+        let entries: &[(&str, &[u8])] = &[
+            ("manifest.json", manifest.as_bytes()),
+            ("README.md", b"new note"),
+            ("pyproject.toml", b"[project]\n"),
+            ("src/notes.py", b"# notes\n"),
+        ];
+        fs::write(&bundle, office_zip(entries)).unwrap();
+        let install_dir = install_dir_for(name).unwrap();
+        fs::create_dir_all(&install_dir).unwrap();
+        fs::write(install_dir.join("README.md"), b"original note").unwrap();
+
+        let (ready, wait_for_build) = tokio::sync::oneshot::channel();
+        let (finish, pending) = tokio::sync::oneshot::channel();
+        let first = install_brxt_bundle_with(&bundle, name, None, |dir| async move {
+            assert_eq!(fs::read(dir.join("README.md"))?, b"new note");
+            ready.send(()).unwrap();
+            pending.await?;
+            anyhow::bail!("fixture build did not finish")
+        });
+        let overlap = async {
+            wait_for_build.await.unwrap();
+            let second = install_brxt_bundle_with(&bundle, name, None, |_| async {
+                panic!("a contending install reached the build")
+            })
+            .await
+            .unwrap_err();
+            assert!(
+                second.to_string().contains("already in progress"),
+                "{second}"
+            );
+            finish.send(()).unwrap();
+        };
+        let (failed, ()) = tokio::join!(first, overlap);
+        assert!(failed.unwrap_err().to_string().contains("fixture build"));
+        assert_eq!(
+            fs::read(install_dir.join("README.md")).unwrap(),
+            b"original note"
+        );
+        install_brxt_bundle_with(&bundle, name, None, |_| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read(install_dir.join("README.md")).unwrap(),
+            b"new note"
+        );
+        fs::remove_dir_all(install_dir).unwrap();
     }
 
     /// The install validates from the map it writes, and refuses a bundle

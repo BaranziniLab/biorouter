@@ -16890,7 +16890,9 @@ impl Agent {
                                         catalog_mutation_request_ids,
                                         mut tool_futures,
                                     ) = {
-                                        let gate = self.inspect_and_gate_tool_requests(
+                                        let live = self.extension_manager.get_extension_configs().await;
+                                        let identities = crate::config::extension_renames::approval_identities(&session, &live);
+                                        let gate = crate::config::extension_renames::APPROVAL_IDENTITIES.scope(identities, self.inspect_and_gate_tool_requests(
                                             &mut remaining_requests,
                                             admission_denials,
                                             &conversation,
@@ -16899,7 +16901,7 @@ impl Agent {
                                             &request_to_response_map,
                                             cancel_token.clone(),
                                             &turn_guard,
-                                        );
+                                        ));
                                         futures::pin_mut!(gate);
                                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::Gating);
                                         loop {

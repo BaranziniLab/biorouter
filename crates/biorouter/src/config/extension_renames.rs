@@ -8,13 +8,11 @@
 //! extensions, transcripts and skills name tools, and `permission.yaml`, hooks
 //! and managed policy name tools too.
 //!
-//! The rule is: the stores that describe what is installed NOW (the config
-//! entry, the install folder, the provenance record) are moved once, at start,
-//! by `extension_rename::migrate_on_start`. Every other store keeps the name it
-//! was written with, and is RESOLVED through this map when it is read: a config
-//! named `gptragent` loads as `gptr`, a call to `gptragent__r` runs `gptr__r`,
-//! and a permission, hook or policy rule written for `gptragent__r` still
-//! judges `gptr__r`.
+//! Single installs keep the legacy name in durable config and saved rosters
+//! so older programs can enforce their exact-name decisions. Newer programs
+//! project the name on read. Positive permission aliases additionally require
+//! the saved, running and configured implementations to agree. Startup leaves
+//! package paths and dependency environments in place.
 //!
 //! ⚠ **The map is not a privacy input.** Both names of a renamed private
 //! extension are in the compiled private set (`privacy::registry_private`,
@@ -214,15 +212,10 @@ pub fn both_ids_configured_notice(rename: &ExtensionRename) -> String {
 
 /// The notice for a chat's or a workflow's own list that holds both ids of
 /// `rename` while `config.yaml` holds one: the Extensions page has nothing to
-/// remove, so it names where the second entry is. Permission, hook and policy
-/// rules read `config.yaml`, which holds one id, so there a choice for either
-/// spelling judges both.
+/// remove. Positive decisions stay with the exact installation selected in
+/// this roster, while restrictions apply across the historical spellings.
 pub fn both_ids_in_list_notice(rename: &ExtensionRename) -> String {
-    format!(
-        "This chat or workflow lists both '{from}' and '{to}': one extension under its old id          and its new one, so it loads twice. Turn '{from}' off for this chat, or remove it from          the workflow's extensions, to finish the rename. Until then each loads under its own          id and keeps its own tool names, and a permission choice for either one's tools          applies to both.",
-        from = rename.from,
-        to = rename.to,
-    )
+    format!("This chat or workflow lists both '{}' and '{}'. Each installation keeps its own tool names and approvals. A restriction for either spelling applies to both. Remove the unwanted entry from this chat or workflow to finish the rename.", rename.from, rename.to)
 }
 
 /// The person's notice for every rename whose two ids `configs` holds (a
@@ -260,20 +253,27 @@ pub fn held_notices(configs: &[ExtensionConfig]) -> Vec<(usize, String)> {
 
 /// The `name_to_key` key of every entry `config.yaml` holds, enabled or not.
 fn configured_keys() -> Vec<String> {
-    raw_configured_keys().unwrap_or_default()
+    crate::config::Config::global()
+        .get_param::<serde_yaml::Mapping>("extensions")
+        .map(|rows| stored_keys(&rows))
+        .unwrap_or_default()
 }
 
 pub(crate) fn raw_configured_keys() -> Result<Vec<String>, crate::config::ConfigError> {
-    let raw: serde_yaml::Mapping = match crate::config::Config::global().get_param("extensions") {
-        Ok(raw) => raw,
-        Err(crate::config::ConfigError::NotFound(_)) => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    Ok(raw
-        .values()
+    let raw: serde_yaml::Mapping =
+        match crate::config::Config::global().get_persisted_param("extensions") {
+            Ok(raw) => raw,
+            Err(crate::config::ConfigError::NotFound(_)) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+    Ok(stored_keys(&raw))
+}
+
+fn stored_keys(raw: &serde_yaml::Mapping) -> Vec<String> {
+    raw.values()
         .filter_map(|entry| entry.get("name").and_then(serde_yaml::Value::as_str))
         .map(crate::config::extensions::name_to_key)
-        .collect())
+        .collect()
 }
 
 /// Whether a name whose prefix (or key) is `key` belongs to a rename whose two
@@ -334,24 +334,139 @@ pub fn current_tool_name(name: &str) -> Cow<'_, str> {
 /// other's. A restriction is judged under [`tool_name_spellings`] instead,
 /// which keeps both spellings in that state.
 pub fn tool_name_aliases(name: &str) -> Vec<Cow<'_, str>> {
-    if split_tool_name(name).is_some_and(|(prefix, _)| held(prefix)) {
+    let Some((id, tool)) = split_tool_name(name) else {
         return vec![Cow::Borrowed(name)];
+    };
+    let Some(rename) = rename_touching(id) else {
+        return vec![Cow::Borrowed(name)];
+    };
+    let proven = APPROVAL_IDENTITIES
+        .try_with(|ids| ids.contains(&rename.to.as_str()))
+        .unwrap_or(false);
+    if let Some(survivor) = crate::extension_rename::surviving_id(rename) {
+        let stored = raw_configured_keys().unwrap_or_default();
+        if !(stored.contains(&rename.from) && stored.contains(&rename.to)) {
+            if id == survivor {
+                return vec![Cow::Borrowed(name)];
+            }
+            return if proven {
+                vec![Cow::Owned(format!("{survivor}__{tool}"))]
+            } else {
+                Vec::new()
+            };
+        }
     }
-    let current = current_tool_name(name);
-    let mut aliases: Vec<Cow<'_, str>> = Vec::new();
-    if let Some((prefix, rest)) = split_tool_name(&current) {
-        let olds: Vec<String> = old_keys(prefix)
-            .map(|old| format!("{old}__{rest}"))
-            .collect();
-        aliases.push(current.clone());
-        aliases.extend(olds.into_iter().map(Cow::Owned));
+    if proven {
+        vec![
+            Cow::Owned(format!("{}__{tool}", rename.to)),
+            Cow::Owned(format!("{}__{tool}", rename.from)),
+        ]
     } else {
-        aliases.push(current.clone());
+        vec![Cow::Borrowed(name)]
     }
-    if !aliases.iter().any(|alias| alias.as_ref() == name) {
-        aliases.push(Cow::Borrowed(name));
+}
+
+tokio::task_local! {
+    pub(crate) static APPROVAL_IDENTITIES: Vec<&'static str>;
+}
+
+pub(crate) fn approval_identities(
+    session: &crate::session::Session,
+    live: &[ExtensionConfig],
+) -> Vec<&'static str> {
+    use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
+    let Some(saved) = session
+        .extension_data
+        .get_extension_state(
+            EnabledExtensionsState::EXTENSION_NAME,
+            EnabledExtensionsState::VERSION,
+        )
+        .and_then(|value| serde_json::from_value::<EnabledExtensionsState>(value.clone()).ok())
+    else {
+        return Vec::new();
+    };
+    renames()
+        .iter()
+        .filter_map(|rename| {
+            let configured: serde_yaml::Mapping = crate::config::Config::global()
+                .get_persisted_param("extensions")
+                .ok()?;
+            let known = single_persisted_installation(rename, &configured)?;
+            roster_proves_installation(rename, &saved.extensions, live, &known)
+                .then_some(rename.to.as_str())
+        })
+        .collect()
+}
+
+pub(crate) fn single_persisted_installation(
+    rename: &ExtensionRename,
+    rows: &serde_yaml::Mapping,
+) -> Option<ExtensionConfig> {
+    let is_family = |name: &str| {
+        let key = crate::config::extensions::name_to_key(name);
+        key == rename.from || key == rename.to
+    };
+    let mut result = None;
+    for (key, raw) in rows {
+        let owns_key = key.as_str().is_some_and(is_family);
+        let claims_name = raw
+            .get("name")
+            .and_then(serde_yaml::Value::as_str)
+            .is_some_and(is_family);
+        if owns_key || claims_name {
+            if !claims_name || result.is_some() {
+                return None;
+            }
+            let entry: crate::config::ExtensionEntry = serde_yaml::from_value(raw.clone()).ok()?;
+            result = Some(entry.config);
+        }
     }
-    aliases
+    result
+}
+
+fn roster_proves_installation(
+    rename: &ExtensionRename,
+    saved: &[ExtensionConfig],
+    live: &[ExtensionConfig],
+    known: &ExtensionConfig,
+) -> bool {
+    single_install(saved, rename)
+        .zip(single_install(live, rename))
+        .is_some_and(|(saved, live)| {
+            same_installation(saved, live) && same_installation(live, known)
+        })
+}
+
+fn single_install<'a>(
+    configs: &'a [ExtensionConfig],
+    rename: &ExtensionRename,
+) -> Option<&'a ExtensionConfig> {
+    let mut candidates = configs.iter().filter(|entry| {
+        let key = entry.key();
+        key == rename.to || key == rename.from
+    });
+    let one = candidates.next()?;
+    candidates.next().is_none().then_some(one)
+}
+
+pub(crate) fn same_installation(left: &ExtensionConfig, right: &ExtensionConfig) -> bool {
+    fn normalize_name(mut config: ExtensionConfig) -> ExtensionConfig {
+        let Some(rename) = rename_of(&config.key()) else {
+            return config;
+        };
+        let name = match &mut config {
+            ExtensionConfig::Stdio { name, .. }
+            | ExtensionConfig::Sse { name, .. }
+            | ExtensionConfig::StreamableHttp { name, .. }
+            | ExtensionConfig::Frontend { name, .. }
+            | ExtensionConfig::InlinePython { name, .. } => name,
+            ExtensionConfig::Builtin { .. } | ExtensionConfig::Platform { .. } => return config,
+        };
+        name.clone_from(&rename.to);
+        config
+    }
+
+    normalize_name(left.clone()) == normalize_name(right.clone())
 }
 
 /// Every spelling the tool `name` has under any id of its rename, whatever
@@ -568,7 +683,8 @@ mod tests {
                 notice.contains("This chat or workflow lists both"),
                 "{notice}"
             );
-            assert!(notice.contains("Turn 'gptragent' off"), "{notice}");
+            assert!(notice.contains("own tool names and approvals"), "{notice}");
+            assert!(notice.contains("Remove the unwanted entry"), "{notice}");
             assert!(!notice.contains("are both configured"), "{notice}");
         }
         assert!(held_notices(&[old.clone(), other.clone()]).is_empty());
@@ -754,6 +870,21 @@ mod tests {
     }
 
     #[test]
+    fn one_persisted_installation_requires_an_unambiguous_complete_row() {
+        let rename = rename_of("gptragent").unwrap();
+        let mut rows = serde_yaml::Mapping::new();
+        let config = ExtensionConfig::stdio("gptr", "fixture-notes", "", 30u64);
+        let entry = crate::config::ExtensionEntry {
+            enabled: true,
+            config: config.clone(),
+        };
+        rows.insert("gptr".into(), serde_yaml::to_value(entry).unwrap());
+        assert_eq!(single_persisted_installation(rename, &rows), Some(config));
+        rows.insert("gptragent".into(), "unknown row".into());
+        assert_eq!(single_persisted_installation(rename, &rows), None);
+    }
+
+    #[test]
     fn a_tool_name_is_renamed_only_at_its_prefix() {
         assert_eq!(current_tool_name("gptragent__r"), "gptr__r");
         assert_eq!(current_tool_name("gptragent__a__b"), "gptr__a__b");
@@ -765,16 +896,52 @@ mod tests {
     }
 
     #[test]
+    fn an_affirmative_alias_needs_one_saved_live_and_configured_implementation() {
+        let rename = rename_touching("gptr").unwrap();
+        let old = ExtensionConfig::stdio("gptragent", "fixture-notes", "", 30u64);
+        let current = ExtensionConfig::stdio("gptr", "fixture-notes", "", 30u64);
+        let other = ExtensionConfig::stdio("gptr", "fixture-other", "", 30u64);
+        assert!(roster_proves_installation(
+            rename,
+            std::slice::from_ref(&old),
+            std::slice::from_ref(&current),
+            &old
+        ));
+        assert!(!roster_proves_installation(
+            rename,
+            &[old.clone(), other.clone()],
+            std::slice::from_ref(&other),
+            &old
+        ));
+        assert!(!roster_proves_installation(
+            rename,
+            std::slice::from_ref(&old),
+            &[current, other.clone()],
+            &old
+        ));
+        assert!(!roster_proves_installation(
+            rename,
+            std::slice::from_ref(&other),
+            std::slice::from_ref(&other),
+            &old
+        ));
+        assert_eq!(tool_name_spellings("gptr__read").len(), 2);
+    }
+
+    #[test]
     fn a_judge_tests_every_spelling_of_a_tool() {
-        let names = |name: &str| -> Vec<String> {
-            tool_name_aliases(name)
-                .into_iter()
-                .map(Cow::into_owned)
-                .collect()
-        };
-        assert_eq!(names("gptr__r"), vec!["gptr__r", "gptragent__r"]);
-        assert_eq!(names("gptragent__r"), vec!["gptr__r", "gptragent__r"]);
-        assert_eq!(names("developer__shell"), vec!["developer__shell"]);
-        assert_eq!(names("shell"), vec!["shell"]);
+        assert_eq!(tool_name_aliases("gptr__r"), vec!["gptr__r"]);
+        APPROVAL_IDENTITIES.sync_scope(vec!["gptr"], || {
+            let names = |name: &str| -> Vec<String> {
+                tool_name_aliases(name)
+                    .into_iter()
+                    .map(Cow::into_owned)
+                    .collect()
+            };
+            assert_eq!(names("gptr__r"), vec!["gptr__r", "gptragent__r"]);
+            assert_eq!(names("gptragent__r"), vec!["gptr__r", "gptragent__r"]);
+            assert_eq!(names("developer__shell"), vec!["developer__shell"]);
+            assert_eq!(names("shell"), vec!["shell"]);
+        });
     }
 }

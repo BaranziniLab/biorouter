@@ -14,13 +14,21 @@ pub async fn remove_configured_extension(
     sessions: &SessionManager,
     purge_files: bool,
 ) -> Result<bool> {
-    let entry = entry_for_removal(name)?;
-    let purge_files = purge_files && entry.is_some();
-    remove_selected(name, sessions, entry, purge_files).await
+    let _lease = super::transaction::acquire_package_lease(name)?;
+    let Some(entry) = entry_for_removal(name)? else {
+        let key = crate::config::extensions::name_to_key(name);
+        if cleanup_pending(&key)? {
+            complete_cleanup(sessions, name, &key).await?;
+            return Ok(true);
+        }
+        return Ok(false);
+    };
+    remove_selected(name, sessions, Some(entry), purge_files).await
 }
 
 /// A bundle can exist on disk even when its configuration has already gone.
 pub async fn uninstall_package(name: &str, sessions: &SessionManager) -> Result<()> {
+    let _lease = super::transaction::acquire_package_lease(name)?;
     remove_selected(name, sessions, entry_for_removal(name)?, true).await?;
     Ok(())
 }
@@ -31,8 +39,24 @@ async fn remove_selected(
     entry: Option<crate::config::ExtensionEntry>,
     purge_files: bool,
 ) -> Result<bool> {
+    let key = entry
+        .as_ref()
+        .map(|entry| entry.config.key())
+        .unwrap_or_else(|| crate::config::extensions::name_to_key(name));
+    let recorded_here = entry.is_some() && !cleanup_pending(&key)?;
+    if recorded_here {
+        mark_cleanup(&key)?;
+    }
     let staged = if purge_files {
-        stage_bundle(name)?
+        match stage_bundle(name, entry.as_ref()) {
+            Ok(staged) => staged,
+            Err(error) => {
+                if recorded_here {
+                    clear_cleanup(&key)?;
+                }
+                return Err(error);
+            }
+        }
     } else {
         None
     };
@@ -44,6 +68,7 @@ async fn remove_selected(
                 let error = result.err().map(anyhow::Error::from).unwrap_or_else(|| {
                     anyhow::anyhow!("The extension configuration changed before removal")
                 });
+                let marker = recorded_here.then(|| clear_cleanup(&key)).transpose();
                 if let Some((target, staging)) = staged {
                     let retained = staging.keep();
                     let package = retained.join("package");
@@ -58,20 +83,22 @@ async fn remove_selected(
                         );
                     }
                 }
+                marker?;
                 return Err(error);
             }
         }
     } else {
         false
     };
-    let key = entry
-        .as_ref()
-        .map(|entry| entry.config.key())
-        .unwrap_or_else(|| crate::config::extensions::name_to_key(name));
     let display = entry
         .map(|entry| entry.config.name())
         .unwrap_or_else(|| name.to_owned());
-    let (_, mut problems) = finish_extension_removal(sessions, &display, &key).await;
+    let mut problems = Vec::new();
+    if removed || cleanup_pending(&key)? {
+        if let Err(error) = complete_cleanup(sessions, &display, &key).await {
+            problems.push(error.to_string());
+        }
+    }
     if let Some((_, staged)) = staged {
         let path = staged.path().to_path_buf();
         if let Err(error) = staged.close() {
@@ -87,10 +114,72 @@ async fn remove_selected(
     Ok(removed)
 }
 
-fn stage_bundle(name: &str) -> Result<Option<(std::path::PathBuf, tempfile::TempDir)>> {
+// A retry may clean only an installation whose removal was actually begun.
+// The marker has no endpoint, environment, permission or credential contents.
+fn cleanup_marker(key: &str) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    crate::config::paths::Paths::in_config_dir("extension-removal-cleanup")
+        .join(format!("{:x}", Sha256::digest(key.as_bytes())))
+}
+
+fn cleanup_pending(key: &str) -> std::io::Result<bool> {
+    cleanup_marker(key).try_exists()
+}
+
+fn mark_cleanup(key: &str) -> std::io::Result<()> {
+    let path = cleanup_marker(key);
+    std::fs::create_dir_all(path.parent().expect("marker has a parent"))?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?
+        .sync_all()
+}
+
+fn clear_cleanup(key: &str) -> std::io::Result<()> {
+    match std::fs::remove_file(cleanup_marker(key)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+async fn complete_cleanup(sessions: &SessionManager, name: &str, key: &str) -> Result<()> {
+    let (_, problems) = finish_extension_removal(sessions, name, key).await;
+    if !problems.is_empty() {
+        bail!("{}", problems.join(", "));
+    }
+    clear_cleanup(key)?;
+    Ok(())
+}
+
+fn stage_bundle(
+    name: &str,
+    entry: Option<&crate::config::ExtensionEntry>,
+) -> Result<Option<(std::path::PathBuf, tempfile::TempDir)>> {
     super::brxt::validate_extension_name(name)?;
     let root = super::brxt::extensions_root();
-    let target = root.join(name);
+    let root = match root.canonicalize() {
+        Ok(root) => root,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let target = if let Some(entry) = entry {
+        let configured = crate::config::extensions::extension_management_entries();
+        let Some(target) = crate::agents::extension_manager_extension::removal_install_dir(
+            &entry.config.key(),
+            &entry.config,
+            Some(&root),
+            &configured,
+        )
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        target
+    } else {
+        root.join(name)
+    };
     anyhow::ensure!(
         target.parent() == Some(root.as_path()),
         "Invalid extension name"
@@ -113,6 +202,14 @@ pub(crate) async fn finish_extension_removal(
     name: &str,
     key: &str,
 ) -> (usize, Vec<String>) {
+    if let Err(error) = mark_cleanup(key) {
+        return (
+            0,
+            vec![format!(
+                "Could not record unfinished extension cleanup: {error}"
+            )],
+        );
+    }
     let configured = match raw_configured_keys() {
         Ok(keys) => keys,
         Err(error) => {
@@ -123,13 +220,25 @@ pub(crate) async fn finish_extension_removal(
         }
     };
     if configured.iter().any(|id| id == key) {
-        return (0, Vec::new());
+        return (
+            0,
+            clear_cleanup(key)
+                .err()
+                .map(|error| error.to_string())
+                .into_iter()
+                .collect(),
+        );
     }
     let choices = PermissionManager::instance().remove_extension_choices(key, &configured);
     let (updated, mut problems) =
         prune_extension_from_sessions(sessions, name, key, &configured).await;
     if let Err(error) = choices {
         problems.push(format!("could not update tool permissions: {error}"));
+    }
+    if problems.is_empty() {
+        if let Err(error) = clear_cleanup(key) {
+            problems.push(format!("Could not finish extension cleanup: {error}"));
+        }
     }
     (updated, problems)
 }
@@ -158,22 +267,50 @@ pub(crate) async fn prune_extension_from_sessions(
     config_key: &str,
     still_configured: &[String],
 ) -> (usize, Vec<String>) {
+    let sibling = crate::config::extension_renames::all_keys(config_key)
+        .into_iter()
+        .find(|id| *id != config_key && still_configured.iter().any(|key| key == id));
+    let survivor = match sibling {
+        Some(id) => match entry_for_removal(id) {
+            Ok(Some(entry)) => Some(entry),
+            Ok(None) => {
+                return (
+                    0,
+                    vec![
+                        "The surviving extension changed before its saved rosters could be checked"
+                            .to_owned(),
+                    ],
+                )
+            }
+            Err(error) => {
+                return (
+                    0,
+                    vec![format!("Could not read the surviving extension: {error}")],
+                )
+            }
+        },
+        None => None,
+    };
+    prune_extension_from_sessions_with_survivor(
+        session_manager,
+        extension_name,
+        config_key,
+        still_configured,
+        survivor.as_ref().map(|entry| &entry.config),
+    )
+    .await
+}
+
+pub(crate) async fn prune_extension_from_sessions_with_survivor(
+    session_manager: &SessionManager,
+    extension_name: &str,
+    config_key: &str,
+    still_configured: &[String],
+    survivor: Option<&ExtensionConfig>,
+) -> (usize, Vec<String>) {
     use crate::config::extension_renames::current_key;
     use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
 
-    // A roster saved before the extension was renamed names it by its old id,
-    // and is read raw here (the rewrite below keeps every other entry exactly
-    // as stored), so each side is compared by its current id. Unless another
-    // id of the extension is still configured: both ids installed is a
-    // conflict the rename move leaves alone, and removing one of them must
-    // leave the other in every saved chat, so each side is compared exactly.
-    //
-    // ⚠ And while another id stays configured, only a roster that holds BOTH
-    // ids loses the removed one. A chat saved before the rename names the
-    // original install by its old id; when an older build reinstalled that id
-    // beside the moved install and the person removes the second install, the
-    // old chat's entry is not the removed install's, and once one id is left
-    // it loads as the current id, the install it was saved with.
     let removed_key = config_key;
     let config_key = current_key(config_key);
     let ids = crate::config::extension_renames::all_keys(config_key);
@@ -181,15 +318,19 @@ pub(crate) async fn prune_extension_from_sessions(
         .iter()
         .any(|id| *id != removed_key && still_configured.iter().any(|key| key == id));
     let roster_names_it = |roster: &[ExtensionConfig], config: &ExtensionConfig| {
-        if other_id_configured {
-            config.key() == removed_key
-                && roster.iter().any(|other| {
-                    let key = other.key();
-                    key != removed_key && ids.iter().any(|id| *id == key)
-                })
-        } else {
-            current_key(&config.key()) == config_key
+        if !other_id_configured {
+            return current_key(&config.key()) == config_key;
         }
+        if config.key() != removed_key {
+            return false;
+        }
+        let paired = roster
+            .iter()
+            .any(|other| other.key() != removed_key && ids.contains(&other.key().as_str()));
+        paired
+            || !survivor.is_some_and(|survivor| {
+                crate::config::extension_renames::same_installation(config, survivor)
+            })
     };
     // For a renamed extension the prefilter looks for each id it has had,
     // since a roster may spell any of them. Any other extension has one id and

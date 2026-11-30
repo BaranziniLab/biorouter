@@ -715,7 +715,7 @@ type ElectronAPI = {
   installBrxtBundle: (
     filePath: string,
     extensionName: string,
-    registrySource?: { registryId: string; sourceUrl?: string }
+    registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string }
   ) => Promise<
     | {
         success: true;
@@ -1291,7 +1291,7 @@ const electronAPI: ElectronAPI = {
   installBrxtBundle: (
     filePath: string,
     extensionName: string,
-    registrySource?: { registryId: string; sourceUrl?: string }
+    registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string }
   ) => ipcRenderer.invoke('brxt:install', { filePath, extensionName, registrySource }),
   uninstallBrxtExtension: (extensionName: string) =>
     ipcRenderer.invoke('brxt:uninstall', { extensionName }),

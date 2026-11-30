@@ -1,3 +1,4 @@
+import { sameExtension } from '../../../utils/extensionRenames';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import kebabCase from 'lodash/kebabCase';
 import { useConfig, FixedExtensionEntry } from '../../ConfigContext';
@@ -317,7 +318,10 @@ export default function ExtensionsSection({
     handleModalClose();
 
     // Detect .brxt-installed extensions by their --directory arg pointing to extensions/
-    const config = extensionsList.find((e) => e.name === name);
+    const config =
+      selectedExtension?.name === name
+        ? selectedExtension
+        : extensionsList.find((e) => e.name === name);
     const args = config?.type === 'stdio' && Array.isArray(config.args) ? config.args : [];
     const uvArgs =
       config?.type === 'stdio' && config.cmd === 'uv'
@@ -327,14 +331,16 @@ export default function ExtensionsSection({
           : [];
     const directory = uvArgs.indexOf('--directory');
     const installDir = directory > 0 ? uvArgs[directory + 1]?.replace(/\\/g, '/') : undefined;
-    const isBrxtInstalled = uvArgs[0] === 'run' && installDir?.endsWith(`/extensions/${name}`);
+    const folder = installDir?.match(/\/extensions\/([^/]+)\/?$/)?.[1];
+    const isBrxtInstalled = uvArgs[0] === 'run' && !!folder && sameExtension(name, folder);
 
     try {
       await deleteExtension({
         name,
         removeFromConfig: async (id) => {
-          if (!isBrxtInstalled) return removeExtension(id);
-          const result = await window.electron.uninstallBrxtExtension(id);
+          const selector = config?.removalId ?? id;
+          if (!isBrxtInstalled) return removeExtension(selector);
+          const result = await window.electron.uninstallBrxtExtension(selector);
           if ('error' in result) {
             toastService.error({ title: name, msg: result.error });
             throw new Error(result.error);

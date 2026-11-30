@@ -322,17 +322,19 @@ mod tests {
     /// managed deny written for the old name denies the new one.
     #[test]
     fn a_matcher_written_for_an_old_tool_name_matches_the_renamed_tool() {
-        assert!(matcher_matches(Some("gptragent__r"), "gptr__r"));
-        assert!(matcher_matches(Some("gptragent__.*"), "gptr__inspect"));
-        assert!(matcher_matches(
-            Some("developer__shell|gptragent__r"),
-            "gptr__r"
-        ));
-        assert!(matcher_matches(Some("gptr__r"), "gptragent__r"));
-        assert!(!matcher_matches(Some("gptragent__r"), "gptr__inspect"));
-        assert!(!matcher_matches(Some("gptragent__r"), "developer__shell"));
-        assert!(!matcher_matches(Some("gptragent"), "gptr"));
-
+        assert!(!matcher_matches(Some("gptragent__r"), "gptr__r"));
+        crate::config::extension_renames::APPROVAL_IDENTITIES.sync_scope(vec!["gptr"], || {
+            assert!(matcher_matches(Some("gptragent__r"), "gptr__r"));
+            assert!(matcher_matches(Some("gptragent__.*"), "gptr__inspect"));
+            assert!(matcher_matches(
+                Some("developer__shell|gptragent__r"),
+                "gptr__r"
+            ));
+            assert!(matcher_matches(Some("gptr__r"), "gptragent__r"));
+            assert!(!matcher_matches(Some("gptragent__r"), "gptr__inspect"));
+            assert!(!matcher_matches(Some("gptragent__r"), "developer__shell"));
+            assert!(!matcher_matches(Some("gptragent"), "gptr"));
+        });
         let policy: crate::managed::settings::ManagedPolicyFile =
             serde_yaml::from_str("permissions:\n  deny: [gptragent__r]\n  allow: [gptr__r]\n")
                 .unwrap();

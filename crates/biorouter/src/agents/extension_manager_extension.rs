@@ -1204,6 +1204,20 @@ async fn delete_staged_marketplace_package(
     caller: crate::privacy::ProviderTier,
 ) -> Result<(), ExtensionManagerToolError> {
     let package = &plan.package;
+    let _lease = match crate::extension_install::transaction::acquire_package_lease(
+        &plan.package.extension_name,
+    ) {
+        Ok(lease) => lease,
+        Err(error) => {
+            return Err(restore_detached_attachment(
+                manager,
+                &plan.package.config,
+                was_attached,
+                &error.to_string(),
+            )
+            .await)
+        }
+    };
     if cancel.is_cancelled() {
         return Err(restore_detached_attachment(
             manager,
@@ -1711,7 +1725,7 @@ fn removal_provenance(
 /// than resolved to nothing: removing it would leave a tree with no
 /// configuration pointing at it, and deleting that tree would break the
 /// extension that owns it. Neither is a decision to take without saying so.
-fn removal_install_dir(
+pub(crate) fn removal_install_dir(
     config_key: &str,
     config: &ExtensionConfig,
     canonical_root: Option<&std::path::Path>,
@@ -1888,6 +1902,19 @@ async fn remove_staged_extension(
     cap: crate::privacy::CallCapability,
 ) -> Result<Value, ExtensionManagerToolError> {
     let config = &plan.entry.config;
+    let _lease =
+        match crate::extension_install::transaction::acquire_package_lease(&plan.extension_name) {
+            Ok(lease) => lease,
+            Err(error) => {
+                return Err(restore_detached_attachment(
+                    manager,
+                    &plan.entry.config,
+                    was_attached,
+                    &error.to_string(),
+                )
+                .await)
+            }
+        };
     if cancel.is_cancelled() {
         return Err(restore_detached_attachment(
             manager,
@@ -5032,13 +5059,16 @@ mod tests {
             .await
             .unwrap();
 
-        let (updated, problems) = prune_extension_from_sessions(
-            &session_manager,
-            "gptragent",
-            "gptragent",
-            &["gptr".to_owned()],
-        )
-        .await;
+        let survivor = ExtensionConfig::stdio("gptr", "uv", "gptr Agent", 30_u64);
+        let (updated, problems) =
+            crate::extension_install::removal::prune_extension_from_sessions_with_survivor(
+                &session_manager,
+                "gptragent",
+                "gptragent",
+                &["gptr".to_owned()],
+                Some(&survivor),
+            )
+            .await;
         assert_eq!(updated, 1, "{problems:?}");
         let roster = session_manager
             .get_extension_state(
@@ -5094,13 +5124,16 @@ mod tests {
             .await
             .unwrap();
 
-        let (updated, problems) = prune_extension_from_sessions(
-            &session_manager,
-            "gptragent",
-            "gptragent",
-            &["gptr".to_owned()],
-        )
-        .await;
+        let survivor = ExtensionConfig::stdio("gptr", "uv", "gptr Agent", 30_u64);
+        let (updated, problems) =
+            crate::extension_install::removal::prune_extension_from_sessions_with_survivor(
+                &session_manager,
+                "gptragent",
+                "gptragent",
+                &["gptr".to_owned()],
+                Some(&survivor),
+            )
+            .await;
         assert_eq!(updated, 0, "{problems:?}");
         let roster = session_manager
             .get_extension_state(

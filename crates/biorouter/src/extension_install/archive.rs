@@ -883,6 +883,19 @@ pub struct CheckedArchive {
     entries: Vec<ArchiveEntry>,
 }
 
+/// Package backups copy links as links, so the directory being installed must be real.
+pub(crate) fn check_package_root(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => anyhow::ensure!(
+            metadata.is_dir() && !metadata.file_type().is_symlink(),
+            "The package root must be a directory and cannot be a link"
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 impl CheckedArchive {
     /// Read and check the archive at `path`, up to [`MAX_ARCHIVE_BYTES`].
     pub fn read(path: &Path) -> Result<Self> {
@@ -995,8 +1008,17 @@ impl CheckedArchive {
     /// than the disk holds), can leave part of the archive written:
     /// [`Self::install_into`] is what callers use, and it puts the folder back.
     pub fn extract_to(&self, dest: &Path) -> Result<()> {
+        check_package_root(dest)?;
         fs::create_dir_all(dest).with_context(|| format!("creating {}", dest.display()))?;
         let root = fs::canonicalize(dest)?;
+        let parent = dest
+            .parent()
+            .context("an install folder has a parent")?
+            .canonicalize()?;
+        anyhow::ensure!(
+            root.parent() == Some(parent.as_path()),
+            "The package root must stay inside the extensions directory"
+        );
 
         // 1. Every target, before anything is written.
         let mut targets: Vec<PathBuf> = Vec::with_capacity(self.entries.len());
@@ -1088,6 +1110,7 @@ impl CheckedArchive {
     /// stands. The install transaction keeps its own copy of the same undo,
     /// because it holds it across credentials and the config write.
     pub fn install_into(&self, dest: &Path) -> Result<InstallUndo> {
+        check_package_root(dest)?;
         let parent = dest
             .parent()
             .context("an install folder has a parent folder")?;
@@ -1127,6 +1150,10 @@ pub struct InstallUndo {
 }
 
 impl InstallUndo {
+    pub fn preserve_backup(self) -> Option<PathBuf> {
+        self.backup.map(|backup| backup.keep().join("package"))
+    }
+
     /// Put the folder back as it was before the install: the copy taken
     /// before, or no folder at all. When the copy cannot be put back it is
     /// kept, and the error names where.
@@ -1637,6 +1664,18 @@ mod tests {
     /// model, which no disk in this suite does. The desktop's
     /// `extensionUpdater.test.ts` drives that layer's error through the
     /// updater.)
+    #[cfg(unix)]
+    #[test]
+    fn package_root_validation_checks_the_directory_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let ordinary = root.path().join("notes");
+        fs::create_dir(&ordinary).unwrap();
+        let link = root.path().join("linked-notes");
+        std::os::unix::fs::symlink(&ordinary, &link).unwrap();
+        assert!(check_package_root(&ordinary).is_ok());
+        assert!(check_package_root(&link).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_existing_link_onto_an_earlier_entry_is_refused_naming_both() {

@@ -50,11 +50,15 @@ import { spawn, type ChildProcess } from 'child_process';
 import AdmZip from 'adm-zip';
 import {
   extractedFileMatchesEntry,
+  checkInstalledPackageIdentity,
   installCheckedZip,
   readCheckedZipFile,
+  readCheckedZip,
+  readBoundedFile,
+  MAX_BUNDLE_BYTES,
   type CheckedZip,
 } from './utils/safeZip';
-import { installedExtensionName } from './utils/extensionRenames';
+import { installedExtensionName, sameExtension } from './utils/extensionRenames';
 import 'dotenv/config';
 import {
   checkServerStatus,
@@ -341,6 +345,8 @@ import {
 } from './utils/biorouterPaths';
 import { describeLegacyFolderNotice, legacyFolderNotice } from './utils/appFolder';
 import { fetchRegistryWithLastGood } from './utils/registryCache';
+import { acquireExtensionLease } from './utils/extensionLease';
+import { readBoundedResponse } from './utils/boundedDownload';
 import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
 import {
@@ -6737,8 +6743,7 @@ ipcMain.handle('registry:download', async (_event, { url }: { url: string }) => 
     if (!response.ok) return { error: `Download failed: HTTP ${response.status}` };
 
     const MAX_SIZE = 200 * 1024 * 1024; // 200MB ceiling
-    const buf = Buffer.from(await response.arrayBuffer());
-    if (buf.length > MAX_SIZE) return { error: 'Download too large.' };
+    const buf = await readBoundedResponse(response, MAX_SIZE);
 
     // ⚠ The nonce names the DIRECTORY, not the file: the daemon's importer
     // reads this filename's stem as the package id for an archive that declares
@@ -6917,7 +6922,7 @@ ipcMain.handle(
        * daemon then falls back to the config-name join, which is the behaviour
        * that shipped before this task.
        */
-      registrySource?: { registryId: string; sourceUrl?: string };
+      registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string };
     }
   ) => {
     try {
@@ -6955,7 +6960,11 @@ ipcMain.handle(
       // since, or names another extension) is refused before anything is
       // written. The manifest checked here is returned, and the modal writes
       // the config entry from it, not from the earlier validation's.
-      const checked = readCheckedZipFile(filePath);
+      const bytes = readBoundedFile(filePath, MAX_BUNDLE_BYTES, 'bundle');
+      const checked = readCheckedZip(bytes);
+      const bundleSha256 = registrySource?.registryId
+        ? crypto.createHash('sha256').update(bytes).digest('hex')
+        : undefined;
       const manifest = checkedBrxtManifest(checked);
       if (installedExtensionName(String(manifest.name)) !== extensionName) {
         return {
@@ -6966,50 +6975,70 @@ ipcMain.handle(
       // Written from the checked map and read back, and a refusal, a write
       // the disk refuses or a failed `uv sync` below puts the folder back as
       // it was (`installCheckedZip`), as the daemon's installers do.
-      const undo = await installCheckedZip(checked, installDir);
+      if (
+        registrySource?.expectedExtension &&
+        !sameExtension(String(manifest.name), registrySource.expectedExtension)
+      ) {
+        return { error: 'The bundle does not match the selected marketplace extension.' };
+      }
+      const claimedNames = [String(manifest.name)];
+      if (registrySource?.expectedExtension) claimedNames.push(registrySource.expectedExtension);
+      const lease = await acquireExtensionLease(
+        extensionName,
+        registrySource?.registryId,
+        claimedNames
+      );
       try {
-        // The updater later reads the file on disk: the same bytes.
-        if (!extractedFileMatchesEntry(checked, installDir, 'manifest.json')) {
-          throw new Error(
-            'the manifest.json the bundle left on disk is not the one that was read, so another of its entries names the same file'
-          );
-        }
-        await buildInstalledEnvironment(installDir);
-      } catch (err) {
+        checkInstalledPackageIdentity(installDir, extensionName);
+        const undo = await installCheckedZip(checked, installDir, lease.check);
         try {
-          await undo.restore();
-        } catch (undoError) {
-          throw new Error(`${(err as Error).message}; ${(undoError as Error).message}`);
+          // The updater later reads the file on disk: the same bytes.
+          if (!extractedFileMatchesEntry(checked, installDir, 'manifest.json')) {
+            throw new Error(
+              'the manifest.json the bundle left on disk is not the one that was read, so another of its entries names the same file'
+            );
+          }
+          await buildInstalledEnvironment(installDir);
+        } catch (err) {
+          try {
+            lease.check();
+            await undo.restore();
+          } catch (undoError) {
+            throw new Error(`${(err as Error).message}; ${(undoError as Error).message}`);
+          }
+          throw err;
         }
-        throw err;
-      }
-      await undo.finish();
+        lease.check();
+        await undo.finish();
 
-      // Issue #56 Task 43 (DR-23). AFTER the bundle is on disk and its venv
-      // built, because a record for an install that then failed would claim a
-      // provenance no config entry has. Never fatal: losing the record costs
-      // the rename protection, whereas failing here costs the user the
-      // extension they just installed.
-      if (registrySource?.registryId) {
-        const recorded = recordExtensionProvenance({
-          extensionName,
-          registryId: registrySource.registryId,
-          // The rename-proof half: `installDir` is what the stdio config's
-          // `--directory` argument will point at, and a later rename of the
-          // config entry cannot move it without breaking the extension.
-          installDir,
-          sourceUrl: registrySource.sourceUrl,
-          bundlePath: filePath,
-        });
-        if (!recorded) {
-          log.warn(
-            `[brxt] could not record provenance for ${extensionName}; its privacy tier will ` +
-              `fall back to the config-name join and a local rename would lose it`
-          );
+        // Issue #56 Task 43 (DR-23). AFTER the bundle is on disk and its venv
+        // built, because a record for an install that then failed would claim a
+        // provenance no config entry has. Never fatal: losing the record costs
+        // the rename protection, whereas failing here costs the user the
+        // extension they just installed.
+        if (registrySource?.registryId) {
+          const recorded = recordExtensionProvenance({
+            extensionName,
+            registryId: registrySource.registryId,
+            // The rename-proof half: `installDir` is what the stdio config's
+            // `--directory` argument will point at, and a later rename of the
+            // config entry cannot move it without breaking the extension.
+            installDir,
+            sourceUrl: registrySource.sourceUrl,
+            bundleSha256,
+          });
+          if (!recorded) {
+            log.warn(
+              `[brxt] could not record provenance for ${extensionName}; its privacy tier will ` +
+                `fall back to the config-name join and a local rename would lose it`
+            );
+          }
         }
-      }
 
-      return { success: true, installDir, manifest };
+        return { success: true, installDir, manifest };
+      } finally {
+        await lease.release();
+      }
     } catch (err) {
       return { error: `Installation failed: ${(err as Error).message}` };
     }

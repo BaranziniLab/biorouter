@@ -16,6 +16,7 @@ import AdmZip from 'adm-zip';
 import zlib from 'node:zlib';
 import {
   checkZipEntryNames,
+  safeExtractZip,
   MAX_BUNDLE_BYTES,
   readCheckedZip,
   readCheckedZipFile,
@@ -329,3 +330,20 @@ describe('the reader bounds', () => {
     expect((refusal as ZipEntryRefusal).code).toBe('long-name');
   });
 });
+
+it.skipIf(process.platform === 'win32')(
+  'refuses a linked package root before opening entries',
+  () => {
+    const dir = tempDir();
+    try {
+      const destination = path.join(dir, 'package');
+      fs.mkdirSync(path.join(dir, 'notes'));
+      fs.symlinkSync(path.join(dir, 'notes'), destination, 'dir');
+      expect(() => safeExtractZip(readCheckedZip(new AdmZip()), destination)).toThrow(
+        /package root/i
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+);

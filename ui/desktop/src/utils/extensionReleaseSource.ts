@@ -244,6 +244,7 @@ function isHttpsUrl(value: unknown): value is string {
 export async function chooseExtensionRelease(options: {
   /** The folder's name under `extensions/`. */
   folderName: string;
+  hasRenamedSibling?: boolean;
   manifest: InstalledManifest;
   /** The BAAM catalogue (`registry.json`), or null when none could be read. */
   registry: unknown;
@@ -251,7 +252,7 @@ export async function chooseExtensionRelease(options: {
 }): Promise<ReleaseDecision> {
   const { folderName, manifest, registry, fetchJson } = options;
 
-  if (isRenamedAway(folderName)) {
+  if (isRenamedAway(folderName) && options.hasRenamedSibling) {
     return {
       kind: 'skip',
       reason: `${folderName} was renamed to ${currentExtensionKey(folderName)}; Biorouter moves it before it is updated`,

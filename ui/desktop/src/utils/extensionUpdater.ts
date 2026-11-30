@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
+import { currentExtensionKey, isRenamedAway } from './extensionRenames';
+import { acquireExtensionLease, type ExtensionLease } from './extensionLease';
+import { readBoundedResponse } from './boundedDownload';
 /**
  * extensionUpdater.ts
  *
@@ -22,9 +26,11 @@ import * as fs from 'fs/promises';
 import { createHash } from 'crypto';
 import { BrowserWindow } from 'electron';
 import {
+  checkPackageRoot,
   ExtractedFileMismatch,
   extractedFileMatchesEntry,
   readCheckedZip,
+  readBoundedFile,
   safeExtractZip,
   type CheckedZip,
 } from './safeZip';
@@ -173,12 +179,6 @@ async function fetchJson<T>(url: string, timeoutMs = 15000): Promise<T> {
  */
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
-function tooLarge(maxBytes: number): Error {
-  return new Error(
-    `The download is larger than ${Math.round(maxBytes / (1024 * 1024))} MB, more than any extension bundle needs. Nothing was changed.`
-  );
-}
-
 /**
  * Download a URL into memory, tracking progress, refusing more than `maxBytes`:
  * by the stated size before reading, and by the bytes received while reading,
@@ -194,30 +194,7 @@ export async function downloadBytes(
   });
   if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
 
-  const total = Number(res.headers.get('content-length') || 0);
-  if (total > maxBytes) {
-    await res.body?.cancel().catch(() => {});
-    throw tooLarge(maxBytes);
-  }
-  let received = 0;
-  const chunks: Uint8Array[] = [];
-
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('No response body');
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    received += value.length;
-    if (received > maxBytes) {
-      await reader.cancel().catch(() => {});
-      throw tooLarge(maxBytes);
-    }
-    chunks.push(value);
-    if (total > 0) onProgress(Math.round((received / total) * 100));
-  }
-
-  return Buffer.concat(chunks);
+  return readBoundedResponse(res, maxBytes, onProgress);
 }
 
 /**
@@ -269,7 +246,9 @@ async function scanInstalledExtensions(): Promise<InstalledExtension[]> {
       if (!entry.isDirectory()) continue;
       const manifestPath = path.join(extensionsDir, entry.name, 'manifest.json');
       try {
-        const raw = await fs.readFile(manifestPath, 'utf8');
+        const raw = readBoundedFile(manifestPath, 1024 * 1024, 'installed manifest', true).toString(
+          'utf8'
+        );
         const manifest = JSON.parse(raw) as ExtensionManifest;
         // No repository is needed for an extension BAAM lists: its row says
         // where releases come from. `chooseExtensionRelease` skips an unlisted
@@ -303,6 +282,11 @@ async function checkExtensionUpdate(
   try {
     decision = await chooseExtensionRelease({
       folderName,
+      hasRenamedSibling:
+        isRenamedAway(folderName) &&
+        (await fs.readdir(path.dirname(installDir))).some(
+          (name) => name.toLowerCase() === currentExtensionKey(folderName)
+        ),
       manifest,
       registry,
       fetchJson: (url) => fetchJson<unknown>(url),
@@ -359,6 +343,7 @@ async function applyUpdate(
 ): Promise<boolean> {
   let backupRoot: string | undefined;
   let backupDir: string | undefined;
+  let lease: ExtensionLease | undefined;
   let backupReady = false;
   let retainBackup = false;
   let error: string | undefined;
@@ -399,15 +384,36 @@ async function applyUpdate(
     } catch (err) {
       throw new BundleRefusal(`${(err as Error).message}. Nothing was changed.`);
     }
-    const mismatch = checkBundleManifest(
-      info.installed,
-      readBundleManifest(checked),
-      info.latestVersion
-    );
+    const candidate = readBundleManifest(checked);
+    const mismatch = checkBundleManifest(info.installed, candidate, info.latestVersion);
     if (mismatch) throw new BundleRefusal(`${mismatch} Nothing was changed.`);
 
     // Keep the backup nested so a surviving backup cannot be scanned as an
     // installed extension. Build at the stable path: venv launchers embed it.
+    lease = await acquireExtensionLease(path.basename(info.installDir), undefined, [
+      (candidate as ExtensionManifest).name,
+    ]);
+    checkPackageRoot(info.installDir);
+    const current = JSON.parse(
+      readBoundedFile(
+        path.join(info.installDir, 'manifest.json'),
+        1024 * 1024,
+        'installed manifest',
+        true
+      ).toString('utf8')
+    ) as ExtensionManifest;
+    if (
+      isRenamedAway(path.basename(info.installDir)) &&
+      (await fs.readdir(path.dirname(info.installDir))).some(
+        (name) => name.toLowerCase() === currentExtensionKey(info.name)
+      )
+    ) {
+      throw new Error(
+        'Both extension names are installed. Resolve their identities before updating.'
+      );
+    }
+    if (!isDeepStrictEqual(current, info.installed))
+      throw new Error('The installed extension changed before the update.');
     backupRoot = await fs.mkdtemp(path.join(path.dirname(info.installDir), '.update-'));
     backupDir = path.join(backupRoot, 'package');
     await fs.cp(info.installDir, backupDir, { recursive: true, verbatimSymlinks: true });
@@ -446,11 +452,13 @@ async function applyUpdate(
         `exited with status ${uvResult.code}`;
       throw new Error(`uv sync failed: ${detail}`);
     }
+    lease.check();
   } catch (err) {
     error = (err as Error).message;
     if (err instanceof BundleRefusal) refusedReleases.add(refusalKey(info.installDir, info.sha256));
     if (backupReady && backupDir) {
       try {
+        lease?.check();
         await fs.rm(info.installDir, { recursive: true, force: true });
         await fs.rename(backupDir, info.installDir);
       } catch (restoreError) {
@@ -466,6 +474,8 @@ async function applyUpdate(
         /* best-effort cleanup: the backup dir may already be gone */
       }
     }
+
+    await lease?.release();
   }
 
   if (error !== undefined) {

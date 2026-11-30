@@ -3597,6 +3597,9 @@ export type ExtensionQuery = {
 
 export type ExtensionResponse = {
     extensions: Array<ExtensionEntry>;
+    removal_ids?: {
+        [key: string]: string;
+    };
     warnings?: Array<string>;
 };
 

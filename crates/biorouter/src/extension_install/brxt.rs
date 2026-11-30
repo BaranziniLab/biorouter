@@ -352,6 +352,36 @@ fn cryptography_built_from_source(stderr: &str) -> bool {
 }
 
 /// `~/.config/biorouter/extensions/`.
+pub fn check_installed_identity(dir: &Path, expected: &str) -> Result<()> {
+    use std::io::Read;
+    super::archive::check_package_root(dir)?;
+    let path = dir.join("manifest.json");
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+        Ok(meta) => anyhow::ensure!(
+            meta.is_file() && !meta.file_type().is_symlink(),
+            "The installed package manifest cannot be verified"
+        ),
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path)?
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut data)?;
+    anyhow::ensure!(
+        data.len() <= 1024 * 1024,
+        "The installed package manifest is too large"
+    );
+    let manifest: serde_json::Value = serde_json::from_slice(&data)?;
+    anyhow::ensure!(
+        manifest["name"]
+            .as_str()
+            .is_some_and(|name| crate::extension_rename::is_same_extension(name, expected)),
+        "A different package occupies this install directory"
+    );
+    Ok(())
+}
+
 pub fn extensions_root() -> PathBuf {
     crate::config::paths::Paths::config_dir().join("extensions")
 }

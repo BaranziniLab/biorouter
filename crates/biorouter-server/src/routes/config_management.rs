@@ -37,6 +37,8 @@ use utoipa::ToSchema;
 #[derive(Serialize, ToSchema)]
 pub struct ExtensionResponse {
     pub extensions: Vec<ExtensionEntry>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub removal_ids: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -1310,10 +1312,11 @@ pub async fn read_config(
     )
 )]
 pub async fn get_extensions() -> Result<Json<ExtensionResponse>, StatusCode> {
-    let extensions = biorouter::config::extensions::extension_management_entries();
+    let (extensions, removal_ids) = biorouter::config::extensions::management_inventory();
     let warnings = biorouter::config::get_warnings();
     Ok(Json(ExtensionResponse {
         extensions,
+        removal_ids,
         warnings,
     }))
 }
@@ -1337,10 +1340,11 @@ pub async fn add_extension(
 
     let is_update = extensions.iter().any(|e| e.config.key() == key);
 
-    biorouter::config::set_extension(ExtensionEntry {
+    biorouter::config::extensions::try_set_extension(ExtensionEntry {
         enabled: extension_query.enabled,
         config: extension_query.config,
-    });
+    })
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if is_update {
         Ok(Json(format!("Updated extension {}", extension_query.name)))

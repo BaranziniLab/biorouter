@@ -148,9 +148,16 @@ async fn deleting_either_configured_id_prunes_choices_and_preserves_the_other_ro
             .unwrap();
         let inventory: serde_json::Value = serde_json::from_slice(&inventory).unwrap();
         let listed = inventory["extensions"].as_array().unwrap();
-        assert!(listed.iter().any(|entry| entry["name"] == remaining));
-        assert!(!listed.iter().any(|entry| entry["name"] == removed));
+        assert!(listed.iter().any(|entry| entry["name"] == "gptr"));
+        assert!(!listed.iter().any(|entry| entry["name"] == "gptragent"));
+        assert_eq!(
+            inventory["removal_ids"]["gptr"].as_str().unwrap_or("gptr"),
+            remaining
+        );
 
+        biorouter::extension_rename::migrate_on_start();
+        let selected = biorouter::config::extensions::get_extension_entry_by_name("gptr").unwrap();
+        biorouter::config::extensions::try_set_extension(selected).unwrap();
         let retry = if package {
             let body = serde_json::json!({"extensionName": removed}).to_string();
             biorouter_server::routes::shell::routes(app.clone())
@@ -238,4 +245,119 @@ async fn a_failed_permission_write_restores_the_staged_package() {
             .unwrap(),
         entries
     );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn single_entry_chats_follow_the_surviving_implementation() {
+    let app = AppState::new().await.unwrap();
+    let sessions = app.session_manager();
+    for (removed, survivor) in [("gptr", "gptragent"), ("gptragent", "gptr")] {
+        let office = ExtensionConfig::stdio(removed, "fixture-office", "", 30u64);
+        let library = ExtensionConfig::stdio(survivor, "fixture-library", "", 30u64);
+        let rows: BTreeMap<_, _> = [&office, &library]
+            .into_iter()
+            .map(|c| {
+                (
+                    c.key(),
+                    ExtensionEntry {
+                        enabled: false,
+                        config: c.clone(),
+                    },
+                )
+            })
+            .collect();
+        Config::global().set_param("extensions", rows).unwrap();
+        assert!(biorouter::extension_rename::check_package_target(remaining, removed).is_err());
+        assert!(biorouter::extension_rename::check_package_target(remaining, remaining).is_ok());
+        let historical = ExtensionConfig::stdio(removed, "fixture-library", "", 30u64);
+        let mut saved = Vec::new();
+        for (extension, keep) in [(&office, false), (&library, true), (&historical, true)] {
+            let chat = sessions
+                .create_session(
+                    std::env::temp_dir(),
+                    "single entry".to_owned(),
+                    SessionType::User,
+                )
+                .await
+                .unwrap();
+            let data = EnabledExtensionsState::new(vec![extension.clone()])
+                .to_value()
+                .unwrap();
+            sessions
+                .update_extension_state(
+                    &chat.id,
+                    EnabledExtensionsState::EXTENSION_NAME,
+                    EnabledExtensionsState::VERSION,
+                    |_| Ok(data),
+                )
+                .await
+                .unwrap();
+            saved.push((chat.id, keep));
+        }
+        assert!(
+            biorouter::extension_install::removal::remove_configured_extension(
+                removed, sessions, false
+            )
+            .await
+            .unwrap()
+        );
+        for (id, keep) in saved {
+            let data = sessions
+                .get_extension_state(
+                    &id,
+                    EnabledExtensionsState::EXTENSION_NAME,
+                    EnabledExtensionsState::VERSION,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let roster: EnabledExtensionsState = serde_json::from_value(data).unwrap();
+            assert_eq!(roster.extensions.len(), usize::from(keep));
+        }
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_missing_installation_leaves_workflow_only_records_intact() {
+    let app = AppState::new().await.unwrap();
+    let sessions = app.session_manager();
+    let id = "workflow-example";
+    let c = ExtensionConfig::stdio(id, "fixture-notes", "", 30u64);
+    let chat = sessions
+        .create_session(std::env::temp_dir(), id.to_owned(), SessionType::User)
+        .await
+        .unwrap();
+    let data = EnabledExtensionsState::new(vec![c]).to_value().unwrap();
+    sessions
+        .update_extension_state(
+            &chat.id,
+            EnabledExtensionsState::EXTENSION_NAME,
+            EnabledExtensionsState::VERSION,
+            |_| Ok(data.clone()),
+        )
+        .await
+        .unwrap();
+    let permissions = PermissionManager::instance();
+    permissions.update_user_permission("workflow-example__read", PermissionLevel::NeverAllow);
+    assert!(
+        !biorouter::extension_install::removal::remove_configured_extension(id, sessions, true)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        permissions.get_user_permission("workflow-example__read"),
+        Some(PermissionLevel::NeverAllow)
+    );
+    let saved = sessions
+        .get_extension_state(
+            &chat.id,
+            EnabledExtensionsState::EXTENSION_NAME,
+            EnabledExtensionsState::VERSION,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved, data);
 }

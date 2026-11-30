@@ -791,6 +791,52 @@ impl ExtensionState for EnabledExtensionsState {
     /// install folder follows a completed move
     /// ([`crate::config::extension_renames::project_configs`]). The row is not
     /// rewritten here; the next roster write stores what it read.
+    fn to_value(&self) -> Result<Value> {
+        let mut value = serde_json::to_value(self)?;
+        if let Some(entries) = value.get_mut("extensions").and_then(Value::as_array_mut) {
+            for rename in crate::config::extension_renames::renames() {
+                if !self.extensions.iter().any(|entry| entry.key() == rename.to) {
+                    continue;
+                }
+                let rows = match crate::config::Config::global()
+                    .get_persisted_param::<serde_yaml::Mapping>("extensions")
+                {
+                    Ok(rows) => rows,
+                    Err(crate::config::ConfigError::NotFound(_)) => serde_yaml::Mapping::new(),
+                    Err(error) => return Err(error.into()),
+                };
+                let known =
+                    crate::config::extension_renames::single_persisted_installation(rename, &rows);
+                let use_legacy_id = !self
+                    .extensions
+                    .iter()
+                    .any(|entry| entry.key() == rename.from)
+                    && crate::extension_rename::surviving_id(rename).as_deref()
+                        != Some(rename.to.as_str());
+                for (entry, serialized) in self.extensions.iter().zip(entries.iter_mut()) {
+                    if entry.key() != rename.to {
+                        continue;
+                    }
+                    if use_legacy_id
+                        && known.as_ref().is_some_and(|known| {
+                            crate::config::extension_renames::same_installation(entry, known)
+                        })
+                    {
+                        serialized["name"] = Value::String(rename.from.clone());
+                    } else {
+                        // An unrelated workflow endpoint cannot inherit the machine install's id.
+                        // Its exact current id must still be private to a client predating the rename.
+                        crate::extension_rename::record_identity_if_missing(
+                            &crate::extension_rename::ProvenanceFile,
+                            entry,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(value)
+    }
+
     fn from_value(value: &Value) -> Result<Self> {
         let mut state: Self = serde_json::from_value(value.clone()).map_err(|e| {
             anyhow::anyhow!(

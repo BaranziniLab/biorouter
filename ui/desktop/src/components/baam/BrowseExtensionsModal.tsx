@@ -141,7 +141,13 @@ export default function BrowseExtensionsModal({
           kind: 'marketplace',
           // Issue #56 Task 43 (DR-23): the registry `id` exists only here, and
           // the install that has to record it happens one component away.
-          registrySource: { registryId: pending.entry.id, sourceUrl: pending.entry.download },
+          registrySource: {
+            registryId: pending.entry.id,
+            sourceUrl: pending.entry.download,
+            ...(pending.entry.extension_name && {
+              expectedExtension: pending.entry.extension_name,
+            }),
+          },
           entry: {
             name: pending.entry.name,
             organization: pending.entry.organization,

@@ -11,7 +11,6 @@ biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 use biorouter::agents::ExtensionConfig;
 use biorouter::config::extensions::{
@@ -213,93 +212,53 @@ fn assert_loads_as_gptr(when: &str) {
     assert!(extension_entry_is_persisted("gptr"), "{when}");
 }
 
-fn assert_moved() {
-    assert_eq!(stored_keys(), ["gptr"]);
-    let entry = get_extension_entry_by_name("gptr").unwrap();
-    assert_eq!(folder_arg(&entry.config), new_dir());
-    assert!(!old_dir().exists());
-    assert!(new_dir().join(".venv/marker").is_file());
-
-    let record = extension_provenance_for_key("gptr").expect("the record moved");
-    assert_eq!(record.registry_id, "gptragent");
-    assert_eq!(
-        record.install_dir.as_deref(),
-        Some(new_dir().display().to_string().as_str())
-    );
-    assert!(extension_provenance_for_key("gptragent").is_none());
-    assert_eq!(
-        marketplace_installs_for_registry_id("gptragent").len(),
-        1,
-        "a marketplace uninstall finds exactly one package"
-    );
-    let journals = std::fs::read_dir(journal_dir())
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(journals, 0, "a finished move leaves no journal");
+fn assert_old_reader_launches_from(path: &Path) {
+    let raw: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(config_file()).unwrap()).unwrap();
+    let entry: ExtensionEntry =
+        serde_yaml::from_value(raw["extensions"]["gptragent"].clone()).unwrap();
+    assert_eq!(entry.config.key(), "gptragent");
+    assert!(!stored_keys().iter().any(|key| key == "gptr"));
+    assert_eq!(folder_arg(&entry.config), path);
+    assert!(path.join(".venv/marker").is_file());
 }
 
-#[cfg(unix)]
-fn wait_for_resync_in(dir: &Path) {
-    let wanted = dir.canonicalize().unwrap();
-    let log = sandbox().join("uv-sync.log");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let synced = std::fs::read_to_string(&log)
-            .unwrap_or_default()
-            .lines()
-            .any(|line| Path::new(line) == wanted);
-        if synced {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the moved environment was never rebuilt in {}",
-            wanted.display()
-        );
-        std::thread::sleep(Duration::from_millis(50));
+#[tokio::test]
+async fn daemon_start_preserves_an_old_install_and_its_authorized_launch() {
+    let _serial = SERIAL.lock().await;
+    reset();
+    install_old();
+    let before = std::fs::read(config_file()).unwrap();
+    for _ in 0..2 {
+        migrate_on_start();
+        assert_loads_as_gptr("current reader");
+        assert_old_reader_launches_from(&old_dir());
+        assert!(!new_dir().exists());
+        assert!(!sandbox().join("uv-sync.log").exists());
+        assert_eq!(std::fs::read(config_file()).unwrap(), before);
+        assert_eq!(marketplace_installs_for_registry_id("gptragent").len(), 1);
     }
 }
 
 #[tokio::test]
-async fn the_daemon_start_moves_an_old_install_once_and_every_reader_follows() {
-    let _serial = SERIAL.lock().await;
-    reset();
-    install_old();
-    assert_loads_as_gptr("before the move");
-
-    migrate_on_start();
-    assert_moved();
-    assert_loads_as_gptr("after the move");
-    #[cfg(unix)]
-    wait_for_resync_in(&new_dir());
-
-    let before = std::fs::read(config_file()).unwrap();
-    migrate_on_start();
-    assert_eq!(
-        std::fs::read(config_file()).unwrap(),
-        before,
-        "every start after the first writes nothing"
-    );
-    assert_moved();
-}
-
-#[tokio::test]
-async fn a_start_interrupted_after_any_step_keeps_running_and_finishes_next_time() {
+async fn startup_recovers_the_durable_launch_at_every_prior_journal_phase_without_building() {
     let _serial = SERIAL.lock().await;
     for phase in Phase::ALL {
         reset();
         install_old();
         let outcomes = migrate_stopping_after(&MigrationEnv::global(), phase);
-        let outcome = outcomes
+        assert!(outcomes
             .iter()
-            .find(|(rename, _)| rename.from == "gptragent")
-            .map(|(_, outcome)| outcome.clone());
-        assert_eq!(outcome, Some(RenameOutcome::Stopped(phase)));
-        assert_loads_as_gptr(&format!("stopped after {phase:?}"));
-
+            .any(|(_, outcome)| *outcome == RenameOutcome::Stopped(phase)));
+        let active_path = if old_dir().exists() {
+            old_dir()
+        } else {
+            new_dir()
+        };
         migrate_on_start();
-        assert_moved();
-        assert_loads_as_gptr(&format!("finished after {phase:?}"));
+        assert_old_reader_launches_from(&active_path);
+        assert_loads_as_gptr(&format!("recovered after {phase:?}"));
+        assert!(!sandbox().join("uv-sync.log").exists());
     }
 }
 
@@ -321,8 +280,8 @@ async fn an_entry_written_under_the_old_id_is_the_current_entry() {
         config: rewritten,
     });
     let keys = stored_keys();
-    assert!(keys.iter().any(|key| key == "gptr"), "{keys:?}");
-    assert!(!keys.iter().any(|key| key == "gptragent"), "{keys:?}");
+    assert!(keys.iter().any(|key| key == "gptragent"), "{keys:?}");
+    assert!(!keys.iter().any(|key| key == "gptr"), "{keys:?}");
     let entry = get_extension_entry_by_name("gptr").unwrap();
     assert!(!entry.enabled);
     let ExtensionConfig::Stdio { name, timeout, .. } = &entry.config else {
@@ -331,33 +290,48 @@ async fn an_entry_written_under_the_old_id_is_the_current_entry() {
     assert_eq!((name.as_str(), *timeout), ("gptr", Some(42)));
     assert_eq!(
         folder_arg(&entry.config),
-        new_dir(),
-        "an old folder argument follows the moved folder"
+        old_dir(),
+        "the original working launch directory stays in use"
     );
 }
 
-/// A local install records no marketplace provenance, and a build older than
-/// the rename knows `gptragent` but not `gptr`. Once an entry says `gptr`, a
-/// record keyed `gptr` naming the old registry id is what keeps it private in
-/// such a build (`extension_rename::identity_record`).
-fn assert_carries_a_record_an_older_build_reads() {
-    let record = extension_provenance_for_key("gptr").expect("a record keyed by the current id");
-    assert_eq!(record.registry_id, "gptragent");
+fn assert_old_reader_private_without_marketplace_receipt() {
+    let raw: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(config_file()).unwrap()).unwrap();
     assert_eq!(
-        record.install_dir.as_deref(),
-        Some(new_dir().display().to_string().as_str())
+        raw["extensions"]["gptragent"]["name"].as_str(),
+        Some("gptragent")
     );
-    assert_eq!(record.source_url, None);
-    assert!(
-        marketplace_installs_for_registry_id("gptragent").is_empty(),
-        "a local install is never taken for a marketplace package"
-    );
+    assert!(marketplace_installs_for_registry_id("gptragent").is_empty());
+}
+
+#[tokio::test]
+async fn a_saved_workflow_endpoint_keeps_its_own_identity_beside_a_different_install() {
+    use biorouter::session::extension_data::{EnabledExtensionsState, ExtensionState};
+    let _serial = SERIAL.lock().await;
+    reset();
+    install_old();
+    let projected = get_extension_entry_by_name("gptr").unwrap().config;
+    let known = EnabledExtensionsState::new(vec![projected])
+        .to_value()
+        .unwrap();
+    assert_eq!(known["extensions"][0]["name"], "gptragent");
+    let workflow = ExtensionConfig::stdio("gptr", "fixture-library", "", 30_u64);
+    let distinct = EnabledExtensionsState::new(vec![workflow])
+        .to_value()
+        .unwrap();
+    assert_eq!(distinct["extensions"][0]["name"], "gptr");
+    let proof = extension_provenance_for_key("gptr").unwrap();
+    assert_eq!(proof.registry_id, "gptragent");
+    assert!(proof.source_url.is_none());
+    assert_eq!(stored_keys(), ["gptragent"]);
 }
 
 /// The desktop's file install registers its entry through the daemon's config
 /// write, under the current id, with no provenance at all.
 #[tokio::test]
-async fn an_entry_written_under_the_current_id_without_a_record_is_given_one() {
+async fn a_new_local_current_name_is_private_to_older_readers_without_inventing_a_marketplace_receipt(
+) {
     let _serial = SERIAL.lock().await;
     reset();
     std::fs::create_dir_all(new_dir()).unwrap();
@@ -370,12 +344,13 @@ async fn an_entry_written_under_the_current_id_without_a_record_is_given_one() {
         enabled: true,
         config,
     });
-    assert_carries_a_record_an_older_build_reads();
+    assert_old_reader_private_without_marketplace_receipt();
 
     // Written once: a second write leaves the record as it is.
-    let first = extension_provenance_for_key("gptr").unwrap();
+    let first = extension_provenance_for_key("gptr");
     biorouter::config::extensions::set_extension_enabled("gptr", false);
-    assert_eq!(extension_provenance_for_key("gptr"), Some(first));
+    assert_eq!(extension_provenance_for_key("gptr"), first);
+    assert_old_reader_private_without_marketplace_receipt();
 }
 
 #[cfg(unix)]
@@ -417,10 +392,10 @@ mod installers {
     }
 
     /// An install saves the whole extension map, built-in entries included.
-    fn assert_gptr_stored_and_gptragent_not() {
+    fn assert_single_legacy_storage() {
         let keys = stored_keys();
-        assert!(keys.iter().any(|key| key == "gptr"), "{keys:?}");
-        assert!(!keys.iter().any(|key| key == "gptragent"), "{keys:?}");
+        assert!(keys.iter().any(|key| key == "gptragent"), "{keys:?}");
+        assert!(!keys.iter().any(|key| key == "gptr"), "{keys:?}");
     }
 
     fn args(config: &ExtensionConfig) -> Vec<String> {
@@ -442,7 +417,7 @@ mod installers {
         .await;
         assert_eq!(report.state, InstallState::Installed, "{report:?}");
         assert_eq!(report.extension_name.as_deref(), Some("gptr"));
-        assert_gptr_stored_and_gptragent_not();
+        assert_single_legacy_storage();
         let entry = get_extension_entry_by_name("gptr").unwrap();
         assert_eq!(entry.config.name(), "gptr");
         assert_eq!(
@@ -457,11 +432,11 @@ mod installers {
         );
         assert!(new_dir().join("manifest.json").is_file());
         assert!(!old_dir().exists());
-        assert_carries_a_record_an_older_build_reads();
+        assert_old_reader_private_without_marketplace_receipt();
 
         // Nothing for the daemon to move afterwards.
         migrate_on_start();
-        assert_gptr_stored_and_gptragent_not();
+        assert_single_legacy_storage();
         assert!(new_dir().join("manifest.json").is_file());
     }
 

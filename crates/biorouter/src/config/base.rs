@@ -2029,6 +2029,14 @@ impl Config {
             return Ok(serde_json::from_value(value)?);
         }
 
+        self.get_persisted_param(key)
+    }
+
+    /// Reads the file used by destructive changes and older processes.
+    pub(crate) fn get_persisted_param<T: for<'de> Deserialize<'de>>(
+        &self,
+        key: &str,
+    ) -> Result<T, ConfigError> {
         // Shared, not cloned: this reads ONE key, and the mapping is the whole
         // config file.
         let values = self.load_shared()?;

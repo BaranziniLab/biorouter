@@ -20889,6 +20889,12 @@
               "$ref": "#/components/schemas/ExtensionEntry"
             }
           },
+          "removal_ids": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "warnings": {
             "type": "array",
             "items": {

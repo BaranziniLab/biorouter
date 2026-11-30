@@ -1482,3 +1482,7 @@ describe('one resolver, and the main process reads it (#146)', () => {
     expect(resolver).toMatch(/path\.join\(sandboxRoot, 'config'\)/);
   });
 });
+
+vi.mock('./extensionLease', () => ({
+  acquireExtensionLease: async () => ({ check() {}, async release() {} }),
+}));

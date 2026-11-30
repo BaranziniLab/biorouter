@@ -1,61 +1,10 @@
-//! Moving a renamed extension's installed state to its current id, once, when
-//! the daemon starts.
+//! Storage compatibility for renamed extensions. Current clients project the
+//! runtime id, while shared configuration retains the id understood by older
+//! readers. Startup reconciles identity records under the package lease. It
+//! preserves installation directories and never builds package environments.
 //!
-//! [`crate::config::extension_renames`] is the map (`gptragent` -> `gptr`) and
-//! the read-time projection every store goes through. This module is the other
-//! half: the three stores that describe what is installed NOW are moved to the
-//! current id, so the projection has less and less to do.
-//!
-//! - the config entry in `config.yaml` (its map key, its `name`, and the
-//!   `uv run --directory <folder>` argument the installer wrote);
-//! - the install folder, `<config>/extensions/<id>`;
-//! - the provenance record in `extension-provenance.json`, keyed by the id.
-//!
-//! Saved chats, workflows, transcripts, `permission.yaml`, hooks and managed
-//! policy keep the name they were written with and are resolved when read.
-//!
-//! ⚠ **Only the daemon moves anything** (`biorouterd agent` calls
-//! [`migrate_on_start`]), like `app_folder::move_for_this_process`. The command
-//! line tool runs an unmoved install correctly through the projection, and
-//! keeping the move out of it means a newer standalone CLI never moves a folder
-//! an older desktop daemon's saved chats still point at.
-//!
-//! # The steps, and why a crash between any two of them is harmless
-//!
-//! For each rename, under both ids' install locks:
-//!
-//! 1. Fast exit when nothing names the old id: no config entry, no movable
-//!    folder, no provenance record and no journal (every start after the first).
-//! 2. Try-lock both install locks, in sorted order. Contended: an install is
-//!    running, so skip until the next start.
-//! 3. Refuse a conflict (both ids configured, both folders in use, another entry
-//!    running from the folder, an entry naming the folder in a way the move
-//!    cannot rewrite): log one warning and change nothing.
-//! 4. Write the journal `<config>/extension-renames/<from>.json`.
-//! 5. Copy the provenance record to the new id, with the moved folder as its
-//!    `install_dir` and the same registry id (registry ids never move). A local
-//!    install has none, and is given one ([`identity_record`]) so that a build
-//!    older than the rename still classifies it once the config says the new id.
-//! 6. Move the folder with one `fs::rename`, then resync its environment off the
-//!    start path (`uv sync` wrote absolute paths into the `.venv`). Only a
-//!    folder a config entry runs from moves: one no entry runs from (beside an
-//!    install already under the new id, parked at its credential step, or left
-//!    by an uninstall) is left where it is.
-//! 7. Rewrite the config entry, in one `Config::edit_values` write.
-//! 8. Retire the record under the old id.
-//! 9. Remove the journal.
-//!
-//! | Stopped after | Why it still runs, and stays private | Next start |
-//! | --- | --- | --- |
-//! | 4 | nothing moved | redo 5 to 9 |
-//! | 5 | two records, one registry id; both match | redo 6 to 9 |
-//! | 6 | the config still names the old folder, and every reader projects the path to the new one | 7 to 9 |
-//! | 7 | config names the new id; the old record is still there | 8 to 9 |
-//! | 8 | complete | remove the journal |
-//!
-//! Nothing is ever rolled back. Every step checks the state it finds, so a
-//! failed or interrupted step is simply done again, and the journal is what
-//! makes "every start after the first" exit fast only once the move is whole.
+//! The separately invoked journaled migration is available to tooling that
+//! can establish that all participating clients understand the new id.
 
 use std::path::{Path, PathBuf};
 
@@ -136,6 +85,11 @@ fn directory_arg(config: &ExtensionConfig) -> Option<&str> {
         .map(String::as_str)
 }
 
+// The older classifier joins a normalized receipt id to its exact private-name set.
+fn older_reader_recognizes(registry_id: &str, rename: &ExtensionRename) -> bool {
+    name_to_key(registry_id) == rename.from
+}
+
 /// Record [`identity_record`] for `config` when it is an entry of a renamed
 /// extension's current id that no record names yet: none keyed by the current
 /// id, and none keyed by the old id that an older build would find through
@@ -158,15 +112,22 @@ pub fn record_identity_if_missing(
     else {
         return Ok(false);
     };
-    if records.get(&key).is_some() {
-        return Ok(false);
+    if let Some(existing) = records.get(&key) {
+        if older_reader_recognizes(&existing.registry_id, rename) {
+            return Ok(false);
+        }
+        return Err(std::io::Error::other(
+            "The current extension id already has conflicting provenance",
+        ));
     }
     let folder = directory_arg(config);
     // An older build joins a record to an entry by its key or by an argument
     // EQUAL to the record's folder, so this is the string test it makes.
-    let old_record_finds_it = records
-        .get(&rename.from)
-        .is_some_and(|old| folder.is_some() && old.install_dir.as_deref() == folder);
+    let old_record_finds_it = records.get(&rename.from).is_some_and(|old| {
+        older_reader_recognizes(&old.registry_id, rename)
+            && folder.is_some()
+            && old.install_dir.as_deref() == folder
+    });
     if old_record_finds_it {
         return Ok(false);
     }
@@ -174,24 +135,122 @@ pub fn record_identity_if_missing(
     Ok(true)
 }
 
-/// [`record_identity_if_missing`] for every entry of a config write, on this
-/// process's store. Called by `config::extensions` after it saves the
-/// extensions map, because every installer and every write of the projection
-/// passes there. Never fatal: a missing record costs the older build's tier,
-/// which is logged, and failing the write would cost the extension.
-pub fn record_identities_of_renamed_installs<'a>(
-    configs: impl IntoIterator<Item = &'a ExtensionConfig>,
-) {
-    for config in configs {
-        if let Err(error) = record_identity_if_missing(&ProvenanceFile, config) {
-            tracing::warn!(
-                extension = config.key().as_str(),
-                %error,
-                "could not record where a renamed extension came from; a build older than \
-                 its rename may read it as public"
-            );
+/// A manifest can use a historical spelling only when it identifies one installation.
+pub fn check_package_target(target: &str, declared: &str) -> anyhow::Result<()> {
+    let key = name_to_key(target);
+    if key == name_to_key(declared) {
+        return Ok(());
+    }
+    anyhow::ensure!(
+        is_same_extension(target, declared),
+        "The bundle names a different extension."
+    );
+    if let Some(rename) = extension_renames::rename_touching(&key) {
+        let ids = extension_renames::raw_configured_keys()?;
+        anyhow::ensure!(!(ids.contains(&rename.from) && ids.contains(&rename.to)),
+            "Both extension names are separately configured. This bundle cannot replace the other installation.");
+    }
+    Ok(())
+}
+
+/// A current-id store entry is still visible to an older client. Keep its privacy receipt
+/// recognizable to that reader when a marketplace reinstall replaces the existing receipt.
+pub fn check_marketplace_identity(name: &str, registry_id: &str) -> anyhow::Result<()> {
+    let key = name_to_key(name);
+    if let Some(rename) = extension_renames::renames().iter().find(|r| r.to == key) {
+        if !older_reader_recognizes(registry_id, rename)
+            && crate::config::extensions::entry_for_removal(&key)?.is_some()
+        {
+            anyhow::bail!("This marketplace identity cannot preserve the privacy of an existing {key} configuration for older clients.");
         }
     }
+    Ok(())
+}
+
+pub(crate) const SURVIVORS_KEY: &str = "extension_rename_survivors";
+pub(crate) type Survivors = std::collections::BTreeMap<String, String>;
+
+pub(crate) fn survivors(values: &Mapping) -> Result<Survivors, serde_yaml::Error> {
+    let mut selected: Survivors = values
+        .get(SURVIVORS_KEY)
+        .cloned()
+        .map(serde_yaml::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    let rows = values
+        .get(EXTENSIONS_CONFIG_KEY)
+        .and_then(Value::as_mapping);
+    selected.retain(|_, id| {
+        rows.is_some_and(|rows| {
+            rows.values().any(|row| {
+                row.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| name_to_key(name) == *id)
+            })
+        })
+    });
+    Ok(selected)
+}
+
+pub(crate) fn surviving_id(rename: &ExtensionRename) -> Option<String> {
+    Config::global()
+        .get_persisted_param::<Survivors>(SURVIVORS_KEY)
+        .ok()?
+        .remove(&rename.to)
+}
+
+/// Keep the original serialized id while older applications share this file.
+/// Only the name changes. The existing launch path and custom mapping keys remain usable.
+pub(crate) fn keep_compatible_ids(
+    rows: &mut Mapping,
+    records: &dyn ProvenanceRecords,
+    survivors: &Survivors,
+) -> std::io::Result<bool> {
+    let mut changed = false;
+    for rename in extension_renames::renames() {
+        let mut current = Vec::new();
+        let mut old = false;
+        for (key, row) in rows.iter() {
+            let Ok(entry) = serde_yaml::from_value::<ExtensionEntry>(row.clone()) else {
+                continue;
+            };
+            let id = entry.config.key();
+            old |= id == rename.from;
+            if id == rename.to {
+                current.push(key.clone());
+            }
+        }
+        if current.is_empty() {
+            continue;
+        }
+        if old || current.len() != 1 || survivors.get(&rename.to) == Some(&rename.to) {
+            for key in &current {
+                let entry: ExtensionEntry =
+                    serde_yaml::from_value(rows[key].clone()).map_err(std::io::Error::other)?;
+                record_identity_if_missing(records, &entry.config)?;
+            }
+            continue;
+        }
+        let key = &current[0];
+        let old_key = Value::String(rename.from.clone());
+        let rekey = key.as_str() == Some(rename.to.as_str());
+        if rekey && rows.contains_key(&old_key) {
+            return Err(std::io::Error::other(
+                "The legacy extension key is occupied",
+            ));
+        }
+        let row = rows
+            .get_mut(key)
+            .and_then(Value::as_mapping_mut)
+            .ok_or_else(|| std::io::Error::other("Invalid extension row"))?;
+        row.insert(Value::from("name"), Value::from(rename.from.as_str()));
+        if rekey {
+            let row = rows.remove(key).expect("the inspected row is present");
+            rows.insert(old_key, row);
+        }
+        changed = true;
+    }
+    Ok(changed)
 }
 
 /// Where the move of one rename got to. Recorded in the journal after each
@@ -288,8 +347,7 @@ pub struct MigrationEnv<'a> {
     /// `<config>/extension-install-locks`, shared with the install transaction.
     pub lock_dir: PathBuf,
     pub provenance: &'a dyn ProvenanceRecords,
-    /// Rebuild the moved folder's environment. Production runs `uv sync` on a
-    /// thread of its own, so the daemon's start never waits for it.
+    /// An explicitly administered move may supply a post-move callback.
     pub resync: &'a dyn Fn(&Path),
 }
 
@@ -302,68 +360,97 @@ impl MigrationEnv<'static> {
             journal_dir: Paths::in_config_dir(JOURNAL_DIR),
             lock_dir: crate::extension_install::transaction::install_lock_root(),
             provenance: &ProvenanceFile,
-            resync: &resync_in_background,
+            resync: &|_| {},
         }
     }
 }
 
-/// Best effort, never on the start path: `uv run` syncs again at the first
-/// start of the extension if this fails.
-fn resync_in_background(dir: &Path) {
-    let dir = dir.to_path_buf();
-    let spawned = std::thread::Builder::new()
-        .name("extension-rename-resync".to_owned())
-        .spawn(move || {
-            if let Err(error) = crate::extension_install::brxt::run_uv_sync(&dir) {
-                tracing::warn!(
-                    dir = %dir.display(),
-                    error = %error,
-                    "could not rebuild a renamed extension's environment; its first start will"
-                );
-            }
-        });
-    if let Err(error) = spawned {
-        tracing::warn!(%error, "could not start the renamed extension's environment rebuild");
-    }
-}
-
-/// The move for every rename, on this process's real stores, logged. Called
-/// once at the start of `biorouterd agent`, and nowhere else.
+/// Reconcile persisted ids while preserving executable locations shared with older clients.
 pub fn migrate_on_start() {
+    let configured = match extension_renames::raw_configured_keys() {
+        Ok(keys) => keys,
+        Err(error) => {
+            tracing::warn!(%error, "Could not read persisted extension ids");
+            return;
+        }
+    };
     let env = MigrationEnv::global();
-    for (rename, outcome) in migrate(&env) {
-        log_outcome(rename, &outcome);
+    let mut leases = Vec::new();
+    let mut interrupted = Vec::new();
+    for rename in extension_renames::renames() {
+        let job = Move::new(&env, rename);
+        let journal = read_journal(&job.journal_path).filter(|journal| {
+            journal.version == JOURNAL_VERSION
+                && journal.from == rename.from
+                && journal.to == rename.to
+                && Path::new(&journal.old_dir) == job.old_dir
+                && Path::new(&journal.new_dir) == job.new_dir
+        });
+        if !configured.contains(&rename.to) && journal.is_none() {
+            continue;
+        }
+        match crate::extension_install::transaction::acquire_package_lease(&rename.to) {
+            Ok(lease) => leases.push(lease),
+            Err(error) => {
+                tracing::warn!(%error, "Deferred extension identity reconciliation");
+                return;
+            }
+        }
+        if journal.is_some_and(|entry| entry.phase >= Phase::ProvenanceCopied)
+            && matches!(std::fs::symlink_metadata(&job.old_dir), Err(ref error) if error.kind() == std::io::ErrorKind::NotFound)
+            && std::fs::symlink_metadata(&job.new_dir).is_ok_and(|entry| entry.is_dir())
+        {
+            interrupted.push(job);
+        }
     }
-}
-
-fn log_outcome(rename: &ExtensionRename, outcome: &RenameOutcome) {
-    let (from, to) = (rename.from.as_str(), rename.to.as_str());
-    match outcome {
-        RenameOutcome::NothingToDo => {}
-        RenameOutcome::Migrated => {
-            tracing::info!(from, to, "moved a renamed extension to its current id")
+    if leases.is_empty() {
+        return;
+    }
+    let result = Config::global().update_values(|values| {
+        let survivors = survivors(values)?;
+        let Some(rows) = values
+            .get_mut(EXTENSIONS_CONFIG_KEY)
+            .and_then(Value::as_mapping_mut)
+        else {
+            return Ok(None);
+        };
+        let mut changed = keep_compatible_ids(rows, &ProvenanceFile, &survivors)?;
+        // Older candidates may have stopped after the on-disk move but before publishing its path.
+        // Carry only that journal's exact installer --directory pair into the legacy-readable row.
+        for job in &interrupted {
+            let candidates: Vec<_> = rows
+                .iter()
+                .filter_map(|(key, row)| {
+                    let entry = serde_yaml::from_value::<ExtensionEntry>(row.clone()).ok()?;
+                    [job.rename.from.as_str(), job.rename.to.as_str()]
+                        .contains(&entry.config.key().as_str())
+                        .then_some(key.clone())
+                })
+                .collect();
+            let [key] = candidates.as_slice() else {
+                continue;
+            };
+            let Some(args) = rows
+                .get_mut(key)
+                .and_then(|row| row.get_mut("args"))
+                .and_then(Value::as_sequence_mut)
+            else {
+                continue;
+            };
+            if let Some(i) = args.windows(2).position(|pair| {
+                pair[0].as_str() == Some("--directory")
+                    && pair[1]
+                        .as_str()
+                        .is_some_and(|arg| Path::new(arg) == job.old_dir)
+            }) {
+                args[i + 1] = Value::String(job.new_dir.display().to_string());
+                changed = true;
+            }
         }
-        RenameOutcome::Contended => tracing::info!(
-            from,
-            to,
-            "an install of this extension is running; its rename is retried at the next start"
-        ),
-        RenameOutcome::Conflict(reason) => tracing::warn!(
-            from,
-            to,
-            reason = reason.as_str(),
-            "left a renamed extension under both ids; nothing was changed"
-        ),
-        RenameOutcome::Stopped(phase) => {
-            tracing::info!(from, to, ?phase, "stopped a rename part way, as asked")
-        }
-        RenameOutcome::Failed { reached, error } => tracing::warn!(
-            from,
-            to,
-            ?reached,
-            error = error.as_str(),
-            "could not finish moving a renamed extension; the next start retries"
-        ),
+        Ok(changed.then_some(()))
+    });
+    if let Err(error) = result {
+        tracing::error!(%error, "Could not establish compatible extension identities");
     }
 }
 
@@ -633,9 +720,17 @@ impl<'e, 'a> Move<'e, 'a> {
             Some(old) => moved_record(&old, &self.old_dir, folder.as_deref()),
             None => identity_record(self.rename, folder.as_deref()),
         };
+        if !older_reader_recognizes(&wanted.registry_id, self.rename) {
+            return Err(
+                "The source provenance cannot verify the private identity for an older client"
+                    .to_owned(),
+            );
+        }
         match self.env.provenance.get(to) {
             None => {}
-            Some(existing) if existing.registry_id != wanted.registry_id => return Ok(()),
+            Some(existing) if existing.registry_id != wanted.registry_id => {
+                return Err("The destination provenance belongs to another package".to_owned())
+            }
             Some(existing) if existing.source_url.is_some() => return Ok(()),
             Some(existing)
                 if existing.source_url == wanted.source_url
@@ -869,6 +964,9 @@ fn view_config(
             Value::String(stored) => stored.clone(),
             _ => continue,
         };
+        if stored == rename.to && serde_yaml::from_value::<ExtensionEntry>(raw.clone()).is_err() {
+            view.new_key_taken = true;
+        }
         let Ok(entry) = serde_yaml::from_value::<ExtensionEntry>(raw.clone()) else {
             continue;
         };
@@ -923,8 +1021,22 @@ fn present(path: &Path) -> bool {
 }
 
 fn read_journal(path: &Path) -> Option<Journal> {
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    use std::io::Read;
+    const MAX_JOURNAL_BYTES: u64 = 16 * 1024;
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_JOURNAL_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_JOURNAL_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn write_journal(path: &Path, journal: &Journal) -> std::io::Result<()> {
@@ -953,6 +1065,13 @@ fn rewrite_config(
     let Some(Value::Mapping(extensions)) = values.get(EXTENSIONS_CONFIG_KEY) else {
         return Ok(false);
     };
+    let old_dir = root.join(&rename.from);
+    let raw_conflict = view_config(values, rename, &old_dir, None);
+    if raw_conflict.new_key_taken
+        || (!raw_conflict.old_entries.is_empty() && !raw_conflict.new_entries.is_empty())
+    {
+        return Err("The destination extension key changed before the configuration write".into());
+    }
     let mut rewritten = Mapping::with_capacity(extensions.len());
     let mut changed = false;
     for (stored, raw) in extensions {
@@ -1018,6 +1137,40 @@ mod tests {
     use indexmap::IndexMap;
     use std::collections::HashMap;
     use std::sync::Mutex;
+
+    #[test]
+    fn durable_ids_keep_the_exact_launch_and_reserve_every_occupied_key() {
+        let rename = extension_renames::rename_of("gptragent").unwrap();
+        assert!(older_reader_recognizes("GptrAgent", rename));
+        assert!(!older_reader_recognizes("gptragent-1.0.0", rename));
+        let records = MemoryRecords::default();
+        let config = ExtensionConfig::stdio("gptr", "fixture-notes", "", 30u64);
+        let row = serde_yaml::to_value(ExtensionEntry {
+            enabled: false,
+            config,
+        })
+        .unwrap();
+        let mut rows = Mapping::new();
+        rows.insert(Value::from("gptr"), row.clone());
+        assert!(keep_compatible_ids(&mut rows, &records, &Survivors::new()).unwrap());
+        let saved = &rows["gptragent"];
+        assert_eq!(saved["name"], Value::from("gptragent"));
+        assert_eq!(saved["cmd"], row["cmd"]);
+        assert_eq!(saved["enabled"], Value::Bool(false));
+        assert!(!keep_compatible_ids(&mut rows, &records, &Survivors::new()).unwrap());
+        let mut blocked = Mapping::new();
+        blocked.insert(Value::from("gptragent"), Value::from("unrecognized row"));
+        blocked.insert(Value::from("gptr"), row.clone());
+        let previous = blocked.clone();
+        assert!(keep_compatible_ids(&mut blocked, &records, &Survivors::new()).is_err());
+        assert_eq!(blocked, previous);
+        let mut both = rows;
+        both.insert(Value::from("gptr"), row);
+        let previous = both.clone();
+        *records.fail_writes.lock().unwrap() = true;
+        assert!(keep_compatible_ids(&mut both, &records, &Survivors::new()).is_err());
+        assert_eq!(both, previous);
+    }
 
     const OLD_RECORD_ID: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -1721,7 +1874,7 @@ mod tests {
             .unwrap()
             .insert("gptr".to_owned(), other_package.clone());
 
-        fixture.run(None);
+        assert!(matches!(fixture.run(None), RenameOutcome::Failed { .. }));
 
         let records = fixture.records.all();
         assert_eq!(records.get("gptragent"), Some(&fixture.old_record()));
