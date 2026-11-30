@@ -1,6 +1,10 @@
 ---
 name: office-powerpoint
 description: Read, create, and edit PowerPoint presentations when a request names PowerPoint, PPTX, .pptx, a slide deck, or presentation slides. Load only for presentation work.
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # PowerPoint presentations

@@ -1,39 +1,58 @@
 // Tests for landing/scripts/check-catalog.mjs: the committed catalogs pass, the
 // look-alike threshold is calibrated against the baseline, and each rule fails
-// when the thing it guards is broken (one mutant per rule).
+// when the thing it guards is broken (one mutant per rule). The last tests run
+// landing/scripts/sync-skill-catalog.mjs against a temporary git repository.
 //
 //   node --test landing/scripts/check-catalog.test.mjs
+//
+// LANDING_ROOT points the tests at another copy of the site (its catalog/,
+// baam.html and registry.json), which is how they are run against a tree that
+// is not committed yet.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnSync, execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   checkCatalogs,
+  compareRulesMirror,
+  extensionRepoFileUrl,
   extensionRuleItems,
+  fetchBounded,
+  fetchExtensionRepos,
   loadCatalogs,
   mirroredBytes,
   movedEntries,
+  PV16_FILES,
+  provenanceSection,
   readBuiltins,
+  ruleExtensionCredits,
+  ruleExtensionRepos,
   skillCardVersions,
 } from './check-catalog.mjs';
-import { DEFAULT_SIMILARITY_THRESHOLD, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
+import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
+import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
-const LANDING = join(SCRIPTS, '..');
+const LANDING = process.env.LANDING_ROOT ? resolve(process.env.LANDING_ROOT) : join(SCRIPTS, '..');
 const HTML = readFileSync(join(LANDING, 'baam.html'), 'utf8');
+const DETAILS = readFileSync(join(LANDING, 'baam-details.js'), 'utf8');
 const REGISTRY = JSON.parse(readFileSync(join(LANDING, 'registry.json'), 'utf8'));
-const CATALOGS = loadCatalogs();
+const CATALOGS = loadCatalogs(join(LANDING, 'catalog'));
 const BUILTINS = readBuiltins();
 const clone = (v) => structuredClone(v);
 
-function check({ registry = REGISTRY, html = HTML, catalogs = CATALOGS } = {}) {
-  return checkCatalogs({ registry, html, catalogs, builtins: BUILTINS });
+function check({ registry = REGISTRY, html = HTML, catalogs = CATALOGS, creditsTexts, detailsText } = {}) {
+  return checkCatalogs({ registry, html, catalogs, builtins: BUILTINS, creditsTexts, detailsText });
 }
 const ext = (catalogs, id) => catalogs.extensions.items.find((r) => r.id === id);
 const fails = (res, rule, subject) =>
   res.errors.some((e) => e.rule === rule && (subject === undefined || e.subject === subject || e.subject.startsWith(subject)));
+/** The rule failed with exactly this subject. */
+const failsAt = (res, rule, subject) => res.errors.some((e) => e.rule === rule && e.subject === subject);
 
 test('the committed catalogs agree with the page and pass every rule', () => {
   const res = check();
@@ -223,4 +242,733 @@ test('the mirror is catalog.json plus one source_commit line', () => {
   const c = clone(CATALOGS);
   delete c.skills.source_commit;
   assert.ok(fails(check({ catalogs: c }), 'mirror', 'source-commit'));
+});
+
+// ---- Format 2 ---------------------------------------------------------------
+
+test('mutant caught: a catalog that is not format 2 (jobs.json stays format 1)', () => {
+  assert.ok(!fails(check(), 'shape', 'format:'));
+  const c = clone(CATALOGS);
+  c.extensions.format = 1;
+  assert.ok(failsAt(check({ catalogs: c }), 'shape', 'format:extensions'));
+  const s = clone(CATALOGS);
+  s.skills.format = 1;
+  assert.ok(failsAt(check({ catalogs: s }), 'shape', 'format:skills'));
+  const j = clone(CATALOGS);
+  j.jobs.format = 2;
+  assert.ok(failsAt(check({ catalogs: j }), 'shape', 'format:jobs'));
+});
+
+test('mutant caught: an extension origin that is not one of the four (the provenance row rules run, PV1)', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'cdwagent').source.origin = 'native';
+  assert.ok(failsAt(check({ catalogs: c }), 'PV1', 'origin:cdwagent'));
+});
+
+test('the provenance row rules do not run on skill rows here (biorouter-skills gates them)', () => {
+  const c = clone(CATALOGS);
+  const row = c.skills.items.find((r) => r.status === 'active');
+  row.source.origin = 'native';
+  const rowRules = (e) => /^PV\d+$/.test(e.rule) && Number(e.rule.slice(2)) <= 13;
+  assert.ok(!check({ catalogs: c }).errors.some((e) => rowRules(e) && e.subject.includes(row.id)));
+  // The page still shows the line the record gives, so PV14 sees the change.
+  assert.ok(failsAt(check({ catalogs: c }), 'PV14', `card:skills:${row.id}`));
+});
+
+// ---- PV15, extension credits -------------------------------------------------
+
+const upstream = (row, display) => row.source.upstreams.find((u) => u.display === display);
+
+test('PV15 passes on the committed extension rows', () => {
+  assert.deepEqual(ruleExtensionCredits(CATALOGS.extensions.items), []);
+  assert.ok(!fails(check(), 'PV15'));
+});
+
+test('PV15 mutant: a third-party extension whose lead source it does not run (run)', () => {
+  const c = clone(CATALOGS);
+  upstream(ext(c, 'markitdownagent'), 'MarkItDown').use = ['dependency'];
+  const res = check({ catalogs: c });
+  assert.ok(failsAt(res, 'PV15', 'run:markitdownagent'));
+  assert.ok(!failsAt(res, 'PV15', 'match:markitdownagent'), 'markitdown-mcp still supplies text, so a source matches');
+});
+
+test('PV15 mutant: an adapted extension that copies, bundles or launches nothing (match)', () => {
+  const c = clone(CATALOGS);
+  for (const u of ext(c, 'opencomputeruseagent').source.upstreams) u.use = ['dependency'];
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'match:opencomputeruseagent'));
+});
+
+test('PV15 mutant: a launched program with neither a version nor a commit (entry)', () => {
+  const c = clone(CATALOGS);
+  const u = upstream(ext(c, 'playwrightagent'), 'Playwright MCP');
+  delete u.version;
+  delete u.commit;
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'entry:playwrightagent:microsoft/playwright-mcp'));
+});
+
+test('PV15 mutant: a bundled program with no credit (entry)', () => {
+  const c = clone(CATALOGS);
+  delete upstream(ext(c, 'bioroffice'), 'OfficeCLI').credit;
+  assert.ok(fails(check({ catalogs: c }), 'PV15', 'entry:bioroffice:'));
+});
+
+test('PV15 mutant: a service with no terms, and one whose terms wait on the owner (data)', () => {
+  const c = clone(CATALOGS);
+  const pubmed = ext(c, 'biomcpagent').source.data_and_services.find((d) => d.name === 'PubMed');
+  delete pubmed.terms;
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'data:biomcpagent:PubMed'));
+  pubmed.terms = 'Pending the owner: read the terms page.';
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'data:biomcpagent:PubMed'));
+  pubmed.terms = 'Not read: the terms page did not load.';
+  assert.ok(!failsAt(check({ catalogs: c }), 'PV15', 'data:biomcpagent:PubMed'), 'terms not read are a warning of the row rules');
+});
+
+test('PV15 mutant: a row that still carries third_party (field)', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'zoteroagent').third_party = [];
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'field:zoteroagent:third_party'));
+});
+
+// PV13's card-text check uses the pattern biorouter-skills shares, which knows no
+// extension line: "Runs X by Y (L); extension by the Baranzini Lab." and
+// "Bridges to X by Y; extension by the Baranzini Lab." both passed it. PV15's
+// card-credit reads those with the page's words.
+test('PV15 mutant: a "Runs" line appended to an extension summary (card-credit)', () => {
+  const c = clone(CATALOGS);
+  const row = ext(c, 'playwrightagent');
+  row.summary += ' ' + creditLine(row, { catalog: 'extensions' });
+  assert.match(row.summary, /Runs Playwright MCP .*; extension by the Baranzini Lab\.$/);
+  const res = check({ catalogs: c });
+  assert.ok(failsAt(res, 'PV15', 'card-credit:playwrightagent'), JSON.stringify(res.errors));
+  assert.ok(!failsAt(res, 'PV13', 'card-credit:playwrightagent'), 'the shared pattern does not know the line; if it learns it, drop this half');
+});
+
+test('PV15 mutant: a "Bridges to" line, and a line lead with no lab clause, in extension text (card-credit)', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'idcagent').card = { description: 'Bridges to IDC MCP server by Imaging Data Commons; extension by the Baranzini Lab.' };
+  ext(c, 'biomcpagent').summary += ' Runs BioMCP 0.9.3 by Ian Maurer (MIT).';
+  ext(c, 'codegraphagent').summary += ' The program below does the work; the Baranzini Lab wrote the extension around it.';
+  const res = check({ catalogs: c });
+  assert.ok(failsAt(res, 'PV15', 'card-credit:idcagent'));
+  assert.ok(failsAt(res, 'PV15', 'card-credit:biomcpagent'), 'the line lead alone credits BioMCP');
+  assert.ok(failsAt(res, 'PV15', 'card-credit:codegraphagent'), 'an origin sentence is credit wording too');
+});
+
+test('PV15 card-credit leaves to PV13 what the shared pattern catches, and reads active rows only', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'playwrightagent').summary += ' Adapted from X.';
+  const res = check({ catalogs: c });
+  assert.ok(failsAt(res, 'PV13', 'card-credit:playwrightagent'));
+  assert.ok(!failsAt(res, 'PV15', 'card-credit:playwrightagent'), 'one failure per hand-written credit');
+  const retired = c.extensions.items.find((r) => r.status !== 'active');
+  retired.summary = `${retired.summary ?? ''} Runs X by Y (MIT); extension by the Baranzini Lab.`;
+  assert.ok(!failsAt(check({ catalogs: c }), 'PV15', `card-credit:${retired.id}`));
+});
+
+test('PV15 reads only what it states: an in-house row and a hosted bridge pass', () => {
+  const row = (origin, upstreams, data = []) => ({ id: 'x', status: 'active', source: { origin, upstreams, data_and_services: data } });
+  const hosted = { display: 'S', repo: 'o/s', owner: 'external', use: ['text', 'hosted'], licence: 'MIT', credit: 'C', what: 'w' };
+  assert.deepEqual(ruleExtensionCredits([row('in-house', [])]), []);
+  assert.deepEqual(ruleExtensionCredits([row('third-party', [hosted])]), []);
+  const onlyHosted = { ...hosted, use: ['hosted'] };
+  assert.deepEqual(ruleExtensionCredits([row('third-party', [onlyHosted])]).map((f) => f.subject), ['match:x']);
+  const labLaunched = { ...hosted, owner: 'lab', use: ['launched'], version: '1.0.0' };
+  assert.deepEqual(
+    ruleExtensionCredits([row('third-party', [labLaunched])]).map((f) => f.subject).sort(),
+    ['match:x', 'run:x'],
+    'a lab-owned program is not the outside work a third-party line credits'
+  );
+  const service = { kind: 'service', name: 'N', url: 'ftp://n.example', terms: 'Open.' };
+  assert.deepEqual(ruleExtensionCredits([row('in-house', [], [service])]).map((f) => f.subject), ['data:x:N']);
+  assert.ok(ruleExtensionCredits([row('in-house', [])]).every((f) => f.rule === 'PV15'));
+});
+
+// ---- PV14, the page and credits.json -------------------------------------------
+
+const EXPECTED = buildCredits(CATALOGS);
+const site = (kind, id) => cardCreditSites(HTML).find((s) => s.kind === kind && s.id === id);
+/** The page with one span replaced. */
+const splice = (html, start, end, text) => html.slice(0, start) + text + html.slice(end);
+/** The page without the element at [start, end), its line break and indent included. */
+const cut = (html, start, end) => {
+  const lineStart = html.lastIndexOf('\n', start);
+  return splice(html, html.slice(lineStart, start).trim() === '' ? lineStart : start, end, '');
+};
+
+test('PV14 passes on the committed page', () => {
+  assert.ok(!fails(check(), 'PV14'), check().errors.filter((e) => e.rule === 'PV14').map((e) => e.message).join('\n'));
+});
+
+test('PV14 mutant: an extension card line that is not the generated line (card)', () => {
+  const s = site('extensions', 'cdwagent');
+  assert.equal(s.credits.length, 1);
+  const html = splice(HTML, s.credits[0].start, s.credits[0].end, '<p class="item-credit">Made by the Baranzini Lab.</p>');
+  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:cdwagent'));
+});
+
+test('PV14 mutant: a skill card with its credit line deleted (card)', () => {
+  const s = cardCreditSites(HTML).find((x) => x.kind === 'skills' && x.id && x.credits.length === 1);
+  const html = cut(HTML, s.credits[0].start, s.credits[0].end);
+  assert.ok(failsAt(check({ html }), 'PV14', `card:skills:${s.id}`));
+});
+
+test('PV14 mutant: a card credit line that does not follow the description (card)', () => {
+  const s = site('extensions', 'spokeagent');
+  const line = HTML.slice(s.credits[0].start, s.credits[0].end);
+  let html = cut(HTML, s.credits[0].start, s.credits[0].end);
+  const at = html.indexOf('<div class="ext-tags"', s.start);
+  assert.ok(at > s.start && at < s.end);
+  html = splice(html, html.indexOf('</div>', at) + '</div>'.length, html.indexOf('</div>', at) + '</div>'.length, line);
+  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:spokeagent'));
+});
+
+// The text between the end of the description and the start of the credit line
+// is empty when the line sits BEFORE the description (slice(a, b) with a > b),
+// so the order of the two must be checked as well as the gap between them.
+test('PV14 mutant: a card credit line placed before the description (card)', () => {
+  const s = site('extensions', 'spokeagent');
+  const line = HTML.slice(s.credits[0].start, s.credits[0].end);
+  let html = cut(HTML, s.credits[0].start, s.credits[0].end);
+  const at = html.indexOf('<p class="ext-desc">', s.start);
+  html = splice(html, at, at, `${line}\n`);
+  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:spokeagent'));
+});
+
+test('PV14 mutant: the skills shelf without its curator line (shelf)', () => {
+  const [line] = curatorSites(HTML).shelves['skills-section'];
+  const html = cut(HTML, line.start, line.end);
+  const res = check({ html });
+  assert.ok(failsAt(res, 'PV14', 'shelf:skills-section'));
+  assert.ok(!failsAt(res, 'PV14', 'shelf:extensions-section'));
+});
+
+test('PV14 mutant: the footer curator line with other words (footer)', () => {
+  const [line] = curatorSites(HTML).footer;
+  const html = splice(HTML, line.start, line.end, '<span class="foot-curator">Curated by the lab.</span>');
+  assert.ok(failsAt(check({ html }), 'PV14', 'footer'));
+});
+
+test('PV14 mutant: a curator line on a card (stray)', () => {
+  const s = site('extensions', 'cdwagent');
+  const html = splice(HTML, s.descEnd, s.descEnd, `<span class="foot-curator">${CURATED_BY}</span>`);
+  assert.ok(failsAt(check({ html }), 'PV14', 'stray'));
+});
+
+// An item-credit outside every card is not a generated line, so its wording is
+// hand-written credit and the class is a stray. The stray count is page-wide,
+// as it is for the curator classes; before it was, each of these passed.
+for (const [where, anchor, side] of [
+  ['a shelf header', '<div class="group-head"><h2>Extensions</h2>', 'before'],
+  ['the footer', `<span class="foot-curator">${CURATED_BY}</span>`, 'after'],
+  ['a detail template', '<dl class="detail-list">', 'after'],
+]) {
+  test(`PV14 mutant: an item-credit with credit wording in ${where} (stray, text)`, () => {
+    const at = HTML.indexOf(anchor);
+    assert.notEqual(at, -1, `the anchor must be on the page, or this proves nothing`);
+    const el = '<p class="item-credit">Adapted from X.</p>';
+    const html = side === 'after' ? splice(HTML, at + anchor.length, at + anchor.length, el) : splice(HTML, at, at, el);
+    const res = check({ html });
+    assert.ok(failsAt(res, 'PV14', 'stray'), JSON.stringify(res.errors.filter((e) => e.rule === 'PV14')));
+    assert.ok(res.errors.some((e) => e.rule === 'PV14' && /^text:.*Adapted from X\./.test(e.subject)));
+  });
+}
+
+test('PV14 mutant: credit wording written by hand into a card description (text)', () => {
+  assert.ok(!fails(check(), 'PV14', 'text:'));
+  const s = site('extensions', 'zoteroagent');
+  const close = HTML.lastIndexOf('</p>', s.descEnd);
+  const html = splice(HTML, close, close, ' Adapted from X.');
+  assert.ok(fails(check({ html }), 'PV14', 'text:'));
+});
+
+test('PV14 passes on the committed panel data, and fails credit wording written into it (details)', () => {
+  const details = (res) => res.errors.filter((e) => e.rule === 'PV14' && e.subject.startsWith('details:'));
+  assert.deepEqual(details(check({ detailsText: DETAILS })), []);
+  assert.ok(!fails(check(), 'PV14', 'details:'), 'no panel data passed, none read');
+  // gptr Agent's "What it does" text carried this clause until the scan read the panel data.
+  const anchor = 'The bridge lives in the gptr repository';
+  assert.ok(DETAILS.includes(anchor), 'the anchor must be in the panel data, or this proves nothing');
+  const gptr = DETAILS.replace(anchor, 'Made by the Baranzini Lab (Wanjun Gu, UCSF); the bridge lives in the gptr repository');
+  assert.ok(details(check({ detailsText: gptr })).some((e) => /Made by the Baranzini Lab/.test(e.subject)));
+  // An extension line, in a string the panel shows, with a JavaScript escape inside a word.
+  const runs = DETAILS.replace(anchor, 'Runs Playwright MCP 0.0.86 by Microsoft Corpor\\u0061tion (Apache-2.0). ' + anchor);
+  assert.ok(details(check({ detailsText: runs })).some((e) => /Runs Playwright MCP/.test(e.subject)), JSON.stringify(details(check({ detailsText: runs }))));
+});
+
+test('PV14 mutant: credits.json and its app copy differ from the generator, or lack an active row (file, entry)', () => {
+  const good = serializeCredits(EXPECTED);
+  const both = (landing, app = good) => ({ [CREDITS_PATHS[0]]: landing, [CREDITS_PATHS[1]]: app });
+  // Only the file and entry halves: the page half is the tests above.
+  const pv14 = (texts) =>
+    check({ creditsTexts: texts })
+      .errors.filter((e) => e.rule === 'PV14' && /^(file|entry):/.test(e.subject))
+      .map((e) => e.subject);
+  assert.deepEqual(pv14(both(good)), []);
+  assert.ok(!fails(check(), 'PV14', 'file:'), 'build-registry.mjs passes no texts, and none are compared');
+
+  const changed = good.replace(/("line": ")[^"]*(")/, '$1Something else.$2');
+  assert.notEqual(changed, good);
+  assert.deepEqual(pv14(both(changed)), [`file:${CREDITS_PATHS[0]}`]);
+  assert.deepEqual(pv14(both(good, changed)), [`file:${CREDITS_PATHS[1]}`]);
+  assert.deepEqual(pv14(both(null, null)), [`file:${CREDITS_PATHS[0]}`, `file:${CREDITS_PATHS[1]}`]);
+  assert.ok(pv14(both('{ not json')).includes(`file:${CREDITS_PATHS[0]}`));
+
+  const active = CATALOGS.skills.items.find((r) => r.status === 'active').id;
+  const parsed = JSON.parse(good);
+  delete parsed.skills[active];
+  const subjects = pv14(both(serializeCredits(parsed)));
+  assert.ok(subjects.includes(`entry:skills:${active}`));
+  assert.ok(subjects.includes(`file:${CREDITS_PATHS[0]}`));
+  const inactive = CATALOGS.extensions.items.find((r) => r.status !== 'active').id;
+  const old = JSON.parse(good);
+  delete old.extensions[inactive];
+  assert.ok(!pv14(both(serializeCredits(old))).includes(`entry:extensions:${inactive}`), 'an entry is required for active rows only');
+});
+
+test('PV14 reports a page it cannot read instead of throwing', () => {
+  const html = HTML.replace('id="baam-moved"', 'id="baam-gone"');
+  assert.ok(failsAt(check({ html }), 'PV14', 'page'));
+});
+
+// ---- The rules mirror --------------------------------------------------------
+
+test('the rules mirror fails on a changed copy', () => {
+  const rules = readFileSync(join(SCRIPTS, 'lib/catalog-rules.mjs'), 'utf8');
+  assert.deepEqual(compareRulesMirror('x', rules, rules), []);
+  const res = compareRulesMirror('x', rules.replace('RULES_VERSION = 1', 'RULES_VERSION = 2'), rules);
+  assert.deepEqual(res.map((f) => [f.rule, f.subject]), [['mirror', 'rules']]);
+  assert.deepEqual(compareRulesMirror('x', null, rules).map((f) => f.subject), ['rules'], 'a commit without the file fails');
+});
+
+// ---- sync-skill-catalog.mjs against a temporary git repository ----------------
+
+const SYNC = join(SCRIPTS, 'sync-skill-catalog.mjs');
+const RULES_TEXT = readFileSync(join(SCRIPTS, 'lib/catalog-rules.mjs'), 'utf8');
+
+function skillsRepo(root) {
+  const repo = join(root, 'skills');
+  mkdirSync(join(repo, 'scripts/lib'), { recursive: true });
+  const git = (...args) =>
+    execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  git('init', '-q');
+  const commit = (files, message) => {
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(repo, path), text);
+    git('add', '-A');
+    git('commit', '-q', '-m', message);
+    return git('rev-parse', 'HEAD');
+  };
+  return { repo, commit };
+}
+const catalogText = (format) => `{\n  "format": ${format},\n  "description": "test",\n  "items": []\n}\n`;
+function landingCopy(root) {
+  const landing = join(root, 'site', 'landing');
+  mkdirSync(join(landing, 'catalog'), { recursive: true });
+  mkdirSync(join(landing, 'scripts/lib'), { recursive: true });
+  writeFileSync(join(landing, 'catalog/skills.json'), 'untouched\n');
+  writeFileSync(join(landing, 'scripts/lib/catalog-rules.mjs'), 'untouched\n');
+  return landing;
+}
+const sync = (...args) => spawnSync(process.execPath, [SYNC, ...args], { encoding: 'utf8' });
+
+test('sync refuses a catalog.json that is not format 2 and writes nothing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sync-skill-catalog-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const c1 = commit({ 'catalog.json': catalogText(1), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'format 1');
+    const landing = landingCopy(root);
+    const r = sync('--skills-repo', repo, '--commit', c1, '--mirror-only', '--landing-dir', landing);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /"format": 1/);
+    assert.equal(readFileSync(join(landing, 'catalog/skills.json'), 'utf8'), 'untouched\n');
+    assert.equal(readFileSync(join(landing, 'scripts/lib/catalog-rules.mjs'), 'utf8'), 'untouched\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('sync writes the mirror and the rules copy of a format 2 catalog at its commit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sync-skill-catalog-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const c2 = commit({ 'catalog.json': catalogText(2), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'format 2');
+    // A later commit must not be what is mirrored: the sync reads the commit it is given.
+    commit({ 'catalog.json': catalogText(2).replace('"test"', '"later"'), 'scripts/lib/catalog-rules.mjs': `${RULES_TEXT}// later\n` }, 'later');
+    const landing = landingCopy(root);
+    const r = sync('--skills-repo', repo, '--commit', c2, '--mirror-only', '--landing-dir', landing);
+    assert.equal(r.status, 0, r.stderr);
+    const mirror = readFileSync(join(landing, 'catalog/skills.json'), 'utf8');
+    assert.equal(mirror, `{\n  "source_commit": "${c2}",\n${catalogText(2).slice(2)}`);
+    assert.equal(mirroredBytes(mirror), catalogText(2));
+    assert.equal(readFileSync(join(landing, 'scripts/lib/catalog-rules.mjs'), 'utf8'), RULES_TEXT);
+    assert.ok(!existsSync(join(landing, 'credits.json')), '--mirror-only runs no generator');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('sync creates the catalog and rules folders of an empty --landing-dir', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sync-skill-catalog-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const c2 = commit({ 'catalog.json': catalogText(2), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'format 2');
+    const landing = join(root, 'empty', 'landing');
+    const r = sync('--skills-repo', repo, '--commit', c2, '--mirror-only', '--landing-dir', landing);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(mirroredBytes(readFileSync(join(landing, 'catalog/skills.json'), 'utf8')), catalogText(2));
+    assert.equal(readFileSync(join(landing, 'scripts/lib/catalog-rules.mjs'), 'utf8'), RULES_TEXT);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('sync runs the two generators in order from the repository root and stops at the first failure', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sync-skill-catalog-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const c2 = commit({ 'catalog.json': catalogText(2), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'format 2');
+    const landing = landingCopy(root);
+    const log = join(root, 'ran.log');
+    const stub = (name, code) =>
+      writeFileSync(
+        join(landing, 'scripts', name),
+        `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, ${JSON.stringify(name)} + ' ' + process.cwd() + '\\n');\nprocess.exit(${code});\n`
+      );
+    stub('write-credits.mjs', 0);
+    stub('build-registry.mjs', 0);
+    const ok = sync('--skills-repo', repo, '--commit', c2, '--landing-dir', landing);
+    assert.equal(ok.status, 0, ok.stderr);
+    const cwd = realCwd(join(landing, '..'));
+    assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`write-credits.mjs ${cwd}`, `build-registry.mjs ${cwd}`]);
+
+    rmSync(log);
+    stub('write-credits.mjs', 3);
+    const bad = sync('--skills-repo', repo, '--commit', c2, '--landing-dir', landing);
+    assert.equal(bad.status, 3);
+    assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`write-credits.mjs ${cwd}`], 'build-registry.mjs does not run after a failure');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+/** The directory as a child process reports it (macOS resolves /var to /private/var). */
+function realCwd(dir) {
+  return execFileSync(process.execPath, ['-e', 'process.stdout.write(process.cwd())'], { cwd: dir, encoding: 'utf8' });
+}
+
+test('check-catalog --skills-repo compares the rules copy at source_commit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-rules-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const landing = landingCopy(root);
+    for (const f of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', f), join(landing, 'catalog', f));
+    const mirrorErrors = (sha) => {
+      const s = sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
+      assert.equal(s.status, 0, s.stderr);
+      const r = spawnSync(
+        process.execPath,
+        [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', join(landing, 'catalog'), '--skills-repo', repo],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+      );
+      assert.ok(r.status === 0 || r.status === 1, r.stderr);
+      return JSON.parse(r.stdout).errors.filter((e) => e.rule === 'mirror').map((e) => e.subject);
+    };
+    const same = commit({ 'catalog.json': catalogText(2), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'verbatim rules');
+    assert.deepEqual(mirrorErrors(same), []);
+    const changed = commit({ 'scripts/lib/catalog-rules.mjs': RULES_TEXT.replace('RULES_VERSION = 1', 'RULES_VERSION = 2') }, 'changed rules');
+    assert.deepEqual(mirrorErrors(changed), ['rules']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ---- PV16: the extension repositories (opt-in, --remote-repos) ---------------
+// The fixtures under fixtures/pv16/ are what the BRXT adapter kit's renderer
+// (brxt_kit/provenance.py) writes for three synthetic rows
+// (scripts/brxt-adapter-kit/tests/test_provenance.py holds them to it), so the
+// rule is tested against real renderer output. Two of the rows list a bundled
+// component and copied code and text, which the kit refuses; they stand for
+// hand-made repositories in the same format. No test reaches the network.
+
+const PV16_DIR = join(SCRIPTS, 'fixtures/pv16');
+const PV16_ROWS = JSON.parse(readFileSync(join(PV16_DIR, 'rows.json'), 'utf8')).rows;
+const pv16Row = (id) => clone(PV16_ROWS.find((r) => r.id === id));
+/** { <id>: { 'README.md': { status: 'ok', text }, ... } } from the fixture files; `edit(id, file, text)` may change one. */
+function pv16Files(edit = (id, file, text) => text) {
+  const out = {};
+  for (const row of PV16_ROWS) {
+    out[row.id] = {};
+    for (const file of PV16_FILES) {
+      const text = edit(row.id, file, readFileSync(join(PV16_DIR, row.id, file), 'utf8'));
+      out[row.id][file] = text === null ? { status: 'missing' } : { status: 'ok', text };
+    }
+  }
+  return out;
+}
+const pv16 = (files, rows = PV16_ROWS) => ruleExtensionRepos(rows, files);
+const pv16Subjects = (res) => res.failures.map((f) => f.subject);
+const swap = (id, file, from, to) => (i, f, text) => {
+  if (i !== id || f !== file) return text;
+  assert.ok(text.includes(from), `${id}/${file} holds ${JSON.stringify(from)}`);
+  return text.replace(from, to);
+};
+
+test('PV16 passes on what the kit renders, and every failure is PV16', () => {
+  const res = pv16(pv16Files());
+  assert.deepEqual(res.failures, []);
+  assert.deepEqual(res.warnings, []);
+  const broken = pv16(pv16Files(() => null));
+  assert.ok(broken.failures.length > 0);
+  assert.ok(broken.failures.every((f) => f.rule === 'PV16'));
+});
+
+test('PV16 mutant: a README without the section, or with two (section)', () => {
+  const without = pv16(pv16Files(swap('pv16inhouseagent', 'README.md', '## Provenance and credits', '## Credits')));
+  assert.deepEqual(pv16Subjects(without), ['section:pv16inhouseagent']);
+  const twice = pv16(pv16Files(swap('pv16inhouseagent', 'README.md', '## License', '## Provenance and credits\n\nAgain.\n\n## License')));
+  assert.deepEqual(pv16Subjects(twice), ['section:pv16inhouseagent']);
+});
+
+test('PV16 mutant: a section whose credit line is not the generated one (line)', () => {
+  const res = pv16(pv16Files(swap('pv16runsagent', 'README.md', 'Runs Fixture Program 2.0.0', 'Runs Fixture Program 1.9.0')));
+  assert.deepEqual(pv16Subjects(res), ['line:pv16runsagent']);
+  assert.match(res.failures[0].message, /Runs Fixture Program 2\.0\.0 by Fixture Program Authors/);
+});
+
+test('PV16 mutant: a curator line that is missing from the section (curator)', () => {
+  const moved = (id, f, text) => (id === 'pv16inhouseagent' && f === 'README.md'
+    ? text.replace(`\n${CURATED_BY}\n`, '\n').replace('## License\n', `## License\n\n${CURATED_BY}\n`)
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(moved))), ['curator:pv16inhouseagent']);
+});
+
+test('PV16 mutant: a NOTICE that omits a component, its licence or its copyright line (component)', () => {
+  const notice = readFileSync(join(PV16_DIR, 'pv16runsagent', 'NOTICE'), 'utf8');
+  const block = notice.slice(notice.indexOf('* fixture-assets'), notice.indexOf('Sources, data and services'));
+  const dropped = pv16(pv16Files(swap('pv16runsagent', 'NOTICE', block, '')));
+  assert.deepEqual(pv16Subjects(dropped), ['component:pv16runsagent:example/fixture-assets']);
+  const licence = pv16(pv16Files(swap('pv16runsagent', 'NOTICE', 'Licence: BSD-3-Clause', 'Licence: MIT')));
+  assert.deepEqual(pv16Subjects(licence), ['component:pv16runsagent:example/fixture-assets']);
+  assert.match(licence.failures[0].message, /BSD-3-Clause/);
+  const holder = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Copyright (c) 2026 Fixture Lib Authors', 'Copyright the authors')));
+  assert.deepEqual(pv16Subjects(holder), ['component:pv16inhouseagent:example/fixture-lib']);
+});
+
+test('PV16 mutant: a manifest credits key that disagrees with the row (manifest)', () => {
+  const line = pv16(pv16Files(swap('pv16inhouseagent', 'manifest.json', '"line": "Made by the Baranzini Lab (Wanjun Gu, UCSF)."', '"line": "Made by someone."')));
+  assert.deepEqual(pv16Subjects(line), ['manifest:pv16inhouseagent']);
+  const origin = pv16(pv16Files(swap('pv16runsagent', 'manifest.json', '"origin": "third-party"', '"origin": "in-house"')));
+  assert.deepEqual(pv16Subjects(origin), ['manifest:pv16runsagent']);
+  const notJson = pv16(pv16Files(swap('pv16runsagent', 'manifest.json', '{', '{{')));
+  assert.deepEqual(pv16Subjects(notJson), ['manifest:pv16runsagent']);
+});
+
+test('PV16 mutant: a NOTICE that omits copied code or text, but not a hosted service (component)', () => {
+  // Copied code and text ship with the extension, so NOTICE names them; a hosted service ships nothing.
+  const notice = readFileSync(join(PV16_DIR, 'pv16adaptedagent', 'NOTICE'), 'utf8');
+  assert.ok(!notice.includes('Fixture Hosted Service'), 'the hosted-only source is not a NOTICE component');
+  const code = notice.slice(notice.indexOf('* fixture-snippets'), notice.indexOf('* fixture-tool-text'));
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16adaptedagent', 'NOTICE', code, '')))), ['component:pv16adaptedagent:example/fixture-snippets']);
+  const text = notice.slice(notice.indexOf('* fixture-tool-text'), notice.indexOf('Sources, data and services'));
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16adaptedagent', 'NOTICE', text, '')))), ['component:pv16adaptedagent:example/fixture-tool-text']);
+});
+
+test('PV16 mutant: an Apache-2.0 component whose Licence line is changed, though the kit paragraph says Apache-2.0 (component)', () => {
+  const notice = readFileSync(join(PV16_DIR, 'pv16runsagent', 'NOTICE'), 'utf8');
+  assert.match(notice, /adapter kit 1\.1\.0 \(Apache-2\.0\)/);
+  const changed = pv16(pv16Files(swap('pv16runsagent', 'NOTICE', 'Licence: Apache-2.0', 'Licence: MIT')));
+  assert.deepEqual(pv16Subjects(changed), ['component:pv16runsagent:example/fixture-program']);
+  assert.match(changed.failures[0].message, /Apache-2\.0/);
+  const removed = pv16(pv16Files(swap('pv16adaptedagent', 'NOTICE', '  Licence: Apache-2.0\n', '')));
+  assert.deepEqual(pv16Subjects(removed), ['component:pv16adaptedagent:example/fixture-tool-text']);
+});
+
+test("PV16 mutant: one component's Licence line or copyright line does not stand for another's (component)", () => {
+  // Two components with their Licence lines swapped: every licence id is still somewhere in NOTICE.
+  const swapped = (id, f, text) => (id === 'pv16runsagent' && f === 'NOTICE'
+    ? text.replace('Licence: Apache-2.0', 'Licence: @@').replace('Licence: BSD-3-Clause', 'Licence: Apache-2.0').replace('Licence: @@', 'Licence: BSD-3-Clause')
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swapped))).sort(), ['component:pv16runsagent:example/fixture-assets', 'component:pv16runsagent:example/fixture-program']);
+  // One block's licence removed while the other block carries the same id.
+  const sameId = (id, f, text) => (id === 'pv16adaptedagent' && f === 'NOTICE'
+    ? text.replace('  Licence: Apache-2.0\n', '  Licence: MIT\n').replace('  Licence: MIT\n  Credit: Fixture Snippets', '  Credit: Fixture Snippets')
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(sameId))).sort(), ['component:pv16adaptedagent:example/fixture-snippets', 'component:pv16adaptedagent:example/fixture-tool-text']);
+  // A copyright line moved into another component's entry.
+  const moved = (id, f, text) => (id === 'pv16adaptedagent' && f === 'NOTICE'
+    ? text.replace('  Copyright (c) 2025 Fixture Snippets Authors\n', '').replace('  Copyright 2024 Fixture Tool Text Authors\n', '  Copyright 2024 Fixture Tool Text Authors\n  Copyright (c) 2025 Fixture Snippets Authors\n')
+    : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(moved))), ['component:pv16adaptedagent:example/fixture-snippets']);
+});
+
+test('PV16 mutant: a licence id or a name matched inside another word (component)', () => {
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Licence: MIT', 'Licence: MIT-0')))), ['component:pv16inhouseagent:example/fixture-lib']);
+  const limited = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Licence: MIT', 'Licence: see LICENSE (LIMITED WARRANTY)')));
+  assert.deepEqual(pv16Subjects(limited), ['component:pv16inhouseagent:example/fixture-lib']);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* fixture-libs, ')))), ['component:pv16inhouseagent:example/fixture-lib']);
+});
+
+test("PV16 mutant: a NOTICE or section that names another holder for the lab's work (fixed)", () => {
+  const regents = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', 'Copyright 2026 Baranzini Lab, University of California, San Francisco', 'Copyright 2026 The Regents of the University of California')));
+  assert.deepEqual(pv16Subjects(regents), ['fixed:pv16inhouseagent']);
+  assert.match(regents.failures[0].message, /Baranzini Lab, University of California, San Francisco/);
+  const section = pv16(pv16Files(swap('pv16runsagent', 'README.md', '### Contributors', 'Copyright 2026 Wanjun Gu\n\n### Contributors')));
+  assert.deepEqual(pv16Subjects(section), ['fixed:pv16runsagent']);
+});
+
+test('PV16: a missing README or NOTICE fails, a missing manifest or credits key only warns', () => {
+  const gone = (id, file) => (i, f, text) => (i === id && f === file ? null : text);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(gone('pv16runsagent', 'README.md')))), ['readme:pv16runsagent']);
+  assert.deepEqual(pv16Subjects(pv16(pv16Files(gone('pv16runsagent', 'NOTICE')))), ['notice:pv16runsagent']);
+  const noManifest = pv16(pv16Files(gone('pv16runsagent', 'manifest.json')));
+  assert.deepEqual(noManifest.failures, []);
+  assert.equal(noManifest.warnings.length, 1);
+  const files = pv16Files();
+  files.pv16runsagent['manifest.json'] = { status: 'ok', text: '{"name": "pv16runsagent", "version": "1.0.0"}\n' };
+  assert.deepEqual(pv16(files).failures, []);
+  files.pv16runsagent.NOTICE = { status: 'error', message: 'no answer within 20000 ms' };
+  const failed = pv16(files);
+  assert.deepEqual(pv16Subjects(failed), ['notice:pv16runsagent']);
+  assert.match(failed.failures[0].message, /no answer within/);
+});
+
+test('PV16 reads active rows only, and reads a hand-made section by what it says', () => {
+  const retired = pv16Row('pv16runsagent');
+  retired.status = 'retired';
+  assert.deepEqual(pv16({}, [retired]).failures, []);
+  // A hand-made README: no generated comment, no tables, escaped Markdown in the line.
+  const row = pv16Row('pv16inhouseagent');
+  row.source.origin = 'third-party';
+  row.source.changes = 'Packaging only.';
+  row.source.upstreams[0].display = 'fixture*lib';
+  row.source.upstreams[0].use = ['launched'];
+  const line = creditLine(row, { catalog: 'extensions' });
+  assert.equal(line, 'Runs fixture*lib 3.1.4 by Fixture Lib Authors (MIT); extension by the Baranzini Lab.');
+  const readme = `# Hand made\n\n## Provenance and credits\n\n${line.replace('*', '\\*')}\n\nIt runs fixture-lib.\n\n${CURATED_BY}\n`;
+  const notice = 'Hand made\n\n* fixture*lib, version 3.1.4, launched at run time\n  Copyright (c) 2026 Fixture Lib Authors\n  Licence: MIT\n';
+  const files = { [row.id]: { 'README.md': { status: 'ok', text: readme }, NOTICE: { status: 'ok', text: notice }, 'manifest.json': { status: 'missing' } } };
+  const res = pv16(files, [row]);
+  assert.deepEqual(res.failures, []);
+  assert.equal(provenanceSection(readme).count, 1);
+  // The name, licence and copyright line loose in the text are not a component entry.
+  files[row.id].NOTICE = { status: 'ok', text: 'Hand made\n\nfixture*lib 3.1.4, launched at run time\nCopyright (c) 2026 Fixture Lib Authors\nMIT\n' };
+  assert.deepEqual(pv16Subjects(pv16(files, [row])), [`component:${row.id}:example/fixture-lib`]);
+});
+
+test('PV16 fetches each file over https with a size and a time bound', async () => {
+  const answer = (body, init) => async () => new Response(body, init);
+  assert.deepEqual(await fetchBounded('https://example.test/a', { fetchImpl: answer('hello', { status: 200 }) }), { status: 'ok', text: 'hello' });
+  assert.deepEqual(await fetchBounded('https://example.test/a', { fetchImpl: answer('gone', { status: 404 }) }), { status: 'missing' });
+  assert.equal((await fetchBounded('https://example.test/a', { fetchImpl: answer('boom', { status: 500 }) })).status, 'error');
+  const big = await fetchBounded('https://example.test/a', { fetchImpl: answer('x'.repeat(2048), { status: 200 }), maxBytes: 1024 });
+  assert.equal(big.status, 'error');
+  assert.match(big.message, /1024 bytes/);
+  const declared = await fetchBounded('https://example.test/a', {
+    fetchImpl: answer('small', { status: 200, headers: { 'content-length': '999999' } }),
+    maxBytes: 1024,
+  });
+  assert.equal(declared.status, 'error');
+  const hang = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  const slow = await fetchBounded('https://example.test/a', { fetchImpl: hang, timeoutMs: 50 });
+  assert.equal(slow.status, 'error');
+  assert.match(slow.message, /50 ms/);
+  const stalled = async (url, { signal }) => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('part')); } }), { status: 200 });
+  const stuck = await fetchBounded('https://example.test/a', { fetchImpl: stalled, timeoutMs: 50 });
+  assert.equal(stuck.status, 'error');
+  let called = false;
+  const plain = await fetchBounded('http://example.test/a', { fetchImpl: async () => { called = true; return new Response('x'); } });
+  assert.equal(plain.status, 'error');
+  assert.equal(called, false, 'a plain http address is refused before any request');
+});
+
+test('PV16 follows a redirect only to another https address, and never requests a plain http one', async () => {
+  const site = (routes) => {
+    const seen = [];
+    const impl = async (url, init) => {
+      seen.push({ url: String(url), redirect: init?.redirect });
+      const route = routes[String(url)];
+      if (!route) throw new Error(`unexpected request ${url}`);
+      return route();
+    };
+    return { seen, impl };
+  };
+  const moved = (location, status = 302) => () => new Response(null, { status, headers: { location } });
+  const ok = (body) => () => new Response(body, { status: 200 });
+  const toHttp = site({ 'https://example.test/a': moved('http://example.test/b'), 'http://example.test/b': ok('plain') });
+  const refused = await fetchBounded('https://example.test/a', { fetchImpl: toHttp.impl });
+  assert.equal(refused.status, 'error');
+  assert.match(refused.message, /http:\/\/example\.test\/b, which is not https/);
+  assert.deepEqual(toHttp.seen.map((r) => r.url), ['https://example.test/a'], 'the http address is never requested');
+  assert.ok(toHttp.seen.every((r) => r.redirect === 'manual'), 'every hop is followed by hand');
+  const hops = site({ 'https://example.test/a': moved('/b', 301), 'https://example.test/b': moved('https://other.test/c', 308), 'https://other.test/c': ok('there') });
+  assert.deepEqual(await fetchBounded('https://example.test/a', { fetchImpl: hops.impl }), { status: 'ok', text: 'there' });
+  assert.deepEqual(hops.seen.map((r) => r.url), ['https://example.test/a', 'https://example.test/b', 'https://other.test/c']);
+  const loop = site({ 'https://example.test/a': moved('https://example.test/a') });
+  const looped = await fetchBounded('https://example.test/a', { fetchImpl: loop.impl, maxRedirects: 3 });
+  assert.equal(looped.status, 'error');
+  assert.match(looped.message, /more than 3 redirects/);
+  assert.equal(loop.seen.length, 4);
+  const nowhere = await fetchBounded('https://example.test/a', { fetchImpl: async () => new Response(null, { status: 302 }) });
+  assert.equal(nowhere.status, 'error');
+  assert.match(nowhere.message, /no Location/);
+  // A fetch that followed a redirect by itself and landed on http is refused too.
+  const landed = await fetchBounded('https://example.test/a', {
+    fetchImpl: async () => ({ status: 200, ok: true, url: 'http://example.test/b', headers: new Headers(), body: null }),
+  });
+  assert.equal(landed.status, 'error');
+  assert.match(landed.message, /not https/);
+});
+
+test('PV16 reads the default branch of each active row, in the folder the extension is built from', async () => {
+  const rows = CATALOGS.extensions.items;
+  const active = rows.filter((r) => r.status === 'active');
+  const seen = [];
+  const files = await fetchExtensionRepos(rows, { fetchImpl: async (url) => { seen.push(String(url)); return new Response('', { status: 404 }); } });
+  assert.deepEqual(Object.keys(files).sort(), active.map((r) => r.id).sort());
+  assert.equal(seen.length, active.length * PV16_FILES.length);
+  const cdw = rows.find((r) => r.id === 'cdwagent');
+  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/CDWAgent/HEAD/README.md');
+  const gptr = rows.find((r) => r.id === 'gptragent');
+  assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
+  assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));
+  assert.ok(seen.every((u) => u.startsWith('https://raw.githubusercontent.com/')));
+});
+
+/** Runs check-catalog.mjs with the fake fetch preloaded; returns { status, stdout, urls }. */
+function cliWithFakeFetch(mode, ...args) {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-pv16-'));
+  try {
+    const log = join(root, 'fetch.log');
+    writeFileSync(log, '');
+    const r = spawnSync(
+      process.execPath,
+      ['--import', pathToFileURL(join(PV16_DIR, 'fake-fetch.mjs')).href, join(SCRIPTS, 'check-catalog.mjs'), ...args],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PV16_FAKE_FETCH_LOG: log, PV16_FAKE_FETCH_MODE: mode } }
+    );
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, urls: readFileSync(log, 'utf8').split('\n').filter(Boolean) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('PV16 is opt-in: a default run fetches nothing, --remote fetches only the mirror', { skip: !!process.env.LANDING_ROOT }, () => {
+  const plain = cliWithFakeFetch('refuse');
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.deepEqual(plain.urls, []);
+  const remote = cliWithFakeFetch('mirror', '--remote');
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+  assert.equal(remote.urls.length, 2);
+  assert.ok(remote.urls.every((u) => u.startsWith('https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/')));
+  assert.doesNotMatch(remote.stdout, /PV16/);
+});
+
+test('--remote-repos runs PV16 against every active extension repository', { skip: !!process.env.LANDING_ROOT }, () => {
+  const active = CATALOGS.extensions.items.filter((r) => r.status === 'active');
+  const run = cliWithFakeFetch('missing', '--remote-repos');
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(run.urls.length, active.length * PV16_FILES.length);
+  assert.ok(!run.urls.some((u) => u.includes('biorouter-skills')), '--remote-repos alone does not fetch the mirror');
+  for (const row of active) assert.match(run.stdout, new RegExp(`FAIL \\[PV16\\] extension ${row.id}: `));
 });

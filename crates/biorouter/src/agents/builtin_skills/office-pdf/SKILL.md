@@ -1,6 +1,10 @@
 ---
 name: office-pdf
 description: Read, create, merge, split, fill, or inspect PDFs when a request names PDF or .pdf, scanned PDF pages, or PDF forms. Load only for PDF work.
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # PDF documents

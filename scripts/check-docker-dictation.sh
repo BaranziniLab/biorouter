@@ -67,16 +67,49 @@ status = json.load(open(sys.argv[1]))
 assert status["active_model"] is None
 assert not any(row["installed"] for row in status["models"])
 PY
-docker run --rm -i --entrypoint python3 "$IMAGE" - <<'PY'
-import os
-for root in ('/usr/local', '/usr/share', '/home/biorouter'):
-    for folder, _, names in os.walk(root):
-        for name in names:
-            path = os.path.join(folder, name)
-            if os.path.isfile(path):
-                with open(path, 'rb') as stream:
-                    assert stream.read(4) != b'lmgg', f'model bytes inside image: {path}'
-PY
+# No speech model ships in the image: no file under these folders may start with
+# a ggml model's magic bytes, "lmgg". The scan runs inside the image with its own
+# /bin/sh, find and od, because the image ships no Python (the Copilot engine
+# that needed it was retired in 2125ba69a, AD-06). It reads every regular file and
+# every symlink to one, never follows a symlinked folder, and fails on a file or
+# folder it cannot read, on model bytes, and on a scan that read no file at all.
+IFS= read -r -d '' MODEL_BYTES_SCAN <<'SH' || true
+failed=0
+checked=0
+for root in "$@"; do
+  [ -d "$root" ] || continue
+  counts=$(find "$root" \( -type f -o -type l \) -exec sh -c '
+    n=0
+    bad=0
+    for path in "$@"; do
+      [ -f "$path" ] || continue
+      if ! magic=$(od -An -tx1 -N4 -- "$path"); then
+        echo "cannot read: $path" >&2
+        bad=1
+        continue
+      fi
+      n=$((n + 1))
+      bytes=""
+      for byte in $magic; do bytes="$bytes$byte"; done
+      if [ "$bytes" = 6c6d6767 ]; then
+        echo "model bytes inside image: $path" >&2
+        bad=1
+      fi
+    done
+    echo "$n"
+    exit "$bad"
+  ' model-bytes-scan {} +) || failed=1
+  for n in $counts; do checked=$((checked + n)); done
+done
+if [ "$checked" -eq 0 ]; then
+  echo "the model bytes scan read no file under: $*" >&2
+  failed=1
+fi
+echo "model bytes scan: $checked files read under $*"
+exit "$failed"
+SH
+docker run --rm --entrypoint /bin/sh "$IMAGE" -c "$MODEL_BYTES_SCAN" model-bytes-scan \
+  /usr/local /usr/share /home/biorouter | tee "$RUN_ROOT/model-bytes-scan.txt"
 
 RUN_ID="$(printf '%s' "$(basename "$RUN_ROOT")" | tr -c 'a-zA-Z0-9' '-')"
 DATA_VOLUME="br-pr31-data-${RUN_ID}"

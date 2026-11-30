@@ -10289,6 +10289,34 @@
         }
       }
     },
+    "/marketplace/credits": {
+      "get": {
+        "tags": [
+          "super::routes::marketplace"
+        ],
+        "summary": "The credit line of every BAAM skill and extension.",
+        "description": "Live when the website answered with a valid file, else the last good copy,\nelse the copy built into this daemon, so it answers even offline.",
+        "operationId": "marketplace_credits",
+        "responses": {
+          "200": {
+            "description": "The BAAM catalog's credit lines",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceCreditsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid secret key"
+          },
+          "500": {
+            "description": "No valid credits, not even the built-in copy"
+          }
+        }
+      }
+    },
     "/memory/delete_category": {
       "post": {
         "tags": [
@@ -15189,6 +15217,18 @@
           }
         }
       },
+      "CarriedChoice": {
+        "type": "string",
+        "description": "A saved choice made before a move that now decides the replacement.",
+        "enum": [
+          "sessionAdded",
+          "sessionRemoved",
+          "sessionBundleAdded",
+          "sessionBundleRemoved",
+          "machineDisabled",
+          "machineBundleDisabled"
+        ]
+      },
       "CarriedPage": {
         "type": "object",
         "required": [
@@ -15232,6 +15272,21 @@
             "type": "boolean",
             "description": "Shipped with Biorouter, so the interface offers no Delete for it.\n\n⚠ **The bundle needs its own answer**, because `CatalogSkill.builtin`\ngates the Delete on a *skill* row and a bundle row is a different\ncontrol over a different directory.\n\n⚠ **This is defence in depth, not the live fix, and saying otherwise\ninvites someone to delete the real one.** Today the only shipped bundle\nis a Context, and `pickerBundles` strips Contexts before `SkillsView`\nrenders a row at all, so this flag cannot fire on it. What actually\nclosed the \"delete succeeds, toast confirms, next startup rewrites it\"\nregression on every surface is `skill_package::refuse_shipped`, which\n`biorouter skill remove` bypassed entirely while the interface gate held.\nThis field earns its place for the case the filter does not cover: a\nbundle that is seeded but not a Context, should one ever ship."
           },
+          "credit": {
+            "type": "string",
+            "description": "The credit line its members' front matter agrees on. Absent when they\ndiffer, as in a bundle with components written for Biorouter: the\ninterface then uses the BAAM catalog's line for the bundle's id.",
+            "nullable": true
+          },
+          "creditsFile": {
+            "type": "string",
+            "description": "The bundle folder's `PROVENANCE.md`, when it is a regular file.",
+            "nullable": true
+          },
+          "curatedBy": {
+            "type": "string",
+            "description": "The curator line its members agree on.",
+            "nullable": true
+          },
           "directory": {
             "type": "string"
           },
@@ -15239,9 +15294,24 @@
             "type": "string",
             "description": "The package's own display name when a manifest supplied one, else the\ndirectory name."
           },
+          "keptOffBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The bundles switched off machine-wide that keep this whole bundle off\nmachine-wide, because a skill that moved into it sat in one of them:\n`CatalogSkill::kept_off_by`, for a bundle that replaced a skill."
+          },
           "name": {
             "type": "string",
             "description": "The bundle directory name. This is the identifier `skills-config.json`\nlists to disable the whole bundle."
+          },
+          "origin": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CreditOrigin"
+              }
+            ],
+            "nullable": true
           },
           "package": {
             "allOf": [
@@ -15416,15 +15486,57 @@
             "description": "The bundle directory this skill sits in, when it is a bundle member.",
             "nullable": true
           },
+          "carried": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarriedChoice"
+            },
+            "description": "Choices saved under this old name that now decide `replacement`: what\nthe interface's one-line \"moved\" notice reports."
+          },
+          "credit": {
+            "type": "string",
+            "description": "`metadata.credit`: the credit line, in the BAAM page's words.",
+            "nullable": true
+          },
+          "creditsFile": {
+            "type": "string",
+            "description": "The item's `PROVENANCE.md`, when it is a regular file: the skill's own\nfolder, else, for a bundle member, the bundle's. What the interface's\n\"Show provenance\" opens.",
+            "nullable": true
+          },
+          "curatedBy": {
+            "type": "string",
+            "description": "`metadata.curated_by`, when the file states a curator.",
+            "nullable": true
+          },
           "description": {
             "type": "string"
           },
           "directory": {
             "type": "string"
           },
+          "keptOffBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The bundles switched off machine-wide that keep this skill off\nmachine-wide, because a skill that moved into it sat in one of them\n([`Redirects::bundles_keeping_off`]). A machine-wide switch cannot turn\nit on while they are off, and must say so rather than flip back; a\nchat's own choice still can. Reported on the live skill's row only,\nnot on an old name's row that mirrors it."
+          },
           "name": {
             "type": "string",
             "description": "Frontmatter `name` — the identifier every enablement surface keys on."
+          },
+          "origin": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CreditOrigin"
+              }
+            ],
+            "nullable": true
+          },
+          "replacement": {
+            "type": "string",
+            "description": "The installed skill or bundle the stub resolves to here. While it is\nset, `state` is that replacement's, so the two rows move together, and\nevery write naming this skill is saved under the replacement.",
+            "nullable": true
           },
           "slug": {
             "type": "string",
@@ -15438,6 +15550,11 @@
           },
           "state": {
             "$ref": "#/components/schemas/SkillState"
+          },
+          "supersededBy": {
+            "type": "string",
+            "description": "This skill is a redirect stub: its `metadata.status` says\n`superseded_by:<target>`, and this is the target as written.",
+            "nullable": true
           }
         }
       },
@@ -16338,6 +16455,16 @@
           "gray_lit",
           "web",
           "personal"
+        ]
+      },
+      "CreditOrigin": {
+        "type": "string",
+        "description": "How an item relates to the work it uses, decided by the catalog's ordered\nrule (`docs/extensions/provenance.md`, \"The four origins\").",
+        "enum": [
+          "in-house",
+          "ideas-derived",
+          "adapted",
+          "third-party"
         ]
       },
       "CrewCancelled": {
@@ -23661,6 +23788,68 @@
           }
         }
       },
+      "MarketplaceCreditLine": {
+        "type": "object",
+        "description": "One item's credit, as the interface draws it.",
+        "required": [
+          "line"
+        ],
+        "properties": {
+          "line": {
+            "type": "string",
+            "description": "The card and app line, word for word as the BAAM page prints it."
+          },
+          "origin": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CreditOrigin"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "MarketplaceCreditsResponse": {
+        "type": "object",
+        "required": [
+          "source",
+          "curatedBy",
+          "extensions",
+          "skills"
+        ],
+        "properties": {
+          "curatedBy": {
+            "type": "string",
+            "description": "The curator line, once."
+          },
+          "extensions": {
+            "type": "object",
+            "description": "By registry id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MarketplaceCreditLine"
+            }
+          },
+          "skills": {
+            "type": "object",
+            "description": "By registry id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MarketplaceCreditLine"
+            }
+          },
+          "source": {
+            "$ref": "#/components/schemas/MarketplaceCreditsSource"
+          }
+        }
+      },
+      "MarketplaceCreditsSource": {
+        "type": "string",
+        "description": "Where the credits on screen came from.",
+        "enum": [
+          "live",
+          "lastGood",
+          "embedded"
+        ]
+      },
       "MemoryCategoryInventory": {
         "type": "object",
         "description": "One category file, listed in full.",
@@ -28915,6 +29104,13 @@
         "properties": {
           "catalog": {
             "$ref": "#/components/schemas/CatalogView"
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One sentence per old name the request used: it was saved under what\nreplaced it, or its replacement is not installed (J-P06,\n`skill_redirects::Redirect::notice`). Absent when there is none."
           },
           "sessionAdd": {
             "type": "array",

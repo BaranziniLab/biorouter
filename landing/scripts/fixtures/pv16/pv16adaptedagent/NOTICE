@@ -1,0 +1,31 @@
+Pv16AdaptedAgent
+Copyright 2026 Baranzini Lab, University of California, San Francisco
+
+Licensed under the Apache License, Version 2.0.
+
+Built with the Biorouter BRXT adapter kit 1.1.0 (Apache-2.0), whose
+files are vendored under src/pv16adaptedagent/_kit/ and tests/kit_testing/.
+
+Components
+
+This extension copies from, bundles, launches or depends on the components
+below, as each one's first line says. Each keeps its own copyright and licence.
+
+* fixture-snippets, commit 89abcde, code copied
+  https://github.com/example/fixture-snippets
+  Copyright (c) 2025 Fixture Snippets Authors
+  Licence: MIT
+  Credit: Fixture Snippets Authors
+  query builder functions copied into the extension's source
+
+* fixture-tool-text, commit fedcba9, text copied
+  https://github.com/example/fixture-tool-text
+  Copyright 2024 Fixture Tool Text Authors
+  Licence: Apache-2.0
+  Credit: Fixture Tool Text Authors
+  tool descriptions copied into a snapshot file
+
+Sources, data and services, and the people behind them: the "Provenance and
+credits" section of README.md.
+
+Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.

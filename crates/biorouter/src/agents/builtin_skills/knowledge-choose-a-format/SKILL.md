@@ -1,6 +1,10 @@
 ---
 name: knowledge-choose-a-format
 description: "Choosing between the two knowledge-base formats, OKF and BioOKF, and what each one commits you to. Load this whenever you are about to call kb_create_base, whenever the user asks for a new knowledge base, notebook, memory, wiki or literature collection, or whenever you need to know which format an existing base is in and what its rules are."
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Choosing a knowledge-base format

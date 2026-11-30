@@ -2,6 +2,10 @@
 name: develop-biorouter-extension
 description: "Guide for building a Biorouter extension (.brxt file). Covers the required ZIP structure, manifest.json schema, the Python MCP server (pyproject.toml + console-script entry point), cross-platform dependency pitfalls, and optional bundled skills. Load this skill whenever the user wants to build, package, or publish a Biorouter extension."
 user-invocable: true
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Developing a Biorouter Extension (.brxt)

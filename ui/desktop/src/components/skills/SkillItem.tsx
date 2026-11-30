@@ -3,6 +3,9 @@ import { Switch } from '../ui/switch';
 import BuiltInBadge from '../ui/BuiltInBadge';
 import { RowActions, RowContextMenu, type RowActionItem } from '../ui/row-actions';
 import type { CatalogSkill } from '../../api';
+import { CreditTip } from '../baam/CreditTip';
+import type { ItemCredit } from '../baam/credits';
+import { CREDITS_COPY } from '../baam/copy';
 import { SKILLS_COPY } from './copy';
 
 interface SkillItemProps {
@@ -19,6 +22,10 @@ interface SkillItemProps {
   onDelete?: () => void;
   onShare: () => void;
   onToggle: (enabled: boolean) => void;
+  /** Where the skill came from (`baam/credits.ts`), in an InfoTip after its name. */
+  credit?: ItemCredit | null;
+  /** Open the skill's PROVENANCE.md in the side panel; omitted when it has none. */
+  onShowProvenance?: () => void;
 }
 
 /**
@@ -38,6 +45,8 @@ export default function SkillItem({
   onDelete,
   onShare,
   onToggle,
+  credit = null,
+  onShowProvenance,
 }: SkillItemProps) {
   const titleId = useId();
   // ⚠ From the daemon, not from the hand-synced `BUILTIN_SKILL_NAMES` copy.
@@ -46,6 +55,11 @@ export default function SkillItem({
   const menu: RowActionItem[] = [
     { label: SKILLS_COPY.openFolder, onSelect: onOpen },
     { label: SKILLS_COPY.copySkillMd, onSelect: onShare },
+    ...(onShowProvenance
+      ? ([
+          { label: CREDITS_COPY.showProvenance, onSelect: onShowProvenance },
+        ] satisfies RowActionItem[])
+      : []),
     ...(onDelete && !builtin
       ? ([
           { kind: 'separator' },
@@ -74,6 +88,7 @@ export default function SkillItem({
               {skill.name}
             </p>
             {builtin && <BuiltInBadge />}
+            <CreditTip credit={credit} name={skill.name} className="shrink-0" />
           </div>
           <p className="truncate text-supporting text-text-muted">{skill.description}</p>
         </div>

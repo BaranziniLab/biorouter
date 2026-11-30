@@ -585,6 +585,11 @@ export type CancelTurnResponse = {
     turn_id?: string | null;
 };
 
+/**
+ * A saved choice made before a move that now decides the replacement.
+ */
+export type CarriedChoice = 'sessionAdded' | 'sessionRemoved' | 'sessionBundleAdded' | 'sessionBundleRemoved' | 'machineDisabled' | 'machineBundleDisabled';
+
 export type CarriedPage = {
     destination_path: string;
     /**
@@ -621,6 +626,20 @@ export type CatalogBundle = {
      * bundle that is seeded but not a Context, should one ever ship.
      */
     builtin: boolean;
+    /**
+     * The credit line its members' front matter agrees on. Absent when they
+     * differ, as in a bundle with components written for Biorouter: the
+     * interface then uses the BAAM catalog's line for the bundle's id.
+     */
+    credit?: string | null;
+    /**
+     * The bundle folder's `PROVENANCE.md`, when it is a regular file.
+     */
+    creditsFile?: string | null;
+    /**
+     * The curator line its members agree on.
+     */
+    curatedBy?: string | null;
     directory: string;
     /**
      * The package's own display name when a manifest supplied one, else the
@@ -628,10 +647,17 @@ export type CatalogBundle = {
      */
     displayName: string;
     /**
+     * The bundles switched off machine-wide that keep this whole bundle off
+     * machine-wide, because a skill that moved into it sat in one of them:
+     * `CatalogSkill::kept_off_by`, for a bundle that replaced a skill.
+     */
+    keptOffBy?: Array<string>;
+    /**
      * The bundle directory name. This is the identifier `skills-config.json`
      * lists to disable the whole bundle.
      */
     name: string;
+    origin?: CreditOrigin | null;
     package?: PackageSummary | null;
     /**
      * Member skill names, sorted.
@@ -711,12 +737,47 @@ export type CatalogSkill = {
      * The bundle directory this skill sits in, when it is a bundle member.
      */
     bundle?: string | null;
+    /**
+     * Choices saved under this old name that now decide `replacement`: what
+     * the interface's one-line "moved" notice reports.
+     */
+    carried?: Array<CarriedChoice>;
+    /**
+     * `metadata.credit`: the credit line, in the BAAM page's words.
+     */
+    credit?: string | null;
+    /**
+     * The item's `PROVENANCE.md`, when it is a regular file: the skill's own
+     * folder, else, for a bundle member, the bundle's. What the interface's
+     * "Show provenance" opens.
+     */
+    creditsFile?: string | null;
+    /**
+     * `metadata.curated_by`, when the file states a curator.
+     */
+    curatedBy?: string | null;
     description: string;
     directory: string;
+    /**
+     * The bundles switched off machine-wide that keep this skill off
+     * machine-wide, because a skill that moved into it sat in one of them
+     * ([`Redirects::bundles_keeping_off`]). A machine-wide switch cannot turn
+     * it on while they are off, and must say so rather than flip back; a
+     * chat's own choice still can. Reported on the live skill's row only,
+     * not on an old name's row that mirrors it.
+     */
+    keptOffBy?: Array<string>;
     /**
      * Frontmatter `name` — the identifier every enablement surface keys on.
      */
     name: string;
+    origin?: CreditOrigin | null;
+    /**
+     * The installed skill or bundle the stub resolves to here. While it is
+     * set, `state` is that replacement's, so the two rows move together, and
+     * every write naming this skill is saved under the replacement.
+     */
+    replacement?: string | null;
     /**
      * Root-relative logical path, `/`-separated on every platform
      * (`superpowers/brainstorming`). What `biorouter skill list` prints.
@@ -725,6 +786,11 @@ export type CatalogSkill = {
     source: SkillSource;
     sourceRoot: string;
     state: SkillState;
+    /**
+     * This skill is a redirect stub: its `metadata.status` says
+     * `superseded_by:<target>`, and this is the target as written.
+     */
+    supersededBy?: string | null;
 };
 
 export type CatalogSkillChange = {
@@ -1155,6 +1221,12 @@ export type CredibilityResponse = {
 };
 
 export type CredibilityTier = 'peer_reviewed' | 'preprint' | 'book' | 'gray_lit' | 'web' | 'personal';
+
+/**
+ * How an item relates to the work it uses, decided by the catalog's ordered
+ * rule (`docs/extensions/provenance.md`, "The four origins").
+ */
+export type CreditOrigin = 'in-house' | 'ideas-derived' | 'adapted' | 'third-party';
 
 /**
  * A stop that has nothing more to say: `DELETE /crew/host/start/{job_id}` and
@@ -4978,6 +5050,42 @@ export type Manifest = {
 };
 
 /**
+ * One item's credit, as the interface draws it.
+ */
+export type MarketplaceCreditLine = {
+    /**
+     * The card and app line, word for word as the BAAM page prints it.
+     */
+    line: string;
+    origin?: CreditOrigin | null;
+};
+
+export type MarketplaceCreditsResponse = {
+    /**
+     * The curator line, once.
+     */
+    curatedBy: string;
+    /**
+     * By registry id.
+     */
+    extensions: {
+        [key: string]: MarketplaceCreditLine;
+    };
+    /**
+     * By registry id.
+     */
+    skills: {
+        [key: string]: MarketplaceCreditLine;
+    };
+    source: MarketplaceCreditsSource;
+};
+
+/**
+ * Where the credits on screen came from.
+ */
+export type MarketplaceCreditsSource = 'live' | 'lastGood' | 'embedded';
+
+/**
  * One category file, listed in full.
  */
 export type MemoryCategoryInventory = {
@@ -7690,6 +7798,12 @@ export type SessionSkillsRequest = {
  */
 export type SessionSkillsResponse = {
     catalog: CatalogView;
+    /**
+     * One sentence per old name the request used: it was saved under what
+     * replaced it, or its replacement is not installed (J-P06,
+     * `skill_redirects::Redirect::notice`). Absent when there is none.
+     */
+    notices?: Array<string>;
     /**
      * The persisted `workspace_skills/v1` value, echoed so a caller can tell a
      * per-chat deviation from a machine-wide default without re-deriving it.
@@ -16263,6 +16377,33 @@ export type LlamacppWarmupResponses = {
 };
 
 export type LlamacppWarmupResponse = LlamacppWarmupResponses[keyof LlamacppWarmupResponses];
+
+export type MarketplaceCreditsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/marketplace/credits';
+};
+
+export type MarketplaceCreditsErrors = {
+    /**
+     * Unauthorized - invalid secret key
+     */
+    401: unknown;
+    /**
+     * No valid credits, not even the built-in copy
+     */
+    500: unknown;
+};
+
+export type MarketplaceCreditsResponses = {
+    /**
+     * The BAAM catalog's credit lines
+     */
+    200: MarketplaceCreditsResponse;
+};
+
+export type MarketplaceCreditsResponse2 = MarketplaceCreditsResponses[keyof MarketplaceCreditsResponses];
 
 export type MemoryDeleteCategoryData = {
     body: MemoryDeleteCategoryRequest;

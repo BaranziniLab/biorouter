@@ -1023,9 +1023,10 @@ was removed to make it true:
   (the panel), `useArtifactPanel.ts` (its geometry + open/close state machine),
   `artifactUtils.ts` (detection + parsing helpers), `artifactTypes.ts`.
   Collection lives in `collectArtifactsFromMessages` in `components/BaseChat.tsx`.
-- **Three surfaces mount it, from one hook.** `BaseChat.tsx`,
+- **Three transcript surfaces mount it, from one hook.** `BaseChat.tsx`,
   `sessions/SessionHistoryView.tsx` (History + a schedule's run detail) and
-  `sessions/SharedSessionView.tsx`. ⚠ **`onOpenArtifact` is REQUIRED down the
+  `sessions/SharedSessionView.tsx`; Settings › Skills (`skills/SkillsView.tsx`)
+  mounts it too, read-only, only for "Show provenance" (an item's `PROVENANCE.md`). ⚠ **`onOpenArtifact` is REQUIRED down the
   whole transcript chain** (`ProgressiveMessageList` → `BioRouterMessage` →
   `ToolCallWithResponse` → `MCPUIResourceRenderer`), so a transcript surface with
   nowhere to put an artifact does not compile. That is deliberate: the split this
@@ -2052,7 +2053,12 @@ and the capability itself by [`docs/extensions/built-in/workspace.md`](docs/exte
   `remove_extensions`, `add_skills` and `remove_skills` change that for one child
   (`subagent_tool::resolve_child_extension_changes`, `resolve_child_skills`). An add the chat does
   not hold takes the one agent enable gate, `extension_enable_refusal`, on the spawning call's
-  admitted capability, and every add still passes `judge_child`'s tier filter.
+  admitted capability, and every add still passes `judge_child`'s tier filter. `extensions`
+  narrows by key or by the label a person sees (`names_extension`, the rule the adds use). A
+  spawn `preset` (`no_tools`, `only_extensions`, `read_only`; `agents/subagent_presets.rs`) runs
+  last in `judge_child`, only removes, never moves the tier, and is held by one `ToolClamp` on
+  the child's `ExtensionManager`, which seals it and refuses at its dispatch every tool outside
+  the clamp ([subagents.md](docs/agent-loop/subagents.md#presets-a-reviewer-an-allowlist-a-verifier)).
 - **GUI tab/pane layer:** `ui/desktop/src/components/chatGroups/`.
 
 **The delegation gate** (`Agent::subagents_enabled`, `agents/agent.rs`) has
@@ -2594,12 +2600,25 @@ Key environment variables:
 
 The list being closed is the point: adding a root Markdown file means amending this list, not appending quietly.
 
+Agent skills under `.claude/skills/` are tool configuration, like `.claude/workflows/` and `.claude/commands/`, not a documentation folder: their Markdown sits where Claude Code loads it, and anything a person should read still goes under `docs/`.
+
 Two docs govern the tree and both are binding:
 
 - [`docs/organization.md`](docs/organization.md) — **where** a document goes. Living documentation is filed by subsystem at the top level; records of finished work go to `docs/history/<campaign>/`. A new subsystem folder needs a `README.md` index, a row in `docs/README.md`'s by-topic table, and a row in `docs/organization.md` §2.
 - [`docs/contributing/documentation-style.md`](docs/contributing/documentation-style.md) — **what it looks like inside**. Every file opens with the context header (`> **What this is.** / **Status:** / **Audience:**`), uses sentence-case headings, kebab-case filenames, and closes with `## Related documentation`.
 
 A proposal or design is not an exception: write it in the subsystem folder it belongs to with `Status: Proposed`/`Current`, and move it to `docs/history/` when the work concludes.
+
+## Repository skills for agents
+
+Four skills in `.claude/skills/` hold the owner's rules for long agent campaigns. Claude Code loads each `SKILL.md` description on its own; read the whole skill when its case comes up.
+
+- `resource-watchdogs`: before a campaign that builds or tests in parallel, before deleting anything to free disk, and when builds, tests or agents fail or stall in a way that could be the machine.
+- `pr-ci-merge`: before you commit or push, when you open or watch a pull request, decide whether one may merge, sync a branch with `main`, or depend on what lands for a release.
+- `campaign-orchestration`: when the main session runs workflows and subagents (fan-out lanes, fix-and-review loops, a usage-cap pause, a handoff to the next agent).
+- `external-skill-triage`: when outside skills, plugins, MCP servers or agent harnesses are triaged into the BAAM marketplace, from scouting through release and listing.
+
+The folder is ignored with the rest of `.claude`, so a new file in it needs `git add -f`.
 
 ## Code Review Standards
 
@@ -2686,7 +2705,7 @@ These are pluggable MCP extensions distributed via the marketplace; each lives i
 | **PlaywrightAgent** | Browser automation via Microsoft's `@playwright/mcp` (navigate, extract, fill forms); no vision model needed, needs Node.js. | https://github.com/BaranziniLab/PlaywrightAgent | |
 | **CodeGraphAgent** | Code knowledge graph of one project (explore, symbol lookup, search, callers) on upstream CodeGraph 1.6.4, about 30 languages; never indexes `$HOME`. | https://github.com/Broccolito/CodeGraphAgent | Broccolito org. |
 | **BiorOffice** | Create/read/edit Word/Excel/PowerPoint from chat (built on OfficeCLI 1.0.163, no MS Office needed); ships four bundled office skills. | https://github.com/BaranziniLab/BiorOffice | Moved from the Broccolito org in 1.1.0; the old URL redirects. |
-| **GptrAgent** (gptr Agent) | Works inside an R session the person already has open, through the gptr package (inspect, analyse, plot, fix objects in memory). | https://github.com/Broccolito/GptrAgent | **Private** with no institution (the third entry of the closed private set in `build-registry.mjs`). Needs gptr 1.0 or later (plan mode needs 1.2 or later). |
+| **GptrAgent** (gptr Agent) | Works inside an R session the person already has open, through the gptr package (inspect, analyse, plot, fix objects in memory). | https://github.com/Broccolito/gptr | **Private** with no institution (the third entry of the closed private set in `build-registry.mjs`). The bridge lives in the gptr repository (through 0.1.2 it was Broccolito/GptrAgent, now archived) and ships with gptr's releases under gptr's version (1.3.1, asset `gptragent.brxt`). Needs gptr 1.0.0 or later (plan mode needs 1.2.0 or later, recording 1.3.0). |
 | **BioMCPAgent** | Entity-centred biomedical search with BioMCP 0.9.3 (genes, variants, drugs, trials across ClinVar, MyVariant, ClinicalTrials.gov, OncoKB and more); replaces ClinicalVariantAgent. | https://github.com/BaranziniLab/BioMCPAgent | Each data source's own terms apply. |
 | **OpenComputerUseAgent** | Fallback desktop control on Open Computer Use 1.1.5 where the built-in Biorouter Copilot does not work (for example Linux with at-spi2-core older than 2.52). | https://github.com/BaranziniLab/OpenComputerUseAgent | Needs Biorouter 1.94.6 or later. |
 

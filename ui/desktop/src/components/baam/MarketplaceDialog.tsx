@@ -3,13 +3,15 @@ import * as React from 'react';
 import { ModalShell } from '../ModalShell';
 import { Input } from '../ui/input';
 import { Skeleton } from '../ui/skeleton';
-import { InfoTip } from '../ui/info-tip';
+import { InfoTip, isTheRowsOwnClick } from '../ui/info-tip';
 import { TruncatedLine } from '../ui/truncated-line';
 import { Search } from '../icons/app-icons';
 import { cn } from '../../utils';
 import { catalogFreshnessLine } from './registry';
 import { MARKETPLACE_COPY } from './copy';
 import { focusFieldOnOpen } from './focusFieldOnOpen';
+import { CreditTip } from './CreditTip';
+import type { ItemCredit } from './credits';
 
 /**
  * The one shell both BAAM browse dialogs render through (implementation spec
@@ -34,8 +36,8 @@ import { focusFieldOnOpen } from './focusFieldOnOpen';
  *   line. Nothing else is visible text.
  *
  * Rows are flat (`MarketplaceRow`): no icon tile, no tag row, the description
- * clamped to one line. Groups are `MarketplaceSection`s with a caps label and a
- * count.
+ * clamped to one line, and the item's credit in an InfoTip after the text.
+ * Groups are `MarketplaceSection`s with a caps label and a count.
  */
 export type MarketplaceStatus = 'loading' | 'error' | 'ready';
 
@@ -188,8 +190,9 @@ export function MarketplaceSection({ label, count, children }: MarketplaceSectio
 export interface MarketplaceRowProps {
   /**
    * `label` for a row whose whole surface toggles its `leading` checkbox (Browse
-   * skills); `div` for a row whose action is a trailing button (Browse
-   * extensions).
+   * skills): the checkbox sits in a `label`, and a press anywhere else on the row
+   * but a control clicks it. `div` for a row whose action is a trailing button
+   * (Browse extensions).
    */
   as?: 'div' | 'label';
   /** The entry's name. Rendered in a `span[data-marketplace-title]`. */
@@ -200,6 +203,12 @@ export interface MarketplaceRowProps {
   meta?: React.ReactNode;
   /** The second line, clamped to one line; while it is cut off a tooltip holds the whole of it. */
   description?: string;
+  /**
+   * Where the item came from and who made it (`credits.ts`), drawn as an InfoTip
+   * on the name's line, after the meta (or the badges). Omitted or null until the
+   * credits arrive, or for an item the catalog has no line for.
+   */
+  credit?: ItemCredit | null;
   /** A control before the text (the selection checkbox). */
   leading?: React.ReactNode;
   /** Actions at the trailing edge. */
@@ -215,51 +224,84 @@ export function MarketplaceRow({
   badges,
   meta,
   description,
+  credit,
   leading,
   trailing,
   disabled = false,
   'data-testid': testId,
 }: MarketplaceRowProps) {
-  const Comp = as;
+  // ⚠ The row is always a `div`, and in a row that toggles its checkbox the `label` holds the
+  // checkbox alone. The credit InfoTip is a button on the name's line, where it sits on every
+  // other credit surface, and an InfoTip never sits inside a `label` (`ui/info-tip.tsx`). So
+  // the rest of the surface reaches the checkbox through the row's own click, which clicks the
+  // box and leaves a press on a control (the box itself, the glyph) or on an open tip alone.
+  const toggles = as === 'label';
+  const onRowClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (disabled || !isTheRowsOwnClick(event)) return;
+    event.currentTarget.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
+  };
+  const Leading = toggles ? 'label' : 'span';
   return (
-    <Comp
+    <div
       className={cn(
         'biorouter-list-row br-marketplace-row flex items-center gap-3 px-3 py-2',
-        as === 'label' && !disabled && 'cursor-pointer'
+        toggles && !disabled && 'cursor-pointer'
       )}
       data-marketplace-row=""
       data-disabled={disabled ? '' : undefined}
       data-testid={testId}
+      onClick={toggles ? onRowClick : undefined}
     >
-      {leading != null && <span className="br-marketplace-leading">{leading}</span>}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-2">
-          <span data-marketplace-title="" className="min-w-0 truncate text-label text-text-default">
-            {title}
-          </span>
-          {badges}
-          {meta != null && meta !== '' && (
-            <span
-              data-marketplace-meta=""
-              className="min-w-0 truncate text-supporting text-text-muted"
-            >
-              {meta}
-            </span>
-          )}
+      {leading != null && <Leading className="br-marketplace-leading">{leading}</Leading>}
+      <MarketplaceRowText
+        as={as}
+        title={title}
+        badges={badges}
+        meta={meta}
+        description={description}
+        credit={credit}
+      />
+      {trailing != null && <span className="flex shrink-0 items-center gap-2">{trailing}</span>}
+    </div>
+  );
+}
+
+function MarketplaceRowText({
+  as,
+  title,
+  badges,
+  meta,
+  description,
+  credit,
+}: Pick<MarketplaceRowProps, 'as' | 'title' | 'badges' | 'meta' | 'description' | 'credit'>) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-0 items-center gap-2">
+        <span data-marketplace-title="" className="min-w-0 truncate text-label text-text-default">
+          {title}
         </span>
-        {/* One line, and the clipped end a hover away (`TruncatedLine`): the registry's
+        {badges}
+        {meta != null && meta !== '' && (
+          <span
+            data-marketplace-meta=""
+            className="min-w-0 truncate text-supporting text-text-muted"
+          >
+            {meta}
+          </span>
+        )}
+        <CreditTip credit={credit ?? null} name={title} className="shrink-0" />
+      </span>
+      {/* One line, and the clipped end a hover away (`TruncatedLine`): the registry's
             sentence was cut off with nowhere to read the rest. No Tab stop in a `label` row,
             where the row is already the control. */}
-        {description && (
-          <TruncatedLine
-            text={description}
-            focusable={as !== 'label'}
-            className="text-supporting text-text-muted"
-          />
-        )}
-      </span>
-      {trailing != null && <span className="flex shrink-0 items-center gap-2">{trailing}</span>}
-    </Comp>
+      {description && (
+        <TruncatedLine
+          text={description}
+          focusable={as !== 'label'}
+          className="text-supporting text-text-muted"
+        />
+      )}
+    </span>
   );
 }
 

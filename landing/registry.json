@@ -106,7 +106,7 @@
       "id": "bioroffice",
       "name": "BiorOffice",
       "organization": "BaranziniLab · UCSF",
-      "version": "v1.1.0",
+      "version": "v1.1.2",
       "description": "Create, read, and edit Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Handles headings, tables, charts, and 150+ Excel functions with live formula evaluation. Built on the open-source OfficeCLI engine, so no Microsoft Office install is needed. Ships four bundled skills for the office suite, Word, Excel, and PowerPoint.",
       "tags": [
         "MCP",
@@ -117,7 +117,7 @@
         "PowerPoint"
       ],
       "github": "https://github.com/BaranziniLab/BiorOffice",
-      "download": "https://github.com/BaranziniLab/BiorOffice/releases/download/v1.1.0/bioroffice.brxt",
+      "download": "https://github.com/BaranziniLab/BiorOffice/releases/download/v1.1.2/bioroffice.brxt",
       "filename": "bioroffice.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -126,7 +126,7 @@
       "id": "gptragent",
       "name": "gptr Agent",
       "organization": "Broccolito · UCSF",
-      "version": "v0.1.2",
+      "version": "v1.3.1",
       "description": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Private: a public model never sees your session. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv.",
       "tags": [
         "MCP",
@@ -134,8 +134,8 @@
         "Live session",
         "gptr"
       ],
-      "github": "https://github.com/Broccolito/GptrAgent",
-      "download": "https://github.com/Broccolito/GptrAgent/releases/download/v0.1.2/gptragent.brxt",
+      "github": "https://github.com/Broccolito/gptr",
+      "download": "https://github.com/Broccolito/gptr/releases/download/v1.3.1/gptragent.brxt",
       "filename": "gptragent.brxt",
       "license": "Apache-2.0",
       "privacy": "private",
@@ -212,7 +212,7 @@
       "github": "https://github.com/BaranziniLab/BioMCPAgent",
       "download": "https://github.com/BaranziniLab/BioMCPAgent/releases/download/v0.1.0/biomcpagent.brxt",
       "filename": "biomcpagent.brxt",
-      "license": "Apache-2.0 AND MIT",
+      "license": "Apache-2.0",
       "privacy": "public"
     },
     {
@@ -314,19 +314,19 @@
       "id": "markitdownagent",
       "name": "MarkItDownAgent",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
+      "version": "v0.3.1",
       "description": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. One tool.",
       "tags": [
         "MCP",
         "MarkItDown",
         "Documents",
         "Markdown",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "github": "https://github.com/BaranziniLab/MarkItDownAgent",
-      "download": "https://github.com/BaranziniLab/MarkItDownAgent/releases/download/v0.2.0/markitdownagent.brxt",
+      "download": "https://github.com/BaranziniLab/MarkItDownAgent/releases/download/v0.3.1/markitdownagent.brxt",
       "filename": "markitdownagent.brxt",
-      "license": "Apache-2.0",
+      "license": "Apache-2.0 AND MIT",
       "privacy": "public"
     },
     {
@@ -1847,7 +1847,7 @@
       "name": "PHI De-identification",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "De-identify a clinical CSV, TSV or Excel table before analysis or sharing: a local script that makes no network calls checks it for the 18 HIPAA Safe Harbor identifiers and replaces, redacts or pseudonymizes what it finds. Text it cannot verify is redacted unless the person keeps the column, and the agent never reads the raw data. A person must spot-check the output before it leaves the institution. Adapted from the MIT-licensed deidentify skill in Aperivue/medsci-skills.",
+      "description": "De-identify a clinical CSV, TSV or Excel table before analysis or sharing: a local script that makes no network calls checks it for the 18 HIPAA Safe Harbor identifiers and replaces, redacts or pseudonymizes what it finds. Text it cannot verify is redacted unless the person keeps the column, and the agent never reads the raw data. A person must spot-check the output before it leaves the institution.",
       "tags": [
         "Clinical",
         "Privacy",

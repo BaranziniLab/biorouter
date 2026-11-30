@@ -2,8 +2,18 @@
 
     uv run python bin/new_adapter.py SPEC.json OUT_DIR [--force] [--lock] [--previous OLD.brxt]
 
-SPEC.json holds the manifest fields, the adapter.json content and the bundled
-skills (the format is in docs/extensions/brxt-adapter-kit.md). OUT_DIR may be a
+SPEC.json holds the manifest fields, the adapter.json content, the bundled
+skills and the provenance record (the format is in
+docs/extensions/brxt-adapter-kit.md). With a `provenance` key the README gets a
+"Provenance and credits" section, NOTICE names every component, manifest.json
+carries `credits`, and provenance.json keeps the record so scripts/build_brxt.py
+can render it again (PV17). A spec without one still renders, with a warning.
+A spec with one is refused when its record lists no `dependency` upstream for a
+package the adapter depends on (each one the rendered pyproject.toml declares and
+each one the vendored kit imports, mcp included), when it bundles an outside
+component or copies material whose licence text would have to ship (the kit
+ships none), or when `copyright_holder` is not the lab's.
+OUT_DIR may be a
 new folder or an existing adapter repository. The command writes only the files
 the kit owns; with an existing file that differs it stops unless --force is
 given, and it never deletes a file it did not write. It then lists the files in
@@ -23,6 +33,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
@@ -31,7 +42,7 @@ KIT_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = KIT_ROOT / "templates"
 sys.path.insert(0, str(KIT_ROOT))
 
-from brxt_kit import KIT_VERSION  # noqa: E402
+from brxt_kit import KIT_VERSION, provenance  # noqa: E402
 from brxt_kit.spec import AdapterSpec, load_adapter_spec  # noqa: E402
 from brxt_kit.tools import build_server  # noqa: E402
 
@@ -39,12 +50,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vendor_kit  # noqa: E402
 
 UV_VERSION = "0.13.9"
-DEFAULT_COPYRIGHT = "Baranzini Lab, University of California, San Francisco"
-_TOP_KEYS = {"kit_spec", "version", "authors", "copyright_holder", "manifest", "adapter", "skills", "readme_intro"}
+DEFAULT_COPYRIGHT = provenance.LAB_COPYRIGHT_HOLDER
+_TOP_KEYS = {
+    "kit_spec", "version", "authors", "copyright_holder", "copyright_year", "manifest", "adapter", "skills",
+    "readme_intro", "provenance",
+}
 _MANIFEST_KEYS = {"name", "display_name", "description", "repository", "license", "env_vars"}
 _SKILL_KEYS = {"name", "description", "form", "method_skill", "moved_to", "moved_body", "title"}
 _PLACEHOLDER = re.compile(r"@@[A-Z_]+@@")
 _SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_YEAR = re.compile(r"\d{4}")
+NO_PROVENANCE_WARNING = (
+    "the spec has no provenance key, so the README gets no Provenance and credits section, NOTICE names "
+    "no component and scripts/build_brxt.py cannot check them (PV17). Copy the extension's source and "
+    "contributors from landing/catalog/extensions.json into provenance before its next release."
+)
 
 
 class GeneratorError(SystemExit):
@@ -214,7 +234,72 @@ def load_source(path: Path) -> dict[str, Any]:
             raise GeneratorError(f"skill {skill['name']}: form is tools or moved")
         if skill.get("form", "tools") == "tools" and not skill.get("description"):
             raise GeneratorError(f"skill {skill['name']}: a tools skill needs a description")
+    _check_provenance(source)
     return source
+
+
+def _check_provenance(source: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """The validated provenance record of the spec, or None when it has none."""
+
+    year = source.get("copyright_year")
+    if year is not None and not _YEAR.fullmatch(str(year)):
+        raise GeneratorError("copyright_year must be a four digit year")
+    if "provenance" not in source:
+        return None
+    holder = source.get("copyright_holder")
+    if holder is not None and holder != provenance.LAB_COPYRIGHT_HOLDER:
+        raise GeneratorError(
+            f"copyright_holder is {holder!r}; with a provenance record the NOTICE holder is the lab's, "
+            f"{provenance.LAB_COPYRIGHT_HOLDER!r}. Leave copyright_holder out or set it to that."
+        )
+    try:
+        record = provenance.load_provenance(source["provenance"])
+        provenance.check_kit_record(record)
+    except provenance.ProvenanceError as error:
+        raise GeneratorError(f"provenance: {error}") from None
+    return record
+
+
+def _own_imports(files: dict[str, str], package: str) -> dict[str, str]:
+    """Module name to the first rendered file of the adapter's own package that imports it."""
+
+    imports: dict[str, str] = {}
+    prefix = f"src/{package}/"
+    for relative in sorted(files):
+        if relative.startswith(prefix) and relative.endswith(".py") and not relative.startswith(prefix + "_kit/"):
+            try:
+                modules = provenance.imported_modules(files[relative])
+            except provenance.ProvenanceError as error:
+                raise GeneratorError(f"{relative}: {error}") from None
+            for module in modules:
+                imports.setdefault(module, relative)
+    return imports
+
+
+def _check_dependencies(record: Optional[dict[str, Any]], pyproject_text: str, imports: Optional[dict[str, str]] = None) -> None:
+    """Refuse a record that names no dependency upstream for a package the adapter depends on.
+
+    That is each package pyproject.toml declares, each one the vendored kit imports
+    (provenance.KIT_IMPORTS: fastmcp, httpx, mcp and pydantic) and each one the rendered
+    modules import, named through provenance.IMPORT_DISTRIBUTIONS.
+    """
+
+    if record is None:
+        return
+    requirements = tomllib.loads(pyproject_text).get("project", {}).get("dependencies") or []
+    refusal = provenance.dependency_refusal(record, requirements, imports)
+    if refusal:
+        raise GeneratorError(
+            f"provenance: {refusal}. Add each one to the row's upstreams with use "
+            '["dependency"], its licence and the copyright line its own licence file gives (the MCP Python SDK '
+            'entry carries "name": "mcp"), then copy the row again.'
+        )
+
+
+def source_warnings(source: dict[str, Any]) -> list[str]:
+    """What the spec leaves out that a release will need."""
+
+    return [] if "provenance" in source else [NO_PROVENANCE_WARNING]
 
 
 def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[AdapterSpec, dict[str, str]]:
@@ -248,6 +333,7 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
             raise GeneratorError(f"the previous bundle shipped skills {missing}; keep each one (as a moved notice if needed)")
 
     package = spec.package
+    record = _check_provenance(source)
     tools = _tool_count(spec, version)
     manifest = {
         "name": spec.id,
@@ -264,6 +350,11 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
             for s in skills
         ],
     }
+    if record is not None:
+        manifest["credits"] = provenance.manifest_credits(record)
+    year = str(source.get("copyright_year") or datetime.date.today().year)
+    copyright_line = provenance.lab_copyright_line(year, source.get("copyright_holder") or DEFAULT_COPYRIGHT)
+    section = provenance.render_readme_section(record) + "\n\n" if record is not None else ""
     notice_block = ""
     if spec.notice is not None:
         label = "Retired." if spec.kind == "tombstone" else "Sunset."
@@ -282,8 +373,10 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
         "LOG_ENV": spec.log_level_env or "",
         "KIT_VERSION": KIT_VERSION,
         "UV_VERSION": UV_VERSION,
-        "YEAR": str(datetime.date.today().year),
-        "COPYRIGHT_HOLDER": source.get("copyright_holder") or DEFAULT_COPYRIGHT,
+        "NOTICE": provenance.render_notice(
+            record, display_name=spec.display_name, copyright_line=copyright_line, kit_version=KIT_VERSION, package=package
+        ),
+        "PROVENANCE_SECTION": section,
         "NOTICE_BLOCK": notice_block,
         "INTRO": f"{intro}\n\n" if intro else "",
         "TOOLS_LIST": tools_list(spec),
@@ -306,6 +399,9 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
             files[relative] = path.read_text(encoding="utf-8")
     files["manifest.json"] = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     files[f"src/{package}/adapter.json"] = json.dumps(adapter, indent=2, ensure_ascii=False) + "\n"
+    if record is not None:
+        _check_dependencies(record, files["pyproject.toml"], _own_imports(files, package))
+        files[provenance.RECORD_FILE] = provenance.make_record_file(record, copyright_line)
     for skill in skills:
         files[f"skills/{skill['name']}/SKILL.md"] = _skill_text(skill, spec)
     return spec, files
@@ -346,6 +442,8 @@ def main() -> int:
     parser.add_argument("--previous", type=Path, help="the previous release bundle, to keep its skill paths")
     args = parser.parse_args()
     source = load_source(args.spec)
+    for warning in source_warnings(source):
+        print(f"new_adapter: warning: {warning}", file=sys.stderr)
     spec, files = plan(source, args.previous)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)

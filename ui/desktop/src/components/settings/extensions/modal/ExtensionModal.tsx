@@ -18,6 +18,8 @@ import { classifyExtension } from '../extensionPrivacy';
 import ExtensionCredentialsDialog from './ExtensionCredentialsDialog';
 import { EXTENSION_MODAL_COPY as COPY } from '../copy';
 import './extension-modal.css';
+import { CreditLine } from '../../../baam/CreditTip';
+import type { ItemCredit } from '../../../baam/credits';
 
 /**
  * An extension's installation notes, split after the first sentence or line: the lead is shown,
@@ -78,6 +80,11 @@ interface ExtensionModalProps {
    * somewhere else). The row that opened it passes one, because the menu item that did is gone.
    */
   onCloseAutoFocus?: (event: Event) => void;
+  /**
+   * Where a marketplace extension came from and who made it (`baam/credits.ts`), shown as one
+   * line under the name fields. Omitted for an extension the catalog does not list.
+   */
+  credit?: ItemCredit | null;
 }
 
 export default function ExtensionModal({
@@ -90,6 +97,7 @@ export default function ExtensionModal({
   modalType,
   startAtRemoval = false,
   onCloseAutoFocus,
+  credit = null,
 }: ExtensionModalProps) {
   const [formData, setFormData] = useState<ExtensionFormData>(initialData);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(startAtRemoval);
@@ -550,6 +558,9 @@ export default function ExtensionModal({
                   onChange={(key, value) => setFormData({ ...formData, [key]: value })}
                   submitAttempted={submitAttempted}
                 />
+
+                {/* Where it came from, in the BAAM page's words; the curator is its InfoTip. */}
+                <CreditLine credit={credit} name={formData.name} />
 
                 {modalType === 'add' && (
                   // §13.5, and it stays on screen: the tier this name will produce, said before

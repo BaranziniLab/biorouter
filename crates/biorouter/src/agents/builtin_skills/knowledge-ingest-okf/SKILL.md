@@ -1,6 +1,10 @@
 ---
 name: knowledge-ingest-okf
 description: "The loop for ingesting a source into an OKF knowledge base: turning a paper, document, page, transcript or pasted note into linked concept pages with provenance. Load this whenever the user asks to ingest, file, remember, add, capture or import something into a knowledge base that is in OKF format (the default), or when you are writing pages into one."
+metadata:
+  origin: "in-house"
+  credit: "Made by the Baranzini Lab (Wanjun Gu, UCSF)."
+  curated_by: "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
 ---
 
 # Ingesting into an OKF knowledge base

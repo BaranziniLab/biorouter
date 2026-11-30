@@ -22,6 +22,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MarketplaceRow, MarketplaceSection } from './MarketplaceDialog';
+import type { ItemCredit } from './credits';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -49,7 +50,23 @@ h3 { margin: 0; font: inherit; }
 .text-supporting { font-size: 12px; line-height: 16px; }
 .text-caps { font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.04em;
   text-transform: uppercase; }
-.tabular-nums { font-variant-numeric: tabular-nums; }`;
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0; }`;
+
+/** The InfoTip glyph's own box (24px, the margins that set it after a label), cut from `main.css`. */
+function infoTipCss(): string {
+  const main = readFileSync(resolve(here, '../../styles/main.css'), 'utf8');
+  const begin = main.indexOf('\n.br-info-tip {');
+  const end = main.indexOf('}', begin);
+  if (begin < 0 || end < begin) throw new Error('.br-info-tip rule not found in main.css');
+  return main.slice(begin, end + 1);
+}
+
+const CREDIT: ItemCredit = {
+  line: 'Made by the Baranzini Lab (Wanjun Gu, UCSF).',
+  curator: 'Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.',
+};
 
 /** The shared list-row recipe and the list shell, cut from `main.css`. */
 function listRowCss(): string {
@@ -92,9 +109,28 @@ function page(css: string, { rows = 3, height }: { rows?: number; height?: numbe
           </button>
         }
       />
+      <MarketplaceRow
+        as="label"
+        leading={<input type="checkbox" aria-label="Credited" style={{ width: 24, height: 24 }} />}
+        title="Credited"
+        meta="5 skills · auto-applied"
+        description="A skill with a short description"
+        credit={CREDIT}
+      />
+      <MarketplaceRow
+        title={LONG_NAME}
+        meta="A long organization name · 12.34.56 · and a tag line that keeps going on and on"
+        description={LONG_DESCRIPTION}
+        credit={CREDIT}
+        trailing={
+          <button type="button" id="credited-action" style={{ width: 64, height: 28 }}>
+            Add
+          </button>
+        }
+      />
     </MarketplaceSection>
   );
-  const filler = Array.from({ length: Math.max(0, rows - 4) }, (_, i) =>
+  const filler = Array.from({ length: Math.max(0, rows - 6) }, (_, i) =>
     renderToStaticMarkup(<MarketplaceRow key={i} title={`Filler ${i}`} description="Filler row" />)
   ).join('');
   return `<!doctype html><html><head><style>${TOKENS}\n${css}</style></head><body>
@@ -130,7 +166,7 @@ describe('Marketplace dialog list in a real layout engine', () => {
           'tests. Run `npx playwright install chromium` to enable them.'
       );
     }
-    css = listRowCss() + readFileSync(resolve(here, 'marketplace.css'), 'utf8');
+    css = listRowCss() + infoTipCss() + readFileSync(resolve(here, 'marketplace.css'), 'utf8');
   }, 120_000);
 
   afterAll(async () => {
@@ -223,6 +259,35 @@ describe('Marketplace dialog list in a real layout engine', () => {
       });
       expect(share.meta).toBeLessThan(0.75);
       expect(share.title).toBeGreaterThan(share.meta + 0.2);
+    } finally {
+      await tab.close();
+    }
+  });
+
+  // The credit glyph reads as part of the name's line, as on Settings' rows (a 14px glyph after a
+  // label, `ui/info-tip.tsx`), never as a control at the row's far edge.
+  it("sits the credit glyph on the name's line, just after the meta, whole", async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open();
+    try {
+      const rows = await boxes(tab, '[data-marketplace-row]');
+      const titles = await boxes(tab, '[data-marketplace-title]');
+      const metas = await boxes(tab, '[data-marketplace-meta]');
+      const tips = await boxes(tab, '.br-info-tip');
+      expect(tips).toHaveLength(2);
+      const [short, long] = tips;
+      // Rows 3 to 6 carry a meta, so the fifth row's is the third. The gap after it (8px)
+      // less the glyph box's 1px start margin.
+      expect(short.left - metas[2].right).toBe(7);
+      expect(short.top + short.height / 2).toBe(titles[4].top + titles[4].height / 2);
+      expect(rows[4].right - short.right).toBeGreaterThan(100);
+      // Row 6: the name and the meta give way; the glyph keeps its 24px box, before the action.
+      expect(long.width).toBe(24);
+      expect(titles[5].overflows).toBe(true);
+      expect(long.left - metas[3].right).toBe(7);
+      const [action] = await boxes(tab, '#credited-action');
+      expect(action.left).toBeGreaterThan(long.right);
+      expect(rows[5].height).toBe(53);
     } finally {
       await tab.close();
     }

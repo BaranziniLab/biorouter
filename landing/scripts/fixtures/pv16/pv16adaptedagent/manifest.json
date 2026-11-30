@@ -1,0 +1,9 @@
+{
+  "name": "pv16adaptedagent",
+  "version": "1.0.0",
+  "credits": {
+    "origin": "adapted",
+    "line": "Adapted from fixture-snippets by Fixture Snippets Authors (MIT) and 1 more.",
+    "curated_by": "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF."
+  }
+}
