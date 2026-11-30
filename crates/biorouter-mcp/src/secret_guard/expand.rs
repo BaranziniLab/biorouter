@@ -19,9 +19,26 @@ use std::path::{Path, PathBuf};
 use super::lex::{ParamOp, Piece, Word, UNKNOWN};
 
 /// Cap on the readings produced for one word (brace expansion, variables with
-/// several possible values). Past it, the remaining holes collapse to
-/// [`Atom::Unknown`], which is still checked, just less precisely.
+/// several possible values). An additional distinct reading exhausts the scan.
 pub(crate) const MAX_TEMPLATES: usize = 64;
+const MAX_EXPANSION_WORK: usize = MAX_TEMPLATES * 8;
+
+#[derive(Debug)]
+pub(crate) struct ExpansionLimit;
+
+pub(crate) fn push_distinct<T: PartialEq>(
+    alternatives: &mut Vec<T>,
+    next: T,
+) -> Result<(), ExpansionLimit> {
+    if alternatives.contains(&next) {
+        return Ok(());
+    }
+    if alternatives.len() >= MAX_TEMPLATES {
+        return Err(ExpansionLimit);
+    }
+    alternatives.push(next);
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Atom {
@@ -155,7 +172,11 @@ enum Hole<'p> {
 
 /// Every reading of `word`. `assignment` enables the tilde expansion bash
 /// performs after `=` and `:` in `NAME=value`.
-pub(crate) fn expand_word(word: &Word, ctx: &ExpandCtx<'_>, assignment: bool) -> Vec<Template> {
+pub(crate) fn expand_word(
+    word: &Word,
+    ctx: &ExpandCtx<'_>,
+    assignment: bool,
+) -> Result<Vec<Template>, ExpansionLimit> {
     let mut holes: Vec<Hole<'_>> = Vec::new();
     let mut seq: Vec<Elem> = Vec::new();
     for piece in word {
@@ -186,56 +207,55 @@ pub(crate) fn expand_word(word: &Word, ctx: &ExpandCtx<'_>, assignment: bool) ->
     }
 
     let mut alternatives = Vec::new();
-    let mut budget = MAX_TEMPLATES;
-    brace_expand(&seq, &mut alternatives, &mut budget, 0);
+    let mut budget = MAX_EXPANSION_WORK;
+    brace_expand(&seq, &mut alternatives, &mut budget, 0)?;
     let mut grouped = Vec::new();
-    let mut budget = MAX_TEMPLATES;
+    let mut budget = MAX_EXPANSION_WORK;
     for alt in alternatives {
-        group_expand(&alt, &mut grouped, &mut budget, 0);
+        group_expand(&alt, &mut grouped, &mut budget, 0)?;
     }
 
-    let mut out: Vec<Template> = Vec::new();
+    let mut out = Vec::new();
     for alt in grouped {
         let alt = expand_tildes(alt, ctx, assignment);
-        for template in fill_holes(&alt, &holes, ctx) {
-            if !out.contains(&template) {
-                out.push(template);
-            }
-            if out.len() >= MAX_TEMPLATES {
-                return out;
-            }
+        for template in fill_holes(&alt, &holes, ctx)? {
+            push_distinct(&mut out, template)?;
         }
     }
-    out
+    Ok(out)
 }
 
 /// Bash brace expansion: `{a,b}` and `{1..3}` in unquoted text.
-fn brace_expand(seq: &[Elem], out: &mut Vec<Vec<Elem>>, budget: &mut usize, depth: u8) {
+fn brace_expand(
+    seq: &[Elem],
+    out: &mut Vec<Vec<Elem>>,
+    budget: &mut usize,
+    depth: u8,
+) -> Result<(), ExpansionLimit> {
     if *budget == 0 {
-        return;
+        return Err(ExpansionLimit);
     }
-    if depth < 8 {
-        for open in 0..seq.len() {
-            if !matches!(seq[open], Elem::Ch('{', false)) {
-                continue;
-            }
-            let Some((close, alternatives)) = brace_group(seq, open) else {
-                continue;
-            };
-            for alt in alternatives {
-                let mut combined = seq[..open].to_vec();
-                combined.extend(alt);
-                combined.extend_from_slice(&seq[close + 1..]);
-                brace_expand(&combined, out, budget, depth + 1);
-                if *budget == 0 {
-                    return;
-                }
-            }
-            return;
+    for open in 0..seq.len() {
+        if !matches!(seq[open], Elem::Ch('{', false)) {
+            continue;
         }
+        let Some((close, alternatives)) = brace_group(seq, open) else {
+            continue;
+        };
+        if depth >= 8 {
+            return Err(ExpansionLimit);
+        }
+        for alt in alternatives {
+            let mut combined = seq[..open].to_vec();
+            combined.extend(alt);
+            combined.extend_from_slice(&seq[close + 1..]);
+            brace_expand(&combined, out, budget, depth + 1)?;
+        }
+        return Ok(());
     }
     out.push(seq.to_vec());
     *budget -= 1;
+    Ok(())
 }
 
 /// The alternatives of the brace group opening at `open`, and where it closes.
@@ -280,30 +300,36 @@ fn brace_group(seq: &[Elem], open: usize) -> Option<(usize, Vec<Vec<Elem>>)> {
     if !(2..=3).contains(&parts.len()) {
         return None;
     }
-    let step: i64 = parts
+    let step = parts
         .get(2)
         .map(|s| s.parse::<i64>().ok())
         .unwrap_or(Some(1))?
-        .abs()
+        .unsigned_abs()
         .max(1);
     let items: Vec<String> = match (parts[0].parse::<i64>(), parts[1].parse::<i64>()) {
         (Ok(a), Ok(b)) => {
             let (lo, hi) = (a.min(b), a.max(b));
-            if (hi - lo) / step > MAX_TEMPLATES as i64 {
-                return None;
-            }
-            (0..)
-                .map(|k| lo + k * step)
-                .take_while(|v| *v <= hi)
-                .map(|v| v.to_string())
+            let count = hi.abs_diff(lo) / step;
+            (0..=count.min(MAX_TEMPLATES as u64))
+                .map(|index| {
+                    let offset = index * step;
+                    if a <= b {
+                        lo.wrapping_add_unsigned(offset)
+                    } else {
+                        hi.wrapping_sub_unsigned(offset)
+                    }
+                    .to_string()
+                })
                 .collect()
         }
         _ => {
             let (a, b) = (single_char(parts[0])?, single_char(parts[1])?);
-            let (lo, hi) = (a.min(b) as u32, a.max(b) as u32);
-            (lo..=hi)
-                .step_by(step as usize)
-                .filter_map(char::from_u32)
+            let (lo, hi) = (a.min(b) as u64, a.max(b) as u64);
+            (0..=(hi - lo) / step)
+                .filter_map(|index| {
+                    let offset = index * step;
+                    char::from_u32(if a <= b { lo + offset } else { hi - offset } as u32)
+                })
                 .map(String::from)
                 .collect()
         }
@@ -325,54 +351,58 @@ fn single_char(s: &str) -> Option<char> {
 /// ones that match open-ended runs (`*(…)`, `+(…)`, `!(…)`), which become `*`.
 /// A group without `|` at the end of a word is a zsh glob qualifier (`*(.)`)
 /// and is dropped.
-fn group_expand(seq: &[Elem], out: &mut Vec<Vec<Elem>>, budget: &mut usize, depth: u8) {
+fn group_expand(
+    seq: &[Elem],
+    out: &mut Vec<Vec<Elem>>,
+    budget: &mut usize,
+    depth: u8,
+) -> Result<(), ExpansionLimit> {
     if *budget == 0 {
-        return;
+        return Err(ExpansionLimit);
     }
-    if depth < 8 {
-        for open in 0..seq.len() {
-            if !matches!(seq[open], Elem::Ch('(', false)) {
-                continue;
-            }
-            let Some((close, alternatives)) = paren_group(seq, open) else {
-                continue;
-            };
-            let prefix_char = match open.checked_sub(1).map(|i| &seq[i]) {
-                Some(Elem::Ch(c @ ('@' | '!' | '*' | '+' | '?'), false)) => Some(*c),
-                _ => None,
-            };
-            let head_end = if prefix_char.is_some() {
-                open - 1
-            } else {
-                open
-            };
-            let head = &seq[..head_end];
-            let tail = &seq[close + 1..];
-            let mut readings: Vec<Vec<Elem>> = Vec::new();
-            match prefix_char {
-                Some('!' | '*' | '+') => readings.push(vec![Elem::Ch('*', false)]),
-                Some('?') => {
-                    readings.push(Vec::new());
-                    readings.extend(alternatives);
-                }
-                Some(_) => readings.extend(alternatives),
-                None if alternatives.len() == 1 && tail.is_empty() => readings.push(Vec::new()),
-                None => readings.extend(alternatives),
-            }
-            for reading in readings {
-                let mut combined = head.to_vec();
-                combined.extend(reading);
-                combined.extend_from_slice(tail);
-                group_expand(&combined, out, budget, depth + 1);
-                if *budget == 0 {
-                    return;
-                }
-            }
-            return;
+    for open in 0..seq.len() {
+        if !matches!(seq[open], Elem::Ch('(', false)) {
+            continue;
         }
+        let Some((close, alternatives)) = paren_group(seq, open) else {
+            continue;
+        };
+        if depth >= 8 {
+            return Err(ExpansionLimit);
+        }
+        let prefix_char = match open.checked_sub(1).map(|i| &seq[i]) {
+            Some(Elem::Ch(c @ ('@' | '!' | '*' | '+' | '?'), false)) => Some(*c),
+            _ => None,
+        };
+        let head_end = if prefix_char.is_some() {
+            open - 1
+        } else {
+            open
+        };
+        let head = &seq[..head_end];
+        let tail = &seq[close + 1..];
+        let mut readings: Vec<Vec<Elem>> = Vec::new();
+        match prefix_char {
+            Some('!' | '*' | '+') => readings.push(vec![Elem::Ch('*', false)]),
+            Some('?') => {
+                readings.push(Vec::new());
+                readings.extend(alternatives);
+            }
+            Some(_) => readings.extend(alternatives),
+            None if alternatives.len() == 1 && tail.is_empty() => readings.push(Vec::new()),
+            None => readings.extend(alternatives),
+        }
+        for reading in readings {
+            let mut combined = head.to_vec();
+            combined.extend(reading);
+            combined.extend_from_slice(tail);
+            group_expand(&combined, out, budget, depth + 1)?;
+        }
+        return Ok(());
     }
     out.push(seq.to_vec());
     *budget -= 1;
+    Ok(())
 }
 
 fn paren_group(seq: &[Elem], open: usize) -> Option<(usize, Vec<Vec<Elem>>)> {
@@ -455,7 +485,11 @@ fn expand_tildes(seq: Vec<Elem>, ctx: &ExpandCtx<'_>, assignment: bool) -> Vec<E
     out
 }
 
-fn fill_holes(seq: &[Elem], holes: &[Hole<'_>], ctx: &ExpandCtx<'_>) -> Vec<Template> {
+fn fill_holes(
+    seq: &[Elem],
+    holes: &[Hole<'_>],
+    ctx: &ExpandCtx<'_>,
+) -> Result<Vec<Template>, ExpansionLimit> {
     let mut results: Vec<Template> = vec![Vec::new()];
     for elem in seq {
         match elem {
@@ -466,32 +500,27 @@ fn fill_holes(seq: &[Elem], holes: &[Hole<'_>], ctx: &ExpandCtx<'_>) -> Vec<Temp
             }
             Elem::Hole(index) => {
                 let values = match holes.get(*index) {
-                    Some(hole) => hole_values(hole, ctx),
+                    Some(hole) => hole_values(hole, ctx)?,
                     None => vec![vec![Atom::Unknown]],
                 };
-                let values = if results.len() * values.len() > MAX_TEMPLATES {
-                    vec![vec![Atom::Unknown]]
-                } else {
-                    values
-                };
-                let mut next = Vec::with_capacity(results.len() * values.len());
+                let mut next = Vec::new();
                 for r in &results {
                     for v in &values {
                         let mut combined = r.clone();
                         combined.extend(v.iter().cloned());
-                        next.push(combined);
+                        push_distinct(&mut next, combined)?;
                     }
                 }
                 results = next;
             }
         }
     }
-    results
+    Ok(results)
 }
 
-fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Vec<Template> {
+fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Result<Vec<Template>, ExpansionLimit> {
     let Hole::Param { name, op, quoted } = hole else {
-        return vec![vec![Atom::Unknown]];
+        return Ok(vec![vec![Atom::Unknown]]);
     };
     let glob_active = !*quoted;
     let as_template =
@@ -539,20 +568,19 @@ fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Vec<Template> {
     match op {
         ParamOp::Plain => {}
         ParamOp::OrDefault(word) => {
-            values.extend(expand_word(word, ctx, false));
+            values.extend(expand_word(word, ctx, false)?);
         }
         ParamOp::IfSet(word) => {
-            values = expand_word(word, ctx, false);
+            values = expand_word(word, ctx, false)?;
             values.push(Vec::new());
         }
         ParamOp::Opaque => values = vec![vec![Atom::Unknown]],
     }
-    values.dedup();
-    if values.len() > MAX_TEMPLATES {
-        values.truncate(MAX_TEMPLATES - 1);
-        values.push(vec![Atom::Unknown]);
+    let mut distinct = Vec::new();
+    for value in values {
+        push_distinct(&mut distinct, value)?;
     }
-    values
+    Ok(distinct)
 }
 
 /// A template as text, holes as [`UNKNOWN`]. For nested scripts and messages.
@@ -604,6 +632,7 @@ mod tests {
             pwd: &[],
         };
         expand_word(w, &ctx, false)
+            .unwrap()
             .iter()
             .map(|t| render(t))
             .collect()
@@ -671,7 +700,7 @@ mod tests {
             vars: &vars,
             pwd: &[],
         };
-        let t = &expand_word(w, &ctx, false)[0];
+        let t = &expand_word(w, &ctx, false).unwrap()[0];
         assert_eq!(t[0], Atom::Ch('*', false));
         assert_eq!(t[2], Atom::Ch('*', true));
     }

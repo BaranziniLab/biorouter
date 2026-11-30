@@ -38,6 +38,7 @@
 //! ancestor directory are the other known gap, for the same reason.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -52,7 +53,6 @@ use super::lex::{self, Piece, Token, Word, UNKNOWN};
 use super::SecretGuard;
 
 const MAX_CWDS: usize = 16;
-const MAX_VAR_VALUES: usize = 16;
 const MAX_NESTING: u8 = 4;
 const MAX_CANONICALIZE: u32 = 512;
 const MAX_LISTINGS: u32 = 64;
@@ -306,6 +306,7 @@ struct Redirect {
     here_string: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct State {
     cwds: Vec<Base>,
     vars: HashMap<String, Vec<Template>>,
@@ -334,6 +335,7 @@ impl State {
 pub(crate) struct Resolver<'a> {
     guard: &'a SecretGuard,
     env: &'a ShellEnv,
+    expansion_incomplete: Cell<bool>,
     canonicalize_left: u32,
     listings_left: u32,
     listings: HashMap<PathBuf, Listing>,
@@ -387,6 +389,7 @@ impl<'a> Resolver<'a> {
         Self {
             guard,
             env,
+            expansion_incomplete: Cell::new(false),
             canonicalize_left: MAX_CANONICALIZE,
             listings_left: MAX_LISTINGS,
             listings: HashMap::new(),
@@ -452,7 +455,11 @@ impl<'a> Resolver<'a> {
             // them for free.
             self.canonicalize_left = MAX_CANONICALIZE;
             self.listings_left = MAX_LISTINGS;
+            self.expansion_incomplete.set(false);
             result = scan(self);
+            if self.expansion_incomplete.get() {
+                return Err(self.finding("command alternatives", None, Reason::TooComplex));
+            }
             if result.is_err() {
                 break;
             }
@@ -704,31 +711,27 @@ impl<'a> Resolver<'a> {
             i += 1;
         }
         let args = &words[i..];
-        // The program behind its wrappers, read on a copy of the state before the words are
-        // judged, for the folders a wrapper or an archiver moves to first (`env -C DIR`,
-        // `sudo -D DIR`, `tar -C DIR`): each word is then judged from there as well as from
-        // here. A refusal on the way is left to `program_semantics`, which reads it again.
+        // The program behind its wrappers, read on a copy of the state before its
+        // words are judged. The reader pass checks archive arguments in operand order.
         let preview = if args.is_empty() {
             None
         } else {
-            let mut scratch = State {
-                cwds: state.cwds.clone(),
-                vars: state.vars.clone(),
-                depth: state.depth,
-            };
+            let mut scratch = state.clone();
             self.program_at(args, &mut scratch)
                 .ok()
                 .map(|at| (at, scratch))
         };
+        let mut word_count = args.len();
         if let Some((at, scratch)) = &preview {
-            for base in &scratch.cwds {
-                add_cwd(state, base.clone());
+            if is_archiver_with_dirs(&at.name) {
+                word_count = at.index + 1;
+            } else {
+                for base in &scratch.cwds {
+                    add_cwd(state, base.clone());
+                }
             }
-            let rest = args.get(at.index + 1..).unwrap_or(&[]);
-            let dirs = self.archiver_dirs(&at.name, rest, state);
-            self.enter_dirs(dirs, state);
         }
-        for (j, word) in args.iter().enumerate() {
+        for (j, word) in args.iter().take(word_count).enumerate() {
             if let Err(whole) = self.check_word(word, state, &word_text(word)) {
                 return Err(self.name_inside_script(args, j, whole, state));
             }
@@ -815,7 +818,17 @@ impl<'a> Resolver<'a> {
     }
 
     fn program_semantics(&mut self, args: &[Word], state: &mut State) -> Scan {
-        let at = self.program_at(args, state)?;
+        let mut scratch = state.clone();
+        let at = self.program_at(args, &mut scratch)?;
+        if is_archiver_with_dirs(&at.name) {
+            self.refuse_extension_app(args, &at, &scratch)?;
+            self.refuse_secret_reader(args, &at, &scratch)?;
+            for script in &at.split_strings {
+                self.nested(script, &mut scratch)?;
+            }
+            return self.shell_scripts(args, &mut scratch);
+        }
+        *state = scratch;
         self.refuse_extension_app(args, &at, state)?;
         self.refuse_secret_reader(args, &at, state)?;
         // `env -S 'prog args'`: env splits the string into the program it runs.
@@ -845,14 +858,14 @@ impl<'a> Resolver<'a> {
             "unset" => {
                 for name in rest.iter().filter_map(plain_text) {
                     if is_identifier(&name) {
-                        push_var(state, &name, Vec::new());
+                        self.push_var(state, &name, Vec::new());
                     }
                 }
             }
             "read" | "mapfile" | "readarray" | "getopts" | "vared" => {
                 for name in rest.iter().filter_map(plain_text) {
                     if is_identifier(&name) {
-                        push_var(state, &name, vec![Atom::Unknown]);
+                        self.push_var(state, &name, vec![Atom::Unknown]);
                     }
                 }
             }
@@ -1002,7 +1015,7 @@ impl<'a> Resolver<'a> {
         for (k, value) in values.iter().enumerate().take(10 - first) {
             let templates = self.expand(value, state, false);
             for template in templates {
-                push_var(state, &(first + k).to_string(), template);
+                self.push_var(state, &(first + k).to_string(), template);
             }
         }
     }
@@ -1046,9 +1059,7 @@ impl<'a> Resolver<'a> {
             .collect();
         for script in self.joined_readings(&operands, state) {
             let script = script.replace("\\n", "\n").replace("\\t", "\t");
-            if out.len() < expand::MAX_TEMPLATES && !out.contains(&script) {
-                out.push(script);
-            }
+            self.extend_readings(out, [script]);
         }
     }
 
@@ -1070,13 +1081,14 @@ impl<'a> Resolver<'a> {
                 {
                     if long.contains('=') {
                         let skip = 2 + written.chars().count() + 1;
-                        out.extend(
+                        self.extend_readings(
+                            &mut out,
                             self.readings_as_text(word, state)
                                 .into_iter()
                                 .map(|r| r.chars().skip(skip).collect()),
                         );
                     } else {
-                        out.extend(next());
+                        self.extend_readings(&mut out, next());
                     }
                 }
                 continue;
@@ -1086,10 +1098,11 @@ impl<'a> Resolver<'a> {
             };
             if let Some(at) = cluster.find('c') {
                 if at + 1 == cluster.len() && plain_text(word).is_some() {
-                    out.extend(next());
+                    self.extend_readings(&mut out, next());
                 } else {
-                    let skip = 1 + at + 1;
-                    out.extend(
+                    let skip = at + 2;
+                    self.extend_readings(
+                        &mut out,
                         self.readings_as_text(word, state)
                             .into_iter()
                             .map(|r| r.chars().skip(skip).collect()),
@@ -1337,11 +1350,27 @@ impl<'a> Resolver<'a> {
     /// person's whole work, and refusing every recursive search of them would refuse ordinary
     /// tasks. What such a read prints still passes the output redaction (see "Known gaps" in
     /// `docs/security/secret-guard.md`). A folder named relative to `tar -C DIR` is read from
-    /// there: [`Self::archiver_dirs`] put `DIR` among the folders the command runs in.
+    /// there by [`Self::archive_paths`].
     fn refuse_store_folder_read(&mut self, name: &str, rest: &[Word], state: &State) -> Scan {
-        let Some(read) = recursive_read_folders(name, rest) else {
-            return Ok(());
+        let (candidates, names) = if is_archiver_with_dirs(name) {
+            let paths = self.archive_paths(name, rest, state, archive_writes(name, rest))?;
+            (paths, None)
+        } else {
+            let Some(read) = recursive_read_folders(name, rest) else {
+                return Ok(());
+            };
+            let candidates = self.recursive_candidate_paths(&read, state);
+            let names: Option<Vec<Vec<Template>>> = read.names.map(|words| {
+                words
+                    .into_iter()
+                    .map(|word| self.expand(word, state, false))
+                    .collect()
+            });
+            (candidates, names)
         };
+        if candidates.is_empty() {
+            return Ok(());
+        }
         let stores = self.store_files();
         if stores.is_empty() {
             return Ok(());
@@ -1356,26 +1385,6 @@ impl<'a> Resolver<'a> {
                 lexical.starts_with(folder) || physical.starts_with(folder)
             })
         };
-        // `find`'s name tests, each word with every reading it may have.
-        let names: Option<Vec<Vec<Template>>> = read.names.as_ref().map(|words| {
-            words
-                .iter()
-                .map(|word| self.expand(word, state, false))
-                .collect()
-        });
-        let mut candidates: Vec<(String, PathBuf)> = Vec::new();
-        for word in &read.folders {
-            for path in self.word_paths(word, state, false) {
-                candidates.push((word_text(word), path));
-            }
-        }
-        if read.reads_cwd {
-            for base in &state.cwds {
-                if let Base::Dir(dir) = base {
-                    candidates.push((".".to_string(), dir.clone()));
-                }
-            }
-        }
         for (shown, path) in candidates {
             let lexical = lexical_normalize(&path);
             let physical = canonical_prefix(&lexical);
@@ -1406,6 +1415,27 @@ impl<'a> Resolver<'a> {
             }
         }
         Ok(())
+    }
+
+    fn recursive_candidate_paths(
+        &mut self,
+        read: &FolderRead<'_>,
+        state: &State,
+    ) -> Vec<(String, PathBuf)> {
+        let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+        for word in &read.folders {
+            for path in self.word_paths(word, state, false) {
+                candidates.push((word_text(word), path));
+            }
+        }
+        if read.reads_cwd {
+            for base in &state.cwds {
+                if let Base::Dir(dir) = base {
+                    candidates.push((".".to_string(), dir.clone()));
+                }
+            }
+        }
+        candidates
     }
 
     /// The credential stores a recursive reader of a folder above them must not reach
@@ -2035,7 +2065,8 @@ impl<'a> Resolver<'a> {
                     if let Some(split) = read.split {
                         match split {
                             Split::Attached(prefix) => {
-                                at.split_strings.extend(
+                                self.extend_readings(
+                                    &mut at.split_strings,
                                     self.readings_as_text(next, state).into_iter().filter_map(
                                         |r| r.strip_prefix(&prefix).map(str::to_string),
                                     ),
@@ -2043,7 +2074,10 @@ impl<'a> Resolver<'a> {
                             }
                             Split::Next => {
                                 if let Some(value) = args.get(i + 1) {
-                                    at.split_strings.extend(self.readings_as_text(value, state));
+                                    self.extend_readings(
+                                        &mut at.split_strings,
+                                        self.readings_as_text(value, state),
+                                    );
                                 }
                             }
                         }
@@ -2061,8 +2095,10 @@ impl<'a> Resolver<'a> {
             }
             // `watch ps eww` is also `sh -c 'ps eww'`, and `watch 'ps eww'` is only that.
             if spec.joins_rest && i < args.len() {
-                at.split_strings
-                    .extend(self.joined_readings(&args[i..], state));
+                self.extend_readings(
+                    &mut at.split_strings,
+                    self.joined_readings(&args[i..], state),
+                );
             }
         }
         Ok(at)
@@ -2199,8 +2235,7 @@ impl<'a> Resolver<'a> {
     }
 
     /// Add each folder in `templates`, from every folder the command may run in, to the set a
-    /// later relative path is resolved against: the folder a wrapper or an archiver moves to
-    /// before it reads a path (`env -C DIR`, `sudo -D DIR`, `tar -C DIR`).
+    /// later relative path is resolved against: the folder a wrapper moves to before it reads a path (`env -C DIR`, `sudo -D DIR`).
     fn enter_dirs(&mut self, templates: Vec<Template>, state: &mut State) {
         let mut new_bases = Vec::new();
         for template in templates {
@@ -2213,33 +2248,114 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The folders an archiver moves to before it reads the operands after them (`tar -C DIR`,
-    /// `-CDIR`, `--directory=DIR`, `--directory DIR` and its abbreviations, `jar … -C DIR`).
-    fn archiver_dirs(&self, name: &str, rest: &[Word], state: &State) -> Vec<Template> {
-        if !is_archiver_with_dirs(name) {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let mut k = 0;
-        while let Some(word) = rest.get(k) {
-            k += 1;
-            match archiver_dir_option(word) {
-                Some(DirOption::Next) => {
-                    if let Some(value) = rest.get(k) {
-                        out.extend(self.expand(value, state, false));
-                        k += 1;
+    /// Judge archive members from the directories effective at their positions.
+    fn archive_paths(
+        &mut self,
+        name: &str,
+        rest: &[Word],
+        state: &State,
+        writes: bool,
+    ) -> Result<Vec<(String, PathBuf)>, Finding> {
+        let jar = name.strip_suffix(".exe").unwrap_or(name) == "jar";
+        let mut current = state.clone();
+        let mut candidates = Vec::new();
+        let mut words = rest.iter();
+        let mut options = true;
+        let mut archive_file = false;
+        while let Some(word) = words.next() {
+            let shown = word_text(word);
+            if archive_file {
+                self.check_word(word, state, &shown)?;
+                archive_file = false;
+                continue;
+            }
+            if options && plain_text(word).as_deref() == Some("--") {
+                options = false;
+                continue;
+            }
+            if options {
+                if let Some(option) = archiver_dir_option(word) {
+                    let (word, skip) = match option {
+                        DirOption::Next => match words.next() {
+                            Some(value) => (value, 0),
+                            None => break,
+                        },
+                        DirOption::Attached(skip) => (word, skip),
+                    };
+                    if jar {
+                        current.cwds.clone_from(&state.cwds);
                     }
+                    self.change_archive_dir(word, skip, state, &mut current)?;
+                    continue;
                 }
-                Some(DirOption::Attached(skip)) => out.extend(
-                    self.expand(word, state, false)
-                        .into_iter()
-                        .map(|template| template.get(skip..).unwrap_or_default().to_vec())
-                        .filter(|template| !template.is_empty()),
-                ),
-                None => {}
+                if let Some(option) = archive_file_option(word, std::ptr::eq(word, &rest[0])) {
+                    match option {
+                        FileOption::Next => archive_file = true,
+                        FileOption::Attached(skip) => {
+                            for template in self.expand(word, state, false) {
+                                if let Some(path) = template.get(skip..) {
+                                    self.check_template(&path.to_vec(), state, &shown)?;
+                                }
+                            }
+                        }
+                    }
+                    self.walk_substitutions(word, state)?;
+                    continue;
+                }
+                if plain_text(word).is_some_and(|text| text.starts_with('-') && text.len() > 1) {
+                    self.check_word(word, state, &shown)?;
+                    continue;
+                }
+            }
+            self.walk_substitutions(word, state)?;
+            for template in self.expand(word, state, false) {
+                self.check_template(&template, &current, &shown)?;
+                if has_code_chars(&template) {
+                    self.scan_code_in(&expand::render(&template), state)?;
+                }
+                if writes {
+                    candidates.extend(
+                        self.concrete_paths(&template, &current)
+                            .into_iter()
+                            .map(|path| (shown.clone(), path)),
+                    );
+                }
+            }
+            if jar {
+                current.cwds.clone_from(&state.cwds);
             }
         }
-        out
+        Ok(candidates)
+    }
+
+    fn change_archive_dir(
+        &mut self,
+        word: &Word,
+        skip: usize,
+        shell: &State,
+        current: &mut State,
+    ) -> Scan {
+        let shown = word_text(word);
+        self.walk_substitutions(word, shell)?;
+        let mut next = State::new(&[]);
+        next.cwds.clear();
+        for template in self.expand(word, shell, false) {
+            let Some(dir) = template.get(skip..).filter(|dir| !dir.is_empty()) else {
+                continue;
+            };
+            let dir = dir.to_vec();
+            self.check_template(&dir, current, &shown)?;
+            for base in &current.cwds {
+                for resolved in self.resolve_dir(&dir, base) {
+                    add_cwd(&mut next, resolved);
+                }
+            }
+        }
+        if next.cwds.is_empty() {
+            next.cwds.push(Base::Unknown);
+        }
+        current.cwds = next.cwds;
+        Ok(())
     }
 
     /// Where `cd TEMPLATE` from `base` may land.
@@ -2310,7 +2426,7 @@ impl<'a> Resolver<'a> {
             values.push(vec![Atom::Unknown]);
         }
         for value in values {
-            push_var(state, &name, value);
+            self.push_var(state, &name, value);
         }
         Ok(())
     }
@@ -2326,10 +2442,10 @@ impl<'a> Resolver<'a> {
             self.check_template(template, state, &shown)?;
         }
         if append {
-            push_var(state, name, vec![Atom::Unknown]);
+            self.push_var(state, name, vec![Atom::Unknown]);
         }
         for template in templates {
-            push_var(state, name, template);
+            self.push_var(state, name, template);
         }
         Ok(())
     }
@@ -2376,7 +2492,20 @@ impl<'a> Resolver<'a> {
             vars: &state.vars,
             pwd: &pwd,
         };
-        expand::expand_word(word, &ctx, assignment)
+        match expand::expand_word(word, &ctx, assignment) {
+            Ok(templates) => templates,
+            Err(_) => {
+                self.expansion_incomplete.set(true);
+                Vec::new()
+            }
+        }
+    }
+
+    fn push_var(&self, state: &mut State, name: &str, value: Template) {
+        let entry = state.vars.entry(name.to_string()).or_default();
+        if expand::push_distinct(entry, value).is_err() {
+            self.expansion_incomplete.set(true);
+        }
     }
 
     /// Walk every command substitution in `pieces` as the command it is, in a `${X:-…}` or
@@ -2429,6 +2558,15 @@ impl<'a> Resolver<'a> {
         Ok(())
     }
 
+    fn extend_readings(&self, out: &mut Vec<String>, readings: impl IntoIterator<Item = String>) {
+        for reading in readings {
+            if expand::push_distinct(out, reading).is_err() {
+                self.expansion_incomplete.set(true);
+                return;
+            }
+        }
+    }
+
     fn joined_readings(&self, words: &[Word], state: &State) -> Vec<String> {
         let mut out = vec![String::new()];
         for word in words {
@@ -2440,15 +2578,15 @@ impl<'a> Resolver<'a> {
             let mut next = Vec::new();
             for prefix in &out {
                 for reading in &readings {
-                    if next.len() >= expand::MAX_TEMPLATES {
-                        break;
-                    }
                     let mut joined = prefix.clone();
                     if !joined.is_empty() {
                         joined.push(' ');
                     }
                     joined.push_str(reading);
-                    next.push(joined);
+                    if expand::push_distinct(&mut next, joined).is_err() {
+                        self.expansion_incomplete.set(true);
+                        return Vec::new();
+                    }
                 }
             }
             out = next;
@@ -3156,21 +3294,6 @@ fn blank_spans<'t, 'r>(
     Cow::Owned(out)
 }
 
-fn push_var(state: &mut State, name: &str, value: Template) {
-    let entry = state.vars.entry(name.to_string()).or_default();
-    if entry.contains(&value) {
-        return;
-    }
-    if entry.len() >= MAX_VAR_VALUES {
-        let unknown = vec![Atom::Unknown];
-        if !entry.contains(&unknown) {
-            entry.push(unknown);
-        }
-        return;
-    }
-    entry.push(value);
-}
-
 fn add_cwd(state: &mut State, base: Base) {
     if state.cwds.contains(&base) {
         return;
@@ -3699,14 +3822,6 @@ fn wrapper_spec(name: &str) -> Option<WrapperSpec> {
                 ENV_LONG_FLAG,
             )
         },
-        "caffeinate" => spec("tw", "dimsu", &[], &[]),
-        "stdbuf" => spec("eio", "", &["error", "input", "output"], HELP),
-        // `timeout [options] DURATION COMMAND`.
-        "timeout" => WrapperSpec {
-            operands: 1,
-            ..spec("ks", "v", &["kill-after", "signal"], TIMEOUT_LONG_FLAG)
-        },
-        "unbuffer" => spec("", "p", &[], &[]),
         _ => return other_wrapper_spec(name),
     })
 }
@@ -3715,6 +3830,14 @@ fn wrapper_spec(name: &str) -> Option<WrapperSpec> {
 fn other_wrapper_spec(name: &str) -> Option<WrapperSpec> {
     use wrapper_of as spec;
     Some(match name {
+        "caffeinate" => spec("tw", "dimsu", &[], &[]),
+        "stdbuf" => spec("eio", "", &["error", "input", "output"], HELP),
+        // `timeout [options] DURATION COMMAND`.
+        "timeout" => WrapperSpec {
+            operands: 1,
+            ..spec("ks", "v", &["kill-after", "signal"], TIMEOUT_LONG_FLAG)
+        },
+        "unbuffer" => spec("", "p", &[], &[]),
         // macOS `arch [-ARCH | -arch ARCH]… [-e VAR=VALUE] [-d VAR] [-c] PROGRAM`.
         "arch" => WrapperSpec {
             dash_words: Some(&[("-arch", true), ("-e", true), ("-d", true)]),
@@ -4278,18 +4401,6 @@ fn recursive_read_folders<'w>(program: &str, rest: &'w [Word]) -> Option<FolderR
             recursive.then(|| read(sources(operands(), false), false))
         }
         "scp" => short_has(&['r']).then(|| read(sources(operands(), false), false)),
-        "tar" | "gtar" | "bsdtar" | "jar" => {
-            // The mode is the first word's letters (`cf`, `-czf`) or any `-c`/`--create`.
-            let first = rest.first().map(|_| text(0)).unwrap_or_default();
-            let first_letters = first.trim_start_matches('-');
-            let mode_in_first = !first.starts_with("--")
-                && first_letters.chars().all(|c| c.is_ascii_alphanumeric())
-                && first_letters.contains(['c', 'r', 'u']);
-            let writes = mode_in_first
-                || (program != "jar"
-                    && (short_has(&['c', 'r', 'u']) || long_is(&["create", "append", "update"])));
-            writes.then(|| read(archive_operands(rest, &texts), false))
-        }
         "zip" => {
             let recursive =
                 short_has(&['r', 'R']) || long_is(&["recurse-paths", "recurse-patterns"]);
@@ -4377,36 +4488,61 @@ fn fd_reads<'w>(rest: &'w [Word], texts: &[Option<String>]) -> Option<FolderRead
     })
 }
 
-/// An archiver's operands: every word that is not an option or a `-C` folder. The operands are
-/// read from the `-C` folder, which [`Resolver::archiver_dirs`] adds to the folders the command
-/// runs in, and the `-C` folder itself is not archived.
-fn archive_operands<'w>(rest: &'w [Word], texts: &[Option<String>]) -> Vec<&'w Word> {
-    let mut folders = Vec::new();
-    let mut k = 0;
-    let mut options = true;
-    while let Some(word) = rest.get(k) {
-        let t = texts[k].as_deref().unwrap_or_default();
-        k += 1;
-        if options && t == "--" {
-            options = false;
-            continue;
-        }
-        if options {
-            match archiver_dir_option(word) {
-                Some(DirOption::Next) => {
-                    k += 1;
-                    continue;
+fn archive_writes(program: &str, rest: &[Word]) -> bool {
+    let first = rest.first().and_then(plain_text).unwrap_or_default();
+    let first_letters = first.trim_start_matches('-');
+    let mode_in_first = !first.starts_with("--")
+        && first_letters.chars().all(|c| c.is_ascii_alphanumeric())
+        && first_letters.contains(['c', 'r', 'u']);
+    mode_in_first
+        || (program.strip_suffix(".exe").unwrap_or(program) != "jar"
+            && rest.iter().filter_map(plain_text).any(|text| {
+                if text.starts_with("--") {
+                    ["create", "append", "update"]
+                        .iter()
+                        .any(|name| is_long_option(&text, name))
+                } else {
+                    text.strip_prefix('-')
+                        .is_some_and(|cluster| cluster.contains(['c', 'r', 'u']))
                 }
-                Some(DirOption::Attached(_)) => continue,
-                None => {}
-            }
-            if t.starts_with('-') && t.len() > 1 {
-                continue;
-            }
+            }))
+}
+
+enum FileOption {
+    Next,
+    Attached(usize),
+}
+
+/// An archive file is relative to the invocation's directory.
+fn archive_file_option(word: &Word, first: bool) -> Option<FileOption> {
+    let lead = leading_text(word);
+    if let Some(long) = lead.strip_prefix("--") {
+        let (name, attached) = long
+            .split_once('=')
+            .map_or((long, false), |(name, _)| (name, true));
+        if !is_long_prefix(name, "file", 2) {
+            return None;
         }
-        folders.push(word);
+        return if attached {
+            Some(FileOption::Attached(name.len() + 3))
+        } else {
+            Some(FileOption::Next)
+        };
     }
-    folders
+    if let Some(cluster) = lead.strip_prefix('-') {
+        let index = cluster.find('f')? + 2;
+        return if lead.len() == index && plain_text(word).is_some() {
+            Some(FileOption::Next)
+        } else {
+            Some(FileOption::Attached(index))
+        };
+    }
+    (first
+        && !lead.is_empty()
+        && lead.chars().all(|c| c.is_ascii_alphanumeric())
+        && lead.contains('f')
+        && plain_text(word).is_some())
+    .then_some(FileOption::Next)
 }
 
 /// Whether `find`'s action can get the store at `store`, or a folder holding it, given the
@@ -4874,15 +5010,6 @@ fn windows_namespace_path(path: &[Atom]) -> Result<Option<Template>, Reason> {
         }
         [Atom::Ch('U' | 'u', _), Atom::Ch('N' | 'n', _), Atom::Ch('C' | 'c', _), Atom::Ch('/' | '\\', _), rest @ ..] =>
         {
-            let path = rest
-                .split(|atom| matches!(atom, Atom::Ch('?' | '#', _)))
-                .next()
-                .unwrap_or_default();
-            let mut components = path.split(|atom| matches!(atom, Atom::Ch('/' | '\\', _)));
-            let known = |part: &[Atom]| !part.is_empty() && !part.contains(&Atom::Unknown);
-            if !components.next().is_some_and(known) || !components.next().is_some_and(known) {
-                return Err(Reason::TooComplex);
-            }
             let mut unc = vec![Atom::Ch('/', false), Atom::Ch('/', false)];
             unc.extend_from_slice(rest);
             Ok(Some(unc))
@@ -4891,28 +5018,39 @@ fn windows_namespace_path(path: &[Atom]) -> Result<Option<Template>, Reason> {
     }
 }
 
+fn valid_unc_component(atoms: &[Atom]) -> bool {
+    !atoms.is_empty()
+        && !matches!(atoms, [Atom::Ch('.', _)] | [Atom::Ch('.', _), Atom::Ch('.', _)])
+        && atoms.iter().all(|atom| {
+            matches!(atom, Atom::Ch(c, active)
+                if !c.is_control() && !matches!(c, '/' | '\\' | '%' | '?' | '#' | ':' | '@' | '<' | '>' | '|' | '"' | '*')
+                    && !(*active && matches!(c, '[' | ']')))
+        })
+}
+
 /// [`file_url_templates`] for one spelling of what follows `file:`.
 fn decode_file_url(after_scheme: &[Atom], windows: bool) -> Result<Template, Reason> {
     let slash = |atom: Option<&Atom>| matches!(atom, Some(Atom::Ch('/', _)));
-    let mut rest = after_scheme;
-    if slash(rest.first()) && slash(rest.get(1)) {
-        // The authority: empty, `localhost` or a host, up to the path's first `/`.
-        let authority = &rest[2..];
-        let end = authority
+    let (authority, path) = if slash(after_scheme.first()) && slash(after_scheme.get(1)) {
+        let authority_and_path = &after_scheme[2..];
+        let end = authority_and_path
             .iter()
-            .position(|atom| matches!(atom, Atom::Ch('/', _)))
-            .unwrap_or(authority.len());
-        rest = &authority[end..];
-    }
-    let namespace = if windows {
+            .position(|atom| matches!(atom, Atom::Ch('/' | '?' | '#', _)))
+            .unwrap_or(authority_and_path.len());
+        authority_and_path.split_at(end)
+    } else {
+        (&[][..], after_scheme)
+    };
+    let local = authority.is_empty() || expand::render(authority).eq_ignore_ascii_case("localhost");
+    let namespace = if windows && local {
         match windows_namespace_path(after_scheme)? {
             Some(path) => Some(path),
-            None => windows_namespace_path(rest)?,
+            None => windows_namespace_path(path)?,
         }
     } else {
         None
     };
-    let rest = namespace.as_deref().unwrap_or(rest);
+    let rest = namespace.as_deref().unwrap_or(path);
     let end = rest
         .iter()
         .position(|atom| matches!(atom, Atom::Ch('?' | '#', _)))
@@ -4930,6 +5068,13 @@ fn decode_file_url(after_scheme: &[Atom], windows: bool) -> Result<Template, Rea
         }
     }
     let mut out = Template::with_capacity(rest.len());
+    if windows && !local {
+        if !valid_unc_component(authority) {
+            return Err(Reason::TooComplex);
+        }
+        out.extend([Atom::Ch('/', false), Atom::Ch('/', false)]);
+        out.extend_from_slice(authority);
+    }
     let mut bytes: Vec<u8> = Vec::new();
     let mut i = 0;
     while let Some(atom) = rest.get(i) {
@@ -4948,7 +5093,16 @@ fn decode_file_url(after_scheme: &[Atom], windows: bool) -> Result<Template, Rea
     }
     flush(&mut bytes, &mut out);
     if windows {
-        if let [Atom::Ch('/', _), Atom::Ch(letter, _), Atom::Ch(':', _), ..] = out.as_slice() {
+        let separator = |atom: &Atom| matches!(atom, Atom::Ch('/' | '\\', _));
+        if out.first().is_some_and(separator) && out.get(1).is_some_and(separator) {
+            let mut components = out[2..].split(separator);
+            if !components.next().is_some_and(valid_unc_component)
+                || !components.next().is_some_and(valid_unc_component)
+            {
+                return Err(Reason::TooComplex);
+            }
+        } else if let [Atom::Ch('/', _), Atom::Ch(letter, _), Atom::Ch(':', _), ..] = out.as_slice()
+        {
             if letter.is_ascii_alphabetic() {
                 out.remove(0);
             }
@@ -5274,7 +5428,7 @@ enum DirOption {
     Attached(usize),
 }
 
-/// Whether `word` is an archiver's change-folder option ([`Resolver::archiver_dirs`]).
+/// Whether `word` is an archiver's change-folder option ([`Resolver::archive_paths`]).
 fn archiver_dir_option(word: &Word) -> Option<DirOption> {
     let lead = leading_text(word);
     let whole = plain_text(word).is_some();
@@ -5799,7 +5953,7 @@ mod boundary_tests {
                 "D:/sample/notes#page",
             ),
             (
-                "////fixture.invalid/share/label%20one",
+                "//fixture.invalid/share/label%20one",
                 "////?/UNC/fixture.invalid/share/label%20one",
                 "//fixture.invalid/share/label one",
             ),
@@ -5814,9 +5968,29 @@ mod boundary_tests {
                 assert_eq!(expand::render(&path).replace('\\', "/"), expected);
             }
         }
+        for (spelling, expected) in [
+            (
+                "////fixture.invalid/share/label%20one",
+                "//fixture.invalid/share/label one",
+            ),
+            (
+                "//other.invalid/share/label%20one",
+                "//other.invalid/share/label one",
+            ),
+            ("//localhost/D:/sample/notes", "D:/sample/notes"),
+        ] {
+            let path = decode_file_url(&expand::literal(spelling), true).unwrap();
+            assert_eq!(expand::render(&path), expected);
+        }
         let path = decode_file_url(&expand::literal("///D:/sample/%3F"), true).unwrap();
         assert_eq!(path.last(), Some(&Atom::Ch('?', false)));
-        for incomplete in ["////?/unknown/sample", "////?/UNC/fixture.invalid?view"] {
+        for incomplete in [
+            "////?/unknown/sample",
+            "////?/UNC/fixture.invalid?view",
+            "//fixture.invalid?view",
+            "//fixture.invalid//notes",
+            "//fixture.invalid/%3F/notes",
+        ] {
             assert_eq!(
                 decode_file_url(&expand::literal(incomplete), true),
                 Err(Reason::TooComplex)
@@ -5859,6 +6033,102 @@ mod boundary_tests {
             } else {
                 assert_eq!(items.len(), count);
             }
+        }
+    }
+
+    #[test]
+    fn archive_members_use_their_own_directory_and_keep_the_shell_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir_all(root.join("first/second")).unwrap();
+        let ignore = root.join(".biorouterignore");
+        std::fs::write(
+            &ignore,
+            "/first/first-note.txt\n/first/second/second-note.txt\n",
+        )
+        .unwrap();
+        let guard = SecretGuard::build(root, &[ignore]).with_extension_roots(vec![]);
+        let env = ShellEnv::default();
+        let base = Base::Dir(root.to_owned());
+        let scan = |input: &str| {
+            Resolver::new(&guard, &env).scan_command(input, std::slice::from_ref(&base))
+        };
+
+        for input in [
+            "tar -cf output.tar first-note.txt -C first -C second plain.txt; cat second-note.txt",
+            "jar cf output.jar -C first plain.txt first-note.txt",
+            "tar -cf output.tar -- -C first first-note.txt",
+        ] {
+            assert!(scan(input).is_ok(), "{input}");
+        }
+
+        for input in [
+            "tar -cf output.tar first-note.txt -C first first-note.txt",
+            "tar -cf output.tar -C first -C second second-note.txt",
+            "xargs tar -cf output.tar -C first -C second second-note.txt",
+            "jar cf output.jar -C first first-note.txt",
+        ] {
+            assert_eq!(scan(input).unwrap_err().reason, Reason::Pattern, "{input}");
+        }
+
+        let rest: Vec<_> = [
+            "-cf",
+            "output.tar",
+            "before",
+            "-C",
+            "first",
+            "middle",
+            "-Csecond",
+            "after",
+        ]
+        .into_iter()
+        .map(literal_word)
+        .collect();
+        let state = State::new(&[base]);
+        let paths = Resolver::new(&guard, &env)
+            .archive_paths("tar", &rest, &state, true)
+            .unwrap();
+        assert_eq!(
+            paths,
+            [
+                ("before".to_string(), root.join("before")),
+                ("middle".to_string(), root.join("first/middle")),
+                ("after".to_string(), root.join("first/second/after")),
+            ]
+        );
+    }
+
+    #[test]
+    fn command_alternatives_count_distinct_completed_readings() {
+        let temp = tempfile::tempdir().unwrap();
+        let guard = SecretGuard::build(temp.path(), &[]).with_extension_roots(vec![]);
+        let env = ShellEnv::default();
+        let bases = [Base::Dir(temp.path().to_owned())];
+        let scan = |input: &str| Resolver::new(&guard, &env).scan_command(input, &bases);
+
+        let readings: Vec<_> = (0..=expand::MAX_TEMPLATES)
+            .map(|index| format!("fixture{index}"))
+            .collect();
+        let at_limit = readings[..expand::MAX_TEMPLATES].join(",");
+        let after_limit = readings.join(",");
+        for input in [
+            format!("echo {{{at_limit}}}"),
+            format!("echo {{{at_limit},fixture0,fixture1}}"),
+            "eval echo first{0..7} second{0..7}".to_string(),
+            "echo echo first{0..7} second{0..7} | sh".to_string(),
+        ] {
+            assert!(scan(&input).is_ok(), "{input}");
+        }
+        for input in [
+            format!("echo {{{after_limit}}}"),
+            "eval echo first{0..7} second{0..8}".to_string(),
+            "echo echo first{0..7} second{0..8} | sh".to_string(),
+        ] {
+            assert_eq!(
+                scan(&input).unwrap_err().reason,
+                Reason::TooComplex,
+                "{input}"
+            );
         }
     }
 

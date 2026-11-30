@@ -488,56 +488,45 @@ fn nested_secret_pair(text: &str, start: usize, end: usize) -> Option<(usize, us
     None
 }
 
-/// The values of `NAME=value` pairs in text that holds NULs (`/proc/*/environ`, `env -0`): each
-/// variable runs from one NUL to the next, so its value is everything up to the NUL, whatever
-/// it holds (`Pa55;word`, `$ecret…`, a space). The first variable starts after the last line
-/// break before the first NUL, and the last one ends at the first line break after the last
-/// NUL, so the text around such a listing is left alone.
+/// Read complete NUL-framed values, including newlines. The first field may
+/// be preceded by ordinary output on separate lines.
 fn nul_separated_values(text: &str, spans: &mut Vec<(usize, usize, &'static str)>) {
-    let fields: Vec<(usize, usize)> = {
-        let mut out = Vec::new();
-        let mut from = 0;
-        for (at, _) in text.match_indices('\0') {
-            out.push((from, at));
-            from = at + 1;
-        }
-        out.push((from, text.len()));
-        out
-    };
-    let last = fields.len().saturating_sub(1);
-    for (index, (mut start, mut end)) in fields.into_iter().enumerate() {
-        if index == 0 {
-            if let Some(line) = text.get(start..end).and_then(|f| f.rfind('\n')) {
-                start += line + 1;
+    let mut start = 0;
+    for field in text.split('\0') {
+        let end = start + field.len();
+        let pair = if start == 0 {
+            let mut offset = 0;
+            field.split_inclusive('\n').find_map(|line| {
+                let value =
+                    nul_secret_pair(line).map(|value| &field[offset + line.len() - value.len()..]);
+                offset += line.len();
+                value
+            })
+        } else {
+            nul_secret_pair(field)
+        };
+        if let Some(value) = pair {
+            if value.chars().count() >= 8
+                && !value.starts_with("[REDACTED")
+                && !value.eq_ignore_ascii_case("changeme")
+                && !value.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '.'))
+                && !looks_like_a_path(value)
+            {
+                spans.push((end - value.len(), end, "secret-value"));
             }
         }
-        if index == last {
-            if let Some(line) = text.get(start..end).and_then(|f| f.find('\n')) {
-                end = start + line;
-            }
-        }
-        let Some(field) = text.get(start..end) else {
-            continue;
-        };
-        let Some((name, value)) = field.split_once('=') else {
-            continue;
-        };
-        let is_name = name
-            .as_bytes()
-            .first()
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        if is_name
-            && is_secret_name(name)
-            && value.chars().count() >= 8
-            && !value.starts_with("[REDACTED")
-            && !value.eq_ignore_ascii_case("changeme")
-            && !value.chars().all(|c| matches!(c, '*' | 'x' | 'X' | '.'))
-            && !looks_like_a_path(value)
-        {
-            spans.push((start + name.len() + 1, end, "secret-value"));
-        }
+        start = end + 1;
     }
+}
+
+fn nul_secret_pair(field: &str) -> Option<&str> {
+    let (name, value) = field.split_once('=')?;
+    let is_name = name
+        .as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    (is_name && is_secret_name(name)).then_some(value)
 }
 
 /// One pass that says which detectors can match at all, so ordinary output
@@ -571,16 +560,46 @@ fn is_pem_body_char(c: char) -> bool {
 /// Redact credential material in `text`. `None` when there was nothing to
 /// withhold; otherwise the new text and one kind per withheld value.
 pub fn redact_text(text: &str) -> Option<(String, Vec<&'static str>)> {
-    // (start, end, kind) of every value to withhold.
-    let mut spans: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut spans = credential_spans(text);
+    if spans.is_empty() {
+        return None;
+    }
+
+    // Merge overlaps, keeping the first kind seen for a region.
+    spans.sort_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
+    let mut merged: Vec<(usize, usize, &'static str)> = Vec::new();
+    for span in spans {
+        match merged.last_mut() {
+            Some(last) if span.0 < last.1 => last.1 = last.1.max(span.1),
+            _ => merged.push(span),
+        }
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut kinds = Vec::with_capacity(merged.len());
+    let mut cursor = 0;
+    for (start, end, kind) in merged {
+        out.push_str(text.get(cursor..start).unwrap_or(""));
+        if kind == "private-key" {
+            out.push_str("\n[REDACTED:private-key]\n");
+        } else {
+            out.push_str("[REDACTED:");
+            out.push_str(kind);
+            out.push(']');
+        }
+        kinds.push(kind);
+        cursor = end;
+    }
+    out.push_str(text.get(cursor..).unwrap_or(""));
+    Some((out, kinds))
+}
+
+fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
+    let mut spans = Vec::new();
     if text.contains('\0') {
         nul_separated_values(text, &mut spans);
     }
     let hits = PREFILTER.matches(text);
-    if !hits.matched_any() && spans.is_empty() {
-        return None;
-    }
-
     if hits.matched(DETECTORS.len()) {
         let mut from = 0;
         while let Some(begin) = PEM_BEGIN.find_at(text, from) {
@@ -679,37 +698,7 @@ pub fn redact_text(text: &str) -> Option<(String, Vec<&'static str>)> {
             }
         }
     }
-    if spans.is_empty() {
-        return None;
-    }
-
-    // Merge overlaps, keeping the first kind seen for a region.
-    spans.sort_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
-    let mut merged: Vec<(usize, usize, &'static str)> = Vec::new();
-    for span in spans {
-        match merged.last_mut() {
-            Some(last) if span.0 < last.1 => last.1 = last.1.max(span.1),
-            _ => merged.push(span),
-        }
-    }
-
-    let mut out = String::with_capacity(text.len());
-    let mut kinds = Vec::with_capacity(merged.len());
-    let mut cursor = 0;
-    for (start, end, kind) in merged {
-        out.push_str(text.get(cursor..start).unwrap_or(""));
-        if kind == "private-key" {
-            out.push_str("\n[REDACTED:private-key]\n");
-        } else {
-            out.push_str("[REDACTED:");
-            out.push_str(kind);
-            out.push(']');
-        }
-        kinds.push(kind);
-        cursor = end;
-    }
-    out.push_str(text.get(cursor..).unwrap_or(""));
-    Some((out, kinds))
+    spans
 }
 
 /// Redact every text-bearing part of a tool result in place, and stamp what was
@@ -719,12 +708,25 @@ pub fn redact_call_tool_result(result: &mut CallToolResult) -> Option<Redaction>
     for content in result.content.iter_mut() {
         match &mut content.raw {
             RawContent::Text(raw) => redact_in_place(&mut raw.text, &mut redaction),
-            RawContent::Resource(embedded) => {
-                if let ResourceContents::TextResourceContents { text, .. } = &mut embedded.resource
-                {
-                    redact_in_place(text, &mut redaction);
+            RawContent::ResourceLink(link) => {
+                redact_in_place(&mut link.uri, &mut redaction);
+                redact_in_place(&mut link.name, &mut redaction);
+                if let Some(title) = &mut link.title {
+                    redact_in_place(title, &mut redaction);
+                }
+                if let Some(description) = &mut link.description {
+                    redact_in_place(description, &mut redaction);
                 }
             }
+            RawContent::Resource(embedded) => match &mut embedded.resource {
+                ResourceContents::TextResourceContents { uri, text, .. } => {
+                    redact_in_place(uri, &mut redaction);
+                    redact_in_place(text, &mut redaction);
+                }
+                ResourceContents::BlobResourceContents { uri, .. } => {
+                    redact_in_place(uri, &mut redaction);
+                }
+            },
             _ => {}
         }
     }
@@ -807,6 +809,18 @@ fn redact_value(value: &mut Value, redaction: &mut Redaction) {
             }
         }
         Value::Object(map) => {
+            if map.get("instance_id").is_some_and(Value::is_string) {
+                if let Some(Value::String(key)) = map.get_mut("key") {
+                    if key.len() == 64
+                        && key
+                            .bytes()
+                            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                    {
+                        *key = "[REDACTED:user-action-key]".to_string();
+                        redaction.absorb(&["user-action-key"]);
+                    }
+                }
+            }
             for (key, item) in map.iter_mut() {
                 // A JSON object whose key names a secret: `{"OPENAI_API_KEY": "…"}`
                 // arrives here as a bare string value, without the quotes the
@@ -1542,6 +1556,25 @@ mod tests {
             "HOME=/h\0MAX_TOKEN=4096\0",
         ] {
             assert_eq!(redact_text(text), None, "redacted {text:?}");
+        }
+    }
+
+    #[test]
+    fn nul_framed_values_include_continuation_lines() {
+        let marker = "[REDACTED:secret-value]";
+        let field = "DB_PASSWORD=sample-123\nsecond fixture line";
+        for (before, after) in [
+            ("", "\0MODE=demo\0"),
+            ("ordinary header\n", "\0MODE=demo\0\nordinary footer"),
+            ("MODE=demo\0", "\0PATH=/x\0"),
+            ("MODE=demo\0", ""),
+            ("MODE=demo\0", "\0\nordinary footer"),
+        ] {
+            let input = format!("{before}{field}{after}");
+            let (output, kinds) = redact_text(&input).unwrap();
+            assert_eq!(output, format!("{before}DB_PASSWORD={marker}{after}"));
+            assert_eq!(kinds, ["secret-value"]);
+            assert_eq!(redact_text(&output), None);
         }
     }
 

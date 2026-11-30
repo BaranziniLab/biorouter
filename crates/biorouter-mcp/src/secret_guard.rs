@@ -1008,32 +1008,10 @@ impl DeniedAccess {
                  reads, because the command nests shells too deeply or names more links than it \
                  can follow. Split it into simpler commands."
             ),
-            resolve::Reason::BrowserKeyHelper => "The command is blocked: it runs `biorouterd \
-                 browser-key`, the helper that reads the key to the person's Chrome logins for \
-                 the desktop app's Import from Chrome. Only the Biorouter app runs it, when the \
-                 person imports from Chrome in Settings. Do not run it in any other way; if the \
-                 task needs the person's Chrome logins, ask them to import from Chrome themselves."
-                .to_string(),
-            resolve::Reason::CopilotEngine => "The command is blocked: it starts Biorouter \
-                 Copilot's engine, which holds the person's Accessibility and Screen Recording \
-                 permissions. Use Biorouter Copilot's own tools, which ask the person first; never \
-                 start its engine from a shell."
-                .to_string(),
-            resolve::Reason::ExtensionApp => format!(
-                "The command is blocked: {target} starts an app bundle inside Biorouter's \
-                 extensions folder. An installed extension's helper app may hold the person's \
-                 macOS Accessibility and Screen Recording permissions, so starting it from a \
-                 shell would observe or control the desktop without asking them. Use that \
-                 extension's own tools instead. Reading or listing the folder is still allowed."
-            ),
-            resolve::Reason::ExtensionAppCopy => format!(
-                "The command is blocked: {target} copies, moves or links an app bundle inside \
-                 Biorouter's extensions folder. An installed extension's helper app may hold the \
-                 person's macOS Accessibility and Screen Recording permissions, a copy keeps \
-                 them, and starting it would observe or control the desktop without asking them. \
-                 Use that extension's own tools instead. Reading or listing the folder is still \
-                 allowed, and so is copying a file in it that cannot run."
-            ),
+            resolve::Reason::BrowserKeyHelper
+            | resolve::Reason::CopilotEngine
+            | resolve::Reason::ExtensionApp
+            | resolve::Reason::ExtensionAppCopy => self.application_refusal(&target),
             resolve::Reason::ProcessEnvironment => format!(
                 "The command is blocked: {target} prints the environment of running processes, \
                  which holds the API keys and tokens of Biorouter's background service and of \
@@ -1084,6 +1062,37 @@ impl DeniedAccess {
                 "{refusal} The word is inside a here-document body written to a file. The guard \
                  still reads such a body, because the file can be run later."
             ),
+        }
+    }
+    fn application_refusal(&self, target: &str) -> String {
+        match self.reason {
+            resolve::Reason::BrowserKeyHelper => "The command is blocked: it runs `biorouterd \
+                 browser-key`, the helper that reads the key to the person's Chrome logins for \
+                 the desktop app's Import from Chrome. Only the Biorouter app runs it, when the \
+                 person imports from Chrome in Settings. Do not run it in any other way; if the \
+                 task needs the person's Chrome logins, ask them to import from Chrome themselves."
+                .to_string(),
+            resolve::Reason::CopilotEngine => "The command is blocked: it starts Biorouter \
+                 Copilot's engine, which holds the person's Accessibility and Screen Recording \
+                 permissions. Use Biorouter Copilot's own tools, which ask the person first; never \
+                 start its engine from a shell."
+                .to_string(),
+            resolve::Reason::ExtensionApp => format!(
+                "The command is blocked: {target} starts an app bundle inside Biorouter's \
+                 extensions folder. An installed extension's helper app may hold the person's \
+                 macOS Accessibility and Screen Recording permissions, so starting it from a \
+                 shell would observe or control the desktop without asking them. Use that \
+                 extension's own tools instead. Reading or listing the folder is still allowed."
+            ),
+            resolve::Reason::ExtensionAppCopy => format!(
+                "The command is blocked: {target} copies, moves or links an app bundle inside \
+                 Biorouter's extensions folder. An installed extension's helper app may hold the \
+                 person's macOS Accessibility and Screen Recording permissions, a copy keeps \
+                 them, and starting it would observe or control the desktop without asking them. \
+                 Use that extension's own tools instead. Reading or listing the folder is still \
+                 allowed, and so is copying a file in it that cannot run."
+            ),
+            _ => unreachable!("application refusal needs an application reason"),
         }
     }
 }

@@ -203,9 +203,10 @@ more letters, as `getopt_long` takes one (`grep --rec`, `cp --arch`, `tar --cre`
 --recurse-p`). The rule is applied to the program behind the wrappers, to the one a runner starts
 (`xargs grep -r …`, `find … -exec tar cf - ~/.ssh \;`, `arch -arm64 tar …`) and to a program
 named by a variable or a glob, as above. A search with no folder named reads the one it runs in.
-`tar -C DIR` and `jar -C DIR` read the operands after it from `DIR`, so each operand is judged from
-there (`tar -C ~ -czf x.tgz .ssh` reads `~/.ssh`), and so is every path in the command, while the
-`-C` folder itself is not one the archive reads (`tar -C ~/.config -czf nvim.tgz nvim` is allowed).
+In `tar`, `-C DIR` sets the directory for later members, and each relative `-C` starts from
+the preceding directory. In `jar`, each `-C DIR` starts from the invocation's working
+directory and applies to the following member. The guard checks each member from its
+effective directory and keeps the directory changes local to that archive invocation.
 `find`'s action is kept off a store only by `-name` or `-iname` tests before it that no component
 from the start point's own name down to the store can match, with no `-o`, `!`, `-not` or `,` that
 could make them optional: `find ~/.local/state -name runtime.json -exec cat {} +` is allowed, while
@@ -240,14 +241,15 @@ its `?`, `&` and `=` written `&amp;`, `%3F`, `%26` or `%3D`. The patterns are
 
 ### `file:` URLs
 
-On Windows, the scanner recognizes a verbatim drive or UNC share before looking for a query.
-It checks the resulting path under the same lexical and filesystem rules as the ordinary spelling.
-A Windows namespace whose root it cannot identify is refused.
+On Windows, the scanner keeps the server and share in both `file://server/share/…` and
+`file:////server/share/…`. It recognizes a verbatim drive or UNC share before looking for a
+query. It checks the resulting path under the same lexical and filesystem rules as the ordinary
+spelling and refuses a UNC share or namespace whose root it cannot identify.
 
 A tool that takes a `file:` URL (MarkItDown's converter, a fetcher, `curl`) decodes it before it
 opens the file, so the scan does too, under any key and in a command, a code literal or prose
-(`file_url_templates` in `secret_guard/resolve.rs`): `file:///…`, `file://localhost/…`, a host it
-drops, the single-slash `file:/…`, a scheme in any case, the query and fragment cut off, and
+(`file_url_templates` in `secret_guard/resolve.rs`): `file:///…`, `file://localhost/…`, a nonlocal host (dropped on Unix),
+the single-slash `file:/…`, a scheme in any case, the query and fragment cut off, and
 percent-encoding decoded, `%2F` included. `curl` first expands its own URL globs, whatever the
 shell quoted, so the scan does that too (`curl_globs`): a set (`{.netrc}`, `.net{r}c`,
 `{x,.netrc}`), a range (`[0-9]`, `[a-z]`, `[01-10:2]`), and a bracket that is no range curl knows
@@ -391,9 +393,10 @@ A command is read the way the shell will read it, by the resolver under
   `working_directory` argument, and, since the OP-P0-03a review, through the folder a wrapper or
   an archiver moves to before it reads a path: `env -C DIR` and `--chdir`, `sudo -D DIR` and
   `--chdir`, `unshare` and `nsenter --wd`, `systemd-run --working-directory`, and `tar -C DIR`,
-  `--directory` and `jar -C DIR`. The set only grows, because the resolver does not follow control
-  flow: after `cd ~/.aws; cat credentials`, `credentials` is judged in both the old directory and
-  `~/.aws`, and so it is after `env -C ~/.aws cat credentials`.
+  `--directory` and `jar -C DIR`. Outside a single archive invocation, the set only grows
+  because the resolver does not follow control flow. After `cd ~/.aws; cat credentials`,
+  `credentials` is judged in both the old directory and `~/.aws`, and so it is after
+  `env -C ~/.aws cat credentials`.
 - **Globs** are matched against what the directory really holds (`cred*` finds `credentials`),
   honouring the shell's rule that `*` does not reach a dot-file unless `shopt -s dotglob`,
   `GLOBIGNORE`, `setopt globdots` or a zsh `(D)` qualifier turned it on. `**/` is expanded by a
@@ -608,7 +611,7 @@ recognises credential material in a tool result and replaces the value with a ma
   `&`, `|` or a closing bracket, and a bare value that looks like code is left alone, as above. A
   value in escaped quotes (`NAME=\"…\"`, a command line inside JSON) is one value. In text that
   holds NULs (`/proc/*/environ`, `env -0`) each variable runs from one NUL to the next, so its
-  value is everything up to the NUL, punctuation, a leading `$` and spaces included. Python's dict
+  value runs to the next NUL or end of input, including newlines. Python's dict
   repr (`{'OPENAI_API_KEY': '…'}`, what `print(os.environ)` and `psutil` print) is read as the
   JSON shape is, and `PGPASSWORD`, `MYSQL_PWD`, `REDISCLI_AUTH`, `SSHPASS` and
   `RCLONE_CONFIG_PASS` count as secret names beside the suffix rule;
@@ -618,7 +621,7 @@ recognises credential material in a tool result and replaces the value with a ma
   `postgres://app:pass@db`, and with its slashes JSON-escaped, `https:\/\/user:token@host`),
   keeping the user name and host, unless it is a placeholder (`password`, `${TOKEN}`, `<pass>`);
 - since 2026-11-28, the token of a private reviewer or embargo link (the five services above, in
-  the escaped and encoded spellings too);
+  the escaped and encoded spellings too), including in typed resource URIs and displayed labels;
 - since 2026-11-28, the `key` of the shared daemon's user-action key record, recognised by the
   record's own fields (an `instance_id` before or after the `key` in one object), and a 64-digit
   hex `"key"` on a line of its own (`grep -o`, a pretty-printed record, and what `grep` puts in
