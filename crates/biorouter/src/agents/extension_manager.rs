@@ -2461,7 +2461,7 @@ impl ExtensionManager {
     ) -> ExtensionResult<Vec<(ExtensionConfig, ExtensionOrigin)>> {
         use crate::config::extension_renames::{both_ids_configured, rename_touching};
         let Some(rename) = rename_touching(&config.key()) else {
-            return match self.add_placed(config, None, origin, None).await? {
+            return match Box::pin(self.add_placed(config, None, origin, None)).await? {
                 Placed::Done { evicted } => Ok(evicted),
                 Placed::Retry => Ok(Vec::new()),
             };
@@ -2478,9 +2478,13 @@ impl ExtensionManager {
                 rename,
                 config_held,
             };
-            match self
-                .add_placed(placement.config, placement.as_given, origin, Some(recheck))
-                .await?
+            match Box::pin(self.add_placed(
+                placement.config,
+                placement.as_given,
+                origin,
+                Some(recheck),
+            ))
+            .await?
             {
                 Placed::Retry => continue,
                 Placed::Done { evicted } => return Ok(evicted),
@@ -4733,9 +4737,13 @@ impl ExtensionManager {
             .split_once("__")
             .is_some_and(|(id, _)| crate::config::extension_renames::rename_touching(id).is_some());
         if !is_renamed {
-            return self
-                .dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token)
-                .await;
+            return Box::pin(self.dispatch_resolved_tool_call(
+                session_id,
+                tool_call,
+                cap,
+                cancellation_token,
+            ))
+            .await;
         }
         let identities = match self
             .context
@@ -4752,7 +4760,12 @@ impl ExtensionManager {
         crate::config::extension_renames::APPROVAL_IDENTITIES
             .scope(
                 identities,
-                self.dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token),
+                Box::pin(self.dispatch_resolved_tool_call(
+                    session_id,
+                    tool_call,
+                    cap,
+                    cancellation_token,
+                )),
             )
             .await
     }

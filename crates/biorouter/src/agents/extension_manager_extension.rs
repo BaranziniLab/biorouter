@@ -7240,18 +7240,10 @@ mod tests {
              as a removed call site",
             src.len()
         );
-        // Production only. `mod tests` in this file sits below an unindented
-        // `#[cfg(test)]`, and the assertions in this very function would
-        // otherwise satisfy themselves.
-        let production = src
-            .split("\n#[cfg(test)]")
-            .next()
-            .expect("split always yields a first element");
-        assert!(
-            production.len() < src.len(),
-            "the production/test split found no `#[cfg(test)]` boundary, so this \
-             function is asserting against its own source"
-        );
+        // Stop at the first test module so its assertions cannot match themselves.
+        let (production, _) = src
+            .split_once("\n#[cfg(test)]\nmod argument_visibility_tests {")
+            .expect("the audit could not find the production/test module boundary");
         let calls = |needle: &str| {
             production
                 .lines()
