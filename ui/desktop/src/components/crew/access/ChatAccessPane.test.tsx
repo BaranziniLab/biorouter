@@ -977,11 +977,12 @@ describe('chat access: focus when the consent opens', () => {
 
   /** The real details pane, which focuses its heading when it opens, with the note beside it. */
   function PaneLayout() {
-    const { channel, grantSessionId, openPane } = useCrew();
+    const { channel, grantSessionId, messagesLoaded, openPane } = useCrew();
     return (
       <div>
         {channel ? <ChatConnectNote /> : null}
-        {channel ? (
+        {/* Initial channel selection resets the pane before the first messages load. */}
+        {messagesLoaded && channel ? (
           <button
             type="button"
             onClick={() => openPane({ mode: 'chat-access', sessionId: grantSessionId ?? '' })}
@@ -1033,9 +1034,6 @@ describe('chat access: focus when the consent opens', () => {
     const release = heldGrants();
     renderWithController(PaneLayout, '/crew?sessionId=chat-slow');
     fireEvent.click(await screen.findByRole('button', { name: 'Open access' }));
-    // On a loaded CI shard the pane opened after waitFor's 1 s default (PR #551, vitest 2/3,
-    // the heading was still absent). The assertions are unchanged; only the budget is, as in
-    // the sibling test below.
     await waitFor(() => expect(heading()).toHaveFocus(), { timeout: 5000 });
     expect(screen.getByTestId('crew-chat-access-pane')).toHaveTextContent(accessCopy.noteChecking);
 
@@ -1059,9 +1057,6 @@ describe('chat access: focus when the consent opens', () => {
     });
     expect(close).toHaveFocus();
     expect(allow).not.toHaveFocus();
-    // Four sequential waits (each up to 1 s) plus a held grant: on a loaded CI shard
-    // this ran past vitest's 5 s default (PR #551, vitest 2/3) while it passes in
-    // ~130 ms locally. The assertions are unchanged; only the budget is.
   }, 15_000);
 
   it('never presses Allow with the repeats of a held Enter', async () => {
