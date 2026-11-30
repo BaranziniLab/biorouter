@@ -1743,6 +1743,49 @@ pub(crate) fn removal_install_dir(
                 .iter()
                 .any(|entry| entry.config.key() == folder_key)
     };
+    let verified_compatibility_storage = |candidate: &std::path::Path, folder_key: &str| {
+        let Some(rename) = crate::config::extension_renames::rename_of(config_key) else {
+            return false;
+        };
+        if folder_key != rename.to
+            || configured.iter().any(|entry| {
+                if entry.config == *config {
+                    return false;
+                }
+                if entry.config.key() == rename.from || entry.config.key() == rename.to {
+                    return true;
+                }
+                crate::extension_install::removal::references_package(&entry.config, candidate)
+            })
+        {
+            return false;
+        }
+        let ExtensionConfig::Stdio { cmd, args, .. } = config else {
+            return false;
+        };
+        let [run, flag, dir, entry] = args.as_slice() else {
+            return false;
+        };
+        if cmd != "uv"
+            || run != "run"
+            || flag != "--directory"
+            || std::fs::canonicalize(dir).ok().as_deref() != Some(candidate)
+            || !std::fs::symlink_metadata(dir)
+                .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+        {
+            return false;
+        }
+        crate::extension_install::brxt::installed_manifest(candidate)
+            .ok()
+            .flatten()
+            .and_then(|value| {
+                serde_json::from_value::<crate::extension_install::brxt::BrxtManifest>(value).ok()
+            })
+            .is_some_and(|manifest| {
+                crate::extension_rename::is_same_extension(&manifest.name, config_key)
+                    && manifest.entry_point == *entry
+            })
+    };
     let owns = |candidate: &std::path::Path| {
         candidate.is_dir()
             && candidate.parent() == Some(canonical_root)
@@ -1750,7 +1793,11 @@ pub(crate) fn removal_install_dir(
                 .file_name()
                 .and_then(|name| name.to_str())
                 .map(crate::config::extensions::name_to_key)
-                .is_some_and(|folder_key| folder_key == config_key || renamed_from(&folder_key))
+                .is_some_and(|folder_key| {
+                    folder_key == config_key
+                        || renamed_from(&folder_key)
+                        || verified_compatibility_storage(candidate, &folder_key)
+                })
     };
 
     let mut referenced = None;
@@ -5781,6 +5828,33 @@ mod tests {
             std::slice::from_ref(&backwards)
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_compatibility_storage_id_purges_only_its_verified_singleton_package() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let dir = root.join("gptr");
+        std::fs::create_dir(&dir).unwrap();
+        let stored = package_entry("gptragent", &dir);
+        let one = std::slice::from_ref(&stored);
+        assert!(removal_install_dir("gptragent", &stored.config, Some(&root), one).is_err());
+        let write_manifest = |entry: &str| {
+            let manifest = serde_json::json!({
+                "name": "gptragent", "display_name": "Fixture", "description": "Fixture",
+                "entry_point": entry, "version":"1.3.1", "repository": "https://example.invalid"
+            });
+            std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        };
+        write_manifest("different.py");
+        assert!(removal_install_dir("gptragent", &stored.config, Some(&root), one).is_err());
+        write_manifest("server.py");
+        assert_eq!(
+            removal_install_dir("gptragent", &stored.config, Some(&root), one).unwrap(),
+            Some(dir.clone())
+        );
+        let dual = [stored.clone(), package_entry("gptr", &dir)];
+        assert!(removal_install_dir("gptragent", &stored.config, Some(&root), &dual).is_err());
     }
 
     /// A removal that names the old id finds the extension under its current

@@ -109,7 +109,12 @@ pub(crate) fn offered_tool_for_name<'a>(tools: &'a [Tool], name: &str) -> Offere
 /// never one of the other install's.
 fn offered_renamed_tool<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Tool> {
     let current = crate::config::extension_renames::current_tool_name(name);
-    if current == name {
+    let (target, _) = current.split_once("__")?;
+    if current == name
+        || !crate::config::extension_renames::APPROVAL_IDENTITIES
+            .try_with(|ids| ids.contains(&target))
+            .unwrap_or(false)
+    {
         return None;
     }
     let old_prefix = name
@@ -232,7 +237,11 @@ fn offered_request(
             OfferedToolName::Offered(tool) => {
                 // The provider-authored name stays in the raw response, so the
                 // execution audit records both.
-                tool_call.name = tool.name.clone();
+                // A prefixed request keeps its declared identity until dispatch checks the
+                // live roster again. Bare shorthand still acquires the offered tool's prefix.
+                if !tool_call.name.contains("__") {
+                    tool_call.name = tool.name.clone();
+                }
                 let schema_value = Value::Object(tool.input_schema.as_ref().clone());
                 tool_call.arguments =
                     coerce_tool_arguments(tool_call.arguments.clone(), &schema_value);
@@ -4137,22 +4146,36 @@ mod offered_name_tests {
     /// old id (from a transcript, a skill or a workflow) runs the renamed tool,
     /// and the rename happens here, before inspection, so permissions, hooks
     /// and policy judge the name that will run.
-    #[test]
-    fn an_old_tool_name_resolves_to_the_offered_renamed_tool() {
+    #[tokio::test]
+    async fn model_reply_preserves_declared_identity_until_a_verified_singleton_is_dispatched() {
         let tools = offered(&["gptr__r", "gptr__inspect", "developer__shell"]);
-        assert_eq!(resolved(&tools, "gptragent__r"), Some("gptr__r"));
-        assert_eq!(
-            resolved(&tools, "gptragent__inspect"),
-            Some("gptr__inspect")
-        );
-        assert!(
-            unoffered_prefixed_name_hint("gptragent__r", &tools).is_none(),
-            "a name that resolves is not told it was not offered"
-        );
-
-        // An exact name always wins, even an old one that is itself offered.
-        let tools = offered(&["gptragent__r", "gptr__r"]);
-        assert_eq!(resolved(&tools, "gptragent__r"), Some("gptragent__r"));
+        let MessageContent::ToolRequest(request) = MessageContent::tool_request(
+            "fixture-request",
+            Ok(rmcp::model::CallToolRequestParams {
+                task: None,
+                name: "gptragent__r".into(),
+                arguments: None,
+                meta: None,
+            }),
+        ) else {
+            unreachable!()
+        };
+        for (identities, proven) in [(Vec::new(), false), (vec!["gptr"], true)] {
+            crate::config::extension_renames::APPROVAL_IDENTITIES
+                .scope(identities, async {
+                    assert_eq!(
+                        resolved(&tools, "gptragent__r"),
+                        proven.then_some("gptr__r")
+                    );
+                    let mut hints = HashMap::new();
+                    let admitted = offered_request(&request, &tools, &mut Vec::new(), &mut hints);
+                    assert_eq!(admitted.tool_call.unwrap().name, "gptragent__r");
+                    assert_eq!(hints.contains_key("fixture-request"), !proven);
+                })
+                .await;
+        }
+        let both = offered(&["gptragent__r", "gptr__r"]);
+        assert_eq!(resolved(&both, "gptragent__r"), Some("gptragent__r"));
     }
 
     /// I5: the old name resolves only to a tool this turn OFFERED. A renamed

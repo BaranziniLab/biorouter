@@ -8,9 +8,9 @@ import type { BrxtManifest } from '../types/brxt';
  * anything, so the context is stubbed down to the one member the component
  * closes over.
  */
-const addExtension = vi.hoisted(() => vi.fn(async () => {}));
+const getExtensions = vi.hoisted(() => vi.fn(async () => []));
 vi.mock('./ConfigContext', () => ({
-  useConfig: () => ({ addExtension }),
+  useConfig: () => ({ getExtensions }),
   // `PrivacyBadge` reads the master switch off this same context and fails loudly
   // if the mock omits it — see the warning in `ui/PrivacyBadge.tsx`.
   usePrivacyTiersEnabled: () => true,
@@ -33,7 +33,7 @@ const MANIFEST: BrxtManifest = {
 afterEach(() => {
   cleanup();
   delete (window as unknown as { electron?: unknown }).electron;
-  addExtension.mockClear();
+  getExtensions.mockClear();
 });
 
 describe('BrxtInstallModal — issue #56 §13.5', () => {
@@ -171,7 +171,11 @@ describe('BrxtInstallModal — the local-file route (issue #116)', () => {
   });
 
   it('labels the local primary action by what it will actually do', async () => {
-    const install = vi.fn(async () => ({ installDir: '/ext/playwrightagent', manifest: MANIFEST }));
+    const install = vi.fn(async () => ({
+      enrolled: true,
+      installDir: '/ext/playwrightagent',
+      manifest: MANIFEST,
+    }));
     (window as unknown as { electron: unknown }).electron = {
       validateBrxtBundle: vi.fn(async () => ({ manifest: MANIFEST, skillsPreview: [] })),
       installBrxtBundle: install,
@@ -192,7 +196,12 @@ describe('BrxtInstallModal — the local-file route (issue #116)', () => {
     await userEvent.setup().click(button);
     await waitFor(() => expect(install).toHaveBeenCalled());
     // The local route records no registry provenance (DR-23): there is none.
-    expect(install).toHaveBeenCalledWith('/tmp/playwright.brxt', 'playwrightagent', undefined);
+    expect(install).toHaveBeenCalledWith(
+      '/tmp/playwright.brxt',
+      'playwrightagent',
+      undefined,
+      expect.objectContaining({ reviewedManifest: MANIFEST, values: {} })
+    );
   });
 });
 
@@ -466,7 +475,11 @@ describe('BrxtInstallModal — the dialog', () => {
 
   it('says which value is missing when Install is pressed, instead of sitting grey', async () => {
     const user = userEvent.setup({ delay: null });
-    const install = vi.fn(async () => ({ installDir: '/tmp/x', manifest: MANIFEST }));
+    const install = vi.fn(async () => ({
+      enrolled: true,
+      installDir: '/tmp/x',
+      manifest: MANIFEST,
+    }));
     withManifest([ENV({ key: 'TEST_KEY' })]);
     (window.electron as unknown as { installBrxtBundle: unknown }).installBrxtBundle = install;
     open();
@@ -583,11 +596,12 @@ describe('BrxtInstallModal — the dialog', () => {
  * never renamed keeps the name it declares exactly, case included.
  */
 describe('BrxtInstallModal: a bundle under a renamed id', () => {
-  const bundle = (manifest: Partial<BrxtManifest>, installed?: Partial<BrxtManifest>) => {
+  const bundle = (manifest: Partial<BrxtManifest>, enrolled = true) => {
     const shown = { ...MANIFEST, ...manifest, env_vars: [] };
     const install = vi.fn(async (_path: string, name: string) => ({
       installDir: `/ext/${name}`,
-      manifest: { ...shown, ...installed },
+      enrolled,
+      manifest: shown,
     }));
     (window as unknown as { electron: unknown }).electron = {
       validateBrxtBundle: vi.fn(async () => ({ manifest: shown, skillsPreview: [] })),
@@ -596,33 +610,20 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
     return install;
   };
 
-  // The install reads the file again and checks it; the config entry is
-  // written from the manifest that request checked, so a file swapped between
-  // the two requests cannot leave a config that names another entry point.
-  it('writes the config entry from the manifest the install checked', async () => {
-    bundle(
-      { name: 'CDWAgent', entry_point: 'cdwagent', description: 'shown' },
-      { entry_point: 'cdwagent-2', description: 'installed' }
-    );
+  it('keeps the dialog open when the selected daemon did not enroll the package', async () => {
+    bundle({ name: 'CDWAgent', entry_point: 'cdwagent' }, false);
+    const closed = vi.fn();
     render(
       <BrxtInstallModal
-        onClose={() => {}}
+        onClose={closed}
         onInstalled={() => {}}
         preloadedFilePath="/tmp/cdwagent.brxt"
       />
     );
-
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Install extension' }));
-
-    await waitFor(() => expect(addExtension).toHaveBeenCalled());
-    expect(addExtension).toHaveBeenCalledWith(
-      'CDWAgent',
-      expect.objectContaining({
-        description: 'installed',
-        args: ['run', '--directory', '/ext/CDWAgent', 'cdwagent-2'],
-      }),
-      true
-    );
+    expect(await screen.findByText(COPY.registerFailed)).toBeVisible();
+    expect(closed).not.toHaveBeenCalled();
+    expect(getExtensions).not.toHaveBeenCalled();
   });
 
   it('installs gptragent.brxt as gptr, keeping the entry point it ships', async () => {
@@ -652,19 +653,18 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
 
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Install extension' }));
 
-    await waitFor(() => expect(addExtension).toHaveBeenCalled());
-    // The registry id never moves: provenance says where the bundle came from.
-    expect(install).toHaveBeenCalledWith('/tmp/gptragent.brxt', 'gptr', {
-      registryId: 'gptragent',
-      sourceUrl: 'https://example.test/gptragent.brxt',
-    });
-    expect(addExtension).toHaveBeenCalledWith(
+    await waitFor(() => expect(getExtensions).toHaveBeenCalledWith(true));
+    expect(install).toHaveBeenCalledWith(
+      '/tmp/gptragent.brxt',
       'gptr',
+      {
+        registryId: 'gptragent',
+        sourceUrl: 'https://example.test/gptragent.brxt',
+      },
       expect.objectContaining({
-        name: 'gptr',
-        args: ['run', '--directory', '/ext/gptr', 'gptragent'],
-      }),
-      true
+        reviewedManifest: expect.objectContaining({ name: 'gptragent', entry_point: 'gptragent' }),
+        values: {},
+      })
     );
   });
 
@@ -684,15 +684,14 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
 
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Install extension' }));
 
-    await waitFor(() => expect(addExtension).toHaveBeenCalled());
-    expect(install).toHaveBeenCalledWith('/tmp/cdwagent.brxt', 'CDWAgent', undefined);
-    expect(addExtension).toHaveBeenCalledWith(
+    await waitFor(() => expect(getExtensions).toHaveBeenCalledWith(true));
+    expect(install).toHaveBeenCalledWith(
+      '/tmp/cdwagent.brxt',
       'CDWAgent',
+      undefined,
       expect.objectContaining({
-        name: 'CDWAgent',
-        args: ['run', '--directory', '/ext/CDWAgent', 'cdwagent'],
-      }),
-      true
+        reviewedManifest: expect.objectContaining({ name: 'CDWAgent', entry_point: 'cdwagent' }),
+      })
     );
   });
 });

@@ -700,6 +700,7 @@ type ElectronAPI = {
   validateBrxtBundle: (filePath: string) => Promise<
     | {
         manifest: import('./types/brxt').BrxtManifest;
+        sha256?: string;
         skillsPreview: Array<{ slug: string; name: string; description: string }>;
       }
     | { error: string }
@@ -715,12 +716,17 @@ type ElectronAPI = {
   installBrxtBundle: (
     filePath: string,
     extensionName: string,
-    registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string }
+    registrySource:
+      | { registryId: string; sourceUrl?: string; expectedExtension?: string }
+      | undefined,
+    enrollment: import('./types/brxt').BrxtEnrollment
   ) => Promise<
     | {
         success: true;
         installDir: string;
-        /** The manifest the install checked and wrote: the config entry is written from it. */
+        enrolled: true;
+        enabled: boolean;
+        /** The manifest enrolled by the daemon. */
         manifest: import('./types/brxt').BrxtManifest;
       }
     | { error: string }
@@ -1291,8 +1297,11 @@ const electronAPI: ElectronAPI = {
   installBrxtBundle: (
     filePath: string,
     extensionName: string,
-    registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string }
-  ) => ipcRenderer.invoke('brxt:install', { filePath, extensionName, registrySource }),
+    registrySource:
+      | { registryId: string; sourceUrl?: string; expectedExtension?: string }
+      | undefined,
+    enrollment: import('./types/brxt').BrxtEnrollment
+  ) => ipcRenderer.invoke('brxt:install', { filePath, extensionName, registrySource, enrollment }),
   uninstallBrxtExtension: (extensionName: string) =>
     ipcRenderer.invoke('brxt:uninstall', { extensionName }),
   fetchRegistry: () => ipcRenderer.invoke('registry:fetch'),

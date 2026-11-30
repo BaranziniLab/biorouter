@@ -134,7 +134,67 @@ const IS_WINDOWS = process.platform === 'win32';
  */
 async function loadUpdater() {
   vi.resetModules();
-  return import('./extensionUpdater');
+  const updater = await import('./extensionUpdater');
+  const { biorouterExtensionsDir } = await import('./biorouterPaths');
+  const { currentExtensionKey, isRenamedAway } = await import('./extensionRenames');
+  const zip = await import('./safeZip');
+  const { runProbe: fixtureBuild } = await import('./dependencyChecker');
+  updater.setExtensionUpdateHost(() => ({
+    id: biorouterExtensionsDir(),
+    notify: (event) => sentEvents.push({ ...event }),
+    async inventory() {
+      const root = biorouterExtensionsDir();
+      const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+      const rows = [];
+      for (const entry of entries.filter((entry) => entry.isDirectory())) {
+        const manifest = await fs
+          .readFile(path.join(root, entry.name, 'manifest.json'), 'utf8')
+          .then(JSON.parse)
+          .catch(() => null);
+        if (typeof manifest?.name !== 'string' || typeof manifest.version !== 'string') continue;
+        rows.push({
+          manifest,
+          folderName: entry.name,
+          hasRenamedSibling:
+            isRenamedAway(entry.name) &&
+            entries.some((other) => other.name.toLowerCase() === currentExtensionKey(entry.name)),
+        });
+      }
+      return rows;
+    },
+    async update(bytes, input) {
+      const dir = path.join(biorouterExtensionsDir(), input.folderName);
+      const backup = await fs.mkdtemp(path.join(path.dirname(dir), '.fixture-backup-'));
+      const copy = path.join(backup, 'package');
+      try {
+        await fs.cp(dir, copy, { recursive: true, verbatimSymlinks: true });
+        const checked = zip.readCheckedZip(bytes);
+        try {
+          zip.safeExtractZip(checked, dir);
+        } catch (error) {
+          if (error instanceof zip.ExtractedFileMismatch)
+            throw new updater.BundleRefusal(`${error.message}. The previous version was restored.`);
+          throw error;
+        }
+        if (!zip.extractedFileMatchesEntry(checked, dir, 'manifest.json'))
+          throw new updater.BundleRefusal(
+            'The manifest.json the bundle left on disk is not the one that was checked. The previous version was restored.'
+          );
+        const built = await fixtureBuild('uv', ['sync'], 120_000, { cwd: dir });
+        if (!built.ok)
+          throw new Error(
+            `uv sync failed: ${built.stderr || built.stdout || built.error || built.code}`
+          );
+      } catch (error) {
+        await fs.rm(dir, { recursive: true, force: true });
+        await fs.rename(copy, dir);
+        throw error;
+      } finally {
+        await fs.rm(backup, { recursive: true, force: true });
+      }
+    },
+  }));
+  return { ...updater, biorouterExtensionsDir };
 }
 
 /** A minimal installed extension: one directory holding one manifest.json. */
@@ -1163,8 +1223,70 @@ describe('which release the updater installs, and what it checks first', () => {
     expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 0 });
   });
 
-  it('leaves a folder under an old id to the daemon, asking nothing', async () => {
+  it('updates only the selected service and does not read or write a workstation package', async () => {
+    const operator = await installedAt('operator-notes', {
+      name: 'operator-notes',
+      entry_point: 'notes',
+    });
+    const before = await packageFiles(operator.dir);
+    const daemonManifest = {
+      name: 'remote-notes',
+      display_name: 'Remote notes',
+      description: '',
+      entry_point: 'notes',
+      version: '1.0.0',
+      repository: 'https://github.com/fixture-lab/remote-notes',
+    };
+    const bytes = bundleOf({ ...daemonManifest, version: '1.1.0' }, 'notes');
+    const url =
+      'https://github.com/fixture-lab/remote-notes/releases/download/v1.1.0/remote-notes.brxt';
+    github(
+      {
+        'https://api.github.com/repos/fixture-lab/remote-notes/releases/latest': {
+          tag_name: 'v1.1.0',
+          assets: [
+            { name: 'remote-notes.brxt', browser_download_url: url, digest: digestOf(bytes) },
+          ],
+        },
+      },
+      { [url]: bytes }
+    );
+    const updater = await loadUpdater();
+    const update = vi.fn(async () => {});
+    const notify = vi.fn();
+    updater.setExtensionUpdateHost(() => ({
+      id: 'selected-fixture',
+      notify,
+      inventory: async () => [
+        { folderName: 'remote-notes', manifest: daemonManifest, hasRenamedSibling: false },
+      ],
+      update,
+    }));
+    await updater.runExtensionUpdateCheck();
+    expect(update).toHaveBeenCalledWith(bytes, {
+      folderName: 'remote-notes',
+      installed: daemonManifest,
+      version: '1.1.0',
+      sha256: digestOf(bytes).slice(7),
+    });
+    expect(notify).toHaveBeenCalledWith({ type: 'all-done', updatedCount: 1 });
+    expect(await packageFiles(operator.dir)).toEqual(before);
+    expect(runProbe).not.toHaveBeenCalled();
+    updater.setExtensionUpdateHost(() => undefined);
+    await updater.runExtensionUpdateCheck();
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the old folder when a current-id sibling is installed', async () => {
     const installed = await installedAt('gptragent', { ...GPTRAGENT, version: '0.1.0' });
+    await installedAt('gptr', { ...GPTRAGENT, name: 'gptr', version: '99.0.0' });
+    bundledRegistry.extensions.push({
+      id: 'gptragent',
+      extension_name: 'gptragent',
+      version: 'v1.4.0',
+      filename: 'gptragent.brxt',
+      download: 'https://github.com/Broccolito/gptr/releases/download/v1.4.0/gptragent.brxt',
+    });
     const before = await packageFiles(installed.dir);
     const requested = github({}, {});
     const { runExtensionUpdateCheck } = await loadUpdater();
@@ -1461,7 +1583,7 @@ describe('one resolver, and the main process reads it (#146)', () => {
    * leaving a module that silently no longer resolves anything.
    */
   it('the modules that need a config directory import the shared resolver', () => {
-    for (const file of ['main.ts', 'utils/extensionUpdater.ts', 'utils/extensionProvenance.ts']) {
+    for (const file of ['main.ts', 'utils/extensionProvenance.ts']) {
       expect(codeOf(file), `${file} does not import ./biorouterPaths`).toMatch(
         /from '\.{1,2}\/(utils\/)?biorouterPaths'/
       );
@@ -1482,7 +1604,3 @@ describe('one resolver, and the main process reads it (#146)', () => {
     expect(resolver).toMatch(/path\.join\(sandboxRoot, 'config'\)/);
   });
 });
-
-vi.mock('./extensionLease', () => ({
-  acquireExtensionLease: async () => ({ check() {}, async release() {} }),
-}));

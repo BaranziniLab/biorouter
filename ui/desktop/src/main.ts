@@ -49,15 +49,12 @@ import os from 'node:os';
 import { spawn, type ChildProcess } from 'child_process';
 import AdmZip from 'adm-zip';
 import {
-  extractedFileMatchesEntry,
-  checkInstalledPackageIdentity,
-  installCheckedZip,
-  readCheckedZipFile,
   readCheckedZip,
   readBoundedFile,
   MAX_BUNDLE_BYTES,
   type CheckedZip,
 } from './utils/safeZip';
+import { ReviewedBrxt } from './utils/reviewedBrxt';
 import { installedExtensionName, sameExtension } from './utils/extensionRenames';
 import 'dotenv/config';
 import {
@@ -210,6 +207,8 @@ import {
 } from './utils/dependencyChecker';
 import {
   runExtensionUpdateCheck,
+  setExtensionUpdateHost,
+  type PackageUpdateHost,
   scheduleExtensionUpdateCheck,
   setExtensionUpdateRegistry,
 } from './utils/extensionUpdater';
@@ -336,16 +335,13 @@ import {
   type ManagedAppPreviewBackend,
 } from './utils/managedAppPreviewPolicy';
 import { IMAGE_BLOB_URL_THRESHOLD_BYTES, IMAGE_MIME_TYPES } from './utils/imageFormats';
-import { recordExtensionProvenance } from './utils/extensionProvenance';
 import {
   agentCaptureDir,
   biorouterConfigDir,
-  biorouterExtensionsDir,
   unsandboxedConfigDirCandidates,
 } from './utils/biorouterPaths';
 import { describeLegacyFolderNotice, legacyFolderNotice } from './utils/appFolder';
 import { fetchRegistryWithLastGood } from './utils/registryCache';
-import { acquireExtensionLease } from './utils/extensionLease';
 import { readBoundedResponse } from './utils/boundedDownload';
 import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
@@ -354,7 +350,7 @@ import {
   diagnosticsArchiveFilename,
   type DiagnosticsArchivePayload,
 } from './utils/diagnosticsExport';
-import { Client, createClient, createConfig } from './api/client';
+import { Client, createClient, createConfig, formDataBodySerializer } from './api/client';
 import installExtension, { REACT_DEVELOPER_TOOLS } from 'electron-devtools-installer';
 import {
   adoptBiorouterVersion,
@@ -1524,6 +1520,44 @@ const isChatWindow = (win: BrowserWindow): boolean => windowMap.has(win.id);
 setChatWindowPredicate(isChatWindow);
 const copilotPermissionSettings = new CopilotPermissionSettings();
 const biorouterdClients = new Map<number, Client>();
+
+// The initiating window selects the owner of both the inventory and every byte written.
+setExtensionUpdateHost(() => {
+  const windows = BrowserWindow.getAllWindows().filter((win) => biorouterdClients.has(win.id));
+  const targets = new Set(windows.map((win) => biorouterdClients.get(win.id)?.getConfig().baseUrl));
+  const owner = BrowserWindow.getFocusedWindow() ?? (targets.size === 1 ? windows[0] : undefined);
+  const client = owner && biorouterdClients.get(owner.id);
+  const id = client?.getConfig().baseUrl;
+  if (!owner || !client || !id) return undefined;
+  const proof = attachedDaemonKey(windowDaemons, owner.id, 'userActionKey', () =>
+    getUserActionKey(loadSettings())
+  );
+  if (!proof) return undefined;
+  return {
+    id,
+    notify(event) {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && biorouterdClients.get(win.id)?.getConfig().baseUrl === id) {
+          win.webContents.send('extension-update-event', event);
+        }
+      }
+    },
+    async inventory() {
+      const { data } = await client.get<
+        { 200: { installed: Awaited<ReturnType<PackageUpdateHost['inventory']>> } },
+        unknown,
+        true
+      >({ url: '/headless/brxt/installed', throwOnError: true });
+      return data.installed;
+    },
+    async update(bytes, input) {
+      await postPackageBytes(client, '/headless/brxt/upload-update', bytes, input, {
+        'X-User-Action': proof,
+      });
+    },
+  };
+});
+
 /**
  * What each window's daemon client was created with: the address it talks to, the secret it
  * sends, the proof of a person that daemon was started with, and the attach result. Authentication,
@@ -6814,13 +6848,16 @@ function checkedBrxtManifest(checked: CheckedZip): Record<string, unknown> {
   return manifest;
 }
 
-ipcMain.handle('brxt:validate-and-read', async (_event, { filePath }: { filePath: string }) => {
+const reviewedBrxt = new ReviewedBrxt<Electron.WebContents, Client>();
+
+ipcMain.handle('brxt:validate-and-read', async (event, { filePath }: { filePath: string }) => {
   try {
     // One read, checked whole by the one archive entry rule: a bundle with an
     // entry that is not one plain path, a link, or a second spelling of a file
     // (`./manifest.json`, `MANIFEST.JSON`) is refused here, and so is a file
     // over the size limit, before it is opened.
-    const checked = readCheckedZipFile(filePath);
+    const bytes = readBoundedFile(filePath, MAX_BUNDLE_BYTES, 'bundle', true);
+    const checked = readCheckedZip(bytes);
     let manifest: Record<string, unknown>;
     try {
       manifest = checkedBrxtManifest(checked);
@@ -6840,6 +6877,9 @@ ipcMain.handle('brxt:validate-and-read', async (_event, { filePath }: { filePath
       }
     }
 
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const client = window && biorouterdClients.get(window.id);
+    if (client) reviewedBrxt.remember(event.sender, client, filePath, bytes, manifest);
     return { manifest, skillsPreview };
   } catch (err) {
     return { error: `Failed to read bundle: ${(err as Error).message}` };
@@ -6848,225 +6888,84 @@ ipcMain.handle('brxt:validate-and-read', async (_event, { filePath }: { filePath
 
 // Generous cap: when a dependency has no prebuilt wheel, uv compiles it from
 // source, which can take several minutes on its own.
-const UV_SYNC_TIMEOUT_MS = 600_000;
-
-/** Map well-known `uv sync` failure signatures to an actionable hint appended
- *  below the raw output. Checks run most-specific first. Mirrors
- *  `uv_sync_hint` in crates/biorouter-cli/src/commands/extension.rs. */
-function uvSyncHint(detail: string): string | null {
-  if (detail.includes('Symbol not found') && detail.includes('librustc_driver')) {
-    // Homebrew rust links libLLVM.dylib dynamically and breaks when llvm is
-    // upgraded; `brew upgrade rust` does not reliably fix it, so steer to the
-    // self-contained rustup toolchain and removing the Homebrew one.
-    return (
-      'Your Homebrew Rust toolchain is broken. rustc aborts because Homebrew’s llvm was ' +
-      'upgraded out from under it (a known Homebrew issue). `brew upgrade rust` usually ' +
-      'does NOT fix this. Install the self-contained rustup toolchain and remove the ' +
-      'Homebrew one so it takes priority:\n' +
-      '    brew uninstall rust\n' +
-      "    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh\n" +
-      'then fully restart Biorouter and retry.'
-    );
-  }
-  if (detail.includes('cryptography') && cryptographyBuiltFromSource(detail)) {
-    // cryptography ≥49 (2026-06-12) dropped x86_64 macOS wheels.
-    return (
-      '`cryptography` ≥49 no longer ships x86_64 (Intel) macOS wheels, so on an Intel Mac ' +
-      'it must be compiled from source, which needs a Rust toolchain. Install rustup ' +
-      '(https://rustup.rs) and retry, or ask the extension author to cap `cryptography<49` ' +
-      '(the last series with Intel-Mac wheels).'
-    );
-  }
-  if (detail.includes('maturin') || detail.includes('rustc')) {
-    return (
-      'A dependency has no prebuilt package for your platform, so it was compiled from ' +
-      'source, which needs a working Rust toolchain. Install one via https://rustup.rs ' +
-      '(or repair your existing install) and retry.'
-    );
-  }
-  if (detail.includes('Failed to build')) {
-    return (
-      'A dependency has no prebuilt package for your platform, so uv tried to compile it ' +
-      'from source. Make sure a compiler toolchain is installed, or ask the extension ' +
-      'author to pin versions that ship prebuilt wheels.'
-    );
-  }
-  return null;
-}
-
-/** True when stderr indicates `cryptography` was being built from source.
- *  Mirrors `cryptography_built_from_source` in the CLI crate. */
-function cryptographyBuiltFromSource(detail: string): boolean {
-  return (
-    detail.includes('Failed to build `cryptography') ||
-    detail.includes('Building cryptography') ||
-    (detail.includes('cryptography') && detail.includes('maturin'))
-  );
+async function postPackageBytes(
+  client: Client,
+  url: string,
+  bytes: Buffer,
+  metadata: unknown,
+  headers: Record<string, string> = {}
+) {
+  const { data } = await client.post<
+    { 200: { success?: boolean; error?: string; enrolled?: boolean } },
+    unknown,
+    true
+  >({
+    url,
+    headers: { ...headers, 'Content-Type': null },
+    ...formDataBodySerializer,
+    body: { metadata: JSON.stringify(metadata), bundle: new Blob([new Uint8Array(bytes)]) },
+    throwOnError: true,
+  });
+  if (!data.success) throw new Error(data.error ?? 'Package operation failed.');
+  return data;
 }
 
 ipcMain.handle(
   'brxt:install',
   async (
-    _event,
-    {
-      filePath,
-      extensionName,
-      registrySource,
-    }: {
+    event,
+    request: {
       filePath: string;
       extensionName: string;
-      /**
-       * Issue #56 Task 43 (DR-23). Present only for a marketplace install —
-       * the BAAM registry `id` and the URL the bundle came from. A `.brxt`
-       * dropped in by hand has neither, and correctly records nothing: the
-       * daemon then falls back to the config-name join, which is the behaviour
-       * that shipped before this task.
-       */
       registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string };
+      enrollment: import('./types/brxt').BrxtEnrollment;
     }
   ) => {
     try {
-      // ⚠ `extensionName` is the BUNDLE's own `manifest.name`, handed straight
-      // through from `BrxtInstallModal.tsx` — so the archive names the
-      // directory it is written into. Without this check a bundle declaring
-      // `"name": "../../evil"` escapes the extensions root, and the desktop is
-      // the third installer: the Rust transaction and `routes::shell` both
-      // validate, and the `brxt:uninstall` handler below performs exactly this
-      // check on exactly this string.
-      if (
-        !extensionName ||
-        /[/\\]/.test(extensionName) ||
-        extensionName === '..' ||
-        extensionName === '.'
-      ) {
-        return { error: 'Invalid extension name.' };
-      }
-      // ⚠ Resolved, not hardcoded (#146). This handler creates a directory,
-      // extracts an archive over it and runs `uv sync` in it; deriving the base
-      // from `os.homedir()` meant a sandboxed dev build did all three inside
-      // the developer's real extensions tree. `biorouterExtensionsDir` is the
-      // one derivation in this process and the uninstall handler below reads
-      // the same one, which is what makes the containment check meaningful.
-      const extensionsBase = biorouterExtensionsDir();
-      const installDir = path.join(extensionsBase, extensionName);
-      if (!installDir.startsWith(extensionsBase + path.sep)) {
-        return { error: 'Invalid extension name.' };
-      }
-
-      // Read again and checked whole by the one archive entry rule, then
-      // validated from the map that is extracted: the modal named the
-      // extension from the manifest `brxt:validate-and-read` showed, and a
-      // bundle whose manifest no longer installs under that name (it changed
-      // since, or names another extension) is refused before anything is
-      // written. The manifest checked here is returned, and the modal writes
-      // the config entry from it, not from the earlier validation's.
-      const bytes = readBoundedFile(filePath, MAX_BUNDLE_BYTES, 'bundle');
-      const checked = readCheckedZip(bytes);
-      const bundleSha256 = registrySource?.registryId
-        ? crypto.createHash('sha256').update(bytes).digest('hex')
-        : undefined;
-      const manifest = checkedBrxtManifest(checked);
-      if (installedExtensionName(String(manifest.name)) !== extensionName) {
-        return {
-          error: `Installation failed: the bundle's manifest names the extension ${JSON.stringify(manifest.name)}, not ${JSON.stringify(extensionName)}`,
-        };
-      }
-
-      // Written from the checked map and read back, and a refusal, a write
-      // the disk refuses or a failed `uv sync` below puts the folder back as
-      // it was (`installCheckedZip`), as the daemon's installers do.
-      if (
-        registrySource?.expectedExtension &&
-        !sameExtension(String(manifest.name), registrySource.expectedExtension)
-      ) {
-        return { error: 'The bundle does not match the selected marketplace extension.' };
-      }
-      const claimedNames = [String(manifest.name)];
-      if (registrySource?.expectedExtension) claimedNames.push(registrySource.expectedExtension);
-      const lease = await acquireExtensionLease(
-        extensionName,
-        registrySource?.registryId,
-        claimedNames
+      const owner = BrowserWindow.fromWebContents(event.sender);
+      const client = owner && biorouterdClients.get(owner.id);
+      if (!client) throw new Error('The extension service is unavailable.');
+      const bytes = readBoundedFile(request.filePath, MAX_BUNDLE_BYTES, 'bundle', true);
+      const { reviewedManifest, values } = request.enrollment;
+      const reviewedSha256 = reviewedBrxt.verify(
+        event.sender,
+        client,
+        request.filePath,
+        bytes,
+        reviewedManifest
       );
-      try {
-        checkInstalledPackageIdentity(installDir, extensionName);
-        const undo = await installCheckedZip(checked, installDir, lease.check);
-        try {
-          // The updater later reads the file on disk: the same bytes.
-          if (!extractedFileMatchesEntry(checked, installDir, 'manifest.json')) {
-            throw new Error(
-              'the manifest.json the bundle left on disk is not the one that was read, so another of its entries names the same file'
-            );
-          }
-          await buildInstalledEnvironment(installDir);
-        } catch (err) {
-          try {
-            lease.check();
-            await undo.restore();
-          } catch (undoError) {
-            throw new Error(`${(err as Error).message}; ${(undoError as Error).message}`);
-          }
-          throw err;
-        }
-        lease.check();
-        await undo.finish();
-
-        // Issue #56 Task 43 (DR-23). AFTER the bundle is on disk and its venv
-        // built, because a record for an install that then failed would claim a
-        // provenance no config entry has. Never fatal: losing the record costs
-        // the rename protection, whereas failing here costs the user the
-        // extension they just installed.
-        if (registrySource?.registryId) {
-          const recorded = recordExtensionProvenance({
-            extensionName,
-            registryId: registrySource.registryId,
-            // The rename-proof half: `installDir` is what the stdio config's
-            // `--directory` argument will point at, and a later rename of the
-            // config entry cannot move it without breaking the extension.
-            installDir,
-            sourceUrl: registrySource.sourceUrl,
-            bundleSha256,
-          });
-          if (!recorded) {
-            log.warn(
-              `[brxt] could not record provenance for ${extensionName}; its privacy tier will ` +
-                `fall back to the config-name join and a local rename would lose it`
-            );
-          }
-        }
-
-        return { success: true, installDir, manifest };
-      } finally {
-        await lease.release();
+      if (
+        installedExtensionName(reviewedManifest.name) !== request.extensionName ||
+        (request.registrySource?.expectedExtension &&
+          !sameExtension(request.registrySource.expectedExtension, reviewedManifest.name))
+      ) {
+        throw new Error('The package does not match the selected extension.');
       }
+      const proof = attachedDaemonKey(windowDaemons, owner.id, 'userActionKey', () =>
+        getUserActionKey(loadSettings())
+      );
+      if (!proof)
+        throw new Error(
+          'The selected service needs a desktop user action key before installing a package.'
+        );
+      return await postPackageBytes(
+        client,
+        '/headless/brxt/upload-install',
+        bytes,
+        {
+          extensionName: request.extensionName,
+          registrySource: request.registrySource,
+          reviewedManifest,
+          reviewedSha256,
+          values,
+        },
+        { 'X-User-Action': proof }
+      );
     } catch (err) {
       return { error: `Installation failed: ${(err as Error).message}` };
     }
   }
 );
-
-/**
- * Pre-build an installed extension's virtual environment, or throw the reason
- * it could not be built (with a hint for the known failures).
- */
-async function buildInstalledEnvironment(installDir: string): Promise<void> {
-  // Async, not spawnSync: UV_SYNC_TIMEOUT_MS is ten minutes, and a
-  // synchronous child here froze the entire app for the whole build (#88).
-  const uvResult = await runProbe('uv', ['sync'], UV_SYNC_TIMEOUT_MS, { cwd: installDir });
-  if (uvResult.ok) return;
-  if (uvResult.timedOut) {
-    throw new Error(
-      `uv sync timed out after ${UV_SYNC_TIMEOUT_MS / 60_000} minutes. ` +
-        'A dependency may be compiling from source on a slow connection or machine. ' +
-        'Try again, or build manually with `uv sync` in ' +
-        installDir
-    );
-  }
-  const detail =
-    uvResult.stderr || uvResult.stdout || uvResult.error || `exited with status ${uvResult.code}`;
-  const hint = uvSyncHint(detail);
-  throw new Error(`uv sync failed: ${detail}${hint ? `\n\nHint: ${hint}` : ''}`);
-}
 
 ipcMain.handle('brxt:uninstall', async (event, { extensionName }: { extensionName: string }) => {
   try {

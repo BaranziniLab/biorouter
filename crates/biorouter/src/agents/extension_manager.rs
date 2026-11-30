@@ -2519,10 +2519,7 @@ impl ExtensionManager {
                 held: true,
             };
         }
-        let projected = crate::config::extension_renames::project_config_in(
-            given.clone(),
-            &crate::extension_install::brxt::extensions_root(),
-        );
+        let projected = crate::config::extension_renames::project_declared_config(given.clone());
         let as_given = (projected != *given).then(|| given.clone());
         RenamePlacement {
             config: projected,
@@ -4672,7 +4669,14 @@ impl ExtensionManager {
         if let Some((old_prefix, _)) = tool_name.split_once("__") {
             let current_prefix = crate::config::extension_renames::current_key(old_prefix);
             if current_prefix != old_prefix
-                && extensions.contains_key(current_prefix)
+                && extensions.get(current_prefix).is_some_and(|extension| {
+                    crate::config::extension_renames::matches_single_machine_install(
+                        &extension.config,
+                    )
+                })
+                && crate::config::extension_renames::APPROVAL_IDENTITIES
+                    .try_with(|ids| ids.contains(&current_prefix))
+                    .unwrap_or(true)
                 && !extensions.contains_key(old_prefix)
             {
                 return crate::config::extension_renames::current_tool_name(tool_name).into_owned();
@@ -6339,13 +6343,8 @@ mod tests {
         }
     }
 
-    /// The gptr rename (B2, lookup-time resolution): a stored call to
-    /// `gptragent__r` reaches the extension now loaded as `gptr`, at the
-    /// dispatch choke point every path shares, and only while the map holds the
-    /// current id and not the old one. A chat that somehow holds BOTH keeps
-    /// each name meaning its own extension.
     #[tokio::test]
-    async fn an_old_tool_prefix_is_routed_to_the_extension_loaded_under_its_current_id() {
+    async fn an_unbound_current_endpoint_only_dispatches_its_declared_tool_prefix() {
         let temp_dir = tempfile::tempdir().unwrap();
         let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
 
@@ -6354,7 +6353,7 @@ mod tests {
 
         em.add_mock_extension("gptr".to_string(), Arc::new(MockClient {}))
             .await;
-        assert_eq!(em.prefixed_tool_name("gptragent__r").await, "gptr__r");
+        assert_eq!(em.prefixed_tool_name("gptragent__r").await, "gptragent__r");
         assert_eq!(em.prefixed_tool_name("gptr__r").await, "gptr__r");
         assert_eq!(
             em.prefixed_tool_name("developer__shell").await,
@@ -6366,7 +6365,7 @@ mod tests {
                 "test-session-id",
                 CallToolRequestParams {
                     task: None,
-                    name: "gptragent__tool".into(),
+                    name: "gptr__tool".into(),
                     arguments: Some(object!({})),
                     meta: None,
                 },
@@ -6377,7 +6376,7 @@ mod tests {
                 CancellationToken::default(),
             )
             .await
-            .expect("the old prefix routes to the extension loaded as gptr");
+            .expect("the declared current prefix reaches its own endpoint");
         assert!(dispatched.result.await.is_ok());
 
         // Both loaded: the old name is its own extension's.
@@ -6504,12 +6503,65 @@ mod tests {
             assert_eq!(loaded_configs(&em).await, expected, "round {round}");
         }
 
-        // One id alone is still the rename: `gptragent` loads as `gptr`.
+        // A different workflow keeps its declared id even in a one-entry roster.
         let em = manager_with_stand_in();
         em.add_extension(old.clone()).await.unwrap();
         let loaded = loaded_configs(&em).await;
-        assert_eq!(loaded.keys().collect::<Vec<_>>(), vec!["gptr"]);
-        assert_eq!(em.prefixed_tool_name("gptragent__r").await, "gptr__r");
+        assert_eq!(loaded.keys().collect::<Vec<_>>(), vec!["gptragent"]);
+        assert_eq!(em.prefixed_tool_name("gptragent__r").await, "gptragent__r");
+    }
+
+    #[tokio::test]
+    async fn each_single_workflow_discovers_and_dispatches_its_declared_tools() {
+        use crate::config::extension_renames::tool_name_aliases;
+        for (name, program, other) in [
+            ("gptragent", "fixture-library", "gptr"),
+            ("gptr", "fixture-office", "gptragent"),
+        ] {
+            let manager = manager_with_stand_in();
+            manager
+                .add_extension(ExtensionConfig::stdio(name, program, "", 30_u64))
+                .await
+                .unwrap();
+            let names = manager.get_prefixed_tools_unfiltered(None).await.unwrap();
+            let declared = format!("{name}__available_tool");
+            assert!(names.iter().any(|tool| tool.name == declared));
+            assert!(!names
+                .iter()
+                .any(|tool| tool.name == format!("{other}__available_tool")));
+            assert_eq!(tool_name_aliases(&declared), [declared.as_str()]);
+            let call = |prefix: &str| CallToolRequestParams {
+                task: None,
+                name: format!("{prefix}__available_tool").into(),
+                arguments: Some(object!({})),
+                meta: None,
+            };
+            let cap = || {
+                crate::privacy::CallCapability::for_test(
+                    crate::privacy::ProviderTier::Private,
+                    false,
+                )
+            };
+            let dispatched = manager
+                .dispatch_tool_call(
+                    "fixture-roster",
+                    call(name),
+                    cap(),
+                    CancellationToken::default(),
+                )
+                .await
+                .unwrap();
+            assert!(dispatched.result.await.is_ok());
+            assert!(manager
+                .dispatch_tool_call(
+                    "fixture-roster",
+                    call(other),
+                    cap(),
+                    CancellationToken::default()
+                )
+                .await
+                .is_err());
+        }
     }
 
     /// Both ids configured in `config.yaml` (two installs): a stored call to

@@ -249,6 +249,66 @@ async fn a_failed_permission_write_restores_the_staged_package() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn a_package_delete_cannot_remove_a_folder_claimed_by_another_selector() {
+    let app = AppState::new().await.unwrap();
+    let root = biorouter::extension_install::brxt::extensions_root();
+    let package = root.join("gptr");
+    let standalone = root.join("fixture-unconfigured");
+    for folder in [&package, &standalone] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("note.txt"), "fixture").unwrap();
+    }
+    let mut config = ExtensionConfig::stdio("gptragent", "uv", "", 30_u64);
+    if let ExtensionConfig::Stdio { args, .. } = &mut config {
+        *args = vec![
+            "run".into(),
+            "--directory".into(),
+            package.display().to_string(),
+            "gptragent".into(),
+        ];
+    }
+    let rows = BTreeMap::from([(
+        "gptragent",
+        ExtensionEntry {
+            enabled: false,
+            config,
+        },
+    )]);
+    Config::global().set_param("extensions", &rows).unwrap();
+    let routes = biorouter_server::routes::shell::routes(app);
+    for name in ["gptr", "fixture-unconfigured"] {
+        let request = Request::post("/headless/brxt/uninstall")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({ "extensionName": name }).to_string(),
+            ))
+            .unwrap();
+        let response = routes.clone().oneshot(request).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        if name == "gptr" {
+            assert!(data["error"].as_str().unwrap().contains("gptragent"));
+        } else {
+            assert!(data.get("error").is_none());
+        }
+    }
+    assert!(package.join("note.txt").is_file());
+    assert!(!standalone.exists());
+    assert_eq!(
+        Config::global()
+            .get_param::<BTreeMap<String, ExtensionEntry>>("extensions")
+            .unwrap(),
+        rows.into_iter()
+            .map(|(key, entry)| (key.into(), entry))
+            .collect()
+    );
+    std::fs::remove_dir_all(&package).unwrap();
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn single_entry_chats_follow_the_surviving_implementation() {
     let app = AppState::new().await.unwrap();
     let sessions = app.session_manager();
@@ -268,8 +328,8 @@ async fn single_entry_chats_follow_the_surviving_implementation() {
             })
             .collect();
         Config::global().set_param("extensions", rows).unwrap();
-        assert!(biorouter::extension_rename::check_package_target(remaining, removed).is_err());
-        assert!(biorouter::extension_rename::check_package_target(remaining, remaining).is_ok());
+        assert!(biorouter::extension_rename::check_package_target(survivor, removed).is_err());
+        assert!(biorouter::extension_rename::check_package_target(survivor, survivor).is_ok());
         let historical = ExtensionConfig::stdio(removed, "fixture-library", "", 30u64);
         let mut saved = Vec::new();
         for (extension, keep) in [(&office, false), (&library, true), (&historical, true)] {

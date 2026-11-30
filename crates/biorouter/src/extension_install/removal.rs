@@ -164,8 +164,11 @@ fn stage_bundle(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
+    let configured: Vec<_> =
+        crate::config::extensions::stored_extension_entries(crate::config::Config::global())?
+            .into_values()
+            .collect();
     let target = if let Some(entry) = entry {
-        let configured = crate::config::extensions::extension_management_entries();
         let Some(target) = crate::agents::extension_manager_extension::removal_install_dir(
             &entry.config.key(),
             &entry.config,
@@ -186,6 +189,18 @@ fn stage_bundle(
     );
     match std::fs::symlink_metadata(&target) {
         Ok(_) => {
+            if entry.is_none() {
+                let canonical_target = target.canonicalize().unwrap_or_else(|_| target.clone());
+                if let Some(owner) = configured
+                    .iter()
+                    .find(|row| references_package(&row.config, &canonical_target))
+                {
+                    bail!(
+                        "The package is used by configuration '{}'. Remove it using that id.",
+                        owner.config.key()
+                    );
+                }
+            }
             let staged = tempfile::Builder::new()
                 .prefix(".uninstall-")
                 .tempdir_in(root)?;
@@ -195,6 +210,12 @@ fn stage_bundle(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+pub(crate) fn references_package(config: &ExtensionConfig, package: &std::path::Path) -> bool {
+    matches!(config, ExtensionConfig::Stdio { args, .. } if args.iter().any(|arg| {
+        std::fs::canonicalize(arg).ok().as_deref() == Some(package)
+    }))
 }
 
 pub(crate) async fn finish_extension_removal(

@@ -300,7 +300,7 @@ pub fn run_uv_sync(dir: &Path) -> Result<()> {
 
 /// Map well-known `uv sync` failure signatures to an actionable hint appended
 /// below the raw output. Checks run most-specific first.
-fn uv_sync_hint(stderr: &str) -> Option<&'static str> {
+pub fn uv_sync_hint(stderr: &str) -> Option<&'static str> {
     if stderr.contains("Symbol not found") && stderr.contains("librustc_driver") {
         // Homebrew's `rust` dynamically links `libLLVM.dylib`; when `llvm` is
         // upgraded the ABI mismatches and `rustc` aborts. `brew upgrade rust`
@@ -351,13 +351,13 @@ fn cryptography_built_from_source(stderr: &str) -> bool {
         || (stderr.contains("cryptography") && stderr.contains("maturin"))
 }
 
-/// `~/.config/biorouter/extensions/`.
-pub fn check_installed_identity(dir: &Path, expected: &str) -> Result<()> {
+/// Read the installed manifest through the same physical path and size checks as installation.
+pub fn installed_manifest(dir: &Path) -> Result<Option<serde_json::Value>> {
     use std::io::Read;
     super::archive::check_package_root(dir)?;
     let path = dir.join("manifest.json");
     match std::fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
         Ok(meta) => anyhow::ensure!(
             meta.is_file() && !meta.file_type().is_symlink(),
@@ -372,7 +372,13 @@ pub fn check_installed_identity(dir: &Path, expected: &str) -> Result<()> {
         data.len() <= 1024 * 1024,
         "The installed package manifest is too large"
     );
-    let manifest: serde_json::Value = serde_json::from_slice(&data)?;
+    Ok(Some(serde_json::from_slice(&data)?))
+}
+
+pub fn check_installed_identity(dir: &Path, expected: &str) -> Result<()> {
+    let Some(manifest) = installed_manifest(dir)? else {
+        return Ok(());
+    };
     anyhow::ensure!(
         manifest["name"]
             .as_str()

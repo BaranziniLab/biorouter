@@ -228,14 +228,19 @@ async fn daemon_start_preserves_an_old_install_and_its_authorized_launch() {
     let _serial = SERIAL.lock().await;
     reset();
     install_old();
-    let before = std::fs::read(config_file()).unwrap();
+    let original: serde_yaml::Value =
+        serde_yaml::from_slice(&std::fs::read(config_file()).unwrap()).unwrap();
     for _ in 0..2 {
+        let before = std::fs::read(config_file()).unwrap();
         migrate_on_start();
+        assert_eq!(std::fs::read(config_file()).unwrap(), before);
         assert_loads_as_gptr("current reader");
         assert_old_reader_launches_from(&old_dir());
         assert!(!new_dir().exists());
         assert!(!sandbox().join("uv-sync.log").exists());
-        assert_eq!(std::fs::read(config_file()).unwrap(), before);
+        let after: serde_yaml::Value =
+            serde_yaml::from_slice(&std::fs::read(config_file()).unwrap()).unwrap();
+        assert_eq!(after["extensions"], original["extensions"]);
         assert_eq!(marketplace_installs_for_registry_id("gptragent").len(), 1);
     }
 }
@@ -316,6 +321,15 @@ async fn a_saved_workflow_endpoint_keeps_its_own_identity_beside_a_different_ins
         .to_value()
         .unwrap();
     assert_eq!(known["extensions"][0]["name"], "gptragent");
+    let old_workflow = ExtensionConfig::stdio("gptragent", "fixture-library", "", 30_u64);
+    let old_roster =
+        serde_json::to_value(EnabledExtensionsState::new(vec![old_workflow.clone()])).unwrap();
+    let restored = EnabledExtensionsState::from_value(&old_roster).unwrap();
+    assert_eq!(restored.extensions, [old_workflow]);
+    assert_eq!(
+        restored.to_value().unwrap()["extensions"],
+        old_roster["extensions"]
+    );
     let workflow = ExtensionConfig::stdio("gptr", "fixture-library", "", 30_u64);
     let distinct = EnabledExtensionsState::new(vec![workflow])
         .to_value()
@@ -410,13 +424,17 @@ mod installers {
         let _serial = SERIAL.lock().await;
         reset();
         let bundles = tempfile::tempdir().unwrap();
-        let report = ExtensionInstallTransaction::new(InstallSource::LocalFile {
-            path: bundle(bundles.path(), "gptragent", "gptragent"),
-        })
-        .run(CredentialPolicy::Refuse, None)
-        .await;
-        assert_eq!(report.state, InstallState::Installed, "{report:?}");
-        assert_eq!(report.extension_name.as_deref(), Some("gptr"));
+        let path = bundle(bundles.path(), "gptragent", "gptragent");
+        for _ in 0..2 {
+            let report =
+                ExtensionInstallTransaction::new(InstallSource::LocalFile { path: path.clone() })
+                    .enabled(false)
+                    .run(CredentialPolicy::Refuse, None)
+                    .await;
+            assert_eq!(report.state, InstallState::Installed, "{report:?}");
+            assert_eq!(report.extension_name.as_deref(), Some("gptr"));
+            assert!(!report.enabled);
+        }
         assert_single_legacy_storage();
         let entry = get_extension_entry_by_name("gptr").unwrap();
         assert_eq!(entry.config.name(), "gptr");
@@ -438,6 +456,22 @@ mod installers {
         migrate_on_start();
         assert_single_legacy_storage();
         assert!(new_dir().join("manifest.json").is_file());
+        let (inventory, selectors) = biorouter::config::extensions::management_inventory();
+        assert!(inventory
+            .iter()
+            .any(|entry| entry.config.key() == "gptr" && !entry.enabled));
+        let selector = &selectors["gptr"];
+        assert_eq!(selector, "gptragent");
+        let sessions = biorouter::session::SessionManager::new(bundles.path().join("sessions"));
+        assert!(
+            biorouter::extension_install::removal::remove_configured_extension(
+                selector, &sessions, true
+            )
+            .await
+            .unwrap()
+        );
+        assert!(!new_dir().exists());
+        assert!(get_extension_entry_by_name("gptr").is_none());
     }
 
     #[tokio::test]

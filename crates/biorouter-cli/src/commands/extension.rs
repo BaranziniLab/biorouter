@@ -475,20 +475,22 @@ fn store_configured_values(
     env_keys.sort();
     env_keys.dedup();
 
-    biorouter::config::extensions::set_extension(biorouter::config::extensions::ExtensionEntry {
-        enabled: entry.enabled,
-        config: ExtensionConfig::Stdio {
-            name: cfg_name,
-            description,
-            cmd,
-            args,
-            envs: biorouter::agents::extension::Envs::new(env_map),
-            env_keys,
-            timeout,
-            bundled,
-            available_tools,
+    biorouter::config::extensions::try_set_extension(
+        biorouter::config::extensions::ExtensionEntry {
+            enabled: entry.enabled,
+            config: ExtensionConfig::Stdio {
+                name: cfg_name,
+                description,
+                cmd,
+                args,
+                envs: biorouter::agents::extension::Envs::new(env_map),
+                env_keys,
+                timeout,
+                bundled,
+                available_tools,
+            },
         },
-    });
+    )?;
     written.sort();
     Ok(written)
 }

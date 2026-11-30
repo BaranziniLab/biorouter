@@ -788,13 +788,25 @@ pub fn try_set_extension(entry: ExtensionEntry) -> Result<(), super::ConfigError
 pub(crate) fn entry_for_removal(
     name: &str,
 ) -> Result<Option<ExtensionEntry>, super::base::ConfigError> {
-    let raw = match Config::global().get_persisted_param::<Mapping>(EXTENSIONS_CONFIG_KEY) {
-        Ok(raw) => raw,
-        Err(super::base::ConfigError::NotFound(_)) => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    stored_extension_entry(Config::global(), name)
+}
+
+pub(crate) fn stored_extension_entries(
+    config: &Config,
+) -> Result<IndexMap<String, ExtensionEntry>, super::base::ConfigError> {
+    match config.get_persisted_param::<Mapping>(EXTENSIONS_CONFIG_KEY) {
+        Ok(raw) => Ok(parsed_extensions_map(raw)),
+        Err(super::base::ConfigError::NotFound(_)) => Ok(IndexMap::new()),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn stored_extension_entry(
+    config: &Config,
+    name: &str,
+) -> Result<Option<ExtensionEntry>, super::base::ConfigError> {
     let key = name_to_key(name);
-    let entries = parsed_extensions_map(raw);
+    let entries = stored_extension_entries(config)?;
     let mut matches = entries.values().filter(|entry| entry.config.key() == key);
     let selected = matches.next();
     if matches.next().is_some() {

@@ -508,8 +508,49 @@ pub async fn upsert_config(
     }
 }
 
-/// What an HTTP config route is about to do to a key.
+/// A reviewed bundle stores declared secrets in the same global store as Settings.
+pub(super) async fn check_bundle_secret_write(
+    key: &str,
+    value: &str,
+    headers: &http::HeaderMap,
+) -> anyhow::Result<()> {
+    let query = UpsertConfigQuery {
+        key: key.to_owned(),
+        value: Value::String(value.to_owned()),
+        is_secret: true,
+        confirm: None,
+    };
+    if let Some((_, message)) =
+        master_switch_upsert_refusal(&query).or_else(|| usage_limits_refusal(key, headers))
+    {
+        anyhow::bail!("{message}");
+    }
+    if biorouter::privacy::privacy_tiers_enabled()
+        && biorouter::privacy::is_capability_key(key)
+        && !is_provider_choice_proven(headers)
+    {
+        anyhow::bail!(
+            "{}",
+            PrivacyRefusal::CapabilityConfigNeedsUser {
+                key: key.to_owned()
+            }
+        );
+    }
+    if let Some((_, message)) = destination_change_refusal(
+        Config::global(),
+        key,
+        DestinationChange::Write(&query.value),
+        headers,
+    )
+    .await
+    {
+        anyhow::bail!("{message}");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
+/// What an HTTP config route is about to do to a key.
 enum DestinationChange<'a> {
     Write(&'a Value),
     Remove { is_secret: bool },

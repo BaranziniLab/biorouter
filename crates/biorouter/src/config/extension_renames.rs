@@ -572,6 +572,28 @@ pub fn project_config(config: ExtensionConfig) -> ExtensionConfig {
     project_config_in(config, &crate::extension_install::brxt::extensions_root())
 }
 
+/// A saved or workflow config may name a different endpoint from the machine install.
+pub(crate) fn project_declared_config(config: ExtensionConfig) -> ExtensionConfig {
+    if matches_single_machine_install(&config) {
+        project_config(config)
+    } else {
+        config
+    }
+}
+
+pub(crate) fn matches_single_machine_install(config: &ExtensionConfig) -> bool {
+    let Some(rename) = rename_touching(&config.key()) else {
+        return false;
+    };
+    let known = crate::config::Config::global()
+        .get_persisted_param("extensions")
+        .ok()
+        .and_then(|rows| single_persisted_installation(rename, &rows));
+    known
+        .as_ref()
+        .is_some_and(|known| same_installation(config, known))
+}
+
 /// [`project_config_in`] over a whole roster, without ever producing two
 /// configs with one key: when the roster holds both ids of a rename, neither is
 /// projected (both stay as written, both are private by name, and the
@@ -590,7 +612,6 @@ pub fn project_configs_in(configs: Vec<ExtensionConfig>, root: &Path) -> Vec<Ext
 /// [`project_configs_in`] against the real extensions folder, leaving every
 /// config of a rename whose two ids are configured exactly as given.
 pub fn project_configs(configs: Vec<ExtensionConfig>) -> Vec<ExtensionConfig> {
-    let root = crate::extension_install::brxt::extensions_root();
     let keys: Vec<String> = configs.iter().map(ExtensionConfig::key).collect();
     configs
         .into_iter()
@@ -601,7 +622,7 @@ pub fn project_configs(configs: Vec<ExtensionConfig>) -> Vec<ExtensionConfig> {
             {
                 config
             }
-            _ => project_config_in(config, &root),
+            _ => project_declared_config(config),
         })
         .collect()
 }

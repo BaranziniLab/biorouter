@@ -8815,7 +8815,27 @@ impl Agent {
         &self,
         response: &Message,
         tools: &[rmcp::model::Tool],
+        session: &Session,
     ) -> ToolCategorizeResult {
+        let uses_renamed_prefix = response.content.iter().any(|content| {
+            let MessageContent::ToolRequest(request) = content else {
+                return false;
+            };
+            request
+                .tool_call
+                .as_ref()
+                .ok()
+                .and_then(|call| call.name.split_once("__"))
+                .is_some_and(|(prefix, _)| {
+                    crate::config::extension_renames::rename_of(prefix).is_some()
+                })
+        });
+        let identities = if uses_renamed_prefix {
+            let live = self.extension_manager.get_extension_configs().await;
+            crate::config::extension_renames::approval_identities(session, &live)
+        } else {
+            Vec::new()
+        };
         // Categorize tool requests
         let (
             frontend_requests,
@@ -8823,7 +8843,9 @@ impl Agent {
             filtered_response,
             admission_denials,
             unresolved_name_hints,
-        ) = self.categorize_tool_requests(response, tools).await;
+        ) = crate::config::extension_renames::APPROVAL_IDENTITIES
+            .scope(identities, self.categorize_tool_requests(response, tools))
+            .await;
 
         ToolCategorizeResult {
             frontend_requests,
@@ -16759,6 +16781,7 @@ impl Agent {
                                         // offers its own copy, so a shim turn is
                                         // matched against `toolshim_tools`.
                                         if tools.is_empty() { &toolshim_tools } else { &tools },
+                                        &session,
                                     )
                                     .await;
 

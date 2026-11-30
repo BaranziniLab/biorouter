@@ -103,7 +103,12 @@ function mockElectron(
     options.validate ?? (async () => ({ manifest: manifestWith([]), skillsPreview: [] }));
   const install =
     options.install ??
-    (async () => ({ installDir: '/ext/playwrightagent', manifest: manifestWith([]) }));
+    (async () => ({
+      installDir: '/ext/playwrightagent',
+      manifest: manifestWith([]),
+      enrolled: true,
+      enabled: true,
+    }));
   const electron = {
     downloadRegistryAsset: vi.fn(download),
     validateBrxtBundle: vi.fn(validate),
@@ -220,6 +225,10 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
       {
         registryId: 'playwright-agent',
         sourceUrl: 'https://example.test/playwright.brxt',
+      },
+      {
+        reviewedManifest: manifestWith([]),
+        values: {},
       }
     );
     await waitFor(() => expect(props.onInstalled).toHaveBeenCalled());
@@ -323,7 +332,8 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
     expect(electron.installBrxtBundle).toHaveBeenCalledWith(
       '/tmp/playwright.brxt',
       expect.anything(),
-      expect.anything()
+      expect.anything(),
+      { reviewedManifest: manifestWith([]), values: {} }
     );
   });
 

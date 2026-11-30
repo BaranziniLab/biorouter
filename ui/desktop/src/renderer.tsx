@@ -1,3 +1,4 @@
+import { userActionHeaders } from './utils/userAction';
 // Browser compatibility: polyfill Node globals that Electron provides
 if (typeof (globalThis as Record<string, unknown>).process === 'undefined') {
   (globalThis as Record<string, unknown>).process = { env: {}, platform: 'darwin', versions: {} };
@@ -167,11 +168,12 @@ async function headlessJson<T>(
 async function headlessPost<T>(
   headlessBaseUrl: string,
   path: string,
-  body: unknown
+  body: unknown,
+  headers?: Record<string, string>
 ): Promise<T | null> {
   return headlessJson<T>(headlessBaseUrl, path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { ...headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
 }
@@ -552,17 +554,24 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
       installBrxtBundle: async (
         filePath: string,
         extensionName: string,
-        // Issue #56 Task 43: forwarded so a headless server that learns to
-        // record provenance receives it. Today's server ignores the field,
-        // which leaves the daemon on the config-name join — the pre-Task-43
-        // behaviour, never a downgrade below it.
-        registrySource?: { registryId: string; sourceUrl?: string; expectedExtension?: string }
+        registrySource:
+          | { registryId: string; sourceUrl?: string; expectedExtension?: string }
+          | undefined,
+        enrollment: import('./types/brxt').BrxtEnrollment
       ) =>
-        (await headlessPost(headlessConfig.headlessBaseUrl, '/brxt/install', {
-          filePath,
-          extensionName,
-          registrySource,
-        })) ?? { success: false, error: 'Could not install bundle on the headless server' },
+        (await headlessPost(
+          headlessConfig.headlessBaseUrl,
+          '/brxt/install',
+          {
+            filePath,
+            extensionName,
+            registrySource,
+            reviewedManifest: enrollment.reviewedManifest,
+            reviewedSha256: enrollment.reviewedSha256,
+            values: enrollment.values,
+          },
+          await userActionHeaders()
+        )) ?? { success: false, error: 'Could not install bundle on the headless server' },
       uninstallBrxtExtension: async (extensionName: string) =>
         (await headlessPost(headlessConfig.headlessBaseUrl, '/brxt/uninstall', {
           extensionName,

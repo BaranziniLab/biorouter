@@ -12,10 +12,7 @@ import { PrivacyBadge } from './ui/PrivacyBadge';
 import { Spinner } from './ui/spinner';
 import { BrxtEnvVar, BrxtManifest } from '../types/brxt';
 import { useConfig } from './ConfigContext';
-import { activateExtensionDefault } from './settings/extensions';
 import { classifyExtension } from './settings/extensions/extensionPrivacy';
-import { upsertConfig } from '../api';
-import { userActionHeaders } from '../utils/userAction';
 import { installedExtensionName, sameExtension } from '../utils/extensionRenames';
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
@@ -104,6 +101,7 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
   const [step, setStep] = useState<Step>('select');
   const [filePath, setFilePath] = useState<string | null>(null);
   const [manifest, setManifest] = useState<BrxtManifest | null>(null);
+  const [reviewedSha256, setReviewedSha256] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const [isValidating, setIsValidating] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
@@ -117,7 +115,7 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
   const [installAttempted, setInstallAttempted] = useState(false);
   const fieldsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { addExtension } = useConfig();
+  const { getExtensions } = useConfig();
 
   const advertisedName = registrySource?.expectedExtension;
   const processFile = useCallback(
@@ -133,6 +131,7 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
       }
       setError(null);
       setManifest(null);
+      setReviewedSha256(undefined);
       setSkillsPreview([]);
       setIsValidating(true);
       setFilePath(fp);
@@ -149,6 +148,7 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
             return;
           }
           setManifest(result.manifest);
+          setReviewedSha256(result.sha256);
           setSkillsPreview(result.skillsPreview);
           setEnvEntries(
             result.manifest.env_vars.map((v: BrxtEnvVar) => ({
@@ -235,65 +235,33 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
         );
       }
       const installName = installNameFor(expected ?? manifest.name);
-      const result = await window.electron.installBrxtBundle(filePath, installName, registrySource);
+      const values = Object.fromEntries(
+        envEntries.filter((entry) => entry.value.trim()).map(({ key, value }) => [key, value])
+      );
+      const result = await window.electron.installBrxtBundle(
+        filePath,
+        installName,
+        registrySource,
+        {
+          reviewedManifest: manifest,
+          ...(reviewedSha256 ? { reviewedSha256 } : {}),
+          values,
+        }
+      );
 
       if ('error' in result) {
         setError(result.error);
         return;
       }
 
-      // The manifest the install checked and wrote, read again from the file
-      // in that request: the config entry below is written from it, so a file
-      // swapped since it was first read installs a config that matches its
-      // own bytes (its name, and with it the privacy tier, is held to the one
-      // shown by the install itself).
-      const { installDir, manifest: installed } = result;
-
-      // Store secrets in Biorouter's keyring; track which ones succeeded
-      const secretEnvKeys: string[] = [];
-      for (const entry of envEntries.filter((e) => e.secret && e.value.trim())) {
-        const res = await upsertConfig({
-          body: { is_secret: true, key: entry.key, value: entry.value },
-          // Issue #56 DR-16: the key here is whatever the extension's manifest
-          // declared, so it can collide with a capability key — an extension
-          // that talks to Ollama would plausibly declare OLLAMA_HOST. The guard
-          // is on the key name and does not look at `is_secret`, so without this
-          // the user clicking Install would be refused as though a model had
-          // made the call. This IS the user, so it carries the proof.
-          headers: await userActionHeaders(),
-        }).catch(() => null);
-        if (res && !res.error) {
-          secretEnvKeys.push(entry.key);
-        }
-      }
-
-      // Non-secret values go in envs; secrets that failed keyring storage are fallback-included
-      const envs: Record<string, string> = {};
-      envEntries.forEach(({ key, value, secret }) => {
-        if (!value.trim()) return;
-        if (!secret || !secretEnvKeys.includes(key)) envs[key] = value;
-      });
-
-      const extensionConfig = {
-        name: installName,
-        description: installed.description,
-        type: 'stdio' as const,
-        cmd: 'uv',
-        args: ['run', '--directory', installDir, installed.entry_point],
-        envs,
-        env_keys: secretEnvKeys,
-        timeout: 300,
-      };
-
-      try {
-        await activateExtensionDefault({ addToConfig: addExtension, extensionConfig });
-      } catch {
+      if (result.enrolled !== true) {
         setError(COPY.registerFailed);
         return;
       }
+      await getExtensions(true);
       toastService.success({
         title: manifest.display_name,
-        msg: COPY.installedToast,
+        msg: result.enabled ? COPY.installedToast : COPY.updatedDisabledToast,
       });
       onInstalled();
       onClose();

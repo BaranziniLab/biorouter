@@ -423,9 +423,17 @@ describe('existing extension folder spellings', () => {
       folderName: 'GptrAgent',
       manifest: GPTRAGENT_INSTALLED,
       registry: registryOf(gptragentRow()),
-      fetchJson: api({}),
+      fetchJson: api({
+        'https://api.github.com/repos/Broccolito/gptr/releases/tags/bridge-v1.4.0': release(
+          'bridge-v1.4.0',
+          [{ name: 'gptragent.brxt', digest: `sha256:${DIGEST_A}` }]
+        ),
+      }),
     });
-    expect(decision.kind).not.toBe('skip');
+    expect(decision).toMatchObject({
+      kind: 'update',
+      release: { tag: 'bridge-v1.4.0', assetName: 'gptragent.brxt', sha256: DIGEST_A },
+    });
   });
 });
 

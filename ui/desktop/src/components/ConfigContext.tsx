@@ -332,6 +332,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
       const query: ExtensionQuery = { name, config, enabled };
       await apiAddExtension({
         body: query,
+        throwOnError: true,
       });
       await reloadConfigAfterWrite();
       // Refresh extensions list after successful addition
