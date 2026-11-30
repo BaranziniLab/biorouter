@@ -1,5 +1,5 @@
 {
-  "source_commit": "087142a32f1da1951ddd8c7350c643b1deef27ac",
+  "source_commit": "0843db557c12b169b48fa32eb4827e1ed6ed3294",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
@@ -1460,7 +1460,7 @@
             "version": "2.6",
             "licence": "MIT",
             "copyright": "Copyright (c) 2025 Cathryn Lavery",
-            "copyright_note": "its icon library also carries 3 brand logos diagram-design fetched from the brands' own websites (`hop` from hop.apache.org, `pentaho` from cdn.worldvectorlogo.com and `dagster` from cdn.prod.website-files.com), marked \"verify license before use\" with no licence recorded",
+            "copyright_note": "diagram-design lists hop.apache.org for Apache Hop, cdn.worldvectorlogo.com for Pentaho and cdn.prod.website-files.com for Dagster. Biorouter omits all three logos because the upstream records no redistribution licence for them",
             "credit": "Cathryn Lavery",
             "people": [
               "Aristide",
@@ -2753,7 +2753,7 @@
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "SKILL.md is written for Biorouter; edited: diagram-design/GUIDE.md, markdown-mermaid/GUIDE.md, pptx-posters/GUIDE.md and 9 more files; 3 files renamed from their source names. Of 71693 lines taken from its sources, 71690 are kept unchanged and 3 changed; 86 lines are written for Biorouter.",
+        "changes": "Biorouter wrote SKILL.md and renamed the diagram-design, markdown-mermaid and pptx-posters guides. Version 1.1.0 adapted those guides and nine other files. It retained 71,690 upstream lines, changed three and added 86 lines written for Biorouter. Version 1.1.1 removes the Apache Hop, Pentaho and Dagster SVGs from the icon reference and gallery and updates the icon credits.",
         "maintained_here": false
       },
       "licence": "Apache-2.0 AND MIT AND CC0-1.0",
@@ -2761,7 +2761,7 @@
       "release": {
         "tag": "skill-scientific-artifacts",
         "asset": "scientific-artifacts.zip",
-        "sha256": null
+        "sha256": "ed4c4fdf2855d13dcaadbd3873814991482f943045c7c76227fedee77ba996a6"
       },
       "components": null,
       "history": [
@@ -2776,8 +2776,8 @@
         },
         {
           "version": "1.1.1",
-          "date": "2026-11-29",
-          "note": "credit fix: the icon sets and agent-project credit the people whose lines the item carries; LICENSE-UPSTREAM gains their copyright lines, agent-project's LICENSE and its NOTICE; PROVENANCE.md, the front matter credits and the archive's LICENSE added"
+          "date": "2026-11-30",
+          "note": "credit fix: the icon sets and agent-project credit the people whose lines the item carries; LICENSE-UPSTREAM gains their copyright lines, agent-project's LICENSE and its NOTICE; PROVENANCE.md, the front matter credits and the archive's LICENSE added. The icon reference and gallery omit the Apache Hop, Pentaho and Dagster logos because their redistribution terms are unverified"
         }
       ],
       "contributors": [
@@ -11762,7 +11762,7 @@
       "release": {
         "tag": "skill-code-simplifier",
         "asset": "code-simplifier.zip",
-        "sha256": null
+        "sha256": "937ed939ae9da8dfe956c1d2250705b004ce3ad3490ceb0b3ab966c0ec90a4b9"
       },
       "components": null,
       "history": [
@@ -11778,8 +11778,8 @@
         },
         {
           "version": "1.1.1",
-          "date": "2026-11-27",
-          "note": "licence fix: LICENSE-UPSTREAM ships the Apache-2.0 text and credits the plugin's authors; PROVENANCE.md, the front matter credits and the archive's LICENSE added"
+          "date": "2026-11-30",
+          "note": "licence fix: LICENSE-UPSTREAM ships the Apache-2.0 text and credits the plugin's authors; PROVENANCE.md, the front matter credits and the archive's LICENSE added. The shell example tests file size in both forms, including for files without a trailing newline"
         }
       ],
       "contributors": [
@@ -11899,7 +11899,7 @@
       "kind": "skill",
       "category": "developer",
       "path": "skill-creator",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "superseded_by:builtin:develop-biorouter-skill",
       "aliases": [],
       "job": "skill.authoring",
@@ -11962,7 +11962,7 @@
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "1.0.0 was a condensed rewrite of the plugin's skill-creator skill; 1.1.0 is a redirect stub to the built-in develop-biorouter-skill.",
+        "changes": "Version 1.0.0 condensed the plugin's skill-creator guide. The source folder became a redirect to the built-in develop-biorouter-skill in 1.1.0. In 1.1.1 the redirect credits the earlier skill and the archive includes the repository LICENSE.",
         "maintained_here": false,
         "content_moved_to": "builtin:develop-biorouter-skill"
       },
@@ -11971,7 +11971,7 @@
       "release": {
         "tag": "skill-skill-creator",
         "asset": "skill-creator.zip",
-        "sha256": "26d035ea32693b2598d74bd933e866fece2126cf079f8691f9ed020c56ad65d6"
+        "sha256": "4eb67bf05f3146e65c156c2d90a7122ec87a413719d2d2927e27b3b1b523f543"
       },
       "components": null,
       "history": [
@@ -11986,6 +11986,13 @@
           "version": "1.1.0",
           "date": "2026-11-22",
           "note": "redirect stub: now part of the built-in develop-biorouter-skill skill",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.1.1",
+          "date": "2026-11-30",
+          "note": "The redirect to the built-in develop-biorouter-skill now credits the earlier skill and includes the repository LICENSE in its archive. Version 1.0.0 used the upstream plugin, whose contributors include Kenshiro Nakagawa and jschwar2552",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -12405,7 +12412,7 @@
       "release": {
         "tag": "skill-playground",
         "asset": "playground.zip",
-        "sha256": null
+        "sha256": "bd8932c676e3def7183d36d387ad7abab69d462e3c057304f35689df53948e28"
       },
       "components": null,
       "history": [
