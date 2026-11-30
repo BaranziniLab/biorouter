@@ -1349,6 +1349,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn op_p0_03a_record_field_order_preserves_neighboring_text() {
+        let sample = "0123456789abcdef".repeat(4);
+        let field = format!(r#""key":"{sample}""#);
+        let instance = r#""instance_id":"sample-instance""#;
+        let label = r#""label":"ordinary""#;
+        for fields in [
+            [&field, instance, label],
+            [label, &field, instance],
+            [instance, label, &field],
+        ] {
+            let input = format!("before\n{{{}}}\nafter", fields.join(","));
+            let (kept, kinds) = redact_text(&input).expect("fixture record was recognized");
+            assert!(!kept.contains(&sample));
+            assert!(kinds.contains(&"user-action-key"));
+            assert!(kept.starts_with("before\n{") && kept.ends_with("}\nafter"));
+            assert!(kept.contains(instance) && kept.contains(label));
+            assert!(redact_text(&kept).is_none());
+        }
+    }
+
     /// A password in a URL's user information (`.git-credentials`, `git remote -v`, a
     /// connection string) is withheld; the user name and host are kept.
     #[test]

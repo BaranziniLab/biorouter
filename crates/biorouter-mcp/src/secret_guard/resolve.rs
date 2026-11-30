@@ -1127,20 +1127,15 @@ impl<'a> Resolver<'a> {
             return Ok(());
         };
         let rest = &args[at.index + 1..];
-        if let Some(lines) = self.program_lines(program, state) {
-            if depth < MAX_RUNNER_DEPTH {
-                for mut line in lines {
-                    line.extend(rest.iter().cloned());
-                    self.refuse_reading_line(&line, state, depth + 1)?;
-                }
+        if let Some(lines) = self.program_lines(program, state)? {
+            for mut line in lines {
+                line.extend(rest.iter().cloned());
+                self.refuse_reading_line(&line, state, depth + 1)?;
             }
             return Ok(());
         }
         self.refuse_reader_at(&at.name, program, rest, state)?;
         self.refuse_store_folder_read(&at.name, rest, state)?;
-        if depth >= MAX_RUNNER_DEPTH {
-            return Ok(());
-        }
         // The word read as the program may be the value of an option a wrapper's table does
         // not know, as in `refuse_extension_app`: read the next word as the program too.
         if at.after_unknown_option && !rest.is_empty() {
@@ -1154,6 +1149,12 @@ impl<'a> Resolver<'a> {
 
     /// [`Self::refuse_reading`] for a command line whose program is not yet found.
     fn refuse_reading_line(&mut self, line: &[Word], state: &State, depth: u8) -> Scan {
+        let Some(first) = line.first() else {
+            return Ok(());
+        };
+        if depth > MAX_RUNNER_DEPTH {
+            return Err(self.finding(&word_text(first), None, Reason::TooComplex));
+        }
         let mut scratch = State {
             cwds: state.cwds.clone(),
             vars: state.vars.clone(),
@@ -1168,9 +1169,13 @@ impl<'a> Resolver<'a> {
     /// value (`X='ps eww'; $X`), and, for a name with glob characters in it (`/bin/?s`,
     /// `/usr/bin/secur*`), each program the glob names ([`Self::program_glob_names`]). `None`
     /// for a plain name with no glob character, which is read as it is.
-    fn program_lines(&mut self, program: &Word, state: &State) -> Option<Vec<Vec<Word>>> {
+    fn program_lines(
+        &mut self,
+        program: &Word,
+        state: &State,
+    ) -> Result<Option<Vec<Vec<Word>>>, Finding> {
         let readings = match plain_text(program) {
-            Some(text) if !has_glob_char(basename(&text)) => return None,
+            Some(text) if !has_glob_char(basename(&text)) => return Ok(None),
             Some(text) => vec![text],
             None => self.readings_as_text(program, state),
         };
@@ -1193,12 +1198,15 @@ impl<'a> Resolver<'a> {
             for candidate in candidates {
                 let mut line = vec![literal_word(&candidate)];
                 line.extend(tail.iter().cloned());
-                if lines.len() < expand::MAX_TEMPLATES && !lines.contains(&line) {
+                if !lines.contains(&line) {
+                    if lines.len() >= expand::MAX_TEMPLATES {
+                        return Err(self.finding(&word_text(program), None, Reason::TooComplex));
+                    }
                     lines.push(line);
                 }
             }
         }
-        Some(lines)
+        Ok(Some(lines))
     }
 
     /// The programs a program word with glob characters in its last component names, as the
@@ -1650,11 +1658,11 @@ impl<'a> Resolver<'a> {
         }
         for word in operands {
             let mut paths = self.word_paths(word, state, false);
-            paths.extend(
-                self.readings_as_text(word, state)
-                    .iter()
-                    .flat_map(|text| file_url_paths(text)),
-            );
+            for text in self.readings_as_text(word, state) {
+                paths.extend(
+                    file_url_paths(&text).map_err(|reason| self.finding(&text, None, reason))?,
+                );
+            }
             for path in paths {
                 if let Some((bundle, found)) = self.in_extension_bundle(&path) {
                     if is_app_bundle(&found)
@@ -2571,9 +2579,9 @@ impl<'a> Resolver<'a> {
         // A `file:` URL is also the paths it names, globbed and decoded the way the
         // tool that takes it reads it (B3 defect 7), and then judged like any other
         // path, its links resolved.
-        if let Some(decoded) = file_url_templates(template) {
-            readings.extend(decoded);
-        }
+        readings.extend(
+            file_url_templates(template).map_err(|reason| self.finding(shown, None, reason))?,
+        );
         // A `~` that no shell expanded (a value, an option, a code string) may
         // still be expanded by the program that receives it.
         for k in 0..readings.len() {
@@ -4787,13 +4795,12 @@ fn is_app_bundle(path: &Path) -> bool {
 }
 
 /// The local paths a `file:` URL names, percent-decoded ([`file_url_templates`]).
-fn file_url_paths(text: &str) -> Vec<PathBuf> {
-    file_url_templates(&expand::literal(text))
-        .unwrap_or_default()
+fn file_url_paths(text: &str) -> Result<Vec<PathBuf>, Reason> {
+    Ok(file_url_templates(&expand::literal(text))?
         .into_iter()
         .filter(|decoded| !decoded.iter().any(|atom| matches!(atom, Atom::Unknown)))
         .map(|decoded| PathBuf::from(expand::render(&decoded)))
-        .collect()
+        .collect())
 }
 
 /// Whether `text` starts with the `file:` scheme, in any case.
@@ -4808,7 +4815,7 @@ fn is_file_url(text: &str) -> bool {
 /// and a bare `file:NAME`, a scheme in any case, cut at the query (`?`) or fragment (`#`),
 /// and percent-decoded, `%2F` included. A decoded character is literal, never glob syntax; a
 /// hole the shell leaves (`file://$X/…`) stays a hole. On Windows `file:///C:/…` names `C:/…`.
-/// `None` when `template` is not a `file:` URL.
+/// An empty set when `template` is not a `file:` URL.
 ///
 /// `curl` expands its own URL globs first ([`curl_globs`]), before it decodes anything, so
 /// `file:///…/{.netrc}` and `file:///…/.net[q-s]c` are each read as every URL they expand
@@ -4818,14 +4825,16 @@ fn is_file_url(text: &str) -> bool {
 /// MarkItDown, `curl` and Python's `urlopen` decode the URL and follow the links in the path,
 /// while the scan used to read `file:///…/%2Enetrc` as a relative name that matched nothing,
 /// and never resolved the links in a `file:` URL that named one.
-fn file_url_templates(template: &[Atom]) -> Option<Vec<Template>> {
-    let scheme = template.get(..5)?;
+fn file_url_templates(template: &[Atom]) -> Result<Vec<Template>, Reason> {
+    let Some(scheme) = template.get(..5) else {
+        return Ok(Vec::new());
+    };
     let is_file = scheme
         .iter()
         .zip("file:".chars())
         .all(|(atom, want)| matches!(atom, Atom::Ch(c, _) if c.eq_ignore_ascii_case(&want)));
     if !is_file {
-        return None;
+        return Ok(Vec::new());
     }
     let after_scheme = &template[5..];
     let mut spellings = vec![after_scheme.to_vec()];
@@ -4836,16 +4845,54 @@ fn file_url_templates(template: &[Atom]) -> Option<Vec<Template>> {
     }
     let mut out = Vec::new();
     for spelling in spellings {
-        let decoded = decode_file_url(&spelling);
+        let decoded = decode_file_url(&spelling, cfg!(windows))?;
         if !out.contains(&decoded) {
             out.push(decoded);
         }
     }
-    Some(out)
+    Ok(out)
+}
+
+/// The ordinary drive or UNC path inside a Windows verbatim path. Its namespace
+/// marker contains a question mark that belongs to the path.
+fn windows_namespace_path(path: &[Atom]) -> Result<Option<Template>, Reason> {
+    let separators = path
+        .iter()
+        .take_while(|atom| matches!(atom, Atom::Ch('/' | '\\', _)))
+        .count();
+    if separators < 2 {
+        return Ok(None);
+    }
+    let [Atom::Ch('?', _), Atom::Ch('/' | '\\', _), tail @ ..] = &path[separators..] else {
+        return Ok(None);
+    };
+    match tail {
+        [Atom::Ch(letter, _), Atom::Ch(':', _), Atom::Ch('/' | '\\', _), ..]
+            if letter.is_ascii_alphabetic() =>
+        {
+            Ok(Some(tail.to_vec()))
+        }
+        [Atom::Ch('U' | 'u', _), Atom::Ch('N' | 'n', _), Atom::Ch('C' | 'c', _), Atom::Ch('/' | '\\', _), rest @ ..] =>
+        {
+            let path = rest
+                .split(|atom| matches!(atom, Atom::Ch('?' | '#', _)))
+                .next()
+                .unwrap_or_default();
+            let mut components = path.split(|atom| matches!(atom, Atom::Ch('/' | '\\', _)));
+            let known = |part: &[Atom]| !part.is_empty() && !part.contains(&Atom::Unknown);
+            if !components.next().is_some_and(known) || !components.next().is_some_and(known) {
+                return Err(Reason::TooComplex);
+            }
+            let mut unc = vec![Atom::Ch('/', false), Atom::Ch('/', false)];
+            unc.extend_from_slice(rest);
+            Ok(Some(unc))
+        }
+        _ => Err(Reason::TooComplex),
+    }
 }
 
 /// [`file_url_templates`] for one spelling of what follows `file:`.
-fn decode_file_url(after_scheme: &[Atom]) -> Template {
+fn decode_file_url(after_scheme: &[Atom], windows: bool) -> Result<Template, Reason> {
     let slash = |atom: Option<&Atom>| matches!(atom, Some(Atom::Ch('/', _)));
     let mut rest = after_scheme;
     if slash(rest.first()) && slash(rest.get(1)) {
@@ -4857,6 +4904,15 @@ fn decode_file_url(after_scheme: &[Atom]) -> Template {
             .unwrap_or(authority.len());
         rest = &authority[end..];
     }
+    let namespace = if windows {
+        match windows_namespace_path(after_scheme)? {
+            Some(path) => Some(path),
+            None => windows_namespace_path(rest)?,
+        }
+    } else {
+        None
+    };
+    let rest = namespace.as_deref().unwrap_or(rest);
     let end = rest
         .iter()
         .position(|atom| matches!(atom, Atom::Ch('?' | '#', _)))
@@ -4891,14 +4947,14 @@ fn decode_file_url(after_scheme: &[Atom]) -> Template {
         i += 1;
     }
     flush(&mut bytes, &mut out);
-    if cfg!(windows) {
+    if windows {
         if let [Atom::Ch('/', _), Atom::Ch(letter, _), Atom::Ch(':', _), ..] = out.as_slice() {
             if letter.is_ascii_alphabetic() {
                 out.remove(0);
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Every URL `curl`'s globbing makes of `url` (`man curl`, "URL globbing"), which it does
@@ -5038,15 +5094,15 @@ fn curl_range(url: &[Atom], open: usize) -> Option<(usize, Vec<Template>)> {
         if lo > hi {
             return Ok(None);
         }
-        if (hi - lo) / step >= expand::MAX_TEMPLATES as u64 {
+        let last_index = (hi - lo) / step;
+        if last_index >= expand::MAX_TEMPLATES as u64 {
             return Err(());
         }
         // A range written with leading zeros keeps that width (`[001-100]`).
         let width = if low.starts_with('0') { low.len() } else { 0 };
         Ok(Some(
-            (0..)
+            (0..=last_index)
                 .map(|k| lo + k * step)
-                .take_while(|v| *v <= hi)
                 .map(|v| format!("{v:0width$}"))
                 .collect(),
         ))
@@ -5723,4 +5779,123 @@ fn shorten(text: &str) -> String {
     let mut out: String = text.chars().take(MAX).collect();
     out.push('…');
     out
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[test]
+    fn windows_file_url_namespaces_keep_the_drive_or_unc_share() {
+        for (standard, extended, expected) in [
+            (
+                "///D:/sample/row%3Fone.csv?view#item",
+                "////?/D:/sample/row%3Fone.csv?view#item",
+                "D:/sample/row?one.csv",
+            ),
+            (
+                "///D:/sample/notes%23page",
+                r"\\?\D:\sample\notes%23page",
+                "D:/sample/notes#page",
+            ),
+            (
+                "////fixture.invalid/share/label%20one",
+                "////?/UNC/fixture.invalid/share/label%20one",
+                "//fixture.invalid/share/label one",
+            ),
+            (
+                "//localhost/D:/sample/notes#view",
+                "//localhost//?/D:/sample/notes#view",
+                "D:/sample/notes",
+            ),
+        ] {
+            for spelling in [standard, extended] {
+                let path = decode_file_url(&expand::literal(spelling), true).unwrap();
+                assert_eq!(expand::render(&path).replace('\\', "/"), expected);
+            }
+        }
+        let path = decode_file_url(&expand::literal("///D:/sample/%3F"), true).unwrap();
+        assert_eq!(path.last(), Some(&Atom::Ch('?', false)));
+        for incomplete in ["////?/unknown/sample", "////?/UNC/fixture.invalid?view"] {
+            assert_eq!(
+                decode_file_url(&expand::literal(incomplete), true),
+                Err(Reason::TooComplex)
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_url_ranges_stop_at_the_last_representable_value() {
+        let max = u64::MAX;
+        for (spec, expected) in [
+            (format!("[{max}-{max}]"), vec![max.to_string()]),
+            (
+                format!("[{}-{max}:2]", max - 3),
+                vec![(max - 3).to_string(), (max - 1).to_string()],
+            ),
+            (
+                "[007-009]".to_owned(),
+                vec!["007".to_owned(), "008".to_owned(), "009".to_owned()],
+            ),
+        ] {
+            let (_, items) = curl_range(&expand::literal(&spec), 0).unwrap();
+            assert_eq!(
+                items
+                    .iter()
+                    .map(|item| expand::render(item))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        for count in [
+            expand::MAX_TEMPLATES - 1,
+            expand::MAX_TEMPLATES,
+            expand::MAX_TEMPLATES + 1,
+        ] {
+            let range = expand::literal(&format!("[0-{}]", count - 1));
+            let (_, items) = curl_range(&range, 0).unwrap();
+            if count > expand::MAX_TEMPLATES {
+                assert_eq!(items, vec![vec![Atom::Unknown]]);
+            } else {
+                assert_eq!(items.len(), count);
+            }
+        }
+    }
+
+    #[test]
+    fn a_completed_reader_leaf_is_allowed_at_the_depth_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = SecretGuard::build(dir.path(), &[]).with_extension_roots(vec![]);
+        let env = ShellEnv::default();
+        let state = State::new(&[Base::Dir(dir.path().to_owned())]);
+        let mut resolver = Resolver::new(&guard, &env);
+        let leaf = [literal_word("fixture-leaf")];
+        let runner = [literal_word("xargs"), literal_word("fixture-leaf")];
+        resolver
+            .refuse_reading_line(&leaf, &state, MAX_RUNNER_DEPTH)
+            .unwrap();
+        resolver
+            .refuse_reading_line(&runner, &state, MAX_RUNNER_DEPTH - 1)
+            .unwrap();
+        let finding = resolver
+            .refuse_reading_line(&runner, &state, MAX_RUNNER_DEPTH)
+            .unwrap_err();
+        assert_eq!(finding.reason, Reason::TooComplex);
+    }
+
+    #[test]
+    fn an_extra_distinct_program_candidate_is_refused_at_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = SecretGuard::build(dir.path(), &[]).with_extension_roots(vec![]);
+        let env = ShellEnv::default();
+        let state = State::new(&[Base::Dir(dir.path().to_owned())]);
+        let pattern = literal_word("fixture-*");
+        let candidates = || Resolver::new(&guard, &env).program_lines(&pattern, &state);
+        for i in 0..expand::MAX_TEMPLATES {
+            std::fs::write(dir.path().join(format!("fixture-{i}")), []).unwrap();
+        }
+        assert_eq!(candidates().unwrap().unwrap().len(), expand::MAX_TEMPLATES);
+        std::fs::write(dir.path().join("fixture-extra"), []).unwrap();
+        assert_eq!(candidates().unwrap_err().reason, Reason::TooComplex);
+    }
 }

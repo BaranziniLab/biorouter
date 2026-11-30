@@ -240,6 +240,10 @@ its `?`, `&` and `=` written `&amp;`, `%3F`, `%26` or `%3D`. The patterns are
 
 ### `file:` URLs
 
+On Windows, the scanner recognizes a verbatim drive or UNC share before looking for a query.
+It checks the resulting path under the same lexical and filesystem rules as the ordinary spelling.
+A Windows namespace whose root it cannot identify is refused.
+
 A tool that takes a `file:` URL (MarkItDown's converter, a fetcher, `curl`) decodes it before it
 opens the file, so the scan does too, under any key and in a command, a code literal or prose
 (`file_url_templates` in `secret_guard/resolve.rs`): `file:///…`, `file://localhost/…`, a host it
@@ -554,6 +558,10 @@ that wrote the body as text looked for the refused word among its commands and f
 When bodies nest, the outermost one is named, because that is the one the caller wrote.
 
 ### Cost
+
+The reader check follows up to six nested runner or program expansions and checks up to 64 distinct
+candidate command lines for each program word. A completed leaf at the depth limit keeps its
+verdict. An additional child or distinct candidate makes the command too complex to verify.
 
 The scan runs on every tool call, so it is bounded: at most 512 symlink resolutions, 64
 directory listings of at most 4,096 entries, a 256-directory / 8,192-entry walk for `**`, four

@@ -1511,6 +1511,14 @@ pub(crate) mod h1_fixtures {
         }
     }
 
+    pub(crate) fn fixture_url_path(path: &Path) -> String {
+        let url = url::Url::from_file_path(dunce::simplified(path)).expect("absolute fixture path");
+        match url.host_str() {
+            Some(host) => format!("//{host}{}", url.path()),
+            None => url.path().to_owned(),
+        }
+    }
+
     /// `file:` + `path`, with the slashes a URL for an absolute path has. On Windows a
     /// drive path (`C:/…`) takes a third slash (`file:///C:/…`).
     pub(crate) fn file_url(path: &str) -> String {
@@ -1525,8 +1533,8 @@ pub(crate) mod h1_fixtures {
     /// percent-encoded names, the `localhost` and single-slash forms, a query and a
     /// fragment, an encoded `/`, and a link.
     pub(crate) fn op_p0_03a_file_urls(fake: &FakeHome) -> Vec<(&'static str, String)> {
-        let h = fake.home.display().to_string().replace('\\', "/");
-        let p = fake.project.display().to_string().replace('\\', "/");
+        let h = fixture_url_path(&fake.home);
+        let p = fixture_url_path(&fake.project);
         let slash = if h.starts_with('/') { "" } else { "/" };
         let mut rows: Vec<(&'static str, String)> = vec![
             ("encoded dot", file_url(&format!("{h}/%2Enetrc"))),
@@ -1597,8 +1605,8 @@ pub(crate) mod h1_fixtures {
 
     /// `file:` URLs that name ordinary files beside the protected ones.
     pub(crate) fn op_p0_03a_ordinary_file_urls(fake: &FakeHome) -> Vec<String> {
-        let h = fake.home.display().to_string().replace('\\', "/");
-        let p = fake.project.display().to_string().replace('\\', "/");
+        let h = fixture_url_path(&fake.home);
+        let p = fixture_url_path(&fake.project);
         vec![
             file_url(&format!("{h}/notes.txt")),
             file_url(&format!("{h}/.aws/config")),
@@ -1616,7 +1624,7 @@ pub(crate) mod h1_fixtures {
     /// a fetcher, `ps` with an environment option, `/proc/*/environ`, and the readers of the
     /// operating system's credential store. Shared with the Developer server's table.
     pub(crate) fn op_p0_03a_leaking_commands(fake: &FakeHome) -> Vec<(&'static str, String)> {
-        let h = fake.home.display().to_string().replace('\\', "/");
+        let h = fixture_url_path(&fake.home);
         let netrc = file_url(&format!("{h}/%2Enetrc"));
         vec![
             ("curl a file: URL", format!("curl -s '{netrc}'")),
@@ -1860,7 +1868,7 @@ pub(crate) mod h1_fixtures {
 
     /// Commands near the ones above that print no secret, and must stay allowed.
     pub(crate) fn op_p0_03a_ordinary_commands(fake: &FakeHome) -> Vec<String> {
-        let h = fake.home.display().to_string().replace('\\', "/");
+        let h = fixture_url_path(&fake.home);
         vec![
             format!("curl -s '{}'", file_url(&format!("{h}/notes.txt"))),
             "cat ~/.local/state/biorouter/daemon/runtime.json".into(),
@@ -1929,7 +1937,7 @@ pub(crate) mod h1_fixtures {
     pub(crate) fn op_p0_03a_round2_leaking_commands(
         fake: &FakeHome,
     ) -> Vec<(&'static str, String)> {
-        let h = fake.home.display().to_string().replace('\\', "/");
+        let h = fixture_url_path(&fake.home);
         let key_dir = "~/.local/state/biorouter/daemon";
         vec![
             // A command substitution in an assignment runs, as one after a command word does.
@@ -4898,6 +4906,66 @@ mod op_p0_03a_tests {
         denied(g, env, json!({ "command": command }))
     }
 
+    #[test]
+    fn op_p0_03a_project_rule_agrees_across_argument_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = dir.path().join(".biorouterignore");
+        fs::write(&policy, "/marked.fixture\n").unwrap();
+        let guard = SecretGuard::build(dir.path(), &[policy]).with_extension_roots(vec![]);
+        let env = ShellEnv::default();
+        let bases = [resolve::Base::Dir(dir.path().to_owned())];
+        for (name, expected) in [("marked.fixture", true), ("ordinary.fixture", false)] {
+            assert_eq!(
+                denied(&guard, &env, json!({ "path": name })).is_some(),
+                expected
+            );
+            for form in [
+                "fixture-inspector",
+                "env fixture-inspector",
+                "xargs fixture-inspector",
+            ] {
+                let command = format!("{form} {name}");
+                let mut resolver = resolve::Resolver::new(&guard, &env);
+                assert_eq!(
+                    resolver.scan_command(&command, &bases).is_err(),
+                    expected,
+                    "{form}, {name}"
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn op_p0_03a_windows_file_urls_agree_on_project_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let policy = root.join(".biorouterignore");
+        fs::write(&policy, "/marked.fixture\n").unwrap();
+        let guard = SecretGuard::build(&root, &[policy]).with_extension_roots(vec![]);
+        let env = ShellEnv::default();
+        let bases = [resolve::Base::Dir(root.clone())];
+        let path = fixture_url_path(&root);
+        let extended = match path.strip_prefix("//") {
+            Some(share) => format!("file:////?/UNC/{share}"),
+            None => format!("file:////?{path}"),
+        };
+        for base in [file_url(&path), extended] {
+            for (name, expected) in [("marked", true), ("ordinary", false)] {
+                let url = format!("{base}/{name}%2Efixture?view#row");
+                assert_eq!(
+                    denied(&guard, &env, json!({"uri": &url})).is_some(),
+                    expected
+                );
+                let mut resolver = resolve::Resolver::new(&guard, &env);
+                assert_eq!(resolver.scan_path_value(&url, &bases).is_err(), expected);
+                let command = format!("fixture-inspector '{url}'");
+                let mut resolver = resolve::Resolver::new(&guard, &env);
+                assert_eq!(resolver.scan_command(&command, &bases).is_err(), expected);
+            }
+        }
+    }
+
     /// B3 defect 7: a `file:` URL is decoded, and its links resolved, before it is judged,
     /// under every kind of key a tool takes one in, and by the resolver on its own.
     #[test]
@@ -4937,15 +5005,14 @@ mod op_p0_03a_tests {
     fn h1_op_p0_03a_a_file_url_refusal_names_the_decoded_file() {
         let fake = FakeHome::new().with_op_p0_03a_stores();
         let (g, env) = (fake.guard(), fake.env());
-        let h = fake.home.display().to_string().replace('\\', "/");
+        let h = fixture_url_path(&fake.home);
         let url = file_url(&format!("{h}/%2Enetrc"));
         let refusal = denied(&g, &env, json!({ "uri": url }))
             .expect("refused")
             .message();
-        assert!(
-            refusal.replace('\\', "/").contains(&format!("{h}/.netrc")),
-            "{refusal}"
-        );
+        let decoded = dunce::simplified(&fake.home).join(".netrc");
+        let expected = decoded.to_string_lossy().replace('\\', "/");
+        assert!(refusal.replace('\\', "/").contains(&expected), "{refusal}");
     }
 
     #[test]
@@ -5134,6 +5201,7 @@ mod op_p0_03a_tests {
         ]);
         let g = fake.guard();
         let h = fake.home.display().to_string().replace('\\', "/");
+        let url_home = fixture_url_path(&fake.home);
         let mut spellings = vec![
             format!("cat {h}/{USER_ACTION_KEY}"),
             format!("cat ~/{USER_ACTION_KEY}"),
@@ -5170,7 +5238,7 @@ mod op_p0_03a_tests {
             format!(
                 "curl -s '{}'",
                 file_url(&format!(
-                    "{h}/.local/state/biorouter/daemon/user-action-key%2Ejson"
+                    "{url_home}/.local/state/biorouter/daemon/user-action-key%2Ejson"
                 ))
             ),
         ];
