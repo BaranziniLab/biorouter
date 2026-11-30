@@ -1,3 +1,9 @@
+/** `a`, `a and b`, `a, b and c`. */
+function joinWithAnd(items: string[]): string {
+  if (items.length <= 1) return items.join('');
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
 /**
  * Every visible string the Skills view and its two dialogs render, in one place.
  *
@@ -26,6 +32,46 @@ export const SKILLS_COPY = {
     project: 'From this project',
     matches: 'Matches',
   },
+
+  /**
+   * One line when choices saved before a move (for a skill's old name, or for
+   * the bundle it sat in) now decide the skill that replaced it. `moves` pairs
+   * each old name with its replacement.
+   */
+  movedChoices: (moves: Array<[string, string]>) =>
+    `Moved: ${moves.map(([from, to]) => `${from} is now ${to}`).join('; ')}. Choices saved before the move apply there.`,
+
+  /**
+   * One line when skills stay off for every new chat because a bundle an old name of theirs sat
+   * in is switched off (the row's `keptOffBy`), so their own switch cannot turn them on. `rows`
+   * pairs each name with the bundles keeping it off, both as the list shows them. Not red: nothing
+   * failed, and the line names what to switch.
+   */
+  keptOff: (rows: Array<[string, string[]]>) => {
+    const byBundles = new Map<string, { names: string[]; bundles: string[] }>();
+    for (const [name, bundles] of rows) {
+      const key = JSON.stringify(bundles);
+      const group = byBundles.get(key) ?? { names: [], bundles };
+      group.names.push(name);
+      byBundles.set(key, group);
+    }
+    return [...byBundles.values()]
+      .map(({ names, bundles }) => {
+        const who = joinWithAnd(names);
+        const stay = names.length === 1 ? 'stays' : 'stay';
+        const which =
+          bundles.length === 1
+            ? `the ${bundles[0]} bundle is`
+            : `the ${joinWithAnd(bundles)} bundles are`;
+        return `${who} ${stay} off while ${which} off.`;
+      })
+      .join(' ');
+  },
+  keptOffTipLabel: 'why it stays off',
+  keptOffTip:
+    'A skill that moved into it was in that bundle, and switching the bundle off still applies to it. Switch the bundle on, or switch the skill on in a chat.',
+  /** The title of the toast a switch that could not turn a skill on shows, with `keptOff`. */
+  keptOffTitle: 'Still off',
 
   /** The `⋯` button's name: every row has one, so each says whose it is. */
   moreActionsNamed: (name: string) => `More actions for ${name}`,

@@ -2883,8 +2883,23 @@ impl SessionManager {
     /// [`crate::agents::session_extensions::record`] enforces on the write side.
     pub async fn sessions_mentioning_extension(&self, extension_name: &str) -> Result<Vec<String>> {
         self.storage
-            .sessions_mentioning_extension(extension_name)
+            .sessions_mentioning(extension_name, false)
             .await
+    }
+
+    /// Ids of the sessions, sub-agent rows INCLUDED, whose stored
+    /// `extension_data` blob mentions `name` anywhere: the same coarse
+    /// prefilter as [`Self::sessions_mentioning_extension`], for a sweep over
+    /// saved skill choices (`workspace_skills/v1`).
+    ///
+    /// ⚠ **Sub-agent rows are not skipped here, unlike the roster sweep.** A
+    /// child's roster is immutable, but its skill choices are its own copy of
+    /// its parent's, stamped at birth (`subagent_tool::stamp_child_birth_data`)
+    /// and read by `session_skills::for_session` while the child runs or is
+    /// prompted again. A sweep that skipped it would pin a choice in the parent
+    /// and leave the child to switch back on what both had off (J-P06).
+    pub async fn sessions_mentioning_skill_choice(&self, name: &str) -> Result<Vec<String>> {
+        self.storage.sessions_mentioning(name, true).await
     }
 
     /// Lightweight session rows for the History sidebar.
@@ -7240,8 +7255,14 @@ impl SessionStorage {
         .await
     }
 
-    /// See [`SessionManager::sessions_mentioning_extension`].
-    async fn sessions_mentioning_extension(&self, extension_name: &str) -> Result<Vec<String>> {
+    /// See [`SessionManager::sessions_mentioning_extension`] and
+    /// [`SessionManager::sessions_mentioning_skill_choice`], which differ only
+    /// in `include_subagents`.
+    async fn sessions_mentioning(
+        &self,
+        extension_name: &str,
+        include_subagents: bool,
+    ) -> Result<Vec<String>> {
         // The name is matched against the blob as JSON WROTE it, not as the
         // caller spelled it: `validate_extension_name` refuses only path
         // separators, so a name may still contain a quote or a backslash, and
@@ -7266,10 +7287,11 @@ impl SessionStorage {
         let pool = self.pool().await?;
         let ids = sqlx::query_scalar::<_, String>(
             "SELECT id FROM sessions \
-             WHERE session_type != 'sub_agent' \
+             WHERE (? OR session_type != 'sub_agent') \
                AND extension_data IS NOT NULL \
                AND extension_data LIKE ? ESCAPE '\\'",
         )
+        .bind(include_subagents)
         .bind(pattern)
         .fetch_all(pool)
         .await?;

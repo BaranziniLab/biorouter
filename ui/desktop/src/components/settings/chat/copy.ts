@@ -78,8 +78,13 @@ export const chatSectionsCopy = {
   capabilitiesHelp:
     'Choose which built-in abilities new chats start with. Existing chats keep their current capabilities.',
   contexts: 'Contexts',
+  /**
+   * ⚠ Two sentences, the InfoTip's limit, and the second is the curator line word for word as
+   * `credits.json` publishes it (`ChatSettingsSection.copy.test.ts`): the curator is named once
+   * for this shelf (owner, 2026-11-27, Q1), because each row's tip already holds its own credit.
+   */
   contextsHelp:
-    'Skills that ship with Biorouter. Office instructions load only for the tasks that need them.',
+    'Skills that ship with Biorouter, with office instructions loaded only for the tasks that need them. Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.',
   appSdk: 'App SDK',
   appSdkHelp:
     'Opt-in safety frameworks for applications made with Application Drafter. They are off by default and never apply to normal chat.',

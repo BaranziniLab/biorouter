@@ -1,5 +1,5 @@
 {
-  "source_commit": "e4031bf06ab1f47ad556ed3c16228803b0ad675c",
+  "source_commit": "087142a32f1da1951ddd8c7350c643b1deef27ac",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
@@ -1408,7 +1408,7 @@
       "kind": "skill",
       "category": "core",
       "path": "scientific-artifacts",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "active",
       "aliases": [
         "scientific-visual-communication",
@@ -2485,13 +2485,13 @@
             "repo": "SuperiorByteWorks-LLC/agent-project",
             "display": "agent-project",
             "url": "https://github.com/SuperiorByteWorks-LLC/agent-project",
-            "path": "agentic/mermaid_diagrams",
+            "path": "agentic/mermaid_diagrams, agentic/markdown_style_guide.md, agentic/mermaid_style_guide.md, agentic/markdown_templates",
             "ref": null,
             "commit": "54b2b1e6616c8bcffd5cd082ecfb616db97e7185",
             "version": null,
             "licence": "Apache-2.0",
             "copyright": "Copyright 2026 Superior Byte Works, LLC",
-            "copyright_note": "the line is the one LICENSE carries at 54b2b1e, read on 2026-11-27; K-Dense records no commit, so the pin is the latest commit of the state of agentic/mermaid_diagrams that matches K-Dense's 24 ported files best (83.0% of their distinct lines; K-Dense edited them), a state unchanged from e6c3019 to 54b2b1e; its NOTICE at 54b2b1e ('OpenCode Template', 'Copyright 2026 Superior Byte Works, LLC', 'Maintainer and original template author: Clayton Young (Boreal Bytes)') asks redistributions of the project or derivative works to keep the NOTICE and LICENSE files and preserve existing copyright and attribution notices, and licenses the 'Superior Byte Works' marks only for factual attribution, so the item's notice file is to carry that NOTICE verbatim",
+            "copyright_note": "the line is the one LICENSE carries at 54b2b1e, read on 2026-11-27; K-Dense records no commit, so the pin is the latest commit of the state of agentic/mermaid_diagrams that matches K-Dense's 24 ported diagram guides best (83.0% of their distinct lines; K-Dense edited them), a state unchanged from e6c3019 to 54b2b1e, and the 2 style guides and 9 templates K-Dense ported with them (its skill says all its style guides, diagram guides and templates come from this repository) are read at the same pin; its NOTICE at 54b2b1e ('OpenCode Template', 'Copyright 2026 Superior Byte Works, LLC', 'Maintainer and original template author: Clayton Young (Boreal Bytes)') asks redistributions of the project or derivative works to keep the NOTICE and LICENSE files and preserve existing copyright and attribution notices, and licenses the 'Superior Byte Works' marks only for factual attribution, so the item's notice file carries that NOTICE verbatim; every line of the 35 files at the pin is from commits signed borealBytes, the account the README names for its author, Clayton Young (@borealBytes); the first of them also names Sisyphus, an AI agent, in a Co-authored-by trailer, who is not credited",
             "credit": "Superior Byte Works, LLC",
             "people": [
               "Clayton Young"
@@ -2502,12 +2502,25 @@
                 "basis": "statement",
                 "statement": "NOTICE",
                 "file": "NOTICE"
+              },
+              {
+                "name": "Clayton Young",
+                "basis": "statement",
+                "statement": "README",
+                "file": "README.md"
+              },
+              {
+                "name": "Clayton Young",
+                "basis": "file-author",
+                "commit": "75263af876c986f3d0e251e73f8bfc92a4903d0e",
+                "file": "agentic/markdown_style_guide.md",
+                "signed": "borealBytes"
               }
             ],
             "use": [
               "text"
             ],
-            "what": "the markdown-mermaid-writing material K-Dense ported (reached through Scientific Agent Skills)",
+            "what": "its 24 diagram guides, 2 style guides and 9 document templates, as K-Dense ported them into markdown-mermaid-writing (reached through Scientific Agent Skills)",
             "files": [],
             "via": null,
             "upstream_notice": true,
@@ -2525,9 +2538,33 @@
             "version": null,
             "licence": "MIT",
             "copyright": "Copyright (c) 2020-2026 Paweł Kuna",
-            "copyright_note": "the line is the one LICENSE carries at the pin; diagram-design's build script fetches the icons from the set's main branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons",
+            "copyright_note": "the line is the one LICENSE carries at the pin; diagram-design's build script fetches the icons from the set's main branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons; the people are those whose lines are still in the 55 icons at the pin; the commits on them signed codecalm are Paweł Kuna's (GitHub links them to his account, codecalm), so he is credited once, as the holder; the Co-authored-by trailer signed BG-Software-BG on b54c864 is Bartłomiej Gawęda's account (GitHub id 73077398, BGaweda), so he is credited once",
             "credit": "Paweł Kuna",
-            "people": [],
+            "people": [
+              "Bartłomiej Gawęda",
+              "Maurici Abad Gutierrez",
+              "Extropy"
+            ],
+            "people_basis": [
+              {
+                "name": "Bartłomiej Gawęda",
+                "basis": "co-author",
+                "commit": "b54c86433ed5121e2590bf09f0faf746bb5aba66",
+                "file": "icons/outline/stack-2.svg"
+              },
+              {
+                "name": "Maurici Abad Gutierrez",
+                "basis": "file-author",
+                "commit": "15c2da6a4205da00469b191bb2a3297a334ca78f",
+                "file": "icons/outline/test-pipe.svg"
+              },
+              {
+                "name": "Extropy",
+                "basis": "file-author",
+                "commit": "b50606058da6a741e74156a89fc1c4bdeee1f263",
+                "file": "icons/outline/wall.svg"
+              }
+            ],
             "use": [
               "data"
             ],
@@ -2549,9 +2586,75 @@
             "version": null,
             "licence": "CC0-1.0",
             "copyright": null,
-            "copyright_note": "CC0 1.0 is a public domain dedication, so its licence file (LICENSE.md) names no copyright holder; the credit is the author its package.json names at the pin; diagram-design's build script fetches the icons from the set's develop branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons; `microsoftsqlserver`, `oracle`, `powerbi` and `tableau`, 4 of the 22, are not in the set at that pin; the brand logos remain their owners' trademarks, as diagram-design's THIRD_PARTY_LICENSES.md says",
+            "copyright_note": "CC0 1.0 is a public domain dedication, so its licence file (LICENSE.md) names no copyright holder; the credit is the author its package.json names at the pin; diagram-design's build script fetches the icons from the set's develop branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons; `microsoftsqlserver`, `oracle`, `powerbi` and `tableau`, 4 of the 22, are not in the set at that pin: their copies are the set's last versions of them, before it removed the Microsoft brands in 73c31c0, Oracle in 27cc70d and Tableau in da76349, so their people are those whose lines those versions hold; the people of the other 18 are those whose lines are still in them at the pin; the brand logos remain their owners' trademarks, as diagram-design's THIRD_PARTY_LICENSES.md says",
             "credit": "Simple Icons Collaborators",
-            "people": [],
+            "people": [
+              "Peter Noble",
+              "Adam Rusted",
+              "LitoMore",
+              "Ralph",
+              "David LJ",
+              "Jamie King",
+              "Anh Thang",
+              "uncenter",
+              "Raman"
+            ],
+            "people_basis": [
+              {
+                "name": "Peter Noble",
+                "basis": "file-author",
+                "commit": "521c96fd04b0ea93034db8715eda5a4de27a58bb",
+                "file": "icons/trino.svg"
+              },
+              {
+                "name": "Adam Rusted",
+                "basis": "file-author",
+                "commit": "0a894e488eeca58e82004db716e48a3ff17dcbf8",
+                "file": "icons/powerbi.svg"
+              },
+              {
+                "name": "LitoMore",
+                "basis": "co-author",
+                "commit": "0a894e488eeca58e82004db716e48a3ff17dcbf8",
+                "file": "icons/powerbi.svg"
+              },
+              {
+                "name": "Ralph",
+                "basis": "file-author",
+                "commit": "7c181a37c402f90f1ce6d1d77b70bb959d83ce4d",
+                "file": "icons/minio.svg"
+              },
+              {
+                "name": "David LJ",
+                "basis": "file-author",
+                "commit": "36cfac14b64434c748a18c7bd580c278e65f4aba",
+                "file": "icons/redash.svg"
+              },
+              {
+                "name": "Jamie King",
+                "basis": "file-author",
+                "commit": "28085472dfabdae921e6a525327a50278ae815cc",
+                "file": "icons/apachesuperset.svg"
+              },
+              {
+                "name": "Anh Thang",
+                "basis": "file-author",
+                "commit": "cfe4912c6c37f064a084843445e4ebd39e291c2d",
+                "file": "icons/apachenifi.svg"
+              },
+              {
+                "name": "uncenter",
+                "basis": "co-author",
+                "commit": "cfe4912c6c37f064a084843445e4ebd39e291c2d",
+                "file": "icons/apachenifi.svg"
+              },
+              {
+                "name": "Raman",
+                "basis": "file-author",
+                "commit": "c38e0715a850740ccb04e10af743e3ccd6bedf47",
+                "file": "icons/qgis.svg"
+              }
+            ],
             "use": [
               "data"
             ],
@@ -2573,7 +2676,7 @@
             "version": null,
             "licence": "MIT",
             "copyright": "Copyright (c) 2021 log-Z",
-            "copyright_note": "the line is the one LICENSE carries at the pin; diagram-design's build script fetches the icons from the set's main branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons",
+            "copyright_note": "the line is the one LICENSE carries at the pin; diagram-design's build script fetches the icons from the set's main branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons; every line of the 3 icons at the pin comes from commits signed log, which GitHub links to the holder's account, log-z, so no one else is credited",
             "credit": "log-Z",
             "people": [],
             "use": [
@@ -2597,9 +2700,19 @@
             "version": null,
             "licence": "MIT",
             "copyright": "Copyright (c) 2015 konpa",
-            "copyright_note": "the line is the one LICENSE carries at the pin; diagram-design's build script fetches the icons from the set's master branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons",
-            "credit": "konpa",
-            "people": [],
+            "copyright_note": "the line is the one LICENSE carries at the pin; diagram-design's build script fetches the icons from the set's master branch and records no version, so the pin is the latest commit of that branch on or before 2026-07-15, the day diagram-design's commit 2e9cefb last changed its copies of the icons; its package.json names devicons as the package's author at the pin, credited beside the holder; the people are those whose lines are still in the 2 icons at the pin",
+            "credit": "konpa, devicons",
+            "people": [
+              "Thomas-Boi"
+            ],
+            "people_basis": [
+              {
+                "name": "Thomas-Boi",
+                "basis": "co-author",
+                "commit": "0aaa2fb430f95f63ba0b532cdf94899e5658f2b8",
+                "file": "icons/spss/spss-plain.svg"
+              }
+            ],
             "use": [
               "data"
             ],
@@ -2648,7 +2761,7 @@
       "release": {
         "tag": "skill-scientific-artifacts",
         "asset": "scientific-artifacts.zip",
-        "sha256": "133e21923c7e2d066c08b91d72dd81857118fca60d39813edcaa896a032c0090"
+        "sha256": null
       },
       "components": null,
       "history": [
@@ -2660,6 +2773,11 @@
           "version": "1.1.0",
           "date": "2026-11-22",
           "note": "absorbs scientific-visual-communication; bundles diagram-design 2.6, pptx-posters, scientific-slides references (no image generation) and markdown-mermaid-writing; latex-posters left out (no licence field)"
+        },
+        {
+          "version": "1.1.1",
+          "date": "2026-11-29",
+          "note": "credit fix: the icon sets and agent-project credit the people whose lines the item carries; LICENSE-UPSTREAM gains their copyright lines, agent-project's LICENSE and its NOTICE; PROVENANCE.md, the front matter credits and the archive's LICENSE added"
         }
       ],
       "contributors": [

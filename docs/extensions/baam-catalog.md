@@ -69,7 +69,8 @@ The shared rules are in `landing/scripts/lib/catalog-rules.mjs`, a verbatim copy
 | `node landing/scripts/check-catalog.mjs` | The check above. |
 | `node landing/scripts/check-catalog.mjs --skills-repo <biorouter-skills checkout>` | Compares the mirror with that checkout's `catalog.json` at `source_commit`, and `landing/scripts/lib/catalog-rules.mjs` with that checkout's `scripts/lib/catalog-rules.mjs` at the same commit. |
 | `node landing/scripts/check-catalog.mjs --remote` | The same two comparisons against the copies on GitHub at `source_commit`. The landing deploy runs this. |
-| `node --test landing/scripts/check-catalog.test.mjs` | The calibration of D3 against the baseline catalog, and one mutant per rule, PV14 and PV15 included. |
+| `node landing/scripts/check-catalog.mjs --remote-repos` | PV16: each active extension repository's `README.md`, `NOTICE` and `manifest.json` on its default branch, against its row ([Provenance and credits](provenance.md#pv16-the-extension-repositories)). Opt-in, and not part of the deploy's run. |
+| `node --test landing/scripts/check-catalog.test.mjs` | The calibration of D3 against the baseline catalog, and one mutant per rule, PV14, PV15 and PV16 included. |
 | `node landing/scripts/write-credits.mjs` | Writes the credit lines, the curator lines and the skill cards' `data-version` and `data-license` into `landing/baam.html`. |
 | `node landing/scripts/write-credits.mjs --check` | Writes nothing; fails and names the first sites that differ. |
 | `node landing/scripts/build-registry.mjs --check` | Writes nothing; fails when any of the five generated files differs from what the page and the catalogs give. |
@@ -105,6 +106,7 @@ Add the card, then the row (for a skill, in biorouter-skills, then sync). Write 
 
 1. Cut its final release (a sunset that still works and names its replacement, or a tombstone with one status tool), a minor version bump.
 2. Set its row's `status` to `superseded_by:<id>` or `retired` (with `retired.reason` and `retired.use_instead`), and `source.content_moved_to` to where its content went (the target id or a path inside it, or null when nothing took it over). The row keeps the provenance of its last real content. For a merge, add the old id, old display name and old bundled skill names to the target's `aliases`, and say "Replaces <old name>" on the target card (for a skill, add the old id to the target card's `data-tags`).
+   A merged **bundle component** carries no `aliases` and its row is never removed: it keeps `superseded_by:<bundle>/<component name>` (or a whole item), and its folder keeps the generated redirect stub rather than being deleted. The stub is what the app reads to carry a choice saved under the old name to its replacement ([the skill catalog](skill-catalog.md#superseded-and-retired-names)).
 3. Remove its card and its `baam-details.js` entry, and add one `<li data-moved-id data-moved-kind data-moved-to data-moved-name data-moved-to-name>` line to the Moved and retired list. A search for the old id or name then shows where it went.
 4. Never delete its releases: installed copies and older app builds still resolve them.
 

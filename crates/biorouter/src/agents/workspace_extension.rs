@@ -3944,10 +3944,18 @@ impl WorkspaceClient {
             );
         }
 
-        applied.extend(
-            self.apply_session_skills(&args.session_id, &args.add_skills, &args.remove_skills)
-                .await?,
-        );
+        let (skill_changes, skill_notices) = self
+            .apply_session_skills(&args.session_id, &args.add_skills, &args.remove_skills)
+            .await?;
+        applied.extend(skill_changes);
+        // Whole sentences, so they follow the comma-joined list rather than
+        // being joined into it.
+        let (skill_notices, toast_skill_notices) = if skill_notices.is_empty() {
+            (String::new(), String::new())
+        } else {
+            let joined = skill_notices.join(" ");
+            (format!(" {joined}"), format!(". {joined}"))
+        };
 
         // Model/provider — mirrors /agent/update_provider, which also persists
         // provider_name + model_config onto the session row.
@@ -3980,7 +3988,7 @@ impl WorkspaceClient {
         self.notify_target(
             &args.session_id,
             format!(
-                "Tools changed by another agent ({caller_session_id}): {}",
+                "Tools changed by another agent ({caller_session_id}): {}{toast_skill_notices}",
                 applied.join(", ")
             ),
         )
@@ -4004,7 +4012,7 @@ impl WorkspaceClient {
             ""
         };
         Ok(vec![Content::text(format!(
-            "Applied to session {}: {}.{next_turn_note}",
+            "Applied to session {}: {}.{skill_notices}{next_turn_note}",
             args.session_id,
             applied.join(", ")
         ))])
@@ -4105,6 +4113,31 @@ impl WorkspaceClient {
         // read that could answer a question about the target.
         //
         let write_target = self.refuse_unless_writable(cap, &args.session_id).await?;
+
+        // J-P03: a subagent started with a tool preset had its tools fixed
+        // when it started, and its agent refuses any add. Said here, after the
+        // write gate (so nothing is learned about a chat the caller may not
+        // change) and before any card, rather than as a failure halfway.
+        if !args.add_extensions.is_empty() {
+            let preset = self
+                .context
+                .session_manager
+                .get_session(&args.session_id, false)
+                .await
+                .ok()
+                .and_then(|target| {
+                    crate::agents::subagent_runtime_profile::spawn_preset_of(&target.extension_data)
+                });
+            if let Some(preset) = preset {
+                return Err(format!(
+                    "workspace_set_tools cannot add extensions to {}: it is a subagent started \
+                     with the {} preset, whose tools were fixed when it started. Start a new \
+                     subagent with the tools it needs instead.",
+                    args.session_id,
+                    preset.as_str()
+                ));
+            }
+        }
 
         let add_configs = Self::resolve_added_extensions(cap, &args.add_extensions)?;
         self.refuse_workspace_grant_to_subagent(&args.session_id, &add_configs)
@@ -4767,31 +4800,39 @@ impl WorkspaceClient {
     }
 
     /// Skills — SESSION-SCOPED (Task 11). Never the machine-wide file. Returns
-    /// the `applied` labels for the skills that changed.
+    /// the `applied` labels for the skills that changed, and one sentence per
+    /// old name the call used (J-P06), which the caller adds after the list.
     async fn apply_session_skills(
         &self,
         session_id: &str,
         add_skills: &[String],
         remove_skills: &[String],
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<(Vec<String>, Vec<String>), String> {
         let mut applied = Vec::new();
+        let mut notices = Vec::new();
         if !add_skills.is_empty() || !remove_skills.is_empty() {
+            // J-P06: a superseded name is saved under its installed
+            // replacement, and the notice says so, which is what the target
+            // tab's toast shows the person.
+            let (add, remove, call_notices) = crate::agents::skill_catalog::current()
+                .choices_for_write(add_skills, remove_skills);
             crate::agents::session_skills::apply(
                 &self.context.session_manager,
                 session_id,
-                add_skills,
-                remove_skills,
+                &add,
+                &remove,
             )
             .await
             .map_err(|e| format!("failed to scope skills: {e}"))?;
-            for name in add_skills {
+            for name in &add {
                 applied.push(format!("+skill:{name}"));
             }
-            for name in remove_skills {
+            for name in &remove {
                 applied.push(format!("-skill:{name}"));
             }
+            notices = call_notices;
         }
-        Ok(applied)
+        Ok((applied, notices))
     }
 
     /// Knowledge bases (plural — issue #45), with their write target. Returns
@@ -13940,6 +13981,54 @@ pub(crate) mod tests {
         );
     }
 
+    /// J-P03: a subagent started with a tool preset had its tools fixed when it
+    /// started. Another chat's `workspace_set_tools` is told so before any
+    /// card, rather than failing halfway on the child's sealed agent.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn set_tools_refuses_to_add_to_a_preset_subagent() {
+        let c = client();
+        let sm = c.context.session_manager.clone();
+        let target = sm
+            .create_session(
+                std::env::temp_dir(),
+                "a reviewer".into(),
+                crate::session::session_manager::SessionType::SubAgent,
+            )
+            .await
+            .unwrap();
+        let clamp = crate::agents::subagent_presets::ToolClamp::for_preset(
+            crate::agents::subagent_presets::SpawnPreset::NoTools,
+            &[],
+            &[],
+        );
+        crate::agents::subagent_runtime_profile::SubagentRuntimeProfile::new(
+            "a reviewer".into(),
+            None,
+            Vec::new(),
+            &[],
+            &[],
+        )
+        .unwrap()
+        .with_tool_clamp(Some(clamp))
+        .unwrap()
+        .persist(&sm, &target.id)
+        .await
+        .unwrap();
+
+        let result = set_tools(
+            &c,
+            serde_json::json!({ "session_id": target.id, "add_extensions": ["Auto Visualiser"] }),
+        )
+        .await;
+        let text = text_of(&result);
+        assert_eq!(result.is_error, Some(true), "got: {text}");
+        assert!(
+            text.contains("started with the no_tools preset"),
+            "got: {text}"
+        );
+    }
+
     /// ⚠ **A conversation may not re-tool ITSELF, because that is an escalation.**
     ///
     /// Found by review, not by a test, which is why this one exists.
@@ -14758,6 +14847,79 @@ pub(crate) mod tests {
         .await;
         let text = text_of(&result);
         assert!(text.contains("+skill:single-cell"), "got: {text}");
+    }
+
+    /// J-P06: an old skill name is saved under its installed replacement, and
+    /// the move is said, after the change list, both in the result and in the
+    /// toast the target tab shows.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn set_tools_saves_a_superseded_skill_under_its_replacement_and_says_so() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = tempfile::TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = crate::agents::skills_extension::skills_root(
+            &crate::config::paths::Paths::config_dir(),
+        );
+        for (dir, text) in [
+            (
+                "viz/new-tracks",
+                "---\nname: viz-new-tracks\ndescription: tracks\n---\n\nbody\n",
+            ),
+            (
+                "viz/old-tracks",
+                "---\nname: viz-old-tracks\ndescription: \"Moved\"\nmetadata:\n  status: \
+                 \"superseded_by:viz/viz-new-tracks\"\n---\n\npointer\n",
+            ),
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("SKILL.md"), text).unwrap();
+        }
+        crate::agents::skill_catalog::invalidate();
+        let services = FakeServices::with_gui(true).install();
+
+        let c = client();
+        let sm = c.context.session_manager.clone();
+        let target = sm
+            .create_session(
+                std::env::temp_dir(),
+                "moved".into(),
+                crate::session::session_manager::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let result = set_tools(
+            &c,
+            serde_json::json!({ "session_id": target.id, "remove_skills": ["viz-old-tracks"] }),
+        )
+        .await;
+        crate::workspace_services::clear_test_override();
+        let text = text_of(&result);
+        let notice = "'viz-old-tracks' has moved into 'viz-new-tracks', so 'viz-new-tracks' is \
+                      used in its place.";
+        assert_eq!(
+            text,
+            format!(
+                "Applied to session {}: -skill:viz-new-tracks. {notice}",
+                target.id
+            )
+        );
+        let stored = crate::agents::session_skills::for_session(&sm, &target.id)
+            .await
+            .unwrap();
+        assert_eq!(stored.remove, ["viz-new-tracks"]);
+        let toast = services.notify_frames();
+        assert_eq!(toast.len(), 1, "{toast:?}");
+        assert!(
+            toast[0]["message"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!(": -skill:viz-new-tracks. {notice}")),
+            "{toast:?}"
+        );
+        crate::agents::skill_catalog::invalidate();
     }
 
     // ---- Task 16: workspace_close --------------------------------------
@@ -15801,6 +15963,7 @@ pub(crate) mod tests {
                 human_intervened: false,
                 stopped_by_monitor: None,
                 decisions: None,
+                folder_check: None,
             });
 
             let watched = c

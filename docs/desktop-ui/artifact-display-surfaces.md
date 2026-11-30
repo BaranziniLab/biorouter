@@ -26,6 +26,10 @@ This holds on all three surfaces that render a transcript:
 | Saved session (History, and a schedule's run detail) | `components/sessions/SessionHistoryView.tsx` | `useArtifactPanel`, read-only |
 | Shared session (a transcript that left the machine) | `components/sessions/SharedSessionView.tsx` | `useArtifactPanel`, read-only |
 
+One page that renders no transcript mounts the same panel: Settings › Skills
+(`components/skills/SkillsView.tsx`), where a skill's or a package's "Show provenance" opens its
+`PROVENANCE.md` as a file artifact, read-only, and nothing opens until the person asks.
+
 The state machine is shared — `components/artifacts/useArtifactPanel.ts` — so the panel's
 geometry, its open/close animation and the rung-2 overlay decision cannot differ between them.
 The two behaviours that are genuinely chat-only stay with the chat: **auto-open** on a fresh

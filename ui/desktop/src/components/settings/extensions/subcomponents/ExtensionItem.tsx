@@ -13,6 +13,8 @@ import { getSubtitle, getFriendlyTitle, isBuiltInExtension } from './ExtensionLi
 import { classifyExtension, extensionPairingRefused } from '../extensionPrivacy';
 import type { DefaultProvider } from '../ExtensionsSection';
 import { extensionProvenance, type RegistryLoad } from '../../../baam/registry';
+import { extensionCredit, type CreditsView } from '../../../baam/credits';
+import { CreditTip } from '../../../baam/CreditTip';
 import { EXTENSION_ROW_COPY } from '../copy';
 import './extension-row.css';
 
@@ -34,6 +36,11 @@ interface ExtensionItemProps {
    * until then, rather than guessing a provenance and correcting itself.
    */
   catalog?: RegistryLoad | null;
+  /**
+   * The BAAM credit lines (`baam/credits.ts`), resolved once by `ExtensionsSection`. `null`
+   * until they arrive: the row then shows no credit glyph rather than a guess.
+   */
+  credits?: CreditsView | null;
 }
 
 /**
@@ -59,6 +66,7 @@ export default function ExtensionItem({
   isStatic,
   defaultProvider,
   catalog,
+  credits = null,
 }: ExtensionItemProps) {
   const [visuallyEnabled, setVisuallyEnabled] = useState(extension.enabled);
   const [isToggling, setIsToggling] = useState(false);
@@ -141,6 +149,14 @@ export default function ExtensionItem({
    */
   const tier = classifyExtension(extension.name);
 
+  /**
+   * Where a marketplace extension came from and who made it, in the BAAM page's words
+   * (provenance plan 1.7.7), in an InfoTip after the badges, as the privacy badge holds its own
+   * help. Found through the same registry entry the provenance sentence uses. A built-in has none
+   * here: its provenance is the privacy badge's help.
+   */
+  const credit = builtIn ? null : extensionCredit(credits, catalog?.registry, extension.name);
+
   // One glyph per component: the same answer its tool rows give in a chat. Only Biorouter's own
   // extensions get a specific glyph (owner message 11); every external one draws the Puzzle.
   // Gated on the row's own `builtIn` flag as well, so an external server a user happened to name
@@ -214,6 +230,7 @@ export default function ExtensionItem({
                 <Badge tone="warning">{EXTENSION_ROW_COPY.unavailable}</Badge>
               </InfoTip>
             )}
+            <CreditTip credit={credit} name={title} className="shrink-0" />
           </div>
           {(description || provenance) && (
             <p id={secondaryId} className="br-ext-secondary text-supporting text-text-muted">

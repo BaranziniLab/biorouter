@@ -1,7 +1,24 @@
+import { useEffect, useState } from 'react';
 import { Switch } from '../../ui/switch';
 import { SettingRow } from '../../ui/setting-row';
 import { useConfig } from '../../ConfigContext';
+import { fetchSkillCatalog } from '../../skills/useSkillCatalog';
+import { cleanCreditText } from '../../baam/credits';
+import type { CatalogView } from '../../../api';
 import { CONTEXTS, contextConfigKey } from './contexts';
+
+/**
+ * A Context's credit line, from the front matter the daemon read (`metadata.credit` of the
+ * built-in skill, or the line a bundle's members agree on), so the words are the skill's own
+ * and never written here. Null until the catalog arrives, or when it states none.
+ */
+export function contextCredit(catalog: CatalogView | null, id: string): string | null {
+  if (!catalog) return null;
+  const own =
+    catalog.skills.find((skill) => skill.name === id && skill.builtin) ??
+    catalog.bundles.find((bundle) => bundle.name === id && bundle.builtin);
+  return cleanCreditText(own?.credit);
+}
 
 /**
  * The shipped skills, as toggles.
@@ -22,6 +39,20 @@ import { CONTEXTS, contextConfigKey } from './contexts';
 export const ContextsSection = () => {
   const { config, upsert } = useConfig();
   const values = (config ?? {}) as Record<string, unknown>;
+  // Where each built-in came from (the owner's rule of 2026-11-27), read from the skills'
+  // own front matter. The row has one glyph, so the line is its help's second sentence; the
+  // help says less until the catalog arrives, and a failed read leaves it as it was. The
+  // curator is named once for the shelf, in the section header's tip (`chat/copy.ts`).
+  const [catalog, setCatalog] = useState<CatalogView | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchSkillCatalog()
+      .then((view) => !cancelled && setCatalog(view))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleToggle = async (id: string, enabled: boolean) => {
     try {
@@ -40,11 +71,12 @@ export const ContextsSection = () => {
       {CONTEXTS.map((context) => {
         const stored = values[contextConfigKey(context.id)];
         const enabled = typeof stored === 'boolean' ? stored : true;
+        const credit = contextCredit(catalog, context.id);
         return (
           <SettingRow
             key={context.id}
             label={context.label}
-            help={context.description}
+            help={credit ? `${context.description} ${credit}` : context.description}
             controlId={`context-${context.id}`}
           >
             <Switch

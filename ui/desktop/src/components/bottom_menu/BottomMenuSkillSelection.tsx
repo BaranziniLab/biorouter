@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  keptOffNotice,
+  movedChoicesNotice,
   skillCatalogToggleKey,
   useSkillCatalog,
   type SkillCatalogEntry,
@@ -9,10 +11,12 @@ import { rankCatalogEntries } from '../skills/searchCatalog';
 import { rankEntries, SKILL_NOISE, Weight, type SearchField } from '../baam/search';
 import { useConfig } from '../ConfigContext';
 import { contextConfigKey, type ContextMeta } from '../settings/contexts/contexts';
-import { toastService } from '../../toasts';
+import { toastInfo, toastService } from '../../toasts';
 import BuiltInBadge from '../ui/BuiltInBadge';
+import { InfoTip } from '../ui/info-tip';
 import { uiCopy } from '../ui/copy';
 import { SKILLS_COPY, TOOLS_COPY } from './copy';
+import { SKILLS_COPY as SKILL_LIST_COPY } from '../skills/copy';
 import { PickerDisclosure, PickerPanel, PickerRow, useBuiltInDisclosure } from './PickerPanel';
 
 /** What the skills list needs from its picker state (see `useSkillPicker`). */
@@ -38,6 +42,18 @@ export interface SkillPicker {
    * section is not drawn (in a chat, until its catalog has answered).
    */
   contexts?: BuiltInContexts;
+  /**
+   * One line when choices saved under a skill's old name now decide the skill
+   * that replaced it (`movedChoicesNotice`). Optional, like `contexts`, so a
+   * picker built by hand need not describe it.
+   */
+  movedNotice?: string | null;
+  /**
+   * On Home only: one line naming the bundle that keeps a skill off for every
+   * new chat, which its own switch cannot clear (`keptOffNotice`). In a chat the
+   * chat's own choice decides, so there it is always absent.
+   */
+  keptOffNotice?: string | null;
 }
 
 /** The "Built-in contexts" section of the list (owner, 2026-11-13). */
@@ -104,7 +120,14 @@ export function useSkillPicker(sessionId: string | null, { open }: { open: boole
   const applyToggle = useCallback(
     async (keys: string[], enabled: boolean) => {
       const result = await setEnabled(keys, enabled);
-      if (result.ok) return;
+      if (result.ok) {
+        // Saved, but an old bundle still keeps it off for new chats: the switch
+        // reads off again, and this says why. Not an error, so not red.
+        if (result.notApplied) {
+          toastInfo({ title: SKILL_LIST_COPY.keptOffTitle, msg: result.notApplied });
+        }
+        return;
+      }
       // The reason travels back with the result rather than through hook
       // state, which this callback's captured render would have read stale.
       toastService.error({
@@ -300,6 +323,8 @@ export function useSkillPicker(sessionId: string | null, { open }: { open: boole
           }
         : null,
     emptyText,
+    movedNotice: movedChoicesNotice(catalog),
+    keptOffNotice: sessionId ? null : keptOffNotice(catalog),
     // In a chat, not before its catalog has answered: until then every row
     // would read as missing.
     contexts:
@@ -342,27 +367,51 @@ export function SkillsPanel({
       emptyText={onlyContextsMatch ? null : picker.emptyText}
       inputRef={inputRef}
       trailing={
-        showContexts ? (
-          <PickerDisclosure
-            data-testid="tools-builtin-contexts"
-            label={SKILLS_COPY.contextsLabel}
-            summary={SKILLS_COPY.contextsSummary(contexts.onCount)}
-            open={contexts.expanded}
-            onOpenChange={contexts.setExpanded}
-          >
-            {contexts.rows.map((row) => (
-              <PickerRow
-                key={row.context.id}
-                name={row.context.label}
-                checked={row.checked}
-                disabled={row.unavailable}
-                busy={row.busy}
-                onToggle={() => contexts.toggle(row)}
-                note={row.unavailable ? SKILLS_COPY.contextUnavailable : undefined}
-                description={row.context.description}
-              />
-            ))}
-          </PickerDisclosure>
+        showContexts || picker.movedNotice || picker.keptOffNotice ? (
+          <>
+            {picker.movedNotice && (
+              <p
+                data-testid="tools-skills-moved-notice"
+                className="px-2 py-1 text-supporting text-text-muted"
+              >
+                {picker.movedNotice}
+              </p>
+            )}
+            {picker.keptOffNotice && (
+              <div
+                data-testid="tools-skills-kept-off-notice"
+                className="flex min-w-0 items-center px-2 py-1 text-supporting text-text-muted"
+              >
+                <p className="min-w-0">{picker.keptOffNotice}</p>
+                <InfoTip
+                  label={SKILL_LIST_COPY.keptOffTipLabel}
+                  help={SKILL_LIST_COPY.keptOffTip}
+                />
+              </div>
+            )}
+            {showContexts && (
+              <PickerDisclosure
+                data-testid="tools-builtin-contexts"
+                label={SKILLS_COPY.contextsLabel}
+                summary={SKILLS_COPY.contextsSummary(contexts.onCount)}
+                open={contexts.expanded}
+                onOpenChange={contexts.setExpanded}
+              >
+                {contexts.rows.map((row) => (
+                  <PickerRow
+                    key={row.context.id}
+                    name={row.context.label}
+                    checked={row.checked}
+                    disabled={row.unavailable}
+                    busy={row.busy}
+                    onToggle={() => contexts.toggle(row)}
+                    note={row.unavailable ? SKILLS_COPY.contextUnavailable : undefined}
+                    description={row.context.description}
+                  />
+                ))}
+              </PickerDisclosure>
+            )}
+          </>
         ) : undefined
       }
     >
