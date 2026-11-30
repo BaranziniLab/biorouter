@@ -15,8 +15,7 @@
 //!
 //! It refuses the WHOLE archive, before any entry is read or written:
 //!
-//! - when the archive's layout is not the one plain layout every zip reader
-//!   reads the same way ([`check_layout`]: bytes before or after the archive,
+//! - when the archive's local records do not fill the space before its directory ([`check_layout`]: bytes before or after the archive,
 //!   a second central directory, zip64, a local header that disagrees with
 //!   its central header, an Info-ZIP Unicode path). zip 0.6 found the central
 //!   directory by its position and adm-zip by the offset the archive records,
@@ -71,6 +70,12 @@ use anyhow::{bail, Context, Result};
 /// number.
 pub const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 
+const MAX_ENTRIES: usize = 8192;
+const MAX_PATH_NODES: usize = 16384;
+const DIRECTORY_CHARGE: u64 = 4096;
+const DATA_DESCRIPTOR: u16 = 1 << 3;
+const DESCRIPTOR_SIGNATURE: u32 = 0x0807_4b50;
+
 /// The Unix file type bits of a mode.
 pub const S_IFMT: u32 = 0o170000;
 /// A regular file.
@@ -117,6 +122,7 @@ const EXTRA_UNICODE_PATH: u16 = 0x7075;
 pub enum RefusalCode {
     /// The archive's layout, before any name is read.
     Layout,
+    StructureLimit,
     LongName,
     NotUtf8,
     EmptyName,
@@ -146,6 +152,7 @@ impl RefusalCode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Layout => "layout",
+            Self::StructureLimit => "structure-limit",
             Self::LongName => "long-name",
             Self::NotUtf8 => "not-utf8",
             Self::EmptyName => "empty-name",
@@ -173,7 +180,8 @@ impl RefusalCode {
 
     fn reason(self) -> &'static str {
         match self {
-            Self::Layout => "the archive is not laid out the one way every zip reader reads alike",
+            Self::Layout => "the archive has an inconsistent ZIP layout",
+            Self::StructureLimit => "it has too many entries or filesystem paths",
             Self::LongName => "its name is longer than 1024 bytes",
             Self::NotUtf8 => "its name is not UTF-8",
             Self::EmptyName => "its name is empty",
@@ -391,6 +399,17 @@ fn shape_refusal(name: &str, unix_type: Option<u32>) -> Option<RefusalCode> {
 /// rebuilt from its prefix (the old check joined every prefix of every name,
 /// which grew with the square of a name's segment count).
 pub fn check_entry_names(entries: &[EntryName<'_>]) -> Result<Vec<String>, EntryRefusal> {
+    checked_names(entries, MAX_PATH_NODES).map(|(names, _)| names)
+}
+
+fn checked_names(
+    entries: &[EntryName<'_>],
+    max_nodes: usize,
+) -> Result<(Vec<String>, u64), EntryRefusal> {
+    if entries.len() > MAX_ENTRIES {
+        return Err(EntryRefusal::new(RefusalCode::StructureLimit, ""));
+    }
+    let mut directories = 0;
     /// One path the archive names: its raw last segment, whether it is a
     /// folder, whether a folder entry names it, and the entry that named it
     /// first.
@@ -445,6 +464,12 @@ pub fn check_entry_names(entries: &[EntryName<'_>]) -> Result<Vec<String>, Entry
                     parent = found;
                 }
                 None => {
+                    if nodes.len() >= max_nodes {
+                        return Err(EntryRefusal::new(RefusalCode::StructureLimit, name));
+                    }
+                    if !is_last || is_dir {
+                        directories += 1;
+                    }
                     nodes.push(Node {
                         spelling: (*segment).to_owned(),
                         folder: !is_last || is_dir,
@@ -458,13 +483,14 @@ pub fn check_entry_names(entries: &[EntryName<'_>]) -> Result<Vec<String>, Entry
         }
         names.push(name.to_owned());
     }
-    Ok(names)
+    Ok((names, directories))
 }
 
 /// One entry as the archive's layout records it: what its central header says,
 /// and where its data starts.
 #[derive(Debug, Clone)]
 struct LaidOutEntry {
+    central_offset: usize,
     name: Vec<u8>,
     /// The high byte of "version made by".
     system: u8,
@@ -499,7 +525,7 @@ fn u32_at(bytes: &[u8], at: usize) -> u32 {
 }
 
 /// The records of one extra field, judged: each record fits inside the field
-/// (fewer than 4 bytes left over is padding), and none is zip64 or an Info-ZIP
+/// and consumes it completely, and none is zip64 or an Info-ZIP
 /// Unicode path.
 fn extra_field_refusal(extra: &[u8]) -> Option<&'static str> {
     let mut at = 0;
@@ -520,7 +546,7 @@ fn extra_field_refusal(extra: &[u8]) -> Option<&'static str> {
         }
         at += 4 + size;
     }
-    None
+    (at != extra.len()).then_some("an extra field has an incomplete record header")
 }
 
 /// The whole archive's layout refusal, which names no entry.
@@ -529,14 +555,16 @@ fn whole_layout(detail: &'static str) -> EntryRefusal {
 }
 
 /// THE layout check (the first line of the shared table's rule), over the
-/// archive's bytes, before any name is read: the one plain layout every zip
-/// reader reads alike, or a [`RefusalCode::Layout`] refusal. The desktop's
-/// `checkZipLayout` makes the same checks in the same order, in the same three
-/// stages: the end record, the central directory, the local headers.
+/// archive's bytes before any entry data is read. The desktop checks the same
+/// end record, central directory, local headers and boundaries between records.
 fn check_layout(bytes: &[u8]) -> Result<Vec<LaidOutEntry>, EntryRefusal> {
     let (end, total, directory_offset) = end_record(bytes)?;
+    if usize::from(total) > MAX_ENTRIES {
+        return Err(EntryRefusal::new(RefusalCode::StructureLimit, ""));
+    }
     let mut entries = central_headers(bytes, end, total, directory_offset)?;
     check_local_headers(bytes, directory_offset, &mut entries)?;
+    check_record_boundaries(bytes, directory_offset, &entries)?;
     Ok(entries)
 }
 
@@ -616,6 +644,7 @@ fn central_headers(
         let name = &bytes[at + CENTRAL_LEN..at + CENTRAL_LEN + name_len];
         let extra = &bytes[at + CENTRAL_LEN + name_len..at + CENTRAL_LEN + name_len + extra_len];
         let entry = LaidOutEntry {
+            central_offset: at,
             name: name.to_vec(),
             system: bytes[at + 5],
             flags: u16_at(bytes, at + 8),
@@ -691,6 +720,24 @@ fn check_local_headers(
                 "an entry's local header records another compression method",
             ));
         }
+        let central = entry.central_offset;
+        let descriptor = entry.flags & DATA_DESCRIPTOR != 0;
+        let local_values = [
+            (14, entry.crc),
+            (18, entry.compressed_size),
+            (22, entry.uncompressed_size),
+        ];
+        if bytes[local + 4..local + 14] != bytes[central + 6..central + 16]
+            || local_values.iter().any(|&(at, expected)| {
+                let value = u32_at(bytes, local + at);
+                value != expected && !(descriptor && value == 0)
+            })
+        {
+            return Err(EntryRefusal::layout(
+                name,
+                "the local and central header fields disagree",
+            ));
+        }
         let local_extra = &bytes[local + LOCAL_LEN + local_name_len..data_start];
         if let Some(detail) = extra_field_refusal(local_extra) {
             return Err(EntryRefusal::layout(name, detail));
@@ -706,11 +753,65 @@ fn check_local_headers(
     Ok(())
 }
 
+/// In physical order the local records, including any data descriptors, must
+/// fill the whole interval before the directory. Central directory order may differ.
+fn check_record_boundaries(
+    bytes: &[u8],
+    directory_offset: usize,
+    entries: &[LaidOutEntry],
+) -> Result<(), EntryRefusal> {
+    let mut physical: Vec<_> = entries.iter().collect();
+    physical.sort_unstable_by_key(|entry| entry.local_offset);
+    if physical
+        .first()
+        .map_or(directory_offset, |entry| entry.local_offset as usize)
+        != 0
+    {
+        return Err(whole_layout(
+            "the first local record does not start at offset zero",
+        ));
+    }
+    for (index, entry) in physical.iter().enumerate() {
+        let end = physical
+            .get(index + 1)
+            .map_or(directory_offset, |next| next.local_offset as usize);
+        let data_end = entry.data_start + entry.compressed_size as usize;
+        if entry.flags & DATA_DESCRIPTOR == 0 {
+            if data_end != end {
+                return Err(EntryRefusal::layout(
+                    &entry.name,
+                    "the local records are not contiguous",
+                ));
+            }
+            continue;
+        }
+        let descriptor = match end.checked_sub(data_end) {
+            Some(12) => data_end,
+            Some(16) if u32_at(bytes, data_end) == DESCRIPTOR_SIGNATURE => data_end + 4,
+            _ => {
+                return Err(EntryRefusal::layout(
+                    &entry.name,
+                    "an entry has an invalid data descriptor",
+                ))
+            }
+        };
+        if u32_at(bytes, descriptor) != entry.crc
+            || u32_at(bytes, descriptor + 4) != entry.compressed_size
+            || u32_at(bytes, descriptor + 8) != entry.uncompressed_size
+        {
+            return Err(EntryRefusal::layout(
+                &entry.name,
+                "an entry's data descriptor disagrees with its central header",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A deflate stream's bytes, inflated to its end: more than `budget` bytes is
 /// [`RefusalCode::TooLarge`], measured while inflating; input that ends before
 /// the stream does, or that does not inflate, is [`RefusalCode::Unreadable`].
-/// Bytes after the stream's end are ignored, as zlib ignores them. The
-/// desktop's `inflateRawSync` call does the same.
+/// A stream must consume exactly the compressed bytes its entry claims.
 fn inflate(compressed: &[u8], budget: u64) -> Result<Vec<u8>, RefusalCode> {
     use flate2::{Decompress, FlushDecompress, Status};
     let limit = budget.saturating_add(1);
@@ -731,6 +832,9 @@ fn inflate(compressed: &[u8], budget: u64) -> Result<Vec<u8>, RefusalCode> {
             .decompress_vec(&compressed[consumed..], &mut out, FlushDecompress::Finish)
             .map_err(|_| RefusalCode::Unreadable)?;
         if status == Status::StreamEnd {
+            if inflater.total_in() != compressed.len() as u64 {
+                return Err(RefusalCode::Unreadable);
+            }
             break;
         }
         let stalled = (inflater.total_in(), inflater.total_out()) == before;
@@ -806,7 +910,7 @@ impl CheckedArchive {
                 unix_type: entry.unix_type(),
             })
             .collect();
-        let names = check_entry_names(&views)?;
+        let (names, directories) = checked_names(&views, MAX_PATH_NODES)?;
 
         // Before any entry's data is read: only plain entries, stored or
         // deflated, which both readers inflate the same way.
@@ -819,38 +923,32 @@ impl CheckedArchive {
             }
         }
 
-        let mut budget = max_bytes;
+        let mut budget = max_bytes
+            .checked_sub(directories * DIRECTORY_CHARGE)
+            .ok_or_else(|| EntryRefusal::new(RefusalCode::TooLarge, ""))?;
         let mut entries = Vec::with_capacity(names.len());
         for (name, entry) in names.into_iter().zip(&laid_out) {
             let is_dir = name.ends_with('/');
-            let mut data = Vec::new();
-            if !is_dir {
-                let refuse = |code| EntryRefusal::new(code, &name);
-                let compressed =
-                    &bytes[entry.data_start..entry.data_start + entry.compressed_size as usize];
-                if entry.method == METHOD_STORED {
-                    if compressed.len() as u64 > budget {
-                        return Err(refuse(RefusalCode::TooLarge).into());
-                    }
-                    if entry.compressed_size != entry.uncompressed_size {
-                        return Err(refuse(RefusalCode::Unreadable).into());
-                    }
-                    data = compressed.to_vec();
-                } else {
-                    // Measured while inflating, never taken from the size the
-                    // entry declares, and inflated to the stream's end.
-                    data = inflate(compressed, budget).map_err(refuse)?;
-                    if data.len() as u64 != u64::from(entry.uncompressed_size) {
-                        return Err(refuse(RefusalCode::Unreadable).into());
-                    }
+            let refuse = |code| EntryRefusal::new(code, &name);
+            let compressed =
+                &bytes[entry.data_start..entry.data_start + entry.compressed_size as usize];
+            let data = if entry.method == METHOD_STORED {
+                if compressed.len() as u64 > budget {
+                    return Err(refuse(RefusalCode::TooLarge).into());
                 }
-                let mut crc = flate2::Crc::new();
-                crc.update(&data);
-                if crc.sum() != entry.crc {
-                    return Err(refuse(RefusalCode::Unreadable).into());
-                }
-                budget -= data.len() as u64;
+                compressed.to_vec()
+            } else {
+                inflate(compressed, budget).map_err(refuse)?
+            };
+            let mut crc = flate2::Crc::new();
+            crc.update(&data);
+            if data.len() as u64 != u64::from(entry.uncompressed_size)
+                || crc.sum() != entry.crc
+                || (is_dir && !data.is_empty())
+            {
+                return Err(refuse(RefusalCode::Unreadable).into());
             }
+            budget -= data.len() as u64;
             entries.push(ArchiveEntry { name, is_dir, data });
         }
         Ok(Self { entries })
@@ -1216,8 +1314,8 @@ mod tests {
 
     /// The number of cases and archives the shared table holds. Both suites pin
     /// the same two numbers, so a case deleted from the table fails both.
-    const TABLE_CASES: usize = 73;
-    const TABLE_ARCHIVES: usize = 25;
+    const TABLE_CASES: usize = 75;
+    const TABLE_ARCHIVES: usize = 75;
 
     #[derive(serde::Deserialize)]
     struct ArchiveCase {
@@ -1234,6 +1332,7 @@ mod tests {
     struct Case {
         label: String,
         entries: Vec<CaseEntry>,
+        max_nodes: Option<usize>,
         refused: Option<CaseRefusal>,
     }
 
@@ -1320,7 +1419,7 @@ mod tests {
     #[test]
     fn every_case_of_the_shared_table() {
         let table: Table = serde_json::from_str(include_str!("archive_entry_cases.json")).unwrap();
-        assert_eq!(table.version, 2);
+        assert_eq!(table.version, 3);
         assert_eq!(table.cases.len(), TABLE_CASES, "the table's cases changed");
         assert_eq!(
             table.archives.len(),
@@ -1341,7 +1440,8 @@ mod tests {
                     unix_type: *kind,
                 })
                 .collect();
-            let result = check_entry_names(&views);
+            let result = checked_names(&views, case.max_nodes.unwrap_or(MAX_PATH_NODES))
+                .map(|(names, _)| names);
             if let Ok(names) = &result {
                 assert_eq!(names.len(), case.entries.len(), "{}", case.label);
             }

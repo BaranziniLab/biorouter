@@ -22,6 +22,7 @@ pub mod archive;
 pub mod brxt;
 pub mod claim;
 pub mod credentials;
+pub mod removal;
 pub mod transaction;
 
 pub use brxt::{BrxtBundle, BrxtEnvVar, BrxtManifest, BundledSkill};

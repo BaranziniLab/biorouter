@@ -1,8 +1,10 @@
 {
-  "version": 2,
+  "version": 3,
+  "deflate_conformance_source": "Mark Adler, zlib v1.3.1, test/infcover.c (zlib license): https://github.com/madler/zlib/blob/v1.3.1/test/infcover.c",
   "about": "The one archive entry rule every Biorouter extension installer applies, and the cases that pin its two implementations together: check_layout and check_entry_names in crates/biorouter/src/extension_install/archive.rs, and checkZipLayout and checkZipEntryNames in ui/desktop/src/utils/safeZip.ts. Both readers parse an archive from its bytes by the same steps (CheckedArchive::from_bytes, readCheckedZip). Both test suites read this file and pin its number of cases and archives. Change a case only together with both implementations.",
   "rule": [
-    "First the archive's layout is checked over its bytes, before any name or data is read (layout): the end of central directory record is the last thing in the file (the nearest one to the end, and its comment ends the file exactly); it is on disk 0 with every entry on disk 0; it is not zip64 (no zip64 locator before it, no 0xFFFF or 0xFFFFFFFF field, here or in any entry); the central directory ends exactly where the end record starts (its offset plus its size is the end record's position, so no bytes before the archive shift it and no second directory hides behind it); its headers fill it exactly, one per entry; every header's extra field is well formed and holds no zip64 (0x0001) or Info-ZIP Unicode path (0x7075) record; and every entry's local header lies before the central directory, names the same bytes and the same method as its central header, and its data ends before the central directory. Any other layout is read differently by different zip readers.",
+    "The ZIP end record and its comment end the file. The single-disk central directory exactly fills the interval before it and has one header per entry. Valid extra fields contain complete records and carry neither ZIP64 nor an alternate Unicode path. In physical order, local records start at byte zero and exactly fill the interval before the central directory. Local and central names, versions, flags, timestamps, methods, checksums and sizes agree. With flag 3 set the local checksum and sizes may be zero and a matching signed or unsigned data descriptor must follow the data.",
+    "structure-limit: at most 8192 entries and 16384 distinct path nodes, counting both files and implicit or explicit directories. A distinct directory costs 4096 bytes of the extraction budget.",
     "Then the entries are judged in archive order, each by the checks below in this order, and the first refusal refuses the whole archive before any entry is read or written.",
     "long-name: the entry's raw name is longer than 1024 bytes. Checked before anything else reads the name, so no later check does work that grows with a hostile name's length.",
     "not-utf8: the raw name is not valid UTF-8.",
@@ -24,7 +26,7 @@
     "not-regular: the entry records a Unix file type (made by Unix, external attributes not 0, type bits not 0) other than a regular file or a folder: a symbolic link, a device, a pipe or a socket.",
     "duplicate: the entry names a path that an earlier entry already names on a case-insensitive disk. A segment is folded by ASCII lower case (A to Z become a to z, nothing else changes). Every path an archive names counts (each entry's own path and each folder above it): a file named twice, a folder entry named twice, a file and a folder of one path, or one path spelled two ways (different raw spellings that fold equal) are each refused, naming the earlier entry.",
     "not-regular reads the Unix file type when the central header's 'version made by' system is Unix (3) or OS X (19), the two systems that store a Unix mode in the high 16 bits of the external attributes. Any other system's attributes carry no Unix type, and its entries are files or folders by their names.",
-    "The reader: after the rule passes for every entry, each entry in archive order is refused when it is encrypted (bit 0 of the central header's flags: encrypted) or stored by a method other than stored (0) or deflate (8) (unsupported-method), before any entry's data is read. Then each file's bytes are read from its central header's compressed size, measured while inflating and never taken from the size the archive declares: past the archive's byte limit is too-large. A deflate stream that does not reach its end within the entry's bytes (bytes after the end are ignored), data that does not inflate, a stored entry whose two sizes differ, data whose length is not the declared size, or data that does not match the central header's CRC-32 is unreadable.",
+    "Each entry uses stored or deflate compression and has no encryption flag. Read every stream to the end of its declared compressed data and verify the extracted size and CRC-32. File data and the folder allocation must fit the byte budget. Folders expand to zero bytes.",
     "The 'archives' below are real zip files (base64) that both readers open, so the layout check and the bytes-to-names half are pinned as well as the rule."
   ],
   "cases": [
@@ -432,6 +434,18 @@
       "label": "a C1 control character is outside ASCII",
       "entries": [{ "name": "src/a\u0085b.py" }],
       "refused": { "code": "non-ascii", "entry": "src/a\u0085b.py" }
+    },
+    {
+      "label": "two files sharing an implicit parent fit exactly three path nodes",
+      "max_nodes": 3,
+      "entries": [{"name": "notes/a"}, {"name": "notes/b"}],
+      "refused": null
+    },
+    {
+      "label": "an implicit parent counts toward the path node limit",
+      "max_nodes": 2,
+      "entries": [{"name": "notes/a"}, {"name": "notes/b"}],
+      "refused": {"code": "structure-limit", "entry": "notes/b"}
     }
   ],
   "archives": [
@@ -502,11 +516,7 @@
     {
       "label": "bytes before the archive with every offset moved, as a self-extracting archive carries them",
       "zip_base64": "IyEvYmluL3NoCmV4aXQgMAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAACAAAACEA2ADKZREAAAAPAAAACwAAAHNyYy9tYWluLnB5KyjKzCvRUM9IzcnJV9fkAgBQSwECFAMUAAAAAAAAACEAu6tWjhIAAAASAAAADQAAAAAAAAAAAAAApIFRAAAAbWFuaWZlc3QuanNvblBLAQIUAxQAAAAIAAAAIQDYAMplEQAAAA8AAAALAAAAAAAAAAAAAACkgY4AAABzcmMvbWFpbi5weVBLBQYAAAAAAgACAHQAAADIAAAAAAA=",
-      "refused": null,
-      "files": {
-        "manifest.json": 18,
-        "src/main.py": 15
-      }
+      "refused": {"code": "layout"}
     },
     {
       "label": "two central directories, the end record naming one and sitting after the other",
@@ -560,10 +570,7 @@
     {
       "label": "a deflate stream followed by bytes inside its entry",
       "zip_base64": "UEsDBBQAAAAIAAAAIQC7q1aOHAAAABIAAAANAAAAbWFuaWZlc3QuanNvbqtWykvMTVWyUkrLrCgpLUpVqgUAVFJBSUxJTkdQSwECFAMUAAAACAAAACEAu6tWjhwAAAASAAAADQAAAAAAAAAAAAAApIEAAAAAbWFuaWZlc3QuanNvblBLBQYAAAAAAQABADsAAABHAAAAAAA=",
-      "refused": null,
-      "files": {
-        "manifest.json": 18
-      }
+      "refused": {"code": "unreadable"}
     },
     {
       "label": "a stored entry whose two sizes differ",
@@ -579,6 +586,265 @@
       "label": "a name of 1025 bytes",
       "zip_base64": "UEsDBBQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAbWFuaWZlc3QuanNvbnsibmFtZSI6ImZpeHR1cmUifVBLAwQUAAAAAAAAACEAgxbcjAEAAAABAAAAAQQAAGEvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYWJjeFBLAQIUAxQAAAAAAAAAIQC7q1aOEgAAABIAAAANAAAAAAAAAAAAAACkgQAAAABtYW5pZmVzdC5qc29uUEsBAhQDFAAAAAAAAAAhAIMW3IwBAAAAAQAAAAEEAAAAAAAAAAAAAKSBPQAAAGEvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYS9hL2EvYWJjUEsFBgAAAAACAAIAagQAAF0EAAAAAA==",
       "refused": { "code": "long-name", "entry": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/abc" }
+    },
+    {
+      "label": "empty archive",
+      "zip_base64": "UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "refused": null,
+      "files": {}
+    },
+    {
+      "label": "incomplete end record",
+      "zip_base64": "UEsFBgAAAAAAAAAAAAAAAAAAAAAA",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "unrecognized end signature",
+      "zip_base64": "IEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "disk index",
+      "zip_base64": "UEsFBgEAAAAAAAAAAAAAAAAAAAAAAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "directory disk",
+      "zip_base64": "UEsFBgAAAQAAAAAAAAAAAAAAAAAAAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "per-disk count",
+      "zip_base64": "UEsFBgAAAAABAAAAAAAAAAAAAAAAAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "incomplete comment",
+      "zip_base64": "UEsFBgAAAAAAAAAAAAAAAAAAAAABAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "end sentinel in field 8",
+      "zip_base64": "UEsFBgAAAAD//wAAAAAAAAAAAAAAAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "end sentinel in field 10",
+      "zip_base64": "UEsFBgAAAAAAAP//AAAAAAAAAAAAAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "end sentinel in field 12",
+      "zip_base64": "UEsFBgAAAAAAAAAA/////wAAAAAAAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "end sentinel in field 16",
+      "zip_base64": "UEsFBgAAAAAAAAAAAAAAAP////8AAA==",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "directory has fewer records than declared",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAgACADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "directory has more records than declared",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAAAAADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "directory title length exceeds its record",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAyAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "entry count exceeds the installer limit",
+      "zip_base64": "UEsFBgAAAAABIAEgAAAAAAAAAAAAAA==",
+      "refused": {"code": "structure-limit"}
+    },
+    {
+      "label": "central sentinel in field 20",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPY/////wIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "central sentinel in field 24",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAP////8IAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "central sentinel in field 42",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAf////9ub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "central sentinel in field 34",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAD//wAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "entry on a different disk",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAABAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "unrecognized local signature",
+      "zip_base64": "IEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "incomplete local name",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAABQAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "local data exceeds directory offset",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAwAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAwAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "local header has a different version",
+      "zip_base64": "UEsDBBUAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "local header has a different flag",
+      "zip_base64": "UEsDBBQAAQAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "local header has a different timestamp",
+      "zip_base64": "UEsDBBQAAAAAAAEAAACsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "local header has a different checksum",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQAAAAAAAgAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "local header has a different stored size",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAAAAAAIAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "local header has a different expanded size",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAAAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "zip64 extra record",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAQAbm90ZS50eHQ0EgAAaGlQSwECFAMUAAAAAAAAACEArCqT2AIAAAACAAAACAAEAAAAAAAAAAAAgAEAAAAAbm90ZS50eHQBAAAAUEsFBgAAAAABAAEAOgAAACwAAAAAAA==",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "truncated extra record header",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAQAbm90ZS50eHQ0EgAAaGlQSwECFAMUAAAAAAAAACEArCqT2AIAAAACAAAACAADAAAAAAAAAAAAgAEAAAAAbm90ZS50eHQ0EgAAUEsFBgAAAAABAAEAOgAAACwAAAAAAA==",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "extra record longer than its field",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAQAbm90ZS50eHQ0EgAAaGlQSwECFAMUAAAAAAAAACEArCqT2AIAAAACAAAACAAEAAAAAAAAAAAAgAEAAAAAbm90ZS50eHQ0EgEAUEsFBgAAAAABAAEAOgAAACwAAAAAAA==",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "one padding byte before the directory",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAbm90ZS50eHRoaSBQSwECFAMUAAAAAAAAACEArCqT2AIAAAACAAAACAAAAAAAAAAAAAAAgAEAAAAAbm90ZS50eHRQSwUGAAAAAAEAAQA2AAAAKQAAAAAA",
+      "refused": {"code": "layout"}
+    },
+    {
+      "label": "verified data descriptor without a signature",
+      "zip_base64": "UEsDBBQACAAAAAAAIQAAAAAAAAAAAAAAAAAIAAAAbm90ZS50eHRoaawqk9gCAAAAAgAAAFBLAQIUAxQACAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAA0AAAAAAA=",
+      "refused": null,
+      "files": {"note.txt": 2}
+    },
+    {
+      "label": "verified data descriptor with a signature",
+      "zip_base64": "UEsDBBQACAAAAAAAIQAAAAAAAAAAAAAAAAAIAAAAbm90ZS50eHRoaVBLBwisKpPYAgAAAAIAAABQSwECFAMUAAgAAAAAACEArCqT2AIAAAACAAAACAAAAAAAAAAAAAAAgAEAAAAAbm90ZS50eHRQSwUGAAAAAAEAAQA2AAAAOAAAAAAA",
+      "refused": null,
+      "files": {"note.txt": 2}
+    },
+    {
+      "label": "data descriptor with an incomplete checksum",
+      "zip_base64": "UEsDBBQACAAAAAAAIQAAAAAAAAAAAAAAAAAIAAAAbm90ZS50eHRoaQAAAAAAAAAAAAAAAAAAAABQSwECFAMUAAgAAAAAACEArCqT2AIAAAACAAAACAAAAAAAAAAAAAAAgAEAAAAAbm90ZS50eHRQSwUGAAAAAAEAAQA2AAAAOAAAAAAA",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "data descriptor does not match sizes",
+      "zip_base64": "UEsDBBQACAAAAAAAIQAAAAAAAAAAAAAAAAAIAAAAbm90ZS50eHRoaVBLBwisKpPYAgAAAAIAAAFQSwECFAMUAAgAAAAAACEArCqT2AIAAAACAAAACAAAAAAAAAAAAAAAgAEAAAAAbm90ZS50eHRQSwUGAAAAAAEAAQA2AAAAOAAAAAAA",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "data descriptor is missing",
+      "zip_base64": "UEsDBBQACAAAAAAAIQAAAAAAAAAAAAAAAAAIAAAAbm90ZS50eHRoaVBLAQIUAxQACAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAAoAAAAAAA=",
+      "refused": {"code": "layout", "entry": "note.txt"}
+    },
+    {
+      "label": "an implicit folder consumes the folder budget",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQAAAAAAAAAAAAAAAAAHAAAAbm90ZXMvYVBLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAAHAAAAAAAAAAAAAACAAQAAAABub3Rlcy9hUEsFBgAAAAABAAEANQAAACUAAAAAAA==",
+      "refused": {"code": "too-large"},
+      "max_bytes": 1
+    },
+    {
+      "label": "an explicit shared parent is charged once",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQAAAAAAAAAAAAAAAAAGAAAAbm90ZXMvUEsDBBQAAAAAAAAAIQCDFtyMAQAAAAEAAAAHAAAAbm90ZXMvYXhQSwMEFAAAAAAAAAAhABUm2/sBAAAAAQAAAAcAAABub3Rlcy9ieVBLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAAGAAAAAAAAAAAAAACAAQAAAABub3Rlcy9QSwECFAMUAAAAAAAAACEAgxbcjAEAAAABAAAABwAAAAAAAAAAAAAAgAEkAAAAbm90ZXMvYVBLAQIUAxQAAAAAAAAAIQAVJtv7AQAAAAEAAAAHAAAAAAAAAAAAAACAAUoAAABub3Rlcy9iUEsFBgAAAAADAAMAngAAAHAAAAAAAA==",
+      "refused": null,
+      "files": {"notes/a": 1, "notes/b": 1},
+      "max_bytes": 4098
+    },
+    {
+      "label": "a folder with file data",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCDFtyMAQAAAAEAAAAGAAAAbm90ZXMveFBLAQIUAxQAAAAAAAAAIQCDFtyMAQAAAAEAAAAGAAAAAAAAAAAAAACAAQAAAABub3Rlcy9QSwUGAAAAAAEAAQA0AAAAJQAAAAAA",
+      "refused": {"code": "unreadable", "entry": "notes/"}
+    },
+    {
+      "label": "a folder carrying an empty deflate stream",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQAAAAAAAgAAAAAAAAAGAAAAbm90ZXMvAwBQSwECFAMUAAAACAAAACEAAAAAAAIAAAAAAAAABgAAAAAAAAAAAAAAgAEAAAAAbm90ZXMvUEsFBgAAAAABAAEANAAAACYAAAAAAA==",
+      "refused": null,
+      "files": {}
+    },
+    {
+      "label": "an ordinary local-only extra record",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQCDFtyMAQAAAAEAAAAIAAQAbm90ZS50eHQ0EgAAeFBLAQIUAxQAAAAAAAAAIQCDFtyMAQAAAAEAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAArAAAAAAA=",
+      "refused": null,
+      "files": {"note.txt": 1}
+    },
+    {
+      "label": "central directory entries in a different physical order",
+      "zip_base64": "UEsDBBQAAAAAAAAAIQAAAAAAAAAAAAAAAAAFAAAAYS50eHRQSwMEFAAAAAAAAAAhAAAAAAAAAAAAAAAAAAUAAABiLnR4dFBLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAAFAAAAAAAAAAAAAACAASMAAABiLnR4dFBLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAAFAAAAAAAAAAAAAACAAQAAAABhLnR4dFBLBQYAAAAAAgACAGYAAABGAAAAAAA=",
+      "refused": null,
+      "files": {"a.txt": 0, "b.txt": 0}
+    },
+    {
+      "label": "deflate conformance: invalid stored block lengths",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQAAAAAABQAAAAAAAAAIAAAAbm90ZS50eHQAAAAAAFBLAQIUAxQAAAAIAAAAIQAAAAAABQAAAAAAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAArAAAAAAA=",
+      "refused": {"code": "unreadable", "entry": "note.txt"}
+    },
+    {
+      "label": "deflate conformance: invalid block type",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQAAAAAAAQAAAAAAAAAIAAAAbm90ZS50eHQGUEsBAhQDFAAAAAgAAAAhAAAAAAABAAAAAAAAAAgAAAAAAAAAAAAAAIABAAAAAG5vdGUudHh0UEsFBgAAAAABAAEANgAAACcAAAAAAA==",
+      "refused": {"code": "unreadable", "entry": "note.txt"}
+    },
+    {
+      "label": "deflate conformance: invalid literal/lengths set",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQAAAAAADgAAAAAAAAAIAAAAbm90ZS50eHQEgEmSJEmSJHH//5MRAFBLAQIUAxQAAAAIAAAAIQAAAAAADgAAAAAAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAA0AAAAAAA=",
+      "refused": {"code": "unreadable", "entry": "note.txt"}
+    },
+    {
+      "label": "deflate conformance: invalid literal/length code",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQAAAAAADgAAAAAAAAAIAAAAbm90ZS50eHQEwIEIAAAAACB/6wsAAFBLAQIUAxQAAAAIAAAAIQAAAAAADgAAAAAAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAA0AAAAAAA=",
+      "refused": {"code": "unreadable", "entry": "note.txt"}
+    },
+    {
+      "label": "deflate conformance: invalid distance code",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQAAAAAABAAAAAAAAAAIAAAAbm90ZS50eHQCfv//UEsBAhQDFAAAAAgAAAAhAAAAAAAEAAAAAAAAAAgAAAAAAAAAAAAAAIABAAAAAG5vdGUudHh0UEsFBgAAAAABAAEANgAAACoAAAAAAA==",
+      "refused": {"code": "unreadable", "entry": "note.txt"}
+    },
+    {
+      "label": "deflate conformance: invalid distance too far back",
+      "zip_base64": "UEsDBBQAAAAIAAAAIQAAAAAADQAAAAAAAAAIAAAAbm90ZS50eHQMwIEAAAAAAJD/awQAUEsBAhQDFAAAAAgAAAAhAAAAAAANAAAAAAAAAAgAAAAAAAAAAAAAAIABAAAAAG5vdGUudHh0UEsFBgAAAAABAAEANgAAADMAAAAAAA==",
+      "refused": {"code": "unreadable", "entry": "note.txt"}
     }
   ]
 }

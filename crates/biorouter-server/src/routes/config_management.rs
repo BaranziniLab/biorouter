@@ -2,7 +2,7 @@ use crate::routes::utils::{check_provider_configured, provider_readiness, Provid
 use crate::state::AppState;
 use axum::routing::put;
 use axum::{
-    extract::Path,
+    extract::{Path, State},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -1310,7 +1310,7 @@ pub async fn read_config(
     )
 )]
 pub async fn get_extensions() -> Result<Json<ExtensionResponse>, StatusCode> {
-    let extensions = biorouter::config::get_all_extensions();
+    let extensions = biorouter::config::extensions::extension_management_entries();
     let warnings = biorouter::config::get_warnings();
     Ok(Json(ExtensionResponse {
         extensions,
@@ -1358,9 +1358,20 @@ pub async fn add_extension(
         (status = 500, description = "Internal server error")
     )
 )]
-pub async fn remove_extension(Path(name): Path<String>) -> Result<Json<String>, StatusCode> {
-    let key = biorouter::config::extensions::name_to_key(&name);
-    biorouter::config::remove_extension(&key);
+pub async fn remove_extension(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<Json<String>, StatusCode> {
+    biorouter::extension_install::removal::remove_configured_extension(
+        &name,
+        state.session_manager(),
+        false,
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "Extension removal failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     Ok(Json(format!(
         "Removed extension {}. Saved credentials were retained and may be reused on reinstall.",
         name

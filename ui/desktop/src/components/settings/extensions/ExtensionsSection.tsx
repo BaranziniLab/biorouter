@@ -318,29 +318,28 @@ export default function ExtensionsSection({
 
     // Detect .brxt-installed extensions by their --directory arg pointing to extensions/
     const config = extensionsList.find((e) => e.name === name);
-    const isBrxtInstalled =
-      config?.type === 'stdio' &&
-      Array.isArray(config.args) &&
-      config.args[0] === 'uv' &&
-      config.args[1] === 'run' &&
-      config.args[2] === '--directory' &&
-      typeof config.args[3] === 'string' &&
-      config.args[3].includes('biorouter/extensions/');
+    const args = config?.type === 'stdio' && Array.isArray(config.args) ? config.args : [];
+    const uvArgs =
+      config?.type === 'stdio' && config.cmd === 'uv'
+        ? args
+        : args[0] === 'uv'
+          ? args.slice(1)
+          : [];
+    const directory = uvArgs.indexOf('--directory');
+    const installDir = directory > 0 ? uvArgs[directory + 1]?.replace(/\\/g, '/') : undefined;
+    const isBrxtInstalled = uvArgs[0] === 'run' && installDir?.endsWith(`/extensions/${name}`);
 
     try {
-      if (isBrxtInstalled) {
-        const uninstallResult = await window.electron.uninstallBrxtExtension(name);
-        if ('error' in uninstallResult) {
-          toastService.error({
-            title: name,
-            msg: `Failed to remove extension files: ${uninstallResult.error}`,
-          });
-          return;
-        }
-      }
       await deleteExtension({
         name,
-        removeFromConfig: removeExtension,
+        removeFromConfig: async (id) => {
+          if (!isBrxtInstalled) return removeExtension(id);
+          const result = await window.electron.uninstallBrxtExtension(id);
+          if ('error' in result) {
+            toastService.error({ title: name, msg: result.error });
+            throw new Error(result.error);
+          }
+        },
         extensionConfig: config,
       });
     } catch (error) {

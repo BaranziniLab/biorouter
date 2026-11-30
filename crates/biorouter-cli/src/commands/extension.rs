@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Context, Result};
 use biorouter::agents::extension::ExtensionConfig;
-use biorouter::config::extensions::{get_all_extensions, name_to_key, remove_extension};
+use biorouter::config::extensions::{get_all_extensions, name_to_key};
 use biorouter::config::paths::Paths;
 use biorouter::extension_install::{
     claim, BrxtEnvVar, ClaimSource, CredentialPolicy, ExtensionInstallTransaction, InstallClaim,
@@ -494,7 +494,7 @@ fn store_configured_values(
 // ──────────────────────────────────────────────────────────────────────────────
 
 pub async fn handle_list(format: &str) -> Result<()> {
-    let entries = get_all_extensions();
+    let entries = biorouter::config::extensions::extension_management_entries();
 
     if format == "json" {
         let items: Vec<_> = entries
@@ -543,34 +543,24 @@ pub async fn handle_list(format: &str) -> Result<()> {
 // ──────────────────────────────────────────────────────────────────────────────
 
 pub async fn handle_remove(name: String, purge: bool) -> Result<()> {
-    let key = name_to_key(&name);
-    let existed = get_all_extensions()
-        .iter()
-        .any(|e| name_to_key(&e.config.name()) == key);
-    if !existed {
+    if !biorouter::extension_install::removal::remove_configured_extension(
+        &name,
+        &biorouter::session::SessionManager::instance(),
+        purge,
+    )
+    .await?
+    {
         bail!(
             "No extension named '{}'. Run `biorouter extension list`.",
             name
         );
     }
-    remove_extension(&key);
     println!(
         "  {} removed extension {}",
         style("✓").green(),
         style(&name).bold()
     );
 
-    if purge {
-        let dir = extensions_root().join(&name);
-        if dir.starts_with(extensions_root()) && dir.exists() {
-            fs::remove_dir_all(&dir).ok();
-            println!(
-                "  {} purged {}",
-                style("·").dim(),
-                style(dir.display()).dim()
-            );
-        }
-    }
     Ok(())
 }
 

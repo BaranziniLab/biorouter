@@ -77,6 +77,10 @@ fn parsed_extensions_map(raw: Mapping) -> IndexMap<String, ExtensionEntry> {
 }
 
 fn get_extensions_map() -> IndexMap<String, ExtensionEntry> {
+    configured_extensions_map(true)
+}
+
+fn configured_extensions_map(project_renames: bool) -> IndexMap<String, ExtensionEntry> {
     let raw: Mapping = Config::global()
         .get_param(EXTENSIONS_CONFIG_KEY)
         .unwrap_or_else(|err| {
@@ -119,10 +123,12 @@ fn get_extensions_map() -> IndexMap<String, ExtensionEntry> {
     // Also project the idempotent split on reads, including a concurrent pre-migration snapshot.
     migrate_computer_use_capabilities(&mut extensions_map);
     rename_application_drafter(&mut extensions_map);
-    project_renamed_extensions(
-        &mut extensions_map,
-        &crate::extension_install::brxt::extensions_root(),
-    );
+    if project_renames {
+        project_renamed_extensions(
+            &mut extensions_map,
+            &crate::extension_install::brxt::extensions_root(),
+        );
+    }
     inject_builtin_extensions(&mut extensions_map);
     inject_platform_extensions(&mut extensions_map);
     extensions_map
@@ -694,6 +700,31 @@ pub fn set_extension(entry: ExtensionEntry) {
     announce(reason, row);
 }
 
+/// The config the person selected, including a hand-written map key or a
+/// pre-migration entry displayed under its current id.
+pub(crate) fn entry_for_removal(
+    name: &str,
+) -> Result<Option<ExtensionEntry>, super::base::ConfigError> {
+    let raw = match Config::global().get_param::<Mapping>(EXTENSIONS_CONFIG_KEY) {
+        Ok(raw) => raw,
+        Err(super::base::ConfigError::NotFound(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let key = name_to_key(name);
+    let entries = parsed_extensions_map(raw);
+    Ok(entries
+        .values()
+        .find(|entry| entry.config.key() == key)
+        .or_else(|| {
+            if super::extension_renames::rename_touching(&key).is_none() {
+                entries.get(name)
+            } else {
+                None
+            }
+        })
+        .cloned())
+}
+
 pub fn remove_extension(key: &str) {
     use crate::catalog::{CatalogChangeReason, CatalogEntryChange};
     let mut extensions = get_extensions_map();
@@ -733,12 +764,51 @@ pub fn remove_extension_if_matches(
     key: &str,
     expected: &ExtensionEntry,
 ) -> Result<Option<String>, super::base::ConfigError> {
+    remove_if_matches(key, expected, false)
+}
+
+pub(crate) fn remove_stored_extension_if_matches(
+    key: &str,
+    expected: &ExtensionEntry,
+) -> Result<Option<String>, super::base::ConfigError> {
+    remove_if_matches(key, expected, true)
+}
+
+fn remove_if_matches(
+    key: &str,
+    expected: &ExtensionEntry,
+    exact_id: bool,
+) -> Result<Option<String>, super::base::ConfigError> {
     use crate::catalog::{CatalogChangeReason, CatalogEntryChange};
     let expected = expected.clone();
     let removed = Config::global().update_param::<IndexMap<String, ExtensionEntry>, _, _>(
         EXTENSIONS_CONFIG_KEY,
-        |extensions| remove_matching_extension(extensions, key, &expected),
-    )?;
+        |extensions| -> Result<_, super::base::ConfigError> {
+            // While both ids exist, an allow belongs to the selected id only.
+            // Once one row is removed, readers may use either spelling.
+            let Some(stored_key) = stored_key_of(extensions, key, &expected) else {
+                return Ok(None);
+            };
+            let id = extensions[&stored_key].config.key();
+            if exact_id && id != expected.config.key() {
+                return Ok(None);
+            }
+            if let Some(rename) = super::extension_renames::rename_touching(&id) {
+                let other = if id == rename.from {
+                    &rename.to
+                } else {
+                    &rename.from
+                };
+                if extensions
+                    .values()
+                    .any(|entry| entry.config.key() == *other)
+                {
+                    super::PermissionManager::instance().revoke_grants_for_id(&id)?;
+                }
+            }
+            Ok(extensions.shift_remove_entry(&stored_key))
+        },
+    )??;
     let Some((stored_key, removed)) = removed else {
         return Ok(None);
     };
@@ -754,6 +824,7 @@ pub fn remove_extension_if_matches(
     Ok(Some(stored_key))
 }
 
+#[cfg(test)]
 fn remove_matching_extension(
     extensions: &mut IndexMap<String, ExtensionEntry>,
     key: &str,
@@ -957,6 +1028,12 @@ pub(crate) fn set_dictionary_activation_in(
         );
     }
     Ok(())
+}
+
+/// Settings and the removal menu identify the actual stored installation so
+/// a repeated delete cannot select a surviving alias before the next startup migration.
+pub fn extension_management_entries() -> Vec<ExtensionEntry> {
+    configured_extensions_map(false).into_values().collect()
 }
 
 pub fn get_all_extensions() -> Vec<ExtensionEntry> {

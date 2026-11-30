@@ -337,7 +337,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
 
   const removeExtension = useCallback(
     async (name: string) => {
-      await apiRemoveExtension({ path: { name: name } });
+      await apiRemoveExtension({ path: { name }, throwOnError: true });
       await reloadConfigAfterWrite();
       // Refresh extensions list after successful removal
       await refreshExtensions();

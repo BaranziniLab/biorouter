@@ -44,6 +44,7 @@ interface CaseEntry {
 interface Case {
   label: string;
   entries: CaseEntry[];
+  max_nodes?: number;
   refused: { code: string; entry?: string; other?: string } | null;
 }
 
@@ -59,8 +60,8 @@ interface ArchiveCase {
  * The number of cases and archives the shared table holds. The daemon's suite
  * pins the same two numbers, so a case deleted from the table fails both.
  */
-const TABLE_CASES = 73;
-const TABLE_ARCHIVES = 25;
+const TABLE_CASES = 75;
+const TABLE_ARCHIVES = 75;
 
 const UNIX_TYPES: Record<string, number> = {
   file: 0o100000,
@@ -91,7 +92,7 @@ const table = JSON.parse(fs.readFileSync(TABLE, 'utf8')) as {
 
 describe('the one archive entry rule (shared table)', () => {
   it('reads the table version this implementation knows', () => {
-    expect(table.version).toBe(2);
+    expect(table.version).toBe(3);
     expect(table.cases.length).toBe(TABLE_CASES);
     expect(table.archives.length).toBe(TABLE_ARCHIVES);
   });
@@ -99,12 +100,12 @@ describe('the one archive entry rule (shared table)', () => {
   it.each(table.cases.map((c) => [c.label, c] as const))('%s', (_label, testCase) => {
     const entries = testCase.entries.map(rawOf);
     if (testCase.refused === null) {
-      expect(checkZipEntryNames(entries)).toHaveLength(testCase.entries.length);
+      expect(checkZipEntryNames(entries, testCase.max_nodes)).toHaveLength(testCase.entries.length);
       return;
     }
     let refusal: unknown;
     try {
-      checkZipEntryNames(entries);
+      checkZipEntryNames(entries, testCase.max_nodes);
     } catch (err) {
       refusal = err;
     }

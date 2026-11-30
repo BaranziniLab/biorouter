@@ -7039,7 +7039,7 @@ async function buildInstalledEnvironment(installDir: string): Promise<void> {
   throw new Error(`uv sync failed: ${detail}${hint ? `\n\nHint: ${hint}` : ''}`);
 }
 
-ipcMain.handle('brxt:uninstall', async (_event, { extensionName }: { extensionName: string }) => {
+ipcMain.handle('brxt:uninstall', async (event, { extensionName }: { extensionName: string }) => {
   try {
     if (
       !extensionName ||
@@ -7049,19 +7049,19 @@ ipcMain.handle('brxt:uninstall', async (_event, { extensionName }: { extensionNa
     ) {
       return { error: 'Invalid extension name.' };
     }
-    // ⚠ The worst of the #146 sites, and the reason there is now exactly one
-    // resolver: `installDir` is handed straight to a recursive, forced
-    // `rmSync`. Derived from `os.homedir()`, a sandboxed dev build deleted out
-    // of the developer's REAL extensions tree. Resolved once and used for both
-    // the target and the containment base, so the two can never disagree.
-    const extensionsBase = biorouterExtensionsDir();
-    const installDir = path.join(extensionsBase, extensionName);
-    if (!installDir.startsWith(extensionsBase + path.sep)) {
-      return { error: 'Invalid extension name.' };
-    }
-    if (fsSync.existsSync(installDir)) {
-      fsSync.rmSync(installDir, { recursive: true, force: true });
-    }
+    const windowId = BrowserWindow.fromWebContents(event.sender)?.id;
+    const client = windowId === undefined ? undefined : biorouterdClients.get(windowId);
+    if (!client) return { error: 'The extension service is unavailable.' };
+    const { data } = await client.post<
+      { 200: { success?: boolean; error?: string } },
+      unknown,
+      true
+    >({
+      url: '/headless/brxt/uninstall',
+      body: { extensionName },
+      throwOnError: true,
+    });
+    if (data.success !== true) return { error: data.error ?? 'Uninstall failed.' };
     return { success: true as const };
   } catch (err) {
     return { error: `Uninstall failed: ${(err as Error).message}` };

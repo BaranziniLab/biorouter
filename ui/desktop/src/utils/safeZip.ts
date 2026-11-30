@@ -18,7 +18,7 @@ import zlib from 'node:zlib';
  * table, this file and the Rust file together.
  *
  * It refuses the WHOLE archive, before any entry is read or written, when the
- * archive's layout is not the one plain layout every zip reader reads alike
+ * archive's local records do not fill the space before its directory
  * ({@link checkZipLayout}), when any entry's name is not one plain relative
  * ASCII path, when an entry records a Unix file type other than a file or a
  * folder (a symbolic link, a device, a pipe, a socket), or when two entries
@@ -57,6 +57,12 @@ import zlib from 'node:zlib';
 /** The most a bundle may expand to, across all its entries: 256 MiB. The daemon's `MAX_ARCHIVE_BYTES`. */
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
+const MAX_ENTRIES = 8192;
+const MAX_PATH_NODES = 16384;
+const DIRECTORY_CHARGE = 4096;
+const DATA_DESCRIPTOR = 1 << 3;
+const DESCRIPTOR_SIGNATURE = 0x08074b50;
+
 const S_IFMT = 0o170000;
 const S_IFREG = 0o100000;
 const S_IFDIR = 0o040000;
@@ -87,6 +93,7 @@ const EXTRA_UNICODE_PATH = 0x7075;
 export type ZipEntryRefusalCode =
   // The archive's layout, before any name is read.
   | 'layout'
+  | 'structure-limit'
   | 'long-name'
   | 'not-utf8'
   | 'empty-name'
@@ -112,7 +119,8 @@ export type ZipEntryRefusalCode =
   | 'unreadable';
 
 const REASONS: Record<ZipEntryRefusalCode, string> = {
-  layout: 'the archive is not laid out the one way every zip reader reads alike',
+  layout: 'the archive has an inconsistent ZIP layout',
+  'structure-limit': 'it has too many entries or filesystem paths',
   'long-name': 'its name is longer than 1024 bytes',
   'not-utf8': 'its name is not UTF-8',
   'empty-name': 'its name is empty',
@@ -261,7 +269,16 @@ const lossyUtf8 = new TextDecoder('utf-8', { ignoreBOM: true });
  * keyed by its parent node and its folded last segment, so no path is rebuilt
  * from its prefix (the daemon's `check_entry_names` is built the same way).
  */
-export function checkZipEntryNames(entries: readonly RawZipEntryName[]): string[] {
+export function checkZipEntryNames(
+  entries: readonly RawZipEntryName[],
+  maxNodes = MAX_PATH_NODES
+): string[] {
+  return checkedNames(entries, Math.min(maxNodes, MAX_PATH_NODES)).names;
+}
+
+function checkedNames(entries: readonly RawZipEntryName[], maxNodes: number) {
+  if (entries.length > MAX_ENTRIES) throw new ZipEntryRefusal('structure-limit', '');
+  let directories = 0;
   interface Node {
     spelling: string;
     folder: boolean;
@@ -301,6 +318,8 @@ export function checkZipEntryNames(entries: readonly RawZipEntryName[]): string[
         if (isLast) node.explicit = true;
         parent = found;
       } else {
+        if (nodes.length >= maxNodes) throw new ZipEntryRefusal('structure-limit', name);
+        if (!isLast || isDir) directories++;
         nodes.push({
           spelling: segment,
           folder: !isLast || isDir,
@@ -313,11 +332,12 @@ export function checkZipEntryNames(entries: readonly RawZipEntryName[]): string[
     });
     names.push(name);
   });
-  return names;
+  return { names, directories };
 }
 
 /** One entry as the archive's layout records it: what its central header says, and where its data starts. */
 export interface ZipLayoutEntry {
+  readonly centralOffset: number;
   readonly name: Buffer;
   /** The high byte of "version made by". */
   readonly system: number;
@@ -340,7 +360,7 @@ function unixTypeOf(entry: ZipLayoutEntry): number | null {
 
 /**
  * The records of one extra field, judged: each record fits inside the field
- * (fewer than 4 bytes left over is padding), and none is zip64 or an Info-ZIP
+ * and consumes it completely, and none is zip64 or an Info-ZIP
  * Unicode path.
  */
 function extraFieldRefusal(extra: Buffer): string | undefined {
@@ -355,7 +375,7 @@ function extraFieldRefusal(extra: Buffer): string | undefined {
     }
     at += 4 + size;
   }
-  return undefined;
+  return at === extra.length ? undefined : 'an extra field has an incomplete record header';
 }
 
 function layoutRefusal(name: Buffer | undefined, detail: string): ZipEntryRefusal {
@@ -369,15 +389,15 @@ function wholeLayout(detail: string): ZipEntryRefusal {
 
 /**
  * THE layout check (the first line of the shared table's rule), over the
- * archive's bytes, before any name is read: the one plain layout every zip
- * reader reads alike, or a `layout` refusal. The daemon's `check_layout` makes
- * the same checks in the same order, in the same three stages: the end record,
- * the central directory, the local headers.
+ * archive's bytes before any entry data is read. The daemon checks the same
+ * end record, central directory, local headers and boundaries between records.
  */
 export function checkZipLayout(bytes: Buffer): ZipLayoutEntry[] {
   const { end, total, directoryOffset } = endRecord(bytes);
+  if (total > MAX_ENTRIES) throw new ZipEntryRefusal('structure-limit', '');
   const entries = centralHeaders(bytes, end, total, directoryOffset);
   checkLocalHeaders(bytes, directoryOffset, entries);
+  checkRecordBoundaries(bytes, directoryOffset, entries);
   return entries;
 }
 
@@ -459,6 +479,7 @@ function centralHeaders(
     const name = bytes.subarray(at + CENTRAL_LEN, at + CENTRAL_LEN + nameLen);
     const extra = bytes.subarray(at + CENTRAL_LEN + nameLen, at + CENTRAL_LEN + nameLen + extraLen);
     const entry: ZipLayoutEntry = {
+      centralOffset: at,
       name,
       system: bytes[at + 5],
       flags: bytes.readUInt16LE(at + 8),
@@ -517,6 +538,22 @@ function checkLocalHeaders(
     if (bytes.readUInt16LE(local + 8) !== entry.method) {
       throw layoutRefusal(entry.name, "an entry's local header records another compression method");
     }
+    const central = entry.centralOffset;
+    const descriptor = (entry.flags & DATA_DESCRIPTOR) !== 0;
+    const localValues = [
+      [14, entry.crc],
+      [18, entry.compressedSize],
+      [22, entry.uncompressedSize],
+    ];
+    if (
+      !bytes.subarray(local + 4, local + 14).equals(bytes.subarray(central + 6, central + 16)) ||
+      localValues.some(([at, expected]) => {
+        const value = bytes.readUInt32LE(local + at);
+        return value !== expected && !(descriptor && value === 0);
+      })
+    ) {
+      throw layoutRefusal(entry.name, 'the local and central header fields disagree');
+    }
     const localProblem = extraFieldRefusal(
       bytes.subarray(local + LOCAL_LEN + localNameLen, dataStart)
     );
@@ -526,6 +563,41 @@ function checkLocalHeaders(
     }
     entry.dataStart = dataStart;
   }
+}
+
+/** Local records, in physical order, must fill the entire space before the central directory. */
+function checkRecordBoundaries(
+  bytes: Buffer,
+  directoryOffset: number,
+  entries: ZipLayoutEntry[]
+): void {
+  const physical = [...entries].sort((a, b) => a.localOffset - b.localOffset);
+  if ((physical[0]?.localOffset ?? directoryOffset) !== 0) {
+    throw wholeLayout('the first local record does not start at offset zero');
+  }
+  physical.forEach((entry, index) => {
+    const end = physical[index + 1]?.localOffset ?? directoryOffset;
+    const dataEnd = entry.dataStart + entry.compressedSize;
+    if ((entry.flags & DATA_DESCRIPTOR) === 0) {
+      if (dataEnd !== end) throw layoutRefusal(entry.name, 'the local records are not contiguous');
+      return;
+    }
+    const length = end - dataEnd;
+    let descriptor = dataEnd;
+    if (length === 16 && bytes.readUInt32LE(dataEnd) === DESCRIPTOR_SIGNATURE) descriptor += 4;
+    else if (length !== 12)
+      throw layoutRefusal(entry.name, 'an entry has an invalid data descriptor');
+    if (
+      bytes.readUInt32LE(descriptor) !== entry.crc ||
+      bytes.readUInt32LE(descriptor + 4) !== entry.compressedSize ||
+      bytes.readUInt32LE(descriptor + 8) !== entry.uncompressedSize
+    ) {
+      throw layoutRefusal(
+        entry.name,
+        "an entry's data descriptor disagrees with its central header"
+      );
+    }
+  });
 }
 
 /** One entry of a {@link CheckedZip}: its checked name (a folder's ends in `/`), and a file's bytes. */
@@ -562,7 +634,7 @@ function crc32(data: Buffer): number {
  * One file entry's bytes, read from its compressed size and measured while
  * inflating, never taken from the size it declares: past `budget` is
  * `too-large`. A deflate stream must reach its end within the entry's bytes
- * (zlib refuses one that does not, and ignores bytes after the end), a stored
+ * and use all its compressed bytes, a stored
  * entry's two sizes must agree, the data must be the declared size, and it
  * must match the central header's CRC-32, or it is `unreadable`, as the
  * daemon's reader judges it.
@@ -578,7 +650,14 @@ function entryData(bytes: Buffer, entry: ZipLayoutEntry, name: string, budget: n
     data = Buffer.from(compressed);
   } else {
     try {
-      data = zlib.inflateRawSync(compressed, { maxOutputLength: budget + 1 });
+      // Node returns the engine with info:true. Its input counter also exposes trailing data.
+      const result = zlib.inflateRawSync(compressed, {
+        info: true,
+        maxOutputLength: budget + 1,
+      }) as unknown as { buffer: Buffer; engine: zlib.InflateRaw };
+      if (result.engine.bytesWritten !== compressed.length)
+        throw new ZipEntryRefusal('unreadable', name);
+      data = result.buffer;
     } catch (err) {
       if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') {
         throw new ZipEntryRefusal('too-large', name);
@@ -624,7 +703,7 @@ export function readCheckedZip(
 ): CheckedZip {
   const bytes = bytesOf(source);
   const laidOut = checkZipLayout(bytes);
-  const names = checkZipEntryNames(rawNames(laidOut));
+  const { names, directories } = checkedNames(rawNames(laidOut), MAX_PATH_NODES);
   names.forEach((name, index) => {
     const entry = laidOut[index];
     if ((entry.flags & 1) !== 0) throw new ZipEntryRefusal('encrypted', name);
@@ -632,11 +711,12 @@ export function readCheckedZip(
       throw new ZipEntryRefusal('unsupported-method', name);
     }
   });
-  let budget = maxBytes;
+  let budget = maxBytes - directories * DIRECTORY_CHARGE;
+  if (budget < 0) throw new ZipEntryRefusal('too-large', '');
   const entries = names.map((name, index): CheckedZipEntry => {
     const isDirectory = name.endsWith('/');
-    if (isDirectory) return { name, isDirectory, data: Buffer.alloc(0) };
     const data = entryData(bytes, laidOut[index], name, budget);
+    if (isDirectory && data.length) throw new ZipEntryRefusal('unreadable', name);
     budget -= data.length;
     return { name, isDirectory, data };
   });

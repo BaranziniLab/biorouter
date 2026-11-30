@@ -260,13 +260,20 @@ pub fn held_notices(configs: &[ExtensionConfig]) -> Vec<(usize, String)> {
 
 /// The `name_to_key` key of every entry `config.yaml` holds, enabled or not.
 fn configured_keys() -> Vec<String> {
-    let raw: serde_yaml::Mapping = crate::config::Config::global()
-        .get_param("extensions")
-        .unwrap_or_default();
-    raw.values()
+    raw_configured_keys().unwrap_or_default()
+}
+
+pub(crate) fn raw_configured_keys() -> Result<Vec<String>, crate::config::ConfigError> {
+    let raw: serde_yaml::Mapping = match crate::config::Config::global().get_param("extensions") {
+        Ok(raw) => raw,
+        Err(crate::config::ConfigError::NotFound(_)) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    Ok(raw
+        .values()
         .filter_map(|entry| entry.get("name").and_then(serde_yaml::Value::as_str))
         .map(crate::config::extensions::name_to_key)
-        .collect()
+        .collect())
 }
 
 /// Whether a name whose prefix (or key) is `key` belongs to a rename whose two

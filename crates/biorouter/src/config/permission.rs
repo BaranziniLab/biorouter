@@ -1,7 +1,10 @@
+use crate::config::base::ConfigError;
 use crate::config::paths::Paths;
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
 use utoipa::ToSchema;
@@ -98,7 +101,7 @@ pub enum PermissionLevel {
 }
 
 /// Struct representing the configuration of permissions, categorized by level.
-#[derive(Debug, Deserialize, Serialize, Default, Clone)]
+#[derive(Debug, Deserialize, Serialize, Default, Clone, PartialEq, Eq)]
 pub struct PermissionConfig {
     pub always_allow: Vec<String>, // List of tools that are always allowed
     pub ask_before: Vec<String>,   // List of tools that require user consent
@@ -109,7 +112,6 @@ pub struct PermissionConfig {
 #[derive(Debug)]
 pub struct PermissionManager {
     config_path: PathBuf,
-    permission_map: RwLock<HashMap<String, PermissionConfig>>,
 }
 
 // Constants representing specific permission categories
@@ -118,24 +120,59 @@ const SMART_APPROVE_PERMISSION: &str = "smart_approve";
 
 impl PermissionManager {
     pub fn new(config_dir: PathBuf) -> Self {
-        let permission_path = config_dir.join(PERMISSION_FILE);
-        let permission_map = if permission_path.exists() {
-            let file_contents = fs::read_to_string(&permission_path).unwrap_or_else(|e| {
-                tracing::warn!("Failed to read permission.yaml: {}", e);
-                String::new()
-            });
-            serde_yaml::from_str(&file_contents).unwrap_or_else(|_| HashMap::new())
-        } else {
-            // Consolidate directory creation for re-use in global singleton or ACP.
-            if let Err(e) = fs::create_dir_all(&config_dir) {
-                tracing::warn!("Failed to create config directory: {}", e);
-            }
-            HashMap::new()
-        };
-        PermissionManager {
-            config_path: permission_path,
-            permission_map: RwLock::new(permission_map),
+        if let Err(error) = fs::create_dir_all(&config_dir) {
+            tracing::warn!(%error, "Could not create the permission directory");
         }
+        Self {
+            config_path: config_dir.join(PERMISSION_FILE),
+        }
+    }
+
+    fn read_map(&self) -> Result<HashMap<String, PermissionConfig>, ConfigError> {
+        match fs::read(&self.config_path) {
+            Ok(bytes) => Ok(serde_yaml::from_slice(&bytes)?),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// The CLI and daemon share this file. Serialize read-modify-write across
+    /// processes, and publish atomically so a reader sees one complete decision set.
+    fn change_map(
+        &self,
+        change: impl FnOnce(&mut HashMap<String, PermissionConfig>),
+    ) -> Result<(), ConfigError> {
+        let dir = self
+            .config_path
+            .parent()
+            .expect("permission file has a config directory");
+        fs::create_dir_all(dir)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(dir.join("permission.yaml.lock"))?;
+        FileExt::lock_exclusive(&lock)?;
+        let mut map = self.read_map()?;
+        let previous = map.clone();
+        change(&mut map);
+        if map != previous {
+            if fs::metadata(&self.config_path).is_ok_and(|m| m.permissions().readonly()) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "permission.yaml is read-only",
+                )
+                .into());
+            }
+            let mut staged = tempfile::NamedTempFile::new_in(dir)?;
+            staged.write_all(serde_yaml::to_string(&map)?.as_bytes())?;
+            staged.as_file().sync_all()?;
+            staged
+                .persist(&self.config_path)
+                .map_err(|error| error.error)?;
+        }
+        Ok(())
     }
 
     pub fn instance() -> Arc<PermissionManager> {
@@ -144,12 +181,7 @@ impl PermissionManager {
 
     /// Returns a list of all the names (keys) in the permission map.
     pub fn get_permission_names(&self) -> Vec<String> {
-        self.permission_map
-            .read()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect()
+        self.read_map().unwrap_or_default().into_keys().collect()
     }
 
     /// Retrieves the user permission level for a specific tool.
@@ -183,7 +215,14 @@ impl PermissionManager {
     /// never lends one install's allow to the other. A tool of an extension
     /// that was never renamed has one spelling and is judged exactly as before.
     fn get_permission(&self, name: &str, principal_name: &str) -> Option<PermissionLevel> {
-        let map = self.permission_map.read().unwrap();
+        let allow_spellings = crate::config::extension_renames::tool_name_aliases(principal_name);
+        let map = match self.read_map() {
+            Ok(map) => map,
+            Err(error) => {
+                tracing::warn!(%error, "Could not read tool permissions");
+                return Some(PermissionLevel::NeverAllow);
+            }
+        };
         // Check if the permission category exists in the map
         let permission_config = map.get(name)?;
         let level_of = |spelling: &str| {
@@ -203,7 +242,6 @@ impl PermissionManager {
         // lost; an allow counts only under a spelling `tool_name_aliases`
         // gives, which is the exact name alone while both ids are configured
         // (`tool_name_spellings`).
-        let allow_spellings = crate::config::extension_renames::tool_name_aliases(principal_name);
         let mut found: Option<PermissionLevel> = level_of(principal_name);
         for alias in crate::config::extension_renames::tool_name_spellings(principal_name) {
             if alias.as_ref() == principal_name {
@@ -248,38 +286,31 @@ impl PermissionManager {
         let principal_name =
             crate::config::extension_renames::current_tool_name(principal_name).into_owned();
         let principal_name = principal_name.as_str();
-        let mut map = self.permission_map.write().unwrap();
-        // Get or create a new PermissionConfig for the specified category
-        let permission_config = map.entry(name.to_string()).or_default();
+        if let Err(error) = self.change_map(|map| {
+            // Get or create a new PermissionConfig for the specified category
+            let permission_config = map.entry(name.to_string()).or_default();
 
-        // Remove the principal, under every spelling, from all existing lists
-        // to avoid duplicates
-        let other_spelling = |p: &String| !spellings.iter().any(|spelling| spelling == p);
-        permission_config.always_allow.retain(other_spelling);
-        permission_config.ask_before.retain(other_spelling);
-        permission_config.never_allow.retain(other_spelling);
+            // Remove the principal, under every spelling, from all existing lists
+            // to avoid duplicates
+            let other_spelling = |p: &String| !spellings.iter().any(|spelling| spelling == p);
+            permission_config.always_allow.retain(other_spelling);
+            permission_config.ask_before.retain(other_spelling);
+            permission_config.never_allow.retain(other_spelling);
 
-        // Add the principal to the appropriate list
-        match level {
-            PermissionLevel::AlwaysAllow => permission_config
-                .always_allow
-                .push(principal_name.to_string()),
-            PermissionLevel::AskBefore => permission_config
-                .ask_before
-                .push(principal_name.to_string()),
-            PermissionLevel::NeverAllow => permission_config
-                .never_allow
-                .push(principal_name.to_string()),
-        }
-
-        // Serialize the updated permission map and write it back to the config file
-        match serde_yaml::to_string(&*map) {
-            Ok(yaml_content) => {
-                if let Err(e) = fs::write(&self.config_path, yaml_content) {
-                    tracing::warn!("Failed to write to permission.yaml: {}", e);
-                }
+            // Add the principal to the appropriate list
+            match level {
+                PermissionLevel::AlwaysAllow => permission_config
+                    .always_allow
+                    .push(principal_name.to_string()),
+                PermissionLevel::AskBefore => permission_config
+                    .ask_before
+                    .push(principal_name.to_string()),
+                PermissionLevel::NeverAllow => permission_config
+                    .never_allow
+                    .push(principal_name.to_string()),
             }
-            Err(e) => tracing::warn!("Failed to serialize permission config: {}", e),
+        }) {
+            tracing::warn!(%error, "Could not write tool permissions");
         }
     }
 
@@ -287,12 +318,22 @@ impl PermissionManager {
     /// entry naming the extension itself), and those of every other id the
     /// extension has had ([`crate::config::extension_renames::all_keys`]) that
     /// is not configured now.
-    pub fn remove_extension(&self, extension_name: &str) {
-        let configured: Vec<String> = crate::config::extensions::get_all_extensions()
-            .into_iter()
-            .map(|entry| entry.config.key())
-            .collect();
-        self.remove_extension_choices(extension_name, &configured);
+    pub fn remove_extension(&self, extension_name: &str) -> Result<(), ConfigError> {
+        let configured = crate::config::extension_renames::raw_configured_keys()?;
+        self.remove_extension_choices(extension_name, &configured)
+    }
+
+    /// Revoke grants before a configuration with two ids becomes one. A
+    /// reader of the new single-id configuration may now consult both spellings.
+    pub(crate) fn revoke_grants_for_id(&self, id: &str) -> Result<(), ConfigError> {
+        let prefix = format!("{id}__");
+        self.change_map(|map| {
+            for config in map.values_mut() {
+                config
+                    .always_allow
+                    .retain(|name| name != id && !name.starts_with(&prefix));
+            }
+        })
     }
 
     /// [`Self::remove_extension`], with the configured keys given.
@@ -317,37 +358,28 @@ impl PermissionManager {
         &self,
         extension_name: &str,
         still_configured: &[String],
-    ) {
+    ) -> Result<(), ConfigError> {
         let ids = crate::config::extension_renames::all_keys(extension_name);
         let another_id_stays = ids
             .iter()
             .any(|key| *key != extension_name && still_configured.iter().any(|c| c == key));
-        let prefixes: Vec<String> = ids
+        let removed_ids: Vec<_> = ids
             .into_iter()
-            .chain(std::iter::once(extension_name))
             .filter(|key| *key == extension_name || !still_configured.iter().any(|c| c == key))
-            .map(|key| format!("{key}__"))
             .collect();
-        let kept = |p: &String| {
-            p != extension_name && !prefixes.iter().any(|prefix| p.starts_with(prefix.as_str()))
+        let kept = |name: &String| {
+            let id = name.split_once("__").map_or(name.as_str(), |(id, _)| id);
+            !removed_ids.contains(&id)
         };
-        let mut map = self.permission_map.write().unwrap();
-        for permission_config in map.values_mut() {
-            permission_config.always_allow.retain(kept);
-            if !another_id_stays {
-                permission_config.ask_before.retain(kept);
-                permission_config.never_allow.retain(kept);
-            }
-        }
-
-        match serde_yaml::to_string(&*map) {
-            Ok(yaml_content) => {
-                if let Err(e) = fs::write(&self.config_path, yaml_content) {
-                    tracing::warn!("Failed to write to permission.yaml: {}", e);
+        self.change_map(|map| {
+            for permission_config in map.values_mut() {
+                permission_config.always_allow.retain(kept);
+                if !another_id_stays {
+                    permission_config.ask_before.retain(kept);
+                    permission_config.never_allow.retain(kept);
                 }
             }
-            Err(e) => tracing::warn!("Failed to serialize permission config: {}", e),
-        }
+        })
     }
 }
 
@@ -472,7 +504,7 @@ user:
         );
 
         // Ensure it's removed from other levels
-        let map = manager.permission_map.read().unwrap();
+        let map = manager.read_map().unwrap();
         let config = map.get(USER_PERMISSION).unwrap();
         assert!(!config.always_allow.contains(&"tool7".to_string()));
         assert!(!config.ask_before.contains(&"tool7".to_string()));
@@ -625,7 +657,7 @@ smart_approve:
             manager.get_user_permission("gptr__r"),
             Some(PermissionLevel::AlwaysAllow)
         );
-        let map = manager.permission_map.read().unwrap();
+        let map = manager.read_map().unwrap();
         let config = map.get(USER_PERMISSION).unwrap();
         for list in [
             &config.always_allow,
@@ -660,7 +692,7 @@ smart_approve:
         let (manager, _temp_dir) = create_test_permission_manager();
         manager.update_user_permission("gptr__r", PermissionLevel::AlwaysAllow);
         manager.update_user_permission("developer__shell", PermissionLevel::AlwaysAllow);
-        manager.remove_extension_choices("gptragent", &[]);
+        manager.remove_extension_choices("gptragent", &[]).unwrap();
         assert_eq!(manager.get_user_permission("gptr__r"), None);
         assert_eq!(
             manager.get_user_permission("developer__shell"),
@@ -675,7 +707,7 @@ smart_approve:
         let (manager, _temp_dir) = create_test_permission_manager();
         manager.update_user_permission("gptr__r", PermissionLevel::AlwaysAllow);
         manager.update_user_permission("gptrtools__x", PermissionLevel::NeverAllow);
-        manager.remove_extension_choices("gptr", &[]);
+        manager.remove_extension_choices("gptr", &[]).unwrap();
         assert_eq!(manager.get_user_permission("gptr__r"), None);
         assert_eq!(
             manager.get_user_permission("gptrtools__x"),
@@ -691,19 +723,21 @@ smart_approve:
         manager.update_user_permission("gptr__r", PermissionLevel::NeverAllow);
         // A choice a build before the rename wrote, under the old spelling.
         manager
-            .permission_map
-            .write()
-            .unwrap()
-            .entry(USER_PERMISSION.to_string())
-            .or_default()
-            .always_allow
-            .push("gptragent__inspect".to_string());
-        manager.remove_extension_choices("gptragent", &["gptr".to_owned()]);
+            .change_map(|map| {
+                map.entry(USER_PERMISSION.to_string())
+                    .or_default()
+                    .always_allow
+                    .push("gptragent__inspect".to_string())
+            })
+            .unwrap();
+        manager
+            .remove_extension_choices("gptragent", &["gptr".to_owned()])
+            .unwrap();
         assert_eq!(
             manager.get_user_permission("gptr__r"),
             Some(PermissionLevel::NeverAllow)
         );
-        let map = manager.permission_map.read().unwrap();
+        let map = manager.read_map().unwrap();
         let config = map.get(USER_PERMISSION).unwrap();
         assert!(!config
             .always_allow
@@ -720,14 +754,17 @@ smart_approve:
     #[test]
     fn removing_the_second_install_keeps_the_restrictions_written_before_the_rename() {
         let (manager, _temp_dir) = create_test_permission_manager();
-        {
-            let mut map = manager.permission_map.write().unwrap();
-            let user = map.entry(USER_PERMISSION.to_string()).or_default();
-            user.never_allow.push("gptragent__r".to_string());
-            user.ask_before.push("gptragent__inspect".to_string());
-            user.always_allow.push("gptragent__sessions".to_string());
-        }
-        manager.remove_extension_choices("gptragent", &["gptr".to_owned()]);
+        manager
+            .change_map(|map| {
+                let user = map.entry(USER_PERMISSION.to_string()).or_default();
+                user.never_allow.push("gptragent__r".to_string());
+                user.ask_before.push("gptragent__inspect".to_string());
+                user.always_allow.push("gptragent__sessions".to_string());
+            })
+            .unwrap();
+        manager
+            .remove_extension_choices("gptragent", &["gptr".to_owned()])
+            .unwrap();
         assert_eq!(
             manager.get_user_permission("gptr__r"),
             Some(PermissionLevel::NeverAllow)
@@ -758,7 +795,7 @@ smart_approve:
 
                 manager.update_user_permission("gptr__inspect", PermissionLevel::AlwaysAllow);
                 assert_eq!(manager.get_user_permission("gptragent__inspect"), None);
-                let map = manager.permission_map.read().unwrap();
+                let map = manager.read_map().unwrap();
                 let config = map.get(USER_PERMISSION).unwrap();
                 assert_eq!(
                     config.always_allow,
@@ -812,9 +849,9 @@ smart_approve:
         manager.update_user_permission("prefix__tool3", PermissionLevel::AskBefore);
 
         // Remove entries starting with "prefix"
-        manager.remove_extension_choices("prefix", &[]);
+        manager.remove_extension_choices("prefix", &[]).unwrap();
 
-        let map = manager.permission_map.read().unwrap();
+        let map = manager.read_map().unwrap();
         let config = map.get(USER_PERMISSION).unwrap();
 
         // Verify entries with "prefix" are removed

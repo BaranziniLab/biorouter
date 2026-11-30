@@ -4,6 +4,9 @@ use crate::agents::mcp_client::{Error, McpClientTrait, McpMeta};
 use crate::config::{
     extension_entry_is_persisted, get_all_extensions, get_extension_entry_by_name, ExtensionEntry,
 };
+use crate::extension_install::removal::finish_extension_removal;
+#[cfg(test)]
+use crate::extension_install::removal::prune_extension_from_sessions;
 use anyhow::Result;
 use async_trait::async_trait;
 use indoc::indoc;
@@ -1338,11 +1341,10 @@ async fn delete_one_marketplace_package(
                 .await
             {
                 Ok(()) => {
-                    let (sessions_updated, session_problems) = prune_extension_from_sessions(
+                    let (sessions_updated, session_problems) = finish_extension_removal(
                         session_manager,
                         &plan.package.extension_name,
                         &plan.package.provenance.config_key,
-                        &configured_extension_keys(),
                     )
                     .await;
                     return (
@@ -1845,154 +1847,6 @@ fn revalidate_approved_extension_removal(
     }
 }
 
-/// Drop `config_key` from every stored session roster that still names it.
-///
-/// ⚠ **Without this the uninstall is not finished, and the symptom appears
-/// somewhere else entirely.** A session's `enabled_extensions.v0` holds whole
-/// `ExtensionConfig`s, and `Agent::load_extensions_from_session` spawns each one
-/// on resume — so an old chat reopened after the package directory is gone tries
-/// to launch a deleted server and logs a load failure that looks like a broken
-/// extension rather than a removed one.
-///
-/// Best-effort by design, and it runs AFTER the package is definitively gone:
-/// pruning is cleanup of dangling references, so a partial sweep leaves exactly
-/// the state that existed before the tool was written, not a half-removed
-/// extension. What could not be pruned is reported rather than swallowed.
-///
-/// No chat moves under "Last activity" for it (R-30, coordinator ruling 16):
-/// the uninstall is something the person did to the machine, not to any of the
-/// chats it sweeps, so every write runs inside
-/// [`crate::session::activity::housekeeping`] and leaves `updated_at` alone.
-async fn prune_extension_from_sessions(
-    session_manager: &Arc<crate::session::SessionManager>,
-    extension_name: &str,
-    config_key: &str,
-    still_configured: &[String],
-) -> (usize, Vec<String>) {
-    use crate::config::extension_renames::current_key;
-    use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
-
-    // A roster saved before the extension was renamed names it by its old id,
-    // and is read raw here (the rewrite below keeps every other entry exactly
-    // as stored), so each side is compared by its current id. Unless another
-    // id of the extension is still configured: both ids installed is a
-    // conflict the rename move leaves alone, and removing one of them must
-    // leave the other in every saved chat, so each side is compared exactly.
-    //
-    // ⚠ And while another id stays configured, only a roster that holds BOTH
-    // ids loses the removed one. A chat saved before the rename names the
-    // original install by its old id; when an older build reinstalled that id
-    // beside the moved install and the person removes the second install, the
-    // old chat's entry is not the removed install's, and once one id is left
-    // it loads as the current id, the install it was saved with.
-    let removed_key = config_key;
-    let config_key = current_key(config_key);
-    let ids = crate::config::extension_renames::all_keys(config_key);
-    let other_id_configured = ids
-        .iter()
-        .any(|id| *id != removed_key && still_configured.iter().any(|key| key == id));
-    let roster_names_it = |roster: &[ExtensionConfig], config: &ExtensionConfig| {
-        if other_id_configured {
-            config.key() == removed_key
-                && roster.iter().any(|other| {
-                    let key = other.key();
-                    key != removed_key && ids.iter().any(|id| *id == key)
-                })
-        } else {
-            current_key(&config.key()) == config_key
-        }
-    };
-    // For a renamed extension the prefilter looks for each id it has had,
-    // since a roster may spell any of them. Any other extension has one id and
-    // is looked for by its name, exactly as before.
-    let mut needles = vec![extension_name.to_owned()];
-    if ids.len() > 1 {
-        for id in &ids {
-            if !needles.iter().any(|needle| needle == id) {
-                needles.push((*id).to_owned());
-            }
-        }
-    }
-    let mut candidates: Vec<String> = Vec::new();
-    for needle in &needles {
-        match session_manager.sessions_mentioning_extension(needle).await {
-            Ok(found) => {
-                for session_id in found {
-                    if !candidates.contains(&session_id) {
-                        candidates.push(session_id);
-                    }
-                }
-            }
-            Err(error) => return (0, vec![format!("could not scan sessions: {error}")]),
-        }
-    }
-
-    let mut updated = 0_usize;
-    let mut problems = Vec::new();
-    for session_id in candidates {
-        let holds_it = session_manager
-            .get_extension_state(
-                &session_id,
-                EnabledExtensionsState::EXTENSION_NAME,
-                EnabledExtensionsState::VERSION,
-            )
-            .await
-            .ok()
-            .flatten()
-            .and_then(|value| serde_json::from_value::<EnabledExtensionsState>(value).ok())
-            .is_some_and(|state| {
-                state
-                    .extensions
-                    .iter()
-                    .any(|config| roster_names_it(&state.extensions, config))
-            });
-        // The `LIKE` is a prefilter over one JSON column shared by every
-        // per-session extension, so most candidates hold no roster entry at
-        // all. Skipping them keeps the sweep from rewriting rows it has no
-        // reason to touch: `update_extension_state` always writes, even inside
-        // the housekeeping scope below, which only spares `updated_at`.
-        if !holds_it {
-            continue;
-        }
-        let result =
-            crate::session::activity::housekeeping(session_manager.update_extension_state(
-                &session_id,
-                EnabledExtensionsState::EXTENSION_NAME,
-                EnabledExtensionsState::VERSION,
-                |current| {
-                    let mut state = current
-                        .map(|value| {
-                            serde_json::from_value::<EnabledExtensionsState>(value.clone())
-                        })
-                        .transpose()?
-                        .unwrap_or_else(|| EnabledExtensionsState::new(Vec::new()));
-                    let roster = state.extensions.clone();
-                    state
-                        .extensions
-                        .retain(|config| !roster_names_it(&roster, config));
-                    state.to_value()
-                },
-            ))
-            .await;
-        match result {
-            Ok(Some(_)) => updated += 1,
-            // The session was deleted between the scan and the write. Nothing
-            // to prune and nothing to report.
-            Ok(None) => {}
-            Err(error) => problems.push(format!("{session_id}: {error}")),
-        }
-    }
-    (updated, problems)
-}
-
-/// The keys of every extension configured now, as every reader loads them.
-fn configured_extension_keys() -> Vec<String> {
-    get_all_extensions()
-        .into_iter()
-        .map(|entry| entry.config.key())
-        .collect()
-}
-
 /// Announce the skills that vanished with the package directory.
 ///
 /// The install path publishes the mirror of this from `announce_install`;
@@ -2103,13 +1957,8 @@ async fn remove_staged_extension(
         Some(quarantine) => delete_quarantined_package(quarantine, &plan.extension_name),
         None => (None, None),
     };
-    let (sessions_updated, session_problems) = prune_extension_from_sessions(
-        session_manager,
-        &plan.extension_name,
-        &plan.config_key,
-        &configured_extension_keys(),
-    )
-    .await;
+    let (sessions_updated, session_problems) =
+        finish_extension_removal(session_manager, &plan.extension_name, &plan.config_key).await;
     announce_removed_skills(plan);
 
     Ok(serde_json::json!({

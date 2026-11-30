@@ -2082,11 +2082,21 @@ async fn brxt_install(Json(request): Json<BrxtInstallRequest>) -> Response {
     .into_response()
 }
 
-async fn brxt_uninstall(Json(request): Json<BrxtUninstallRequest>) -> Json<serde_json::Value> {
-    Json(match uninstall_brxt_extension(&request.extension_name) {
-        Ok(()) => serde_json::json!({ "success": true }),
-        Err(e) => serde_json::json!({ "error": format!("Uninstall failed: {e}") }),
-    })
+async fn brxt_uninstall(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    Json(request): Json<BrxtUninstallRequest>,
+) -> Json<serde_json::Value> {
+    Json(
+        match biorouter::extension_install::removal::uninstall_package(
+            &request.extension_name,
+            state.session_manager(),
+        )
+        .await
+        {
+            Ok(()) => serde_json::json!({ "success": true }),
+            Err(e) => serde_json::json!({ "error": format!("Uninstall failed: {e}") }),
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2321,19 +2331,6 @@ async fn run_uv_sync(install_dir: &Path) -> anyhow::Result<()> {
     Err(anyhow::anyhow!("uv sync failed: {}", detail.trim()))
 }
 
-fn uninstall_brxt_extension(extension_name: &str) -> anyhow::Result<()> {
-    validate_extension_name(extension_name)?;
-    let extensions_base = extensions_dir();
-    let install_dir = extensions_base.join(extension_name);
-    if !install_dir.starts_with(&extensions_base) {
-        return Err(anyhow::anyhow!("Invalid extension name."));
-    }
-    if install_dir.exists() {
-        std::fs::remove_dir_all(install_dir)?;
-    }
-    Ok(())
-}
-
 fn validate_extension_name(extension_name: &str) -> anyhow::Result<()> {
     if extension_name.is_empty()
         || extension_name == "."
@@ -2394,10 +2391,8 @@ fn resolve_program(name: &str, search_path: &OsStr) -> PathBuf {
 /// The sixteen `/headless/*` paths — seventeen handlers, since
 /// `/headless/settings` answers both `GET` and `POST`.
 ///
-/// No handler reads [`AppState`]: this surface is about the machine the daemon
-/// runs on, not about its sessions. The parameter is kept so the module is
-/// merged the same way every other one is.
-pub fn routes(_state: Arc<AppState>) -> Router {
+/// Package removal also uses the session store to update saved extension lists.
+pub fn routes(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/headless/health", get(health))
         .route(
@@ -2421,6 +2416,7 @@ pub fn routes(_state: Arc<AppState>) -> Router {
         // Stated, finite, and applied to the whole surface at once. See
         // [`MAX_BODY_BYTES`].
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .with_state(state)
 }
 
 #[cfg(test)]
