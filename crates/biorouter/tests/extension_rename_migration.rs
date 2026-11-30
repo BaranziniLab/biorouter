@@ -316,11 +316,26 @@ async fn a_saved_workflow_endpoint_keeps_its_own_identity_beside_a_different_ins
     let _serial = SERIAL.lock().await;
     reset();
     install_old();
+    let matching_workflow = [old_config()];
+    let workflow = biorouter::config::extensions::resolve_extensions_for_new_session(
+        Some(&matching_workflow),
+        None,
+    );
+    assert_eq!(workflow[0].key(), "gptr");
+    let override_roster = biorouter::config::extensions::resolve_extensions_for_new_session(
+        None,
+        Some(matching_workflow.to_vec()),
+    );
+    assert_eq!(override_roster[0].key(), "gptr");
+
     let projected = get_extension_entry_by_name("gptr").unwrap().config;
     let known = EnabledExtensionsState::new(vec![projected])
         .to_value()
         .unwrap();
     assert_eq!(known["extensions"][0]["name"], "gptragent");
+    let restored = EnabledExtensionsState::from_value(&known).unwrap();
+    assert_eq!(restored.extensions[0].key(), "gptr");
+
     let old_workflow = ExtensionConfig::stdio("gptragent", "fixture-library", "", 30_u64);
     let old_roster =
         serde_json::to_value(EnabledExtensionsState::new(vec![old_workflow.clone()])).unwrap();

@@ -503,7 +503,7 @@ impl ExtensionInstallTransaction {
         // known, and still before this run has written a byte of config — so
         // the register step below decides against the operator's switch as it
         // stood when the install started, never against its own write.
-        self.operator_switch = persisted_enabled_state(&manifest.name);
+        self.operator_switch = crate::config::extensions::stored_install_switch(&manifest.name)?;
 
         // ── extract + build ───────────────────────────────────────────────
         let root = extensions_root();
@@ -1231,29 +1231,9 @@ fn adopt_stored_secrets(manifest: &BrxtManifest, env_keys: &mut Vec<String>) {
     adopt_stored_secrets_with(manifest, env_keys, secret_already_stored);
 }
 
-/// The `enabled` flag the operator's own `config.yaml` carries for this
-/// extension, or `None` when the file has no entry for it.
-///
-/// Issue #42's pin, generalised from "is it pinned off?" to "what does the
-/// switch say?", because an install has to honour it in both positions.
-///
-/// "Persisted" is the load-bearing half: a default-off PLATFORM extension is
-/// absent from the config file and injected with its default by
-/// [`get_extension_entry_by_name`](crate::config::extensions::get_extension_entry_by_name),
-/// so `extension_entry_is_persisted` is what separates a deliberate operator
-/// decision from an injected default. An injected default answers `None` here
-/// and the install authors the row, exactly as it does for a first install.
-fn persisted_enabled_state(extension_name: &str) -> Option<bool> {
-    if !crate::config::extensions::extension_entry_is_persisted(extension_name) {
-        return None;
-    }
-    crate::config::extensions::get_extension_entry_by_name(extension_name)
-        .map(|entry| entry.enabled)
-}
-
 /// What an install may write to an extension's `enabled` flag.
 ///
-/// `operator_switch` is [`persisted_enabled_state`] sampled **before** this run
+/// `operator_switch` is sampled from the stored install **before** this run
 /// wrote anything; `None` means the config file carried no entry, so this
 /// install is the row's author and the caller's request stands.
 ///

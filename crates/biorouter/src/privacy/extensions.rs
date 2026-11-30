@@ -454,10 +454,10 @@ mod tests {
     /// not a quirk of one spelling.
     #[test]
     fn a_tool_of_either_name_is_refused_to_a_public_caller() {
-        use crate::config::extension_renames::{current_tool_name, tool_name_aliases};
+        use crate::config::extension_renames::{current_tool_name, tool_name_spellings};
         use crate::privacy::refusal::privacy_refusal;
         for tool in ["gptr__sessions", "gptr__inspect", "gptr__r"] {
-            let spellings: Vec<String> = tool_name_aliases(tool)
+            let spellings: Vec<String> = tool_name_spellings(tool)
                 .into_iter()
                 .map(|alias| alias.into_owned())
                 .collect();

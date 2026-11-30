@@ -539,8 +539,8 @@ pub fn get_extension_by_name(name: &str) -> Option<ExtensionConfig> {
     get_extension_entry_by_name(name).map(|entry| entry.config)
 }
 
-/// Names (`config.name()`) of every extension entry actually present in the
-/// persisted config file — i.e. operator-authored entries, before
+/// Names (`config.name()`) of every extension entry supplied by operator
+/// configuration, including environment and task-local overrides, before
 /// [`get_extensions_map`] injects absent platform extensions with their
 /// defaults. Malformed entries are skipped, mirroring `get_extensions_map`.
 ///
@@ -551,7 +551,7 @@ pub fn get_extension_by_name(name: &str) -> Option<ExtensionConfig> {
 /// here and stays agent-enableable.
 pub fn persisted_extension_names() -> std::collections::HashSet<String> {
     let raw: Mapping = Config::global()
-        .get_persisted_param(EXTENSIONS_CONFIG_KEY)
+        .get_param(EXTENSIONS_CONFIG_KEY)
         .unwrap_or_default();
     persisted_names_from_raw(&raw)
 }
@@ -577,12 +577,14 @@ fn persisted_names_from_raw(raw: &Mapping) -> std::collections::HashSet<String> 
     names
 }
 
-/// True when `name` has an entry the operator actually wrote into the config
-/// file, as opposed to an injected platform default. See
+/// True when the operator configured `name` explicitly. See
 /// [`persisted_extension_names`]. An old id of a renamed extension answers for
 /// its current entry.
 pub fn extension_entry_is_persisted(name: &str) -> bool {
-    let names = persisted_extension_names();
+    extension_names_contain(&persisted_extension_names(), name)
+}
+
+fn extension_names_contain(names: &std::collections::HashSet<String>, name: &str) -> bool {
     if names.contains(name) {
         return true;
     }
@@ -799,6 +801,17 @@ pub(crate) fn stored_extension_entries(
         Err(super::base::ConfigError::NotFound(_)) => Ok(IndexMap::new()),
         Err(error) => Err(error),
     }
+}
+
+/// Read the switch on the same projected disk row the install would write.
+pub(crate) fn stored_install_switch(name: &str) -> Result<Option<bool>, super::ConfigError> {
+    let mut entries = stored_extension_entries(Config::global())?;
+    project_renamed_extensions(
+        &mut entries,
+        &crate::extension_install::brxt::extensions_root(),
+    );
+    let key = stored_write_key(&entries, &name_to_key(name))?;
+    Ok(entries.get(&key).map(|entry| entry.enabled))
 }
 
 pub(crate) fn stored_extension_entry(
@@ -1581,23 +1594,17 @@ mod rename_projection_tests {
         }
     }
 
-    /// A workflow saved before the rename lists `gptragent`. The CLI
-    /// (`biorouter run --workflow`), the scheduler and a new chat all take the
-    /// list from `resolve_extensions_for_new_session`, so it is projected there,
-    /// as a list: one id becomes `gptr`, and a list holding both keeps both.
-    /// Before, the CLI and the scheduler added the list raw, so a later add of
-    /// the configured `gptr` in the same chat read the projected entry as the
-    /// other id and loaded the one install twice. Measured before the fix:
-    /// `["gptragent"]`.
+    /// A workflow or explicit override can name a different installation.
+    /// Without a matching saved machine entry, the caller's own IDs survive.
     #[test]
-    fn a_workflow_list_is_projected_for_a_new_session() {
+    fn a_distinct_workflow_list_keeps_its_installation_ids() {
         let dir = tempfile::tempdir().unwrap();
         let one = vec![stdio("gptragent", dir.path()).config];
         let keys: Vec<String> = resolve_extensions_for_new_session(Some(&one), None)
             .iter()
             .map(ExtensionConfig::key)
             .collect();
-        assert_eq!(keys, vec!["gptr".to_owned()]);
+        assert_eq!(keys, vec!["gptragent".to_owned()]);
 
         let both = vec![
             stdio("gptragent", dir.path()).config,
@@ -1614,7 +1621,7 @@ mod rename_projection_tests {
             .iter()
             .map(ExtensionConfig::key)
             .collect();
-        assert_eq!(keys, vec!["gptr".to_owned()]);
+        assert_eq!(keys, vec!["gptragent".to_owned()]);
     }
 
     #[test]

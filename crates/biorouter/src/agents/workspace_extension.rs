@@ -10016,9 +10016,7 @@ pub(crate) mod tests {
     /// environment and before the file, and `get_extensions_map` /
     /// `persisted_extension_names` both go through it, so an entry supplied
     /// here is visible to the gate as an operator-authored one. That is the
-    /// only machine-independent way to exercise the `enabled: false` arm:
-    /// `extension_entry_is_persisted` answers from the real config file, so a
-    /// synthetic entry that is not in *some* config can never trip it.
+    /// only machine-independent way to exercise the `enabled: false` arm.
     fn extensions_override(
         key: &str,
         name: &str,
@@ -14354,46 +14352,41 @@ pub(crate) mod tests {
         );
     }
 
-    /// The gptr rename: a cold conversation's saved roster and a remove list
-    /// may each name gptr Agent by either id, and the removal lands whichever
-    /// the two use: the roster reads under the current id, and an old id in
-    /// the request names the extension held under the current one.
+    /// A cold roster can hold a distinct installation under the old name.
+    /// Its current-name selector must not reach that installation.
     #[tokio::test]
     #[serial_test::serial(workspace_services)]
-    async fn set_tools_on_a_cold_conversation_removes_an_extension_named_by_either_id() {
+    async fn set_tools_on_a_cold_conversation_preserves_distinct_extension_identities() {
         crate::workspace_services::set_for_tests(None);
         let c = client();
-        let old_roster =
-            cold_target_with_roster(&c, "cold-renamed-roster", &["roster-alpha", "gptragent"])
-                .await;
-        let new_roster =
-            cold_target_with_roster(&c, "cold-renamed-request", &["roster-alpha", "gptr"]).await;
+        let old = cold_target_with_roster(&c, "cold-old-id", &["roster-alpha", "gptragent"]).await;
+        let refused = call_as(
+            &c,
+            "workspace_set_tools",
+            serde_json::json!({ "session_id": old, "remove_extensions": ["gptr"] }),
+            private_caller(),
+        )
+        .await;
+        assert_eq!(refused.is_error, Some(true), "{}", text_of(&refused));
+        assert_eq!(
+            saved_names(&c, &old).await,
+            vec!["gptragent", "roster-alpha"]
+        );
 
-        let by_current = call_as(
-            &c,
-            "workspace_set_tools",
-            serde_json::json!({ "session_id": old_roster, "remove_extensions": ["gptr"] }),
-            private_caller(),
-        )
-        .await;
-        let by_old = call_as(
-            &c,
-            "workspace_set_tools",
-            serde_json::json!({ "session_id": new_roster, "remove_extensions": ["gptragent"] }),
-            private_caller(),
-        )
-        .await;
-        let (current_text, old_text) = (text_of(&by_current), text_of(&by_old));
-        crate::workspace_services::clear_test_override();
-        assert_ne!(by_current.is_error, Some(true), "{current_text}");
-        assert_ne!(by_old.is_error, Some(true), "{old_text}");
-        for target in [&old_roster, &new_roster] {
-            assert_eq!(
-                saved_names(&c, target).await,
-                vec!["roster-alpha".to_string()],
-                "{target}"
-            );
+        let current =
+            cold_target_with_roster(&c, "cold-current-id", &["roster-alpha", "gptr"]).await;
+        for (target, held) in [(&old, "gptragent"), (&current, "gptr")] {
+            let result = call_as(
+                &c,
+                "workspace_set_tools",
+                serde_json::json!({ "session_id": target, "remove_extensions": [held] }),
+                private_caller(),
+            )
+            .await;
+            assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+            assert_eq!(saved_names(&c, target).await, vec!["roster-alpha"]);
         }
+        crate::workspace_services::clear_test_override();
     }
 
     /// The same door, the other direction: a cold removal of a name the

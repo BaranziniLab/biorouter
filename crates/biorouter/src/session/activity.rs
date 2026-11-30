@@ -220,10 +220,7 @@ mod tests {
             // A cold agent restores the model the chat records.
             ("biorouter/src/agents/agent.rs", [1, 0]),
             // Uninstalling an extension prunes every saved roster.
-            (
-                "biorouter/src/agents/extension_manager_extension.rs",
-                [0, 1],
-            ),
+            ("biorouter/src/extension_install/removal.rs", [0, 1]),
             // Removing a skill's redirect stub pins, in every chat, the
             // choices it was carrying (J-P06).
             ("biorouter/src/agents/skill_redirects.rs", [0, 1]),

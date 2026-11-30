@@ -950,13 +950,10 @@ mod tests {
         assert!(with_browser.backfill(&machine, person).is_empty());
     }
 
-    /// A saved chat's roster that names gptr Agent by its old id loads under
-    /// the current one, so its tools carry the current prefix and the chat
-    /// keeps the extension (and its private tier, which both names carry).
-    /// Every reader goes through `from_value`: `from_extension_data`, the
-    /// workspace's saved roster and the session route.
+    /// A saved roster that identifies a distinct installation keeps its
+    /// endpoint, entry point, and old ID even after the machine rename.
     #[test]
-    fn a_saved_roster_naming_an_old_extension_id_loads_under_the_current_one() {
+    fn a_saved_roster_for_a_distinct_installation_keeps_the_old_id() {
         let stored = json!({
             "extensions": [
                 {
@@ -978,7 +975,7 @@ mod tests {
         });
         let state = EnabledExtensionsState::from_value(&stored).unwrap();
         let keys: Vec<String> = state.extensions.iter().map(ExtensionConfig::key).collect();
-        assert_eq!(keys, vec!["gptr".to_string(), "todo".to_string()]);
+        assert_eq!(keys, vec!["gptragent".to_string(), "todo".to_string()]);
         match &state.extensions[0] {
             ExtensionConfig::Stdio {
                 args,
@@ -998,7 +995,7 @@ mod tests {
             stored,
         );
         let read = EnabledExtensionsState::from_extension_data(&data).unwrap();
-        assert_eq!(read.extensions[0].key(), "gptr");
+        assert_eq!(read.extensions[0].key(), "gptragent");
     }
 
     fn checklist(markdown: &str) -> TodoState {
