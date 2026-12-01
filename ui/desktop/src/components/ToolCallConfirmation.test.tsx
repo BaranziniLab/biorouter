@@ -30,6 +30,7 @@ function actionRequired(overrides: {
   toolName?: string;
   prompt?: string | null;
   risk?: ToolRisk;
+  sessionApprovalToken?: string;
   preview?: ToolPreview;
   arguments?: Record<string, unknown>;
 }): ActionRequired & { type: 'actionRequired' } {
@@ -44,6 +45,7 @@ function actionRequired(overrides: {
       arguments: overrides.arguments ?? {},
       prompt: overrides.prompt ?? null,
       risk: overrides.risk,
+      sessionApprovalToken: overrides.sessionApprovalToken,
       preview: overrides.preview,
     },
   } as ActionRequired & { type: 'actionRequired' };
@@ -161,6 +163,43 @@ describe('Crew’s person-tool cards (AO-12)', () => {
 });
 
 describe('ToolCallConfirmation (BR-63)', () => {
+  it('offers Allow for this session for a low-risk installed skill search', async () => {
+    renderCard({
+      toolName: 'skills__searchSkills',
+      arguments: { query: 'example formatting' },
+      risk: 'low',
+      sessionApprovalToken: '149a45e0-4171-4f79-9d3f-faa2988f5a2d',
+    });
+
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    const allowForSession = screen.getByRole('button', { name: 'Allow for this session' });
+    expect(allowForSession).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Always allow' })).not.toBeInTheDocument();
+    fireEvent.click(allowForSession);
+    await waitFor(() =>
+      expect(mocks.confirmToolAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          headers: { 'X-User-Action': 'proof-of-user' },
+          body: expect.objectContaining({
+            action: 'allow_session',
+            id: '149a45e0-4171-4f79-9d3f-faa2988f5a2d',
+            sessionId: 's1',
+          }),
+        })
+      )
+    );
+  });
+
+  it('keeps ordinary choices when the daemon has offered no session approval', () => {
+    renderCard({ toolName: 'skills__searchSkills', risk: 'low' });
+
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Always allow' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Allow for this session' })).not.toBeInTheDocument();
+  });
+
   it('waits for the server acknowledgement and prevents duplicate decisions', async () => {
     let finish!: (value: unknown) => void;
     mocks.confirmToolAction.mockImplementationOnce(

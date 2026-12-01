@@ -2160,6 +2160,7 @@ mod tests {
 
     fn approval(arguments: serde_json::Value) -> ActionRequiredData {
         ActionRequiredData::ToolConfirmation {
+            session_approval_token: None,
             id: "card-1".into(),
             tool_name: "crew__change".into(),
             arguments: arguments.as_object().cloned().unwrap_or_default(),

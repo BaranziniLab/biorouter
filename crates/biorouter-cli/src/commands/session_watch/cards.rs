@@ -993,6 +993,7 @@ mod tests {
 
     fn confirmation(tool: &str, arguments: Value, prompt: Option<&str>) -> ActionRequiredData {
         ActionRequiredData::ToolConfirmation {
+            session_approval_token: None,
             id: "card-1".into(),
             tool_name: tool.into(),
             arguments: arguments.as_object().cloned().unwrap_or_default(),
@@ -1191,6 +1192,7 @@ mod tests {
 
         let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB\n-----END OPENSSH PRIVATE KEY-----";
         let shell = ActionRequiredData::ToolConfirmation {
+            session_approval_token: None,
             id: "card-2".into(),
             tool_name: "developer__shell".into(),
             arguments: Map::new(),
@@ -1252,6 +1254,7 @@ mod tests {
         // A command the daemon clipped to fit the card is shown from the call's own arguments.
         let command = format!("echo {}", "y".repeat(5_000));
         let clipped = ActionRequiredData::ToolConfirmation {
+            session_approval_token: None,
             id: "card-4".into(),
             tool_name: "developer__shell".into(),
             arguments: serde_json::json!({ "command": command })
@@ -1270,6 +1273,7 @@ mod tests {
         // A new file is shown from the arguments too: the preview's copy of it is clipped.
         let body = "line\n".repeat(3_000);
         let write = ActionRequiredData::ToolConfirmation {
+            session_approval_token: None,
             id: "card-5".into(),
             tool_name: "developer__text_editor".into(),
             arguments:
@@ -1329,6 +1333,7 @@ mod tests {
         );
 
         let edit = ActionRequiredData::ToolConfirmation {
+            session_approval_token: None,
             id: "card-3".into(),
             tool_name: "developer__text_editor".into(),
             arguments: Map::new(),

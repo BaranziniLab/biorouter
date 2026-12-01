@@ -5323,6 +5323,11 @@ const SPAWN_WAITS_FOR_NEXT_TURN: &str =
      switch applies from the next message. A subagent cannot be started until then. Do \
      not retry in this turn; finish without it, or tell the person.";
 
+pub(super) struct PendingConfirmation {
+    pub(super) token: uuid::Uuid,
+    pub(super) sender: oneshot::Sender<PermissionConfirmation>,
+}
+
 /// The main biorouter Agent
 pub struct Agent {
     pub(super) provider: SharedProvider,
@@ -5396,8 +5401,9 @@ pub struct Agent {
     /// `/action-required` POST can no longer resolve a *different* pending
     /// request, and [`Agent::handle_confirmation`] can tell its caller whether
     /// the id was still live — which is what makes the route idempotent.
-    pub(super) pending_confirmations:
-        Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<PermissionConfirmation>>>>,
+    pub(super) pending_confirmations: Arc<std::sync::Mutex<HashMap<String, PendingConfirmation>>>,
+    pub(super) session_confirmations:
+        std::sync::Mutex<super::session_confirmation::SessionConfirmations>,
     pub(super) tool_result_tx: mpsc::Sender<(String, ToolResult<CallToolResult>)>,
     pub(super) tool_result_rx: ToolResultReceiver,
 
@@ -6840,6 +6846,7 @@ impl Agent {
             frontend_instructions: Mutex::new(None),
             prompt_manager: Mutex::new(PromptManager::new()),
             pending_confirmations: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            session_confirmations: Default::default(),
             tool_result_tx: tool_tx,
             tool_result_rx: Arc::new(Mutex::new(tool_rx)),
             retry_manager: RetryManager::new(),
@@ -12595,20 +12602,30 @@ impl Agent {
     /// Register a pending tool-permission prompt and get the receiver the loop
     /// parks on. Called *before* the confirmation message is yielded so a client
     /// that answers instantly still finds a live sender (BR-62).
-    pub(super) fn register_confirmation(
+    #[cfg(test)]
+    fn register_confirmation(&self, request_id: &str) -> oneshot::Receiver<PermissionConfirmation> {
+        self.register_confirmation_channel(request_id).0
+    }
+
+    pub(super) fn register_confirmation_channel(
         &self,
         request_id: &str,
-    ) -> oneshot::Receiver<PermissionConfirmation> {
-        let (tx, rx) = oneshot::channel();
+    ) -> (oneshot::Receiver<PermissionConfirmation>, uuid::Uuid) {
+        let (sender, receiver) = oneshot::channel();
+        let token = uuid::Uuid::new_v4();
         if let Ok(mut pending) = self.pending_confirmations.lock() {
-            pending.insert(request_id.to_string(), tx);
+            pending.insert(
+                request_id.to_string(),
+                PendingConfirmation { token, sender },
+            );
         }
-        rx
+        (receiver, token)
     }
 
     /// Drop a pending prompt without a decision (it expired, the turn was
     /// cancelled, or it was already answered). Idempotent.
     pub(super) fn forget_confirmation(&self, request_id: &str) {
+        self.forget_session_approval_prompt(request_id);
         if let Ok(mut pending) = self.pending_confirmations.lock() {
             pending.remove(request_id);
         }
@@ -12683,8 +12700,8 @@ impl Agent {
             .and_then(|mut pending| pending.remove(&request_id));
 
         match sender {
-            Some(tx) => {
-                if tx.send(confirmation).is_ok() {
+            Some(pending) => {
+                if pending.sender.send(confirmation).is_ok() {
                     ConfirmationOutcome::Delivered
                 } else {
                     // The waiter went away between our lookup and the send (turn
@@ -15719,6 +15736,7 @@ impl Agent {
         // length: the normalizer merges and drops messages at turn start, and
         // the retry manager pushes messages that are never persisted, so the two
         // are routinely unequal with zero concurrency.
+        let session_incarnation = rewrite_basis.revision.session_incarnation();
         let mut rewrite_basis = rewrite_basis;
 
         // BR-63: the turn's reasoning effort. `Normal` (the default) changes
@@ -16978,6 +16996,7 @@ impl Agent {
                                         &request_to_response_map,
                                         cancel_token.clone(),
                                         &session,
+                                        session_incarnation,
                                         &inspection_results,
                                     );
 

@@ -415,15 +415,14 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/action_required.rs",
-                counts: c(2, 2, 0),
+                counts: c(3, 3, 0),
                 kind: SiteKind::Guard,
-                what: "the typed folder-decision branch of `POST /action-required/tool-confirmation`, \
-                       before resolving the named chat's pending request, and `POST \
-                       /action-required/crew-step` (`dismiss_crew_step`), before the registry is \
-                       read, so a 404 for a private chat's Crew step card cannot tell a caller \
-                       out of reach that the chat exists. The count went 1 -> 2 because the \
-                       dismiss route is new, not because a guarded route grew a second gate. \
-                       Each call also names the module once, which is the second ref",
+                what: "three direct reach checks: the folder decision in \
+                       `POST /action-required/tool-confirmation` before resolving the pending \
+                       request, the non-folder `allow_session` decision in the same route before \
+                       looking up the named chat's live agent, and `POST /action-required/crew-step` \
+                       before reading the registry so an out-of-reach caller cannot learn whether \
+                       the chat exists from a missing card. Each call also names the module once",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/folder_access.rs",

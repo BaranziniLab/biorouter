@@ -3976,6 +3976,18 @@ impl ExtensionManager {
         let keys: Vec<String> = extensions.keys().cloned().collect();
         let name = Self::resolve_extension_key(&keys, prefixed_name)?;
         let extension = extensions.get(name)?;
+        if super::session_confirmation::SESSION_APPROVAL_DISPATCH
+            .try_with(|()| ())
+            .is_ok()
+            && !(prefixed_name == super::session_confirmation::SKILL_SEARCH_TOOL
+                && extension.trusted_bundled
+                && resolve_bundled_extension("skills").is_some_and(|target| {
+                    target.key() == name && target.matches_config(&extension.config)
+                })
+                && extension.config.is_tool_available("searchSkills"))
+        {
+            return None;
+        }
         Some((
             name.to_string(),
             extension.get_client(),
@@ -6354,6 +6366,58 @@ mod tests {
             self.add_client(name.to_string(), config, client, None, None)
                 .await;
         }
+    }
+
+    #[tokio::test]
+    async fn session_approved_skill_search_rechecks_the_resolved_extension() {
+        use crate::agents::session_confirmation::{SESSION_APPROVAL_DISPATCH, SKILL_SEARCH_TOOL};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
+        let target = resolve_bundled_extension("skills").unwrap();
+        let config = ExtensionConfig::Platform {
+            name: "skills".into(),
+            description: "Fixture Skills".into(),
+            bundled: Some(true),
+            available_tools: vec!["searchSkills".into()],
+        };
+        manager
+            .add_client(
+                target.key(),
+                config.clone(),
+                Arc::new(MockClient {}),
+                None,
+                None,
+            )
+            .await;
+        manager
+            .extensions
+            .lock()
+            .await
+            .get_mut(&target.key())
+            .unwrap()
+            .trusted_bundled = true;
+        assert!(
+            manager
+                .is_bundled_target_tool_available(&target, "searchSkills")
+                .await
+        );
+        assert!(SESSION_APPROVAL_DISPATCH
+            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .await
+            .is_some());
+
+        manager
+            .add_client(target.key(), config, Arc::new(MockClient {}), None, None)
+            .await;
+        assert!(manager
+            .get_client_for_tool(SKILL_SEARCH_TOOL)
+            .await
+            .is_some());
+        assert!(SESSION_APPROVAL_DISPATCH
+            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .await
+            .is_none());
     }
 
     #[tokio::test]

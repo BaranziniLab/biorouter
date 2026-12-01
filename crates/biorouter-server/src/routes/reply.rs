@@ -2678,6 +2678,7 @@ pub async fn cancel_turn(
     }
     if let Some(agent) = state.peek_agent(&req.session_id).await {
         agent.extension_manager.computer_use.revoke();
+        agent.revoke_session_approvals(&req.session_id);
     }
     match cancel_turn_bounded(&state, &req, &headers, CANCEL_SETTLEMENT_TIMEOUT).await {
         Ok(response) => Json(response).into_response(),

@@ -14551,6 +14551,10 @@
                 ],
                 "nullable": true
               },
+              "sessionApprovalToken": {
+                "type": "string",
+                "nullable": true
+              },
               "toolName": {
                 "type": "string"
               }

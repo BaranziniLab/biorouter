@@ -304,6 +304,10 @@ export default function ToolConfirmation({
   actionRequiredContent,
 }: ToolConfirmationProps) {
   const data = actionRequiredContent.data as ToolConfirmationData;
+  const sessionApprovalToken =
+    'sessionApprovalToken' in data && typeof data.sessionApprovalToken === 'string'
+      ? data.sessionApprovalToken
+      : undefined;
   // BR-63: `risk` and `preview` are optional — a confirmation persisted before
   // BR-63, or replayed from an older daemon, simply has neither and the card
   // degrades to its pre-BR-63 shape rather than breaking.
@@ -419,7 +423,7 @@ export default function ToolConfirmation({
         },
         body: {
           sessionId: sessionId,
-          id: toolConfirmationId,
+          id: (newStatus === ALLOW_SESSION && sessionApprovalToken) || toolConfirmationId,
           action: newStatus,
           principalType: 'Tool',
         },
@@ -761,10 +765,19 @@ export default function ToolConfirmation({
                   ? APPROVAL_COPY.crossing.allow
                   : APPROVAL_COPY.allowOnce}
             </Button>
-            {/* Only offer "Always allow" when there's no security finding. A
-                permanent grant is not something to decide from a card that
-                exists because an inspector objected. */}
-            {!securityFinding && (
+            {sessionApprovalToken && !securityFinding && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={isSending}
+                onClick={() => handleButtonClick(ALLOW_SESSION)}
+              >
+                {FOLDER_ACCESS_COPY.allowSession}
+              </Button>
+            )}
+            {/* A finding needs a decision for this call. */}
+            {!sessionApprovalToken && !securityFinding && (
               <Button
                 type="button"
                 size="sm"

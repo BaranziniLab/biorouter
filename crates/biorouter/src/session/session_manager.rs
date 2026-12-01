@@ -2120,6 +2120,10 @@ pub struct ConversationRevision {
 }
 
 impl ConversationRevision {
+    pub(crate) fn session_incarnation(&self) -> Option<i64> {
+        (self.incarnation != 0).then_some(self.incarnation)
+    }
+
     /// How many messages the session held at this revision.
     pub fn message_count(&self) -> usize {
         self.count.max(0) as usize

@@ -4008,6 +4008,7 @@ mod tests {
         let card =
             Message::assistant().with_content(MessageContent::ActionRequired(ActionRequired {
                 data: ActionRequiredData::ToolConfirmation {
+                    session_approval_token: None,
                     id: "card-1".into(),
                     tool_name: "crew__change".into(),
                     arguments: serde_json::Map::new(),
