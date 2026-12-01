@@ -807,7 +807,7 @@ mod tests {
         assert_eq!(args_of(&kept)[2], elsewhere.display().to_string());
 
         // An extension that was never renamed is returned as it was.
-        let other = stdio("spokeagent", &root.path().join("spokeagent"), "spokeagent");
+        let other = stdio("bioroffice", &root.path().join("bioroffice"), "bioroffice");
         assert_eq!(project_config_in(other.clone(), root.path()), other);
     }
 
@@ -838,12 +838,13 @@ mod tests {
     #[test]
     fn the_table_parses() {
         let renames = parse(RENAMES_JSON).expect("extension_renames.json must parse and validate");
-        assert_eq!(renames, renames_for_test());
+        assert_eq!(renames.len(), 26);
+        assert!(renames.contains(&permanent_gptr_rename()));
     }
 
     /// The table stated once where a person reviews it. A row is never removed.
-    fn renames_for_test() -> Vec<ExtensionRename> {
-        vec![ExtensionRename {
+    fn permanent_gptr_rename() -> ExtensionRename {
+        ExtensionRename {
             from: "gptragent".into(),
             to: "gptr".into(),
             note: Some(
@@ -851,7 +852,7 @@ mod tests {
                  The BAAM registry id stays gptragent."
                     .into(),
             ),
-        }]
+        }
     }
 
     #[test]

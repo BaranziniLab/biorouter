@@ -1,7 +1,7 @@
 # Extension id renames
 
 The current runtime uses the new tool prefix. Shared configuration and saved chats keep an identity that earlier Biorouter versions can read.
-> **Status:** Current. Added 2026-11-28 with the one rename made so far, `gptragent` to `gptr` (owner approval of 2026-11-28). The Biorouter half ships in the first release that carries the map, called R on this page; the BAAM half waits for the gptr turn-on pull request described at the end.
+> **Status:** The first migration was `gptragent` to `gptr`. This page uses R for the first app release carrying a given rename. During the compatibility period, BAAM serves the pinned legacy bundles under their existing ids. The gptr turn-on example is at the end.
 > **Audience:** developers working on extensions, the BAAM catalog or the extension updater, and reviewers of a rename.
 
 An extension’s id identifies its tools, configuration and provenance. A physical package directory and a custom configuration key can use an earlier spelling. Saved chats, workflows, recipes, subagent lists, transcripts, skills, permissions, hooks and managed policy also refer to extension and tool names.
@@ -10,9 +10,7 @@ An extension’s id identifies its tools, configuration and provenance. A physic
 
 [`crates/biorouter/src/config/extension_renames.json`](../../crates/biorouter/src/config/extension_renames.json) is the one table, `{"version": 1, "renames": [{"from", "to", "note"}]}`. Both names are stable keys (lowercase letters, digits, `_` and `-`), a name is renamed at most once, and there are no chains: a current id is never also an old one, so an extension renamed twice is renamed straight to its newest id. A row is never removed, because an old transcript, workflow or permission names the old id for as long as it exists.
 
-| Old id | New id | Since | Tools now | Display name |
-| --- | --- | --- | --- | --- |
-| `gptragent` | `gptr` | 2026-11-28 | `gptr__sessions`, `gptr__inspect`, `gptr__r` | gptr |
+The map lists every old and current id. For example, `gptragent` resolves to `gptr`, whose current tool names include `gptr__sessions`, `gptr__inspect` and `gptr__r`.
 
 Four readers use the file, and only the first reads it compiled in:
 

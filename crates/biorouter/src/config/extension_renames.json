@@ -2,9 +2,134 @@
   "version": 1,
   "renames": [
     {
+      "from": "cdwagent",
+      "to": "cdw",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "ucsfomopagent",
+      "to": "ucsfomop",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "playwrightagent",
+      "to": "biorouter-playwright",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "spokeagent",
+      "to": "spoke",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "codegraphagent",
+      "to": "biorouter-codegraph",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "benchlingagent",
+      "to": "benchling",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "dnanexusagent",
+      "to": "dnanexus",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "protocolsioagent",
+      "to": "protocolsio",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "idcagent",
+      "to": "idc",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "literatureagent",
+      "to": "literature",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "chemoinformaticsagent",
+      "to": "chemoinformatics",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "proteinstructureagent",
+      "to": "proteinstructure",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "opentronsagent",
+      "to": "opentrons",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "lamindbagent",
+      "to": "lamindb",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "cellxgenecensusagent",
+      "to": "cellxgenecensus",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "primekgagent",
+      "to": "primekg",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "zoteroagent",
+      "to": "zotero",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "markitdownagent",
+      "to": "biorouter-markitdown",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "adaptyvbiofoundryagent",
+      "to": "adaptyvbiofoundry",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "scientificwebresearchagent",
+      "to": "scientificwebresearch",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "tamarindbioagent",
+      "to": "tamarindbio",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "rowanmolecularmodelingagent",
+      "to": "rowanmolecularmodeling",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "unifiedpublicdatabaselookupagent",
+      "to": "publicbiodatabases",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
       "from": "gptragent",
       "to": "gptr",
       "note": "gptr Agent's extension id, renamed with the owner's approval on 2026-11-28. The BAAM registry id stays gptragent."
+    },
+    {
+      "from": "opencomputeruseagent",
+      "to": "biorouter-open-computer-use",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+    },
+    {
+      "from": "biomcpagent",
+      "to": "biorouter-biomcp",
+      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
     }
   ]
 }
