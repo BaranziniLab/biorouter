@@ -2046,21 +2046,7 @@ impl<'a> Resolver<'a> {
                     at.after_unknown_option = read.unknown;
                     // `env -C DIR`, `sudo -D DIR`: the program's relative paths start there.
                     if let Some(chdir) = &read.chdir {
-                        let dirs: Vec<Template> = match chdir {
-                            Split::Attached(prefix) => self
-                                .expand(next, state, false)
-                                .into_iter()
-                                .filter_map(|t| {
-                                    t.get(prefix.chars().count()..).map(<[Atom]>::to_vec)
-                                })
-                                .filter(|t| !t.is_empty())
-                                .collect(),
-                            Split::Next => args
-                                .get(i + 1)
-                                .map(|value| self.expand(value, state, false))
-                                .unwrap_or_default(),
-                        };
-                        self.enter_dirs(dirs, state);
+                        self.enter_wrapper_dirs(chdir, next, args.get(i + 1), state);
                     }
                     if let Some(split) = read.split {
                         match split {
@@ -2102,6 +2088,27 @@ impl<'a> Resolver<'a> {
             }
         }
         Ok(at)
+    }
+
+    fn enter_wrapper_dirs(
+        &mut self,
+        chdir: &Split,
+        option: &Word,
+        following: Option<&Word>,
+        state: &mut State,
+    ) {
+        let dirs: Vec<Template> = match chdir {
+            Split::Attached(prefix) => self
+                .expand(option, state, false)
+                .into_iter()
+                .filter_map(|t| t.get(prefix.chars().count()..).map(<[Atom]>::to_vec))
+                .filter(|t| !t.is_empty())
+                .collect(),
+            Split::Next => following
+                .map(|value| self.expand(value, state, false))
+                .unwrap_or_default(),
+        };
+        self.enter_dirs(dirs, state);
     }
 
     /// The refusal for `args[index]`, a word [`Self::check_word`] refused as
@@ -3701,6 +3708,17 @@ const fn wrapper_of(
     }
 }
 
+const FLOCK_WRAPPER: WrapperSpec = WrapperSpec {
+    split: Some(('c', "command")),
+    operands: 1,
+    ..wrapper_of(
+        "cwE",
+        "sxeunoFhV",
+        &["command", "timeout", "conflict-exit-code"],
+        FLOCK_LONG_FLAG,
+    )
+};
+
 /// The wrappers [`Resolver::program_at`] looks through, and how their options read. A name
 /// not here is the program.
 fn wrapper_spec(name: &str) -> Option<WrapperSpec> {
@@ -3712,16 +3730,7 @@ fn wrapper_spec(name: &str) -> Option<WrapperSpec> {
         // util-linux's `setsid [-cfw] PROGRAM`.
         "setsid" => spec("", "cfwhV", &[], SETSID_LONG_FLAG),
         // `flock [options] FILE COMMAND` and `flock [options] FILE -c 'COMMAND'`.
-        "flock" => WrapperSpec {
-            split: Some(('c', "command")),
-            operands: 1,
-            ..spec(
-                "cwE",
-                "sxeunoFhV",
-                &["command", "timeout", "conflict-exit-code"],
-                FLOCK_LONG_FLAG,
-            )
-        },
+        "flock" => FLOCK_WRAPPER,
         // `ionice [-c CLASS] [-n LEVEL] [-t] COMMAND`.
         "ionice" => spec(
             "cnpPu",
