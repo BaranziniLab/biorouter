@@ -1835,8 +1835,15 @@ mod tests {
             };
             assert_eq!(args, &["run", "--directory", "/ext/gptr", "gptragent"]);
         }
-        // Every other name keeps the manifest's exact spelling.
-        for kept in ["CDWAgent", "spokeagent", "gptragentx"] {
+        for (bundled, current) in [("CDWAgent", "cdw"), ("spokeagent", "spoke")] {
+            let manifest = renamed_manifest(bundled);
+            let entry_point = manifest.entry_point.clone();
+            let installed = installed_manifest(manifest);
+            assert_eq!(installed.name, current, "{bundled}");
+            assert_eq!(installed.entry_point, entry_point, "{bundled}");
+        }
+        // Every unmapped name keeps the manifest's exact spelling.
+        for kept in ["UnmappedFixture", "gptragentx"] {
             assert_eq!(installed_manifest(renamed_manifest(kept)).name, kept);
         }
     }

@@ -1475,8 +1475,10 @@ mod tests {
         assert_eq!(installed_name("gptragent"), "gptr");
         assert_eq!(installed_name("GptrAgent"), "gptr");
         assert_eq!(installed_name("gptr"), "gptr");
-        assert_eq!(installed_name("CDWAgent"), "CDWAgent");
-        assert_eq!(installed_name("spokeagent"), "spokeagent");
+        assert_eq!(installed_name("CDWAgent"), "cdw");
+        assert_eq!(installed_name("spokeagent"), "spoke");
+        assert_eq!(installed_name("UnmappedFixture"), "UnmappedFixture");
+        assert_eq!(installed_name("gptragentx"), "gptragentx");
     }
 
     #[test]
