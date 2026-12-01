@@ -4385,7 +4385,11 @@ mod tests {
         }
         assert_eq!(
             install_dir_for("CDWAgent").unwrap(),
-            extensions_dir().join("CDWAgent")
+            extensions_dir().join("cdw")
+        );
+        assert_eq!(
+            install_dir_for("UnmappedFixture").unwrap(),
+            extensions_dir().join("UnmappedFixture")
         );
         for bad in ["", "..", "a/b", "a\\b"] {
             assert!(install_dir_for(bad).is_err(), "{bad} must be rejected");

@@ -37,7 +37,9 @@ describe('extension renames', () => {
     expect(currentExtensionKey('gptragent')).toBe('gptr');
     expect(currentExtensionKey(' GptrAgent ')).toBe('gptr');
     expect(currentExtensionKey('gptr')).toBe('gptr');
-    expect(currentExtensionKey('spokeagent')).toBe('spokeagent');
+    expect(currentExtensionKey('spokeagent')).toBe('spoke');
+    expect(currentExtensionKey('spoke')).toBe('spoke');
+    expect(currentExtensionKey('bioroffice')).toBe('bioroffice');
     expect(allExtensionKeys('gptr')).toEqual(['gptr', 'gptragent']);
     expect(allExtensionKeys('gptragent')).toEqual(['gptr', 'gptragent']);
     expect(isRenamedAway('gptragent')).toBe(true);
