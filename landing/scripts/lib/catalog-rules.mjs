@@ -572,7 +572,8 @@ export function applyBaseline(failures, baseline = [], done = []) {
 // what, ideas_from, references }], content_moved_to }. A component's services
 // are the row's: they go under source.data_and_services, whose `how` names the
 // component (PV11 refuses data_and_services on a component). A history entry
-// may add { origin, licence }. Retired in format 2: row `notices`, row
+// may add { origin, licence, upstreams: [Upstream] }. History upstreams record
+// what an earlier version shipped. Retired in format 2: row `notices`, row
 // `refused_sources` (moved under source) and `source.inspired_by` (now
 // `ideas_from`).
 //
@@ -991,7 +992,9 @@ function describeTarget(target, rows) {
 export function stubCreditLines(row, rows = []) {
   const target = describeTarget(row?.source?.content_moved_to ?? null, rows);
   const where = target ? `Its content now lives in ${target}.` : 'Its content was not carried forward.';
-  return [`Earlier versions: ${creditLine(row)} ${where}`, CURATED_BY];
+  const prior = list(row?.history).findLast((h) => h?.version !== row.version && list(h?.upstreams).length);
+  const earlier = prior ? { ...row, source: { origin: prior.origin, upstreams: prior.upstreams } } : row;
+  return [`Earlier versions: ${creditLine(earlier)} ${where}`, CURATED_BY];
 }
 
 /** The row id a provenance subject names ("<kind>:<id>[/<component>][:<detail>]"), or null. */
@@ -1219,6 +1222,21 @@ export function ruleProvenance(rows, { catalogFormat = 1, catalog = null } = {})
     for (const h of list(row.history)) {
       if (h.origin !== undefined && !ORIGINS.includes(h.origin)) fail('PV1', `history:${id}`, `history ${h.version} has origin "${h.origin}"`);
       if (h.licence !== undefined && (!str(h.licence) || licenceTokens(h.licence).some((t) => !ALLOWED_LICENCES.has(t)))) fail('PV1', `history:${id}`, `history ${h.version} has licence "${h.licence}"`);
+      if (h.upstreams === undefined) continue;
+      const subject = `history:${id}:${h.version}`;
+      if (h.version === row.version) fail('PV1', subject, 'record the current version\'s upstreams under source');
+      if (!Array.isArray(h.upstreams) || !h.upstreams.length) {
+        fail('PV1', subject, 'history upstreams must be a non-empty list when present');
+        continue;
+      }
+      if (!['adapted', 'third-party'].includes(h.origin)) fail('PV1', subject, 'history upstreams require an adapted or third-party origin');
+      h.upstreams.forEach((u, i) => {
+        const detail = `${subject}:${sourceKey(u) || `#${i}`}`;
+        const p = checkSource(u, { upstreams: h.upstreams, extension: isExtensionRead(row, kind) });
+        if (p.length) fail('PV6', detail, p.join('; '));
+        const basis = peopleBasisProblems(u);
+        if (basis.length) fail('PV18', detail, basis.join('; '));
+      });
     }
     if (!active) {
       if (!Object.hasOwn(src, 'content_moved_to')) fail('PV1', `moved:${id}`, `is ${row.status} but source.content_moved_to is missing (an item id, builtin:<name>, a <bundle>/<folder> path, or null)`);
