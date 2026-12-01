@@ -6369,6 +6369,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_approved_skill_search_rechecks_the_resolved_extension() {
+        use crate::agents::session_confirmation::{SESSION_APPROVAL_DISPATCH, SKILL_SEARCH_TOOL};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
+        let target = resolve_bundled_extension("skills").unwrap();
+        let config = ExtensionConfig::Platform {
+            name: "skills".into(),
+            description: "Fixture Skills".into(),
+            bundled: Some(true),
+            available_tools: vec!["searchSkills".into()],
+        };
+        manager
+            .add_client(
+                target.key(),
+                config.clone(),
+                Arc::new(MockClient {}),
+                None,
+                None,
+            )
+            .await;
+        manager
+            .extensions
+            .lock()
+            .await
+            .get_mut(&target.key())
+            .unwrap()
+            .trusted_bundled = true;
+        assert!(
+            manager
+                .is_bundled_target_tool_available(&target, "searchSkills")
+                .await
+        );
+        assert!(SESSION_APPROVAL_DISPATCH
+            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .await
+            .is_some());
+
+        manager
+            .add_client(target.key(), config, Arc::new(MockClient {}), None, None)
+            .await;
+        assert!(manager
+            .get_client_for_tool(SKILL_SEARCH_TOOL)
+            .await
+            .is_some());
+        assert!(SESSION_APPROVAL_DISPATCH
+            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .await
+            .is_none());
+    }
+
+    #[tokio::test]
     async fn an_unbound_current_endpoint_only_dispatches_its_declared_tool_prefix() {
         let temp_dir = tempfile::tempdir().unwrap();
         let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());

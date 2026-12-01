@@ -683,6 +683,92 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
+    async fn session_approval_does_not_consume_an_ordinary_confirmation() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        use crate::routes::session::diverge_tests::{
+            install_test_user_action_key, TEST_USER_ACTION_KEY,
+        };
+        use biorouter::pending_user_action::{
+            PendingUserActions, ToolApprovalRequest, UserActionRequest,
+        };
+
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let session = state
+            .session_manager()
+            .create_session(
+                workspace.path().to_path_buf(),
+                "Synthetic ordinary approval".into(),
+                biorouter::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let agent = biorouter::agents::Agent::with_config(
+            biorouter::agents::AgentConfig::new(
+                Arc::new(biorouter::session::SessionManager::instance()),
+                Arc::new(biorouter::config::permission::PermissionManager::new(
+                    workspace.path().join("permissions"),
+                )),
+                None,
+                biorouter::config::BioRouterMode::Approve,
+            )
+            .with_project_hooks(false),
+        );
+        state
+            .agent_manager
+            .register_agent(session.id.clone(), Arc::new(agent))
+            .await;
+        let parked = PendingUserActions::global().park(
+            Some(&session.id),
+            None,
+            UserActionRequest::ToolApproval(ToolApprovalRequest {
+                tool_name: "skills__searchSkills".into(),
+                arguments: rmcp::object!({"query": "example formatting"}),
+                prompt: None,
+                risk: None,
+                preview: None,
+                requires_user_proof: false,
+            }),
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert("X-User-Action", TEST_USER_ACTION_KEY.parse().unwrap());
+        let confirm = |action: &str| {
+            confirm_tool_action(
+                State(state.clone()),
+                headers.clone(),
+                Json(ConfirmToolActionRequest {
+                    id: parked.id().into(),
+                    principal_type: PrincipalType::Tool,
+                    action: action.into(),
+                    session_id: session.id.clone(),
+                }),
+            )
+        };
+
+        let Json(refused) = confirm("allow_session").await.unwrap();
+        assert_eq!(refused["status"], "unknown");
+        assert!(PendingUserActions::global().is_pending(parked.id()));
+
+        let Json(ordinary) = confirm("allow_once").await.unwrap();
+        assert_eq!(ordinary["status"], "delivered");
+        assert!(!PendingUserActions::global().is_pending(parked.id()));
+        state
+            .agent_manager
+            .remove_session(&session.id)
+            .await
+            .unwrap();
+        state
+            .session_manager()
+            .delete_session(&session.id)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
     async fn a_folder_approval_key_cannot_reach_a_private_or_unknown_session() {
         if !crate::test_sandbox::in_a_process_of_its_own() {
             return;

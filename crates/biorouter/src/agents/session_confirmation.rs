@@ -110,6 +110,8 @@ impl SessionConfirmations {
             *incarnation = session.incarnation;
             grants.clear();
         }
+        // Each search required its own proven decision. Stop, session disposal
+        // or a new incarnation ends the grant, so later choices do not evict it.
         grants.insert(search);
     }
 
@@ -304,6 +306,149 @@ mod tests {
             "permission",
             InspectionAction::RequireApproval(Some("Always confirm".into())),
         )]));
+    }
+
+    #[tokio::test]
+    async fn live_session_approval_checks_proof_origin_and_lifecycle() {
+        use crate::agents::agent::AgentConfig;
+        use crate::config::{permission::PermissionManager, BioRouterMode};
+        use crate::execution::manager::AgentManager;
+        use crate::pending_user_action::DecisionAuthority;
+        use crate::session::SessionManager;
+        use std::sync::Arc;
+        use tokio::sync::oneshot::error::TryRecvError;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let agent = Arc::new(Agent::with_config(
+            AgentConfig::new(
+                sessions.clone(),
+                Arc::new(PermissionManager::new(dir.path().join("permissions"))),
+                None,
+                BioRouterMode::Approve,
+            )
+            .with_project_hooks(false),
+        ));
+        let root = sessions
+            .create_session(
+                dir.path().into(),
+                "First fixture chat".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let other = sessions
+            .create_session(
+                dir.path().into(),
+                "Second fixture chat".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let root_key = agent.session_key(&root.id).await.unwrap();
+        let other_key = agent.session_key(&other.id).await.unwrap();
+        let search = SkillSearch::exact(SKILL_SEARCH_TOOL, &object!({"query": "example"})).unwrap();
+
+        let park = |request_id: &str| {
+            let (decision, token) = agent.register_confirmation_channel(request_id);
+            agent.session_confirmations.lock().unwrap().pending.insert(
+                token,
+                Prompt {
+                    request_id: request_id.into(),
+                    session: root_key.clone(),
+                    search: search.clone(),
+                    cancellation: CancellationToken::new(),
+                },
+            );
+            (decision, token.to_string())
+        };
+        let (mut decision, token) = park("first");
+        let proven = DecisionAuthority::for_test_proven();
+        let approve = |session, token, authority| {
+            agent.approve_tool_for_session(session, token, PrincipalType::Tool, authority)
+        };
+        assert_eq!(
+            approve(&root.id, &token, DecisionAuthority::unproven()).await,
+            ConfirmationOutcome::Unproven
+        );
+        assert_eq!(
+            approve(&other.id, &token, proven).await,
+            ConfirmationOutcome::Unproven
+        );
+        assert!(matches!(decision.try_recv(), Err(TryRecvError::Empty)));
+        assert!(!agent
+            .session_confirmations
+            .lock()
+            .unwrap()
+            .has_grant(&root_key, &search));
+
+        assert_eq!(
+            approve(&root.id, &token, proven).await,
+            ConfirmationOutcome::Delivered
+        );
+        assert_eq!(
+            decision.try_recv().unwrap().permission,
+            Permission::AllowOnce
+        );
+        assert_eq!(
+            approve(&root.id, &token, proven).await,
+            ConfirmationOutcome::Unknown
+        );
+        {
+            let grants = agent.session_confirmations.lock().unwrap();
+            assert!(grants.has_grant(&root_key, &search));
+            assert!(!grants.has_grant(&other_key, &search));
+        }
+
+        assert!(agent
+            .config
+            .permission_manager
+            .get_user_permission(SKILL_SEARCH_TOOL)
+            .is_none());
+        let (_superseded, old_token) = park("reused-request");
+        let (mut current, _current_token) = park("reused-request");
+        assert_eq!(
+            approve(&root.id, &old_token, proven).await,
+            ConfirmationOutcome::Unknown
+        );
+        assert!(matches!(current.try_recv(), Err(TryRecvError::Empty)));
+
+        let (mut pending_at_stop, stopped_token) = park("stopped");
+        let manager = AgentManager::new(
+            sessions.clone(),
+            dir.path().join("schedule.json"),
+            dir.path().join("config"),
+            None,
+        )
+        .await
+        .unwrap();
+        manager.register_agent(root.id.clone(), agent.clone()).await;
+        manager.remove_session(&root.id).await.unwrap();
+        assert_eq!(
+            approve(&root.id, &stopped_token, proven).await,
+            ConfirmationOutcome::Unknown
+        );
+        assert!(matches!(
+            pending_at_stop.try_recv(),
+            Err(TryRecvError::Empty)
+        ));
+        assert!(!agent
+            .session_confirmations
+            .lock()
+            .unwrap()
+            .has_grant(&root_key, &search));
+
+        let (mut pending_at_delete, deleted_token) = park("deleted");
+        sessions.delete_session(&root.id).await.unwrap();
+        assert!(agent.session_key(&root.id).await.is_none());
+        assert_eq!(
+            approve(&root.id, &deleted_token, proven).await,
+            ConfirmationOutcome::Unknown
+        );
+        assert!(matches!(
+            pending_at_delete.try_recv(),
+            Err(TryRecvError::Empty)
+        ));
     }
 
     #[test]
