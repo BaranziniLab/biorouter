@@ -1,5 +1,5 @@
 {
-  "source_commit": "0843db557c12b169b48fa32eb4827e1ed6ed3294",
+  "source_commit": "76c41e64b7d9200bf9a765a0c8ab77661a9ac950",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
@@ -313,6 +313,14 @@
         {
           "id": "empirical-research-router",
           "boundary": "is the reproducibility gate at the end; empirical-research-router routes the whole analysis stage and calls this skill last"
+        },
+        {
+          "id": "scientific-manuscript-writing",
+          "boundary": "replication-package-audit verifies that a research package reruns and reproduces the paper’s results; scientific-manuscript-writing drafts and revises the paper"
+        },
+        {
+          "id": "manuscript-peer-review",
+          "boundary": "replication-package-audit checks whether code and data reproduce the reported results and whether reporting disclosures are complete; manuscript-peer-review evaluates the manuscript and drafts referee reports or responses to reviewers"
         }
       ],
       "source": {
@@ -1053,7 +1061,7 @@
       "kind": "skill",
       "category": "core",
       "path": "claim-evidence-integrity",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "active",
       "aliases": [
         "citation-temporal-integrity",
@@ -1192,7 +1200,7 @@
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "SKILL.md is mostly written for Biorouter (74 of its 79 lines); edited: references/claim-fidelity-workflow.md, references/manual-checkpoints.md, references/reference-verifier.md and 1 more file; 3 files renamed from their source names. Of 2811 lines taken from its sources, 2793 are kept unchanged and 18 changed; 96 lines are written for Biorouter.",
+        "changes": "In the initial Biorouter adaptation, 74 of the 79 lines in SKILL.md were written for Biorouter, and references/claim-fidelity-workflow.md, references/manual-checkpoints.md, references/reference-verifier.md and 1 more file were edited. Three files were renamed from their source names. The adaptation retained 2793 of 2811 upstream lines unchanged, changed 18 and added 96 lines for Biorouter. The reference verifier now parses locally by default. Explicit lookup modes let users send public identifiers alone or include reference titles, and both require a recognized reference heading for prose inputs.",
         "maintained_here": false
       },
       "licence": "Apache-2.0 AND MIT",
@@ -1200,7 +1208,7 @@
       "release": {
         "tag": "skill-claim-evidence-integrity",
         "asset": "claim-evidence-integrity.zip",
-        "sha256": "762ec206e0e755c52e7b5305a2d0e1105623cad41a1c861830de94bb4a4ae24c"
+        "sha256": "dcf9a649774242b289d763f41a25e987562a43a2ac5ca64de26e5c445d0c0752"
       },
       "components": null,
       "history": [
@@ -1212,6 +1220,11 @@
           "version": "1.1.0",
           "date": "2026-11-22",
           "note": "absorbs citation-temporal-integrity; adds the medsci-skills verify-refs reference verifier and claim-fidelity checker"
+        },
+        {
+          "version": "1.1.1",
+          "date": "2026-11-30",
+          "note": "Parse references locally by default and require explicit opt-in for identifier or title lookups"
         }
       ],
       "contributors": [
@@ -2891,16 +2904,19 @@
       "status": "active",
       "aliases": [],
       "job": "data.scalable-storage-and-pipelines",
-      "summary": "Plans scalable scientific data workflows with Polars, Dask, Zarr, TileDB, Arrow/Parquet, HDF5, and dataset versioning.",
+      "summary": "Plan scalable scientific data pipelines with Polars, Dask, Zarr or Vaex, and version datasets with DataLad or LaminDB.",
       "keywords": [
         "scientific-data-engineering",
         "polars",
         "dask",
         "zarr",
-        "tiledb",
+        "vaex",
+        "datalad",
+        "lamindb",
         "parquet",
-        "hdf5",
-        "apache"
+        "arrow",
+        "chunking",
+        "dataset-versioning"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -3404,15 +3420,17 @@
       "status": "active",
       "aliases": [],
       "job": "statistics.modeling-and-bayesian-inference",
-      "summary": "Designs and critiques statistical, Bayesian, survival, hierarchical, power, and uncertainty-reporting workflows.",
+      "summary": "Choose, fit and check statistical and Bayesian models, including GLMs, mixed models, time series, and power and sample-size planning.",
       "keywords": [
         "statistical-modeling-bayes",
         "pymc",
+        "brms",
         "statsmodels",
-        "survival",
-        "power",
         "bayesian",
-        "apache"
+        "glm",
+        "mixed-models",
+        "power",
+        "sample-size"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -3803,17 +3821,16 @@
       "status": "active",
       "aliases": [],
       "job": "ml.scientific-machine-learning",
-      "summary": "Plans scientific ML with leakage checks, transformers, graph neural networks, active learning, SHAP, and reproducibility gates.",
+      "summary": "Design and evaluate scientific ML with leakage-safe splits, scikit-learn, PyTorch Lightning, Hugging Face Transformers, PyTorch Geometric and SHAP.",
       "keywords": [
         "scientific-machine-learning",
+        "scikit-learn",
+        "pytorch-lightning",
         "transformers",
-        "torch",
-        "graph",
-        "neural",
-        "networks",
+        "pytorch-geometric",
+        "graph-neural-networks",
         "shap",
-        "leakage",
-        "apache"
+        "leakage"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -4805,15 +4822,15 @@
       "status": "active",
       "aliases": [],
       "job": "physics.quantum-circuits-and-dynamics",
-      "summary": "Routes quantum and scientific simulation work across Qiskit, Cirq, PennyLane, QuTiP, and validation checks.",
+      "summary": "Build and simulate quantum circuits and quantum-system models with Qiskit, Cirq, PennyLane and QuTiP.",
       "keywords": [
         "quantum-scientific-computing",
         "qiskit",
         "cirq",
         "pennylane",
         "qutip",
-        "hamiltonian",
-        "apache"
+        "quantum-circuits",
+        "quantum-simulation"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -5395,16 +5412,16 @@
       "status": "active",
       "aliases": [],
       "job": "imaging.radiology-and-pathology-data",
-      "summary": "Plans DICOM/pathology/PACS workflows with tiling, metadata, QC, cohort provenance, and privacy-safe reporting.",
+      "summary": "Work with DICOM metadata and public cancer imaging, and prepare whole-slide images for research with Histolab and PathML.",
       "keywords": [
         "biomedical-imaging-pathology",
         "dicom",
+        "pydicom",
         "pathology",
-        "pacs",
-        "pathml",
         "histolab",
-        "privacy",
-        "apache"
+        "pathml",
+        "whole-slide-imaging",
+        "imaging-data-commons"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -5785,7 +5802,7 @@
       "kind": "skill",
       "category": "core",
       "path": "citation-library-management",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "active",
       "aliases": [],
       "job": "references.citation-library-and-bibtex",
@@ -5881,7 +5898,6 @@
               "references/citation-management/references/citation_validation.md",
               "references/citation-management/references/core_workflow.md",
               "references/citation-management/references/example_workflows.md",
-              "references/citation-management/references/google_scholar_search.md",
               "references/citation-management/references/metadata_extraction.md",
               "references/citation-management/references/pubmed_search.md",
               "references/citation-management/references/script_reference.md",
@@ -5890,7 +5906,6 @@
               "references/citation-management/scripts/doi_to_bibtex.py",
               "references/citation-management/scripts/extract_metadata.py",
               "references/citation-management/scripts/format_bibtex.py",
-              "references/citation-management/scripts/search_google_scholar.py",
               "references/citation-management/scripts/search_openalex.py",
               "references/citation-management/scripts/search_pubmed.py",
               "references/citation-management/scripts/validate_citations.py"
@@ -5993,7 +6008,7 @@
       "release": {
         "tag": "skill-citation-library-management",
         "asset": "citation-library-management.zip",
-        "sha256": "d7099ebc1ba0268a1d7e49c49410c2658ab1253d17b50f30435b05a87ae49f11"
+        "sha256": "574b765bfce6881bd6ff25346f72efc0ac231136032e28e32ef8d8df82f0f993"
       },
       "components": null,
       "history": [
@@ -6005,6 +6020,11 @@
           "version": "1.1.0",
           "date": "2026-11-22",
           "note": "rebuilt from template: citation-management and pyzotero guides adapted from K-Dense (MIT); names ZoteroAgent and LiteratureAgent"
+        },
+        {
+          "version": "1.1.1",
+          "date": "2026-11-30",
+          "note": "Escapes untrusted BibTeX field text, validates bibliography identifiers, and retires the automated Google Scholar scraper in favor of the bundled OpenAlex and PubMed searches."
         }
       ],
       "work_package": "WP-16b",
@@ -6429,7 +6449,7 @@
       "kind": "skill",
       "category": "core",
       "path": "systematic-review-prisma",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "active",
       "aliases": [
         "meta-analysis",
@@ -6694,9 +6714,16 @@
         ],
         "ideas_from": [],
         "data_and_services": [],
-        "references": [],
+        "references": [
+          {
+            "name": "PRISMA 2020 flow diagram",
+            "url": "https://www.prisma-statement.org/prisma-2020-flow-diagram",
+            "credit": "PRISMA Statement",
+            "what": "Official PRISMA 2020 flow diagram templates for different search sources and for new or updated reviews"
+          }
+        ],
         "refused_sources": [],
-        "changes": "SKILL.md is written for Biorouter; edited: references/literature-review.md, references/meta-analysis-bayesian.md, references/meta-analysis-pipeline.md and 2 more files; 5 files renamed from their source names. Of 7351 lines taken from its sources, 7311 are kept unchanged and 40 changed; 179 lines are written for Biorouter.",
+        "changes": "The initial Biorouter adaptation wrote SKILL.md, edited references/literature-review.md, references/meta-analysis-bayesian.md, references/meta-analysis-pipeline.md and 2 more files, and renamed 5 files. It retained 7311 of 7351 upstream lines unchanged, changed 40 and added 179 lines for Biorouter. This release updates the guidance for recording screening and full-text retrieval, reconciling PRISMA 2020 flow counts and finding the available figure workflow.",
         "maintained_here": false
       },
       "licence": "Apache-2.0 AND MIT",
@@ -6704,7 +6731,7 @@
       "release": {
         "tag": "skill-systematic-review-prisma",
         "asset": "systematic-review-prisma.zip",
-        "sha256": "f0bd710c573d7e0a489a99df46539621211735c5c13a8fb54e20f13dac921be8"
+        "sha256": "e1f382a373ae10eeb425503cb7a79b8e27b21b1f264d702021c5eb9cf7cd4179"
       },
       "components": null,
       "history": [
@@ -6716,6 +6743,11 @@
           "version": "1.1.0",
           "date": "2026-11-22",
           "note": "rebuilt from template: K-Dense literature-review (MIT), Aperivue medsci-skills meta-analysis (MIT) and choxos BiostatAgent frequentist and Bayesian meta-analysis (MIT); display name now Systematic Review and Meta-analysis; names LiteratureAgent"
+        },
+        {
+          "version": "1.1.1",
+          "date": "2026-11-30",
+          "note": "Clarify PRISMA 2020 flow counts and full-text retrieval and point to the available figure workflow"
         }
       ],
       "work_package": "WP-16b",
@@ -6755,51 +6787,13 @@
       "invocation": "auto",
       "distinct_from": [],
       "source": {
-        "origin": "adapted",
-        "upstreams": [
-          {
-            "kind": "repository",
-            "repo": "Leonxlnx/taste-skill",
-            "display": "Taste Skill",
-            "url": "https://github.com/Leonxlnx/taste-skill",
-            "path": "skills/taste-skill/SKILL.md",
-            "ref": "84ff339",
-            "commit": "84ff339312d29955ce2040c02fd6e5bedb934608",
-            "version": null,
-            "licence": "MIT",
-            "copyright": "Copyright (c) 2026 Leonxlnx",
-            "copyright_note": null,
-            "credit": "Leonxlnx",
-            "people": [
-              "Leon Lin"
-            ],
-            "people_basis": [
-              {
-                "name": "Leon Lin",
-                "basis": "file-author",
-                "commit": "56f8305988da317e6ed56a45b1b1669237144614",
-                "file": "skills/taste-skill/SKILL.md",
-                "signed": "Leonxlnx"
-              }
-            ],
-            "use": [
-              "text"
-            ],
-            "what": "skills/taste-skill/SKILL.md at 84ff339, as this item's SKILL.md",
-            "files": [
-              "SKILL.md"
-            ],
-            "via": null,
-            "upstream_notice": false,
-            "owner": "external",
-            "taken": "2026-06-09"
-          }
-        ],
+        "origin": "in-house",
+        "upstreams": [],
         "ideas_from": [],
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "Wired to auto-trigger on frontend work; attribution header kept.",
+        "changes": null,
         "maintained_here": false,
         "content_moved_to": "frontend-design"
       },
@@ -6817,7 +6811,46 @@
           "date": "2026-06-10",
           "note": "first BAAM release",
           "origin": "adapted",
-          "licence": "MIT"
+          "licence": "MIT",
+          "upstreams": [
+            {
+              "kind": "repository",
+              "repo": "Leonxlnx/taste-skill",
+              "display": "Taste Skill",
+              "url": "https://github.com/Leonxlnx/taste-skill",
+              "path": "skills/taste-skill/SKILL.md",
+              "ref": "84ff339",
+              "commit": "84ff339312d29955ce2040c02fd6e5bedb934608",
+              "version": null,
+              "licence": "MIT",
+              "copyright": "Copyright (c) 2026 Leonxlnx",
+              "copyright_note": null,
+              "credit": "Leonxlnx",
+              "people": [
+                "Leon Lin"
+              ],
+              "people_basis": [
+                {
+                  "name": "Leon Lin",
+                  "basis": "file-author",
+                  "commit": "56f8305988da317e6ed56a45b1b1669237144614",
+                  "file": "skills/taste-skill/SKILL.md",
+                  "signed": "Leonxlnx"
+                }
+              ],
+              "use": [
+                "text"
+              ],
+              "what": "skills/taste-skill/SKILL.md at 84ff339, shipped as SKILL.md in version 1.0.0",
+              "files": [
+                "SKILL.md"
+              ],
+              "via": null,
+              "upstream_notice": false,
+              "owner": "external",
+              "taken": "2026-06-09"
+            }
+          ]
         },
         {
           "version": "1.1.0",
@@ -6831,7 +6864,7 @@
         {
           "name": "Wanjun Gu",
           "affiliation": "Baranzini Lab, UCSF",
-          "role": "adapted it for Biorouter"
+          "role": "adapted version 1.0.0 for Biorouter and wrote the redirect"
         }
       ]
     },
@@ -6845,16 +6878,15 @@
       "status": "active",
       "aliases": [],
       "job": "operations.discrete-event-simulation-and-optimization",
-      "summary": "Plans discrete-event simulation, multi-objective optimization, sensitivity analysis, scheduling, and what-if modeling.",
+      "summary": "Model queues, resources and processes with SimPy and solve single- and multi-objective optimisation problems with pymoo.",
       "keywords": [
         "simulation-optimization",
         "simpy",
         "pymoo",
-        "fluidsim",
-        "optimization",
-        "sensitivity",
-        "scheduling",
-        "apache"
+        "discrete-event-simulation",
+        "queues",
+        "pareto",
+        "optimisation"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -7083,16 +7115,16 @@
       "status": "active",
       "aliases": [],
       "job": "physics.units-uncertainty-symbolic-and-astronomy",
-      "summary": "Routes astronomy, physics, units, coordinate systems, spectra, numerical experiments, and physical-science workflows.",
+      "summary": "Track units and measurement uncertainty with Pint and uncertainties, solve symbolic maths with SymPy, and work with astronomy data in Astropy.",
       "keywords": [
         "physical-science-computing",
+        "pint",
+        "uncertainties",
+        "sympy",
         "astropy",
-        "physics",
-        "astronomy",
-        "units",
-        "spectra",
-        "numerical",
-        "apache"
+        "error-propagation",
+        "symbolic-maths",
+        "fits"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -7379,16 +7411,10 @@
       "status": "superseded_by:systems-biology",
       "aliases": [],
       "job": "bio.systems-biology",
-      "summary": "Guides COBRApy/FBA metabolic modeling with GPR rules, media constraints, knockouts, objectives, and provenance.",
+      "summary": "Moved to Systems Biology (systems-biology).",
       "keywords": [
         "metabolic-modeling-cobrapy",
-        "cobrapy",
-        "fba",
-        "flux",
-        "balance",
-        "gpr",
-        "knockouts",
-        "apache"
+        "systems-biology"
       ],
       "invocation": "user",
       "distinct_from": [],
@@ -8196,17 +8222,16 @@
       "status": "active",
       "aliases": [],
       "job": "quality.standards-readiness-and-method-validation",
-      "summary": "Reviews scientific software, device, and lab processes against quality, validation, traceability, and design-control gates.",
+      "summary": "Prepare device and laboratory quality-system evidence and plan analytical method validation, verification and transfer.",
       "keywords": [
         "regulatory-quality-systems",
-        "iso",
-        "13485",
-        "qms",
-        "validation",
-        "design",
-        "controls",
-        "audit",
-        "apache"
+        "iso-13485",
+        "iso-14971",
+        "iso-17025",
+        "iso-15189",
+        "qmsr",
+        "capa",
+        "method-validation"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -8448,16 +8473,16 @@
       "status": "active",
       "aliases": [],
       "job": "compute.gpu-acceleration",
-      "summary": "Plans GPU-bound training/inference, batching, profiling, memory pressure, mixed precision, and reproducible compute.",
+      "summary": "Port scientific Python to NVIDIA GPUs with CuPy, RAPIDS or Numba-CUDA, then profile and verify performance and correctness against a CPU baseline.",
       "keywords": [
         "gpu-compute-optimization",
         "cuda",
-        "pytorch",
-        "memory",
+        "cupy",
+        "rapids",
+        "numba-cuda",
         "profiling",
-        "mixed",
-        "precision",
-        "apache"
+        "benchmarking",
+        "gpu-memory"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -8600,16 +8625,17 @@
       "status": "active",
       "aliases": [],
       "job": "publishing.venue-selection-and-research-evaluation",
-      "summary": "Evaluates papers, scholars, venues, impact claims, reviewer fit, and publication positioning.",
+      "summary": "Shortlist publication and presentation venues, prepare submissions to their requirements, and evaluate scholarly work against explicit rubrics.",
       "keywords": [
         "research-evaluation-venues",
-        "scholar",
-        "evaluation",
-        "venue",
-        "templates",
+        "venue-fit",
         "journals",
-        "impact",
-        "apache"
+        "conferences",
+        "posters",
+        "submission",
+        "latex",
+        "rubrics",
+        "inter-rater"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -9182,16 +9208,16 @@
       "status": "active",
       "aliases": [],
       "job": "measurement.psychometrics-and-sem",
-      "summary": "Plans reliability, CFA/SEM, mediation/moderation, invariance, item analysis, and APA-style measurement reporting.",
+      "summary": "Develop and validate scales with item analysis, reliability, factor analysis, structural equation models, measurement invariance and item response theory.",
       "keywords": [
         "psychometrics-sem-measurement",
         "reliability",
-        "cfa",
+        "factor-analysis",
         "sem",
-        "mediation",
-        "moderation",
-        "invariance",
-        "apache"
+        "measurement-invariance",
+        "item-response-theory",
+        "lavaan",
+        "mirt"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -9429,17 +9455,15 @@
       "status": "active",
       "aliases": [],
       "job": "publishing.social-science-submission-and-revision-logistics",
-      "summary": "Plans journal targeting, referee reports, response letters, revise-and-resubmit execution, and appendix organization.",
+      "summary": "Prepare economics and social-science submissions and replication packages, then turn editor and referee feedback into a revision plan and response.",
       "keywords": [
         "empirical-paper-submission-rr",
-        "referee",
-        "reports",
-        "response",
-        "letters",
-        "journal",
-        "targeting",
-        "revision",
-        "apache"
+        "submission",
+        "replication-package",
+        "referee-report",
+        "response-letter",
+        "revise-and-resubmit",
+        "robustness-appendix"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -9517,17 +9541,10 @@
       "status": "retired",
       "aliases": [],
       "job": "econ.structural-theory",
-      "summary": "Routes game theory, equilibrium, DSGE/HANK, structural IO, calibration, simulation, and identification-proof workflows.",
+      "summary": "Retired. Use Econometrics Toolkit (econometrics-toolkit) for applied econometrics.",
       "keywords": [
         "structural-economics-theory",
-        "game",
-        "theory",
-        "dsge",
-        "hank",
-        "structural",
-        "io",
-        "equilibrium",
-        "apache"
+        "econometrics-toolkit"
       ],
       "invocation": "user",
       "distinct_from": [],
@@ -10353,7 +10370,7 @@
       "kind": "skill",
       "category": "core",
       "path": "ggplot-visualization",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "status": "active",
       "aliases": [],
       "job": "figures.r-style",
@@ -10432,7 +10449,7 @@
             "licence": "MIT",
             "licence_file": false,
             "copyright": null,
-            "copyright_note": "the Baranzini Lab's own work; its copyright holder is Baranzini Lab, University of California, San Francisco; the repository has no licence file at 7f430d5",
+            "copyright_note": "The repository gives no copyright line at 7f430d5. The packaged notice identifies Baranzini Lab, University of California, San Francisco as the holder for the lab’s material.",
             "credit": "Baranzini Lab (Wanjun Gu, UCSF)",
             "people": [],
             "use": [
@@ -10497,7 +10514,7 @@
       "release": {
         "tag": "skill-ggplot-visualization",
         "asset": "ggplot-visualization.zip",
-        "sha256": "4eea8684365c3f4aece03008d4aaf46c9af53f99dc56dfd289b5ae0932fdf723"
+        "sha256": "e123cb136424f4646e9d3ab2830624035cdab3787ca7040df1d6d4d85e78db11"
       },
       "components": null,
       "history": [
@@ -10509,6 +10526,11 @@
           "version": "1.1.0",
           "date": "2026-11-22",
           "note": "one canonical R plotting style; merges the lab ggplot guide, the ggplot2 4.0 reference and the ggplot2-fundamentals technique text"
+        },
+        {
+          "version": "1.1.1",
+          "date": "2026-11-30",
+          "note": "corrects the copyright holder for the lab’s material in LICENSE-UPSTREAM and adds the full provenance record"
         }
       ],
       "contributors": [
@@ -10529,8 +10551,14 @@
       "status": "active",
       "aliases": [],
       "job": "r.house-style",
-      "summary": "Applies tidyverse conventions and documentation standards when writing or reviewing R code.",
-      "keywords": [],
+      "summary": "Apply the R house style for assignment, native pipes, spacing and comments when writing or reviewing R code.",
+      "keywords": [
+        "r-scripting",
+        "r",
+        "house-style",
+        "native-pipe",
+        "assignment"
+      ],
       "invocation": "auto",
       "distinct_from": [
         {
@@ -10593,8 +10621,14 @@
       "status": "active",
       "aliases": [],
       "job": "python.house-style",
-      "summary": "Applies Python naming, typing, error handling, and project structure conventions when writing Python code.",
-      "keywords": [],
+      "summary": "Apply the Python house style for uv environments, project-local virtual environments and comments when writing or reviewing Python code.",
+      "keywords": [
+        "python-scripting",
+        "python",
+        "house-style",
+        "uv",
+        "virtual-environment"
+      ],
       "invocation": "auto",
       "distinct_from": [
         {
@@ -11454,15 +11488,14 @@
       "status": "active",
       "aliases": [],
       "job": "code.security-review",
-      "summary": "Multi-stage, confidence-scored review of a pull request or local diff. Drops low-confidence findings and posts a formatted PR comment via gh.",
+      "summary": "Review a pull request or local diff and validate each finding. Reports findings in chat and posts inline pull request comments on request.",
       "keywords": [
         "code-review",
-        "pull",
-        "request",
+        "pull-request",
         "pr",
-        "gh",
-        "confidence",
-        "diff"
+        "diff",
+        "findings",
+        "inline-comments"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -12453,14 +12486,15 @@
         "Taste (Frontend Design)"
       ],
       "job": "design.frontend-visual-direction",
-      "summary": "Anthropic's anti-slop frontend guidance for distinctive, production-grade UIs. Complements the Taste skill above.",
+      "summary": "Design or revise frontends using the brief to guide typography, colour, layout and visual critique.",
       "keywords": [
         "frontend-design",
+        "frontend",
         "ui",
-        "anti-slop",
-        "aesthetic",
-        "css",
-        "design"
+        "web-design",
+        "typography",
+        "colour",
+        "layout"
       ],
       "invocation": "auto",
       "distinct_from": [
@@ -26207,11 +26241,13 @@
         "Metabolic Modeling with COBRApy"
       ],
       "job": "modeling.metabolic-and-systems-biology",
-      "summary": "Metabolic flux balance, kinetic modelling, network analysis.",
+      "summary": "Build, curate and analyse constraint-based genome-scale metabolic models.",
       "keywords": [
         "systems-biology",
         "cobrapy",
-        "fba"
+        "fba",
+        "constraint-based-modeling",
+        "metabolic-modeling"
       ],
       "invocation": "bundle",
       "distinct_from": [],
@@ -27986,8 +28022,19 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Explore a new scientific dataset before modelling: bounded local profiles of CSV, TSV and JSON files with redaction, optional NumPy, HDF5, FASTA and FASTQ and image-metadata inspection, missingness and leakage audits, outlier and transformation sensitivity, and a written EDA report.",
+      "keywords": [
+        "eda",
+        "exploratory",
+        "profiling",
+        "missingness",
+        "leakage",
+        "outliers",
+        "transformations",
+        "csv",
+        "hdf5",
+        "fastq"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -28151,8 +28198,19 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Check a rendered scientific figure before submission: size, DPI, embedded fonts and font size, palette and colour-blind safety, clipped or overlapping text, OCR of required labels, a visual review of the rendered PNG, caption and alt-text checks, and a ship, revise or block verdict.",
+      "keywords": [
+        "figure-check",
+        "dpi",
+        "font-embedding",
+        "type-42",
+        "palette",
+        "colour-blind",
+        "ocr",
+        "alt-text",
+        "journal-specs",
+        "publication-checklist"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -28404,8 +28462,21 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Fast data work in R: data.table, arrow, duckdb, collapse or qs2 when installed, with base-R fallbacks; large CSV and Parquet files, grouping and sorting, parallel work, and large single-cell objects, without copying or losing what is in memory.",
+      "keywords": [
+        "r",
+        "data.table",
+        "arrow",
+        "duckdb",
+        "collapse",
+        "qs2",
+        "parquet",
+        "large-csv",
+        "parallel",
+        "seurat",
+        "single-cell",
+        "memory"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -28521,8 +28592,18 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Build interactive data apps and dashboards: Shiny for R with bslib layouts, cards, value boxes and theming, brand.yml branding, and Streamlit apps in Python, with testing, debugging, accessibility and performance guidance.",
+      "keywords": [
+        "dashboard",
+        "shiny",
+        "bslib",
+        "brand-yml",
+        "streamlit",
+        "web-app",
+        "value-box",
+        "reactivity",
+        "data-app"
+      ],
       "invocation": "bundle",
       "aliases": [],
       "distinct_from": [
@@ -28957,8 +29038,21 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Develop and maintain Julia packages: profile slow code headlessly, read docs at the project's exact versions with jldocs, and freshen a package step by step (Aqua, ExplicitImports, API review and its implementation, generic indexing, coverage, docstrings, docs).",
+      "keywords": [
+        "julia",
+        "julia-package",
+        "aqua",
+        "explicitimports",
+        "profile",
+        "benchmarktools",
+        "documenter",
+        "docstrings",
+        "coverage",
+        "offsetarrays",
+        "jldocs",
+        "docbrowser"
+      ],
       "invocation": "bundle",
       "aliases": [],
       "distinct_from": [
@@ -29250,8 +29344,17 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Write evidence-bounded, constructive peer reviews of manuscripts, preprints, protocols and proposals; self-review your own manuscript before submission against a systematic checklist; and plan and voice point-by-point responses to reviewers.",
+      "keywords": [
+        "peer-review",
+        "referee-report",
+        "manuscript-assessment",
+        "self-review",
+        "response-to-reviewers",
+        "rebuttal",
+        "revision",
+        "reporting-guidelines"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -29260,8 +29363,8 @@
           "boundary": "empirical-paper-submission-rr prepares social-science submissions and registered reports; manuscript-peer-review reviews manuscripts and answers reviewers"
         },
         {
-          "id": "open-science-review",
-          "boundary": "open-science-review checks data, code and preregistration openness; manuscript-peer-review assesses the science and writes the report"
+          "id": "replication-package-audit",
+          "boundary": "replication-package-audit checks whether code and data reproduce the reported results and whether reporting disclosures are complete; manuscript-peer-review evaluates the manuscript and drafts referee reports or responses to reviewers"
         }
       ],
       "notice_file": "LICENSE-UPSTREAM",
@@ -29473,8 +29576,17 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Run reproducible CellProfiler pipelines on fluorescence microscopy images: image and channel manifests, nuclear segmentation, cell counts and per-object intensity measurements, headless batch runs, segmentation overlays and measurement QC.",
+      "keywords": [
+        "microscopy",
+        "cellprofiler",
+        "segmentation",
+        "nuclei",
+        "cell-counting",
+        "fluorescence",
+        "high-content",
+        "batch-processing"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -29627,8 +29739,19 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Make truthful, accessible, publication-ready scientific figures in Python with matplotlib, seaborn or plotly: figure contract, journal sizes, multi-panel layout, uncertainty and missing data, colour and contrast checks, image metadata, and export.",
+      "keywords": [
+        "python",
+        "matplotlib",
+        "seaborn",
+        "plotly",
+        "publication-figures",
+        "multi-panel",
+        "colour-blind",
+        "journal-size",
+        "export",
+        "chart-selection"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -29874,8 +29997,21 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Build, test, document and release R packages: devtools, roxygen2 and testthat 3 workflow, cli messages, lifecycle deprecations, CRAN's extra checks, mirai for async and parallel code, and rlang tidy evaluation and conditions.",
+      "keywords": [
+        "r",
+        "r-package",
+        "devtools",
+        "roxygen2",
+        "testthat",
+        "cran",
+        "cli",
+        "lifecycle",
+        "mirai",
+        "rlang",
+        "tidy-eval",
+        "usethis"
+      ],
       "invocation": "bundle",
       "aliases": [],
       "distinct_from": [
@@ -29986,14 +30122,14 @@
       "release": {
         "tag": "skill-r-package-development",
         "asset": "r-package-development.zip",
-        "sha256": "2544bbca1c391edbefff00a290d2ee105d53ec2d81f04d9b29e07178a1555e77"
+        "sha256": "8d97b0ab81740d680cb50eefe71e26b34536e7a910f4b4840b51baa28f006c34"
       },
       "id": "r-package-development",
       "display_name": "R Package Development",
       "kind": "bundle",
       "category": "developer",
       "path": "r-package-development",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "active",
       "job": "r.package-development",
       "source": {
@@ -30106,7 +30242,7 @@
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "posit-dev/skills: frontmatter rewritten for Biorouter (name, licence, version metadata); text kept. jsperger/llm-r-skills: frontmatter rewritten for Biorouter; references to skills not in this bundle removed from the description.",
+        "changes": "posit-dev/skills: frontmatter rewritten for Biorouter (name, licence, version metadata); r-package-workflow makes Air formatting conditional on the package using Air. jsperger/llm-r-skills: frontmatter rewritten for Biorouter; references to skills not in this bundle removed from the description.",
         "maintained_here": false
       },
       "licence": "Apache-2.0 AND MIT",
@@ -30115,6 +30251,11 @@
           "version": "1.0.0",
           "date": "2026-11-22",
           "note": "first release"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-11-30",
+          "note": "Use Air formatting only for packages that use Air."
         }
       ],
       "card": {
@@ -30154,8 +30295,17 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Make research code trustworthy before results depend on it: regression tests against known results, numerical stability and tolerance checks, edge cases, determinism and seeds, and input validation, without rewriting the science.",
+      "keywords": [
+        "regression-tests",
+        "golden-data",
+        "numerical-stability",
+        "tolerance",
+        "determinism",
+        "seeds",
+        "edge-cases",
+        "research-code"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -30352,8 +30502,20 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Rigour gates for one scientific question, from framing to archive: frame the question, survey prior work, design and pre-register the analysis, check feasibility, set up a reproducible workspace, execute, root-cause anomalies, verify before claiming, red-team the result, answer critique, and report.",
+      "keywords": [
+        "research-question",
+        "prior-work",
+        "study-design",
+        "preregistration",
+        "feasibility",
+        "reproducibility",
+        "anomalies",
+        "verification",
+        "red-team",
+        "critique",
+        "archiving"
+      ],
       "invocation": "bundle",
       "aliases": [],
       "distinct_from": [
@@ -30630,8 +30792,21 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Draft and revise scientific manuscripts with traceable evidence: section structure (IMRaD), reporting-guideline coverage, references and declarations, authorship and AI-use accountability, and local consistency checks; plus a methods write-up that reconstructs how the results were produced.",
+      "keywords": [
+        "manuscript",
+        "imrad",
+        "methods-section",
+        "reporting-guidelines",
+        "consort",
+        "strobe",
+        "prisma",
+        "references",
+        "declarations",
+        "authorship",
+        "ai-disclosure",
+        "submission"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -30650,6 +30825,10 @@
         {
           "id": "manuscript-peer-review",
           "boundary": "manuscript-peer-review assesses a finished manuscript and plans responses to reviewers; scientific-manuscript-writing drafts it"
+        },
+        {
+          "id": "replication-package-audit",
+          "boundary": "replication-package-audit verifies that a research package reruns and reproduces the paper’s results; scientific-manuscript-writing drafts and revises the paper"
         }
       ],
       "notice_file": "LICENSE-UPSTREAM",
@@ -30846,8 +31025,17 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Choose and shape a research problem with the Fischbach and Walsh framework: intuition pumps for ideas, risk assessment, the optimisation function, parameter strategy, decision trees, adversity planning, problem inversion and synthesis into a go or no-go plan; also for unsticking a stalled project.",
+      "keywords": [
+        "problem-selection",
+        "project-ideation",
+        "risk-assessment",
+        "decision-tree",
+        "fischbach-walsh",
+        "stuck-project",
+        "research-strategy",
+        "go-no-go"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -30987,8 +31175,18 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Line-edit scientific and engineering writing for clarity: cut clutter, revive smothered verbs, fix sentence and paragraph structure, and check terms, acronyms and numbers for consistency, from one sentence to a whole manuscript (after Lorena A. Barba's sciwrite and Kristin Sainani's Writing in the Sciences).",
+      "keywords": [
+        "line-edit",
+        "clarity",
+        "concision",
+        "wordiness",
+        "passive-voice",
+        "sentence-structure",
+        "paragraphs",
+        "sciwrite",
+        "sainani"
+      ],
       "invocation": "auto",
       "aliases": [],
       "distinct_from": [
@@ -31127,8 +31325,22 @@
       ]
     },
     {
-      "summary": "",
-      "keywords": [],
+      "summary": "Package, test and document scientific Python projects the Scientific Python way: pyproject.toml and src layout with Hatchling, pytest with numerical assertions and Hypothesis, ruff, mypy and pre-commit, Sphinx or MkDocs docs with NumPy docstrings, and pixi environments.",
+      "keywords": [
+        "python",
+        "pyproject",
+        "hatchling",
+        "pytest",
+        "hypothesis",
+        "ruff",
+        "mypy",
+        "pre-commit",
+        "sphinx",
+        "mkdocs",
+        "numpydoc",
+        "pixi",
+        "pypi"
+      ],
       "invocation": "bundle",
       "aliases": [],
       "distinct_from": [
@@ -31198,14 +31410,14 @@
       "release": {
         "tag": "skill-scientific-python-development",
         "asset": "scientific-python-development.zip",
-        "sha256": "b485bceac73ee0a0630cbce701a01287013494803cbb613bc9e3a54906fefb10"
+        "sha256": "4c158c334e67b0bc1ad87a31a97b9538b9d5b172a890017907353edd94f1871c"
       },
       "id": "scientific-python-development",
       "display_name": "Scientific Python Development",
       "kind": "bundle",
       "category": "developer",
       "path": "scientific-python-development",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "active",
       "job": "python.packaging-testing-docs",
       "source": {
@@ -31404,7 +31616,7 @@
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "uw-ssec/savvy: frontmatter rewritten for Biorouter; two components renamed with a python- prefix and cross-references updated; text otherwise kept.",
+        "changes": "uw-ssec/savvy: frontmatter rewritten for Biorouter; two components renamed with a python- prefix and cross-references updated; Sphinx templates and the full documentation example omit Napoleon where numpydoc is enabled; the Python packaging sample pins its GitHub Actions to full commit SHAs.",
         "maintained_here": false
       },
       "licence": "Apache-2.0 AND BSD-3-Clause",
@@ -31413,6 +31625,11 @@
           "version": "1.0.0",
           "date": "2026-11-22",
           "note": "first release"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-11-30",
+          "note": "Use numpydoc without Napoleon in the Sphinx examples and pin the Python packaging sample’s GitHub Actions to full commit SHAs."
         }
       ],
       "card": {
