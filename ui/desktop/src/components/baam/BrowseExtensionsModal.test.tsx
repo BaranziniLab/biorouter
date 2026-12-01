@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BrowseExtensionsModal from './BrowseExtensionsModal';
 import { BRXT_INSTALL_COPY } from '../brxtInstallCopy';
-import { BROWSE_EXTENSIONS_COPY } from './copy';
+import { BROWSE_EXTENSIONS_COPY, CREDITS_COPY } from './copy';
+import type { CreditsView } from './credits';
 import { MARKETPLACE_EXTENSIONS } from './marketplace.fixture';
 import type { BrxtEnvVar, BrxtManifest } from '../../types/brxt';
 
@@ -19,6 +20,7 @@ import type { BrxtEnvVar, BrxtManifest } from '../../types/brxt';
  */
 
 const loadRegistry = vi.hoisted(() => vi.fn());
+const useMarketplaceCredits = vi.hoisted(() => vi.fn<() => CreditsView | null>());
 
 // Spread the real module rather than listing members: a partial factory means
 // every export this component newly reaches for (`effectivePrivacy`,
@@ -26,11 +28,9 @@ const loadRegistry = vi.hoisted(() => vi.fn());
 // test that has nothing to say about either. Only the seam the test actually
 // controls is replaced; the search is the real one, and no test here types a
 // query, so every entry is listed.
-// The credit lines have their own suite (`baam/creditSurfaces.test.tsx`); here they stay
-// absent, so this spec sees what it saw before them and asks the daemon nothing.
 vi.mock('./credits', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./credits')>()),
-  useMarketplaceCredits: () => null,
+  useMarketplaceCredits,
 }));
 
 vi.mock('./registry', async (importOriginal) => ({
@@ -162,6 +162,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+  useMarketplaceCredits.mockReturnValue(null);
   loadRegistry.mockResolvedValue({
     live: true,
     registry: { extensions: [REGISTRY_ENTRY], skills: [] },
@@ -181,6 +182,52 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
     expect(await screen.findByText('Install Playwright Agent')).toBeInTheDocument();
     await screen.findByText('From the Biorouter marketplace');
     expectNoLocalFileControls();
+  });
+
+  it('shows late credit for the selected registry entry through configuration', async () => {
+    const user = userEvent.setup();
+    let release: (value: { path: string }) => void = () => {};
+    mockElectron({
+      download: () =>
+        new Promise<{ path: string }>((resolve) => {
+          release = resolve;
+        }),
+      validate: async () => ({
+        manifest: manifestWith([envVar({ key: 'PLAYWRIGHT_TOKEN', required: true })]),
+        skillsPreview: [],
+      }),
+    });
+    const props = { onClose: vi.fn(), onInstalled: vi.fn(), installedNames: new Set<string>() };
+    const { rerender } = render(<BrowseExtensionsModal {...props} />);
+
+    await addAndWait(user);
+    await screen.findByText(BRXT_INSTALL_COPY.downloading(REGISTRY_ENTRY.name));
+    expect(document.querySelector('[data-credit-line]')).toBeNull();
+
+    const line = 'Made by the registry contributor.';
+    const curator = 'Curated by the registry maintainer.';
+    useMarketplaceCredits.mockReturnValue({
+      curatedBy: curator,
+      extensions: {
+        [REGISTRY_ENTRY.id]: { line },
+        playwrightagent: { line: 'Different registry entry.' },
+      },
+      skills: {},
+      source: 'live',
+    });
+    rerender(<BrowseExtensionsModal {...props} />);
+
+    const creditLine = () => screen.getByText(line, { selector: '[data-credit-line]' });
+    expect(creditLine()).toBeVisible();
+    expect(screen.queryByText('Different registry entry.')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: `About ${CREDITS_COPY.curatorLabel(REGISTRY_ENTRY.name)}` })
+    ).toHaveAccessibleDescription(curator);
+
+    release({ path: '/tmp/playwright.brxt' });
+    await user.click(await screen.findByRole('button', { name: 'Next: configure' }));
+    expect(await screen.findByText('Configure Playwright Agent')).toBeInTheDocument();
+    expect(creditLine()).toBeVisible();
   });
 
   it('shows a downloading state before the bundle arrives, and no file controls in it', async () => {
