@@ -62,6 +62,20 @@ const stubConfig: Plugin = {
       path: args.path,
       namespace: 'config-stub',
     }));
+    builder.onResolve({ filter: /^\.\.\/utils\/sessionCompaction$/ }, (args) => ({
+      path: args.path,
+      namespace: 'compaction-stub',
+    }));
+    builder.onLoad({ filter: /.*/, namespace: 'compaction-stub' }, () => ({
+      contents: `const reading = {
+        threshold: null, defaultThreshold: 0.8, maxTokens: null, incarnation: '111', editable: true,
+      };
+      export const readSessionCompaction = async () => reading;
+      export const writeSessionCompaction = async (_id, _incarnation, threshold) => ({
+        ...reading, threshold,
+      });`,
+      loader: 'ts',
+    }));
     builder.onLoad({ filter: /.*/, namespace: 'config-stub' }, () => ({
       contents: `export const useConfig = () => ({
         read: async () => null,
@@ -395,7 +409,7 @@ describe('the context ring sweeps only for a live update in the same chat (V2-R3
     );
     try {
       await tab.click('[data-testid="context-window-indicator"]');
-      await tab.waitForSelector('[data-testid="context-card"] [role="slider"]');
+      await tab.waitForSelector('[data-testid="context-card"] [role="slider"][aria-disabled="false"]');
       const measure = () =>
         tab.evaluate(() => {
           const box = (el: Element) => {
@@ -438,12 +452,12 @@ describe('the context ring sweeps only for a live update in the same chat (V2-R3
       await tab.focus('[data-testid="context-card"] [role="slider"]');
       await tab.keyboard.press('End');
       const atTop = await measure();
-      expect(atTop.valueText).toBe('Auto-compact at 90%');
-      check(atTop, 0.9);
+      expect(atTop.valueText).toBe('Auto-compact at 99%');
+      check(atTop, 0.99);
       await tab.keyboard.press('Home');
       const atBottom = await measure();
-      expect(atBottom.valueText).toBe('Auto-compact at 20%');
-      check(atBottom, 0.2);
+      expect(atBottom.valueText).toBe('Automatic compaction off');
+      check(atBottom, 0);
     } finally {
       await tab.close();
     }

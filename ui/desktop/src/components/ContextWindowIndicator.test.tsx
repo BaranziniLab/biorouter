@@ -45,7 +45,7 @@ async function reading(threshold: number | null) {
   return {
     threshold,
     defaultThreshold: savedDefault ?? 0.8,
-    maxTokens,
+    maxTokens: Number.isInteger(maxTokens) && maxTokens > 0 ? maxTokens : null,
     incarnation: '111',
     editable: true,
   };
@@ -172,7 +172,7 @@ describe('the context card’s body', () => {
 
   it('names the marker as a slider whose value is said in words, with no hover tooltip', async () => {
     const user = userEvent.setup();
-    mocks.read.mockResolvedValue(0.6);
+    mocks.read.mockImplementation(async (key: string) => (key === THRESHOLD_KEY ? 0.6 : null));
     render(gauge());
     const slider = screen.getByRole('slider', { name: CONTEXT_CARD_COPY.thresholdLabel });
     await waitFor(() => expect(slider).toHaveAttribute('aria-valuenow', '60'));

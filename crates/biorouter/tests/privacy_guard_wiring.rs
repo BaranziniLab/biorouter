@@ -383,6 +383,12 @@ const REGISTRY: &[Guard] = &[
                   targets require the user-action proof",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(2, 0, 2),
+                kind: SiteKind::Guard,
+                what: "Check reach before looking up the chat identity and again before the bound snapshot.",
+            },
             // ⚠ The `refs` on these four rows are the MODULE qualifier: the gate
             // is called as `session_reach::session_reach(…)`, which is one
             // reference to the module and one call to the function on the same
@@ -743,6 +749,12 @@ const REGISTRY: &[Guard] = &[
         status: Status::Wired,
         sites: &[
             Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "Require the issued identity before saving a per-chat compaction threshold.",
+            },
+            Site {
                 file: SESSION_REACH,
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
@@ -800,6 +812,12 @@ const REGISTRY: &[Guard] = &[
         decides: "Apply singular session reach to the tier in a bound snapshot.",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Check the chat tier inside the identity-bound snapshot.",
+            },
             Site {
                 file: "crates/biorouter-server/src/routes/dictionary.rs",
                 counts: c(2, 0, 0),
@@ -885,6 +903,12 @@ const REGISTRY: &[Guard] = &[
                   operator's tier for a request carrying the served document's cookie",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "Resolve the caller for the identity-bound compaction preference read.",
+            },
             Site {
                 file: "crates/biorouter-server/src/routes/apps.rs",
                 counts: c(1, 0, 0),

@@ -81,6 +81,7 @@ fn changed_chat() -> Response {
     responses(
         (status = 200, description = "The chat's auto-compaction preference", body = SessionCompactionResponse),
         (status = 400, description = "Invalid chat id"),
+        (status = 401, description = "Unauthorized - Invalid or missing API key"),
         (status = 403, description = "Chat out of reach"),
         (status = 404, description = "Chat missing"),
         (status = 409, description = "Chat changed"),
@@ -140,6 +141,7 @@ pub async fn get_session_compaction(
     responses(
         (status = 200, description = "The saved preference", body = SessionCompactionResponse),
         (status = 400, description = "Invalid request"),
+        (status = 401, description = "Unauthorized - Invalid or missing API key"),
         (status = 403, description = "Chat out of reach or no user proof"),
         (status = 404, description = "Chat missing"),
         (status = 409, description = "Chat changed"),

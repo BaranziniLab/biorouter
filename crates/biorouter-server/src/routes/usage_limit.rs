@@ -752,7 +752,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-        assert_eq!(body);
+        assert_eq!(body, USAGE_LIMIT_NEED_USER);
 
         let (status, body) = send(
             state.clone(),

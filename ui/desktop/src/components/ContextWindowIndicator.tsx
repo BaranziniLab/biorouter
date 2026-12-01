@@ -421,29 +421,6 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
           CONTEXT_CARD_COPY.autoCompactNote(configuredPct, editable)
         )}
       </FooterCardNote>
-      {editable && (
-        <FooterCardActions>
-          <FooterCardAction
-            disabled={preference?.threshold == null}
-            onClick={() => {
-              showThreshold(preference?.defaultThreshold);
-              saveThreshold(null);
-            }}
-          >
-            Use Settings default
-          </FooterCardAction>
-          {compactsAt !== null && (
-            <FooterCardAction
-              onClick={() => {
-                showThreshold(0);
-                saveThreshold(0);
-              }}
-            >
-              Turn off auto-compaction
-            </FooterCardAction>
-          )}
-        </FooterCardActions>
-      )}
       {error && (
         <FooterCardNote>
           <span role="alert">{error}</span>
@@ -469,6 +446,29 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
           </FooterCardAction>
         )}
       </FooterCardActions>
+      {editable && (
+        <FooterCardActions>
+          <FooterCardAction
+            disabled={preference?.threshold == null}
+            onClick={() => {
+              showThreshold(preference?.defaultThreshold);
+              saveThreshold(null);
+            }}
+          >
+            Use Settings default
+          </FooterCardAction>
+          {compactsAt !== null && (
+            <FooterCardAction
+              onClick={() => {
+                showThreshold(0);
+                saveThreshold(0);
+              }}
+            >
+              Turn off auto-compaction
+            </FooterCardAction>
+          )}
+        </FooterCardActions>
+      )}
       {empty && (
         <FooterCardNote id={nothingToCompactId}>
           {CONTEXT_CARD_COPY.nothingToCompact}
