@@ -9,11 +9,12 @@
  * FRESH timestamp, so it is served for another full TTL.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { BrowserWindow } from 'electron';
 
 vi.mock('electron', () => ({
   app: { getVersion: () => '1.0.0', getPath: () => '/tmp' },
   ipcMain: { handle: vi.fn() },
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => windows },
 }));
 vi.mock('./logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
@@ -22,6 +23,8 @@ vi.mock('./logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.
 // factory below closes over these.
 var pending: Array<() => void> = [];
 var probeCount = 0;
+var installed = true;
+var windows: BrowserWindow[] = [];
 vi.mock('../biorouterd', () => ({ getBiorouterCliBinaryPath: () => '/nonexistent/biorouter' }));
 
 vi.mock('child_process', async () => {
@@ -34,7 +37,7 @@ vi.mock('child_process', async () => {
     probeCount += 1;
     const n = probeCount;
     pending.push(() =>
-      cb(null, JSON.stringify({ dependencies: [{ name: `probe-${n}`, installed: true }] }), '')
+      cb(null, JSON.stringify({ dependencies: [{ name: `probe-${n}`, installed }] }), '')
     );
     return {};
   };
@@ -60,7 +63,12 @@ vi.mock('child_process', async () => {
   return { execFile, spawn, default: { execFile, spawn } };
 });
 
-import { checkAllDependencies, invalidateDependencyCache } from './dependencyChecker';
+import {
+  checkAllDependencies,
+  invalidateDependencyCache,
+  setupDependencyChecker,
+  triggerDependencyCheck,
+} from './dependencyChecker';
 
 function settleAll() {
   const q = pending;
@@ -71,6 +79,8 @@ function settleAll() {
 beforeEach(() => {
   pending = [];
   probeCount = 0;
+  installed = true;
+  windows = [];
   invalidateDependencyCache();
 });
 
@@ -153,4 +163,40 @@ describe('dependency check caching', () => {
     settleAll();
     expect((await second)[0].name).toBe('probe-2');
   });
+});
+
+it('routes a manual recheck only to its window, keeping startup delivery for other windows', async () => {
+  const first = vi.fn();
+  const other = vi.fn();
+  windows = [first, other].map(
+    (send) => ({ isDestroyed: () => false, webContents: { send } }) as unknown as BrowserWindow
+  );
+  installed = false;
+  vi.useFakeTimers();
+  try {
+    setupDependencyChecker(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const manual = triggerDependencyCheck(windows[0]);
+    const [settleStartup, settleManual] = pending;
+    settleManual();
+    await manual;
+    expect(first).toHaveBeenCalledExactlyOnceWith(
+      'dependency-event',
+      expect.objectContaining({
+        manual: true,
+        deps: [expect.objectContaining({ name: 'probe-2' })],
+      })
+    );
+    expect(other).not.toHaveBeenCalled();
+
+    settleStartup();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first).toHaveBeenCalledOnce();
+    expect(other).toHaveBeenCalledExactlyOnceWith('dependency-event', {
+      type: 'check-results',
+      deps: [expect.objectContaining({ name: 'probe-1' })],
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });

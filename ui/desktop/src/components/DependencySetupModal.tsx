@@ -9,7 +9,15 @@
  * again (user may have installed things in the meantime).
  */
 
-import { useState, useEffect, useRef, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from 'react';
 import { Button } from './ui/button';
 import { Spinner } from './ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
@@ -21,6 +29,7 @@ import type { DependencyInfo, DependencyEvent } from '../utils/dependencyChecker
 import { ModalShell } from './ModalShell';
 import { launchDependencyDebugSession } from '../utils/launchDependencyDebug';
 import { fitsInfoTip } from '../utils/proseFold';
+import { isDictationRunning, subscribeDictationRunning } from './dictation/dictationSession';
 
 type InstallState = 'idle' | 'running' | 'done' | 'error' | 'installed';
 
@@ -140,9 +149,47 @@ function HelpTooltip({ help, children }: { help: string; children: ReactElement 
   );
 }
 
+type CliStatus = {
+  bundled: string | null;
+  onPath: boolean;
+  pathLocation: string | null;
+  bundledVersion: string | null;
+  pathVersion: string | null;
+  needsUpdate: boolean;
+  brokenOnPath: boolean;
+};
+
+const cliNeedsAttention = (s: CliStatus | null): boolean =>
+  !!s && !!s.bundled && (!s.onPath || s.needsUpdate || s.brokenOnPath);
+
+const cliDismissKey = (s: CliStatus): string =>
+  `cli-update-dismissed:${s.pathVersion ?? 'none'}->${s.bundledVersion ?? 'unknown'}`;
+
+function canPromptForCli(s: CliStatus): boolean {
+  return (
+    cliNeedsAttention(s) &&
+    !sessionStorage.getItem('cli-install-dismissed') &&
+    !localStorage.getItem(cliDismissKey(s))
+  );
+}
+
+function missingDependencyRows(deps: DependencyInfo[]): DepState[] {
+  // A timed-out probe established nothing about whether the tool is installed.
+  return deps
+    .filter((info) => !info.installed && !info.timedOut)
+    .map((info) => ({ info, installState: 'idle', output: '', errorMsg: '' }));
+}
+
 export default function DependencySetupModal() {
   const [deps, setDeps] = useState<DepState[]>([]);
   const [visible, setVisible] = useState(false);
+  const dictating = useSyncExternalStore(subscribeDictationRunning, isDictationRunning);
+  const [pendingDeps, setPendingDeps] = useState<DepState[] | null>(null);
+  const [pendingCli, setPendingCli] = useState<CliStatus | null>(null);
+  const cliRequest = useRef(0);
+  const invalidateCliRequest = useCallback(() => {
+    cliRequest.current++;
+  }, []);
   const outputRefs = useRef<Record<string, HTMLDivElement | null>>({});
   // `dep:install` returns as soon as the child is SPAWNED — completion arrives
   // later as a push event. "Install all" has to wait on the event, or every
@@ -172,54 +219,48 @@ export default function DependencySetupModal() {
   }, []);
 
   // Biorouter CLI install state (the bundled `biorouter` onto PATH).
-  type CliStatus = {
-    bundled: string | null;
-    onPath: boolean;
-    pathLocation: string | null;
-    bundledVersion: string | null;
-    pathVersion: string | null;
-    needsUpdate: boolean;
-    brokenOnPath: boolean;
-  };
   const [cli, setCli] = useState<CliStatus | null>(null);
   const [cliState, setCliState] = useState<InstallState>('idle');
   const [cliOutput, setCliOutput] = useState('');
   const [cliError, setCliError] = useState('');
   const [cliCommand, setCliCommand] = useState<string | undefined>(undefined);
 
-  // Whether a given status warrants showing the card: not installed at all, a
-  // stale (older) install after an app upgrade, or a broken/dangling entry.
-  const cliNeedsAttention = (s: CliStatus | null): boolean =>
-    !!s && !!s.bundled && (!s.onPath || s.needsUpdate || s.brokenOnPath);
-
-  // Dismissing a specific version-pair upgrade prompt persists across app
-  // launches (localStorage) — a *new* app version prompts again, and the
-  // toolbar CLI button can always re-open the card explicitly.
-  const cliDismissKey = (s: CliStatus | null): string =>
-    `cli-update-dismissed:${s?.pathVersion ?? 'none'}->${s?.bundledVersion ?? 'unknown'}`;
+  // Recheck at commit: a press can start dictation after the result arrived but before React
+  // processes it. An automatic scrim would then cover the composer's Stop button.
+  useLayoutEffect(() => {
+    if (dictating || isDictationRunning()) return;
+    if (pendingDeps) {
+      setPendingDeps(null);
+      if (pendingDeps.length > 0) {
+        setDeps(pendingDeps);
+        setVisible(true);
+      }
+    }
+    if (pendingCli) {
+      setPendingCli(null);
+      if (canPromptForCli(pendingCli)) {
+        setCli(pendingCli);
+        setVisible(true);
+      }
+    }
+  }, [dictating, pendingDeps, pendingCli]);
 
   // On startup, offer to install/upgrade the CLI if it isn't callable from a
   // terminal or is older than what this app ships (once per launch).
   useEffect(() => {
     let cancelled = false;
+    const request = ++cliRequest.current;
     window.electron
       .cliStatus()
       .then((s) => {
-        if (cancelled || !s) return;
-        if (
-          cliNeedsAttention(s) &&
-          !sessionStorage.getItem('cli-install-dismissed') &&
-          !localStorage.getItem(cliDismissKey(s))
-        ) {
-          setCli(s);
-          setVisible(true);
+        if (!cancelled && request === cliRequest.current && s && canPromptForCli(s)) {
+          setPendingCli(s);
         }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The toolbar CLI button dispatches this event when the CLI isn't installed
@@ -227,10 +268,12 @@ export default function DependencySetupModal() {
   // was dismissed earlier this session.
   useEffect(() => {
     const handler = () => {
+      const request = ++cliRequest.current;
+      setPendingCli(null);
       window.electron
         .cliStatus()
         .then((s) => {
-          if (!s) return;
+          if (request !== cliRequest.current || !s) return;
           if (cliNeedsAttention(s)) {
             setCli(s);
             setCliState('idle');
@@ -240,9 +283,11 @@ export default function DependencySetupModal() {
         .catch(() => {});
     };
     window.addEventListener('biorouter:open-cli-install', handler);
-    return () => window.removeEventListener('biorouter:open-cli-install', handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => {
+      invalidateCliRequest();
+      window.removeEventListener('biorouter:open-cli-install', handler);
+    };
+  }, [invalidateCliRequest]);
 
   const handleInstallCli = async () => {
     if (cliState === 'running') return;
@@ -302,19 +347,16 @@ export default function DependencySetupModal() {
     const handler = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => {
       const payload = args[0] as DependencyEvent;
       if (payload.type === 'check-results' && payload.deps) {
-        // Never prompt to install something whose check merely timed out: the
-        // probe established nothing, and offering an install asserts absence.
-        const missing = payload.deps.filter((d) => !d.installed && !d.timedOut);
-        if (missing.length === 0) return;
-        setDeps(
-          missing.map((info) => ({
-            info,
-            installState: 'idle' as InstallState,
-            output: '',
-            errorMsg: '',
-          }))
-        );
-        setVisible(true);
+        const missing = missingDependencyRows(payload.deps);
+        if (!payload.manual) {
+          setPendingDeps(missing);
+        } else {
+          setPendingDeps(null);
+          if (missing.length > 0) {
+            setDeps(missing);
+            setVisible(true);
+          }
+        }
       }
 
       if (payload.type === 'install-start' && payload.dep) {
@@ -507,7 +549,9 @@ export default function DependencySetupModal() {
   const handleDismiss = () => {
     if (isBusy) return;
     sessionStorage.setItem('cli-install-dismissed', '1');
-    if (cliIsUpdate) localStorage.setItem(cliDismissKey(cli), '1');
+    if (cli && cliIsUpdate) localStorage.setItem(cliDismissKey(cli), '1');
+    invalidateCliRequest();
+    setPendingCli(null);
     setVisible(false);
   };
 
