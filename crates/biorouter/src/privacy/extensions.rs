@@ -386,10 +386,17 @@ mod tests {
     /// the set: a store that still names the old id, or a lookup that forgets
     /// to resolve a name, keeps the private tier and loses only routing.
     #[test]
-    fn the_generated_set_is_exactly_these_four_keys() {
+    fn the_generated_set_contains_both_ids_of_each_private_extension() {
         assert_eq!(
             private_extension_ids().collect::<Vec<_>>(),
-            vec!["cdwagent", "gptr", "gptragent", "ucsfomopagent"],
+            vec![
+                "cdw",
+                "cdwagent",
+                "gptr",
+                "gptragent",
+                "ucsfomop",
+                "ucsfomopagent"
+            ],
             "the compiled-in private set changed. It is generated from the \
              data-privacy annotations in landing/baam.html and the rename map in \
              crates/biorouter/src/config/extension_renames.json by \
@@ -440,8 +447,7 @@ mod tests {
             }
         }
 
-        // Non-vacuity: equality holds for two Public names too, so the one
-        // private rename the map holds is asserted Private under both names.
+        // Equality holds for two Public names too. Check the unaffiliated private pair explicitly.
         let gptr = resolve_extension("gptr", None);
         assert_eq!(gptr.tier, ProviderTier::Private);
         assert_eq!(gptr.affiliation, ExtensionAffiliation::Any);
@@ -773,16 +779,18 @@ mod tests {
     }
 
     /// The generated table, stated once where a human reads it — the same
-    /// reasoning as `the_generated_set_is_exactly_these_four_keys`. An assertion
+    /// reasoning as `the_generated_set_contains_both_ids_of_each_private_extension`. An assertion
     /// that merely checked `cdwagent` is UCSF would pass while a generator bug
     /// tagged a third extension, or dropped an institution from the map that the
     /// warning copy needs.
     #[test]
-    fn the_generated_affiliation_table_is_exactly_these_two_rows() {
+    fn the_generated_affiliation_table_contains_both_ids_of_each_ucsf_extension() {
         assert_eq!(
             super::super::registry_private::EXTENSION_AFFILIATIONS,
             &[
-                ("cdwagent", &["ucsf"] as &[&str]),
+                ("cdw", &["ucsf"] as &[&str]),
+                ("cdwagent", &["ucsf"]),
+                ("ucsfomop", &["ucsf"]),
                 ("ucsfomopagent", &["ucsf"]),
             ],
             "the compiled-in affiliation table changed. It is generated from the \
