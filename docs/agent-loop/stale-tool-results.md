@@ -43,7 +43,7 @@ The 200k compaction ceiling removes most of the same bytes, so with the ceiling 
 
 ## Compacting a long reply
 
-Auto-compaction fires at the lower of the threshold share of the window (`BIOROUTER_AUTO_COMPACT_THRESHOLD`, 80%) and the token ceiling (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`, 200,000). It used to be checked only at the start of a turn and after it, so a single reply with hundreds of tool calls could grow far past the ceiling with nothing checking. The check now also runs before every request of a reply after its first. When it fires, the chat is compacted there, with the same notice, the same hooks and the same race-safe save as a compaction at the start of a turn.
+Auto-compaction fires at the chat's threshold share of its model's context window (80% by default). An explicitly configured token ceiling (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`) takes effect when it is reached first. It used to be checked only at the start of a turn and after it, so a single reply with hundreds of tool calls could grow far past the trigger with nothing checking. The check now also runs before every request of a reply after its first. When it fires, the chat is compacted there, with the same notice, the same hooks and the same race-safe save as a compaction at the start of a turn.
 
 Compaction keeps the last few turns as they are, and a long reply is one of them, so summarizing the older part may not get the context under the trigger. When the next check finds it still over, the whole history is summarized once. If it is still over after that, the reply is not compacted again; a request the provider refuses for its size still reaches the overflow recovery it always had.
 
@@ -101,7 +101,7 @@ A test builds several turns of requests (tool calls, checklist changes, time pas
 | `BIOROUTER_TOOL_RESULT_ELISION_PROTECT_TOKENS` | `40000` | The newest tool output, in estimated tokens, that is never elided. |
 | `BIOROUTER_TOOL_RESULT_ELISION_MIN_PRUNABLE_TOKENS` | `25000` | How much older output must qualify before a batch runs. |
 | `BIOROUTER_TOOL_RESULT_ELISION_MIN_CHARS` | `1500` | A result shorter than this is never elided. |
-| `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` | `200000` | The token count at which a chat compacts whatever its window; `0` removes it. |
+| `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` | Unset | Optional token ceiling. Set a positive count to cap the trigger, or `0` to remove the ceiling. |
 | `BIOROUTER_MOIM_ANCHORED` | `true` | `false` sends the automatic context as one block at the end of every request again. |
 
 Token figures here are estimates at 4 characters a token, the same every time, so the same chat always plans the same batch.

@@ -53,14 +53,14 @@ To wait on an external job without a model request per check, use `code_executio
 
 ### Automatic compaction
 
-When the conversation grows past a limit, Biorouter summarizes its older part and keeps the most recent turns word for word. The limit is the lower of a share of the model's context window and a fixed number of tokens:
+When the conversation reaches its threshold, Biorouter summarizes the older part and keeps the most recent turns word for word. Set the default in **Settings > Chat > Contexts**. Use the context card in a chat to set a different threshold or return to the default.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `BIOROUTER_AUTO_COMPACT_THRESHOLD` | `0.8` | Share of the context window; `0` turns automatic compaction off |
-| `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` | `200000` | Token count at which a chat compacts whatever the window; `0` removes this ceiling |
+| `BIOROUTER_AUTO_COMPACT_THRESHOLD` | `0.8` | Default share of the model's context window. Set it to `0` to turn automatic compaction off by default. |
+| `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` | Unset | Optional token ceiling. When set to a positive count, the trigger is the lower of this count and the chat's threshold. |
 
-On a 128,000-token model the share decides (102,400 tokens). On a model with a 1,050,000-token window the share alone would wait for 840,000 tokens, so a long chat never compacted and each request re-sent hundreds of thousands of tokens. Some models also bill a whole request at a higher rate once its input passes 272,000 tokens, so the 200,000-token ceiling keeps requests under that tier as well. Claude Haiku 5.5 is the exception: its higher rate starts above 100,000 tokens, below the ceiling, so a long Haiku 5.5 chat pays it between 100,000 and 200,000 tokens. The limit is checked between turns and also before every request of a long reply, so a single turn with many tool calls does not grow far past it. Inside a reply, compaction summarizes the older part first, and everything once if that is not enough; it does not summarize again in the same reply. Older tool results also leave the model's copy in batches before compaction is needed; see [Older tool results and the prompt cache](stale-tool-results.md).
+At the default 80%, a 200,000-token window compacts at 160,000 tokens and a 1,000,000-token window compacts at 800,000. The context card shows the effective trigger. Biorouter checks it between turns and before subsequent model requests in a long reply. Inside a reply, compaction summarizes the older part first, and everything once if that is not enough. Older tool results also leave the model's copy in batches before compaction is needed. [Older tool results and the prompt cache](stale-tool-results.md)
 
 A compaction's own model calls are counted in the chat's usage, including a summary that was rejected and retried and a background compaction whose result was discarded because the chat changed while it ran.
 

@@ -22,12 +22,17 @@ import { useFooterCard } from './bottom_menu/useFooterCard';
 import { InfoTip } from './ui/info-tip';
 import {
   AUTO_COMPACT_MAX_TOKENS_KEY,
+  AUTO_COMPACT_THRESHOLD_KEY,
   effectiveAutoCompactTrigger,
   savedAutoCompactCeiling,
 } from '../utils/autoCompactTrigger';
+import type { SessionCompactionResponse } from '../api';
+import { readSessionCompaction, writeSessionCompaction } from '../utils/sessionCompaction';
 import './bottom_menu/pickers.css';
 
 interface ContextWindowGaugeProps {
+  /** The chat whose context reading and preference this gauge shows. */
+  sessionId?: string | null;
   /**
    * The chat's tool count once it is past what works well (`alerts/toolCountWarning.ts`): one
    * line with an InfoTip, and "Review extensions" beside Compact chat. Absent below the limit.
@@ -39,28 +44,18 @@ interface ContextWindowGaugeProps {
   onCompact: () => void;
 }
 
-const AUTO_COMPACT_THRESHOLD_KEY = 'BIOROUTER_AUTO_COMPACT_THRESHOLD';
-const AUTO_COMPACT_MIN_PCT = 20;
-const AUTO_COMPACT_MAX_PCT = 90;
+const AUTO_COMPACT_MAX_PCT = 99;
 const AUTO_COMPACT_DEFAULT_PCT = 80;
 
-/**
- * The note while the token ceiling, not the marker's share, is where Biorouter compacts (a window
- * over 250k tokens by default). Local rather than in `CONTEXT_CARD_COPY` because only this card
- * says it. One line in the card; why the marker does not move it is the note's InfoTip (owner,
- * 2026-11-13: one line up front, the detail on hover).
- */
 export const CEILING_NOTE = (tokens: string, pct: number) =>
   `Compacts automatically at ${tokens} tokens used (${pct}%).`;
 export const CEILING_HELP_LABEL = 'the compaction limit';
 export const CEILING_HELP =
-  'That is the limit for any window. The marker sets a share of the window, which applies only below it.';
-/** The ceiling tick's accessible description, read with the bar. */
-export const CEILING_TICK_LABEL = (tokens: string) => `Compacts at ${tokens} tokens`;
+  'The configured token limit applies when it is reached before the threshold percentage.';
 
-function clampThresholdPct(v: number): number {
-  if (!Number.isFinite(v)) return AUTO_COMPACT_DEFAULT_PCT;
-  return Math.max(AUTO_COMPACT_MIN_PCT, Math.min(AUTO_COMPACT_MAX_PCT, Math.round(v)));
+function displayThresholdPct(value: number): number {
+  const rounded = Number(value.toFixed(6));
+  return rounded > 0 && rounded < 100 ? rounded : value;
 }
 
 /**
@@ -69,15 +64,12 @@ function clampThresholdPct(v: number): number {
  * share strictly between 0 and 1 is where it compacts, and anything at or
  * outside those bounds turns automatic compaction off (0 is the documented
  * "disabled"). A value that is not a number leaves the daemon's default, so it
- * reads as nothing here either. The percentage is the real one, not the
- * marker's: the marker only reaches 20 to 90%, and a sentence that said "90%"
- * for a saved 0.95 would be wrong about what happens.
+ * uses the default.
  */
 function savedAutoCompact(v: unknown): 'off' | number | null {
   if (typeof v !== 'number' || !Number.isFinite(v)) return null;
   if (v <= 0 || v >= 1) return 'off';
-  // Never "0%" or "100%" for a share strictly between them.
-  return Math.max(1, Math.min(99, Math.round(v * 100)));
+  return v * 100;
 }
 
 /**
@@ -96,13 +88,16 @@ function remainingShare(used: number, total: number): number {
  * with its auto-compact marker, the sentence that says where the marker sits, and Compact chat.
  *
  * The bar alone carries colour: green, then yellow past half, then red past the threshold. The
- * marker is the point at which Biorouter auto-compacts, a slider clamped to 20 to 90%: drag it (or
- * press anywhere on the bar), or use the arrow keys, Home and End. It has no hover tooltip: its
- * reading is its `aria-valuetext` and the note under the bar, which says it to everyone. Both say
- * what the saved value makes Biorouter do (`savedAutoCompact`): that automatic compaction is off,
- * or a saved share the marker cannot reach, until the person moves the marker.
+ * marker shows where this chat auto-compacts. Drag it or use the arrow keys, Home and End
+ * to set the chat threshold. The card and accessible value reflect any earlier
+ * explicit token ceiling.
  */
-export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
+export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = (props) => (
+  <SessionContextWindowGauge key={props.sessionId ?? ''} {...props} />
+);
+
+const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
+  sessionId,
   totalTokens,
   tokenLimit,
   isTokenLimitLoaded,
@@ -111,97 +106,120 @@ export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
 }) => {
   const current = totalTokens ?? 0;
   const total = tokenLimit || 0;
-  // The threshold is read and written through ConfigContext, never straight to
-  // the API: the context's cached config is the copy the rest of the app reads,
-  // and only a write that goes through it re-reads that cache afterwards. A
-  // direct `upsertConfig` here would leave every other consumer of this
-  // (non-secret, therefore cached) key on the pre-write value (#52).
-  const { read: readConfigValue, upsert: upsertConfigValue } = useConfig();
-  /** Where the marker sits: always inside the slider's 20 to 90%. */
+  const { config, read: readConfigValue } = useConfig();
+  const storedDefault = config?.[AUTO_COMPACT_THRESHOLD_KEY];
+  const storedCeiling = config?.[AUTO_COMPACT_MAX_TOKENS_KEY];
   const [thresholdPct, setThresholdPct] = useState<number>(AUTO_COMPACT_DEFAULT_PCT);
-  /**
-   * What the saved value makes Biorouter do when the marker cannot say it:
-   * `'off'`, or a percentage outside the marker's range. `null` once the marker
-   * is the threshold (the default, a saved value inside the range, or any
-   * change the person makes, which always writes the marker's value).
-   */
-  const [savedOutsideMarker, setSavedOutsideMarker] = useState<'off' | number | null>(null);
-  /** The absolute token ceiling (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`), `null` for none. */
-  const [ceiling, setCeiling] = useState<number | null>(savedAutoCompactCeiling(undefined));
+
+  const [ceiling, setCeiling] = useState<number | null>(null);
+  const latestReading = useRef<SessionCompactionResponse | null>(null);
+  const [preference, setPreference] = useState<SessionCompactionResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const nothingToCompactId = useId();
   const barRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const pendingPctRef = useRef<number | null>(null);
+  const live = useRef(false);
+  const writeSequence = useRef(0);
 
-  // The unmount flush below runs after the component has stopped rendering, so
-  // it cannot close over `upsertConfigValue` directly without pinning whichever
-  // one it saw first. A ref keeps it on the current one.
-  const upsertRef = useRef(upsertConfigValue);
-  useEffect(() => {
-    upsertRef.current = upsertConfigValue;
-  }, [upsertConfigValue]);
-
-  useEffect(() => {
-    let cancelled = false;
-    readConfigValue(AUTO_COMPACT_THRESHOLD_KEY, false)
-      .then((v) => {
-        if (cancelled) return;
-        const saved = savedAutoCompact(v);
-        if (saved === null) return;
-        if (saved === 'off') {
-          // The marker stays where a change would start from, the default.
-          setSavedOutsideMarker('off');
-          return;
-        }
-        const marker = clampThresholdPct(saved);
-        setThresholdPct(marker);
-        setSavedOutsideMarker(marker === saved ? null : saved);
-      })
-      .catch(() => {
-        /* fall back to default */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [readConfigValue]);
-
-  // The ceiling is read once, like the threshold; it is set in config, not here.
-  useEffect(() => {
-    let cancelled = false;
-    readConfigValue(AUTO_COMPACT_MAX_TOKENS_KEY, false)
-      .then((v) => {
-        if (!cancelled) setCeiling(savedAutoCompactCeiling(v));
-      })
-      .catch(() => {
-        /* the daemon's default stands */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [readConfigValue]);
-
-  // Flush any in-flight pending change if the gauge unmounts mid-drag
-  // (e.g. the card closes when the person releases the mouse outside of it).
-  useEffect(() => {
-    return () => {
-      if (pendingPctRef.current !== null) {
-        const v = pendingPctRef.current;
-        pendingPctRef.current = null;
-        upsertRef.current(AUTO_COMPACT_THRESHOLD_KEY, v / 100, false).catch((err) => {
-          console.warn('Failed to save auto-compact threshold on unmount:', err);
-        });
-      }
-    };
+  const showThreshold = useCallback((value: unknown) => {
+    const saved = savedAutoCompact(value) ?? AUTO_COMPACT_DEFAULT_PCT;
+    setThresholdPct(saved === 'off' ? 0 : saved);
   }, []);
+
+  const showPreference = useCallback(
+    (reading: SessionCompactionResponse) => {
+      latestReading.current = reading;
+      setPreference(reading);
+      setCeiling(reading.maxTokens ?? null);
+      showThreshold(reading.threshold ?? reading.defaultThreshold);
+    },
+    [showThreshold]
+  );
+
+  useEffect(() => {
+    live.current = true;
+    const request = new AbortController();
+    const readSequence = writeSequence.current;
+    if (sessionId) {
+      void readSessionCompaction(sessionId, request.signal)
+        .then((reading) => {
+          if (!request.signal.aborted && readSequence === writeSequence.current && !draggingRef.current) {
+            showPreference(reading);
+          }
+        })
+        .catch(() => {
+          if (!request.signal.aborted) setError('Could not read this chat’s auto-compaction.');
+        });
+    } else {
+      void Promise.all([
+        readConfigValue(AUTO_COMPACT_THRESHOLD_KEY, false),
+        readConfigValue(AUTO_COMPACT_MAX_TOKENS_KEY, false),
+      ])
+        .then(([threshold, max]) => {
+          if (request.signal.aborted) return;
+          showThreshold(threshold);
+          setCeiling(savedAutoCompactCeiling(max));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      live.current = false;
+      request.abort();
+    };
+  }, [sessionId, readConfigValue, showPreference, showThreshold, storedDefault, storedCeiling]);
+
+  const incarnation = preference?.incarnation;
+  const editable = Boolean(sessionId && incarnation && preference?.editable);
+
+  const saveThreshold = useCallback(
+    (value: number | null) => {
+      if (!sessionId || !incarnation) return;
+      const mine = ++writeSequence.current;
+      if (live.current) {
+        setError(null);
+        setPreference((current) => (current ? { ...current, threshold: value } : current));
+      }
+      void writeSessionCompaction(sessionId, incarnation, value)
+        .then((reading) => {
+          latestReading.current = reading;
+          if (live.current && mine === writeSequence.current && !draggingRef.current) {
+            showPreference(reading);
+          }
+        })
+        .catch(() => {
+          if (live.current && mine === writeSequence.current) {
+            if (!draggingRef.current && latestReading.current) {
+              showPreference(latestReading.current);
+            }
+            setError('Could not save this chat’s auto-compaction.');
+          }
+        });
+    },
+    [sessionId, incarnation, showPreference]
+  );
+
+  // Keying the gauge by session leaves the cleanup bound to the chat where the drag began.
+  const flush = useRef(saveThreshold);
+  useEffect(() => {
+    flush.current = saveThreshold;
+  }, [saveThreshold]);
+  useEffect(
+    () => () => {
+      if (pendingPctRef.current !== null) {
+        flush.current(pendingPctRef.current / 100);
+        pendingPctRef.current = null;
+      }
+    },
+    []
+  );
 
   const persistThreshold = useCallback(
     (pctValue: number) => {
       pendingPctRef.current = null;
-      upsertConfigValue(AUTO_COMPACT_THRESHOLD_KEY, pctValue / 100, false).catch((err) => {
-        console.warn('Failed to save auto-compact threshold:', err);
-      });
+      saveThreshold(pctValue / 100);
     },
-    [upsertConfigValue]
+    [saveThreshold]
   );
 
   // Live updates during drag don't hit the API — we only persist on release
@@ -209,17 +227,13 @@ export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
   // Every change the person makes writes the marker's value, which turns
   // automatic compaction on at that share and makes the marker the threshold.
   const updateThresholdLive = (raw: number) => {
-    const next = clampThresholdPct(raw);
-    setThresholdPct(next);
-    setSavedOutsideMarker(null);
-    pendingPctRef.current = next;
+    setThresholdPct(raw);
+    pendingPctRef.current = raw;
   };
 
   const handleSliderChange = (raw: number) => {
-    const next = clampThresholdPct(raw);
-    setThresholdPct(next);
-    setSavedOutsideMarker(null);
-    persistThreshold(next);
+    setThresholdPct(raw);
+    persistThreshold(raw);
   };
 
   const computePctFromClientX = useCallback((clientX: number): number => {
@@ -228,7 +242,7 @@ export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
     const rect = bar.getBoundingClientRect();
     if (rect.width <= 0) return AUTO_COMPACT_DEFAULT_PCT;
     const ratio = (clientX - rect.left) / rect.width;
-    return clampThresholdPct(ratio * 100);
+    return Math.max(1, Math.min(AUTO_COMPACT_MAX_PCT, Math.round(ratio * 100)));
   }, []);
 
   const handleDragMove = useCallback(
@@ -250,6 +264,7 @@ export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
 
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
+      if (!editable) return;
       // NOT `preventDefault()`: the press's own focus is what keeps the card.
       // A press inside any footer card moves focus into it (onto the marker,
       // which is focusable, or onto the card's surface for a press on the bar),
@@ -267,23 +282,34 @@ export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
       window.addEventListener('mousemove', handleDragMove);
       window.addEventListener('mouseup', handleDragEnd);
     },
-    [computePctFromClientX, handleDragMove, handleDragEnd]
+    [computePctFromClientX, editable, handleDragMove, handleDragEnd]
   );
 
+  const maxThresholdPct = Math.max(AUTO_COMPACT_MAX_PCT, thresholdPct);
   const handleKeyAdjust = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      handleSliderChange(thresholdPct - (e.shiftKey ? 10 : 1));
-    } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      handleSliderChange(thresholdPct + (e.shiftKey ? 10 : 1));
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      handleSliderChange(AUTO_COMPACT_MIN_PCT);
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      handleSliderChange(AUTO_COMPACT_MAX_PCT);
+    if (!editable) return;
+    const step = e.shiftKey ? 10 : 1;
+    let next: number;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        next = Math.max(0, thresholdPct - step);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        next = Math.min(maxThresholdPct, thresholdPct + step);
+        break;
+      case 'Home':
+        next = 0;
+        break;
+      case 'End':
+        next = maxThresholdPct;
+        break;
+      default:
+        return;
     }
+    e.preventDefault();
+    if (next !== thresholdPct) handleSliderChange(next);
   };
 
   useEffect(() => {
@@ -312,13 +338,14 @@ export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
   const ratio = Math.min(1, current / total);
   const pct = Math.round(ratio * 100);
   const leftPct = Math.round(remainingShare(current, total) * 100);
-  // What Biorouter will do, which the marker can only show between 20 and 90%:
-  // `null` when automatic compaction is off.
-  const compactsAt = savedOutsideMarker === 'off' ? null : (savedOutsideMarker ?? thresholdPct);
+  const compactsAt = thresholdPct > 0 ? thresholdPct : null;
   // Where it really fires: the lower of that share and the token ceiling.
   const trigger = effectiveAutoCompactTrigger(compactsAt, total, ceiling);
-  const ceilingTick = trigger?.byCeiling ? trigger : null;
-  const overThreshold = ceilingTick ? ratio * 100 >= ceilingTick.pct : pct >= thresholdPct;
+  const ceilingTrigger = trigger?.byCeiling ? trigger : null;
+  const markerPct = trigger?.pct ?? 0;
+  const effectivePct = markerPct < 1 ? displayThresholdPct(markerPct) : Math.round(markerPct);
+  const configuredPct = displayThresholdPct(thresholdPct);
+  const overThreshold = trigger !== null && current >= trigger.tokens;
   // Three bands, not four: the old ladder spelled `warning` twice (`ratio <= 0.75`
   // and the fallback both resolved to it), so the 0.75 rung was a no-op.
   const barTone = overThreshold ? 'danger' : ratio <= 0.5 ? 'success' : 'warning';
@@ -359,58 +386,69 @@ export const ContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
         <div
           role="slider"
           aria-label={CONTEXT_CARD_COPY.thresholdLabel}
-          aria-valuemin={AUTO_COMPACT_MIN_PCT}
-          aria-valuemax={AUTO_COMPACT_MAX_PCT}
-          aria-valuenow={thresholdPct}
+          aria-disabled={!editable}
+          aria-valuemin={0}
+          aria-valuemax={maxThresholdPct}
+          aria-valuenow={configuredPct}
           aria-valuetext={
             compactsAt === null
               ? CONTEXT_CARD_COPY.thresholdOff
-              : CONTEXT_CARD_COPY.thresholdValue(compactsAt)
+              : ceilingTrigger
+                ? `Threshold ${configuredPct}%. Compacts at ${effectivePct}% (${fmt(ceilingTrigger.tokens)} tokens).`
+                : CONTEXT_CARD_COPY.thresholdValue(configuredPct)
           }
           tabIndex={0}
           onKeyDown={handleKeyAdjust}
           onMouseDown={handleDragStart}
           className="br-context-gauge__marker"
-          style={{ left: `${thresholdPct}%` }}
+          style={{ left: `${markerPct}%` }}
         >
           <span aria-hidden="true" className="br-context-gauge__glyph" />
         </div>
-        {/* Where the token ceiling makes Biorouter compact, when that comes
-            before the marker's share. Not a control: the ceiling is set in
-            config. Drawn as a filled tick in the bar's own ink, so it reads as
-            the point the bar runs into rather than a second handle. */}
-        {ceilingTick && (
-          <span
-            role="img"
-            aria-label={CEILING_TICK_LABEL(fmt(ceilingTick.tokens))}
-            data-testid="context-gauge-ceiling"
-            className="br-context-gauge__ceiling"
-            style={{
-              position: 'absolute',
-              left: `${Math.max(0, Math.min(100, ceilingTick.pct))}%`,
-              bottom: 0,
-              width: 2,
-              height: 14,
-              transform: 'translateX(-50%)',
-              background: 'var(--text-default)',
-              borderRadius: 1,
-              pointerEvents: 'none',
-            }}
-          />
-        )}
       </div>
       <FooterCardNote>
         {compactsAt === null ? (
-          CONTEXT_CARD_COPY.autoCompactOff
-        ) : ceilingTick ? (
+          editable ? CONTEXT_CARD_COPY.autoCompactOff : 'Automatic compaction is off.'
+        ) : ceilingTrigger ? (
           <>
-            {CEILING_NOTE(fmt(ceilingTick.tokens), Math.max(1, Math.round(ceilingTick.pct)))}
-            <InfoTip label={CEILING_HELP_LABEL} help={CEILING_HELP} />
+            {CEILING_NOTE(fmt(ceilingTrigger.tokens), effectivePct)}
+            <InfoTip
+              label={CEILING_HELP_LABEL}
+              help={`Threshold ${configuredPct}%. ${CEILING_HELP}`}
+            />
           </>
         ) : (
-          CONTEXT_CARD_COPY.autoCompactNote(compactsAt)
+          CONTEXT_CARD_COPY.autoCompactNote(configuredPct, editable)
         )}
       </FooterCardNote>
+      {editable && (
+        <FooterCardActions>
+          <FooterCardAction
+            disabled={preference?.threshold == null}
+            onClick={() => {
+              showThreshold(preference?.defaultThreshold);
+              saveThreshold(null);
+            }}
+          >
+            Use Settings default
+          </FooterCardAction>
+          {compactsAt !== null && (
+            <FooterCardAction
+              onClick={() => {
+                showThreshold(0);
+                saveThreshold(0);
+              }}
+            >
+              Turn off auto-compaction
+            </FooterCardAction>
+          )}
+        </FooterCardActions>
+      )}
+      {error && (
+        <FooterCardNote>
+          <span role="alert">{error}</span>
+        </FooterCardNote>
+      )}
       {tools && (
         <FooterCardNote>
           <span data-testid="context-card-tool-count">{TOOL_COUNT_COPY.line(tools.count)}</span>
@@ -453,11 +491,6 @@ function fmt(n: number): string {
 }
 
 interface ContextWindowIndicatorProps extends ContextWindowGaugeProps {
-  /**
-   * The chat this ring reports on. A change of chat is never a live update: the
-   * ring shows the new chat's value at rest instead of sweeping to it.
-   */
-  sessionId?: string | null;
   /**
    * The model the ring must measure for NOW, spelled by
    * {@link contextWindowModelKey}: the chat's own binding, else the app's
@@ -763,6 +796,7 @@ export const ContextWindowIndicator: React.FC<ContextWindowIndicatorProps> = ({
         {/* The card reads the window the ring draws (loaded, or held across a
             re-read), so the two never disagree. */}
         <ContextWindowGauge
+          sessionId={sessionId}
           totalTokens={totalTokens}
           tokenLimit={total}
           isTokenLimitLoaded

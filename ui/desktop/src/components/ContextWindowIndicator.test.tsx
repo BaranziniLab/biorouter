@@ -25,19 +25,43 @@ import {
   useFooterCard,
 } from './bottom_menu/useFooterCard';
 
-// The gauge reads and writes the auto-compact threshold through ConfigContext
-// (never straight to the API — see ContextWindowIndicator.configCache.test.tsx,
-// which drives the real provider and asserts the cache stays consistent).
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
-  upsert: vi.fn(),
+  write: vi.fn(),
 }));
 
 vi.mock('./ConfigContext', () => ({
-  useConfig: () => ({ read: mocks.read, upsert: mocks.upsert }),
+  useConfig: () => ({ read: mocks.read }),
 }));
 
 const THRESHOLD_KEY = 'BIOROUTER_AUTO_COMPACT_THRESHOLD';
+const CEILING_KEY = 'BIOROUTER_AUTO_COMPACT_MAX_TOKENS';
+
+async function reading(threshold: number | null) {
+  const [savedDefault, maxTokens] = await Promise.all([
+    mocks.read(THRESHOLD_KEY, false),
+    mocks.read(CEILING_KEY, false),
+  ]);
+  return {
+    threshold,
+    defaultThreshold: savedDefault ?? 0.8,
+    maxTokens,
+    incarnation: '111',
+    editable: true,
+  };
+}
+
+vi.mock('../utils/sessionCompaction', () => ({
+  readSessionCompaction: () => reading(null),
+  writeSessionCompaction: (...args: [string, string, number | null]) => mocks.write(...args),
+}));
+
+beforeEach(() => {
+  mocks.read.mockResolvedValue(null);
+  mocks.write.mockImplementation((_id: string, _incarnation: string, threshold: number | null) =>
+    reading(threshold)
+  );
+});
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -79,11 +103,11 @@ describe('the context card’s body', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.read.mockResolvedValue(null);
-    mocks.upsert.mockResolvedValue(undefined);
   });
 
   const gauge = (props: Partial<React.ComponentProps<typeof ContextWindowGauge>> = {}) => (
     <ContextWindowGauge
+      sessionId="chat-a"
       totalTokens={92_000}
       tokenLimit={128_000}
       isTokenLimitLoaded
@@ -92,8 +116,9 @@ describe('the context card’s body', () => {
     />
   );
 
-  it('reads what is left, then what is used, then the bar, the note and Compact, in that order', () => {
+  it('reads what is left, then what is used, then the bar, the note and Compact, in that order', async () => {
     const { container } = render(gauge());
+    await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-disabled', 'false'));
     const section = container.querySelector('section.br-footer-card__section')!;
     expect(section).not.toBeNull();
     const lines = [...section.querySelectorAll(':scope > p')].map((p) => [
@@ -152,8 +177,8 @@ describe('the context card’s body', () => {
     const slider = screen.getByRole('slider', { name: CONTEXT_CARD_COPY.thresholdLabel });
     await waitFor(() => expect(slider).toHaveAttribute('aria-valuenow', '60'));
     expect(slider).toHaveAttribute('aria-valuetext', 'Auto-compact at 60%');
-    expect(slider).toHaveAttribute('aria-valuemin', '20');
-    expect(slider).toHaveAttribute('aria-valuemax', '90');
+    expect(slider).toHaveAttribute('aria-valuemin', '0');
+    expect(slider).toHaveAttribute('aria-valuemax', '99');
     expect(slider).toHaveClass('br-context-gauge__marker');
     expect(slider.style.left).toBe('60%');
     // The note follows the live threshold.
@@ -181,23 +206,25 @@ describe('the context card’s body', () => {
       expect(screen.queryByText(/compacts this chat automatically/)).toBeNull();
       const slider = screen.getByRole('slider', { name: CONTEXT_CARD_COPY.thresholdLabel });
       expect(slider).toHaveAttribute('aria-valuetext', CONTEXT_CARD_COPY.thresholdOff);
-      // The marker waits at the default, where a change starts from.
-      expect(slider).toHaveAttribute('aria-valuenow', '80');
+      expect(slider).toHaveAttribute('aria-valuenow', '0');
+      expect(slider.style.left).toBe('0%');
       act(() => slider.focus());
       await user.keyboard('{ArrowRight}');
-      expect(mocks.upsert).toHaveBeenCalledWith(THRESHOLD_KEY, 0.81, false);
-      expect(screen.getByText(CONTEXT_CARD_COPY.autoCompactNote(81))).toBeInTheDocument();
-      expect(slider).toHaveAttribute('aria-valuetext', 'Auto-compact at 81%');
+      expect(mocks.write).toHaveBeenCalledWith('chat-a', '111', 0.01);
+      expect(screen.getByText(CONTEXT_CARD_COPY.autoCompactNote(1))).toBeInTheDocument();
+      expect(slider).toHaveAttribute('aria-valuenow', '1');
+      expect(slider).toHaveAttribute('aria-valuetext', 'Auto-compact at 1%');
+      expect(slider.style.left).toBe('1%');
     }
   );
 
   it.each([
-    [0.95, 95, 90],
-    [0.1, 10, 20],
+    [0.95, 95, 95],
+    [0.1, 10, 10],
     [0.9, 90, 90],
     [0.2, 20, 20],
   ])(
-    'says a saved %s as %i percent, with the marker at the nearest it reaches, %i',
+    'says a saved %s as %i percent, with the marker at the effective trigger, %i',
     async (saved, said, marker) => {
       // Only the threshold is saved; every other key reads as unset.
       mocks.read.mockImplementation(async (key: string) => (key === THRESHOLD_KEY ? saved : null));
@@ -215,33 +242,40 @@ describe('the context card’s body', () => {
     ['{ArrowLeft}', 0.79],
     ['{Shift>}{ArrowLeft}{/Shift}', 0.7],
     ['{Shift>}{ArrowRight}{/Shift}', 0.9],
-    ['{Home}', 0.2],
-    ['{End}', 0.9],
-  ])('persists %s on the marker through the config context', async (keys, saved) => {
+    ['{Home}', 0],
+    ['{End}', 0.99],
+  ])('persists %s on the marker for the active chat', async (keys, saved) => {
     const user = userEvent.setup();
     render(gauge());
     const slider = screen.getByRole('slider');
+    await waitFor(() => expect(slider).toHaveAttribute('aria-disabled', 'false'));
     act(() => slider.focus());
     await user.keyboard(keys);
-    expect(mocks.upsert).toHaveBeenCalledTimes(1);
-    expect(mocks.upsert).toHaveBeenCalledWith(THRESHOLD_KEY, saved, false);
+    expect(mocks.write).toHaveBeenCalledTimes(1);
+    expect(mocks.write).toHaveBeenCalledWith('chat-a', '111', saved);
     const pct = Math.round(saved * 100);
-    expect(slider).toHaveAttribute('aria-valuetext', `Auto-compact at ${pct}%`);
-    expect(screen.getByText(CONTEXT_CARD_COPY.autoCompactNote(pct))).toBeInTheDocument();
+    expect(slider).toHaveAttribute(
+      'aria-valuetext',
+      pct === 0 ? CONTEXT_CARD_COPY.thresholdOff : `Auto-compact at ${pct}%`
+    );
+    expect(
+      screen.getByText(pct === 0 ? CONTEXT_CARD_COPY.autoCompactOff : CONTEXT_CARD_COPY.autoCompactNote(pct))
+    ).toBeInTheDocument();
   });
 
-  it('clamps the marker to 90% at the top and 20% at the bottom', async () => {
+  it('clamps the slider between off and 99%', async () => {
     const user = userEvent.setup();
     render(gauge());
     const slider = screen.getByRole('slider');
+    await waitFor(() => expect(slider).toHaveAttribute('aria-disabled', 'false'));
     act(() => slider.focus());
     await user.keyboard('{End}{ArrowRight}');
-    expect(slider).toHaveAttribute('aria-valuenow', '90');
+    expect(slider).toHaveAttribute('aria-valuenow', '99');
     await user.keyboard('{Home}{ArrowLeft}');
-    expect(slider).toHaveAttribute('aria-valuenow', '20');
+    expect(slider).toHaveAttribute('aria-valuenow', '0');
   });
 
-  it('drags the marker live and saves once, on release', () => {
+  it('drags the marker live and saves once, on release', async () => {
     const rect = vi
       .spyOn(Element.prototype, 'getBoundingClientRect')
       .mockReturnValue({ left: 0, top: 0, width: 200, height: 8 } as DOMRect);
@@ -249,6 +283,7 @@ describe('the context card’s body', () => {
       render(gauge());
       const bar = screen.getByRole('progressbar');
       const slider = screen.getByRole('slider');
+      await waitFor(() => expect(slider).toHaveAttribute('aria-disabled', 'false'));
       fireEvent.mouseDown(bar, { clientX: 100 });
       expect(slider).toHaveAttribute('aria-valuenow', '50');
       fireEvent.mouseMove(window, { clientX: 120 });
@@ -256,11 +291,11 @@ describe('the context card’s body', () => {
       expect(screen.getByText(CONTEXT_CARD_COPY.autoCompactNote(60))).toBeInTheDocument();
       // Past the end of the bar: clamped.
       fireEvent.mouseMove(window, { clientX: 400 });
-      expect(slider).toHaveAttribute('aria-valuenow', '90');
-      expect(mocks.upsert).not.toHaveBeenCalled();
+      expect(slider).toHaveAttribute('aria-valuenow', '99');
+      expect(mocks.write).not.toHaveBeenCalled();
       fireEvent.mouseUp(window, { clientX: 400 });
-      expect(mocks.upsert).toHaveBeenCalledTimes(1);
-      expect(mocks.upsert).toHaveBeenCalledWith(THRESHOLD_KEY, 0.9, false);
+      expect(mocks.write).toHaveBeenCalledTimes(1);
+      expect(mocks.write).toHaveBeenCalledWith('chat-a', '111', 0.99);
     } finally {
       rect.mockRestore();
     }
@@ -301,7 +336,6 @@ describe('the ring and its card', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.read.mockResolvedValue(null);
-    mocks.upsert.mockResolvedValue(undefined);
   });
 
   const ring = (props: Partial<React.ComponentProps<typeof ContextWindowIndicator>> = {}) => (
@@ -329,7 +363,7 @@ describe('the ring and its card', () => {
     expect(button).not.toHaveAttribute('aria-controls');
   });
 
-  it('opens the context card on a hover after the delay, with no tooltip', () => {
+  it('opens the context card on a hover after the delay, with no tooltip', async () => {
     vi.useFakeTimers();
     render(ring());
     fireEvent.pointerEnter(ringButton(), { pointerType: 'mouse' });
@@ -337,7 +371,7 @@ describe('the ring and its card', () => {
       vi.advanceTimersByTime(FOOTER_CARD_OPEN_DELAY_MS - 10);
     });
     expect(cardOpen()).toBe(false);
-    act(() => {
+    await act(async () => {
       vi.advanceTimersByTime(20);
     });
     expect(cardOpen()).toBe(true);
@@ -498,14 +532,14 @@ describe('the ring and its card', () => {
     expect(ringButton()).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('keeps a card the person is dragging the marker in, and saves the threshold on release', () => {
+  it('keeps a card the person is dragging the marker in, and saves the threshold on release', async () => {
     vi.useFakeTimers();
     const rect = vi
       .spyOn(Element.prototype, 'getBoundingClientRect')
       .mockReturnValue({ left: 0, top: 0, width: 200, height: 8 } as DOMRect);
     try {
       render(ring());
-      hoverOpenRing();
+      await act(async () => hoverOpenRing());
       const slider = screen.getByRole('slider');
       // A press in the card pins it, so the pointer leaving mid-drag closes nothing.
       fireEvent.pointerDown(slider);
@@ -519,8 +553,8 @@ describe('the ring and its card', () => {
       expect(slider).toHaveAttribute('aria-valuetext', 'Auto-compact at 30%');
       fireEvent.mouseUp(window);
       fireEvent.pointerUp(slider);
-      expect(mocks.upsert).toHaveBeenCalledTimes(1);
-      expect(mocks.upsert).toHaveBeenCalledWith(THRESHOLD_KEY, 0.3, false);
+      expect(mocks.write).toHaveBeenCalledTimes(1);
+      expect(mocks.write).toHaveBeenCalledWith('chat-a', '111', 0.3);
     } finally {
       rect.mockRestore();
     }
@@ -534,7 +568,7 @@ describe('the ring and its card', () => {
     await waitFor(() => expect(contextCard()).toHaveFocus());
     await user.tab();
     await user.keyboard('{ArrowLeft}');
-    expect(mocks.upsert).toHaveBeenCalledWith(THRESHOLD_KEY, 0.79, false);
+    expect(mocks.write).toHaveBeenCalledWith('chat-a', '111', 0.79);
     expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Auto-compact at 79%');
   });
 
@@ -602,7 +636,6 @@ describe('one card at a time on the footer line', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.read.mockResolvedValue(null);
-    mocks.upsert.mockResolvedValue(undefined);
   });
 
   const otherOpen = () =>
@@ -673,7 +706,6 @@ describe('with no model bound', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.read.mockResolvedValue(null);
-    mocks.upsert.mockResolvedValue(undefined);
   });
 
   it('renders nothing rather than a window for a model that does not exist', () => {
@@ -812,7 +844,6 @@ describe('the ring draws only against a loaded window (V2-R4-1)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.read.mockResolvedValue(null);
-    mocks.upsert.mockResolvedValue(undefined);
   });
 
   const ring = (props: Partial<React.ComponentProps<typeof ContextWindowIndicator>>) => (
@@ -911,7 +942,6 @@ describe('the ring draws only a window looked up for the chat’s own model (V2-
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.read.mockResolvedValue(null);
-    mocks.upsert.mockResolvedValue(undefined);
   });
 
   const NEW_CHAT_MODEL = 'versa_azure/gpt-5.5';
@@ -1028,17 +1058,12 @@ describe('contextWindowModelKey', () => {
 });
 
 /**
- * The token ceiling (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`, 200,000 unless set): the daemon compacts
- * at the LOWER of the marker's share and the ceiling, so on a window over 250k tokens the card has
- * to say the ceiling and draw it where it falls, or it promises 80% of a 1.05M window (840k) for a
- * chat that compacts at 200k.
+ * An explicit ceiling moves the same marker to the earlier trigger.
  */
 describe('the context card shows where the token ceiling makes Biorouter compact', () => {
-  const CEILING_KEY = 'BIOROUTER_AUTO_COMPACT_MAX_TOKENS';
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.upsert.mockResolvedValue(undefined);
   });
 
   const readWith = (values: Record<string, unknown>) =>
@@ -1046,6 +1071,7 @@ describe('the context card shows where the token ceiling makes Biorouter compact
 
   const gauge = (props: Partial<React.ComponentProps<typeof ContextWindowGauge>> = {}) => (
     <ContextWindowGauge
+      sessionId="chat-a"
       totalTokens={150_000}
       tokenLimit={1_050_000}
       isTokenLimitLoaded
@@ -1054,27 +1080,67 @@ describe('the context card shows where the token ceiling makes Biorouter compact
     />
   );
 
-  it('names the default ceiling on a large window and draws it at its share', async () => {
+  it('shows one automatic compaction marker at 80% of a 1M window by default', async () => {
     readWith({});
+    render(gauge({ tokenLimit: 1_000_000 }));
+    expect(await screen.findByText(CONTEXT_CARD_COPY.autoCompactNote(80))).toBeInTheDocument();
+    const markers = screen.getAllByRole('slider', { name: CONTEXT_CARD_COPY.thresholdLabel });
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toHaveAttribute('aria-valuenow', '80');
+    expect(screen.queryByTestId('context-gauge-ceiling')).toBeNull();
+  });
+
+  it('names an explicit ceiling on a large window and draws it at its share', async () => {
+    readWith({ [CEILING_KEY]: 200_000 });
     render(gauge());
     expect(await screen.findByText(CEILING_NOTE('200k', 19))).toHaveClass('br-footer-card__note');
     // One line in the card; the marker's relation to the limit is the note's InfoTip.
     expect(
       screen.getByRole('button', { name: `About ${CEILING_HELP_LABEL}` })
-    ).toHaveAccessibleDescription(CEILING_HELP);
-    expect(CEILING_HELP).toContain('The marker sets a share of the window');
-    const tick = screen.getByTestId('context-gauge-ceiling');
-    expect(tick).toHaveAttribute('aria-label', 'Compacts at 200k tokens');
-    expect(parseFloat(tick.style.left)).toBeCloseTo(19.05, 1);
-    // The marker is still the threshold's own control.
+    ).toHaveAccessibleDescription(`Threshold 80%. ${CEILING_HELP}`);
     const slider = screen.getByRole('slider', { name: CONTEXT_CARD_COPY.thresholdLabel });
-    expect(slider).toHaveAttribute('aria-valuenow', '80');
+    expect(slider).toHaveAttribute('aria-valuetext', 'Threshold 80%. Compacts at 19% (200k tokens).');
+    expect(parseFloat(slider.style.left)).toBeCloseTo(19.05, 1);
+    expect(screen.queryByTestId('context-gauge-ceiling')).toBeNull();
+  });
+
+  it('keeps a single capped marker and announces keyboard changes to the configured threshold', async () => {
+    readWith({ [CEILING_KEY]: 200_000, [THRESHOLD_KEY]: 0.95 });
+    render(gauge({ tokenLimit: 1_000_000 }));
+    const slider = screen.getByRole('slider');
+    await waitFor(() => expect(slider).toHaveAttribute('aria-valuenow', '95'));
+    expect(slider).toHaveAttribute('aria-valuemin', '0');
+    expect(slider).toHaveAttribute('aria-valuemax', '99');
+    expect(slider).toHaveStyle({ left: '20%' });
+    expect(slider).toHaveAttribute(
+      'aria-valuetext',
+      'Threshold 95%. Compacts at 20% (200k tokens).'
+    );
+
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(mocks.write).toHaveBeenLastCalledWith('chat-a', '111', 0.94);
+    expect(slider).toHaveAttribute('aria-valuenow', '94');
+    expect(slider).toHaveAttribute(
+      'aria-valuetext',
+      'Threshold 94%. Compacts at 20% (200k tokens).'
+    );
+    expect(slider).toHaveStyle({ left: '20%' });
+
+    fireEvent.keyDown(slider, { key: 'Home' });
+    expect(slider).toHaveAttribute('aria-valuetext', CONTEXT_CARD_COPY.thresholdOff);
+    fireEvent.keyDown(slider, { key: 'End' });
+    expect(mocks.write).toHaveBeenLastCalledWith('chat-a', '111', 0.99);
+    expect(slider).toHaveAttribute(
+      'aria-valuetext',
+      'Threshold 99%. Compacts at 20% (200k tokens).'
+    );
+    expect(screen.getAllByRole('slider')).toHaveLength(1);
   });
 
   it('turns the bar red past the ceiling, not only past the marker', async () => {
-    readWith({});
+    readWith({ [CEILING_KEY]: 200_000 });
     render(gauge({ totalTokens: 210_000 }));
-    await screen.findByTestId('context-gauge-ceiling');
+    await screen.findByText(CEILING_NOTE('200k', 19));
     const bar = screen.getByRole('progressbar', { name: CONTEXT_CARD_COPY.barLabel });
     expect(bar.outerHTML).toMatch(/danger/);
   });
@@ -1096,6 +1162,21 @@ describe('the context card shows where the token ceiling makes Biorouter compact
     readWith({ [CEILING_KEY]: 400_000 });
     render(gauge());
     expect(await screen.findByText(CEILING_NOTE('400k', 38))).toBeInTheDocument();
+  });
+
+  it('saves a chat override and clears it back to the configured default', async () => {
+    readWith({ [THRESHOLD_KEY]: 0.65 });
+    render(gauge());
+    const slider = screen.getByRole('slider');
+    await waitFor(() => expect(slider).toHaveAttribute('aria-valuenow', '65'));
+    const inherit = screen.getByRole('button', { name: 'Use Settings default' });
+    expect(inherit).toBeDisabled();
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(mocks.write).toHaveBeenLastCalledWith('chat-a', '111', 0.66);
+    expect(inherit).toBeEnabled();
+    fireEvent.click(inherit);
+    expect(mocks.write).toHaveBeenLastCalledWith('chat-a', '111', null);
+    await waitFor(() => expect(slider).toHaveAttribute('aria-valuenow', '65'));
   });
 
   it('says compaction is off when the threshold turns it off, whatever the ceiling', async () => {

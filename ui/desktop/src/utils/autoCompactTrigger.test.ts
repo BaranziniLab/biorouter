@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_AUTO_COMPACT_MAX_TOKENS,
   effectiveAutoCompactTrigger,
   savedAutoCompactCeiling,
 } from './autoCompactTrigger';
 
 describe('the auto-compact ceiling, read the way the daemon reads it', () => {
   it.each([
-    [undefined, DEFAULT_AUTO_COMPACT_MAX_TOKENS],
-    [null, DEFAULT_AUTO_COMPACT_MAX_TOKENS],
-    [0.8, DEFAULT_AUTO_COMPACT_MAX_TOKENS],
-    ['many', DEFAULT_AUTO_COMPACT_MAX_TOKENS],
-    [-5, DEFAULT_AUTO_COMPACT_MAX_TOKENS],
+    [undefined, null],
+    [null, null],
+    [0.8, null],
+    ['many', null],
+    [-5, null],
     [0, null],
     ['0', null],
     [300_000, 300_000],
@@ -38,7 +37,11 @@ describe('the effective trigger', () => {
   });
 
   it('is the share with no ceiling, and nothing when compaction is off', () => {
-    expect(effectiveAutoCompactTrigger(80, 1_050_000, null)?.byCeiling).toBe(false);
+    expect(effectiveAutoCompactTrigger(80, 1_000_000, null)).toEqual({
+      pct: 80,
+      tokens: 800_000,
+      byCeiling: false,
+    });
     expect(effectiveAutoCompactTrigger(null, 1_050_000, 200_000)).toBeNull();
     expect(effectiveAutoCompactTrigger(80, 0, 200_000)).toBeNull();
   });

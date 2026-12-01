@@ -1,160 +1,94 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConfigProvider, useConfig } from './ConfigContext';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ContextWindowGauge } from './ContextWindowIndicator';
 
-// Issue #52. `ConfigContext.config` is a cache, and the only thing that keeps it
-// honest is a re-read after every write. A component that reaches past the
-// context and POSTs to `/config/upsert` itself leaves the cache serving the
-// pre-write value to every other consumer — silently, for as long as it takes
-// some unrelated write to refresh it.
-//
-// The auto-compact threshold is not a secret, so it really does live in that
-// cache. Nothing reads it from there *today*, which is exactly why this needs a
-// test: the next consumer that does would inherit the bug with no signal.
-//
-// These tests drive the real `ConfigProvider` over a fake config store, so
-// "the cache agrees with what was written" is asserted end to end rather than
-// by spying on which function the component happened to call.
-
 const mocks = vi.hoisted(() => ({
-  readAllConfig: vi.fn(),
-  readConfig: vi.fn(),
-  removeConfig: vi.fn(),
-  upsertConfig: vi.fn(),
-  getExtensions: vi.fn(),
-  addExtension: vi.fn(),
-  removeExtension: vi.fn(),
-  providers: vi.fn(),
-  getProviderModels: vi.fn(),
-  syncBundledExtensions: vi.fn(),
+  get: vi.fn(),
+  put: vi.fn(),
+  upsert: vi.fn(),
 }));
 
 vi.mock('../api', () => ({
-  readAllConfig: mocks.readAllConfig,
-  readConfig: mocks.readConfig,
-  removeConfig: mocks.removeConfig,
-  upsertConfig: mocks.upsertConfig,
-  getExtensions: mocks.getExtensions,
-  addExtension: mocks.addExtension,
-  removeExtension: mocks.removeExtension,
-  providers: mocks.providers,
-  getProviderModels: mocks.getProviderModels,
+  getSessionCompaction: mocks.get,
+  putSessionCompaction: mocks.put,
 }));
 
-vi.mock('./settings/extensions', () => ({
-  syncBundledExtensions: mocks.syncBundledExtensions,
+vi.mock('../utils/userAction', () => ({
+  userActionHeaders: async () => ({ 'X-User-Action': 'test-proof' }),
 }));
 
-const THRESHOLD_KEY = 'BIOROUTER_AUTO_COMPACT_THRESHOLD';
+vi.mock('./ConfigContext', () => ({
+  useConfig: () => ({ upsert: mocks.upsert }),
+}));
 
-let store: Record<string, unknown> = {};
+const readings = {
+  'chat-a': { threshold: null, defaultThreshold: 0.8, incarnation: '111', editable: true },
+  'chat-b': { threshold: 0.65, defaultThreshold: 0.8, incarnation: '222', editable: true },
+};
 
-beforeAll(() => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
+function gauge(sessionId: keyof typeof readings) {
+  return (
+    <ContextWindowGauge
+      sessionId={sessionId}
+      totalTokens={24_000}
+      tokenLimit={1_100_000}
+      isTokenLimitLoaded
+      onCompact={vi.fn()}
+    />
   );
-});
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
-  localStorage.clear();
-  store = { [THRESHOLD_KEY]: 0.8 };
-
-  mocks.readAllConfig.mockImplementation(async () => ({ data: { config: { ...store } } }));
-  mocks.readConfig.mockImplementation(async ({ body }: { body: { key: string } }) => ({
-    data: store[body.key] ?? null,
+  mocks.get.mockImplementation(async ({ path }: { path: { session_id: keyof typeof readings } }) => ({
+    data: readings[path.session_id],
   }));
-  mocks.upsertConfig.mockImplementation(
-    async ({ body }: { body: { key: string; value: unknown } }) => {
-      store[body.key] = body.value;
-      return { data: {} };
-    }
-  );
-  mocks.getExtensions.mockResolvedValue({
-    data: { extensions: [], warnings: [] },
-    response: { status: 200 },
-  });
-  mocks.providers.mockResolvedValue({ data: [] });
-  mocks.syncBundledExtensions.mockResolvedValue(undefined);
+  mocks.put.mockImplementation(async () => ({
+    data: { ...readings['chat-a'], threshold: 0.5 },
+  }));
 });
 
-/** Renders whatever the cache currently believes the threshold to be. */
-function CachedThreshold() {
-  const { config } = useConfig();
-  return <div data-testid="cached-threshold">{String(config[THRESHOLD_KEY] ?? 'unset')}</div>;
-}
-
-/** The gauge, plus a way to unmount it while the provider stays mounted — the
- * gauge flushes a pending drag from its own unmount cleanup. */
-function Harness() {
-  const [mounted, setMounted] = useState(true);
-  return (
-    <ConfigProvider>
-      <CachedThreshold />
-      <button type="button" onClick={() => setMounted(false)}>
-        Close gauge
-      </button>
-      {mounted ? (
-        <ContextWindowGauge
-          totalTokens={24_000}
-          tokenLimit={1_100_000}
-          isTokenLimitLoaded
-          onCompact={vi.fn()}
-        />
-      ) : null}
-    </ConfigProvider>
-  );
-}
-
-async function renderHarness() {
-  render(<Harness />);
-  // Wait for both the provider's mount read and the gauge's own read.
-  await waitFor(() => expect(screen.getByTestId('cached-threshold')).toHaveTextContent('0.8'));
-  await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '80'));
-}
-
-describe('auto-compact threshold writes keep the config cache consistent (#52)', () => {
-  it('refreshes the cache when the slider is adjusted', async () => {
-    await renderHarness();
-
-    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowRight' });
-
-    await waitFor(() => expect(store[THRESHOLD_KEY]).toBeCloseTo(0.81));
-    await waitFor(() =>
-      expect(screen.getByTestId('cached-threshold')).toHaveTextContent(/^0\.81$/)
-    );
-  });
-
-  it('refreshes the cache when a pending drag is flushed on unmount', async () => {
+describe('the context card writes a preference only to its originating chat', () => {
+  it('flushes a pending drag to the original incarnation after switching chats', async () => {
     const rect = vi
       .spyOn(Element.prototype, 'getBoundingClientRect')
       .mockReturnValue({ left: 0, top: 0, width: 200, height: 4 } as DOMRect);
     try {
-      await renderHarness();
-
-      // Press on the bar at the halfway point and never release: the value is
-      // pending, and only the unmount cleanup persists it.
+      const { rerender } = render(gauge('chat-a'));
+      await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-disabled', 'false'));
       fireEvent.mouseDown(screen.getByRole('slider'), { clientX: 100 });
-      await waitFor(() =>
-        expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '50')
-      );
-      expect(mocks.upsertConfig).not.toHaveBeenCalled();
+      expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '50');
+      expect(mocks.put).not.toHaveBeenCalled();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Close gauge' }));
+      rerender(gauge('chat-b'));
 
-      await waitFor(() => expect(store[THRESHOLD_KEY]).toBeCloseTo(0.5));
-      await waitFor(() =>
-        expect(screen.getByTestId('cached-threshold')).toHaveTextContent(/^0\.5$/)
-      );
+      await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '65'));
+      expect(mocks.put).toHaveBeenCalledExactlyOnceWith({
+        path: { session_id: 'chat-a' },
+        body: { threshold: 0.5 },
+        headers: { 'X-User-Action': 'test-proof', 'X-Biorouter-Session-Incarnation': '111' },
+        throwOnError: true,
+      });
+      expect(mocks.upsert).not.toHaveBeenCalled();
     } finally {
       rect.mockRestore();
     }
+  });
+
+  it('aborts the old chat request and ignores a stale reply', async () => {
+    let finishOldRead: (value: unknown) => void = () => undefined;
+    mocks.get.mockImplementationOnce(
+      () => new Promise((resolve) => { finishOldRead = resolve; })
+    );
+    const { rerender } = render(gauge('chat-a'));
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+    const signal = mocks.get.mock.calls[0][0].signal as AbortSignal;
+
+    rerender(gauge('chat-b'));
+
+    expect(signal.aborted).toBe(true);
+    await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '65'));
+    finishOldRead({ data: readings['chat-a'] });
+    await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '65'));
   });
 });

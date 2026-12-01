@@ -4672,6 +4672,7 @@ mod bypass_tests {
             ("GET", format!("/sessions/{id}/extensions"), None),
             ("GET", format!("/sessions/{id}/usage"), None),
             ("GET", format!("/sessions/{id}/usage-limit"), None),
+            ("GET", format!("/sessions/{id}/compaction"), None),
             ("GET", format!("/sessions/{id}/subagents"), None),
             // Decision models: the log holds what was sent, and the settings
             // choose which model reads the chat. `routes::decisions`' own tests
@@ -4711,6 +4712,11 @@ mod bypass_tests {
                 "PUT",
                 format!("/sessions/{id}/usage-limit"),
                 Some(serde_json::json!({ "mode": "unlimited" })),
+            ),
+            (
+                "PUT",
+                format!("/sessions/{id}/compaction"),
+                Some(serde_json::json!({ "threshold": 0.6 })),
             ),
             (
                 "PUT",
@@ -5018,6 +5024,7 @@ mod bypass_tests {
             ("GET", format!("/sessions/{id}/extensions"), StatusCode::OK),
             ("GET", format!("/sessions/{id}/usage"), StatusCode::OK),
             ("GET", format!("/sessions/{id}/usage-limit"), StatusCode::OK),
+            ("GET", format!("/sessions/{id}/compaction"), StatusCode::OK),
             ("DELETE", format!("/sessions/{id}"), StatusCode::OK),
         ] {
             let (status, body) = call(state.clone(), method, &uri, None, &[]).await;

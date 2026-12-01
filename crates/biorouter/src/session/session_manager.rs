@@ -2635,7 +2635,28 @@ impl SessionManager {
         F: FnOnce(&mut ExtensionData) -> Result<R> + Send,
         R: Send,
     {
-        self.storage.update_extension_data(session_id, mutate).await
+        self.storage
+            .update_extension_data(session_id, None, mutate)
+            .await
+    }
+
+    /// Atomically update this row's extension data only if its identity still matches.
+    pub async fn update_extension_data_for_incarnation<F, R>(
+        &self,
+        session_id: &str,
+        incarnation: i64,
+        mutate: F,
+    ) -> Result<Option<R>>
+    where
+        F: FnOnce(&mut ExtensionData) -> Result<R> + Send,
+        R: Send,
+    {
+        if incarnation == 0 {
+            return Ok(None);
+        }
+        self.storage
+            .update_extension_data(session_id, Some(incarnation), mutate)
+            .await
     }
 
     /// DR-33 (design §1.8): THE one writer of `public_basis.v1`
@@ -7317,7 +7338,7 @@ impl SessionStorage {
     where
         F: FnOnce(Option<&serde_json::Value>) -> Result<serde_json::Value> + Send,
     {
-        self.update_extension_data(session_id, move |data| {
+        self.update_extension_data(session_id, None, move |data| {
             let current = data
                 .get_extension_state(extension, version)
                 .filter(|v| !v.is_null())
@@ -7372,7 +7393,12 @@ impl SessionStorage {
         Ok(ids)
     }
 
-    async fn update_extension_data<F, R>(&self, session_id: &str, mutate: F) -> Result<Option<R>>
+    async fn update_extension_data<F, R>(
+        &self,
+        session_id: &str,
+        incarnation: Option<i64>,
+        mutate: F,
+    ) -> Result<Option<R>>
     where
         F: FnOnce(&mut ExtensionData) -> Result<R> + Send,
         R: Send,
@@ -7401,10 +7427,12 @@ impl SessionStorage {
         let touched = sqlx::query(
             "UPDATE sessions \
                 SET updated_at = CASE WHEN ? = 1 THEN datetime('now') ELSE updated_at END \
-              WHERE id = ?",
+              WHERE id = ? AND (? IS NULL OR incarnation = ?)",
         )
         .bind(i64::from(is_activity))
         .bind(session_id)
+        .bind(incarnation)
+        .bind(incarnation)
         .execute(&mut *tx)
         .await?;
         if touched.rows_affected() == 0 {
