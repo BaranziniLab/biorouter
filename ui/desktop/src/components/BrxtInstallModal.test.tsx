@@ -173,7 +173,7 @@ describe('BrxtInstallModal — the local-file route (issue #116)', () => {
   it('labels the local primary action by what it will actually do', async () => {
     const install = vi.fn(async () => ({
       enrolled: true,
-      installDir: '/ext/playwrightagent',
+      installDir: '/ext/biorouter-playwright',
       manifest: MANIFEST,
     }));
     (window as unknown as { electron: unknown }).electron = {
@@ -198,7 +198,7 @@ describe('BrxtInstallModal — the local-file route (issue #116)', () => {
     // The local route records no registry provenance (DR-23): there is none.
     expect(install).toHaveBeenCalledWith(
       '/tmp/playwright.brxt',
-      'playwrightagent',
+      'biorouter-playwright',
       undefined,
       expect.objectContaining({ reviewedManifest: MANIFEST, values: {} })
     );
@@ -670,15 +670,15 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
 
   it('keeps the name a bundle that was never renamed declares, case included', async () => {
     const install = bundle({
-      name: 'CDWAgent',
-      display_name: 'CDW Agent',
-      entry_point: 'cdwagent',
+      name: 'BiorOffice',
+      display_name: 'BiorOffice',
+      entry_point: 'bioroffice',
     });
     render(
       <BrxtInstallModal
         onClose={() => {}}
         onInstalled={() => {}}
-        preloadedFilePath="/tmp/cdwagent.brxt"
+        preloadedFilePath="/tmp/bioroffice.brxt"
       />
     );
 
@@ -686,11 +686,11 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
 
     await waitFor(() => expect(getExtensions).toHaveBeenCalledWith(true));
     expect(install).toHaveBeenCalledWith(
-      '/tmp/cdwagent.brxt',
-      'CDWAgent',
+      '/tmp/bioroffice.brxt',
+      'BiorOffice',
       undefined,
       expect.objectContaining({
-        reviewedManifest: expect.objectContaining({ name: 'CDWAgent', entry_point: 'cdwagent' }),
+        reviewedManifest: expect.objectContaining({ name: 'BiorOffice', entry_point: 'bioroffice' }),
       })
     );
   });

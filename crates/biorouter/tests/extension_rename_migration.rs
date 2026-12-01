@@ -97,7 +97,11 @@ fn journal_dir() -> PathBuf {
 fn reset() {
     sandbox();
     std::fs::write(config_file(), "{}\n").unwrap();
-    for dir in [old_dir(), new_dir(), extensions_root().join("CDWAgent")] {
+    for dir in [
+        old_dir(),
+        new_dir(),
+        extensions_root().join("UnmappedFixture"),
+    ] {
         let _ = std::fs::remove_dir_all(dir);
     }
     let provenance = provenance_path();
@@ -495,17 +499,17 @@ mod installers {
         reset();
         let bundles = tempfile::tempdir().unwrap();
         let report = ExtensionInstallTransaction::new(InstallSource::LocalFile {
-            path: bundle(bundles.path(), "CDWAgent", "cdwagent"),
+            path: bundle(bundles.path(), "UnmappedFixture", "unmappedfixture"),
         })
         .run(CredentialPolicy::Refuse, None)
         .await;
         assert_eq!(report.state, InstallState::Installed, "{report:?}");
-        assert_eq!(report.extension_name.as_deref(), Some("CDWAgent"));
-        let entry = get_extension_entry_by_name("CDWAgent").unwrap();
-        assert_eq!(entry.config.name(), "CDWAgent");
+        assert_eq!(report.extension_name.as_deref(), Some("UnmappedFixture"));
+        let entry = get_extension_entry_by_name("UnmappedFixture").unwrap();
+        assert_eq!(entry.config.name(), "UnmappedFixture");
         assert_eq!(
             folder_arg(&entry.config),
-            extensions_root().join("CDWAgent")
+            extensions_root().join("UnmappedFixture")
         );
         reset();
     }

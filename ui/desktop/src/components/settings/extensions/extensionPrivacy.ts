@@ -39,9 +39,11 @@ import { nameToKey } from './utils';
  * `ucsfomopagent` and ` ucsfomopagent ` all resolve identically on both sides.
  */
 export const PRIVATE_EXTENSION_KEYS: readonly string[] = [
+  'cdw',
   'cdwagent',
   'gptr',
   'gptragent',
+  'ucsfomop',
   'ucsfomopagent',
 ];
 

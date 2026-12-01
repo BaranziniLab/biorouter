@@ -25,7 +25,34 @@ export interface ExtensionRename {
   readonly to: string;
 }
 
-export const EXTENSION_RENAMES: readonly ExtensionRename[] = [{ from: 'gptragent', to: 'gptr' }];
+export const EXTENSION_RENAMES: readonly ExtensionRename[] = [
+  { from: 'cdwagent', to: 'cdw' },
+  { from: 'ucsfomopagent', to: 'ucsfomop' },
+  { from: 'playwrightagent', to: 'biorouter-playwright' },
+  { from: 'spokeagent', to: 'spoke' },
+  { from: 'codegraphagent', to: 'biorouter-codegraph' },
+  { from: 'benchlingagent', to: 'benchling' },
+  { from: 'dnanexusagent', to: 'dnanexus' },
+  { from: 'protocolsioagent', to: 'protocolsio' },
+  { from: 'idcagent', to: 'idc' },
+  { from: 'literatureagent', to: 'literature' },
+  { from: 'chemoinformaticsagent', to: 'chemoinformatics' },
+  { from: 'proteinstructureagent', to: 'proteinstructure' },
+  { from: 'opentronsagent', to: 'opentrons' },
+  { from: 'lamindbagent', to: 'lamindb' },
+  { from: 'cellxgenecensusagent', to: 'cellxgenecensus' },
+  { from: 'primekgagent', to: 'primekg' },
+  { from: 'zoteroagent', to: 'zotero' },
+  { from: 'markitdownagent', to: 'biorouter-markitdown' },
+  { from: 'adaptyvbiofoundryagent', to: 'adaptyvbiofoundry' },
+  { from: 'scientificwebresearchagent', to: 'scientificwebresearch' },
+  { from: 'tamarindbioagent', to: 'tamarindbio' },
+  { from: 'rowanmolecularmodelingagent', to: 'rowanmolecularmodeling' },
+  { from: 'unifiedpublicdatabaselookupagent', to: 'publicbiodatabases' },
+  { from: 'gptragent', to: 'gptr' },
+  { from: 'opencomputeruseagent', to: 'biorouter-open-computer-use' },
+  { from: 'biomcpagent', to: 'biorouter-biomcp' },
+];
 
 /** The same reduction as Rust's `name_to_key`: whitespace stripped, lowercased. */
 function toKey(name: string): string {
@@ -56,8 +83,8 @@ export function isRenamedAway(name: string): boolean {
 /**
  * The folder and config name a bundle whose manifest says `manifestName` installs
  * under: the current id of a renamed one (`gptragent` installs as `gptr`), and
- * any other name exactly as the manifest declares it, case included (`CDWAgent`
- * stays `CDWAgent`). The file install modal asks it, and `brxt:install` asks it
+ * any other name exactly as the manifest declares it, case included (`BiorOffice`
+ * stays `BiorOffice`). The file install modal asks it, and `brxt:install` asks it
  * again of the manifest it extracts, so a bundle cannot install under a name
  * its own manifest does not give.
  */
