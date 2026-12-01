@@ -323,6 +323,29 @@ struct DefinitionChange<'a> {
     profile: bool,
 }
 
+impl DefinitionChange<'_> {
+    fn write(&self) -> Result<(), ConfigError> {
+        match self.replacement {
+            Some(contents) if self.profile => {
+                let parent = self.path.parent().expect("profile definition has a parent");
+                let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+                staged.write_all(contents)?;
+                staged.as_file().sync_all()?;
+                retry_while_transiently_unavailable(|| std::fs::rename(staged.path(), self.path))?;
+            }
+            Some(contents) => {
+                if let Some(parent) = self.path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(self.path, contents)?;
+            }
+            None if self.profile => std::fs::remove_file(self.path)?,
+            None => {}
+        }
+        Ok(())
+    }
+}
+
 enum SecretChange<'a> {
     Set(&'a str, Value),
     Delete(&'a str),
@@ -2446,6 +2469,27 @@ impl Config {
         )
     }
 
+    fn snapshot_provider_definition(
+        &self,
+        change: &DefinitionChange<'_>,
+    ) -> Result<SavedFile, ConfigError> {
+        let saved = SavedFile::read(change.path)?;
+        if saved.bytes() != change.expected {
+            return Err(ConfigError::StaleProviderState);
+        }
+        if change.profile && change.replacement.is_none() {
+            let selector = change
+                .path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .expect("profile definition uses an ASCII selector");
+            if self.is_provider_default(selector)? {
+                return Err(ConfigError::ProviderProfileInUse);
+            }
+        }
+        Ok(saved)
+    }
+
     /// Write an optional custom-provider definition and an optional secret, and
     /// put back what was saved before when any part of it fails.
     ///
@@ -2474,53 +2518,11 @@ impl Config {
     ) -> Result<(), ConfigError> {
         let _guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
 
-        let saved_definition = match &definition {
-            Some(change) => {
-                let saved = SavedFile::read(change.path)?;
-                if saved.bytes() != change.expected {
-                    return Err(ConfigError::StaleProviderState);
-                }
-                if change.profile && change.replacement.is_none() {
-                    let selector = change
-                        .path
-                        .file_stem()
-                        .and_then(|name| name.to_str())
-                        .expect("profile definition uses an ASCII selector");
-                    if self.is_provider_default(selector)? {
-                        return Err(ConfigError::ProviderProfileInUse);
-                    }
-                }
-                Some(saved)
-            }
-            None => None,
-        };
-        let write_definition = || -> Result<(), ConfigError> {
-            if let Some(change) = &definition {
-                match change.replacement {
-                    Some(contents) if change.profile => {
-                        let parent = change
-                            .path
-                            .parent()
-                            .expect("profile definition has a parent");
-                        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-                        staged.write_all(contents)?;
-                        staged.as_file().sync_all()?;
-                        retry_while_transiently_unavailable(|| {
-                            std::fs::rename(staged.path(), change.path)
-                        })?;
-                    }
-                    Some(contents) => {
-                        if let Some(parent) = change.path.parent() {
-                            std::fs::create_dir_all(parent)?;
-                        }
-                        std::fs::write(change.path, contents)?;
-                    }
-                    None if change.profile => std::fs::remove_file(change.path)?,
-                    None => {}
-                }
-            }
-            Ok(())
-        };
+        let saved_definition = definition
+            .as_ref()
+            .map(|change| self.snapshot_provider_definition(change))
+            .transpose()?;
+        let write_definition = || definition.as_ref().map_or(Ok(()), DefinitionChange::write);
         let restore_definition = || match (&definition, &saved_definition) {
             (Some(change), Some(saved)) => saved.restore(change.path, false),
             _ => true,
