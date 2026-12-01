@@ -34186,7 +34186,7 @@ mod mid_turn_compaction_tests {
                     ),
                     ProviderUsage::new(
                         "long-model".into(),
-                        Usage::new(Some(250_000), Some(50), Some(250_050)),
+                        Usage::new(Some(850_000), Some(50), Some(850_050)),
                     ),
                 ));
             }
@@ -34292,7 +34292,7 @@ mod mid_turn_compaction_tests {
             reasoning_effort: None,
         };
         // A pasted table: the conversation, not the fixed prompt, is most of
-        // what the reported 250k tokens measure, so compacting can help.
+        // what the reported 850k tokens measure. That exceeds the 840k default trigger.
         let pasted = format!("count the rows\n{}", "1,2,3,4\n".repeat(8_000));
         let mut stream = agent
             .reply(Message::user().with_text(pasted), config, None)
@@ -34326,8 +34326,8 @@ mod mid_turn_compaction_tests {
         );
         assert!(
             said.iter()
-                .any(|text| text.contains("auto-compact limit of 200,000 tokens")),
-            "the notice names the ceiling that fired: {said:?}"
+                .any(|text| text.contains("auto-compact threshold of 80%")),
+            "the notice names the share that fired: {said:?}"
         );
         assert!(
             said.iter().any(|text| text == "Compaction complete"),
