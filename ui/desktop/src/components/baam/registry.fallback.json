@@ -736,7 +736,7 @@
       "name": "Scientific Data Engineering",
       "category": "Core",
       "type": "User-invocable · /scientific-data-engineering",
-      "description": "Plans scalable scientific data workflows with Polars, Dask, Zarr, TileDB, Arrow/Parquet, HDF5, and dataset versioning.",
+      "description": "Plan scalable scientific data pipelines with Polars, Dask, Zarr or Vaex, and version datasets with DataLad or LaminDB.",
       "tags": [
         "Data",
         "Pipelines",
@@ -747,10 +747,13 @@
         "polars",
         "dask",
         "zarr",
-        "tiledb",
+        "vaex",
+        "datalad",
+        "lamindb",
         "parquet",
-        "hdf5",
-        "apache"
+        "arrow",
+        "chunking",
+        "dataset-versioning"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-data-engineering/scientific-data-engineering.zip",
       "filename": "scientific-data-engineering.zip",
@@ -761,7 +764,7 @@
       "name": "Statistical Modeling and Bayes",
       "category": "Core",
       "type": "User-invocable · /statistical-modeling-bayes",
-      "description": "Designs and critiques statistical, Bayesian, survival, hierarchical, power, and uncertainty-reporting workflows.",
+      "description": "Choose, fit and check statistical and Bayesian models, including GLMs, mixed models, time series, and power and sample-size planning.",
       "tags": [
         "Statistics",
         "Bayes",
@@ -770,11 +773,13 @@
       "keywords": [
         "statistical-modeling-bayes",
         "pymc",
+        "brms",
         "statsmodels",
-        "survival",
-        "power",
         "bayesian",
-        "apache"
+        "glm",
+        "mixed-models",
+        "power",
+        "sample-size"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-statistical-modeling-bayes/statistical-modeling-bayes.zip",
       "filename": "statistical-modeling-bayes.zip",
@@ -785,7 +790,7 @@
       "name": "Scientific Machine Learning",
       "category": "Core",
       "type": "User-invocable · /scientific-machine-learning",
-      "description": "Plans scientific ML with leakage checks, transformers, graph neural networks, active learning, SHAP, and reproducibility gates.",
+      "description": "Design and evaluate scientific ML with leakage-safe splits, scikit-learn, PyTorch Lightning, Hugging Face Transformers, PyTorch Geometric and SHAP.",
       "tags": [
         "ML",
         "Explainability",
@@ -793,14 +798,13 @@
       ],
       "keywords": [
         "scientific-machine-learning",
+        "scikit-learn",
+        "pytorch-lightning",
         "transformers",
-        "torch",
-        "graph",
-        "neural",
-        "networks",
+        "pytorch-geometric",
+        "graph-neural-networks",
         "shap",
-        "leakage",
-        "apache"
+        "leakage"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-machine-learning/scientific-machine-learning.zip",
       "filename": "scientific-machine-learning.zip",
@@ -862,7 +866,7 @@
       "name": "Quantum Scientific Computing",
       "category": "Core",
       "type": "User-invocable · /quantum-scientific-computing",
-      "description": "Routes quantum and scientific simulation work across Qiskit, Cirq, PennyLane, QuTiP, and validation checks.",
+      "description": "Build and simulate quantum circuits and quantum-system models with Qiskit, Cirq, PennyLane and QuTiP.",
       "tags": [
         "Quantum",
         "Simulation",
@@ -874,8 +878,8 @@
         "cirq",
         "pennylane",
         "qutip",
-        "hamiltonian",
-        "apache"
+        "quantum-circuits",
+        "quantum-simulation"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-quantum-scientific-computing/quantum-scientific-computing.zip",
       "filename": "quantum-scientific-computing.zip",
@@ -911,7 +915,7 @@
       "name": "Biomedical Imaging and Pathology",
       "category": "Core",
       "type": "User-invocable · /biomedical-imaging-pathology",
-      "description": "Plans DICOM/pathology/PACS workflows with tiling, metadata, QC, cohort provenance, and privacy-safe reporting.",
+      "description": "Work with DICOM metadata and public cancer imaging, and prepare whole-slide images for research with Histolab and PathML.",
       "tags": [
         "Imaging",
         "Pathology",
@@ -920,12 +924,12 @@
       "keywords": [
         "biomedical-imaging-pathology",
         "dicom",
+        "pydicom",
         "pathology",
-        "pacs",
-        "pathml",
         "histolab",
-        "privacy",
-        "apache"
+        "pathml",
+        "whole-slide-imaging",
+        "imaging-data-commons"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-biomedical-imaging-pathology/biomedical-imaging-pathology.zip",
       "filename": "biomedical-imaging-pathology.zip",
@@ -1045,7 +1049,7 @@
       "name": "Simulation and Optimization",
       "category": "Core",
       "type": "User-invocable · /simulation-optimization",
-      "description": "Plans discrete-event simulation, multi-objective optimization, sensitivity analysis, scheduling, and what-if modeling.",
+      "description": "Model queues, resources and processes with SimPy and solve single- and multi-objective optimisation problems with pymoo.",
       "tags": [
         "Simulation",
         "Optimization",
@@ -1055,11 +1059,10 @@
         "simulation-optimization",
         "simpy",
         "pymoo",
-        "fluidsim",
-        "optimization",
-        "sensitivity",
-        "scheduling",
-        "apache"
+        "discrete-event-simulation",
+        "queues",
+        "pareto",
+        "optimisation"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-simulation-optimization/simulation-optimization.zip",
       "filename": "simulation-optimization.zip",
@@ -1070,7 +1073,7 @@
       "name": "Physical Science Computing",
       "category": "Core",
       "type": "User-invocable · /physical-science-computing",
-      "description": "Routes astronomy, physics, units, coordinate systems, spectra, numerical experiments, and physical-science workflows.",
+      "description": "Track units and measurement uncertainty with Pint and uncertainties, solve symbolic maths with SymPy, and work with astronomy data in Astropy.",
       "tags": [
         "Physics",
         "Astronomy",
@@ -1078,13 +1081,13 @@
       ],
       "keywords": [
         "physical-science-computing",
+        "pint",
+        "uncertainties",
+        "sympy",
         "astropy",
-        "physics",
-        "astronomy",
-        "units",
-        "spectra",
-        "numerical",
-        "apache"
+        "error-propagation",
+        "symbolic-maths",
+        "fits"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-physical-science-computing/physical-science-computing.zip",
       "filename": "physical-science-computing.zip",
@@ -1148,7 +1151,7 @@
       "name": "Regulatory and Quality Systems",
       "category": "Core",
       "type": "User-invocable · /regulatory-quality-systems",
-      "description": "Reviews scientific software, device, and lab processes against quality, validation, traceability, and design-control gates.",
+      "description": "Prepare device and laboratory quality-system evidence and plan analytical method validation, verification and transfer.",
       "tags": [
         "Regulatory",
         "QMS",
@@ -1156,14 +1159,13 @@
       ],
       "keywords": [
         "regulatory-quality-systems",
-        "iso",
-        "13485",
-        "qms",
-        "validation",
-        "design",
-        "controls",
-        "audit",
-        "apache"
+        "iso-13485",
+        "iso-14971",
+        "iso-17025",
+        "iso-15189",
+        "qmsr",
+        "capa",
+        "method-validation"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-regulatory-quality-systems/regulatory-quality-systems.zip",
       "filename": "regulatory-quality-systems.zip",
@@ -1174,7 +1176,7 @@
       "name": "GPU Compute Optimization",
       "category": "Core",
       "type": "User-invocable · /gpu-compute-optimization",
-      "description": "Plans GPU-bound training/inference, batching, profiling, memory pressure, mixed precision, and reproducible compute.",
+      "description": "Port scientific Python to NVIDIA GPUs with CuPy, RAPIDS or Numba-CUDA, then profile and verify performance and correctness against a CPU baseline.",
       "tags": [
         "GPU",
         "Performance",
@@ -1183,12 +1185,12 @@
       "keywords": [
         "gpu-compute-optimization",
         "cuda",
-        "pytorch",
-        "memory",
+        "cupy",
+        "rapids",
+        "numba-cuda",
         "profiling",
-        "mixed",
-        "precision",
-        "apache"
+        "benchmarking",
+        "gpu-memory"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-gpu-compute-optimization/gpu-compute-optimization.zip",
       "filename": "gpu-compute-optimization.zip",
@@ -1199,7 +1201,7 @@
       "name": "Research Evaluation and Venues",
       "category": "Core",
       "type": "User-invocable · /research-evaluation-venues",
-      "description": "Evaluates papers, scholars, venues, impact claims, reviewer fit, and publication positioning.",
+      "description": "Shortlist publication and presentation venues, prepare submissions to their requirements, and evaluate scholarly work against explicit rubrics.",
       "tags": [
         "Venues",
         "Evaluation",
@@ -1207,13 +1209,14 @@
       ],
       "keywords": [
         "research-evaluation-venues",
-        "scholar",
-        "evaluation",
-        "venue",
-        "templates",
+        "venue-fit",
         "journals",
-        "impact",
-        "apache"
+        "conferences",
+        "posters",
+        "submission",
+        "latex",
+        "rubrics",
+        "inter-rater"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-evaluation-venues/research-evaluation-venues.zip",
       "filename": "research-evaluation-venues.zip",
@@ -1275,7 +1278,7 @@
       "name": "Psychometrics, SEM, and Measurement",
       "category": "Core",
       "type": "User-invocable · /psychometrics-sem-measurement",
-      "description": "Plans reliability, CFA/SEM, mediation/moderation, invariance, item analysis, and APA-style measurement reporting.",
+      "description": "Develop and validate scales with item analysis, reliability, factor analysis, structural equation models, measurement invariance and item response theory.",
       "tags": [
         "SEM",
         "Measurement",
@@ -1284,12 +1287,12 @@
       "keywords": [
         "psychometrics-sem-measurement",
         "reliability",
-        "cfa",
+        "factor-analysis",
         "sem",
-        "mediation",
-        "moderation",
-        "invariance",
-        "apache"
+        "measurement-invariance",
+        "item-response-theory",
+        "lavaan",
+        "mirt"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-psychometrics-sem-measurement/psychometrics-sem-measurement.zip",
       "filename": "psychometrics-sem-measurement.zip",
@@ -1326,7 +1329,7 @@
       "name": "Empirical Paper Submission and R&R",
       "category": "Core",
       "type": "User-invocable · /empirical-paper-submission-rr",
-      "description": "Plans journal targeting, referee reports, response letters, revise-and-resubmit execution, and appendix organization.",
+      "description": "Prepare economics and social-science submissions and replication packages, then turn editor and referee feedback into a revision plan and response.",
       "tags": [
         "R&R",
         "Submission",
@@ -1334,14 +1337,12 @@
       ],
       "keywords": [
         "empirical-paper-submission-rr",
-        "referee",
-        "reports",
-        "response",
-        "letters",
-        "journal",
-        "targeting",
-        "revision",
-        "apache"
+        "submission",
+        "replication-package",
+        "referee-report",
+        "response-letter",
+        "revise-and-resubmit",
+        "robustness-appendix"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-empirical-paper-submission-rr/empirical-paper-submission-rr.zip",
       "filename": "empirical-paper-submission-rr.zip",
@@ -1636,12 +1637,18 @@
       "name": "R Scripting",
       "category": "Core",
       "type": "Auto-applied · R code",
-      "description": "Applies tidyverse conventions and documentation standards when writing or reviewing R code.",
+      "description": "Apply the R house style for assignment, native pipes, spacing and comments when writing or reviewing R code.",
       "tags": [
         "R",
         "Tidyverse"
       ],
-      "keywords": [],
+      "keywords": [
+        "r-scripting",
+        "r",
+        "house-style",
+        "native-pipe",
+        "assignment"
+      ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-r-scripting/r-scripting.zip",
       "filename": "r-scripting.zip",
       "license": "Apache-2.0"
@@ -1651,11 +1658,17 @@
       "name": "Python Scripting",
       "category": "Core",
       "type": "Auto-applied · Python code",
-      "description": "Applies Python naming, typing, error handling, and project structure conventions when writing Python code.",
+      "description": "Apply the Python house style for uv environments, project-local virtual environments and comments when writing or reviewing Python code.",
       "tags": [
         "Python"
       ],
-      "keywords": [],
+      "keywords": [
+        "python-scripting",
+        "python",
+        "house-style",
+        "uv",
+        "virtual-environment"
+      ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-python-scripting/python-scripting.zip",
       "filename": "python-scripting.zip",
       "license": "Apache-2.0"
@@ -2015,7 +2028,7 @@
       "name": "Code Review",
       "category": "Developer",
       "type": "User-invocable · /code-review",
-      "description": "Multi-stage, confidence-scored review of a pull request or local diff. Drops low-confidence findings and posts a formatted PR comment via gh.",
+      "description": "Review a pull request or local diff and validate each finding. Reports findings in chat and posts inline pull request comments on request.",
       "tags": [
         "Review",
         "Git",
@@ -2023,12 +2036,11 @@
       ],
       "keywords": [
         "code-review",
-        "pull",
-        "request",
+        "pull-request",
         "pr",
-        "gh",
-        "confidence",
-        "diff"
+        "diff",
+        "findings",
+        "inline-comments"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-code-review/code-review.zip",
       "filename": "code-review.zip",
@@ -2151,18 +2163,19 @@
       "name": "Frontend Design",
       "category": "Developer",
       "type": "Auto-applied · frontend work",
-      "description": "Anthropic's anti-slop frontend guidance for distinctive, production-grade UIs. Complements the Taste skill above.",
+      "description": "Design or revise frontends using the brief to guide typography, colour, layout and visual critique.",
       "tags": [
         "Design",
         "Frontend"
       ],
       "keywords": [
         "frontend-design",
+        "frontend",
         "ui",
-        "anti-slop",
-        "aesthetic",
-        "css",
-        "design",
+        "web-design",
+        "typography",
+        "colour",
+        "layout",
         "taste-skill"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-frontend-design/frontend-design.zip",

@@ -46,7 +46,14 @@
 /// lookup. That makes the entry match either spelling the registry publishes:
 /// the id (`cdwagent`) or the bundle `manifest.name` (`CDWAgent`).
 #[rustfmt::skip]
-pub const PRIVATE_EXTENSIONS: &[&str] = &["cdwagent", "gptr", "gptragent", "ucsfomopagent"];
+pub const PRIVATE_EXTENSIONS: &[&str] = &[
+    "cdw",
+    "cdwagent",
+    "gptr",
+    "gptragent",
+    "ucsfomop",
+    "ucsfomopagent",
+];
 
 /// Whose agreements each private extension's data is under — DR-26's third
 /// axis, keyed by the same `name_to_key` key as the set above.
@@ -56,8 +63,12 @@ pub const PRIVATE_EXTENSIONS: &[&str] = &["cdwagent", "gptr", "gptragent", "ucsf
 /// private model); an empty allowlist would mean the opposite — permits nothing
 /// — so the generator refuses `data-affiliation=""` rather than emitting one.
 #[rustfmt::skip]
-pub const EXTENSION_AFFILIATIONS: &[(&str, &[&str])] =
-    &[("cdwagent", &["ucsf"]), ("ucsfomopagent", &["ucsf"])];
+pub const EXTENSION_AFFILIATIONS: &[(&str, &[&str])] = &[
+    ("cdw", &["ucsf"]),
+    ("cdwagent", &["ucsf"]),
+    ("ucsfomop", &["ucsf"]),
+    ("ucsfomopagent", &["ucsf"]),
+];
 
 /// Institution id → display name, for the warning copy.
 ///
