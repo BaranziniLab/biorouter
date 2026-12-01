@@ -415,7 +415,11 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
       try {
         // Tab to the first row's checkbox: `:focus-visible` inside the row washes it, the way the
         // pointer does, while the Add button beside it is not the thing holding focus.
-        const input = '[data-marketplace-row]:nth-of-type(1) input';
+        const row = '[data-marketplace-row]:nth-of-type(1)';
+        const button = `${row} button`;
+        const input = `${row} input`;
+        const rowBeforeFocus = (await style(tab, row)).ground;
+        const page = await paint(tab, 'var(--background-default)');
         let reached = false;
         for (let i = 0; i < 12 && !reached; i += 1) {
           await tab.keyboard.press('Tab');
@@ -425,18 +429,33 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
           );
         }
         expect(reached, `${mode}: focus reached the first row's checkbox`).toBe(true);
-        await tab.waitForTimeout(250);
-
-        const row = '[data-marketplace-row]:nth-of-type(1)';
-        const button = `${row} button`;
+        await tab.waitForFunction(
+          ({ row, button, rowBeforeFocus, page }) => {
+            const rowElement = document.querySelector(row);
+            const buttonElement = document.querySelector(button);
+            if (!rowElement || !buttonElement) return false;
+            const rowFill = getComputedStyle(rowElement).backgroundColor;
+            const buttonFill = getComputedStyle(buttonElement).backgroundColor;
+            return (
+              rowFill !== rowBeforeFocus &&
+              buttonFill === page &&
+              [rowElement, buttonElement].every((element) =>
+                element.getAnimations().every(
+                  (animation) =>
+                    !(animation instanceof CSSTransition) ||
+                    animation.transitionProperty !== 'background-color' ||
+                    animation.playState === 'finished'
+                )
+              )
+            );
+          },
+          { row, button, rowBeforeFocus, page },
+          { timeout: 2_000 }
+        );
         const wash = await paintedBackground(tab, row);
-        expect(wash, `${mode} focused row is washed`).not.toBe(
-          await paint(tab, 'var(--background-default)')
-        );
+        expect(wash, `${mode} focused row is washed`).not.toBe(page);
         const resting = (await style(tab, button)).ground;
-        expect(resting, `${mode} button on the washed row`).toBe(
-          await paint(tab, 'var(--background-default)')
-        );
+        expect(resting, `${mode} button on the washed row`).toBe(page);
         expect(ratio(resting, wash)).toBeGreaterThan(1.05);
       } finally {
         await tab.close();

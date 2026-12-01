@@ -1605,7 +1605,11 @@ async fn decode(
         if matches!(job, Job::Tail { .. }) {
             // A load still running at stop is waiting, not decoding.
             let mut prepared = stream.prepared.clone();
-            let _ = prepared.wait_for(|ready| *ready).await;
+            tokio::select! {
+                biased;
+                () = stream.cancel.cancelled() => return,
+                _ = prepared.wait_for(|ready| *ready) => {},
+            }
         }
         let started = Instant::now();
         let result = decode_job(&stream, &request, job, started, &mut clock).await;
@@ -3819,6 +3823,88 @@ mod tests {
         drop(in_hand);
         assert_eq!(WIPED_SAMPLES.with(|w| w.get()), before + queued + 16_000);
         assert!(jobs.is_closed(), "the decoder's end closed the queue");
+    }
+
+    #[tokio::test]
+    async fn closing_a_stream_releases_a_tail_waiting_for_preparation() {
+        let (prepared_tx, prepared) = watch::channel(false);
+        let (jobs, queue) = mpsc::unbounded_channel();
+        let (outcome, _) = watch::channel(None);
+        let (activity, _) = watch::channel(Instant::now());
+        let stream = Arc::new(LiveStream {
+            id: "synthetic-tail".into(),
+            log_id: "synthetic-tail".into(),
+            key: 0,
+            target_kind: DictationTargetKind::Chat,
+            rate: 16_000,
+            spec: LoadSpec {
+                model_path: Default::default(),
+                model_sha256: String::new(),
+                model_size: 0,
+                vad_path: Default::default(),
+                use_gpu: false,
+                n_threads: 1,
+            },
+            model: "synthetic".into(),
+            language: "en".into(),
+            cancel: CancellationToken::new(),
+            closed: AtomicBool::new(false),
+            prepared,
+            inner: Mutex::new(Inner::new(jobs)),
+            dictionary: OnceLock::new(),
+            outcome,
+            activity,
+            usage_recorded: AtomicBool::new(false),
+            surface: Surface::Composer,
+            history: OnceLock::new(),
+            history_recorded: AtomicBool::new(false),
+            shared: Weak::new(),
+        });
+        stream.queue(
+            &mut stream.inner(),
+            Job::Tail {
+                pcm: AudioCopy::new(&[0; 16]),
+                offset_ms: 0,
+                rate: 16_000,
+                open_speech_ms: 0,
+            },
+        );
+        assert_eq!(prepared_tx.receiver_count(), 1);
+        let decision = tokio::spawn(async { (DictionaryRequest::none(), HistoryFacts::none()) });
+        let mut decoder = tokio::spawn(decode(Arc::clone(&stream), decision, queue));
+        // The decoder clones the receiver only after dequeuing a Tail and entering its wait.
+        let entered_wait = tokio::time::timeout(Duration::from_secs(2), async {
+            while prepared_tx.receiver_count() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        let was_submitted =
+            entered_wait.is_ok() && !decoder.is_finished() && !*prepared_tx.borrow();
+        stream.close();
+        let joined = tokio::time::timeout(Duration::from_secs(1), &mut decoder).await;
+        if joined.is_err() {
+            decoder.abort();
+            let cleanup = tokio::time::timeout(Duration::from_secs(1), decoder).await;
+            assert!(cleanup.is_ok_and(|result| result.is_err_and(|error| error.is_cancelled())));
+            assert_eq!(
+                prepared_tx.receiver_count(),
+                1,
+                "cleanup dropped the waiting receiver"
+            );
+        }
+        assert!(
+            was_submitted,
+            "the silent Tail must be waiting while readiness is false"
+        );
+        assert!(
+            !*prepared_tx.borrow(),
+            "fake readiness stayed false through cleanup"
+        );
+        assert!(
+            joined.is_ok_and(|result| result.is_ok()),
+            "closing the stream must release its decoder while preparation is still pending"
+        );
     }
 
     /// A transcript retired by a close keeps no text (P-1).
