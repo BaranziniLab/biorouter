@@ -31,13 +31,6 @@ const TEST_SERVER_SECRET: &str = "test-server-secret-67890";
 /// with the network down, and a plain `503 Service Unavailable` from the
 /// worker with it up. Neither is a regression anyone here can fix.
 ///
-/// ⚠ The cost was larger than it looks, because the same two tests ran
-/// TWELVE times per CI run. `.github/workflows/rust.yml` runs
-/// `cargo test --workspace --lib --bins` across a three-OS matrix, and
-/// `biorouter-server/src/main.rs` re-declares `mod tunnel;` rather than using
-/// the library, so the `--lib` and `--bins` targets each carry a copy:
-/// 2 tests x 2 targets x 3 platforms.
-///
 /// Gating on an env var rather than `#[ignore]` follows
 /// `crates/biorouter/tests/providers.rs`, which self-skips the same way when
 /// its credentials are absent. Run them with

@@ -8618,9 +8618,8 @@ async fn list_models(
 }
 
 pub fn routes(state: Arc<AppState>) -> Router {
-    // Idempotent. Registered where the router is built rather than once at
-    // startup because `src/routes/` is compiled twice (`lib.rs`): each copy
-    // forgets what its own statics hold.
+    // Register whenever the router is built, including callers that construct
+    // it directly without running daemon startup.
     biorouter_mcp::agent_drafter::store::on_app_deleted(forget_app_runtime);
     Router::new()
         .route("/apps", get(list_apps))

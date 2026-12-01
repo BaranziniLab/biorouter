@@ -6600,9 +6600,6 @@ mod bypass_tests {
     #[serial]
     async fn a_served_interface_keeps_its_listing_reach_and_gains_no_transcript() {
         install_test_user_action_key();
-        // `biorouter_server::`, not `crate::`: this module is also compiled into
-        // the `biorouterd` bin, which has no `auth` module of its own and reads
-        // the library's — the same static `http_caller` reads in either binary.
         biorouter_server::auth::install_served_operator(
             SERVED_TOKEN.to_string(),
             ProviderTier::Private,

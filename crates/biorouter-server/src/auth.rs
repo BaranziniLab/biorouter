@@ -546,11 +546,7 @@ fn failed_attempt_verdict(attempts: &mut Vec<Instant>, now: Instant) -> StatusCo
 // its own origin is the follow-up that closes both; see
 // `docs/deployment/browser-access.md`.
 //
-// ⚠ The stores live HERE, in the lib-only `auth`, and not in `routes::apps`:
-// `src/routes/` is compiled twice (`lib.rs`), so a static there exists once for
-// the daemon binary's routes and once for this module, and a link the launch
-// route minted would never match what is checked below. `routes::apps` names
-// these functions through `biorouter_server::auth`.
+// The launch routes and the authentication middleware share these stores.
 
 /// How long a launch link may wait to be opened.
 const APP_LAUNCH_TTL: Duration = Duration::from_secs(5 * 60);
@@ -958,9 +954,7 @@ fn is_a_websocket_upgrade_from_an_https_page(headers: &axum::http::HeaderMap) ->
     header(axum::http::header::UPGRADE).is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
         && header(axum::http::header::ORIGIN)
             .and_then(crate::routes::WebOrigin::parse)
-            // Parsed first, so the scheme is normalised and the rest is an origin;
-            // the accessor would be dead code in `biorouterd`, which compiles
-            // `routes` without this lib-only module.
+            // Parsed first, so the scheme is normalised and the rest is an origin.
             .is_some_and(|origin| origin.to_string().starts_with("https://"))
 }
 
