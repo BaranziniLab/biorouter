@@ -648,6 +648,7 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
             registryId: 'gptragent',
             sourceUrl: 'https://example.test/gptragent.brxt',
           },
+          credit: null,
           entry: { name: 'gptr Agent', privacyTier: 'private' },
           downloading: false,
           onRetry: () => {},
@@ -694,7 +695,10 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
       'BiorOffice',
       undefined,
       expect.objectContaining({
-        reviewedManifest: expect.objectContaining({ name: 'BiorOffice', entry_point: 'bioroffice' }),
+        reviewedManifest: expect.objectContaining({
+          name: 'BiorOffice',
+          entry_point: 'bioroffice',
+        }),
       })
     );
   });
@@ -726,6 +730,7 @@ it('shows a mismatched marketplace identity before configuration or installation
         origin={{
           kind: 'marketplace',
           registrySource: { registryId: 'fixture-notes', expectedExtension: 'fixture-notes' },
+          credit: null,
           entry: { name: 'Notes' },
           downloading: false,
           onRetry: () => {},

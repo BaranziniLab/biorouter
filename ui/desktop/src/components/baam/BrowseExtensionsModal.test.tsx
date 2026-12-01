@@ -221,7 +221,9 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
     expect(creditLine()).toBeVisible();
     expect(screen.queryByText('Different registry entry.')).toBeNull();
     expect(
-      screen.getByRole('button', { name: `About ${CREDITS_COPY.curatorLabel(REGISTRY_ENTRY.name)}` })
+      screen.getByRole('button', {
+        name: `About ${CREDITS_COPY.curatorLabel(REGISTRY_ENTRY.name)}`,
+      })
     ).toHaveAccessibleDescription(curator);
 
     release({ path: '/tmp/playwright.brxt' });
