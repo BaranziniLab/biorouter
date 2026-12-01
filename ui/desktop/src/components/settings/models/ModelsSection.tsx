@@ -51,11 +51,16 @@ export default function ModelsSection({ setView }: ModelsSectionProps) {
       if (providerDisplayName) {
         providerLabel = providerDisplayName;
       } else {
-        const providerName = (await read('BIOROUTER_PROVIDER', false)) as string;
+        const providerName = (await read('BIOROUTER_PROVIDER', false)) as string | null;
         const providers = await getProviders(false);
         const providerDetailsList = providers.filter((provider) => provider.name === providerName);
 
-        if (providerDetailsList.length != 1) {
+        if (!providerName) {
+          // No provider configured yet (a fresh install, or one reset to empty) is not a broken
+          // config, so there is nothing to warn about: the row says "Select Model" and Change…
+          // is the way on. The toast is for a config that names a provider nobody knows (#575).
+          providerLabel = null;
+        } else if (providerDetailsList.length != 1) {
           toastError({
             title: UNKNOWN_PROVIDER_TITLE,
             msg: UNKNOWN_PROVIDER_MSG,
