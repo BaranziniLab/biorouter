@@ -1325,9 +1325,9 @@ const REGISTRY: &[Guard] = &[
         ident: "target_tier",
         defined_in: SESSION_REACH,
         decides: "resolves the named session's tier metadata-only, failing closed to Unreadable",
-        // `WiredThrough("session_reach")` until PR-15, when the dictation stream became
-        // its first caller outside this file.
-        status: Status::Wired,
+        // Dictation now checks the tier in its bound session snapshot. The remaining
+        // callers are this module's session gate and running-work listing.
+        status: Status::WiredThrough("session_reach"),
         sites: &[
             Site {
                 file: SESSION_REACH,
