@@ -634,6 +634,7 @@ class Dictation {
   private readonly originalField: DictationField | null;
   private anchor: Anchor;
   private capture: Capture | null = null;
+  private readonly captureSetup = new AbortController();
   private captureSettled = false;
   private readonly captureWaiters: Array<(capture: Capture | null) => void> = [];
   private stream: DictationStream | null = null;
@@ -701,6 +702,7 @@ class Dictation {
   begin(openStreamNow: boolean): Promise<Capture> {
     const viewer = readDictationViewer();
     const capturePromise = deps.startCapture({
+      signal: this.captureSetup.signal,
       deviceId: viewer.deviceId,
       deviceLabel: viewer.deviceLabel,
       noiseSuppression: viewer.noiseReduction,
@@ -869,6 +871,7 @@ class Dictation {
     this.finished = true;
     this.pending = [];
     this.stopBusyCountdown();
+    this.captureSetup.abort();
     this.capture?.cancel();
     this.dropStream();
     this.releaseWaiters();
@@ -1105,6 +1108,7 @@ class Dictation {
     this.cancelled = true;
     this.finished = true;
     this.pending = [];
+    this.captureSetup.abort();
     this.capture?.cancel();
     const stream = this.stream;
     this.stream = null;
@@ -1394,18 +1398,24 @@ function startDictationBody(options: StartDictationOptions, token: object = {}):
     try {
       capture = await capturePromise;
     } catch (error) {
-      const osStatus = isBrowserSurface()
-        ? 'unknown'
-        : await Promise.resolve(window.electron?.dictationMicStatus?.()).catch(() => undefined);
-      const failed: DictationNotice = {
-        ...micErrorNotice(error, {
-          platform: window.electron?.platform ?? 'unknown',
-          surface: isBrowserSurface() ? 'browser' : 'desktop',
-          osStatus: osStatus ?? 'unknown',
-          host: typeof location !== 'undefined' ? location.host : undefined,
-        }),
-        failure: true,
-      };
+      if (active !== dictation) return { kind: 'cancelled' };
+      const setupTimedOut = error instanceof DOMException && error.name === 'TimeoutError';
+      const osStatus =
+        setupTimedOut || isBrowserSurface()
+          ? 'unknown'
+          : await Promise.resolve(window.electron?.dictationMicStatus?.()).catch(() => undefined);
+      if (active !== dictation) return { kind: 'cancelled' };
+      const failed: DictationNotice = setupTimedOut
+        ? notice('MSG-RECORDING-FAILED', true)
+        : {
+            ...micErrorNotice(error, {
+              platform: window.electron?.platform ?? 'unknown',
+              surface: isBrowserSurface() ? 'browser' : 'desktop',
+              osStatus: osStatus ?? 'unknown',
+              host: typeof location !== 'undefined' ? location.host : undefined,
+            }),
+            failure: true,
+          };
       dictation.cancel();
       if (snapshot.key === options.key) publish({ activity: 'error', notice: failed });
       return { kind: 'failed', notice: failed };
