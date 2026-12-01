@@ -902,6 +902,58 @@ describe('the MediaRecorder fallback', () => {
   );
 
 
+  it.each(['while recording', 'while waiting for stop'] as const)(
+    'ends capture on a runtime recorder error %s',
+    async (phase) => {
+      failAddModule = true;
+      const recorders: ErroringRecorder[] = [];
+      class ErroringRecorder extends EventTarget {
+        state: 'inactive' | 'recording' = 'inactive';
+        mimeType = 'audio/webm';
+
+        constructor() {
+          super();
+          recorders.push(this);
+        }
+
+        start() {
+          this.state = 'recording';
+          queueMicrotask(() => this.dispatchEvent(new Event('start')));
+        }
+
+        stop() {
+          this.state = 'inactive';
+        }
+      }
+      vi.stubGlobal('MediaRecorder', ErroringRecorder);
+      const media = new FakeMediaStream();
+      getUserMedia.mockResolvedValueOnce(media);
+      const { options: opts, onLive, chunks } = options();
+      const capture = await startCapture(opts);
+      expect(capture.mode).toBe('recorder');
+      expect(onLive).toHaveBeenCalledOnce();
+
+      const [recorder] = recorders;
+      const stopped = vi.fn();
+      if (phase === 'while waiting for stop') void capture.stop().then(stopped, stopped);
+      const error = new Error('recorder failed after start');
+      recorder.dispatchEvent(Object.assign(new Event('error'), { error }));
+      await expect(capture.ended).resolves.toBe('track-ended');
+      if (phase === 'while recording') void capture.stop().then(stopped, stopped);
+      await flush();
+      expect(stopped).toHaveBeenCalledExactlyOnceWith(error);
+      expect(media.tracks[0].readyState).toBe('ended');
+
+      const data = Object.assign(new Event('dataavailable'), { data: new Blob(['late samples']) });
+      recorder.dispatchEvent(data);
+      recorder.dispatchEvent(new Event('stop'));
+      recorder.dispatchEvent(new Event('error'));
+      await flush();
+      expect(chunks).toHaveLength(0);
+      expect(stopped).toHaveBeenCalledOnce();
+    }
+  );
+
   it('records when the worklet cannot load, then delivers 16 kHz chunks on stop', async () => {
     failAddModule = true;
     // jsdom's Blob has no arrayBuffer(); the browser's does.

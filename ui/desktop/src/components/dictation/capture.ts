@@ -141,7 +141,7 @@ export interface Capture {
   readonly lastChunkDelivered: boolean;
   /** Ends the tracks and closes the context; no further chunk is delivered. */
   cancel(): void;
-  /** `'track-ended'` when the device went away (a headset unplugged) before a stop or cancel. */
+  /** `'track-ended'` when the device or recorder ended unexpectedly. */
   readonly ended: Promise<'stopped' | 'track-ended'>;
   /** Settles once the context is closed. */
   readonly closed: Promise<void>;
@@ -828,6 +828,8 @@ class RecorderCapture implements Capture {
   private readonly ending: Ending;
   private readonly parts: Blob[] = [];
   private stopping: Promise<void> | null = null;
+  private rejectPendingStop: ((error: unknown) => void) | null = null;
+  private recorderFailure: { error: unknown } | null = null;
   private cancelled = false;
   lastChunkDelivered = false;
 
@@ -840,18 +842,52 @@ class RecorderCapture implements Capture {
   ) {
     this.ending = new Ending(stream);
     this.ended = this.ending.promise;
-    recorder.addEventListener('error', () => stopTracks(stream), { once: true });
-    recorder.addEventListener('dataavailable', (event) => {
-      if (event.data && event.data.size > 0) this.parts.push(event.data);
-    });
+    recorder.addEventListener('error', this.onRecorderError, { once: true });
+    recorder.addEventListener('dataavailable', this.onDataAvailable);
   }
+
+  private readonly onDataAvailable = (event: BlobEvent): void => {
+    if (event.data && event.data.size > 0) this.parts.push(event.data);
+  };
+
+  private readonly onRecorderError = (event: Event): void => {
+    const error = (event as Event & { error?: unknown }).error ?? new Error('MediaRecorder failed');
+    this.recorderFailure = { error };
+    this.ending.resolve('track-ended');
+    this.rejectPendingStop?.(error);
+    this.cancel();
+  };
 
   stop(): Promise<void> {
     if (this.stopping) return this.stopping;
-    this.stopping = new Promise<void>((resolve) => {
-      if (this.recorder.state === 'inactive') return resolve();
-      this.recorder.addEventListener('stop', () => resolve(), { once: true });
-      this.recorder.stop();
+    if (this.recorderFailure) {
+      this.stopping = Promise.reject(this.recorderFailure.error);
+      return this.stopping;
+    }
+    this.stopping = new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        this.rejectPendingStop = null;
+        this.recorder.removeEventListener('stop', onStop);
+      };
+      const onStop = () => {
+        cleanup();
+        this.detachRecorderListeners();
+        resolve();
+      };
+      if (this.recorder.state === 'inactive') {
+        onStop();
+        return;
+      }
+      this.rejectPendingStop = (error) => {
+        cleanup();
+        reject(error);
+      };
+      this.recorder.addEventListener('stop', onStop);
+      try {
+        this.recorder.stop();
+      } catch (error) {
+        this.rejectPendingStop?.(error);
+      }
     })
       .then(() => {
         this.ending.resolve('stopped');
@@ -864,9 +900,15 @@ class RecorderCapture implements Capture {
     return this.stopping;
   }
 
+  private detachRecorderListeners(): void {
+    this.recorder.removeEventListener('error', this.onRecorderError);
+    this.recorder.removeEventListener('dataavailable', this.onDataAvailable);
+  }
+
   cancel(): void {
     this.cancelled = true;
     this.parts.length = 0;
+    this.detachRecorderListeners();
     this.ending.resolve('stopped');
     try {
       if (this.recorder.state !== 'inactive') this.recorder.stop();
