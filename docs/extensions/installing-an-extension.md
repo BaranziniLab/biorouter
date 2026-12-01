@@ -32,6 +32,37 @@ Rollback is scoped to the run's own work. Before an upgrade writes package files
 >
 > A resume reads the source from that durable claim, downloads again when needed, re-extracts and runs dependency setup at the stable install path. Finish a claimed install with `biorouter extension configure <name>`, which prompts with echo off.
 
+### The archive entry rule
+
+Every installer that extracts a `.brxt` applies one rule to the archive before it reads or writes any entry, and refuses the whole bundle when the archive breaks it. The rule and its cases are stated once, in [`crates/biorouter/src/extension_install/archive_entry_cases.json`](../../crates/biorouter/src/extension_install/archive_entry_cases.json). It has two implementations, `check_layout` and `check_entry_names` in [`extension_install/archive.rs`](../../crates/biorouter/src/extension_install/archive.rs), and `checkZipLayout` and `checkZipEntryNames` in [`ui/desktop/src/utils/safeZip.ts`](../../ui/desktop/src/utils/safeZip.ts). Both readers parse the archive themselves from its bytes, by the same steps, rather than trusting a zip library to say where the entries are, and both test suites read the one table and pin its number of cases and archives, so a case the two answer differently fails CI.
+
+**The layout comes first.** Local records start at byte zero and fill the space up to the central directory. Each file has its own uninterrupted record. Its name, version, flags, time, compression method, sizes and checksum match its central header. Streaming writers can leave zero sizes and checksums in the local header and supply them in a matching data descriptor, with or without its signature. Extra field records must fit inside each header and may carry neither ZIP64 metadata nor an alternate Unicode path. The central directory accounts for every entry and ends at the end record on the same disk. The end record and its declared comment consume the rest of the file.
+
+The installer accepts up to 8,192 entries and 16,384 distinct filesystem paths, counting implicit parent folders. Each distinct folder uses 4 KiB of the 256 MiB extraction budget. An explicit entry for a parent already seen counts that folder once.
+
+**Then every entry's name.** A bundle is refused when a name is longer than 1024 bytes (checked first, so a hostile name's length never drives the work of a later check), is not UTF-8, is empty, or holds a NUL, a control character, a character outside ASCII, a backslash or a colon (a drive letter, or a Windows file stream); when it starts with `/`; when a segment is empty, `.` or `..`, ends in a dot or a space, is a Windows device name (`con`, `nul`, `com1` and the rest), has the shape of an 8.3 short name (`MANIFE~1.JSO`) or is longer than 255 bytes; when the archive records the entry as a symbolic link, a device, a pipe or a socket (read from the Unix mode an archive made on Unix or on macOS stores); or when two entries name one path on a case-insensitive disk (by ASCII case, so `MANIFEST.JSON` is `manifest.json`), including one folder spelled two ways.
+
+Names are ASCII because case folding outside ASCII is not one table: disks, Unicode versions and the runtimes that implement them disagree. The daemon's Rust (Unicode 17), the toolchain's Node 24 (Unicode 16) and the desktop's Electron 39 (Node 22, Unicode 15.1) each folded letters the others did not, so a pair the daemon refused as one file the desktop accepted as two, and `ẞ` beside `ss` passed both rules while APFS stores them as one file. An ASCII name folds by one fixed table everywhere. Real extension bundles hold ASCII names.
+
+**Then the reader.** It accepts stored and deflated entries. It measures their expanded bytes against the remaining budget and verifies each size and CRC-32. A deflated stream must consume exactly its recorded compressed bytes. A folder must expand to zero bytes. The Rust installer uses the zlib-rs backend to match the desktop's zlib handling of incomplete streams.
+
+The installer validates from the same parsed map it writes: the archive is read once with every entry's bytes, and the manifest is taken from that map. The extraction then writes that map without ever writing through what the install folder already holds:
+
+1. Before anything is written, every entry's target is resolved. An existing link inside the install folder (an earlier install's, or one made by hand) is followed only while it stays inside, and one that leaves it or cannot be resolved refuses the bundle. Two entries that reach one path through such a link (`alias.txt` linked to `manifest.json`), and an entry that reaches what the disk holds as the other kind (a file where a folder is), refuse the bundle with nothing written.
+2. Each file is written as a new file: an existing file at its target is removed first, so an existing hard link (to a file inside the folder or outside it) is replaced and never written through. A target that is a file this extraction already wrote (a disk that folds names the rule does not model) is refused before it is touched.
+3. Every file is read back and compared with its entry.
+
+A refusal at step 2 or 3, and a write the disk refuses after the rule passed (a path longer than the disk holds), can leave part of the bundle written, so no installer extracts in place without an undo: the install folder is copied aside first and put back, or a folder the install created is removed, when extraction, the read-back or `uv sync` fails. The install transaction keeps its own copy of that undo across credentials and the config write; the other surfaces use `CheckedArchive::install_into` (`archive.rs`) or `installCheckedZip` (`safeZip.ts`), which are the same procedure. The surfaces:
+
+| Installer | Where |
+| --- | --- |
+| The install transaction (`biorouter extension install`, the daemon, the agent's install tool) | `BrxtBundle::open` and `BrxtBundle::extract_to`, over `CheckedArchive` |
+| The `biorouter serve` browser install | `/headless/brxt/validate` and `/headless/brxt/install` (`routes/shell.rs`), over `CheckedArchive` and `install_into`. The install reads the bundle again, validates it from the map it writes, refuses a manifest that does not install under the name the request gives, and returns the manifest it checked, which the page writes the config entry from. |
+| The desktop's Install from file | `brxt:validate-and-read` and `brxt:install` (`main.ts`), over `readCheckedZipFile` and `installCheckedZip`, with the same check of the name, and the same manifest returned for the config entry |
+| The desktop's extension updater | `extensionUpdater.ts`, over `readCheckedZip`, with its own copy of the undo |
+
+An exported application's archive (`utils/appExport.ts`) is not an extension bundle and keeps its own path guard, `safeZipEntryTarget`.
+
 ---
 
 ## The credential path
@@ -131,6 +162,12 @@ installed-only result is not evidence that the extension's tools are callable.
 
 ---
 
+## Updating an installed extension
+
+The desktop app checks installed extensions for a newer release in the background, and since the release that renamed `gptragent` to `gptr` it no longer takes the first `.brxt` of a repository's latest release. An extension BAAM lists follows its registry row (the row's version, its download URL and that asset's SHA-256 digest from GitHub's release API, so a prerelease that is never latest is reachable); any other extension takes only the asset named exactly `<its id>.brxt` from `releases/latest`. A bundle is applied only when its digest matches, its manifest name is one of the installed extension's ids, its entry point is the installed one and its version is the release's; the whole archive is checked by [the archive entry rule](#the-archive-entry-rule) before the install is touched, the manifest is read from the same map that is extracted, the extraction follows the rule's three steps (nothing written when two entries reach one file, never through an existing file), every extracted file must be the bytes that were checked, a download over 256 MiB is refused, and a refused or failed update restores the previous copy. Every install surface also applies Biorouter's extension rename map, so `gptragent.brxt` installs as `gptr` and keeps its own entry point. Why the rules are these, and how the rename reaches saved chats and permissions: [Extension id renames](extension-renames.md).
+
+---
+
 ## Staying current: `CatalogChanged` (issue #112)
 
 An install that succeeds on disk is useless if nothing notices. Four inventories read the extension map — `ConfigContext.extensionsList` in the renderer, the Settings list, the composer's picker, and the running agent's `ExtensionManager` — and each used to be repaired by whichever code path happened to write. An install from *outside* the GUI repaired none of them, which is why two correctly installed extensions could not be attached to the chat that had just asked for them.
@@ -173,6 +210,9 @@ A running chat snapshots the extensions it started with. When an extension appea
 ```bash
 cargo test -p biorouter --lib -- extension_install
 cargo test -p biorouter --test extension_install_secrets
+cargo test -p biorouter --test extension_install_boundary_controls
+cargo test -p biorouter-server --lib -- routes::shell
+cd ui/desktop && npx vitest run src/utils/safeZip.rule.test.ts src/utils/safeZip.test.ts src/utils/safeZip.symlinkBoundary.test.ts
 cargo test -p biorouter --lib -- catalog::
 cargo test -p biorouter --test catalog_inventory
 cargo test -p biorouter-server --lib -- routes::catalog
@@ -190,6 +230,7 @@ The desktop suite adds a structural assertion for the same reason: `types/messag
 
 - [Extensions, skills, and MCP agents](extensions-and-skills-guide.md) — the end-user guide to all three extension kinds.
 - [Extension Manager](built-in/extension-manager.md) — the built-in that hosts `install_extension`.
+- [Extension id renames](extension-renames.md): the rename map, and the updater's rules for which release it applies.
 - [Secret storage](../security/secret-storage.md) — where a credential actually lives once stored.
 - [Privacy tiers](../security/privacy-tiers.md) — Gate F1, and why it lands on the attach.
 - [Browser access decisions](../deployment/serve-decisions.md) — SD-1, and why a browser daemon cannot accept credentials over HTTP.

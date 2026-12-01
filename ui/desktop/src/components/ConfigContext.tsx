@@ -46,6 +46,7 @@ export type { ExtensionConfig } from '../api/types.gen';
 // Define a local version that matches the structure of the imported one
 export type FixedExtensionEntry = ExtensionConfig & {
   enabled: boolean;
+  removalId?: string;
 };
 
 interface ConfigContextType {
@@ -317,9 +318,13 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
     }
 
     const extensionResponse: ExtensionResponse = result.data;
-    setExtensionsList(extensionResponse.extensions);
+    const entries = extensionResponse.extensions.map((entry) => {
+      const id = extensionResponse.removal_ids?.[entry.name];
+      return id ? { ...entry, removalId: id } : entry;
+    });
+    setExtensionsList(entries);
     setExtensionWarnings(extensionResponse.warnings || []);
-    return extensionResponse.extensions;
+    return entries;
   }, []);
 
   const addExtension = useCallback(
@@ -327,6 +332,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
       const query: ExtensionQuery = { name, config, enabled };
       await apiAddExtension({
         body: query,
+        throwOnError: true,
       });
       await reloadConfigAfterWrite();
       // Refresh extensions list after successful addition
@@ -337,7 +343,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
 
   const removeExtension = useCallback(
     async (name: string) => {
-      await apiRemoveExtension({ path: { name: name } });
+      await apiRemoveExtension({ path: { name }, throwOnError: true });
       await reloadConfigAfterWrite();
       // Refresh extensions list after successful removal
       await refreshExtensions();

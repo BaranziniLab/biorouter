@@ -3,7 +3,7 @@
  */
 
 import { ExtensionLoadResult } from '../api/types.gen';
-import { toastService, ExtensionLoadingStatus } from '../toasts';
+import { toastService, toastWarning, ExtensionLoadingStatus } from '../toasts';
 import { isCapabilityExtension } from '../components/settings/capabilities/capabilities';
 import {
   isExtensionLoadFailureNoticeShown,
@@ -62,6 +62,46 @@ let extensionToastIsFailure = false;
 const singleFailureToastIds = new Set<string | number>();
 
 /**
+ * The load results' notices already shown (`ExtensionLoadResult.notice`: a chat
+ * that holds both ids of a renamed extension). Remembered across reloads, like
+ * a failure (rule 3 below): every renderer load resumes every chat, and the same
+ * notice after each one would be news the person already has.
+ */
+const ANNOUNCED_NOTICES_KEY = 'biorouter:announced-extension-notices';
+const announcedNotices = new Set<string>(readAnnouncedNotices());
+
+function readAnnouncedNotices(): string[] {
+  try {
+    const stored = JSON.parse(localStorage.getItem(ANNOUNCED_NOTICES_KEY) ?? '[]');
+    return Array.isArray(stored) ? stored.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberAnnouncedNotices(): void {
+  try {
+    localStorage.setItem(ANNOUNCED_NOTICES_KEY, JSON.stringify([...announcedNotices].slice(-20)));
+  } catch {
+    /* a notice shown again after a reload is the only cost */
+  }
+}
+
+/**
+ * Show each notice the load results carry, once: one warning naming the
+ * conflict and what to do, from whichever chat loaded it.
+ */
+function announceExtensionNotices(results: ExtensionLoadResult[]): void {
+  for (const result of results) {
+    const notice = result.notice;
+    if (!notice || announcedNotices.has(notice)) continue;
+    announcedNotices.add(notice);
+    rememberAnnouncedNotices();
+    toastWarning({ title: 'One extension installed twice', msg: notice, clampMessage: false });
+  }
+}
+
+/**
  * Called by the chat shell as the active group changes. Readiness is only news
  * for the chat you are reading; see `showExtensionLoadResults`.
  */
@@ -74,6 +114,8 @@ export function resetExtensionToastState(): void {
   focusedChatSessionId = null;
   extensionToastIsFailure = false;
   singleFailureToastIds.clear();
+  announcedNotices.clear();
+  rememberAnnouncedNotices();
 }
 
 /**
@@ -128,6 +170,7 @@ export function showExtensionLoadResults(
   if (!allResults || allResults.length === 0) {
     return;
   }
+  announceExtensionNotices(allResults);
 
   // ⚠ **The toast's denominator and the composer's chip must count the same
   // population, because the user reads them against each other.** They did not.

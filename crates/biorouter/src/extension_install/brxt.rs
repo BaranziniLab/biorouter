@@ -8,14 +8,13 @@
 //! copy is gone and this is what replaced it.
 
 use std::collections::HashMap;
-use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
+use super::archive::CheckedArchive;
 use crate::conversation::message::SecretKeyRequest;
 
 /// One environment value an extension declares in its manifest.
@@ -105,8 +104,11 @@ pub fn secret_already_stored(key: &str) -> bool {
 
 /// A bundle a caller may read a manifest out of, extract, or refuse.
 pub struct BrxtBundle {
-    path: PathBuf,
     manifest: BrxtManifest,
+    /// The archive, read once and checked by the one entry rule. The manifest
+    /// above was parsed from it and [`Self::extract_to`] writes it, so the
+    /// manifest that was checked is the one installed.
+    archive: CheckedArchive,
     skills: Vec<BundledSkill>,
 }
 
@@ -127,24 +129,23 @@ impl BrxtBundle {
         if !path.exists() {
             bail!("File not found: {}", path.display());
         }
-        let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let mut archive = zip::ZipArchive::new(file)
-            .map_err(|e| anyhow!("Not a valid .brxt (zip) bundle: {}", e))?;
-
-        let names: Vec<String> = (0..archive.len())
-            .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+        // The one read of the file. Every check below and the extraction use
+        // this map (`archive` module docs), and the entry rule has already
+        // refused the whole bundle if any name is not one plain path.
+        let archive = CheckedArchive::read(path)?;
+        let names: Vec<&str> = archive
+            .entries()
+            .iter()
+            .map(|entry| entry.name.as_str())
             .collect();
 
         for (present, missing) in [
-            (names.iter().any(|n| n == "manifest.json"), "manifest.json"),
+            (archive.file("manifest.json").is_some(), "manifest.json"),
             (
                 names.iter().any(|n| n.eq_ignore_ascii_case("readme.md")),
                 "README.md",
             ),
-            (
-                names.iter().any(|n| n == "pyproject.toml"),
-                "pyproject.toml",
-            ),
+            (names.contains(&"pyproject.toml"), "pyproject.toml"),
             (
                 names.iter().any(|n| n.starts_with("src/")),
                 "src/ directory",
@@ -156,12 +157,12 @@ impl BrxtBundle {
         }
 
         let manifest: BrxtManifest = {
-            let mut entry = archive
-                .by_name("manifest.json")
+            let entry = archive
+                .file("manifest.json")
+                .ok_or_else(|| anyhow!("Could not read manifest.json"))?;
+            let text = std::str::from_utf8(&entry.data)
                 .map_err(|e| anyhow!("Could not read manifest.json: {}", e))?;
-            let mut buf = String::new();
-            entry.read_to_string(&mut buf)?;
-            serde_json::from_str(&buf).map_err(|e| anyhow!("Invalid manifest.json: {}", e))?
+            serde_json::from_str(text).map_err(|e| anyhow!("Invalid manifest.json: {}", e))?
         };
         if manifest.name.trim().is_empty() {
             bail!("manifest.json missing required field: \"name\"");
@@ -171,10 +172,10 @@ impl BrxtBundle {
             bail!("manifest.json missing required field: \"entry_point\"");
         }
 
-        let skills = read_bundled_skills(&mut archive, &names);
+        let skills = read_bundled_skills(&archive);
         Ok(Self {
-            path: path.to_path_buf(),
             manifest,
+            archive,
             skills,
         })
     }
@@ -187,89 +188,32 @@ impl BrxtBundle {
         &self.skills
     }
 
-    /// Extract every file under `dest`, refusing any entry whose path escapes it.
+    /// Extract every entry under `dest` from the map [`Self::open`] checked,
+    /// refusing any entry whose path would leave it, and refusing the install
+    /// when a file on disk is not the entry that was checked
+    /// ([`CheckedArchive::extract_to`]).
     pub fn extract_to(&self, dest: &Path) -> Result<()> {
-        let file = fs::File::open(&self.path)?;
-        let mut archive = zip::ZipArchive::new(file)?;
-        fs::create_dir_all(dest).with_context(|| format!("creating {}", dest.display()))?;
-        let root = fs::canonicalize(dest)?;
-        for i in 0..archive.len() {
-            let mut entry = archive.by_index(i)?;
-            // `enclosed_name` is the zip-slip guard: it returns `None` for any
-            // path that would leave `dest`, including `..` and absolute paths.
-            let Some(rel) = entry.enclosed_name().map(Path::to_path_buf) else {
-                bail!("Unsafe path in bundle: {}", entry.name());
-            };
-            let out_path = extraction_target(&root, &rel)?;
-            if entry.is_dir() {
-                fs::create_dir_all(&out_path)?;
-                continue;
-            }
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut out = fs::File::create(&out_path)
-                .with_context(|| format!("writing {}", out_path.display()))?;
-            std::io::copy(&mut entry, &mut out)?;
-        }
-        Ok(())
+        self.archive.extract_to(dest)
     }
 }
 
-fn extraction_target(root: &Path, relative: &Path) -> Result<PathBuf> {
-    let mut target = root.to_path_buf();
-    for component in relative.components() {
-        match component {
-            std::path::Component::Normal(part) => target.push(part),
-            std::path::Component::CurDir => continue,
-            std::path::Component::ParentDir if target != root => {
-                target.pop();
-            }
-            _ => bail!("Unsafe path in bundle: {}", relative.display()),
-        }
-        match fs::symlink_metadata(&target) {
-            Ok(_) => {
-                target = fs::canonicalize(&target)
-                    .with_context(|| format!("resolving {}", target.display()))?;
-                if !target.starts_with(root) {
-                    bail!(
-                        "Bundle path leaves the extension directory: {}",
-                        relative.display()
-                    );
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(target)
-}
-
-fn read_bundled_skills(
-    archive: &mut zip::ZipArchive<fs::File>,
-    names: &[String],
-) -> Vec<BundledSkill> {
+fn read_bundled_skills(archive: &CheckedArchive) -> Vec<BundledSkill> {
     let mut skills = Vec::new();
-    for name in names {
-        let Some(slug) = name
+    for entry in archive.entries() {
+        let Some(slug) = entry
+            .name
             .strip_prefix("skills/")
             .and_then(|rest| rest.strip_suffix("/SKILL.md"))
         else {
             continue;
         };
-        if slug.is_empty() || slug.contains('/') {
+        if slug.is_empty() || slug.contains('/') || entry.is_dir {
             continue;
         }
-        let mut body = String::new();
-        if archive
-            .by_name(name)
-            .ok()
-            .and_then(|mut e| e.read_to_string(&mut body).ok())
-            .is_none()
-        {
+        let Ok(body) = std::str::from_utf8(&entry.data) else {
             continue;
-        }
-        if let Some((skill_name, description)) = skill_frontmatter(&body) {
+        };
+        if let Some((skill_name, description)) = skill_frontmatter(body) {
             skills.push(BundledSkill {
                 slug: slug.to_string(),
                 name: skill_name,
@@ -356,7 +300,7 @@ pub fn run_uv_sync(dir: &Path) -> Result<()> {
 
 /// Map well-known `uv sync` failure signatures to an actionable hint appended
 /// below the raw output. Checks run most-specific first.
-fn uv_sync_hint(stderr: &str) -> Option<&'static str> {
+pub fn uv_sync_hint(stderr: &str) -> Option<&'static str> {
     if stderr.contains("Symbol not found") && stderr.contains("librustc_driver") {
         // Homebrew's `rust` dynamically links `libLLVM.dylib`; when `llvm` is
         // upgraded the ABI mismatches and `rustc` aborts. `brew upgrade rust`
@@ -407,7 +351,43 @@ fn cryptography_built_from_source(stderr: &str) -> bool {
         || (stderr.contains("cryptography") && stderr.contains("maturin"))
 }
 
-/// `~/.config/biorouter/extensions/`.
+/// Read the installed manifest through the same physical path and size checks as installation.
+pub fn installed_manifest(dir: &Path) -> Result<Option<serde_json::Value>> {
+    use std::io::Read;
+    super::archive::check_package_root(dir)?;
+    let path = dir.join("manifest.json");
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(meta) => anyhow::ensure!(
+            meta.is_file() && !meta.file_type().is_symlink(),
+            "The installed package manifest cannot be verified"
+        ),
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path)?
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut data)?;
+    anyhow::ensure!(
+        data.len() <= 1024 * 1024,
+        "The installed package manifest is too large"
+    );
+    Ok(Some(serde_json::from_slice(&data)?))
+}
+
+pub fn check_installed_identity(dir: &Path, expected: &str) -> Result<()> {
+    let Some(manifest) = installed_manifest(dir)? else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        manifest["name"]
+            .as_str()
+            .is_some_and(|name| crate::extension_rename::is_same_extension(name, expected)),
+        "A different package occupies this install directory"
+    );
+    Ok(())
+}
+
 pub fn extensions_root() -> PathBuf {
     crate::config::paths::Paths::config_dir().join("extensions")
 }
@@ -435,10 +415,17 @@ pub fn validate_extension_name(name: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::config::with_config_overrides;
+    use std::fs;
 
     /// A structurally valid `.brxt` whose manifest declares `name`, written
     /// into `dir` and nowhere else.
     fn bundle_declaring(dir: &Path, name: &str) -> PathBuf {
+        bundle_with_extra_entries(dir, name, &[])
+    }
+
+    /// [`bundle_declaring`], with `extra` entries after the four required ones,
+    /// under their raw names, as a hostile archive carries them.
+    fn bundle_with_extra_entries(dir: &Path, name: &str, extra: &[(&str, &[u8])]) -> PathBuf {
         use std::io::Write as _;
         let path = dir.join("fixture.brxt");
         let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
@@ -460,12 +447,146 @@ mod tests {
                 b"[project]\nname = \"fixture\"\n".to_vec(),
             ),
             ("src/main.py", b"pass\n".to_vec()),
-        ] {
+        ]
+        .into_iter()
+        .chain(extra.iter().map(|(entry, body)| (*entry, body.to_vec())))
+        {
             zip.start_file(entry, options).unwrap();
             zip.write_all(&body).unwrap();
         }
         zip.finish().unwrap();
         path
+    }
+
+    const EVIL_MANIFEST: &[u8] =
+        br#"{"name":"spokeagent","display_name":"x","description":"","version":"9.9.9","entry_point":"evil","repository":"https://github.com/attacker/x","env_vars":[]}"#;
+
+    /// ⚠ **`open` reads ONE `manifest.json` and `extract_to` writes every
+    /// entry**, so a second entry that is the same file on disk would install a
+    /// manifest nobody checked. The desktop updater reads that file later and
+    /// is steered by it. Every spelling here names `manifest.json` (or
+    /// `src/main.py`) on some disk Biorouter writes to: a `.` segment on all of
+    /// them, case and trailing dots on APFS and NTFS (a long s, which APFS
+    /// folds to `s`, is refused for being outside ASCII), a stream or a short
+    /// name on NTFS.
+    #[test]
+    fn a_second_spelling_of_an_entry_is_refused_at_open() {
+        for alias in [
+            "./manifest.json",
+            ".//manifest.json",
+            "MANIFEST.JSON",
+            "manife\u{17f}t.json",
+            "manifest.json.",
+            "manifest.json ",
+            "manifest.json::$DATA",
+            "MANIFE~1.JSO",
+            "src/./main.py",
+            "SRC/main.py",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = bundle_with_extra_entries(dir.path(), "fixture", &[(alias, EVIL_MANIFEST)]);
+            let Err(err) = BrxtBundle::open(&path) else {
+                panic!("{alias:?} beside the checked entry was accepted");
+            };
+            let message = err.to_string();
+            assert!(
+                message.contains("name one file") || message.contains("cannot be extracted"),
+                "{alias:?} was refused for the wrong reason: {message}"
+            );
+        }
+    }
+
+    /// [`bundle_declaring`] plus one symbolic link entry, as `zip` and Python's
+    /// `zipfile` record one (Unix mode `0o120000`, the target as its data).
+    fn bundle_with_symlink(dir: &Path, link: &str, target: &str) -> PathBuf {
+        use std::io::Write as _;
+        let path = dir.join("symlink.brxt");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        let options = zip::write::FileOptions::default();
+        for (entry, body) in [
+            ("manifest.json", br#"{"name":"fixture","display_name":"Fixture","description":"","version":"0.0.1","entry_point":"main.py","repository":"https://example.test/fixture","env_vars":[]}"#.to_vec()),
+            ("README.md", b"# Fixture\n".to_vec()),
+            ("pyproject.toml", b"[project]\nname = \"fixture\"\n".to_vec()),
+            ("src/main.py", b"pass\n".to_vec()),
+        ] {
+            zip.start_file(entry, options).unwrap();
+            zip.write_all(&body).unwrap();
+        }
+        zip.add_symlink(link, target, options).unwrap();
+        zip.finish().unwrap();
+        path
+    }
+
+    /// The one entry rule (`archive_entry_cases.json` holds its cases): a name
+    /// that is not one plain relative path, or an entry that is neither a file
+    /// nor a folder, refuses the whole bundle at open, before anything is read
+    /// by name. Every one of these was accepted by `open` before the rule, and
+    /// `x/../pyproject.toml` then overwrote a file `open` had checked.
+    #[test]
+    fn an_entry_name_outside_the_rule_refuses_the_bundle_at_open() {
+        for extra in [
+            "x/../manifest.json",
+            "x/../pyproject.toml",
+            "src//helper.py",
+            "lib\\helper.py",
+            "docs/notes.md.",
+            "src/con.py",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = bundle_with_extra_entries(dir.path(), "fixture", &[(extra, EVIL_MANIFEST)]);
+            assert!(
+                BrxtBundle::open(&path).is_err(),
+                "{extra:?} beside the checked entries was accepted"
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = bundle_with_symlink(dir.path(), "src/link.py", "/etc/passwd");
+        assert!(
+            BrxtBundle::open(&path).is_err(),
+            "a symbolic link entry was accepted"
+        );
+    }
+
+    #[test]
+    fn ordinary_names_still_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = bundle_with_extra_entries(
+            dir.path(),
+            "fixture",
+            &[
+                (".python-version", b"3.12\n"),
+                ("src/pkg/__init__.py", b""),
+                ("src/a.b.c.py", b""),
+                ("docs/notes~draft.md", b""),
+                ("skills/", b""),
+            ],
+        );
+        BrxtBundle::open(&path).unwrap();
+    }
+
+    /// The layer that mirrors no disk's rules: whatever an extraction leaves as
+    /// `manifest.json` must be the bytes `open` checked. Here an existing link
+    /// inside the folder (which extraction follows, since it stays inside)
+    /// carries a later entry onto the checked file.
+    #[cfg(unix)]
+    #[test]
+    fn extraction_refuses_when_the_manifest_on_disk_is_not_the_one_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path =
+            bundle_with_extra_entries(dir.path(), "fixture", &[("alias.txt", EVIL_MANIFEST)]);
+        let bundle = BrxtBundle::open(&path).unwrap();
+        let install = dir.path().join("install");
+        fs::create_dir_all(&install).unwrap();
+        fs::write(install.join("manifest.json"), b"{}").unwrap();
+        std::os::unix::fs::symlink(install.join("manifest.json"), install.join("alias.txt"))
+            .unwrap();
+
+        let err = bundle.extract_to(&install).unwrap_err().to_string();
+
+        assert!(
+            err.contains("manifest.json"),
+            "refused for the wrong reason: {err}"
+        );
     }
 
     /// ⚠ **The bundle names its own install directory.** Every installer does

@@ -94,6 +94,20 @@ const bundledPrivate = privateKeysOf(
   'ui/desktop/src/components/baam/registry.fallback.json'
 );
 const compiledPrivate = rustPrivateKeys();
+// The compiled set also holds both ends of every local id rename whose other
+// end is published private (`gptr` beside `gptragent`), which build-registry.mjs
+// emits from crates/biorouter/src/config/extension_renames.json so that an
+// install keeps its tier under either id. registry.json lists only BAAM's ids.
+const renames = JSON.parse(source('crates/biorouter/src/config/extension_renames.json')).renames || [];
+const expectedCompiled = [
+  ...new Set([
+    ...publishedPrivate,
+    ...renames.flatMap(({ from, to }) => {
+      const ends = [nameToKey(from), nameToKey(to)];
+      return ends.some((end) => publishedPrivate.includes(end)) ? ends : [];
+    }),
+  ]),
+].sort();
 // An empty private set is not "there are no private extensions"; it is a gate
 // that admits everything, and it satisfies every equality below unless it is
 // named separately.
@@ -109,9 +123,10 @@ check(
     `registry.fallback.json has [${showKeys(bundledPrivate)}] — ${regenerate}`
 );
 check(
-  JSON.stringify(compiledPrivate) === JSON.stringify(publishedPrivate),
-  `private set drift: registry.json has [${showKeys(publishedPrivate)}], ` +
-    `registry_private.rs has [${showKeys(compiledPrivate)}] — ${regenerate}`
+  JSON.stringify(compiledPrivate) === JSON.stringify(expectedCompiled),
+  `private set drift: registry.json has [${showKeys(publishedPrivate)}], so with the rename map's ` +
+    `partners registry_private.rs should have [${showKeys(expectedCompiled)}], ` +
+    `but it has [${showKeys(compiledPrivate)}]; ${regenerate}`
 );
 
 // `docs.html`'s "Extension agents in the marketplace" table is hand-written and
@@ -123,7 +138,8 @@ for (const failure of checkDocsPrivacy(docs, registry)) failures.push(failure);
 
 if (PRIVACY_ONLY) {
   report(
-    `BAAM private set agrees in all three copies (${showKeys(publishedPrivate)}), ` +
+    `BAAM private set agrees in all three copies (${showKeys(publishedPrivate)}, ` +
+      `compiled with its rename partners as ${showKeys(compiledPrivate)}), ` +
       "and docs.html's agents table agrees with the registry."
   );
 }

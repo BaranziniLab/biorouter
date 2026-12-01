@@ -23,3 +23,9 @@ export interface BrxtManifest {
   env_vars: BrxtEnvVar[];
   skills?: BrxtSkillMeta[];
 }
+
+export interface BrxtEnrollment {
+  reviewedManifest: BrxtManifest;
+  reviewedSha256?: string;
+  values: Record<string, string>;
+}
