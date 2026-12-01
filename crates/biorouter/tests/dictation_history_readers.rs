@@ -100,6 +100,14 @@ const READERS: &[Reader] = &[
               and the settings answer",
     },
     Reader {
+        file: "crates/biorouter-server/src/routes/dictionary/add.rs",
+        opens: &[("shared_history", 1)],
+        why: "the person's explicit Add to dictionary action. After write authorization \
+              and the history visibility gate, it locks and rechecks the exact selected \
+              entry, its visibility, chat incarnation and private-to-public confirmation \
+              through the dictionary write. The submitted term comes from the request",
+    },
+    Reader {
         file: "crates/biorouter-server/src/routes/dictation.rs",
         opens: &[("shared_history", 1)],
         why: "`record_history`, the daemon's one writer of new entries, once per stream a \
@@ -156,8 +164,8 @@ const NEVER: &[(&str, &str)] = &[
     ),
     (
         "crates/biorouter-server/src/routes/dictionary.rs",
-        "the dictionary routes, observations among them; an add from the history arrives as an \
-         ordinary `POST /dictionary/entries` the person made (10.6 of the history design)",
+        "the ordinary dictionary routes, including observations. Only the person's explicit \
+         Add action uses the separate, inventoried reader for selected-entry provenance",
     ),
     (
         "crates/biorouter-dictation/src/recognize/",

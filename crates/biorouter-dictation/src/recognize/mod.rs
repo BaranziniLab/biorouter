@@ -388,7 +388,7 @@ impl EligibleEntries {
         &self.private_rows
     }
 
-    pub fn history_scope(&self) -> BiasScope {
+    pub fn recording_scope(&self) -> BiasScope {
         if self.private_rows.is_empty() {
             self.scope
         } else {

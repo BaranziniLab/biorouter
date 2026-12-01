@@ -97,7 +97,7 @@ An entry is shown without its incarnation and institutions, with the model's dis
 
 A dictation into an existing chat carries the identity the composer displayed when capture began. The history writer retains the captured terms and their institutions and checks the same chat's current privacy and live model again at completion. Replayed audio keeps the earlier stream's restrictions. A reusable chat ID without its incarnation cannot select chat vocabulary or link History. A replay without an acknowledged stream is kept private and unlinked. Terminal captures into a chat with unverifiable live provider privacy are also kept private.
 
-A dictionary term selected in History keeps its original entry when the list moves. Saving checks the current row. When a public source becomes private, the term dialog starts again with **Only in private chats** checked and lets the person choose whether to publish the term. A replaced chat contributes no institutions from its replacement.
+A dictionary term selected in History keeps its original entry when the list moves. Saving checks the selected row’s visibility, chat identity and publication confirmation while holding the History lock through the dictionary write. Only the explicit Add action reads this provenance. The submitted term supplies the text of the dictionary row. When a public source becomes private, the term dialog starts again with **Only in private chats** checked and lets the person choose whether to publish the term. A replaced chat contributes no institutions from its replacement.
 
 The decisions are three `HttpCaller` methods in `crates/biorouter-server/src/routes/session_reach.rs`:
 

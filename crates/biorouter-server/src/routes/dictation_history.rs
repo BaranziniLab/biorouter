@@ -349,7 +349,7 @@ async fn linked_chats(
             continue;
         }
         let listed = manager
-            .history_session_facts(id)
+            .dictation_session_facts(id)
             .await
             .ok()
             .flatten()

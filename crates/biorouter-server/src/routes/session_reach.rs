@@ -2379,7 +2379,7 @@ mod tests {
                 dictionary_rs,
                 "async fn read_chat_identity(",
                 "session_reach(",
-                "history_session_facts(",
+                "dictation_session_facts(",
                 "the stored chat's incarnation, tier and institutions",
             ),
             (
@@ -2398,7 +2398,7 @@ mod tests {
                 dictation_rs,
                 "async fn stream_target(",
                 "session_reach(",
-                "history_session_facts(",
+                "dictation_session_facts(",
                 "the stored chat's incarnation, tier and institutions",
             ),
             (

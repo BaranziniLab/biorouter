@@ -91,7 +91,7 @@ impl DictatedInto {
     pub async fn bind(self, agent: Option<&Agent>) -> BoundDestination {
         let facts = match &self {
             Self::Chat { id } => biorouter::session::SessionManager::instance()
-                .history_session_facts(id)
+                .dictation_session_facts(id)
                 .await
                 .ok()
                 .flatten(),
@@ -130,7 +130,7 @@ impl BoundDestination {
             return None;
         };
         biorouter::session::SessionManager::instance()
-            .history_session_facts(id)
+            .dictation_session_facts(id)
             .await
             .ok()
             .flatten()
@@ -157,7 +157,7 @@ impl BoundDestination {
 
     pub fn remember_terms(&mut self, dictionary: Option<&DictionaryRequest>) {
         self.original_terms = Some(CapturedTerms {
-            scope: dictionary.map_or(BiasScope::Public, |d| d.eligible.history_scope()),
+            scope: dictionary.map_or(BiasScope::Public, |d| d.eligible.recording_scope()),
             institutions: dictionary.map_or_else(Vec::new, |d| d.eligible.private_rows().to_vec()),
         });
     }
@@ -335,7 +335,7 @@ fn record_in(
     let scope = if original_scope == BiasScope::Private {
         original_scope
     } else {
-        dictionary.map_or(BiasScope::Public, |d| d.eligible.history_scope())
+        dictionary.map_or(BiasScope::Public, |d| d.eligible.recording_scope())
     };
     if let Some(dictionary) = dictionary {
         rows.extend_from_slice(dictionary.eligible.private_rows());
@@ -693,7 +693,7 @@ mod tests {
         // All-rows recognition still has a public decoder scope when enforcement is off.
         let all = bias_set(&view, &target, standing, false);
         assert_eq!(all.scope(), BiasScope::Public);
-        assert_eq!(all.history_scope(), BiasScope::Private);
+        assert_eq!(all.recording_scope(), BiasScope::Private);
         // A fresh dictionary after capture cannot change these institutions.
         drop(view);
 

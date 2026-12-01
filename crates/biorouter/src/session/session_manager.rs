@@ -2284,7 +2284,7 @@ impl SessionManager {
     }
 
     /// The identity, tier and institutions of one stored row, from a single read.
-    pub async fn history_session_facts(&self, id: &str) -> Result<Option<HistorySessionFacts>> {
+    pub async fn dictation_session_facts(&self, id: &str) -> Result<Option<HistorySessionFacts>> {
         use sqlx::Row;
         let pool = self.storage.pool().await?;
         let Some(row) = sqlx::query(
@@ -21553,14 +21553,14 @@ mod deleted_chat_side_rows_tests {
         let dir = TempDir::new().unwrap();
         let sm = SessionManager::new(dir.path().to_path_buf());
         let id = new_chat(&sm, &dir).await;
-        let old = sm.history_session_facts(&id).await.unwrap().unwrap();
+        let old = sm.dictation_session_facts(&id).await.unwrap().unwrap();
         assert!(sm
             .session_for_history(&id, old.incarnation, true, |_| true)
             .await
             .unwrap()
             .is_some());
         let new_id = delete_and_reissue(&sm, &dir, &id).await;
-        let new = sm.history_session_facts(&new_id).await.unwrap().unwrap();
+        let new = sm.dictation_session_facts(&new_id).await.unwrap().unwrap();
         assert_ne!(old.incarnation, new.incarnation);
         for messages in [false, true] {
             assert!(sm

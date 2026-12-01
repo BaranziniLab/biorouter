@@ -792,7 +792,7 @@ impl HistoryFacts {
             return;
         };
         let manager = state.session_manager();
-        let before = manager.history_session_facts(id).await.ok().flatten();
+        let before = manager.dictation_session_facts(id).await.ok().flatten();
         let Some(before) = before.filter(|row| row.incarnation == *incarnation) else {
             self.unlink();
             return;
@@ -802,7 +802,7 @@ impl HistoryFacts {
             Some(agent) => live_model(agent, id).await,
             None => None,
         };
-        let after = manager.history_session_facts(id).await.ok().flatten();
+        let after = manager.dictation_session_facts(id).await.ok().flatten();
         let Some(after) = after.filter(|row| row.incarnation == *incarnation) else {
             self.unlink();
             return;
@@ -2273,7 +2273,7 @@ async fn stream_target(
                 return unavailable();
             }
             let caller = session_reach::http_caller(headers).await;
-            let Ok(Some(bound)) = manager.history_session_facts(id).await else {
+            let Ok(Some(bound)) = manager.dictation_session_facts(id).await else {
                 return unavailable();
             };
             if bound.incarnation != expected || !caller.reaches_stored_session(bound.tier) {
@@ -2284,7 +2284,7 @@ async fn stream_target(
                 Some(agent) => live_model(agent, id).await,
                 None => None,
             };
-            let Ok(Some(current)) = manager.history_session_facts(id).await else {
+            let Ok(Some(current)) = manager.dictation_session_facts(id).await else {
                 return unavailable();
             };
             if current.incarnation != bound.incarnation
