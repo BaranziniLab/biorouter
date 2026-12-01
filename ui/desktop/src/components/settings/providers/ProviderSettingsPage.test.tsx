@@ -97,7 +97,7 @@ describe('the provider page', () => {
     expect(screen.queryByText(/Configure your AI model providers/)).toBeNull();
   });
 
-  it('shows cached rows while one background refresh picks up provider changes', () => {
+  it('shows cached rows while one background refresh picks up provider changes', async () => {
     mocks.providersList = [{ name: 'codex@cached' }];
     mocks.getProviders.mockReturnValue(new Promise(() => {}));
     const { rerender } = renderPage(false);
@@ -116,6 +116,7 @@ describe('the provider page', () => {
 
     expect(catalog).toHaveAttribute('data-providers', 'codex@cached,codex@created-in-cli');
     expect(mocks.getProviders).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(catalog).toHaveAttribute('data-configured', 'null'));
   });
 
   it('during first run says nothing under the title: the lead is the InfoTip’s', async () => {
