@@ -88,11 +88,19 @@ describe('main holds a failed clipboard recording for Retry', () => {
       "ipcMain.handle('dictation:anywhere:get'"
     );
     const failed = reply.slice(reply.indexOf("result.type === 'failed'"));
+    expect(reply).toContain('if (!isDictationCaptureSender(event)) return;');
+    expect(reply).toContain('if (result.generation !== anywhereGeneration) return;');
     expect(failed).toContain(
-      'const retry = result.held === true && keepsFailedRecording(source, true);'
+      "const expiresAt = typeof result.heldExpiresAt === 'number' ? result.heldExpiresAt : 0;"
     );
     expect(failed).toContain(
-      'if (retry && source) holdAnywhereRecording(anywhereGeneration, source);'
+      'const retry = result.held === true && expiresAt > now && expiresAt <= now + HELD_FOR_RETRY_MS && keepsFailedRecording(source, true);'
+    );
+    expect(failed).toContain(
+      'if (retry) holdAnywhereRecording(anywhereGeneration, source, expiresAt);'
+    );
+    expect(failed).toContain(
+      "else if (result.held === true) anywhereCaptureWindow?.webContents.send('dictation:anywhere:capture-command', { type: 'drop', });"
     );
     expect(failed).toContain(
       "showAnywhereReview('Biorouter could not finish dictation. Try again.', null, false, retry, current);"
@@ -478,11 +486,21 @@ describe('main starts a queued dictation when the last transcript arrives', () =
 describe('Copy last dictation', () => {
   it('writes the clipboard only from its click, through the clipboard seam', () => {
     const copy = slice('function copyLastDictation()', 'function ');
-    expect(copy).toContain('const text = lastDictationBeforeExpiry(lastDictation, Date.now());');
-    expect(copy).toContain('if (copyDictationToClipboard(text))');
-    expect(copy).toContain('showAnywhereReview(REVIEW_COPY_FAILED, text)');
+    expect(copy).toContain(
+      'const held = lastDictation; const text = lastDictationBeforeExpiry(held, Date.now()); if (!held || text === null) { clearLastDictation(); return; } if (copyDictationToClipboard(text))'
+    );
+    expect(copy).toContain(
+      'else void showAnywhereRecovery(REVIEW_COPY_FAILED, held, () => lastDictation === held);'
+    );
+    const recovery = slice(
+      'async function showAnywhereRecovery(',
+      'async function showAnywhereReview('
+    );
+    expect(recovery).toContain(
+      'showAnywhereReview(message, held?.text, false, false, current, held?.expiresAt)'
+    );
     // The held text is read in two places: that click, and whether the tray offers it.
-    expect(source.split('lastDictationBeforeExpiry(lastDictation').length - 1).toBe(2);
+    expect(source.split('lastDictationBeforeExpiry(').length - 1).toBe(2);
     expect(source).toContain(
       'lastDictation: lastDictationBeforeExpiry(lastDictation, Date.now()) !== null,'
     );

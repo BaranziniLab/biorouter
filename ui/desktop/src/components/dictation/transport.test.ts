@@ -870,11 +870,14 @@ describe('finishing', () => {
     await vi.advanceTimersByTimeAsync(10);
     await expect(second).resolves.toEqual(TRANSCRIPT);
     expect(stream.id).toBe('s2');
-    expect(
-      daemon.requests
-        .filter((request) => request.path === '/dictation/streams' && request.method === 'POST')
-        .at(-1)?.json
-    ).toMatchObject({ retry_of: 's1', session_incarnation: '-91', session_id: 'fixture' });
+    const creates = daemon.requests.filter(
+      (request) => request.path === '/dictation/streams' && request.method === 'POST'
+    );
+    expect(creates[creates.length - 1]?.json).toMatchObject({
+      retry_of: 's1',
+      session_incarnation: '-91',
+      session_id: 'fixture',
+    });
     expect(Array.from(daemon.audio('s2'))).toEqual(Array.from(audio(3)));
     // The failed stream was dropped.
     expect(
