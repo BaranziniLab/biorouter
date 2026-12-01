@@ -1674,6 +1674,21 @@ mod tests {
         assert!(text.contains("'versa_azure'"), "{text}");
     }
 
+    fn assert_only_requested_private_extension(message: &str, requested: &str) {
+        let names =
+            message.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')));
+        assert!(
+            names.clone().any(|name| name == requested),
+            "the caller's own extension must be named: {message}"
+        );
+        for other in crate::privacy::private_extension_ids().filter(|id| *id != requested) {
+            assert!(
+                !names.clone().any(|name| name.eq_ignore_ascii_case(other)),
+                "refusal leaked the classification of {other}: {message}"
+            );
+        }
+    }
+
     #[test]
     fn a_refusal_names_nothing_the_caller_did_not_ask_for() {
         // R10's disclosure bound. A refusal that says "pick versa_azure instead"
@@ -1705,16 +1720,7 @@ mod tests {
             name: "ucsfomopagent".into(),
         }
         .to_string();
-        for other in crate::privacy::private_extension_ids().filter(|id| *id != "ucsfomopagent") {
-            assert!(
-                !msg.contains(other),
-                "refusal leaked the classification of {other}"
-            );
-        }
-        assert!(
-            msg.contains("ucsfomopagent"),
-            "the caller's own name may be named"
-        );
+        assert_only_requested_private_extension(&msg, "ucsfomopagent");
     }
 
     /// Task 48's refusal, under the same two rules as its siblings: it carries
@@ -1752,12 +1758,7 @@ mod tests {
         // R10's disclosure bound: the message says nothing about any other
         // extension's classification. Taken from the generator, so it cannot go
         // quietly vacuous when the set changes.
-        for other in crate::privacy::private_extension_ids().filter(|id| *id != "ucsfomopagent") {
-            assert!(
-                !msg.contains(other),
-                "refusal leaked the classification of {other}"
-            );
-        }
+        assert_only_requested_private_extension(&msg, "ucsfomopagent");
 
         // Deterministic: a model that sees a different string on retry concludes
         // the refusal is transient and loops.
