@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 pub mod browser_use;
-pub mod computer_use;
 pub mod compaction;
+pub mod computer_use;
 
 use axum::http::HeaderMap;
 

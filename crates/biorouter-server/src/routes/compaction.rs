@@ -48,7 +48,8 @@ fn reading(
         default_threshold: default_auto_compact_threshold(),
         max_tokens: auto_compact_max_tokens(),
         incarnation: incarnation.to_string(),
-        editable: write_proof_refusal(proof).is_none() && session.session_type != SessionType::SubAgent,
+        editable: write_proof_refusal(proof).is_none()
+            && session.session_type != SessionType::SubAgent,
     })
     .into_response()
 }
@@ -59,14 +60,17 @@ fn write_proof_refusal(proof: UserActionProof) -> Option<&'static str> {
         UserActionProof::Unproven => {
             Some("Changing auto-compaction requires proof that the request came from the user.")
         }
-        UserActionProof::NoKeyInstalled => {
-            Some("This daemon cannot verify a user action. Change auto-compaction in the Biorouter app.")
-        }
+        UserActionProof::NoKeyInstalled => Some(
+            "This daemon cannot verify a user action. Change auto-compaction in the Biorouter app.",
+        ),
     }
 }
 
 fn changed_chat() -> Response {
-    plain(StatusCode::CONFLICT, "The chat changed. Reopen the context card.")
+    plain(
+        StatusCode::CONFLICT,
+        "The chat changed. Reopen the context card.",
+    )
 }
 
 #[utoipa::path(

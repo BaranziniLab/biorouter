@@ -3285,7 +3285,10 @@ mod tests {
             auto_compact_trigger_tokens(128_000, 0.8, Some(200_000)),
             Some(102_400)
         );
-        assert_eq!(auto_compact_trigger_tokens(200_000, 0.8, None), Some(160_000));
+        assert_eq!(
+            auto_compact_trigger_tokens(200_000, 0.8, None),
+            Some(160_000)
+        );
         assert_eq!(auto_compact_trigger_tokens(100, 0.07, None), Some(7));
         // The ceiling never re-enables a disabled fraction.
         assert_eq!(
@@ -3437,12 +3440,16 @@ mod tests {
             default_auto_compact_threshold()
         );
 
-        assert!(set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.0))
-            .await
-            .unwrap());
-        assert!(!set_chat_auto_compact_threshold(&manager, &id, incarnation ^ 1, Some(0.6))
-            .await
-            .unwrap());
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.0))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !set_chat_auto_compact_threshold(&manager, &id, incarnation ^ 1, Some(0.6))
+                .await
+                .unwrap()
+        );
         let session = manager.get_session(&id, false).await.unwrap();
         assert_eq!(session_auto_compact_threshold(&session), 0.0);
 
@@ -3463,15 +3470,19 @@ mod tests {
         .unwrap();
         assert_eq!(outcome, EagerCompactionOutcome::NotNeeded);
 
-        assert!(set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.6))
-            .await
-            .unwrap());
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.6))
+                .await
+                .unwrap()
+        );
         let session = manager.get_session(&id, false).await.unwrap();
         assert_eq!(session_auto_compact_threshold(&session), 0.6);
 
-        assert!(set_chat_auto_compact_threshold(&manager, &id, incarnation, None)
-            .await
-            .unwrap());
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, None)
+                .await
+                .unwrap()
+        );
         let session = manager.get_session(&id, false).await.unwrap();
         assert_eq!(chat_auto_compact_threshold(&session), None);
         assert_eq!(

@@ -676,7 +676,10 @@ mod tests {
         let reading = json_of(&body);
         assert!(reading["threshold"].is_null());
         let incarnation = reading["incarnation"].as_str().unwrap();
-        let identity = (super::super::session_reach::SESSION_INCARNATION_HEADER, incarnation);
+        let identity = (
+            super::super::session_reach::SESSION_INCARNATION_HEADER,
+            incarnation,
+        );
         let stale = (incarnation.parse::<i64>().unwrap() ^ 1).to_string();
         let old_identity = (identity.0, stale.as_str());
 

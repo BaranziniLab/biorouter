@@ -15532,7 +15532,12 @@ impl Agent {
                  further compaction this reply"
             );
         }
-        decision.map(|recovery| (recovery, auto_compaction_notice(provider.as_ref(), threshold)))
+        decision.map(|recovery| {
+            (
+                recovery,
+                auto_compaction_notice(provider.as_ref(), threshold),
+            )
+        })
     }
 
     /// Run one mid-turn compaction: the same persisted, race-safe swap the
