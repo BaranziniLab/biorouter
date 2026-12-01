@@ -924,6 +924,7 @@
       "keywords": [
         "biomedical-imaging-pathology",
         "dicom",
+        "pacs",
         "pydicom",
         "pathology",
         "histolab",
