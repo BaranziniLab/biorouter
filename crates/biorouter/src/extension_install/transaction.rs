@@ -1537,13 +1537,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(target).unwrap(), b"abcd");
-        let limited = root.path().join("limited");
-        assert!(
-            write_bounded_response(response(vec!["ab", "cde"]), &limited, 4)
-                .await
-                .is_err()
-        );
-        assert_eq!(std::fs::read(limited).unwrap(), b"ab");
+        let over_limit = response(vec!["ab", "cde"]);
+        assert_eq!(over_limit.content_length(), None);
+        let error = write_bounded_response(over_limit, &root.path().join("limited"), 4)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Download too large.");
     }
 
     /// The report is what a tool result carries back to the model. Nothing in
