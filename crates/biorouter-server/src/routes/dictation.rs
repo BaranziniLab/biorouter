@@ -2586,6 +2586,33 @@ pub async fn create_dictation_stream(
     }
 }
 
+async fn admit_stream_target(
+    state: &AppState,
+    request: &DictationStreamRequest,
+    headers: &HeaderMap,
+) -> Option<StreamTarget> {
+    if matches!(
+        request.target_kind,
+        DictationTargetKind::Chat | DictationTargetKind::Editor
+    ) {
+        let caller = session_reach::http_caller(headers).await;
+        Some(
+            stream_target(
+                state,
+                request,
+                headers,
+                caller.dictation_standing(),
+                user_action_proof(headers) == UserActionProof::Proven,
+                biorouter::privacy::privacy_tiers_enabled(),
+                caller.records_dictation_history(),
+            )
+            .await,
+        )
+    } else {
+        None
+    }
+}
+
 async fn open_stream(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -2618,26 +2645,7 @@ async fn open_stream(
         .as_deref()
         .and_then(|old| streams.get(old))
         .and_then(|old| old.history.get().cloned());
-    let admitted = if matches!(
-        target_kind,
-        DictationTargetKind::Chat | DictationTargetKind::Editor
-    ) {
-        let caller = session_reach::http_caller(headers).await;
-        Some(
-            stream_target(
-                state,
-                &request,
-                headers,
-                caller.dictation_standing(),
-                user_action_proof(headers) == UserActionProof::Proven,
-                biorouter::privacy::privacy_tiers_enabled(),
-                caller.records_dictation_history(),
-            )
-            .await,
-        )
-    } else {
-        None
-    };
+    let admitted = admit_stream_target(state, &request, headers).await;
     let session_incarnation = admitted
         .as_ref()
         .and_then(|target| target.chat.as_ref())

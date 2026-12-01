@@ -894,6 +894,73 @@ async fn history_turn_still_current(
     .is_ok()
 }
 
+async fn prepare_current_turn(
+    state: &Arc<AppState>,
+    session_id: &str,
+    user_message: Message,
+    (reasoning_effort, conversation_so_far): (
+        Option<biorouter::agents::ReasoningEffort>,
+        Option<Conversation>,
+    ),
+    expected_incarnation: Option<i64>,
+    (cancel_token, setup_failure_messages, outcome): (&CancellationToken, &Conversation, &AtomicU8),
+) -> Option<TurnSetup> {
+    let Some(TurnSetup {
+        agent,
+        _pin,
+        session_config,
+        all_messages,
+        user_message,
+        turn_message_start,
+    }) = biorouter::agents::boxed_off_frame(|| {
+        prepare_turn(
+            state,
+            session_id,
+            user_message,
+            reasoning_effort,
+            conversation_so_far,
+            expected_incarnation,
+        )
+    })
+    .await
+    else {
+        if history_turn_still_current(state, session_id, expected_incarnation).await {
+            record_setup_failure(
+                state,
+                session_id,
+                cancel_token,
+                setup_failure_messages,
+                outcome,
+            )
+            .await;
+        }
+        return None;
+    };
+
+    if !history_turn_still_current(state, session_id, expected_incarnation).await {
+        abandon_prepared_turn(session_id, &agent).await;
+        publish_turn_error(
+            session_id,
+            crate::routes::session_reach::session_changed()
+                .message
+                .to_owned(),
+            "session_changed",
+            TurnErrorScope::Session,
+            false,
+            None,
+        );
+        return None;
+    }
+    Some(TurnSetup {
+        agent,
+        _pin,
+        session_config,
+        all_messages,
+        user_message,
+        turn_message_start,
+    })
+}
+
 async fn run_turn_body(
     state: Arc<AppState>,
     request: TurnRequest,
@@ -947,45 +1014,18 @@ async fn run_turn_body(
         mut all_messages,
         user_message,
         turn_message_start,
-    }) = biorouter::agents::boxed_off_frame(|| {
-        prepare_turn(
-            &state,
-            &session_id,
-            user_message,
-            extras.reasoning_effort,
-            extras.conversation_so_far,
-            expected_incarnation,
-        )
-    })
+    }) = prepare_current_turn(
+        &state,
+        &session_id,
+        user_message,
+        (extras.reasoning_effort, extras.conversation_so_far),
+        expected_incarnation,
+        (&cancel_token, &setup_failure_messages, &outcome),
+    )
     .await
     else {
-        if history_turn_still_current(&state, &session_id, expected_incarnation).await {
-            record_setup_failure(
-                &state,
-                &session_id,
-                &cancel_token,
-                &setup_failure_messages,
-                &outcome,
-            )
-            .await;
-        }
         return;
     };
-
-    if !history_turn_still_current(&state, &session_id, expected_incarnation).await {
-        abandon_prepared_turn(&session_id, &agent).await;
-        publish_turn_error(
-            &session_id,
-            crate::routes::session_reach::session_changed()
-                .message
-                .to_owned(),
-            "session_changed",
-            TurnErrorScope::Session,
-            false,
-            None,
-        );
-        return;
-    }
 
     // Item A: the decision markers this chat already holds, taken before the
     // turn runs, so a child's result names this turn's marker and never an

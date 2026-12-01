@@ -961,6 +961,23 @@ async fn run(
     }
 }
 
+fn spawn_capture_dictionary(
+    state: &FrontendSession,
+    operation: u64,
+    history_target: &history_record::BoundDestination,
+    agent: Option<&Arc<Agent>>,
+) -> tokio::task::JoinHandle<Option<Arc<DictionaryRequest>>> {
+    let remembered = state.clone();
+    let mut origin = history_target.clone();
+    let agent = agent.cloned();
+    tokio::spawn(async move {
+        let request = dictionary(&origin, agent.as_deref()).await;
+        origin.remember_terms(request.as_deref());
+        remembered.remember_history_target(operation, origin);
+        request
+    })
+}
+
 async fn run_inner(
     session_id: Option<String>,
     agent: Option<Arc<Agent>>,
@@ -1002,17 +1019,7 @@ async fn run_inner(
         async move { svc.prepare_with(spec).await }
     });
     let model = service::model_id(&spec);
-    let dictionary = tokio::spawn({
-        let remembered = state.clone();
-        let mut origin = history_target.clone();
-        let agent = agent.clone();
-        async move {
-            let request = dictionary(&origin, agent.as_deref()).await;
-            origin.remember_terms(request.as_deref());
-            remembered.remember_history_target(operation, origin);
-            request
-        }
-    });
+    let dictionary = spawn_capture_dictionary(state, operation, &history_target, agent.as_ref());
     open_microphone(&mut child, &consent).await?;
     let title = TerminalTitle::push();
     let cancel = CancellationToken::new();
