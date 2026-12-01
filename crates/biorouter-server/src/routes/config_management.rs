@@ -15,9 +15,11 @@ use biorouter::model::ModelConfig;
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::auto_detect::{detect_provider_from_api_key, detectable_providers};
 use biorouter::providers::base::{ConfigKey, ProviderAffiliation, ProviderMetadata, ProviderType};
+use biorouter::providers::coding_agent::discovery::CodingAgentKind;
 use biorouter::providers::create_with_default_model;
 use biorouter::providers::errors::ProviderError;
 use biorouter::providers::pricing::{resolved_provider_model_pricing, ProviderModelPricing};
+use biorouter::providers::provider_profiles::{get_profile, parse_profile_selector};
 use biorouter::providers::providers as get_providers;
 use biorouter::providers::{retry_operation, RetryConfig};
 use biorouter::{
@@ -1745,11 +1747,18 @@ async fn provider_details(
     provider_type: ProviderType,
 ) -> ProviderDetails {
     let metadata = with_context_override(metadata);
-    let (is_configured, unavailable_reason) = match provider_readiness(&metadata, provider_type) {
-        ProviderReadiness::Configured => (true, None),
-        ProviderReadiness::NotConfigured => (false, None),
-        ProviderReadiness::Unavailable(reason) => (false, Some(reason)),
-    };
+    let (mut is_configured, mut unavailable_reason) =
+        match provider_readiness(&metadata, provider_type) {
+            ProviderReadiness::Configured => (true, None),
+            ProviderReadiness::NotConfigured => (false, None),
+            ProviderReadiness::Unavailable(reason) => (false, Some(reason)),
+        };
+    if is_configured {
+        if let Some(reason) = named_coding_agent_unavailable(&metadata.name).await {
+            is_configured = false;
+            unavailable_reason = Some(reason);
+        }
+    }
     // Issue #56, DR-26. Both resolved from the instance, never from the name —
     // see `resolve_provider_axes`.
     let (resolved_tier, affiliation) = if is_configured {
@@ -1767,6 +1776,18 @@ async fn provider_details(
         resolved_tier,
         unavailable_reason,
     }
+}
+
+async fn named_coding_agent_unavailable(selector: &str) -> Option<String> {
+    let (provider, _) = parse_profile_selector(selector).ok().flatten()?;
+    let kind = CodingAgentKind::from_provider_id(provider)?;
+    let home = get_profile(selector).ok()?.native_home()?;
+    let login = || format!("Sign in with biorouter models profile login {selector}.");
+    if !home.is_dir() {
+        return Some(login());
+    }
+    let auth = biorouter::providers::coding_agent::probe_native_profile_auth(kind, &home).await;
+    (!auth.is_subscription()).then(login)
 }
 
 #[utoipa::path(
@@ -1820,7 +1841,9 @@ pub async fn get_provider_models(
     let Some((metadata, provider_type)) = all.into_iter().find(|(m, _)| m.name == name) else {
         return Err(StatusCode::BAD_REQUEST);
     };
-    if !check_provider_configured(&metadata, provider_type) {
+    if !check_provider_configured(&metadata, provider_type)
+        || named_coding_agent_unavailable(&name).await.is_some()
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -2574,6 +2597,20 @@ pub async fn check_provider(
     // SD-18: the person in a `biorouter serve` page proves themselves here as the
     // desktop's person does, so a check of the key they just saved runs with it.
     let proof = biorouter_server::auth::provider_choice_proof(&headers);
+    if parse_profile_selector(&provider).ok().flatten().is_some() {
+        if candidate.is_some() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Save the provider profile before checking its credentials.".into(),
+            ));
+        }
+        if live && !is_provider_choice_proven(&headers) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Checking saved profile credentials requires a person.".into(),
+            ));
+        }
+    }
     if let Some(refusal) = credential_check_refusal(live, candidate.is_some(), &proof) {
         return Err(refusal);
     }

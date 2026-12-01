@@ -935,6 +935,9 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
 
   const getCurrentProviderDisplayName = useCallback(async () => {
     try {
+      if (currentProvider?.includes('@')) {
+        return (await getCurrentModelAndProviderForDisplay()).provider;
+      }
       const currentModelName = (await read('BIOROUTER_MODEL', false)) as string;
       const providerDisplayName = getProviderDisplayName(currentModelName);
       if (providerDisplayName) {
@@ -946,7 +949,7 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
     } catch {
       return '';
     }
-  }, [read, getCurrentModelAndProviderForDisplay]);
+  }, [currentProvider, read, getCurrentModelAndProviderForDisplay]);
 
   const refreshCurrentModelAndProvider = useCallback(async () => {
     const ticket = takeSelectionTicket();

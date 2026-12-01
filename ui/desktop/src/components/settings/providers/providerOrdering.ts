@@ -309,10 +309,14 @@ function institutionalSections(providers: ProviderDetails[]): OrderedProviderSec
  * in the old onboarding stack.
  */
 function commercialSections(providers: ProviderDetails[]): OrderedProviderSection[] {
-  const agents = AI_AGENT_PROVIDER_IDS.map((id) =>
-    providers.find((provider) => provider.name === id)
-  ).filter((provider): provider is ProviderDetails => provider !== undefined);
-  const rest = providers.filter((provider) => !AI_AGENT_PROVIDER_IDS.includes(provider.name));
+  const baseId = (provider: ProviderDetails) => provider.name.split('@', 1)[0];
+  const agents = AI_AGENT_PROVIDER_IDS.flatMap((id) =>
+    pinnedThenAlphabetical(
+      providers.filter((provider) => baseId(provider) === id),
+      [id]
+    )
+  );
+  const rest = providers.filter((provider) => !AI_AGENT_PROVIDER_IDS.includes(baseId(provider)));
 
   const sections: OrderedProviderSection[] = [];
   if (agents.length > 0) {

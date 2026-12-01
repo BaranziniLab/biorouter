@@ -339,6 +339,8 @@ pub struct ClaudeCodeProvider {
     command: PathBuf,
     model: ModelConfig,
     #[serde(skip)]
+    profile_home: Option<PathBuf>,
+    #[serde(skip)]
     name: String,
 }
 
@@ -368,6 +370,7 @@ impl ClaudeCodeProvider {
         Ok(Self {
             command,
             model,
+            profile_home: super::provider_profiles::active_native_home(),
             name: KIND.provider_id().to_string(),
         })
     }
@@ -384,6 +387,7 @@ impl ClaudeCodeProvider {
         Self {
             command,
             model: ModelConfig::new(model).expect("a valid test model"),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         }
     }
@@ -542,6 +546,9 @@ impl ClaudeCodeProvider {
         // `--tools` comment in `base_args`.
         if mcp_config.is_some() {
             cmd.env("ENABLE_TOOL_SEARCH", "true");
+        }
+        if let Some(home) = &self.profile_home {
+            agent_env::select_native_profile(&mut cmd, KIND, home);
         }
 
         cmd.stdin(Stdio::piped())
@@ -1841,7 +1848,12 @@ impl Provider for ClaudeCodeProvider {
     /// Spawns, so it must never be called from `from_env` — see
     /// [`discovery`]'s module header.
     async fn fetch_supported_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
-        let availability = discovery::probe(KIND).await;
+        let availability = match &self.profile_home {
+            Some(home) => {
+                discovery::probe_resolved(KIND, Some(self.command.clone()), Some(home)).await
+            }
+            None => discovery::probe(KIND).await,
+        };
         if !availability.auth.is_subscription() {
             return Err(coding_agent::unavailable_error(KIND, &availability));
         }
@@ -2009,6 +2021,7 @@ mod tests {
         ClaudeCodeProvider {
             command: PathBuf::from("/usr/bin/claude"),
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         }
     }
@@ -2022,6 +2035,28 @@ mod tests {
             provider().supports_tool_calls(),
             "the provider-driven bridge makes macro tools reachable"
         );
+    }
+
+    #[test]
+    fn named_claude_uses_the_profile_config_and_scrubs_inherited_auth_overrides() {
+        let home = tempfile::tempdir().unwrap();
+        let mut provider = provider();
+        provider.profile_home = Some(home.path().to_path_buf());
+        let command = provider.command_for(&provider.model, "SYS", "json", None, None);
+        let envs: std::collections::HashMap<_, _> = command.as_std().get_envs().collect();
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("CLAUDE_CONFIG_DIR")),
+            Some(&Some(home.path().as_os_str()))
+        );
+        for key in [
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+            "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+            "ANTHROPIC_API_KEY_FILE_DESCRIPTOR",
+            "ANTHROPIC_API_KEY",
+        ] {
+            assert_eq!(envs.get(std::ffi::OsStr::new(key)), Some(&None));
+        }
     }
 
     /// The isolation flags are the security boundary, so their presence is pinned
@@ -3250,6 +3285,7 @@ sys.stdin.readline()
         ClaudeCodeProvider {
             command: script.path().to_path_buf(),
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         }
     }
@@ -3648,6 +3684,7 @@ mod cancellation_tests {
         let provider = ClaudeCodeProvider {
             command: script.path().to_path_buf(),
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         };
         let messages = vec![Message::user().with_text("hello")];
@@ -3711,6 +3748,7 @@ mod cancellation_tests {
         let provider = ClaudeCodeProvider {
             command: script.path().to_path_buf(),
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
+            profile_home: None,
             name: KIND.provider_id().to_string(),
         };
         let messages = vec![Message::user().with_text("hello")];

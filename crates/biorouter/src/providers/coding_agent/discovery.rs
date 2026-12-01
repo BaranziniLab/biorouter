@@ -400,16 +400,34 @@ pub fn resolve_configured(kind: CodingAgentKind) -> Option<PathBuf> {
 /// `ANTHROPIC_API_KEY` is exported, so probing with the ambient environment
 /// would describe a credential our own runs will never use.
 pub async fn probe(kind: CodingAgentKind) -> AgentAvailability {
-    let path = resolve_configured(kind);
+    probe_resolved(kind, resolve_configured(kind), None).await
+}
 
+/// Check the saved account of a named CLI profile without spawning a version probe.
+pub async fn probe_native_profile_auth(kind: CodingAgentKind, home: &Path) -> AuthState {
+    match resolve_configured(kind) {
+        Some(exe) => probe_auth(kind, &exe, Some(home)).await,
+        None => AuthState::NotInstalled,
+    }
+}
+
+async fn probe_auth(kind: CodingAgentKind, exe: &Path, home: Option<&Path>) -> AuthState {
+    match kind {
+        CodingAgentKind::ClaudeCode => probe_claude_auth(exe, home).await,
+        CodingAgentKind::Codex => probe_codex_auth(exe, home).await,
+    }
+}
+
+pub(crate) async fn probe_resolved(
+    kind: CodingAgentKind,
+    path: Option<PathBuf>,
+    home: Option<&Path>,
+) -> AgentAvailability {
     let (version, auth) = match &path {
         None => (None, AuthState::NotInstalled),
         Some(exe) => {
-            let version = probe_version(exe).await;
-            let auth = match kind {
-                CodingAgentKind::ClaudeCode => probe_claude_auth(exe).await,
-                CodingAgentKind::Codex => probe_codex_auth(exe).await,
-            };
+            let version = probe_version(exe, home.map(|home| (kind, home))).await;
+            let auth = probe_auth(kind, exe, home).await;
             (version, auth)
         }
     };
@@ -421,7 +439,14 @@ pub async fn probe(kind: CodingAgentKind) -> AgentAvailability {
         path: path.map(|p| p.to_string_lossy().into_owned()),
         version,
         auth,
-        login_command: kind.login_command().to_string(),
+        login_command: if home.is_some() {
+            format!(
+                "biorouter models profile login {}@<alias>",
+                kind.provider_id()
+            )
+        } else {
+            kind.login_command().to_string()
+        },
         install_hint: kind.install_hint().to_string(),
     }
 }
@@ -436,8 +461,15 @@ pub async fn probe_all() -> Vec<AgentAvailability> {
 ///
 /// Returns `None` on spawn failure or timeout — both mean "cannot tell", never
 /// "signed out".
-async fn run_probe(exe: &Path, args: &[&str]) -> Option<std::process::Output> {
+async fn run_probe(
+    exe: &Path,
+    args: &[&str],
+    profile: Option<(CodingAgentKind, &Path)>,
+) -> Option<std::process::Output> {
     let mut cmd = tokio::process::Command::new(exe);
+    if let Some((kind, home)) = profile {
+        super::env::select_native_profile(&mut cmd, kind, home);
+    }
     cmd.args(args)
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
@@ -446,7 +478,14 @@ async fn run_probe(exe: &Path, args: &[&str]) -> Option<std::process::Output> {
     // Give the child the augmented PATH too: `codex` is an npm shim that execs a
     // sibling native binary, so a truncated PATH can break it even when the shim
     // itself resolved.
-    if let Ok(path) = SearchPaths::builder().with_npm().path() {
+    let mut search = SearchPaths::builder().with_npm();
+    if profile.is_some() {
+        search = search.with_node_runtimes();
+        if let Some(dir) = exe.parent() {
+            search = search.with_leading_dir(dir);
+        }
+    }
+    if let Ok(path) = search.path() {
         cmd.env("PATH", path);
     }
     // LAST, after every env write. See the ordering warning on the function.
@@ -468,8 +507,8 @@ async fn run_probe(exe: &Path, args: &[&str]) -> Option<std::process::Output> {
     }
 }
 
-async fn probe_version(exe: &Path) -> Option<String> {
-    let out = run_probe(exe, &["--version"]).await?;
+async fn probe_version(exe: &Path, profile: Option<(CodingAgentKind, &Path)>) -> Option<String> {
+    let out = run_probe(exe, &["--version"], profile).await?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines()
         .next()
@@ -479,8 +518,9 @@ async fn probe_version(exe: &Path) -> Option<String> {
 
 /// `claude auth status` emits JSON on stdout by default (there is a `--text`
 /// flag for humans), so this is a parse and not a scrape.
-async fn probe_claude_auth(exe: &Path) -> AuthState {
-    let Some(out) = run_probe(exe, &["auth", "status"]).await else {
+async fn probe_claude_auth(exe: &Path, home: Option<&Path>) -> AuthState {
+    let profile = home.map(|home| (CodingAgentKind::ClaudeCode, home));
+    let Some(out) = run_probe(exe, &["auth", "status"], profile).await else {
         return AuthState::Indeterminate {
             detail: "could not run `claude auth status`".into(),
         };
@@ -517,12 +557,21 @@ fn parse_claude_auth(stdout: &[u8], exit_code: Option<i32>) -> AuthState {
 /// Ask the CLI first: authentication can live in a keyring, and an old auth file
 /// is not evidence that the current CLI can use it. Never forward probe output:
 /// API-key status and wrapper failures can contain credentials.
-async fn probe_codex_auth(exe: &Path) -> AuthState {
-    probe_codex_auth_in_home(exe, &codex_home()).await
+async fn probe_codex_auth(exe: &Path, profile: Option<&Path>) -> AuthState {
+    if let Some(home) = profile {
+        let Ok(isolated) = super::super::codex::isolated_codex_home(home) else {
+            return AuthState::Indeterminate {
+                detail: "Could not isolate the selected Codex profile's saved sign-in.".into(),
+            };
+        };
+        return probe_codex_auth_in_home(exe, isolated.path(), true).await;
+    }
+    probe_codex_auth_in_home(exe, &codex_home(), false).await
 }
 
-async fn probe_codex_auth_in_home(exe: &Path, home: &Path) -> AuthState {
-    let Some(out) = run_probe(exe, &["login", "status"]).await else {
+async fn probe_codex_auth_in_home(exe: &Path, home: &Path, named: bool) -> AuthState {
+    let profile = named.then_some((CodingAgentKind::Codex, home));
+    let Some(out) = run_probe(exe, &["login", "status"], profile).await else {
         return AuthState::Indeterminate {
             detail: "Codex did not finish checking its sign-in status. Check the command path and try again.".into(),
         };
@@ -664,23 +713,67 @@ mod tests {
         std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
         write_cli("echo 'Not logged in' >&2; exit 1");
         assert_eq!(
-            probe_codex_auth_in_home(&exe, home.path()).await,
+            probe_codex_auth_in_home(&exe, home.path(), false).await,
             AuthState::SignedOut
         );
         write_cli("echo 'Logged in using ChatGPT' >&2");
-        assert!(probe_codex_auth_in_home(&exe, home.path())
+        assert!(probe_codex_auth_in_home(&exe, home.path(), false)
             .await
             .is_subscription());
         std::fs::remove_file(home.path().join("auth.json")).unwrap();
         assert!(matches!(
-            probe_codex_auth_in_home(&exe, home.path()).await,
+            probe_codex_auth_in_home(&exe, home.path(), false).await,
             AuthState::Indeterminate { .. }
         ));
         std::fs::remove_file(&exe).unwrap();
         assert!(matches!(
-            probe_codex_auth_in_home(&exe, home.path()).await,
+            probe_codex_auth_in_home(&exe, home.path(), false).await,
             AuthState::Indeterminate { .. }
         ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn named_codex_probe_uses_file_auth_without_the_profile_config() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let exe = home.path().join("fake-codex");
+        std::fs::write(home.path().join("config.toml"), "model = 'personal'").unwrap();
+        std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+        std::fs::write(
+            &exe,
+            r#"#!/bin/sh
+test "$1" = "-c" && test "$2" = 'cli_auth_credentials_store="file"' || exit 2
+if test "$3" = "--version"; then
+    touch "$0.version"
+    echo "codex test"
+    exit 0
+fi
+test "$3" = "login" && test "$4" = "status" || exit 2
+test ! -f "$CODEX_HOME/config.toml" || exit 2
+if test -f "$CODEX_HOME/auth.json"; then
+    echo 'Logged in using ChatGPT'
+else
+    echo 'Not logged in' >&2
+    exit 1
+fi
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let availability =
+            probe_resolved(CodingAgentKind::Codex, Some(exe.clone()), Some(home.path())).await;
+        assert!(availability.is_ready());
+        assert_eq!(availability.version.as_deref(), Some("codex test"));
+
+        let version_marker = exe.with_extension("version");
+        std::fs::remove_file(&version_marker).unwrap();
+        std::fs::remove_file(home.path().join("auth.json")).unwrap();
+        let auth = probe_auth(CodingAgentKind::Codex, &exe, Some(home.path())).await;
+        assert_eq!(auth, AuthState::SignedOut);
+        assert!(!version_marker.exists());
     }
 
     /// The ids are the pricing keys. Spelled out as a literal assertion because

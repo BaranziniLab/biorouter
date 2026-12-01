@@ -6,7 +6,7 @@ use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_yaml::Mapping;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -52,6 +52,17 @@ where
     CONFIG_OVERRIDES.scope(overrides, fut).await
 }
 
+const PROFILE_SECRET_PREFIX: &str = "__BIOROUTER_PROVIDER_PROFILE_";
+
+pub fn is_reserved_profile_key(key: &str) -> bool {
+    key.get(..PROFILE_SECRET_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PROFILE_SECRET_PREFIX))
+}
+
+fn profile_secret_key(id: uuid::Uuid) -> String {
+    format!("{PROFILE_SECRET_PREFIX}{id}")
+}
+
 const KEYRING_SERVICE: &str = "biorouter";
 const KEYRING_USERNAME: &str = "secrets";
 pub const CONFIG_YAML_NAME: &str = "config.yaml";
@@ -95,6 +106,8 @@ pub enum ConfigError {
     /// update and its commit, so the update was not written.
     #[error("The saved provider changed while its credentials were being checked")]
     StaleProviderState,
+    #[error("Change the default or worker provider before deleting this profile")]
+    ProviderProfileInUse,
     /// A save failed and what was saved before it could not be put back and
     /// confirmed. Says nothing about the values involved.
     #[error("The save failed and the previously saved state could not be confirmed")]
@@ -307,12 +320,39 @@ struct DefinitionChange<'a> {
     path: &'a Path,
     expected: Option<&'a [u8]>,
     replacement: Option<&'a [u8]>,
+    profile: bool,
 }
 
-struct SavedSecretChange<'a> {
-    key: &'a str,
-    expected: Option<&'a Value>,
-    replacement: Option<Value>,
+impl DefinitionChange<'_> {
+    fn write(&self) -> Result<(), ConfigError> {
+        match self.replacement {
+            Some(contents) if self.profile => {
+                let parent = self.path.parent().expect("profile definition has a parent");
+                let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+                staged.write_all(contents)?;
+                staged.as_file().sync_all()?;
+                retry_while_transiently_unavailable(|| std::fs::rename(staged.path(), self.path))?;
+            }
+            Some(contents) => {
+                if let Some(parent) = self.path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(self.path, contents)?;
+            }
+            None if self.profile => std::fs::remove_file(self.path)?,
+            None => {}
+        }
+        Ok(())
+    }
+}
+
+enum SecretChange<'a> {
+    Replace {
+        key: &'a str,
+        expected: Option<&'a Value>,
+        replacement: Option<Value>,
+    },
+    MergeProfile(&'a str, BTreeMap<String, String>),
 }
 
 /// The secret store as one saved-state commit found it, before writing.
@@ -1882,6 +1922,12 @@ impl Config {
     }
 
     pub fn all_secrets(&self) -> Result<HashMap<String, Value>, ConfigError> {
+        let mut values = self.all_secrets_including_profiles()?;
+        values.retain(|key, _| !is_reserved_profile_key(key));
+        Ok(values)
+    }
+
+    fn all_secrets_including_profiles(&self) -> Result<HashMap<String, Value>, ConfigError> {
         // Plaintext secrets.yaml stays uncached so hand edits are picked up
         // immediately; reading it is cheap and never prompts.
         if matches!(self.secrets, SecretStorage::File { .. }) {
@@ -2024,6 +2070,9 @@ impl Config {
     /// matters.
     pub fn get_param<T: for<'de> Deserialize<'de>>(&self, key: &str) -> Result<T, ConfigError> {
         let env_key = key.to_uppercase();
+        if let Some(value) = crate::providers::provider_profiles::scoped_value(&env_key, false) {
+            return Self::deserialize_profile_value(key, value);
+        }
         // A task-local override (set during provider auto-detection) wins over
         // both env and the config file, but only within the probing task.
         if let Some(val) = override_lookup(&env_key) {
@@ -2238,6 +2287,12 @@ impl Config {
     /// - There is an error accessing the keyring
     pub fn get_secret<T: for<'de> Deserialize<'de>>(&self, key: &str) -> Result<T, ConfigError> {
         let env_key = key.to_uppercase();
+        if is_reserved_profile_key(key) {
+            return Err(ConfigError::NotFound(key.to_string()));
+        }
+        if let Some(value) = crate::providers::provider_profiles::scoped_value(&env_key, true) {
+            return Self::deserialize_profile_value(key, value);
+        }
         // A task-local override (set during provider auto-detection) wins over
         // both env and the keyring, but only within the probing task — see
         // `with_config_overrides`. This avoids mutating the process environment
@@ -2260,6 +2315,19 @@ impl Config {
             .and_then(|v| Ok(serde_json::from_value(v.clone())?))
     }
 
+    fn deserialize_profile_value<T: for<'de> Deserialize<'de>>(
+        key: &str,
+        value: Option<String>,
+    ) -> Result<T, ConfigError> {
+        let value = value.ok_or_else(|| ConfigError::NotFound(key.to_string()))?;
+        serde_json::from_value(Value::String(value.clone()))
+            .or_else(|_| {
+                Self::parse_env_value(&value)
+                    .and_then(|value| serde_json::from_value(value).map_err(Into::into))
+            })
+            .map_err(|_| ConfigError::DeserializeError(key.to_string()))
+    }
+
     /// Get secrets. If primary is in env, use env for all keys. Otherwise use secret storage.
     pub fn get_secrets(
         &self,
@@ -2271,6 +2339,12 @@ impl Config {
         let use_env = !use_overrides && env::var(&primary_env_key).is_ok();
         let get_value = |key: &str| -> Result<String, ConfigError> {
             let env_key = key.to_uppercase();
+            if is_reserved_profile_key(key) {
+                return Err(ConfigError::NotFound(key.to_string()));
+            }
+            if let Some(value) = crate::providers::provider_profiles::scoped_value(&env_key, true) {
+                return value.ok_or_else(|| ConfigError::NotFound(key.to_string()));
+            }
             if use_overrides {
                 // An override is read here as `get_secret` reads it: a JSON
                 // string literal gives up its quotes. `/config/check_provider`
@@ -2316,7 +2390,7 @@ impl Config {
         replacement_definition: Option<&[u8]>,
         secret: Option<(&str, &str)>,
     ) -> Result<(), ConfigError> {
-        let secret = secret.map(|(key, value)| SavedSecretChange {
+        let secret = secret.map(|(key, value)| SecretChange::Replace {
             key,
             expected: None,
             replacement: Some(Value::String(value.to_string())),
@@ -2326,10 +2400,114 @@ impl Config {
                 path: definition_path,
                 expected: expected_definition,
                 replacement: replacement_definition,
+                profile: false,
             }),
             secret,
         )
         .map(|_| ())
+    }
+
+    pub(crate) fn read_profile_credentials(
+        &self,
+        id: uuid::Uuid,
+    ) -> Result<BTreeMap<String, String>, ConfigError> {
+        let _secrets_read = self.secrets_read.lock().unwrap_or_else(|e| e.into_inner());
+        let mut values: HashMap<String, Value> = match &self.secrets {
+            SecretStorage::File { path } => SavedFile::read(path)?.secret_values()?,
+            SecretStorage::Keyring { service } => match self.keyring_read_blob(service) {
+                Ok(blob) => serde_json::from_str(&blob)?,
+                Err(keyring::Error::NoEntry) => HashMap::new(),
+                Err(error) if self.is_keyring_availability_error(&error.to_string()) => {
+                    SavedFile::read(&Self::secrets_file_path())?.secret_values()?
+                }
+                Err(error) => return Err(error.into()),
+            },
+        };
+        values
+            .remove(&profile_secret_key(id))
+            .map(serde_json::from_value)
+            .transpose()
+            .map(|values| values.unwrap_or_default())
+            .map_err(Into::into)
+    }
+
+    fn is_provider_default(&self, selector: &str) -> Result<bool, ConfigError> {
+        let saved_file = SavedFile::read(&self.config_path)?;
+        let saved: Option<Mapping> = saved_file
+            .bytes()
+            .map(serde_yaml::from_slice)
+            .transpose()?
+            .flatten();
+        Ok([
+            "BIOROUTER_PROVIDER",
+            crate::agents::default_worker::WORKER_PROVIDER_KEY,
+        ]
+        .into_iter()
+        .any(|key| {
+            saved
+                .as_ref()
+                .and_then(|saved| saved.get(key))
+                .and_then(serde_yaml::Value::as_str)
+                == Some(selector)
+                || env::var(key)
+                    .ok()
+                    .and_then(|value| Self::parse_env_value(&value).ok())
+                    .is_some_and(|value| value.as_str() == Some(selector))
+        }))
+    }
+
+    pub(crate) fn commit_profile(
+        &self,
+        path: &Path,
+        expected: Option<&[u8]>,
+        replacement: Option<&[u8]>,
+        id: uuid::Uuid,
+        credentials: BTreeMap<String, String>,
+        has_saved_credentials: bool,
+    ) -> Result<(), ConfigError> {
+        let key = profile_secret_key(id);
+        let secret = if replacement.is_none() && has_saved_credentials {
+            Some(SecretChange::Replace {
+                key: &key,
+                expected: None,
+                replacement: None,
+            })
+        } else if credentials.is_empty() {
+            None
+        } else {
+            Some(SecretChange::MergeProfile(&key, credentials))
+        };
+        self.commit_saved_state(
+            Some(DefinitionChange {
+                path,
+                expected,
+                replacement,
+                profile: true,
+            }),
+            secret,
+        )
+        .map(|_| ())
+    }
+
+    fn snapshot_provider_definition(
+        &self,
+        change: &DefinitionChange<'_>,
+    ) -> Result<SavedFile, ConfigError> {
+        let saved = SavedFile::read(change.path)?;
+        if saved.bytes() != change.expected {
+            return Err(ConfigError::StaleProviderState);
+        }
+        if change.profile && change.replacement.is_none() {
+            let selector = change
+                .path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .expect("profile definition uses an ASCII selector");
+            if self.is_provider_default(selector)? {
+                return Err(ConfigError::ProviderProfileInUse);
+            }
+        }
+        Ok(saved)
     }
 
     /// Write an optional custom-provider definition and an optional secret, and
@@ -2356,34 +2534,15 @@ impl Config {
     fn commit_saved_state(
         &self,
         definition: Option<DefinitionChange<'_>>,
-        secret: Option<SavedSecretChange<'_>>,
+        secret: Option<SecretChange<'_>>,
     ) -> Result<Option<Value>, ConfigError> {
         let _guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
 
-        let saved_definition = match &definition {
-            Some(change) => {
-                let saved = SavedFile::read(change.path)?;
-                if saved.bytes() != change.expected {
-                    return Err(ConfigError::StaleProviderState);
-                }
-                Some(saved)
-            }
-            None => None,
-        };
-        let write_definition = || -> Result<(), ConfigError> {
-            if let Some(DefinitionChange {
-                path,
-                replacement: Some(contents),
-                ..
-            }) = &definition
-            {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::write(path, contents)?;
-            }
-            Ok(())
-        };
+        let saved_definition = definition
+            .as_ref()
+            .map(|change| self.snapshot_provider_definition(change))
+            .transpose()?;
+        let write_definition = || definition.as_ref().map_or(Ok(()), DefinitionChange::write);
         let restore_definition = || match (&definition, &saved_definition) {
             (Some(change), Some(saved)) => saved.restore(change.path, false),
             _ => true,
@@ -2405,26 +2564,42 @@ impl Config {
             }
             SavedSecrets::Keyring(entries) => Self::keyring_entries_values(entries)?,
         };
-        if secret
-            .expected
-            .is_some_and(|expected| values.get(secret.key) != Some(expected))
-        {
-            return Ok(None);
-        }
-        let previous = match secret.replacement {
-            Some(value) => values.insert(secret.key.to_string(), value),
-            None => values.remove(secret.key),
+        let previous = match secret {
+            SecretChange::Replace {
+                key,
+                expected,
+                replacement,
+            } => {
+                if expected.is_some_and(|expected| values.get(key) != Some(expected)) {
+                    return Ok(None);
+                }
+                match replacement {
+                    Some(value) => values.insert(key.to_string(), value),
+                    None => values.remove(key),
+                }
+            }
+            SecretChange::MergeProfile(key, patch) => {
+                let mut credentials: BTreeMap<String, String> = values
+                    .get(key)
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()?
+                    .unwrap_or_default();
+                credentials.extend(patch);
+                values.insert(key.to_string(), serde_json::to_value(credentials)?)
+            }
         };
 
         // The fallback file as it was just before this commit wrote it, if it did.
         let mut fallback_before: Option<SavedFile> = None;
+        let profile_change = definition.as_ref().is_some_and(|change| change.profile);
         let mut secret_write_started = false;
         let committed = write_definition().and_then(|()| {
             secret_write_started = true;
-            self.write_secret_values(&snapshot, &values, &mut fallback_before)
+            self.write_secret_values(&snapshot, &values, &mut fallback_before, !profile_change)
         });
         if committed.is_ok() {
-            if fallback_before.is_some() {
+            if fallback_before.is_some() && !profile_change {
                 Self::select_file_storage_for_future_defaults();
             }
             *self.secrets_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(values);
@@ -2475,6 +2650,7 @@ impl Config {
         snapshot: &SavedSecrets,
         values: &HashMap<String, Value>,
         fallback_before: &mut Option<SavedFile>,
+        allow_keyring_write_fallback: bool,
     ) -> Result<(), ConfigError> {
         let write_fallback = |fallback_before: &mut Option<SavedFile>,
                               saved: SavedFile|
@@ -2498,7 +2674,10 @@ impl Config {
             (SecretStorage::Keyring { service }, _) => {
                 match self.keyring_write_blob(service, &serde_json::to_string(values)?) {
                     Ok(()) => Ok(()),
-                    Err(error) if self.is_keyring_availability_error(&error.to_string()) => {
+                    Err(error)
+                        if allow_keyring_write_fallback
+                            && self.is_keyring_availability_error(&error.to_string()) =>
+                    {
                         write_fallback(
                             fallback_before,
                             SavedFile::read(&Self::secrets_file_path())?,
@@ -2663,6 +2842,9 @@ impl Config {
     {
         // Serialized before anything is read or written, so a value that cannot
         // be serialized changes nothing.
+        if is_reserved_profile_key(key) {
+            return Err(ConfigError::NotFound(key.to_string()));
+        }
         let value = serde_json::to_value(value)?;
         self.replace_saved_secret(key, value).map(|_| ())
     }
@@ -2674,7 +2856,7 @@ impl Config {
     ) -> Result<Option<Value>, ConfigError> {
         self.commit_saved_state(
             None,
-            Some(SavedSecretChange {
+            Some(SecretChange::Replace {
                 key,
                 expected: None,
                 replacement: Some(replacement),
@@ -2691,7 +2873,7 @@ impl Config {
     ) -> Result<(), ConfigError> {
         self.commit_saved_state(
             None,
-            Some(SavedSecretChange {
+            Some(SecretChange::Replace {
                 key,
                 expected: Some(written),
                 replacement: previous,
@@ -2711,13 +2893,18 @@ impl Config {
     /// - There is an error accessing the keyring
     /// - There is an error serializing the remaining values
     pub fn delete_secret(&self, key: &str) -> Result<(), ConfigError> {
-        // Lock before reading to prevent race condition.
-        let _guard = self.guard.lock().unwrap();
-
-        let mut values = self.all_secrets()?;
-        values.remove(key);
-
-        self.persist_secrets(&values)
+        if is_reserved_profile_key(key) {
+            return Err(ConfigError::NotFound(key.to_string()));
+        }
+        self.commit_saved_state(
+            None,
+            Some(SecretChange::Replace {
+                key,
+                expected: None,
+                replacement: None,
+            }),
+        )
+        .map(|_| ())
     }
 
     /// Review or delete only an installed extension's unshared saved credentials.
@@ -2747,8 +2934,14 @@ impl Config {
         // Another process may have saved credentials since this daemon loaded
         // its cache. Preserve those values in the read-modify-write operation.
         self.invalidate_secrets_cache();
-        let mut secrets = self.all_secrets()?;
-        let review = super::extension_credentials::review(name, &config, &secrets, &provider_keys)?;
+        let mut secrets = self.all_secrets_including_profiles()?;
+        let mut visible_secrets: HashMap<String, Value> = secrets
+            .iter()
+            .filter(|(key, _)| !is_reserved_profile_key(key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let review =
+            super::extension_credentials::review(name, &config, &visible_secrets, &provider_keys)?;
         if let Some(keys) = delete_keys {
             for key in keys {
                 let credential =
@@ -2765,12 +2958,13 @@ impl Config {
             let mut changed = false;
             for key in keys {
                 changed |= secrets.remove(key).is_some();
+                visible_secrets.remove(key);
             }
             if changed {
                 self.persist_secrets(&secrets)?;
             }
         }
-        super::extension_credentials::review(name, &config, &secrets, &provider_keys)
+        super::extension_credentials::review(name, &config, &visible_secrets, &provider_keys)
     }
 
     /// Write the full secrets map to the active backend and keep the

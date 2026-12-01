@@ -154,6 +154,44 @@ biorouter models decision pull
 biorouter models decision pull clef-flash:latest
 ```
 
+### Provider profiles
+
+Use a `provider@alias` wherever Biorouter takes a provider name. These commands create two
+Versa account profiles and choose one as the terminal or desktop default.
+
+```bash
+biorouter models profile set versa_azure@research
+biorouter models profile set versa_azure@lab
+biorouter models profile list
+biorouter models list versa_azure@lab
+biorouter models set --provider versa_azure@lab --model gpt-5.6-sol-2026-07-09
+```
+
+The terminal setup prompts conceal API keys. For deployment scripts, `models profile set
+<provider@alias> --stdin` reads a JSON object of provider configuration keys and string values.
+Credential fields are written to the configured credential store. Save profiles for the OS user
+and Biorouter configuration root the daemon runs under. The desktop and served settings use
+the same profile store, and the model picker shows profiles by their aliases.
+
+Update an existing alias to rotate a credential for that account. Give another account its own
+alias so both remain selectable and each chat keeps its account choice.
+
+Claude Code and Codex use their vendor sign-in in a profile-specific account directory.
+
+```bash
+biorouter models profile set claude_code@work
+biorouter models profile login claude_code@work
+biorouter models profile exec claude_code@work
+
+biorouter models profile set codex@personal
+biorouter models profile login codex@personal
+biorouter models profile exec codex@personal -- --help
+```
+
+Use `biorouter models profile remove <provider@alias>` to remove a profile. If a chat needs a
+removed profile, choose an account for the chat before continuing. Local model providers such
+as Ollama and Llama Server are selected by their provider and model names.
+
 `models local` works on the shared model store directly, so it needs no running app or daemon.
 `local list` labels each downloaded model with the copy Llama Server would start from: the
 Hugging Face cache first, then a GGUF pulled into Ollama. `local pull` resolves a name the way a

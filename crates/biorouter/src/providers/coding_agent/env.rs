@@ -27,7 +27,10 @@
 //! what has to go. Two different policies, so two different functions. Both are
 //! applied, and the ordering matters — see [`configure_subscription_child`].
 
+use std::path::Path;
 use tokio::process::Command;
+
+use super::CodingAgentKind;
 
 /// Credentials that would divert a coding-agent CLI off the user's subscription.
 ///
@@ -122,6 +125,30 @@ pub fn configure_subscription_child(command: &mut Command) -> &mut Command {
     scrub_diverting_credentials(command);
     crate::subprocess::prepare_agent_child_command(command);
     command
+}
+
+pub(crate) fn select_native_profile(command: &mut Command, kind: CodingAgentKind, home: &Path) {
+    match kind {
+        CodingAgentKind::ClaudeCode => {
+            command
+                .env("CLAUDE_CONFIG_DIR", home)
+                .env_remove("ANTHROPIC_CUSTOM_HEADERS")
+                .env_remove("ANTHROPIC_PROFILE")
+                .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
+                .env_remove("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")
+                .env_remove("CLAUDE_CODE_OAUTH_REFRESH_TOKEN")
+                .env_remove("CLAUDE_CODE_OAUTH_SCOPES")
+                .env_remove("CLAUDE_CODE_SESSION_ACCESS_TOKEN")
+                .env_remove("CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR")
+                .env_remove("ANTHROPIC_API_KEY_FILE_DESCRIPTOR");
+        }
+        CodingAgentKind::Codex => {
+            command
+                .env("CODEX_HOME", home)
+                .arg("-c")
+                .arg(r#"cli_auth_credentials_store="file""#);
+        }
+    }
 }
 
 #[cfg(test)]

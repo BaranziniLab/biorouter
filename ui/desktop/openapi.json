@@ -2042,6 +2042,147 @@
         }
       }
     },
+    "/config/provider_profiles": {
+      "get": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "list_provider_profiles",
+        "responses": {
+          "200": {
+            "description": "Provider accounts and supported providers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderProfiles"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "upsert_provider_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertProviderProfile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved account with redacted credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid profile or field",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "This action requires a person",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The profile changed during the update",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/provider_profiles/{provider}/{alias}": {
+      "delete": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "delete_provider_profile",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "Base provider ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "alias",
+            "in": "path",
+            "description": "Account alias",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Provider account removed"
+          },
+          "403": {
+            "description": "This action requires a person",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The profile does not exist",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The profile is in use as the default",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/config/provider_setup": {
       "get": {
         "tags": [
@@ -26978,6 +27119,82 @@
           }
         }
       },
+      "ProviderProfile": {
+        "type": "object",
+        "required": [
+          "provider",
+          "alias",
+          "selector",
+          "settings",
+          "configured_secrets"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "configured_secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "selector": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ProviderProfileProvider": {
+        "type": "object",
+        "required": [
+          "provider",
+          "config_keys",
+          "native"
+        ],
+        "properties": {
+          "config_keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigKey"
+            }
+          },
+          "native": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          }
+        }
+      },
+      "ProviderProfiles": {
+        "type": "object",
+        "required": [
+          "profiles",
+          "providers"
+        ],
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderProfile"
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderProfileProvider"
+            }
+          }
+        }
+      },
       "ProviderSetupAccess": {
         "type": "object",
         "description": "What `GET /config/provider_setup` answers: may the caller choose providers\nand models on this daemon, and if not, why (SD-18).",
@@ -32300,6 +32517,29 @@
             }
           }
         }
+      },
+      "UpsertProviderProfile": {
+        "type": "object",
+        "required": [
+          "provider",
+          "alias",
+          "values"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "UsageGroup": {
         "type": "string",
