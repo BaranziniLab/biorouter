@@ -257,7 +257,7 @@ test('the gptragent row records the rename the map holds, and changes nothing el
   assert.equal(row.release.asset, 'gptragent.brxt');
   assert.match(row.release.tag, /^v\d+\.\d+\.\d+$/);
   assert.match(row.release.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, 1);
+  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length);
   assert.equal(CATALOGS.extensions.items.some((r) => r.id === 'gptr'), false, 'no gptr row before the turn-on pull request');
   assert.equal(REGISTRY.extensions.some((e) => e.id === 'gptr' || e.extension_name === 'gptr'), false);
 });
@@ -287,29 +287,29 @@ test('mutant caught: a renamed row without the new id in aliases', () => {
 
 test('mutant caught: a row that claims a rename the map lacks', () => {
   const c = clone(CATALOGS);
-  ext(c, 'cdwagent').renamed_locally_to = 'cdw';
-  ext(c, 'cdwagent').aliases.push('cdw');
+  ext(c, 'bioroffice').renamed_locally_to = 'bioroffice-fixture-id';
+  ext(c, 'bioroffice').aliases.push('bioroffice-fixture-id');
   const res = check({ catalogs: c });
-  assert.ok(fails(res, 'rename', 'unmapped:cdwagent'));
-  assert.equal(fails(res, 'rename', 'renamed-to:cdwagent'), false);
+  assert.ok(fails(res, 'rename', 'unmapped:bioroffice'));
+  assert.equal(fails(res, 'rename', 'renamed-to:bioroffice'), false);
 });
 
 test('mutant caught: the map renames a row the catalog does not record (the map gains a row)', () => {
-  const res = check({ renames: [...RENAMES, { from: 'spokeagent', to: 'spoke' }] });
-  assert.ok(fails(res, 'rename', 'renamed-to:spokeagent'));
-  assert.ok(fails(res, 'rename', 'alias:spokeagent'));
+  const res = check({ renames: [...RENAMES, { from: 'bioroffice', to: 'bioroffice-fixture-id' }] });
+  assert.ok(fails(res, 'rename', 'renamed-to:bioroffice'));
+  assert.ok(fails(res, 'rename', 'alias:bioroffice'));
 });
 
 test('a rename whose old id is a row\'s manifest_name, not its id, is held to the row too', () => {
-  const renames = [...RENAMES, { from: 'spokekg', to: 'spoke' }];
+  const renames = [...RENAMES, { from: 'bioroffice-fixture-manifest', to: 'bioroffice-fixture-id' }];
   const c = clone(CATALOGS);
-  ext(c, 'spokeagent').manifest_name = 'spokekg';
+  ext(c, 'bioroffice').manifest_name = 'bioroffice-fixture-manifest';
   const res = check({ catalogs: c, renames });
-  assert.ok(fails(res, 'rename', 'renamed-to:spokeagent'));
-  assert.ok(fails(res, 'rename', 'alias:spokeagent'));
+  assert.ok(fails(res, 'rename', 'renamed-to:bioroffice'));
+  assert.ok(fails(res, 'rename', 'alias:bioroffice'));
   // Recorded on the row, the same rename passes.
-  ext(c, 'spokeagent').renamed_locally_to = 'spoke';
-  ext(c, 'spokeagent').aliases.push('spoke');
+  ext(c, 'bioroffice').renamed_locally_to = 'bioroffice-fixture-id';
+  ext(c, 'bioroffice').aliases.push('bioroffice-fixture-id');
   assert.deepEqual(check({ catalogs: c, renames }).errors.filter((e) => e.rule === 'rename'), []);
 });
 

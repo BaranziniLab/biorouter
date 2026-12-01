@@ -2535,13 +2535,14 @@ mechanism that used to be claimed here no longer exists.
    `crates/biorouter/src/privacy/registry_private.rs` changing too.
 2. **The private set is a closed list** (`EXPECTED_PRIVATE_EXTENSIONS` in
    `landing/scripts/build-registry.mjs`, Task 54). The generator hard-fails unless the catalog's
-   private set is exactly `{cdwagent, ucsfomopagent}` with exactly the affiliation each is recorded
+   private set contains precisely the approved ids with the affiliation each is recorded
    under — checked in all three directions, so an extra private card, a missing one, and a
    re-affiliated one are each a named failure. A card therefore **cannot make itself private**:
    doing so takes two edits, the list and the page, and the second is what makes somebody review the
    first.
-   A renamed private extension keeps both ids in the set (`gptr` and `gptragent` since 2026-11-28):
-   the generator emits the new id from `crates/biorouter/src/config/extension_renames.json` with the
+   The set includes both ids for each private extension. The UCSF pairs are `cdwagent` and `cdw`,
+   and `ucsfomopagent` and `ucsfomop`. The unaffiliated pair is `gptragent` and `gptr`.
+   The generator emits the new id from `crates/biorouter/src/config/extension_renames.json` with the
    card's affiliation, so a lookup that misses the rename loses routing, never the tier. A build
    older than the rename, which knows only `gptragent`, classifies the moved entry by a provenance
    record keyed `gptr` that names the registry id `gptragent`; a local install, which records no

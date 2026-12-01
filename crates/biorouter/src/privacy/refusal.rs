@@ -1674,6 +1674,59 @@ mod tests {
         assert!(text.contains("'versa_azure'"), "{text}");
     }
 
+    fn extension_identifiers(message: &str) -> impl Iterator<Item = &str> {
+        message.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+    }
+
+    fn disclosed_other_private_extension(message: &str, requested: &str) -> Option<&'static str> {
+        crate::privacy::private_extension_ids()
+            .filter(|id| *id != requested)
+            .find(|id| extension_identifiers(message).any(|name| name.eq_ignore_ascii_case(id)))
+    }
+
+    fn assert_only_requested_private_extension(message: &str, requested: &str) {
+        assert!(
+            extension_identifiers(message).any(|name| name == requested),
+            "the caller's own extension must be named: {message}"
+        );
+        if let Some(other) = disclosed_other_private_extension(message, requested) {
+            panic!("refusal leaked the classification of {other}: {message}");
+        }
+    }
+
+    #[test]
+    fn private_refusal_disclosure_checks_complete_identifiers() {
+        for (requested, message, expected) in [
+            (
+                "ucsfomopagent",
+                "`ucsfomopagent` and `ucsfomop`",
+                Some("ucsfomop"),
+            ),
+            (
+                "ucsfomop",
+                "`ucsfomop` and `ucsfomopagent`",
+                Some("ucsfomopagent"),
+            ),
+            (
+                "ucsfomopagent",
+                "`ucsfomopagent` and `cdwagent`",
+                Some("cdwagent"),
+            ),
+            (
+                "ucsfomopagent",
+                "`ucsfomopagent` and `UCSFOMOP`",
+                Some("ucsfomop"),
+            ),
+            ("ucsfomopagent", "`ucsfomopagent`", None),
+        ] {
+            assert_eq!(
+                disclosed_other_private_extension(message, requested),
+                expected,
+                "{message}"
+            );
+        }
+    }
+
     #[test]
     fn a_refusal_names_nothing_the_caller_did_not_ask_for() {
         // R10's disclosure bound. A refusal that says "pick versa_azure instead"
@@ -1705,16 +1758,7 @@ mod tests {
             name: "ucsfomopagent".into(),
         }
         .to_string();
-        for other in crate::privacy::private_extension_ids().filter(|id| *id != "ucsfomopagent") {
-            assert!(
-                !msg.contains(other),
-                "refusal leaked the classification of {other}"
-            );
-        }
-        assert!(
-            msg.contains("ucsfomopagent"),
-            "the caller's own name may be named"
-        );
+        assert_only_requested_private_extension(&msg, "ucsfomopagent");
     }
 
     /// Task 48's refusal, under the same two rules as its siblings: it carries
@@ -1752,12 +1796,7 @@ mod tests {
         // R10's disclosure bound: the message says nothing about any other
         // extension's classification. Taken from the generator, so it cannot go
         // quietly vacuous when the set changes.
-        for other in crate::privacy::private_extension_ids().filter(|id| *id != "ucsfomopagent") {
-            assert!(
-                !msg.contains(other),
-                "refusal leaked the classification of {other}"
-            );
-        }
+        assert_only_requested_private_extension(&msg, "ucsfomopagent");
 
         // Deterministic: a model that sees a different string on retry concludes
         // the refusal is transient and loops.
