@@ -8825,8 +8825,12 @@ function buildApplicationMenu() {
               },
               {
                 label: 'Check for Dependencies…',
-                click() {
-                  triggerDependencyCheck();
+                click(_item, browserWindow) {
+                  const target =
+                    browserWindow instanceof BrowserWindow
+                      ? browserWindow
+                      : BrowserWindow.getFocusedWindow();
+                  if (target) void triggerDependencyCheck(target);
                 },
               },
               {

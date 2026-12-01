@@ -210,7 +210,14 @@ describe('the startup prompt while dictating', () => {
     });
 
     renderComposer({}, true);
-    await record();
+    act(() => {
+      emit(checkResults('Before capture'));
+      fireEvent.pointerDown(mic(), { button: 0 });
+    });
+    await settle();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    act(() => captures[0].live());
+    act(() => captures[0].speak(1));
     expect(mic()).toHaveAttribute('data-dictation-phase', 'recording');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

@@ -9,7 +9,14 @@
  * again (user may have installed things in the meantime).
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from 'react';
 import { Button } from './ui/button';
 import { Spinner } from './ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
@@ -176,8 +183,9 @@ export default function DependencySetupModal() {
   const [deps, setDeps] = useState<DepState[]>([]);
   const [visible, setVisible] = useState(false);
   const dictating = useSyncExternalStore(subscribeDictationRunning, isDictationRunning);
-  const pendingDeps = useRef<DepState[] | null>(null);
-  const pendingCli = useRef<CliStatus | null>(null);
+  const [pendingDeps, setPendingDeps] = useState<DepState[] | null>(null);
+  const [pendingCli, setPendingCli] = useState<CliStatus | null>(null);
+  const cliRequest = useRef(0);
   const outputRefs = useRef<Record<string, HTMLDivElement | null>>({});
   // `dep:install` returns as soon as the child is SPAWNED — completion arrives
   // later as a push event. "Install all" has to wait on the event, or every
@@ -213,55 +221,56 @@ export default function DependencySetupModal() {
   const [cliError, setCliError] = useState('');
   const [cliCommand, setCliCommand] = useState<string | undefined>(undefined);
 
-  const showPendingPrompts = useCallback(() => {
-    if (isDictationRunning()) return;
-    const missing = pendingDeps.current;
-    pendingDeps.current = null;
-    if (missing?.length) {
-      setDeps(missing);
-      setVisible(true);
+  // Recheck at commit: a press can start dictation after the result arrived but before React
+  // processes it. An automatic scrim would then cover the composer's Stop button.
+  useLayoutEffect(() => {
+    if (dictating || isDictationRunning()) return;
+    if (pendingDeps) {
+      setPendingDeps(null);
+      if (pendingDeps.length > 0) {
+        setDeps(pendingDeps);
+        setVisible(true);
+      }
     }
-    const status = pendingCli.current;
-    pendingCli.current = null;
-    if (status && canPromptForCli(status)) {
-      setCli(status);
-      setVisible(true);
+    if (pendingCli) {
+      setPendingCli(null);
+      if (canPromptForCli(pendingCli)) {
+        setCli(pendingCli);
+        setVisible(true);
+      }
     }
-  }, []);
-
-  // A startup dialog takes pointer events away from the composer, including Stop.
-  useEffect(() => {
-    if (!dictating) showPendingPrompts();
-  }, [dictating, showPendingPrompts]);
+  }, [dictating, pendingDeps, pendingCli]);
 
   // On startup, offer to install/upgrade the CLI if it isn't callable from a
   // terminal or is older than what this app ships (once per launch).
   useEffect(() => {
     let cancelled = false;
+    const request = ++cliRequest.current;
     window.electron
       .cliStatus()
       .then((s) => {
-        if (cancelled || !s || !cliNeedsAttention(s)) return;
-        pendingCli.current = s;
-        showPendingPrompts();
+        if (!cancelled && request === cliRequest.current && s && canPromptForCli(s)) {
+          setPendingCli(s);
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [showPendingPrompts]);
+  }, []);
 
   // The toolbar CLI button dispatches this event when the CLI isn't installed
   // (or is stale) — re-open the modal with the install/update card even if it
   // was dismissed earlier this session.
   useEffect(() => {
     const handler = () => {
+      const request = ++cliRequest.current;
+      setPendingCli(null);
       window.electron
         .cliStatus()
         .then((s) => {
-          if (!s) return;
+          if (request !== cliRequest.current || !s) return;
           if (cliNeedsAttention(s)) {
-            pendingCli.current = null;
             setCli(s);
             setCliState('idle');
             setVisible(true);
@@ -270,7 +279,10 @@ export default function DependencySetupModal() {
         .catch(() => {});
     };
     window.addEventListener('biorouter:open-cli-install', handler);
-    return () => window.removeEventListener('biorouter:open-cli-install', handler);
+    return () => {
+      cliRequest.current++;
+      window.removeEventListener('biorouter:open-cli-install', handler);
+    };
   }, []);
 
   const handleInstallCli = async () => {
@@ -333,10 +345,9 @@ export default function DependencySetupModal() {
       if (payload.type === 'check-results' && payload.deps) {
         const missing = missingDependencyRows(payload.deps);
         if (!payload.manual) {
-          pendingDeps.current = missing;
-          showPendingPrompts();
+          setPendingDeps(missing);
         } else {
-          pendingDeps.current = null;
+          setPendingDeps(null);
           if (missing.length > 0) {
             setDeps(missing);
             setVisible(true);
@@ -404,7 +415,7 @@ export default function DependencySetupModal() {
     };
 
     return window.electron.on('dependency-event', handler);
-  }, [showPendingPrompts]);
+  }, []);
 
   // Auto-dismiss when all are installed
   useEffect(() => {
@@ -535,6 +546,8 @@ export default function DependencySetupModal() {
     if (isBusy) return;
     sessionStorage.setItem('cli-install-dismissed', '1');
     if (cli && cliIsUpdate) localStorage.setItem(cliDismissKey(cli), '1');
+    cliRequest.current++;
+    setPendingCli(null);
     setVisible(false);
   };
 
