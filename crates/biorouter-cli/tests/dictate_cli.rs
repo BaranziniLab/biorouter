@@ -692,6 +692,10 @@ fn private_terms_ask_before_the_microphone_opens() {
     assert_eq!(json(&output)["error_code"], "no_speech");
 }
 
+// Both SSH tests see same-UID processes through /proc, even with separate test roots.
+#[cfg(target_os = "linux")]
+static SSH_SERVICE_FIXTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// No microphone over SSH and no model: the routes and exit 2, never the install question,
 /// because step 7 comes before step 8.
 #[cfg(unix)]
@@ -700,6 +704,8 @@ fn over_ssh_without_a_model_the_routes_and_no_install_prompt() {
     if !cfg!(debug_assertions) || !can_dictate() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    let fixture = SSH_SERVICE_FIXTURE.lock().unwrap();
     let root = sandbox();
     let output = at_a_terminal(
         root.path(),
@@ -710,6 +716,8 @@ fn over_ssh_without_a_model_the_routes_and_no_install_prompt() {
         ],
         Vec::new(),
     );
+    #[cfg(target_os = "linux")]
+    drop(fixture);
     let terminal = plain(&stderr(&output));
     assert_eq!(output.status.code(), Some(2), "{terminal}");
     assert!(
@@ -1058,10 +1066,22 @@ fn over_ssh_a_running_serve_is_named_by_its_port() {
     if !cfg!(debug_assertions) || !can_dictate() {
         return;
     }
+    struct StandIn(std::process::Child);
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            let pgid = self.0.id() as libc::pid_t;
+            // SAFETY: The child leads this owned group, which also contains its sleep.
+            unsafe { libc::kill(-pgid, libc::SIGKILL) };
+            let _ = self.0.wait();
+        }
+    }
+
+    let fixture = SSH_SERVICE_FIXTURE.lock().unwrap();
     let root = sandbox();
     let fake = tempfile::tempdir().unwrap();
     std::fs::write(fake.path().join("serve"), "sleep 60\n").unwrap();
-    let mut service = Command::new("bash")
+    let service = Command::new("bash")
         .arg("-c")
         .arg("exec -a biorouter bash serve --port 9123")
         .current_dir(fake.path())
@@ -1069,11 +1089,12 @@ fn over_ssh_a_running_serve_is_named_by_its_port() {
         .process_group(0)
         .spawn()
         .expect("start the stand in service");
-    let pgid = service.id() as libc::pid_t;
+    let service = StandIn(service);
+    let pid = service.0.id();
     // The stand in's command line is in place once bash has read its script.
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        let cmdline = std::fs::read(format!("/proc/{}/cmdline", service.id())).unwrap_or_default();
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
         if cmdline.starts_with(b"biorouter\0serve\0") {
             break;
         }
@@ -1088,9 +1109,8 @@ fn over_ssh_a_running_serve_is_named_by_its_port() {
         ],
         Vec::new(),
     );
-    // SAFETY: `pgid` is the group the stand in leads; this ends it and its `sleep`.
-    unsafe { libc::kill(-pgid, libc::SIGKILL) };
-    let _ = service.wait();
+    drop(service);
+    drop(fixture);
     let terminal = plain(&stderr(&output));
     assert_eq!(output.status.code(), Some(2), "{terminal}");
     assert!(
