@@ -843,6 +843,65 @@ function contextsAddModule(load: () => Promise<void>): void {
 }
 
 describe('the MediaRecorder fallback', () => {
+  it.each(['cancel', 'timeout'] as const)(
+    'releases a recorder still waiting for its start event on %s',
+    async (ending) => {
+      vi.useFakeTimers();
+      failAddModule = true;
+      const recorders: DelayedRecorder[] = [];
+      class DelayedRecorder extends EventTarget {
+        state: 'inactive' | 'recording' = 'inactive';
+        mimeType = 'audio/webm';
+
+        constructor() {
+          super();
+          recorders.push(this);
+        }
+
+        start() {
+          this.state = 'recording';
+        }
+
+        stop() {
+          this.state = 'inactive';
+        }
+      }
+      vi.stubGlobal('MediaRecorder', DelayedRecorder);
+      const media = new FakeMediaStream();
+      getUserMedia.mockResolvedValueOnce(media);
+      const owner = new AbortController();
+      const { options: opts, onLive, chunks } = options({ signal: owner.signal });
+      const started = startCapture(opts);
+      const outcomes = vi.fn();
+      void started.then(outcomes, outcomes);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(recorders).toHaveLength(1);
+      const [recorder] = recorders;
+      expect(recorder.state).toBe('recording');
+      expect(media.tracks[0].readyState).toBe('live');
+      expect(outcomes).not.toHaveBeenCalled();
+
+      if (ending === 'cancel') owner.abort();
+      await vi.advanceTimersByTimeAsync(ending === 'cancel' ? 0 : 5_000);
+      expect(outcomes).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ name: ending === 'cancel' ? 'AbortError' : 'TimeoutError' })
+      );
+      expect(recorder.state).toBe('inactive');
+      expect(media.tracks[0].readyState).toBe('ended');
+
+      recorder.dispatchEvent(new Event('start'));
+      recorder.dispatchEvent(new Event('error'));
+      owner.abort();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(outcomes).toHaveBeenCalledOnce();
+      expect(onLive).not.toHaveBeenCalled();
+      expect(chunks).toHaveLength(0);
+      expect(media.tracks[0].readyState).toBe('ended');
+    }
+  );
+
+
   it('records when the worklet cannot load, then delivers 16 kHz chunks on stop', async () => {
     failAddModule = true;
     // jsdom's Blob has no arrayBuffer(); the browser's does.
@@ -891,7 +950,7 @@ describe('the MediaRecorder fallback', () => {
     const { options: opts, chunks, onLive } = options();
     const capture = await startCapture(opts);
     expect(capture.mode).toBe('recorder');
-    expect(onLive).toHaveBeenCalled();
+    expect(onLive).toHaveBeenCalledOnce();
     expect(contexts[0].state).toBe('closed');
     await capture.stop();
     expect(chunks.map((c) => c.pcm.length)).toEqual([1600, 1600, 800]);

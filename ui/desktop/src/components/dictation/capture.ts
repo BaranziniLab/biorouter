@@ -62,8 +62,8 @@ export const PCM_CAPTURE_PROCESSOR = 'biorouter-pcm-capture';
  * this also bounds.
  */
 const FLUSH_TIMEOUT_MS = 250;
-/** Allow a cold worklet to load without holding an acquired microphone indefinitely. */
-const WORKLET_SETUP_TIMEOUT_MS = 3_000;
+/** Allow cold audio setup without holding an acquired microphone indefinitely. */
+const CAPTURE_SETUP_TIMEOUT_MS = 3_000;
 /**
  * At a stop, audio the worklet posted before the stop that this thread has not
  * received yet is waited for only when there is more of it than this, two
@@ -460,7 +460,7 @@ async function assemble(
     stream = await streamPromise;
     signal?.throwIfAborted();
     timings.streamMs = now() - t0;
-    const deadline = now() + WORKLET_SETUP_TIMEOUT_MS;
+    const deadline = now() + CAPTURE_SETUP_TIMEOUT_MS;
 
     let audio = first;
     if (startAfterStream) {
@@ -473,7 +473,7 @@ async function assemble(
     timings.moduleMs = now() - t0;
     if (!context || !loaded) {
       closePendingContext();
-      return startRecorder(stream, options, timings, t0);
+      return startRecorder(stream, options, timings, t0, deadline);
     }
 
     let source: MediaStreamAudioSourceNode;
@@ -493,7 +493,7 @@ async function assemble(
       signal?.throwIfAborted();
       if (!loadedAtDeviceRate) {
         closePendingContext();
-        return startRecorder(stream, options, timings, t0);
+        return startRecorder(stream, options, timings, t0, deadline);
       }
       source = context.createMediaStreamSource(stream);
     }
@@ -521,7 +521,7 @@ async function assemble(
       }
       if (node) node.port.onmessage = null;
       closePendingContext();
-      return startRecorder(stream, options, timings, t0);
+      return startRecorder(stream, options, timings, t0, deadline);
     }
   } catch (error) {
     if (stream) stopTracks(stream);
@@ -760,7 +760,8 @@ function startRecorder(
   stream: MediaStream,
   options: CaptureOptions,
   timings: CaptureTimings,
-  t0: number
+  t0: number,
+  deadline: number
 ): Promise<Capture> {
   if (typeof MediaRecorder === 'undefined') {
     stopTracks(stream);
@@ -775,26 +776,47 @@ function startRecorder(
       reject(error);
       return;
     }
-    const capture = new RecorderCapture(recorder, stream, options, timings, t0);
-    recorder.addEventListener(
-      'start',
-      () => {
-        timings.connectedMs = now() - t0;
-        timings.liveMs = timings.connectedMs;
-        options.onLive?.();
-        resolve(capture);
-      },
-      { once: true }
-    );
-    recorder.addEventListener(
-      'error',
-      (event) => {
-        stopTracks(stream);
-        reject((event as Event & { error?: unknown }).error ?? new Error('MediaRecorder failed'));
-      },
-      { once: true }
-    );
-    recorder.start();
+
+    const { signal } = options;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      recorder.removeEventListener('start', onStart);
+      recorder.removeEventListener('error', onError);
+    };
+    const fail = (error: unknown) => {
+      cleanup();
+      try {
+        if (recorder.state !== 'inactive') recorder.stop();
+      } catch {
+        // Releasing the track cannot depend on the recorder accepting Stop.
+      }
+      stopTracks(stream);
+      reject(error);
+    };
+    const onAbort = () => fail(signal?.reason);
+    const onError = (event: Event) =>
+      fail((event as Event & { error?: unknown }).error ?? new Error('MediaRecorder failed'));
+    const onStart = () => {
+      cleanup();
+      timings.connectedMs = now() - t0;
+      timings.liveMs = timings.connectedMs;
+      const capture = new RecorderCapture(recorder, stream, options, timings, t0);
+      options.onLive?.();
+      resolve(capture);
+    };
+    const timer = setTimeout(() => {
+      fail(new DOMException('MediaRecorder setup timed out', 'TimeoutError'));
+    }, Math.max(0, deadline - now()));
+    signal?.addEventListener('abort', onAbort, { once: true });
+    recorder.addEventListener('start', onStart);
+    recorder.addEventListener('error', onError);
+    try {
+      signal?.throwIfAborted();
+      recorder.start();
+    } catch (error) {
+      fail(error);
+    }
   });
 }
 
@@ -818,6 +840,7 @@ class RecorderCapture implements Capture {
   ) {
     this.ending = new Ending(stream);
     this.ended = this.ending.promise;
+    recorder.addEventListener('error', () => stopTracks(stream), { once: true });
     recorder.addEventListener('dataavailable', (event) => {
       if (event.data && event.data.size > 0) this.parts.push(event.data);
     });
