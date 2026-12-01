@@ -104,7 +104,7 @@ function mockElectron(
   const install =
     options.install ??
     (async () => ({
-      installDir: '/ext/playwrightagent',
+      installDir: '/ext/biorouter-playwright',
       manifest: manifestWith([]),
       enrolled: true,
       enabled: true,
@@ -221,7 +221,7 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
     // the install — now asserted where they are actually consumed.
     expect(electron.installBrxtBundle).toHaveBeenCalledWith(
       '/tmp/playwright.brxt',
-      'playwrightagent',
+      'biorouter-playwright',
       {
         registryId: 'playwright-agent',
         sourceUrl: 'https://example.test/playwright.brxt',

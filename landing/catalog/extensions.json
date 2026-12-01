@@ -23,7 +23,10 @@
       "group": "ucsf",
       "version": "0.7.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "cdw"
+      ],
+      "renamed_locally_to": "cdw",
       "job": "clinical.ucsf-cdw-access",
       "role": "tool",
       "summary": "Multimodal access to the UCSF Clinical Data Warehouse through natural language. One-call cohort building across diagnoses, medications, procedures, labs, radiology/imaging, immunizations, allergies, and vitals; clinical-notes/NLP search; read-only queries, schema discovery, and structured results. 28 tools, including durable query jobs for long exports. Requires UCSF network credentials (CAMPUS\\username and password).",
@@ -161,7 +164,10 @@
       "group": "ucsf",
       "version": "0.4.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "ucsfomop"
+      ],
+      "renamed_locally_to": "ucsfomop",
       "job": "clinical.ucsf-omop-access",
       "role": "tool",
       "summary": "Natural language SQL on the UCSF OMOP de-identified clinical database. Read-only access to standardized EHR data under the OMOP Common Data Model. 11 tools: built-in OMOP/SQL-Server context, concept search, a lab finder, live schema tools, and durable query jobs for long exports. Requires UCSF credentials.",
@@ -261,7 +267,10 @@
       "group": "tools",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "biorouter-playwright"
+      ],
+      "renamed_locally_to": "biorouter-playwright",
       "job": "browser.web-automation",
       "role": "tool",
       "summary": "Browser automation via Microsoft's @playwright/mcp 0.0.86, pinned to a reviewed set of 24 tools. Navigate websites, extract data, fill forms, and run web research workflows using structured accessibility snapshots. No vision model required. Requires Node.js on the host.",
@@ -352,7 +361,10 @@
       "group": "tools",
       "version": "0.5.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "spoke"
+      ],
+      "renamed_locally_to": "spoke",
       "job": "knowledge-graph.spoke",
       "role": "tool",
       "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page).",
@@ -454,7 +466,10 @@
       "group": "tools",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "biorouter-codegraph"
+      ],
+      "renamed_locally_to": "biorouter-codegraph",
       "job": "code.knowledge-graph-index",
       "role": "tool",
       "summary": "Code knowledge graph for a project's source: explore, symbol lookup, search and callers from a pre-built index. Runs upstream CodeGraph 1.6.4 (MIT) on about 30 languages, including Python, R, TypeScript, C and C++, Rust, Go and Java. Indexes only the project you name, never your home folder.",
@@ -664,7 +679,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "benchling"
+      ],
+      "renamed_locally_to": "benchling",
       "job": "lab.benchling-notebook",
       "role": "data-access",
       "summary": "Read Benchling projects, registry records, notebook entries and assay metadata, and make writes that Biorouter asks you to approve. Your key goes only to your own tenant. Tools: benchling_status, benchling_get, benchling_write.",
@@ -898,7 +916,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "dnanexus"
+      ],
+      "renamed_locally_to": "dnanexus",
       "job": "compute.dnanexus-platform",
       "role": "data-access",
       "summary": "Read DNAnexus projects, files, apps, workflows and job metadata, and make writes that Biorouter asks you to approve. Your token goes only to api.dnanexus.com. Tools: dnanexus_status, dnanexus_get, dnanexus_write.",
@@ -1428,7 +1449,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "protocolsio"
+      ],
+      "renamed_locally_to": "protocolsio",
       "job": "lab.protocols-io",
       "role": "data-access",
       "summary": "Search and read protocols.io protocols for method discovery, citation and reproducible protocol review. Your access token goes only to www.protocols.io. Tools: protocolsio_status, protocolsio_get.",
@@ -1860,7 +1884,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "idc"
+      ],
+      "renamed_locally_to": "idc",
       "job": "imaging.idc-collections",
       "role": "data-access",
       "summary": "Search NCI Imaging Data Commons through IDC's official hosted MCP server: collections, attributes, clinical tables, cohorts, download URLs, viewer links and SQL over IDC's index. Public data, no key needed. 20 tools.",
@@ -2001,8 +2028,10 @@
       "aliases": [
         "structuredpapersearchagent",
         "StructuredPaperSearchAgent",
-        "structured-paper-search"
+        "structured-paper-search",
+        "literature"
       ],
+      "renamed_locally_to": "literature",
       "job": "literature.scholarly-api",
       "role": "data-access",
       "summary": "Search and read scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, bioRxiv and medRxiv, and Unpaywall for citation checks and evidence review. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Tools: literature_status, literature_get.",
@@ -2716,7 +2745,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "chemoinformatics"
+      ],
+      "renamed_locally_to": "chemoinformatics",
       "job": "chemistry.cheminformatics-toolkit",
       "role": "data-access",
       "summary": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools.",
@@ -2934,7 +2966,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "proteinstructure"
+      ],
+      "renamed_locally_to": "proteinstructure",
       "job": "bio.protein-structure-databases",
       "role": "data-access",
       "summary": "Read protein structure and sequence resources from RCSB PDB, AlphaFold DB and UniProt. Read only, no key needed. Tools: proteinstructure_status, proteinstructure_get.",
@@ -3244,7 +3279,10 @@
       "group": "adapters",
       "version": "0.3.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "opentrons"
+      ],
+      "renamed_locally_to": "opentrons",
       "job": "lab.opentrons-robots",
       "role": "data-access",
       "summary": "Simulate Opentrons Flex protocols with the opentrons 10.1.0 package and look up the labware definitions it ships, plus Opentrons shared data on GitHub. A simulation runs the protocol's Python on this computer after a static check, stops after 60 seconds, and Biorouter asks before each run. It never talks to a robot. No key needed. 5 tools.",
@@ -3581,7 +3619,10 @@
       "group": "adapters",
       "version": "0.3.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "lamindb"
+      ],
+      "renamed_locally_to": "lamindb",
       "job": "data.lamindb-registry",
       "role": "data-access",
       "summary": "Search, filter and describe a LaminDB instance's artifacts, collections, runs, features and labels, with their lineage, through the lamindb 2.12.2 library. Read only: nothing is saved, deleted or moved. Your LaminDB key goes only to Lamin. 6 tools.",
@@ -3839,8 +3880,10 @@
       "aliases": [
         "singlecellomicsagent",
         "SingleCellOmicsAgent",
-        "single-cell-omics"
+        "single-cell-omics",
+        "cellxgenecensus"
       ],
+      "renamed_locally_to": "cellxgenecensus",
       "job": "bio.single-cell-census-access",
       "role": "data-access",
       "summary": "Query the CELLxGENE Census of single-cell data with the cellxgene-census library: releases, datasets, cell counts, cell metadata and per-group gene expression summaries with size caps, plus the CELLxGENE Discover curation API. Replaces SingleCellOmicsAgent. No key needed.",
@@ -4189,7 +4232,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "primekg"
+      ],
+      "renamed_locally_to": "primekg",
       "job": "knowledge-graph.primekg",
       "role": "data-access",
       "summary": "Download the PrimeKG precision medicine knowledge graph once from Harvard Dataverse (about 1 GB, checksums checked) and query it on this computer: node lookup, neighbours and short paths between drugs, diseases, genes and phenotypes. No key needed.",
@@ -4400,7 +4446,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "zotero"
+      ],
+      "renamed_locally_to": "zotero",
       "job": "references.zotero-library",
       "role": "data-access",
       "summary": "Read Zotero libraries, collections, items and tags through the Zotero web API, and add items or collections with approval. Your key goes only to api.zotero.org. Tools: zotero_status, zotero_get, zotero_write.",
@@ -4613,7 +4662,10 @@
       "group": "adapters",
       "version": "0.3.1",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "biorouter-markitdown"
+      ],
+      "renamed_locally_to": "biorouter-markitdown",
       "job": "documents.markitdown-conversion",
       "role": "data-access",
       "summary": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. One tool.",
@@ -4759,7 +4811,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "adaptyvbiofoundry"
+      ],
+      "renamed_locally_to": "adaptyvbiofoundry",
       "job": "lab.adaptyv-protein-foundry",
       "role": "data-access",
       "summary": "Read Adaptyv Foundry targets, sequences, experiments, quotes and results, and make writes that Biorouter asks you to approve. Your token goes only to devs.adaptyvbio.com. Tools: adaptyv_status, adaptyv_get, adaptyv_write.",
@@ -5078,7 +5133,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "scientificwebresearch"
+      ],
+      "renamed_locally_to": "scientificwebresearch",
       "job": "literature.web-research-apis",
       "role": "data-access",
       "summary": "Search the web for scientific sources with Exa and Tavily, with typed search tools. Each key goes only to its own service. Tools: webresearch_status, webresearch_get.",
@@ -5273,7 +5331,10 @@
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "tamarindbio"
+      ],
+      "renamed_locally_to": "tamarindbio",
       "job": "compute.tamarind-bio-models",
       "role": "data-access",
       "summary": "Read Tamarind Bio tools, jobs, files and results, and make writes that Biorouter asks you to approve. Your key goes only to app.tamarind.bio. Tools: tamarind_status, tamarind_get, tamarind_write.",
@@ -5479,7 +5540,10 @@
       "group": "adapters",
       "version": "0.3.0",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "rowanmolecularmodeling"
+      ],
+      "renamed_locally_to": "rowanmolecularmodeling",
       "job": "chemistry.rowan-molecular-modeling",
       "role": "data-access",
       "summary": "Submit Rowan cloud molecular modelling workflows (pKa, conformers, descriptors, solubility, docking and more) for a molecule, poll their status and read their results, through rowan-python 3.3.4. A submission spends Rowan credits, so Biorouter asks before every one. Your Rowan key goes only to api.rowansci.com. 7 tools. Needs Python 3.13 or later.",
@@ -5756,8 +5820,10 @@
         "ncbiagent",
         "NCBIAgent",
         "UnifiedPublicDatabaseLookupAgent",
-        "ncbi-database-access"
+        "ncbi-database-access",
+        "publicbiodatabases"
       ],
+      "renamed_locally_to": "publicbiodatabases",
       "job": "bio.public-database-lookup",
       "role": "data-access",
       "summary": "Look up genes, sequences, proteins, variants and drug-gene annotations in NCBI E-utilities and BLAST, UniProt, Ensembl and ClinPGx. Read only, no key needed. Replaces NCBIAgent. Tools: publicdb_status, publicdb_get.",
@@ -6089,7 +6155,10 @@
       "group": "tools",
       "version": "0.1.2",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "biorouter-open-computer-use"
+      ],
+      "renamed_locally_to": "biorouter-open-computer-use",
       "job": "desktop.native-app-control-fallback",
       "role": "tool",
       "source": {
@@ -6271,8 +6340,10 @@
       "aliases": [
         "clinicalvariantagent",
         "ClinicalVariantAgent",
-        "clinical-variant-interpretation"
+        "clinical-variant-interpretation",
+        "biorouter-biomcp"
       ],
+      "renamed_locally_to": "biorouter-biomcp",
       "job": "biomedical.entity-search",
       "role": "data-access",
       "source": {
