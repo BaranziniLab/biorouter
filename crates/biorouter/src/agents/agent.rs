@@ -59,7 +59,7 @@ use crate::config::permission::PermissionManager;
 use crate::config::{BioRouterMode, Config};
 use crate::context_mgmt::{
     check_if_compaction_needed, compact_messages, compact_messages_with_recovery,
-    overflow_recovery_for_attempt, DEFAULT_COMPACTION_THRESHOLD,
+    overflow_recovery_for_attempt, session_auto_compact_threshold,
 };
 use crate::conversation::message::{
     new_message_id, ActionRequiredData, Message, MessageContent, ProvenanceKind, ProviderMetadata,
@@ -2451,10 +2451,7 @@ pub(crate) fn is_parking_workspace_tool(name: &str) -> bool {
 /// whichever bound fired, the share of the window
 /// (`BIOROUTER_AUTO_COMPACT_THRESHOLD`) or the token ceiling
 /// (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`) a large window compacts at first.
-fn auto_compaction_notice(provider: &dyn Provider) -> String {
-    let threshold = Config::global()
-        .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-        .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
+fn auto_compaction_notice(provider: &dyn Provider, threshold: f64) -> String {
     crate::context_mgmt::auto_compact_notice(
         provider.get_model_config().context_limit(),
         threshold,
@@ -6243,7 +6240,7 @@ async fn run_background_compaction(
     hooks_manager: Arc<crate::hooks::HooksManager>,
     session_config: SessionConfig,
     working_dir: std::path::PathBuf,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(String, Vec<Tool>)>,
     can_read_saved_output: bool,
 ) {
@@ -6355,7 +6352,7 @@ async fn compaction_due(
     provider: &dyn Provider,
     session_manager: &SessionManager,
     session_id: &str,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(&str, &[Tool])>,
 ) -> bool {
     let Ok(session) = session_manager.get_session(session_id, true).await else {
@@ -6368,7 +6365,7 @@ async fn compaction_due(
     crate::context_mgmt::check_if_compaction_needed(
         provider,
         &conversation,
-        Some(threshold),
+        threshold,
         &session,
         fixed_prompt,
     )
@@ -9840,9 +9837,6 @@ impl Agent {
         let settled = Arc::clone(&self.eager_compaction_settled);
         let session_config = session_config.clone();
         let working_dir = working_dir.to_path_buf();
-        let threshold = Config::global()
-            .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-            .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
         let session_id = session_config.id.clone();
         // Owned only now, past every early return: a skipped spawn copies nothing.
         let fixed_prompt =
@@ -9865,7 +9859,7 @@ impl Agent {
                 hooks_manager,
                 session_config,
                 working_dir,
-                threshold,
+                None,
                 fixed_prompt,
                 can_read_saved_output,
             )
@@ -13593,10 +13587,11 @@ impl Agent {
             None
         };
 
+        let auto_compact_threshold = session_auto_compact_threshold(&session);
         let mut needs_auto_compact = check_if_compaction_needed(
             self.provider().await?.as_ref(),
             &conversation,
-            None,
+            Some(auto_compact_threshold),
             &session,
             cold_path_tools_and_prompt
                 .as_ref()
@@ -13612,7 +13607,7 @@ impl Agent {
             needs_auto_compact = check_if_compaction_needed(
                 self.provider().await?.as_ref(),
                 &conversation,
-                None,
+                Some(auto_compact_threshold),
                 &session,
                 Some((system_prompt.as_str(), tools.as_slice())),
             )
@@ -13650,7 +13645,7 @@ impl Agent {
             } else {
                 // Names whichever bound fired: the share of the window, or the
                 // token ceiling a large window compacts at first.
-                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref());
+                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref(), auto_compact_threshold);
 
                 yield AgentEvent::Message(
                     inline_notice(inline_msg,)
@@ -15500,7 +15495,7 @@ impl Agent {
         system_prompt: &str,
         tools: &[Tool],
         state: &mut MidTurnCompaction,
-    ) -> Option<crate::context_mgmt::OverflowRecovery> {
+    ) -> Option<(crate::context_mgmt::OverflowRecovery, String)> {
         if state.exhausted {
             return None;
         }
@@ -15511,10 +15506,11 @@ impl Agent {
             .get_session(session_id, false)
             .await
             .ok()?;
+        let threshold = session_auto_compact_threshold(&session);
         let needed = match check_if_compaction_needed(
             provider.as_ref(),
             conversation,
-            None,
+            Some(threshold),
             &session,
             Some((system_prompt, tools)),
         )
@@ -15536,7 +15532,12 @@ impl Agent {
                  further compaction this reply"
             );
         }
-        decision
+        decision.map(|recovery| {
+            (
+                recovery,
+                auto_compaction_notice(provider.as_ref(), threshold),
+            )
+        })
     }
 
     /// Run one mid-turn compaction: the same persisted, race-safe swap the
@@ -16300,7 +16301,7 @@ impl Agent {
                 // signed reasoning replay cannot be rewritten, so it is left to
                 // the overflow path. See `MidTurnCompaction`.
                 if turns_taken > 1 && signed_replay_context.is_none() {
-                    if let Some(recovery) = boxed_off_frame(|| self.mid_turn_compaction_due(
+                    if let Some((recovery, notice)) = boxed_off_frame(|| self.mid_turn_compaction_due(
                         &session_config.id,
                         &conversation,
                         &system_prompt,
@@ -16309,7 +16310,6 @@ impl Agent {
                     ))
                     .await
                     {
-                        let notice = auto_compaction_notice(self.provider().await?.as_ref());
                         yield AgentEvent::Message(inline_notice(notice));
                         yield AgentEvent::Message(thinking_notice(COMPACTION_THINKING_TEXT));
                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::AutoCompaction);
@@ -32250,7 +32250,7 @@ mod usage_limit_compaction_tests {
             Arc::clone(&hooks),
             config.clone(),
             dir.path().to_path_buf(),
-            0.8,
+            Some(0.8),
             None,
             false,
         )
@@ -32272,7 +32272,7 @@ mod usage_limit_compaction_tests {
             hooks,
             config,
             dir.path().to_path_buf(),
-            0.8,
+            Some(0.8),
             None,
             false,
         )
@@ -33343,16 +33343,16 @@ mod crew_compaction_order_tests {
             .apply()
             .await
             .unwrap();
-        assert!(!compaction_due(&provider, &store, &session.id, 0.8, None).await);
+        assert!(!compaction_due(&provider, &store, &session.id, Some(0.8), None).await);
         store
             .update(&session.id)
             .total_tokens(Some(i32::try_from(limit).unwrap_or(i32::MAX)))
             .apply()
             .await
             .unwrap();
-        assert!(compaction_due(&provider, &store, &session.id, 0.8, None).await);
+        assert!(compaction_due(&provider, &store, &session.id, Some(0.8), None).await);
         // Compaction switched off is never due.
-        assert!(!compaction_due(&provider, &store, &session.id, 0.0, None).await);
+        assert!(!compaction_due(&provider, &store, &session.id, Some(0.0), None).await);
     }
 
     /// W2-DMN-14: in the background compaction, a Crew chat's threshold check comes before
@@ -34122,9 +34122,8 @@ mod mid_turn_compaction_tests {
         Files: rows.csv.\nErrors: none.\nPending Tasks: report the count.\n\
         Current Work: counting.";
 
-    /// One long reply: the first request makes a tool call and reports a
-    /// context far over the 200k ceiling; the summarizer answers with a usable
-    /// summary; the request after it answers in text.
+    /// The first request makes a tool call and reports usage above the 80% threshold.
+    /// The summarizer returns a usable summary. The next request answers in text.
     struct LongReplyProvider {
         calls: Arc<AtomicUsize>,
         requests: Arc<std::sync::Mutex<Vec<Vec<Message>>>>,
@@ -34186,7 +34185,7 @@ mod mid_turn_compaction_tests {
                     ),
                     ProviderUsage::new(
                         "long-model".into(),
-                        Usage::new(Some(250_000), Some(50), Some(250_050)),
+                        Usage::new(Some(850_000), Some(50), Some(850_050)),
                     ),
                 ));
             }
@@ -34292,7 +34291,7 @@ mod mid_turn_compaction_tests {
             reasoning_effort: None,
         };
         // A pasted table: the conversation, not the fixed prompt, is most of
-        // what the reported 250k tokens measure, so compacting can help.
+        // what the reported 850k tokens measure. That exceeds the 840k default trigger.
         let pasted = format!("count the rows\n{}", "1,2,3,4\n".repeat(8_000));
         let mut stream = agent
             .reply(Message::user().with_text(pasted), config, None)
@@ -34326,8 +34325,8 @@ mod mid_turn_compaction_tests {
         );
         assert!(
             said.iter()
-                .any(|text| text.contains("auto-compact limit of 200,000 tokens")),
-            "the notice names the ceiling that fired: {said:?}"
+                .any(|text| text.contains("auto-compact threshold of 80%")),
+            "the notice names the share that fired: {said:?}"
         );
         assert!(
             said.iter().any(|text| text == "Compaction complete"),

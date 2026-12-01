@@ -7699,6 +7699,14 @@ export type Session = {
  */
 export type SessionClassification = 'public' | 'private';
 
+export type SessionCompactionResponse = {
+    defaultThreshold: number;
+    editable: boolean;
+    incarnation: string;
+    maxTokens?: number | null;
+    threshold?: number | null;
+};
+
 export type SessionDecisionSummary = {
     aggregates: Array<DecisionAggregate>;
     /**
@@ -8034,6 +8042,13 @@ export type SetKbTierBody = {
 export type SetProviderRequest = {
     model: string;
     provider: string;
+};
+
+export type SetSessionCompactionRequest = {
+    /**
+     * Null inherits the Settings default. Zero disables automatic compaction.
+     */
+    threshold: number | null;
 };
 
 /**
@@ -17597,6 +17612,108 @@ export type GetSessionResponses = {
 };
 
 export type GetSessionResponse = GetSessionResponses[keyof GetSessionResponses];
+
+export type GetSessionCompactionData = {
+    body?: never;
+    path: {
+        /**
+         * Chat id
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/sessions/{session_id}/compaction';
+};
+
+export type GetSessionCompactionErrors = {
+    /**
+     * Invalid chat id
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Chat out of reach
+     */
+    403: unknown;
+    /**
+     * Chat missing
+     */
+    404: unknown;
+    /**
+     * Chat changed
+     */
+    409: unknown;
+    /**
+     * Internal server error
+     */
+    500: unknown;
+};
+
+export type GetSessionCompactionResponses = {
+    /**
+     * The chat's auto-compaction preference
+     */
+    200: SessionCompactionResponse;
+};
+
+export type GetSessionCompactionResponse = GetSessionCompactionResponses[keyof GetSessionCompactionResponses];
+
+export type PutSessionCompactionData = {
+    body: SetSessionCompactionRequest;
+    headers: {
+        /**
+         * Identity returned by GET
+         */
+        'X-Biorouter-Session-Incarnation': string;
+    };
+    path: {
+        /**
+         * Chat id
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/sessions/{session_id}/compaction';
+};
+
+export type PutSessionCompactionErrors = {
+    /**
+     * Invalid request
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Chat out of reach or no user proof
+     */
+    403: unknown;
+    /**
+     * Chat missing
+     */
+    404: unknown;
+    /**
+     * Chat changed
+     */
+    409: unknown;
+    /**
+     * Internal server error
+     */
+    500: unknown;
+};
+
+export type PutSessionCompactionResponses = {
+    /**
+     * The saved preference
+     */
+    200: SessionCompactionResponse;
+};
+
+export type PutSessionCompactionResponse = PutSessionCompactionResponses[keyof PutSessionCompactionResponses];
 
 export type GetDecisionChatData = {
     body?: never;

@@ -4,7 +4,10 @@ import { AlertBox } from '../AlertBox';
 import { AlertType } from '../types';
 
 // Each key reads its own value, as the real config does.
-const values: Record<string, unknown> = { BIOROUTER_AUTO_COMPACT_THRESHOLD: 0.8 };
+const values: Record<string, unknown> = {
+  BIOROUTER_AUTO_COMPACT_THRESHOLD: 0.8,
+  BIOROUTER_AUTO_COMPACT_MAX_TOKENS: 200_000,
+};
 vi.mock('../../ConfigContext', () => ({
   useConfig: () => ({
     read: vi.fn(async (key: string) => values[key] ?? null),

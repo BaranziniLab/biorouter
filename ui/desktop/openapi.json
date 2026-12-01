@@ -11780,6 +11780,131 @@
         ]
       }
     },
+    "/sessions/{session_id}/compaction": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "get_session_compaction",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Chat id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The chat's auto-compaction preference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCompactionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid chat id"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Chat out of reach"
+          },
+          "404": {
+            "description": "Chat missing"
+          },
+          "409": {
+            "description": "Chat changed"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "put_session_compaction",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Chat id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Biorouter-Session-Incarnation",
+            "in": "header",
+            "description": "Identity returned by GET",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSessionCompactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The saved preference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCompactionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Chat out of reach or no user proof"
+          },
+          "404": {
+            "description": "Chat missing"
+          },
+          "409": {
+            "description": "Chat changed"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/sessions/{session_id}/decision-chat": {
       "get": {
         "tags": [
@@ -29136,6 +29261,36 @@
           "private"
         ]
       },
+      "SessionCompactionResponse": {
+        "type": "object",
+        "required": [
+          "defaultThreshold",
+          "incarnation",
+          "editable"
+        ],
+        "properties": {
+          "defaultThreshold": {
+            "type": "number",
+            "format": "double"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "incarnation": {
+            "type": "string"
+          },
+          "maxTokens": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        }
+      },
       "SessionDecisionSummary": {
         "type": "object",
         "required": [
@@ -29763,6 +29918,21 @@
             "type": "string"
           }
         }
+      },
+      "SetSessionCompactionRequest": {
+        "type": "object",
+        "required": [
+          "threshold"
+        ],
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Null inherits the Settings default. Zero disables automatic compaction.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
       },
       "SetSessionUsageLimitRequest": {
         "type": "object",
