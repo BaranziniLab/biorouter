@@ -246,7 +246,7 @@ function DictationHistoryChatRoute() {
     };
   }, [entry, session, registry, navigate]);
   return (
-    <div role="status" className="p-4 text-sm text-text-muted">
+    <div role="status" className="p-4 text-supporting text-text-muted">
       Opening chat…
     </div>
   );
