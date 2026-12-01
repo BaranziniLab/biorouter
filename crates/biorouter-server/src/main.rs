@@ -1,36 +1,7 @@
-mod commands;
-mod configuration;
-mod error;
-mod logging;
-mod openapi;
-mod routes;
-mod state;
-mod tunnel;
-// `main.rs` re-declares the module tree rather than using the lib, so the bin's
-// dead-code analysis walks only from `main` and does not see the accessors the
-// lib's own tests use (`observer_count`, `is_closed`, `next_seq`, `session_id`).
-// Same situation, same remedy, as `mod workspace` below.
-#[allow(dead_code)]
-mod turn_stream;
-// BR-71 Task 6: the daemon compiles the turn runner, but nothing reachable from
-// `main` calls it until Task 8 switches `/reply` onto it. `main.rs` re-declares
-// the module tree rather than using the lib, so the bin's dead-code analysis
-// walks only from `main` and would otherwise reject the whole runner. Drop this
-// `allow` with the Task 8 cutover.
-#[allow(dead_code)]
-mod workspace;
-
-/// `main.rs` re-declares the module tree, so `cargo test` runs a *second* copy
-/// of the route tests inside the `biorouterd` binary. Sandbox it exactly like
-/// the lib's copy, or that copy alone keeps writing to the real `sessions.db`.
 #[cfg(test)]
 mod test_sandbox;
 
-use biorouter::config::paths::Paths;
-use biorouter_mcp::{
-    mcp_server_runner::{serve, McpCommand},
-    AutoVisualiserRouter, ComputerControllerServer, DeveloperServer, MemoryServer,
-};
+use biorouter_mcp::mcp_server_runner::McpCommand;
 use clap::{Parser, Subcommand};
 
 // Tuned jemalloc as the global allocator for the long-running daemon (default-on
@@ -176,7 +147,7 @@ async fn async_main() -> anyhow::Result<()> {
             // move does not happen while any other Biorouter process is using
             // the old folder. `run` reports it once logging is up.
             biorouter_mcp::app_folder::move_for_this_process();
-            commands::agent::run(exit_with_parent).await?;
+            biorouter_server::run_agent(exit_with_parent).await?;
             // SD-19: an update installed from the browser ends the daemon with the
             // code `biorouter serve` answers by restarting it on the new version.
             if biorouter::serve_update::updater::restart_requested() {
@@ -184,23 +155,7 @@ async fn async_main() -> anyhow::Result<()> {
             }
         }
         Commands::Mcp { server } => {
-            // A child of the daemon: it resolves, and never moves.
-            logging::setup_logging(Some(&format!("mcp-{}", server.name())))?;
-            match server {
-                McpCommand::AutoVisualiser => serve(AutoVisualiserRouter::new()).await?,
-                McpCommand::ComputerController => serve(ComputerControllerServer::new()).await?,
-                McpCommand::WebDocuments => serve(biorouter_mcp::WebDocumentsServer::new()).await?,
-                McpCommand::Memory => serve(MemoryServer::new()).await?,
-                McpCommand::Developer => {
-                    let bash_env = Paths::config_dir().join(".bash_env");
-                    serve(
-                        DeveloperServer::new()
-                            .extend_path_with_shell(true)
-                            .bash_env_file(Some(bash_env)),
-                    )
-                    .await?
-                }
-            }
+            biorouter_server::run_mcp(server).await?;
         }
     }
 
