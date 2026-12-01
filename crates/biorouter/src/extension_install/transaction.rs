@@ -152,6 +152,10 @@ pub struct InstallReport {
     /// install half-failed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub operator_pinned_off: bool,
+    /// Hex SHA-256 of the archive this run read, once it had one: absent when
+    /// the run stopped before a download finished. A chat pins a retry to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive_sha256: Option<String>,
 }
 
 impl InstallReport {
@@ -167,8 +171,28 @@ impl InstallReport {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            archive_sha256: None,
         }
     }
+}
+
+/// Why a pinned retry stopped: the archive it read is not the one approved.
+pub const ARCHIVE_CHANGED_REFUSAL: &str = "The extension archive is not the one approved earlier in this chat: its SHA-256 differs. Nothing was installed or changed. A new attempt asks again.";
+
+/// The lowercase hex SHA-256 of the file at `path`, read in pieces.
+pub fn archive_sha256(path: &Path) -> anyhow::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 /// One install, from a source to a registered (and possibly attached) extension.
@@ -211,6 +235,11 @@ pub struct ExtensionInstallTransaction {
     /// refused before anything is written. See
     /// [`ExtensionInstallTransaction::expect_extension`].
     expected_extension: Option<String>,
+    /// The archive a chat pinned this run to ([`Self::expect_archive_sha256`]).
+    /// Other bytes are refused before anything is locked or written.
+    expected_archive_sha256: Option<String>,
+    /// The SHA-256 of the archive this run read, once it read one.
+    archive_sha256: Option<String>,
     /// Everything this run created, in the order it created it, so a failure
     /// undoes exactly its own work and nothing else.
     undo: Undo,
@@ -349,6 +378,8 @@ impl ExtensionInstallTransaction {
             manager: None,
             attach_guard: None,
             expected_extension: None,
+            expected_archive_sha256: None,
+            archive_sha256: None,
             undo: Undo::default(),
         }
     }
@@ -405,6 +436,14 @@ impl ExtensionInstallTransaction {
         self.expected_extension.as_deref()
     }
 
+    /// Install only the archive whose SHA-256 is `sha256`: a retry a person
+    /// approved for those exact bytes. Any other archive stops the run with
+    /// [`ARCHIVE_CHANGED_REFUSAL`] before anything is locked or written.
+    pub fn expect_archive_sha256(mut self, sha256: impl Into<String>) -> Self {
+        self.expected_archive_sha256 = Some(sha256.into());
+        self
+    }
+
     pub fn install_id(&self) -> &str {
         &self.install_id
     }
@@ -457,7 +496,7 @@ impl ExtensionInstallTransaction {
                     Ok(()) => format!("{e:#}"),
                     Err(undo_error) => format!("{e:#}; {undo_error:#}"),
                 };
-                InstallReport::failed(self.install_id.clone(), reason)
+                self.failed_report(reason)
             }
         }
     }
@@ -486,6 +525,9 @@ impl ExtensionInstallTransaction {
             }
         };
 
+        // ── pin ───────────────────────────────────────────────────────────
+        self.read_archive(&bundle_path)?;
+
         // ── validate ──────────────────────────────────────────────────────
         let bundle = BrxtBundle::open(&bundle_path)?;
         // From here `manifest.name` is the name this install registers, which
@@ -494,7 +536,7 @@ impl ExtensionInstallTransaction {
         // claim, catalogue event, provenance) reads it.
         let manifest = match self.manifest_to_install(&bundle) {
             Ok(manifest) => manifest,
-            Err(refusal) => return Ok(InstallReport::failed(self.install_id.clone(), refusal)),
+            Err(refusal) => return Ok(self.failed_report(refusal)),
         };
         let skills = bundle.skills().to_vec();
         let key = name_to_key(&manifest.name);
@@ -601,7 +643,8 @@ impl ExtensionInstallTransaction {
         // would leave the second as the only complete one.
         if let InstallSource::Marketplace { registry_id, url } = &self.source {
             let previous = crate::privacy::provenance::extension_provenance_for_key(&key);
-            let receipt = record_provenance(&manifest.name, registry_id, url, &install_dir)?;
+            let sha = self.archive_sha256.clone();
+            let receipt = record_provenance(&manifest.name, registry_id, url, &install_dir, sha)?;
             self.undo.provenance = Some((key.clone(), receipt, previous));
         }
         set_extension_silent(ExtensionEntry {
@@ -627,6 +670,27 @@ impl ExtensionInstallTransaction {
             &skills,
             &env_keys,
         ))
+    }
+
+    /// The digest of the bytes this run is about to read, kept for its report.
+    /// A pinned retry stops here on any other archive, before a lease, a claim
+    /// or a file exists.
+    fn read_archive(&mut self, path: &Path) -> anyhow::Result<()> {
+        let digest = archive_sha256(path)?;
+        self.archive_sha256 = Some(digest.clone());
+        match &self.expected_archive_sha256 {
+            Some(expected) if !expected.eq_ignore_ascii_case(&digest) => {
+                anyhow::bail!("{ARCHIVE_CHANGED_REFUSAL}")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A failed run's report, with the digest of any archive it read.
+    fn failed_report(&self, reason: impl Into<String>) -> InstallReport {
+        let mut report = InstallReport::failed(self.install_id.clone(), reason);
+        report.archive_sha256 = self.archive_sha256.clone();
+        report
     }
 
     fn lease_package_and_check_identity(
@@ -1120,6 +1184,7 @@ impl ExtensionInstallTransaction {
             configured_keys: configured_keys.to_vec(),
             skills: skills.to_vec(),
             operator_pinned_off: pinned_off,
+            archive_sha256: self.archive_sha256.clone(),
         }
     }
 }
@@ -1442,13 +1507,14 @@ fn record_provenance(
     registry_id: &str,
     url: &str,
     install_dir: &std::path::Path,
+    bundle_sha256: Option<String>,
 ) -> std::io::Result<crate::privacy::provenance::ExtensionProvenance> {
     let provenance = crate::privacy::provenance::ExtensionProvenance {
         install_id: None,
         registry_id: registry_id.to_string(),
         install_dir: Some(install_dir.display().to_string()),
         source_url: Some(url.to_string()),
-        bundle_sha256: None,
+        bundle_sha256,
         recorded_at: Some(chrono::Utc::now().to_rfc3339()),
     };
     crate::privacy::provenance::record(name, provenance.clone())?;
@@ -1561,6 +1627,7 @@ mod tests {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            archive_sha256: None,
         };
         let json = serde_json::to_string(&report).unwrap();
         assert!(json.contains("SPOKEAGENT_PASSCODE"));
@@ -1930,6 +1997,94 @@ mod tests {
         assert!(
             manifest.env_vars.iter().any(|v| v.required || v.secret),
             "the passcode must still be able to raise one"
+        );
+    }
+    fn package_folders() -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(extensions_root())
+            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// A retry pinned to an archive reads only those bytes. Other bytes stop it
+    /// before a lease, a claim, a build or a package file exists.
+    #[tokio::test]
+    async fn a_pinned_retry_refuses_other_bytes_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("fixture.brxt");
+        std::fs::write(&archive, b"inert bytes that are not the approved archive").unwrap();
+        let actual = archive_sha256(&archive).unwrap();
+        let before = package_folders();
+        let built = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let saw_build = built.clone();
+        let report = ExtensionInstallTransaction::new(InstallSource::LocalFile {
+            path: archive.clone(),
+        })
+        .expect_archive_sha256("0".repeat(64))
+        .run_reviewed_file(archive.clone(), move |_| async move {
+            saw_build.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        assert_eq!(
+            report.state,
+            InstallState::Failed {
+                reason: ARCHIVE_CHANGED_REFUSAL.to_owned()
+            }
+        );
+        assert_eq!(report.archive_sha256.as_deref(), Some(actual.as_str()));
+        assert!(!built.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(package_folders(), before);
+    }
+
+    /// Every run reports the digest of what it read, even when the bundle is
+    /// then refused, and a pin that matches (in either case) reads on.
+    #[tokio::test]
+    async fn the_archive_digest_is_reported_and_a_matching_pin_reads_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("fixture.brxt");
+        std::fs::write(&archive, b"inert bytes that are not a bundle").unwrap();
+        let digest = archive_sha256(&archive).unwrap();
+        assert_eq!(
+            digest,
+            format!("{:x}", Sha256::digest(b"inert bytes that are not a bundle"))
+        );
+        for pin in [None, Some(digest.clone()), Some(digest.to_uppercase())] {
+            let mut transaction = ExtensionInstallTransaction::new(InstallSource::LocalFile {
+                path: archive.clone(),
+            });
+            if let Some(pin) = pin {
+                transaction = transaction.expect_archive_sha256(pin);
+            }
+            let report = transaction
+                .run_reviewed_file(archive.clone(), |_| async { Ok(()) })
+                .await;
+            let InstallState::Failed { reason } = &report.state else {
+                panic!("an archive that is not a bundle is refused: {report:?}");
+            };
+            assert_ne!(reason, ARCHIVE_CHANGED_REFUSAL);
+            assert_eq!(report.archive_sha256.as_deref(), Some(digest.as_str()));
+        }
+    }
+
+    /// The marketplace provenance record keeps the archive's digest as evidence.
+    #[test]
+    fn marketplace_provenance_records_the_archive_digest() {
+        let install_dir = extensions_root().join("digest-evidence-fixture");
+        let receipt = record_provenance(
+            "digest-evidence-fixture",
+            "digest-evidence-fixture",
+            "https://example.invalid/digest-evidence-fixture.brxt",
+            &install_dir,
+            Some("ab".repeat(32)),
+        )
+        .unwrap();
+        assert_eq!(receipt.bundle_sha256, Some("ab".repeat(32)));
+        assert_eq!(
+            crate::privacy::provenance::extension_provenance_for_key("digest-evidence-fixture")
+                .and_then(|record| record.bundle_sha256),
+            Some("ab".repeat(32))
         );
     }
 }

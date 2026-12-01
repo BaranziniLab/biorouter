@@ -13,9 +13,56 @@ use crate::tool_inspection::{InspectionAction, InspectionResult};
 use super::agent::{Agent, ConfirmationOutcome};
 
 pub(super) const SKILL_SEARCH_TOOL: &str = "skills__searchSkills";
+pub(super) const INSTALL_EXTENSION_TOOL: &str = "extensionmanager__install_extension";
+
+/// The calls a chat-scoped approval may cover, each tied to the trusted bundled
+/// extension that serves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SessionApprovedTool {
+    /// An exact read-only search of the installed skills (#594).
+    SkillSearch,
+    /// A retry of one digest-pinned marketplace install (#594 follow-up).
+    InstallExtension,
+}
+
+impl SessionApprovedTool {
+    pub(super) fn of(prefixed: &str) -> Option<Self> {
+        [Self::SkillSearch, Self::InstallExtension]
+            .into_iter()
+            .find(|tool| tool.prefixed() == prefixed)
+    }
+
+    pub(super) fn prefixed(self) -> &'static str {
+        match self {
+            Self::SkillSearch => SKILL_SEARCH_TOOL,
+            Self::InstallExtension => INSTALL_EXTENSION_TOOL,
+        }
+    }
+
+    /// The bundled extension that must serve the call.
+    pub(super) fn extension(self) -> &'static str {
+        match self {
+            Self::SkillSearch => "skills",
+            Self::InstallExtension => "extensionmanager",
+        }
+    }
+
+    /// The tool's own name inside that extension.
+    pub(super) fn tool(self) -> &'static str {
+        match self {
+            Self::SkillSearch => "searchSkills",
+            Self::InstallExtension => {
+                super::extension_manager_extension::INSTALL_EXTENSION_TOOL_NAME
+            }
+        }
+    }
+}
 
 tokio::task_local! {
-    pub(super) static SESSION_APPROVAL_DISPATCH: ();
+    /// Set around the dispatch of a call a chat-scoped approval covered. The
+    /// call resolves only to the trusted bundled extension of that tool; `None`
+    /// resolves nothing.
+    pub(super) static SESSION_APPROVAL_DISPATCH: Option<SessionApprovedTool>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -58,28 +105,68 @@ impl SkillSearch {
         request_id: &str,
         inspections: &[InspectionResult],
     ) -> Option<Self> {
-        let mut asks = inspections.iter().filter(|result| {
-            result.tool_request_id == request_id
-                && !matches!(
-                    result.action,
-                    InspectionAction::Allow | InspectionAction::Warn
-                )
-        });
-        let ask = asks.next()?;
-        if asks.next().is_some()
-            || ask.inspector_name != "permission"
-            || ask.action != InspectionAction::RequireApproval(None)
-        {
+        if !only_the_plain_permission_ask(request_id, inspections) {
             return None;
         }
         Self::exact(tool, arguments)
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct SessionKey {
-    id: String,
-    incarnation: i64,
+/// Whether the permission inspector's plain ask is the only ask on this call.
+/// A managed ask, an always-confirm rule, a finding or a deny is never covered
+/// by a chat-scoped approval.
+pub(super) fn only_the_plain_permission_ask(
+    request_id: &str,
+    inspections: &[InspectionResult],
+) -> bool {
+    let mut asks = inspections.iter().filter(|result| {
+        result.tool_request_id == request_id
+            && !matches!(
+                result.action,
+                InspectionAction::Allow | InspectionAction::Warn
+            )
+    });
+    let Some(ask) = asks.next() else {
+        return false;
+    };
+    asks.next().is_none()
+        && ask.inspector_name == "permission"
+        && ask.action == InspectionAction::RequireApproval(None)
+}
+
+/// One chat incarnation. A grant made in it never reaches a chat that reuses
+/// its id after a delete.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SessionKey {
+    pub(super) id: String,
+    pub(super) incarnation: i64,
+}
+
+impl SessionKey {
+    /// The chat's current incarnation, or `None` when it has no known one.
+    pub(super) async fn current(
+        sessions: &crate::session::SessionManager,
+        session_id: &str,
+    ) -> Option<Self> {
+        let incarnation = sessions
+            .session_incarnation(session_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|incarnation| *incarnation != 0)?;
+        Some(Self {
+            id: session_id.to_owned(),
+            incarnation,
+        })
+    }
+}
+
+/// Whether a chat-scoped approval may exist for this chat at all: a person's
+/// own top-level chat, on a surface where a person can be asked.
+pub(super) fn may_hold_session_approvals(session: &Session) -> bool {
+    session.session_type == SessionType::User
+        && session.parent_session_id.is_none()
+        && !crate::user_surface::no_human_surface()
 }
 
 struct Prompt {
@@ -130,18 +217,7 @@ pub(super) enum SessionApproval {
 
 impl Agent {
     async fn session_key(&self, session_id: &str) -> Option<SessionKey> {
-        let incarnation = self
-            .config
-            .session_manager
-            .session_incarnation(session_id)
-            .await
-            .ok()
-            .flatten()
-            .filter(|incarnation| *incarnation != 0)?;
-        Some(SessionKey {
-            id: session_id.to_owned(),
-            incarnation,
-        })
+        SessionKey::current(&self.config.session_manager, session_id).await
     }
 
     pub(super) async fn prepare_session_approval(
@@ -153,10 +229,7 @@ impl Agent {
         search: SkillSearch,
         cancellation: Option<&CancellationToken>,
     ) -> SessionApproval {
-        if session.session_type != SessionType::User
-            || session.parent_session_id.is_some()
-            || crate::user_surface::no_human_surface()
-        {
+        if !may_hold_session_approvals(session) {
             return SessionApproval::Ineligible;
         }
         let Some(cancellation) = cancellation else {
@@ -208,6 +281,54 @@ impl Agent {
         if let Ok(mut state) = self.session_confirmations.lock() {
             state.revoke(session_id);
         }
+        self.extension_manager
+            .install_retry_approvals()
+            .revoke(session_id);
+    }
+
+    /// Whether the ordinary card for this `install_extension` call may be
+    /// skipped: the person allowed retries of an archive for the same registry
+    /// entry and operation in this chat incarnation. The extension then checks
+    /// the whole binding and the archive itself, and asks again on any change.
+    pub(super) async fn reuse_install_retry_approval(
+        &self,
+        session: &Session,
+        expected_incarnation: Option<i64>,
+        call: &super::install_retry_approval::InstallRetryCall,
+        cancellation: Option<&CancellationToken>,
+    ) -> SessionApproval {
+        if !may_hold_session_approvals(session)
+            || cancellation.is_none_or(CancellationToken::is_cancelled)
+        {
+            return SessionApproval::Ineligible;
+        }
+        let tool = SessionApprovedTool::InstallExtension;
+        let Some(manager) = super::extension_manager::resolve_bundled_extension(tool.extension())
+        else {
+            return SessionApproval::Ineligible;
+        };
+        if !self
+            .extension_manager
+            .is_bundled_target_tool_available(&manager, tool.tool())
+            .await
+        {
+            return SessionApproval::Ineligible;
+        }
+        let Some(key) = self.session_key(&session.id).await else {
+            return SessionApproval::Ineligible;
+        };
+        if Some(key.incarnation) != expected_incarnation {
+            return SessionApproval::Ineligible;
+        }
+        if self
+            .extension_manager
+            .install_retry_approvals()
+            .has_grant_for_call(&key, call)
+        {
+            SessionApproval::Reused
+        } else {
+            SessionApproval::Ineligible
+        }
     }
 
     pub async fn approve_tool_for_session(
@@ -230,7 +351,19 @@ impl Agent {
             return ConfirmationOutcome::Unknown;
         };
         let Some(prompt) = state.pending.get(&token) else {
-            return ConfirmationOutcome::Unknown;
+            drop(state);
+            // Not a search prompt: perhaps an install card offering retries of
+            // one pinned archive. It is held to the same proof and incarnation.
+            return self
+                .extension_manager
+                .install_retry_approvals()
+                .approve_offer(
+                    crate::pending_user_action::PendingUserActions::global(),
+                    &session,
+                    &token,
+                    authority,
+                )
+                .unwrap_or(ConfirmationOutcome::Unknown);
         };
         if prompt.session != session || prompt.cancellation.is_cancelled() {
             return ConfirmationOutcome::Unproven;
@@ -449,6 +582,127 @@ mod tests {
             pending_at_delete.try_recv(),
             Err(TryRecvError::Empty)
         ));
+    }
+
+    /// "Allow for this session" on a pinned install card reaches the extension
+    /// manager's offer through the same door and proof rule as a search
+    /// approval, and Stop or the agent's removal ends the install grant too.
+    #[tokio::test]
+    async fn install_retry_offers_use_the_same_door_proof_and_revocation() {
+        use super::super::install_retry_approval::{fixture_call, fixture_scope, InstallApproval};
+        use crate::agents::agent::AgentConfig;
+        use crate::config::{permission::PermissionManager, BioRouterMode};
+        use crate::execution::manager::AgentManager;
+        use crate::extension_install::{InstallReport, InstallState};
+        use crate::pending_user_action::{
+            DecisionAuthority, PendingUserActions, ToolApprovalRequest, UserActionRequest,
+        };
+        use crate::session::SessionManager;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let agent = Arc::new(Agent::with_config(
+            AgentConfig::new(
+                sessions.clone(),
+                Arc::new(PermissionManager::new(dir.path().join("permissions"))),
+                None,
+                BioRouterMode::Approve,
+            )
+            .with_project_hooks(false),
+        ));
+        let chat = sessions
+            .create_session(
+                dir.path().into(),
+                "Install retry fixture chat".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let key = agent.session_key(&chat.id).await.unwrap();
+        let approvals = agent.extension_manager.install_retry_approvals();
+        let scope = fixture_scope(dir.path());
+        let failed = InstallReport {
+            install_id: "install-fixture".into(),
+            state: InstallState::Failed {
+                reason: "inert failure".into(),
+            },
+            extension_name: None,
+            display_name: None,
+            configured_keys: Vec::new(),
+            skills: Vec::new(),
+            enabled: false,
+            operator_pinned_off: false,
+            archive_sha256: Some("cd".repeat(32)),
+        };
+        let offer = || {
+            let (_, first) = approvals.plan(&key, scope.clone());
+            approvals.settle(&first, &failed, false);
+            let (_, ticket) = approvals.plan(&key, scope.clone());
+            let token = Uuid::new_v4();
+            assert!(approvals.offer(token, &ticket, &CancellationToken::new()));
+            let parked = PendingUserActions::global().park_offering_session_approval(
+                &chat.id,
+                UserActionRequest::ToolApproval(ToolApprovalRequest {
+                    tool_name: "install_extension".into(),
+                    arguments: JsonObject::new(),
+                    prompt: None,
+                    risk: None,
+                    preview: None,
+                    requires_user_proof: true,
+                }),
+                &token.to_string(),
+            );
+            (token.to_string(), parked)
+        };
+        let approve = |token: String, authority| {
+            let agent = agent.clone();
+            let chat = chat.id.clone();
+            async move {
+                agent
+                    .approve_tool_for_session(&chat, &token, PrincipalType::Tool, authority)
+                    .await
+            }
+        };
+
+        let (token, parked) = offer();
+        assert_eq!(
+            approve(token.clone(), DecisionAuthority::unproven()).await,
+            ConfirmationOutcome::Unproven
+        );
+        assert!(PendingUserActions::global().is_pending(parked.id()));
+        assert_eq!(
+            approve(token.clone(), DecisionAuthority::for_test_proven()).await,
+            ConfirmationOutcome::Delivered
+        );
+        assert!(!PendingUserActions::global().is_pending(parked.id()));
+        assert!(approvals.has_grant_for_call(&key, &fixture_call()));
+        // Stop: the cancel route revokes every chat-scoped approval.
+        agent.revoke_session_approvals(&chat.id);
+        assert!(!approvals.has_grant_for_call(&key, &fixture_call()));
+        assert_eq!(
+            approvals.plan(&key, scope.clone()).0,
+            InstallApproval::Fresh
+        );
+
+        // The agent's removal (a stopped or deleted chat) ends it the same way.
+        let (token, _parked) = offer();
+        assert_eq!(
+            approve(token, DecisionAuthority::for_test_proven()).await,
+            ConfirmationOutcome::Delivered
+        );
+        assert!(approvals.has_grant_for_call(&key, &fixture_call()));
+        let manager = AgentManager::new(
+            sessions.clone(),
+            dir.path().join("schedule.json"),
+            dir.path().join("config"),
+            None,
+        )
+        .await
+        .unwrap();
+        manager.register_agent(chat.id.clone(), agent.clone()).await;
+        manager.remove_session(&chat.id).await.unwrap();
+        assert!(!approvals.has_grant_for_call(&key, &fixture_call()));
     }
 
     #[test]

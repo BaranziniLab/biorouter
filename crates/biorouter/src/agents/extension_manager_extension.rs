@@ -545,6 +545,88 @@ fn marketplace_approval_request(
     )
 }
 
+/// The card for a retry pinned to an archive an earlier attempt in this chat
+/// read: the registry entry, plus every field a retry grant would bind and the
+/// archive's SHA-256 in its preview.
+///
+/// No prompt, deliberately. A desktop card reads any prompt as a security
+/// finding and then withholds a chat-scoped approval, which is right for every
+/// card whose prompt is one. This card's question is its preview.
+fn pinned_install_approval_request(
+    descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
+    scope: &super::install_retry_approval::InstallRetryScope,
+    sha256: &str,
+) -> crate::pending_user_action::UserActionRequest {
+    use crate::pending_user_action::UserActionRequest;
+    let mut request = marketplace_approval_request(MarketplaceMutation::Install, descriptor, None);
+    if let UserActionRequest::ToolApproval(approval) = &mut request {
+        approval
+            .arguments
+            .insert("archiveSha256".to_owned(), Value::String(sha256.to_owned()));
+        approval.arguments.insert(
+            "destinationProfile".to_owned(),
+            Value::String(scope.destination().display().to_string()),
+        );
+        approval.prompt = None;
+        approval.preview = Some(
+            crate::conversation::tool_preview::ToolPreview::arguments_within(
+                &scope.card_fields(sha256),
+                8_000,
+            ),
+        );
+    }
+    request
+}
+
+/// Why a pinned retry stopped before installing: what it was pinned to moved.
+const PINNED_INSTALL_CHANGED: &str = "The registry entry or the installed extension changed after this pinned retry was approved. Nothing was installed or changed. A new attempt asks again.";
+
+/// One install attempt's hold on its chat's pinned archives and retry grants.
+struct InstallRetry {
+    manager: Arc<crate::agents::extension_manager::ExtensionManager>,
+    ticket: super::install_retry_approval::InstallTicket,
+    call: super::install_retry_approval::InstallRetryCall,
+}
+
+impl InstallRetry {
+    /// The archive this attempt is held to. A pinned attempt is bound to the
+    /// install it was pinned for, so the entry, the destination and what is
+    /// installed now are checked again here.
+    fn pinned_archive(
+        retry: Option<&Self>,
+        current: &crate::marketplace::MarketplaceExtensionDescriptor,
+    ) -> Result<Option<String>, ExtensionManagerToolError> {
+        let Some((retry, sha256)) =
+            retry.and_then(|retry| Some((retry, retry.ticket.pinned()?.to_owned())))
+        else {
+            return Ok(None);
+        };
+        let scope =
+            super::install_retry_approval::InstallRetryScope::now(current, retry.call.clone());
+        if scope != *retry.ticket.scope() {
+            return Err(ExtensionManagerToolError::OperationFailed {
+                message: PINNED_INSTALL_CHANGED.to_owned(),
+            });
+        }
+        Ok(Some(sha256))
+    }
+
+    /// Record what the attempt learned: pin a failed attempt's archive, or end
+    /// the pin and its grant.
+    fn settle(
+        retry: Option<&Self>,
+        report: &crate::extension_install::InstallReport,
+        cancelled: bool,
+    ) {
+        if let Some(retry) = retry {
+            retry
+                .manager
+                .install_retry_approvals()
+                .settle(&retry.ticket, report, cancelled);
+        }
+    }
+}
+
 fn extension_enable_approval_request(
     extension_name: &str,
     entry: &ExtensionEntry,
@@ -578,13 +660,30 @@ async fn await_extension_change_approval(
     ttl: Duration,
     cancel: Option<&CancellationToken>,
 ) -> Result<(), ExtensionManagerToolError> {
+    await_extension_change_approval_offering(actions, session_id, request, None, ttl, cancel).await
+}
+
+/// [`await_extension_change_approval`], on a card that may also offer "Allow
+/// for this session" under `offer` (a pinned install retry). The answer that
+/// card takes through the offer is held to the same proof as any other.
+async fn await_extension_change_approval_offering(
+    actions: &Arc<crate::pending_user_action::PendingUserActions>,
+    session_id: &str,
+    request: crate::pending_user_action::UserActionRequest,
+    offer: Option<&str>,
+    ttl: Duration,
+    cancel: Option<&CancellationToken>,
+) -> Result<(), ExtensionManagerToolError> {
     if session_id.is_empty() {
         return Err(ExtensionManagerToolError::OperationFailed {
             message: "Extension changes require a visible chat session for user approval"
                 .to_owned(),
         });
     }
-    let parked = actions.park(Some(session_id), None, request);
+    let parked = match offer {
+        Some(token) => actions.park_offering_session_approval(session_id, request, token),
+        None => actions.park(Some(session_id), None, request),
+    };
     match parked.wait(ttl, cancel).await {
         crate::pending_user_action::UserActionOutcome::Approved { .. } => {
             if cancel.is_some_and(CancellationToken::is_cancelled) {
@@ -630,13 +729,18 @@ async fn trusted_marketplace_extension(
 fn marketplace_install_transaction(
     descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
     enable: bool,
+    pinned_archive: Option<String>,
 ) -> crate::extension_install::ExtensionInstallTransaction {
     use crate::extension_install::{ExtensionInstallTransaction, InstallSource};
-    let transaction = ExtensionInstallTransaction::new(InstallSource::Marketplace {
+    let mut transaction = ExtensionInstallTransaction::new(InstallSource::Marketplace {
         registry_id: descriptor.registry_id.clone(),
         url: descriptor.download_url.as_str().to_owned(),
     })
     .enabled(enable);
+    // A retry pinned to an archive installs only those bytes.
+    if let Some(sha256) = pinned_archive {
+        transaction = transaction.expect_archive_sha256(sha256);
+    }
     if descriptor.advertises_name {
         transaction.expect_extension(descriptor.extension_name.clone())
     } else {
@@ -2630,6 +2734,104 @@ impl ExtensionManagerClient {
         serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_owned())
     }
 
+    /// The chat incarnation and extension manager a pinned install retry is
+    /// held to, when this chat may hold chat-scoped approvals at all.
+    async fn install_retry_context(
+        &self,
+        session_id: &str,
+    ) -> Option<(
+        super::session_confirmation::SessionKey,
+        Arc<crate::agents::extension_manager::ExtensionManager>,
+    )> {
+        let manager = self.context.extension_manager.as_ref()?.upgrade()?;
+        let session = self
+            .context
+            .session_manager
+            .get_session(session_id, false)
+            .await
+            .ok()?;
+        if !super::session_confirmation::may_hold_session_approvals(&session) {
+            return None;
+        }
+        let key = super::session_confirmation::SessionKey::current(
+            &self.context.session_manager,
+            session_id,
+        )
+        .await?;
+        Some((key, manager))
+    }
+
+    /// Ask for an install on its proof-backed card, or reuse a retry grant.
+    ///
+    /// A retry of an install whose archive an earlier attempt in this chat read
+    /// is pinned to those bytes, and its card may offer retries of exactly that
+    /// install for the rest of the chat. Only a person's own top-level chat,
+    /// where a person can be asked, holds such a pin.
+    async fn approve_install(
+        &self,
+        approved: &crate::marketplace::MarketplaceExtensionDescriptor,
+        params: &InstallExtensionParams,
+        session_id: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Option<InstallRetry>, ExtensionManagerToolError> {
+        use super::install_retry_approval::{InstallApproval, InstallRetryCall, InstallRetryScope};
+        let call = InstallRetryCall::of(params);
+        let retry = self
+            .install_retry_context(session_id)
+            .await
+            .map(|(session, manager)| {
+                let (plan, ticket) = manager
+                    .install_retry_approvals()
+                    .plan(&session, InstallRetryScope::now(approved, call.clone()));
+                (
+                    plan,
+                    InstallRetry {
+                        manager,
+                        ticket,
+                        call,
+                    },
+                )
+            });
+        let actions = crate::pending_user_action::PendingUserActions::global();
+        match &retry {
+            // The person allowed retries of this exact install in this chat.
+            Some((InstallApproval::Granted { .. }, _)) if cancel.is_cancelled() => {
+                return Err(ExtensionManagerToolError::OperationFailed {
+                    message: "The extension change was cancelled; nothing was changed".to_owned(),
+                });
+            }
+            Some((InstallApproval::Granted { .. }, _)) => {}
+            Some((InstallApproval::Pinned { sha256 }, retry)) => {
+                let approvals = retry.manager.install_retry_approvals();
+                let token = uuid::Uuid::new_v4();
+                let offered = approvals.offer(token, &retry.ticket, cancel);
+                let token_text = token.to_string();
+                let result = await_extension_change_approval_offering(
+                    actions,
+                    session_id,
+                    pinned_install_approval_request(approved, retry.ticket.scope(), sha256),
+                    offered.then_some(token_text.as_str()),
+                    MARKETPLACE_APPROVAL_TTL,
+                    Some(cancel),
+                )
+                .await;
+                approvals.forget_offer(&token);
+                result?;
+            }
+            _ => {
+                await_extension_change_approval(
+                    actions,
+                    session_id,
+                    marketplace_approval_request(MarketplaceMutation::Install, approved, None),
+                    MARKETPLACE_APPROVAL_TTL,
+                    Some(cancel),
+                )
+                .await?;
+            }
+        }
+        Ok(retry.map(|(_, retry)| retry))
+    }
+
     /// Install a marketplace extension, asking the *user* for any credentials.
     ///
     /// ⚠ **This tool exists so that the model never has to ask for a secret.**
@@ -2664,20 +2866,16 @@ impl ExtensionManagerClient {
         // This preflight deliberately ignores the diagnostic master switch.
         // Public model capability never authorizes a private marketplace entry.
         let approved = trusted_marketplace_extension(&params.registry_id, cap.tier()).await?;
-        let approval = marketplace_approval_request(MarketplaceMutation::Install, &approved, None);
-        await_extension_change_approval(
-            crate::pending_user_action::PendingUserActions::global(),
-            &session_id,
-            approval,
-            MARKETPLACE_APPROVAL_TTL,
-            Some(&cancel),
-        )
-        .await?;
+
+        let retry = self
+            .approve_install(&approved, &params, &session_id, &cancel)
+            .await?;
 
         // Approval binds the exact daemon-owned descriptor, not merely its id.
         // A registry update between the card and the click gets a new card.
         let current = trusted_marketplace_extension(&params.registry_id, cap.tier()).await?;
         ensure_descriptor_unchanged(&approved, &current)?;
+        let pinned = InstallRetry::pinned_archive(retry.as_ref(), &current)?;
 
         let attach_refusal = crate::privacy::refusal::extension_enable_refusal(
             cap,
@@ -2686,7 +2884,7 @@ impl ExtensionManagerClient {
             false,
         )
         .map(|error| error.message.to_string());
-        let mut transaction = marketplace_install_transaction(&current, params.enable);
+        let mut transaction = marketplace_install_transaction(&current, params.enable, pinned);
         if attach_refusal.is_none() {
             if let Some(weak) = &self.context.extension_manager {
                 transaction = transaction.attach_to(weak.clone());
@@ -2717,6 +2915,7 @@ impl ExtensionManagerClient {
                 Some(&cancel),
             )
             .await;
+        InstallRetry::settle(retry.as_ref(), &report, cancel.is_cancelled());
 
         let json = self.install_report_json(&report, cap).await;
         // An install that ATTACHED is the same mutation as an enable, so it is
@@ -3781,7 +3980,7 @@ mod tests {
         named.extension_name = "gptragent".to_owned();
         named.advertises_name = true;
         assert_eq!(
-            marketplace_install_transaction(&named, true).expected_extension(),
+            marketplace_install_transaction(&named, true, None).expected_extension(),
             Some("gptragent")
         );
 
@@ -3789,7 +3988,7 @@ mod tests {
         unnamed.advertises_name = false;
         unnamed.extension_name = unnamed.registry_id.clone();
         assert_eq!(
-            marketplace_install_transaction(&unnamed, true).expected_extension(),
+            marketplace_install_transaction(&unnamed, true, None).expected_extension(),
             None
         );
     }
@@ -3927,6 +4126,52 @@ mod tests {
         assert_eq!(request.risk, Some(mutation.risk()));
         assert!(request.arguments.contains_key("registryId"));
         assert!(request.arguments.contains_key("downloadUrl"));
+    }
+
+    /// A pinned retry's card is still proof-backed, carries no prompt (a desktop
+    /// card reads any prompt as a security finding and withholds a chat-scoped
+    /// approval), and shows every field a retry grant binds, digest included.
+    #[test]
+    fn a_pinned_retry_card_shows_every_bound_field_and_no_prompt() {
+        use super::super::install_retry_approval::{InstallRetryCall, InstallRetryScope};
+        let descriptor = marketplace_descriptor();
+        let params: InstallExtensionParams =
+            serde_json::from_value(serde_json::json!({"registry_id": descriptor.registry_id}))
+                .unwrap();
+        let scope = InstallRetryScope::now(&descriptor, InstallRetryCall::of(&params));
+        let sha256 = "ab".repeat(32);
+        let crate::pending_user_action::UserActionRequest::ToolApproval(request) =
+            pinned_install_approval_request(&descriptor, &scope, &sha256)
+        else {
+            panic!("a pinned retry did not create an approval")
+        };
+        assert!(request.requires_user_proof);
+        assert_eq!(request.prompt, None);
+        assert_eq!(
+            request
+                .arguments
+                .get("archiveSha256")
+                .and_then(Value::as_str),
+            Some(sha256.as_str())
+        );
+        let Some(crate::conversation::tool_preview::ToolPreview::Arguments { json, truncated }) =
+            request.preview
+        else {
+            panic!("a pinned retry card previews its binding")
+        };
+        assert!(!truncated);
+        for shown in [
+            "destinationProfile",
+            "manager-public-fixture",
+            "v1.0.0",
+            descriptor.download_url.as_str(),
+            "manager-public-fixture.brxt",
+            sha256.as_str(),
+            "install, then attach to this chat",
+            "installedNow",
+        ] {
+            assert!(json.contains(shown), "{shown} missing from {json}");
+        }
     }
 
     #[test]
@@ -6753,6 +6998,7 @@ mod tests {
             skills: Vec::new(),
             enabled: true,
             operator_pinned_off: false,
+            archive_sha256: None,
         };
         let cap = CallCapability::for_test(ProviderTier::Public, true);
         let payload: serde_json::Value =
@@ -6790,6 +7036,7 @@ mod tests {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            archive_sha256: None,
         };
         let payload: serde_json::Value = serde_json::from_str(
             &client

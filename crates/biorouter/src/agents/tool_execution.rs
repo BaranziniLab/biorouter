@@ -31,7 +31,10 @@ impl From<ToolResult<rmcp::model::CallToolResult>> for ToolCallResult {
 }
 
 use super::agent::{tool_stream, ToolStream};
-use super::session_confirmation::{SessionApproval, SkillSearch, SESSION_APPROVAL_DISPATCH};
+use super::install_retry_approval::InstallRetryCall;
+use super::session_confirmation::{
+    SessionApproval, SessionApprovedTool, SkillSearch, SESSION_APPROVAL_DISPATCH,
+};
 use crate::agents::Agent;
 use crate::conversation::message::{
     ActionRequired, ActionRequiredData, Message, MessageContent, ToolRequest,
@@ -508,6 +511,27 @@ impl Agent {
                 } else {
                     SessionApproval::Ineligible
                 };
+                // A retry of one pinned install the person allowed for this chat.
+                // Only this ordinary card is skipped here: the extension checks the
+                // whole binding and the archive's bytes, and asks again on any change.
+                let session_approval = match session_approval {
+                    SessionApproval::Ineligible
+                        if !requires_a_human
+                            && security_message.is_none()
+                            && matches!(delegation, crate::agents::approval_relay::Delegation::NotDelegated) =>
+                    {
+                        match InstallRetryCall::ordinary_prompt(&tool_call.name, &arguments, &request.id, inspection_results) {
+                            Some(call) => self.reuse_install_retry_approval(
+                                session,
+                                session_incarnation,
+                                &call,
+                                cancellation_token.as_ref(),
+                            ).await,
+                            None => SessionApproval::Ineligible,
+                        }
+                    }
+                    approval => approval,
+                };
 
                 // No hook decision: notify hooks that a permission prompt is
                 // being shown, then fall through to the normal confirmation.
@@ -679,7 +703,9 @@ impl Agent {
                     let (req_id, tool_result) = if matches!(session_approval, SessionApproval::Ineligible) {
                         dispatch.await
                     } else {
-                        SESSION_APPROVAL_DISPATCH.scope((), dispatch).await
+                        SESSION_APPROVAL_DISPATCH
+                            .scope(SessionApprovedTool::of(&tool_call.name), dispatch)
+                            .await
                     };
                     let mut futures = tool_futures.lock().await;
 

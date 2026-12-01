@@ -38,6 +38,7 @@ pub mod extension_manager;
 pub mod extension_manager_extension;
 pub mod final_output_tool;
 pub mod goal;
+mod install_retry_approval;
 pub mod knowledge_source_tool;
 pub mod knowledge_tool;
 pub(crate) mod large_response_handler;
