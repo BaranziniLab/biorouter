@@ -1,6 +1,6 @@
 # The BAAM catalog
 
-> **What this is.** How the tracking system behind BAAM (the Biorouter AI Agent Marketplace) works: the three catalog files in `landing/catalog/`, the files generated from them, the checks that hold them to the page, and how to add, update, merge or retire an extension or a skill.
+> **What this is.** How the tracking system behind BAAM (the Biorouter AI Agent Marketplace) works: the three catalog files in `landing/catalog/`, the files generated from them, the checks that hold them to the page, and how to add, update, merge, retire or rename an extension or a skill.
 > **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28. 41 extension rows (28 active) and 145 skill rows (133 active), both catalogs in format 2.
 > **Audience:** anyone who changes a BAAM card, releases an extension or a skill, or reviews such a change.
 
@@ -12,7 +12,7 @@
 
 | File | What it holds |
 | --- | --- |
-| `landing/catalog/extensions.json` | One row per BAAM extension, active or not: id, display name, repository, group (`ucsf`, `tools` or `adapters`), version, status, aliases, job, licence, privacy and affiliation, the release (tag, asset, SHA-256), bundled skills, a provenance record (`source` and `contributors`), boundaries with look-alikes and a history. Retired rows say why and what to use instead. |
+| `landing/catalog/extensions.json` | One row per BAAM extension, active or not: id, display name, repository, group (`ucsf`, `tools` or `adapters`), version, status, aliases, job, licence, privacy and affiliation, the release (tag, asset, SHA-256), bundled skills, a provenance record (`source` and `contributors`), boundaries with look-alikes and a history. Retired rows say why and what to use instead. A row whose id Biorouter renamed locally records the new id in `renamed_locally_to`. |
 | `landing/catalog/skills.json` | A mirror of `catalog.json` in BaranziniLab/biorouter-skills, byte for byte, with one line added: `source_commit`, the commit it was copied from. Each row carries the same provenance record. Skills are tracked where their content lives, so a pull request there changes a skill and its row together. |
 | `landing/catalog/jobs.json` | The job vocabulary, the jobs Biorouter itself owns (built-in extensions and skills), the required jobs with their owner or the round that plans one (the gap list), and the look-alike screen settings. |
 
@@ -59,6 +59,7 @@ The shared rules are in `landing/scripts/lib/catalog-rules.mjs`, a verbatim copy
 - a hand-written count on the page (the tab counts, `count-adapters`, `count-core`, `count-dev`, `count-bio`, the packaged skills note) differs from what the catalogs give;
 - **PV14, the page's credits:** a card has no `<p class="item-credit">` right after its description, has two, or says something other than its row's credit line; a shelf or the footer lacks its one curator line, or a shelf's line is not its last element; a credit or curator element sits outside the card, shelf or footer that should hold it; credit wording sits anywhere else on the page, in a shown attribute such as `title` or `alt`, or in the panel text of `landing/baam-details.js` (PV13's phrases, the extension lines' "extension by the Baranzini Lab", the origin sentences and the lead of every generated line); `landing/credits.json` or its app copy differs from what the catalogs generate; or an active row has no entry in `credits.json`;
 - **PV15, the extension rows' credits:** a third-party extension names no program it bundles, launches or forwards calls to; an adapted or third-party row names no outside source it copies, bundles or launches; a bundled or launched source lacks a name, a version or commit, a licence, a credit or a `what`; a data or service entry lacks a name, an http(s) address or terms; a row still carries `third_party`, which format 2 folds into `source.upstreams`; or an active row's summary or card text carries an extension line or other credit wording that PV13's shared phrases miss;
+- a row whose id or `manifest_name` Biorouter's rename map (`crates/biorouter/src/config/extension_renames.json`) renames does not record the new id in `renamed_locally_to` and in `aliases`, or a row records a rename the map does not hold;
 - a rule above fails.
 
 `build-registry.mjs` runs the same check on the registry it has just built, before it writes or compares anything, so the five generated outputs can never be regenerated while a catalog disagrees with the page.
@@ -109,11 +110,22 @@ Add the card, then the row (for a skill, in biorouter-skills, then sync). Write 
 3. Remove its card and its `baam-details.js` entry, and add one `<li data-moved-id data-moved-kind data-moved-to data-moved-name data-moved-to-name>` line to the Moved and retired list. A search for the old id or name then shows where it went.
 4. Never delete its releases: installed copies and older app builds still resolve them.
 
+### Rename an extension id
+
+An extension's id is the prefix of its tools, its config key and its install folder, so renaming it is a Biorouter change first and a BAAM change later. [Extension id renames](extension-renames.md) explains the whole mechanism; the steps are:
+
+1. Add the rename to `crates/biorouter/src/config/extension_renames.json` (`from`, `to` and a `note` saying who approved it) and the same pair to `EXTENSION_RENAMES` in `ui/desktop/src/utils/extensionRenames.ts`. Never remove a row, and never chain: an id renamed twice goes straight to its newest id.
+2. For a private extension, add the new id to `EXPECTED_PRIVATE_EXTENSIONS` in `landing/scripts/build-registry.mjs` with the affiliation the old id has, and keep the old id. The generator emits the new id from the map. This is security code and needs a person's review.
+3. On the row whose id or `manifest_name` is the old id, set `renamed_locally_to` to the new id and add the new id to `aliases`. Change nothing else: the id, status and release stay, and `registry.json`, its desktop fallback and `landing/baam.html` do not change, because a client older than the rename reads the live registry and cannot install a bundle under the new name safely.
+4. Run `node landing/scripts/build-registry.mjs --check` and the check above.
+5. Move BAAM to the new id in a later pull request, once a release carrying the rename has shipped, the extension's repository publishes a bundle under the new name, and the owner judges older clients rare. For `gptragent` to `gptr`, that pull request and its file list are written down in [The gptr turn-on pull request](extension-renames.md#the-gptr-turn-on-pull-request).
+
 ## Related documentation
 
 - [Provenance and credits](provenance.md)
 - [The BRXT adapter kit](brxt-adapter-kit.md)
 - [Installing an extension, and where its credentials go](installing-an-extension.md)
+- [Extension id renames](extension-renames.md)
 - [Skill packages](skill-packages.md)
 - [The skill catalog](skill-catalog.md)
 - `landing/README.md` and `landing/scripts/build-registry.mjs`

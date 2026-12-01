@@ -142,7 +142,7 @@ pub struct App {
     #[cfg(feature = "dictation")]
     pub dictation_session: Option<String>,
     #[cfg(feature = "dictation")]
-    pub dictation_affiliation: Option<biorouter::privacy::ModelAffiliation>,
+    pub dictation_agent: Option<std::sync::Arc<biorouter::agents::Agent>>,
     #[cfg(feature = "dictation")]
     pub dictation_state: crate::dictation::frontend::FrontendSession,
     #[cfg(feature = "dictation")]
@@ -254,7 +254,7 @@ impl App {
             #[cfg(feature = "dictation")]
             dictation_session: None,
             #[cfg(feature = "dictation")]
-            dictation_affiliation: None,
+            dictation_agent: None,
             #[cfg(feature = "dictation")]
             dictation_state: Default::default(),
             #[cfg(feature = "dictation")]
@@ -839,7 +839,7 @@ impl App {
         self.dictation_status = Some(crate::dictation::messages::LINE_STARTING.to_string());
         self.dictation = Some(crate::dictation::frontend::Frontend::start(
             self.dictation_session.clone(),
-            self.dictation_affiliation,
+            self.dictation_agent.clone(),
             self.dictation_state.clone(),
         ));
     }
@@ -858,7 +858,7 @@ impl App {
         self.dictation_status = Some(crate::dictation::messages::line_transcribing(0));
         self.dictation = Some(crate::dictation::frontend::Frontend::retry(
             self.dictation_session.clone(),
-            self.dictation_affiliation,
+            self.dictation_agent.clone(),
             self.dictation_state.clone(),
         ));
     }

@@ -22,6 +22,7 @@ interface UseChatStreamProps {
 
 interface UseChatStreamReturn {
   session?: Session;
+  sessionIncarnation?: string;
   messages: Message[];
   chatState: ChatState;
   setChatState: (state: ChatState) => void;
@@ -127,6 +128,7 @@ export function useChatStream({
     turnError: snapshot.turnError,
     messages: snapshot.messages,
     session: snapshot.session,
+    sessionIncarnation: controller.sessionIncarnation,
     chatState: snapshot.chatState,
     setChatState: controller.setChatState,
     handleSubmit: controller.handleSubmit,

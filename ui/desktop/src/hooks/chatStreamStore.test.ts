@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BROWSER_SURFACE_MARKER } from '../utils/surface';
 import { ChatState } from '../types/chatState';
 import {
   ChatStreamRegistry,
@@ -7,7 +8,16 @@ import {
   isRunningState,
 } from './chatStreamStore';
 import type { Message, MessageEvent, Session, TokenState } from '../api';
-import { cancelTurn, editMessage, getSession, interrupt, reply, resumeAgent } from '../api';
+import {
+  cancelTurn,
+  editMessage,
+  getDictationHistoryChat,
+  getSession,
+  interrupt,
+  observeSessionEvents,
+  reply,
+  resumeAgent,
+} from '../api';
 import { abandonContinuationLease, recoverContinuationGroup } from '../utils/continuationLease';
 
 vi.mock('../api', async () => {
@@ -16,8 +26,10 @@ vi.mock('../api', async () => {
       data: { cancelled: true, settled: true, continuation_lease: 'lease-default' },
     })),
     editMessage: vi.fn(),
+    getDictationHistoryChat: vi.fn(),
     getSession: vi.fn(async () => ({ data: null })),
     interrupt: vi.fn(),
+    observeSessionEvents: vi.fn(),
     listSessions: vi.fn(async () => ({ data: { sessions: [] } })),
     reply: vi.fn(),
     resumeAgent: vi.fn(),
@@ -130,9 +142,11 @@ async function flush() {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(resumeAgent).mockReset();
+  vi.mocked(getDictationHistoryChat).mockReset();
   vi.mocked(reply).mockReset();
   vi.mocked(getSession).mockReset();
   vi.mocked(interrupt).mockReset();
+  vi.mocked(observeSessionEvents).mockReset();
   vi.mocked(cancelTurn).mockReset();
   vi.mocked(editMessage).mockReset();
   vi.mocked(abandonContinuationLease).mockReset();
@@ -439,6 +453,171 @@ describe('ChatStreamRegistry', () => {
     });
   });
 
+  it.each(['warm controller', 'chat cache'])(
+    'checks the entry before opening the %s',
+    async (cached) => {
+      const id = 'history-' + cached;
+      const stored = { ...session(id), name: 'Cached fixture' };
+      const entry = 'dch_fixture';
+      const token = '-9223372036854775807';
+      vi.mocked(resumeAgent).mockResolvedValue({
+        data: { session: stored, session_incarnation: '7' },
+      } as never);
+      const warm = new ChatStreamRegistry().getController(id);
+      await warm.loadSession();
+      await warm.whenAgentReady();
+      const controller =
+        cached === 'warm controller' ? warm : new ChatStreamRegistry().getController(id);
+      vi.mocked(resumeAgent).mockClear();
+      vi.mocked(getDictationHistoryChat).mockRejectedValueOnce(new Error('404'));
+      expect(await controller.openHistoryEntry(entry, () => true)).toBe(false);
+      expect(getDictationHistoryChat).toHaveBeenLastCalledWith(
+        expect.objectContaining({ query: { metadata_only: true } })
+      );
+      const exact = { ...session(id), name: 'Verified fixture' };
+      vi.mocked(getDictationHistoryChat)
+        .mockResolvedValueOnce({ data: { session: exact, session_incarnation: token } } as never)
+        .mockResolvedValueOnce({ data: { session: stored, session_incarnation: '8' } } as never);
+      expect(await controller.openHistoryEntry(entry, () => true)).toBe(false);
+      expect(controller.getSnapshot().session?.name).toBe(
+        cached === 'warm controller' ? stored.name : undefined
+      );
+      vi.mocked(getDictationHistoryChat).mockResolvedValue({
+        data: { session: exact, session_incarnation: token },
+      } as never);
+      expect(await controller.openHistoryEntry(entry, () => true)).toBe(true);
+      await controller.loadSession();
+      expect(controller.getSnapshot().session?.name).toBe(exact.name);
+      expect(resumeAgent).not.toHaveBeenCalled();
+      // The next explicit send also verifies the linked row before it can initialize anything.
+      vi.mocked(getDictationHistoryChat).mockResolvedValueOnce({
+        data: { session: stored, session_incarnation: '8' },
+      } as never);
+      await expect(controller.whenAgentReady()).rejects.toThrow();
+      expect(resumeAgent).not.toHaveBeenCalled();
+    }
+  );
+
+  it('keeps the displayed messages of the exact warm chat, including unpublished live text', async () => {
+    const id = 'history-live';
+    const row = session(id);
+    const words = [
+      {
+        id: 'live',
+        role: 'assistant',
+        created: 1,
+        content: [{ type: 'text', text: 'local fixture' }],
+      },
+    ];
+    vi.mocked(resumeAgent).mockResolvedValue({
+      data: { session: { ...row, conversation: words }, session_incarnation: '7' },
+    } as never);
+    const controller = new ChatStreamRegistry().getController(id);
+    await controller.loadSession();
+    const before = controller.getSnapshot().messages;
+    vi.mocked(getDictationHistoryChat).mockResolvedValue({
+      data: { session: row, session_incarnation: '7' },
+    } as never);
+    expect(await controller.openHistoryEntry('dch_live', () => true)).toBe(true);
+    expect(controller.getSnapshot().messages).toBe(before);
+    expect(getDictationHistoryChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: { metadata_only: true } })
+    );
+  });
+
+  it('refuses a warm History send before reply and keeps the original model displayed', async () => {
+    const id = 'history-warm-send';
+    const original = { ...session(id), provider_name: 'original-fixture' };
+    const replacement = { ...session(id), provider_name: 'replacement-fixture' };
+    vi.mocked(resumeAgent).mockResolvedValue({
+      data: { session: original, session_incarnation: '7' },
+    } as never);
+    const controller = new ChatStreamRegistry().getController(id);
+    await controller.loadSession();
+    await controller.whenAgentReady();
+    vi.mocked(getDictationHistoryChat).mockResolvedValue({
+      data: { session: original, session_incarnation: '7' },
+    } as never);
+    expect(await controller.openHistoryEntry('dch_warm', () => true)).toBe(true);
+
+    vi.mocked(getDictationHistoryChat).mockResolvedValue({
+      data: { session: replacement, session_incarnation: '8' },
+    } as never);
+    vi.mocked(getSession).mockResolvedValue({
+      data: { ...replacement, session_incarnation: '8' },
+    } as never);
+    vi.mocked(resumeAgent).mockClear();
+    expect(await controller.handleSubmit('unsent fixture')).toBe(false);
+    await controller.refreshSessionBinding();
+    expect(controller.getSnapshot().session?.provider_name).toBe('original-fixture');
+    expect(resumeAgent).not.toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it('keeps the expected incarnation through cold agent loading and refuses mismatched metadata', async () => {
+    const id = 'history-cold-send';
+    const original = { ...session(id), provider_name: 'original-fixture' };
+    vi.mocked(getDictationHistoryChat).mockResolvedValue({
+      data: { session: original, session_incarnation: '7' },
+    } as never);
+    vi.mocked(resumeAgent).mockResolvedValue({
+      data: {
+        session: { ...original, provider_name: 'replacement-fixture' },
+        session_incarnation: '8',
+      },
+    } as never);
+    const controller = new ChatStreamRegistry().getController(id);
+    expect(await controller.openHistoryEntry('dch_cold', () => true)).toBe(true);
+    expect(await controller.handleSubmit('unsent fixture')).toBe(false);
+    expect(resumeAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: expect.objectContaining({ 'x-biorouter-session-incarnation': '7' }) })
+    );
+    expect(controller.getSnapshot().session?.provider_name).toBe('original-fixture');
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it('pins the public browser subagent observer and stops reconnecting after the linked row changes', async () => {
+    const marker = document.documentElement.dataset.biorouterSurface;
+    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+    const id = 'history-child';
+    const controller = new ChatStreamRegistry().getController(id);
+    const observed = createControlledStream();
+    try {
+      vi.mocked(getDictationHistoryChat).mockResolvedValue({
+        data: {
+          session: { ...session(id), session_type: 'sub_agent', privacy_tier: 'Public' },
+          session_incarnation: '17',
+          initializing: false,
+        },
+      } as never);
+      vi.mocked(observeSessionEvents).mockResolvedValue({ stream: observed.stream } as never);
+      expect(await controller.openHistoryEntry('dch_child', () => true)).toBe(true);
+      await controller.loadSession();
+      expect(controller.getSnapshot().session?.session_type).toBe('sub_agent');
+      await vi.waitFor(() =>
+        expect(observeSessionEvents).toHaveBeenCalledWith(
+          expect.objectContaining({
+            path: { session_id: id },
+            headers: expect.objectContaining({ 'x-biorouter-session-incarnation': '17' }),
+          })
+        )
+      );
+      vi.mocked(getDictationHistoryChat).mockClear().mockRejectedValue(new Error('404'));
+      observed.close();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(getDictationHistoryChat).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ path: { id: 'dch_child' }, query: { metadata_only: true } })
+      );
+      expect(observeSessionEvents).toHaveBeenCalledOnce();
+      expect(resumeAgent).not.toHaveBeenCalled();
+    } finally {
+      controller.stopObserving();
+      observed.close();
+      if (marker === undefined) delete document.documentElement.dataset.biorouterSurface;
+      else document.documentElement.dataset.biorouterSurface = marker;
+    }
+  });
+
   it('keeps a provider initialization failure inline after loading the session', async () => {
     const registry = new ChatStreamRegistry();
     const sessionId = 'provider-init-failure-session';
@@ -456,13 +635,15 @@ describe('ChatStreamRegistry', () => {
     const controller = registry.getController(sessionId);
     await controller.loadSession();
 
-    expect(controller.getSnapshot()).toMatchObject({
-      session: { id: sessionId },
-      turnError: {
-        code: 'provider_restore_failed',
-        scope: 'session',
-      },
-    });
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot()).toMatchObject({
+        session: { id: sessionId },
+        turnError: {
+          code: 'provider_restore_failed',
+          scope: 'session',
+        },
+      })
+    );
     expect(controller.getSnapshot().sessionLoadError).toBeUndefined();
   });
 
@@ -936,16 +1117,27 @@ describe('ChatStreamRegistry', () => {
     const first = createControlledStream();
     const second = createControlledStream();
 
-    vi.mocked(resumeAgent)
-      .mockResolvedValueOnce({ data: { session: session('s1') } } as never)
-      .mockResolvedValueOnce({ data: { session: session('s2') } } as never);
-    vi.mocked(reply)
-      .mockResolvedValueOnce({ stream: first.stream } as never)
-      .mockResolvedValueOnce({ stream: second.stream } as never);
+    const streams = new Map([
+      ['s1', first],
+      ['s2', second],
+    ]);
+    vi.mocked(resumeAgent).mockImplementation(
+      async ({ body }) => ({ data: { session: session(body.session_id) } }) as never
+    );
+    vi.mocked(reply).mockImplementation(
+      async ({ body }) => ({ stream: streams.get(body.session_id)?.stream }) as never
+    );
 
-    const firstSubmit = registry.getController('s1').handleSubmit('first');
-    const secondSubmit = registry.getController('s2').handleSubmit('second');
-    await flush();
+    const firstController = registry.getController('s1');
+    const secondController = registry.getController('s2');
+    const firstSubmit = firstController.handleSubmit('first');
+    const secondSubmit = secondController.handleSubmit('second');
+    await vi.waitFor(() =>
+      expect(vi.mocked(reply).mock.calls.map(([request]) => request.body.session_id).sort()).toEqual([
+        's1',
+        's2',
+      ])
+    );
 
     first.push({
       type: 'Message',
@@ -957,7 +1149,14 @@ describe('ChatStreamRegistry', () => {
       message: assistantMessage('a2', 'second running'),
       token_state: tokenState,
     });
-    await flush();
+    await vi.waitFor(() => {
+      expect(firstController.getSnapshot().messages).toContainEqual(
+        expect.objectContaining({ id: 'a1' })
+      );
+      expect(secondController.getSnapshot().messages).toContainEqual(
+        expect.objectContaining({ id: 'a2' })
+      );
+    });
 
     expect(
       registry
@@ -2870,7 +3069,7 @@ describe('ChatStreamRegistry — progressive loading', () => {
     const first = registry.getController('cached-1');
     await first.loadSession();
     releaseAgent();
-    await flush();
+    await vi.waitFor(() => expect(first.getSnapshot().agentReady).toBe(true));
     vi.mocked(resumeAgent).mockClear();
 
     // ...then reach the session through a brand new controller, which takes the
@@ -2880,15 +3079,21 @@ describe('ChatStreamRegistry — progressive loading', () => {
     const fresh = new ChatStreamRegistry().getController('cached-1');
     await fresh.loadSession();
 
-    const agentCalls = vi
-      .mocked(resumeAgent)
-      .mock.calls.filter(
-        (c) =>
-          (c[0] as { body: { load_model_and_extensions: boolean } }).body.load_model_and_extensions
+    try {
+      await vi.waitFor(() =>
+        expect(resumeAgent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            body: expect.objectContaining({
+              session_id: 'cached-1',
+              load_model_and_extensions: true,
+            }),
+          })
+        )
       );
-    expect(agentCalls.length).toBeGreaterThan(0);
-    release2();
-    await flush();
+    } finally {
+      release2();
+    }
+    await vi.waitFor(() => expect(fresh.getSnapshot().agentReady).toBe(true));
   });
 
   it('only loads the agent once, however many callers ask', async () => {
@@ -3053,20 +3258,27 @@ describe('ChatStreamRegistry turn timestamps', () => {
     vi.mocked(reply).mockResolvedValue({ stream: controlled.stream } as never);
 
     const controller = registry.getController('ts4');
-    void controller.handleSubmit('go');
-    await vi.advanceTimersByTimeAsync(0);
-    await flush();
+    const submit = controller.handleSubmit('go');
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
+    const turnId = vi.mocked(reply).mock.calls[0][0].body.turn_id;
+    expect(turnId).toEqual(expect.any(String));
 
     controlled.push({
       type: 'Message',
       message: assistantMessage('m1', 'working'),
       token_state: tokenState,
     } as MessageEvent);
-    await flush();
-    expect(controller.getSnapshot().lastMessageAt).toBeTypeOf('number');
+    await vi.waitFor(() => expect(controller.getSnapshot().lastMessageAt).toBeTypeOf('number'));
+    expect(controller.getSnapshot().turnStartedAt).toBeTypeOf('number');
 
-    controller.stopStreaming();
-    await flush();
+    await expect(controller.stopStreaming()).resolves.toBe(true);
+    expect(cancelTurn).toHaveBeenCalledOnce();
+    expect(vi.mocked(cancelTurn).mock.calls[0][0].body).toEqual({
+      session_id: 'ts4',
+      expected_turn_id: turnId,
+      wait_for_idle: true,
+      continuation_pending: false,
+    });
 
     const snapshot = controller.getSnapshot();
     expect(snapshot.chatState).toBe(ChatState.Idle);
@@ -3074,6 +3286,7 @@ describe('ChatStreamRegistry turn timestamps', () => {
     expect(snapshot.lastMessageAt).toBeUndefined();
 
     controlled.close();
+    await submit;
   });
 
   it('does not stamp lastMessageAt when replaying a saved session', async () => {

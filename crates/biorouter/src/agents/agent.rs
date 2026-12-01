@@ -1211,16 +1211,19 @@ const CODING_AGENT_BRIDGE_ALLOWED_TODO_TOOLS: &[&str] = &[
 
 const CODING_AGENT_BRIDGE_ALLOWED_CHAT_RECALL_TOOLS: &[&str] = &["chatrecall__chatrecall"];
 
-/// The Dictionary's three tools (DD-51), offered to a Claude Code or Codex chat exactly as
-/// to any provider's chat (owner decision 2026-11-13: access follows the privacy match,
-/// never the provider). Nothing here widens what a chat sees: each call dispatches with the
-/// bridge plan's capability, a coding-agent chat is public, so `list_terms` and
-/// `remove_added_terms` reach only the public rows and an add lands public; and
-/// `on_request` still activates a term only from the person's latest message.
+/// The Dictionary's four tools (DD-51, DD-100), offered to a Claude Code or Codex chat
+/// exactly as to any provider's chat (owner decision 2026-11-13: access follows the privacy
+/// match, never the provider). Nothing here widens what a chat sees: each call dispatches
+/// with the bridge plan's capability, a coding-agent chat is public, so `list_terms` and
+/// `remove_added_terms` reach only the public rows, an add lands public, and
+/// `search_dictations` finds only public dictations; and `on_request` still activates a
+/// term only from the person's latest message. The list is the router's whole roster,
+/// which `coding_agent_bridge_offers_the_dictionary_and_only_its_public_rows` pins.
 const CODING_AGENT_BRIDGE_ALLOWED_DICTIONARY_TOOLS: &[&str] = &[
     "dictionary__add_terms",
     "dictionary__list_terms",
     "dictionary__remove_added_terms",
+    "dictionary__search_dictations",
 ];
 
 // The Decisions capability (`decisions_extension.rs`), default ON. It was
@@ -4481,6 +4484,13 @@ pub struct ExtensionLoadResult {
     pub success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Something the person should know about this extension in this chat
+    /// that is not a failure: today only that the chat holds both ids of a
+    /// renamed extension (two installs side by side), which
+    /// `config::extension_renames::held_notices` words. Shown once, beside
+    /// the load report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone)]
@@ -8808,7 +8818,27 @@ impl Agent {
         &self,
         response: &Message,
         tools: &[rmcp::model::Tool],
+        session: &Session,
     ) -> ToolCategorizeResult {
+        let uses_renamed_prefix = response.content.iter().any(|content| {
+            let MessageContent::ToolRequest(request) = content else {
+                return false;
+            };
+            request
+                .tool_call
+                .as_ref()
+                .ok()
+                .and_then(|call| call.name.split_once("__"))
+                .is_some_and(|(prefix, _)| {
+                    crate::config::extension_renames::rename_of(prefix).is_some()
+                })
+        });
+        let identities = if uses_renamed_prefix {
+            let live = self.extension_manager.get_extension_configs().await;
+            crate::config::extension_renames::approval_identities(session, &live)
+        } else {
+            Vec::new()
+        };
         // Categorize tool requests
         let (
             frontend_requests,
@@ -8816,7 +8846,9 @@ impl Agent {
             filtered_response,
             admission_denials,
             unresolved_name_hints,
-        ) = self.categorize_tool_requests(response, tools).await;
+        ) = crate::config::extension_renames::APPROVAL_IDENTITIES
+            .scope(identities, self.categorize_tool_requests(response, tools))
+            .await;
 
         ToolCategorizeResult {
             frontend_requests,
@@ -11847,6 +11879,11 @@ impl Agent {
             }
         };
 
+        // A roster that holds both ids of a renamed extension loads both,
+        // each under its own id; the person is told so once, on the old id's
+        // result, whatever `config.yaml` holds.
+        let notices = crate::config::extension_renames::held_notices(&enabled_configs);
+
         let extension_futures = enabled_configs
             .into_iter()
             .map(|config| {
@@ -11880,6 +11917,7 @@ impl Agent {
                             name,
                             success: true,
                             error: None,
+                            notice: None,
                         };
                     }
 
@@ -11888,6 +11926,7 @@ impl Agent {
                             name,
                             success: true,
                             error: None,
+                            notice: None,
                         },
                         Err(e) => {
                             let error_msg = e.to_string();
@@ -11896,6 +11935,7 @@ impl Agent {
                                 name,
                                 success: false,
                                 error: Some(error_msg),
+                                notice: None,
                             }
                         }
                     }
@@ -11903,7 +11943,13 @@ impl Agent {
             })
             .collect::<Vec<_>>();
 
-        futures::future::join_all(extension_futures).await
+        let mut results = futures::future::join_all(extension_futures).await;
+        for (index, notice) in notices {
+            if let Some(result) = results.get_mut(index) {
+                result.notice = Some(notice);
+            }
+        }
+        results
     }
 
     /// Load an extension the user asked for.
@@ -16738,6 +16784,7 @@ impl Agent {
                                         // offers its own copy, so a shim turn is
                                         // matched against `toolshim_tools`.
                                         if tools.is_empty() { &toolshim_tools } else { &tools },
+                                        &session,
                                     )
                                     .await;
 
@@ -16869,7 +16916,9 @@ impl Agent {
                                         catalog_mutation_request_ids,
                                         mut tool_futures,
                                     ) = {
-                                        let gate = self.inspect_and_gate_tool_requests(
+                                        let live = self.extension_manager.get_extension_configs().await;
+                                        let identities = crate::config::extension_renames::approval_identities(&session, &live);
+                                        let gate = crate::config::extension_renames::APPROVAL_IDENTITIES.scope(identities, self.inspect_and_gate_tool_requests(
                                             &mut remaining_requests,
                                             admission_denials,
                                             &conversation,
@@ -16878,7 +16927,7 @@ impl Agent {
                                             &request_to_response_map,
                                             cancel_token.clone(),
                                             &turn_guard,
-                                        );
+                                        ));
                                         futures::pin_mut!(gate);
                                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::Gating);
                                         loop {
@@ -25070,15 +25119,36 @@ mod tests {
             .next()
             .expect("the bridge URL ends in its nonce");
         let grant = coding_agent_bridge::lookup(nonce).expect("the bridge grant is live");
-        for expected in CODING_AGENT_BRIDGE_ALLOWED_DICTIONARY_TOOLS {
-            assert!(
+        // An equality, not an inclusion: the chat's live `dictionary__` roster, what crosses
+        // the bridge and the allowlist are one set, so a tool the Dictionary gains later
+        // cannot silently miss a coding-agent chat (and a fifth one fails here until the
+        // allowlist names it).
+        let dictionary_names = |names: Vec<String>| {
+            names
+                .into_iter()
+                .filter(|name| name.starts_with("dictionary__"))
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let allowed = CODING_AGENT_BRIDGE_ALLOWED_DICTIONARY_TOOLS
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            dictionary_names(tools.iter().map(|tool| tool.name.to_string()).collect()),
+            allowed,
+            "the Dictionary's live roster is the bridge allowlist"
+        );
+        assert_eq!(
+            dictionary_names(
                 grant
                     .tools()
                     .iter()
-                    .any(|tool| tool.name.as_ref() == *expected),
-                "{expected} must cross the bridge like any provider's tool"
-            );
-        }
+                    .map(|tool| tool.name.to_string())
+                    .collect()
+            ),
+            allowed,
+            "every Dictionary tool crosses the bridge like any provider's tool"
+        );
 
         let listed = grant
             .call(CallToolRequestParams {
@@ -25103,6 +25173,156 @@ mod tests {
             !text.contains("Xylophagy"),
             "a public coding-agent chat must never receive a private row: {text}"
         );
+    }
+
+    /// DD-100 on the coding-agent bridge: a Claude Code or Codex chat may search the
+    /// dictation history like any provider's chat, and reaches only the public dictations,
+    /// because every bridge plan samples a public provider. Also when the agent's own slot
+    /// holds a private model while the iteration provider is the coding agent, the case
+    /// `prepare_coding_agent_bridge_plan` judges by the iteration provider; and the
+    /// reading chat is never ratcheted.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn coding_agent_bridge_searches_only_public_dictations() {
+        use crate::dictation::history::{open_history, store, EntryTier, HistoryEntry, Surface};
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        coding_agent_bridge::publish_base_url("http://127.0.0.1:1");
+        let path_root = tempfile::TempDir::new().expect("an isolated history root");
+        let _root = crate::test_sandbox::relocate_path_root(
+            path_root.path().to_str().expect("a UTF-8 temporary path"),
+        );
+        let dictation = |seconds: i64, text: &str, tier: EntryTier| HistoryEntry {
+            id: store::new_entry_id(),
+            created_at: chrono::DateTime::from_timestamp(1_795_707_552 + seconds, 0).unwrap(),
+            text: text.to_string(),
+            tier,
+            institutions: None,
+            surface: Surface::Composer,
+            duration_ms: 1_000,
+            model: "whisper-small.en-q8_0".to_string(),
+            private_terms: false,
+            session_id: None,
+            session_incarnation: None,
+            truncated: None,
+        };
+        let history = open_history();
+        history
+            .append(dictation(0, "EPAS1 Tachyzoite", EntryTier::Public))
+            .expect("seed a public dictation");
+        history
+            .append(dictation(10, "EPAS1 Xylophagy", EntryTier::Private))
+            .expect("seed a newer private dictation");
+
+        struct PrivateSlot;
+        #[async_trait::async_trait]
+        impl Provider for PrivateSlot {
+            fn metadata() -> crate::providers::base::ProviderMetadata {
+                BridgedChildProvider::metadata()
+            }
+            fn get_name(&self) -> &str {
+                "private-slot"
+            }
+            fn get_model_config(&self) -> crate::model::ModelConfig {
+                crate::model::ModelConfig::new_or_fail("bridge-child-model")
+            }
+            fn tier(&self) -> ProviderTier {
+                ProviderTier::Private
+            }
+            async fn complete_with_model(
+                &self,
+                _model_config: &crate::model::ModelConfig,
+                _system: &str,
+                _messages: &[Message],
+                _tools: &[Tool],
+            ) -> Result<
+                (Message, crate::providers::base::ProviderUsage),
+                crate::providers::errors::ProviderError,
+            > {
+                unreachable!("no turn runs here")
+            }
+        }
+
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let dictionary =
+            resolve_bundled_extension("dictionary").expect("the Dictionary capability");
+        agent
+            .add_extension(dictionary.into_config("Dictionary history bridge".into()))
+            .await
+            .expect("enable the Dictionary capability");
+        let iteration_provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider {
+            name: "claude_code",
+        });
+
+        for (case, slot) in [
+            ("the coding agent bound", Arc::clone(&iteration_provider)),
+            (
+                "a private model in the slot",
+                Arc::new(PrivateSlot) as Arc<dyn Provider>,
+            ),
+        ] {
+            *agent.provider.lock().await = Some(slot);
+            let tools = agent.list_tools(&session_id, None).await;
+            let session = agent
+                .config
+                .session_manager
+                .get_session(&session_id, true)
+                .await
+                .expect("read the bridge parent");
+            let conversation = session
+                .conversation
+                .clone()
+                .unwrap_or_else(Conversation::empty);
+            let lease = issue_test_tool_bridge(
+                &agent,
+                &iteration_provider,
+                &session,
+                &conversation,
+                &tools,
+            )
+            .await
+            .expect("coding-agent providers need a live grant");
+            let nonce = lease
+                .url()
+                .rsplit('/')
+                .next()
+                .expect("the bridge URL ends in its nonce");
+            let grant = coding_agent_bridge::lookup(nonce).expect("the bridge grant is live");
+            let found = grant
+                .call(CallToolRequestParams {
+                    name: "dictionary__search_dictations".into(),
+                    arguments: Some(object!({"query": "EPAS1"})),
+                    meta: None,
+                    task: None,
+                })
+                .await
+                .unwrap_or_else(|error| panic!("{case}: the search must dispatch: {error}"));
+            assert_eq!(found.is_error, Some(false), "{case}: {found:?}");
+            let text = found
+                .content
+                .iter()
+                .filter_map(|content| content.as_text().map(|text| text.text.as_str()))
+                .collect::<String>();
+            assert!(
+                text.contains("Tachyzoite"),
+                "{case}: the public dictation is found: {text}"
+            );
+            assert!(
+                !text.contains("Xylophagy") && !text.contains("private"),
+                "{case}: a coding-agent chat must never receive a private dictation: {text}"
+            );
+            let row = agent
+                .config
+                .session_manager
+                .get_session(&session_id, false)
+                .await
+                .expect("read the bridge parent again");
+            assert!(
+                !row.privacy_tier.is_private(),
+                "{case}: a public search ratcheted the chat"
+            );
+        }
     }
 
     #[tokio::test]
@@ -27388,6 +27608,7 @@ mod tests {
             "dictionary__add_terms".to_string(),
             "dictionary__list_terms".to_string(),
             "dictionary__remove_added_terms".to_string(),
+            "dictionary__search_dictations".to_string(),
         ]);
         assert_eq!(names(agent.list_tools(&session.id, None).await), expected);
 
@@ -27474,6 +27695,7 @@ mod tests {
             "dictionary__add_terms".to_string(),
             "dictionary__list_terms".to_string(),
             "dictionary__remove_added_terms".to_string(),
+            "dictionary__search_dictations".to_string(),
         ]);
         assert_eq!(
             dictionary_tools(agent.list_tools(&person.id, None).await),
@@ -27485,6 +27707,18 @@ mod tests {
             name: "dictionary__add_terms".into(),
             arguments: Some(
                 serde_json::json!({"terms": [{"written": "EPAS1"}], "requested_by_user": true})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+            task: None,
+        };
+        // The history search is a person's own chat's too (DD-100).
+        let search_dictations = || CallToolRequestParams {
+            meta: None,
+            name: "dictionary__search_dictations".into(),
+            arguments: Some(
+                serde_json::json!({"query": "EPAS1"})
                     .as_object()
                     .unwrap()
                     .clone(),
@@ -27503,18 +27737,21 @@ mod tests {
                 dictionary_tools(agent.list_tools(&other.id, None).await).is_empty(),
                 "a {kind} session was offered dictionary tools"
             );
-            let (_, result) = agent
-                .dispatch_tool_call(add_terms(), "request".into(), None, &other)
-                .await;
-            match result {
-                Err(error) => assert!(
-                    error
-                        .message
-                        .contains("The Dictionary capability is unavailable in this session."),
-                    "{kind}: {}",
-                    error.message
-                ),
-                Ok(_) => panic!("dictionary__add_terms ran in a {kind} session"),
+            for call in [add_terms(), search_dictations()] {
+                let name = call.name.to_string();
+                let (_, result) = agent
+                    .dispatch_tool_call(call, "request".into(), None, &other)
+                    .await;
+                match result {
+                    Err(error) => assert!(
+                        error
+                            .message
+                            .contains("The Dictionary capability is unavailable in this session."),
+                        "{kind} {name}: {}",
+                        error.message
+                    ),
+                    Ok(_) => panic!("{name} ran in a {kind} session"),
+                }
             }
         }
 
@@ -27524,6 +27761,9 @@ mod tests {
         let (_, scoped_result) = agent
             .dispatch_tool_call(add_terms(), "request".into(), None, &crew_chat)
             .await;
+        let (_, scoped_search) = agent
+            .dispatch_tool_call(search_dictations(), "request".into(), None, &crew_chat)
+            .await;
         crate::crew::remove_test_scope(&crew, &crew_chat.id).await;
         assert!(
             scoped_tools.is_empty(),
@@ -27532,6 +27772,10 @@ mod tests {
         assert!(
             scoped_result.is_err(),
             "dictionary__add_terms ran in a Crew scoped chat"
+        );
+        assert!(
+            scoped_search.is_err(),
+            "dictionary__search_dictations ran in a Crew scoped chat"
         );
         assert_eq!(
             dictionary_tools(agent.list_tools(&crew_chat.id, None).await),
@@ -28427,6 +28671,51 @@ mod tests {
                 .any(|n| n == "workspace__workspace_send_prompt"),
             "the session's own entry must win over the injection: {names:?}"
         );
+    }
+
+    /// A saved roster that holds both ids of the gptr rename: the old id's load
+    /// result carries the person's notice (`held_notices`, matched to the
+    /// results by index after the loads run concurrently), the new id's
+    /// carries none, whether or not either load succeeds. The two commands
+    /// here do not exist, so both loads fail quickly and no process runs.
+    #[tokio::test]
+    async fn a_session_load_puts_the_both_ids_notice_on_the_old_id_s_result() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let missing = |name: &str| {
+            crate::agents::extension::ExtensionConfig::stdio(
+                name,
+                "biorouter-test-no-such-command-for-the-notice",
+                "gptr Agent",
+                5_u64,
+            )
+        };
+        let state = crate::session::EnabledExtensionsState::new(vec![
+            missing("gptr"),
+            missing("gptragent"),
+        ]);
+        let mut session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        state
+            .to_extension_data(&mut session.extension_data)
+            .unwrap();
+
+        let agent = std::sync::Arc::new(agent);
+        let results = agent.load_extensions_from_session(&session).await;
+        let notice_of = |name: &str| {
+            results
+                .iter()
+                .find(|result| result.name == name)
+                .unwrap_or_else(|| panic!("no result for {name}: {results:?}"))
+                .notice
+                .clone()
+        };
+        let notice = notice_of("gptragent").expect("the old id's result carries the notice");
+        assert!(notice.contains("'gptragent' and 'gptr'"), "{notice}");
+        assert_eq!(notice_of("gptr"), None);
     }
 
     /// The auto-injection must never reach the SESSION ROW. `persist_extension_state`

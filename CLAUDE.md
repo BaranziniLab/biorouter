@@ -2453,20 +2453,47 @@ binary, from `BaranziniLab/biorouter-models`.
   microphone, and the checklist records the two apart.
 - **The fn key and the indicator (macOS).** Hold fn to talk, double-tap fn for hands-free
   (`ui/desktop/src/utils/fnGesture.ts`; routing in `utils/dictationFnKey.ts`, the composer side in
-  `components/dictation/fnGestureClient.ts`). Electron cannot see fn, so `crates/biorouter-fnkey`, a
-  listen-only Quartz event tap with no dependencies, runs as the app's child while the shortcut is
-  on and writes only fn down, fn up and "another key while fn was down", each with the event's own
-  time. ⚠ It creates the tap only after `CGPreflightListenEventAccess` says Input Monitoring is
-  granted, because creating one without it makes macOS prompt; the prompt comes only from
-  **Open Input Monitoring** in Settings. Never add a code path, test or script that creates a tap or
+  `components/dictation/fnGestureClient.ts`). Electron cannot see fn, so `crates/biorouter-fnkey`,
+  a listen-only Quartz event tap with no dependencies, runs as the app's child while the shortcut
+  is on and speaks protocol v4: fn down (with `mod`, the one of Shift, Control or Option held with
+  it, or none), fn up, `chord` (one of those three joined a bare press within 100 ms), `held` (the
+  press is still down 300 ms later) and "another key" (while fn is down, or a real hardware key or
+  Command soon after a release; Shift, Control and Option after a release no longer count), each
+  with the event's own time; it judges key codes, autorepeat and the event source inside itself
+  and writes none of them. Version 4 also reports when the listener drops or resets a gesture. The app requires protocol v4. A modifier plus
+  fn does what fn does (owner ruling O-46): **Dictation key** is Automatic (fn, plus the modifier
+  plus fn at any time, and fn alone left to a listed app while it runs), fn, or the modifier plus
+  fn; **Key held with fn** is Option (`DEFAULT_FN_MODIFIER`, O-49: Wispr Flow binds Control+fn
+  to its own lens action, so Control is no longer the default), Control or Shift, never Command. A
+  collision is an app on Biorouter's reviewed list (`utils/fnCollision.ts`, Wispr Flow only) among
+  the bundle ids the helper's `listeners` line reports from `CGGetEventTapList`, which asks for no
+  permission and creates nothing; only that table's names reach the interface, because Siri and
+  hotkey tools tap modifier keys on most Macs. When a listed app appears after the helper started,
+  main restarts the helper once while idle (the ordinary start path, so Biorouter's tap stays
+  ahead of a filtering one): never a second tap, never a prompt. No button sets **Press 🌐 key to**
+  (O-47). ⚠ It creates the tap only after `CGPreflightListenEventAccess` says Input Monitoring is
+  granted, because creating one without it makes macOS prompt; the prompt comes only from **Open
+  Input Monitoring** in Settings. Never add a code path, test or script that creates a tap or
   calls `CGRequestListenEventAccess` unasked. The setting is `<config>/dictation/fn-key.json`,
-  written only by main, like `anywhere.json`. `ui/desktop/scripts/build-fn-key-helper.mjs` stages it
-  for `bundle:default` and `bundle:intel`, and `release.sh verify` checks it is in the app, for the
-  app's architecture, at macOS 12.0 (`scripts/check-fn-key-helper-bundled.sh`). The on-screen
-  capsule (`utils/dictationIndicator.ts`) is a non-focusable, click-through panel fed only an
-  activity word and a level over `dictation:indicator`. ⌘⇧D keeps working; on macOS AppKit hides
-  D's key up while ⌘ is held, so its hold is timed to the first modifier release
-  ([surfaces](docs/dictation/surfaces.md), "Gestures").
+  written only by main, like `anywhere.json`. `ui/desktop/scripts/build-fn-key-helper.mjs` stages
+  it for `bundle:default` and `bundle:intel`, and `release.sh verify` checks it is in the app, for
+  the app's architecture, at macOS 12.0 (`scripts/check-fn-key-helper-bundled.sh`). Typing into
+  the app in front (DD-97) is a second, post-only helper, `crates/biorouter-textinsert`, staged
+  and checked the same way (`scripts/check-text-insert-helper-bundled.sh`, which also requires the
+  daemon's Team ID), with its setting in `<config>/dictation/insert.json`; its `inserted` answer
+  says how it left the clipboard (`restored`). It clears originals marked concealed and skips
+  the paste while macOS Secure Event Input is on. The v3 insert request carries the sender’s
+  absolute deadline. Main waits for a timed-out insert’s original helper to finish recovery
+  before review. **Copy last dictation** and its review card share one five-minute deadline. ⚠ Same
+  rule for its Accessibility grant: only the Settings button's
+  `dictation:insert:open-settings` may call `requestAccess` (the one path to
+  `CGRequestPostEventAccess`), and its tests use a named pasteboard, never the general one. The
+  on-screen capsule (`utils/dictationIndicator.ts`) is a non-focusable, click-through panel fed
+  only an activity word and a level over `dictation:indicator`; main paints it from the generated
+  theme tokens for the family and mode a window reports as words over `theme:appearance`, never a
+  colour from a page (DD-99). ⌘⇧D keeps working; on macOS AppKit hides D's key up while ⌘ is held,
+  so its hold is timed to the first modifier release ([surfaces](docs/dictation/surfaces.md),
+  "Gestures").
 - **The dictionary tier rule.** `bias_set` in `crates/biorouter/src/dictation/bias.rs` is the only
   producer of the entries recognition may use, and one value feeds the token prompt, the decoder
   bonus and every correction step (DD-36); `eligible_entries_are_built_only_by_bias_set` pins its
@@ -2680,9 +2707,13 @@ These are pluggable MCP extensions distributed via the marketplace; each lives i
 | **PlaywrightAgent** | Browser automation via Microsoft's `@playwright/mcp` (navigate, extract, fill forms); no vision model needed, needs Node.js. | https://github.com/BaranziniLab/PlaywrightAgent | |
 | **CodeGraphAgent** | Code knowledge graph of one project (explore, symbol lookup, search, callers) on upstream CodeGraph 1.6.4, about 30 languages; never indexes `$HOME`. | https://github.com/Broccolito/CodeGraphAgent | Broccolito org. |
 | **BiorOffice** | Create/read/edit Word/Excel/PowerPoint from chat (built on OfficeCLI 1.0.163, no MS Office needed); ships four bundled office skills. | https://github.com/BaranziniLab/BiorOffice | Moved from the Broccolito org in 1.1.0; the old URL redirects. |
-| **GptrAgent** (gptr Agent) | Works inside an R session the person already has open, through the gptr package (inspect, analyse, plot, fix objects in memory). | https://github.com/Broccolito/gptr | **Private** with no institution (the third entry of the closed private set in `build-registry.mjs`). The bridge lives in the gptr repository (through 0.1.2 it was Broccolito/GptrAgent, now archived) and ships with gptr's releases under gptr's version (1.3.1, asset `gptragent.brxt`). Needs gptr 1.0.0 or later (plan mode needs 1.2.0 or later, recording 1.3.0). |
+| **GptrAgent** (gptr Agent) | Works inside an R session the person already has open, through the gptr package (inspect, analyse, plot, fix objects in memory). | https://github.com/Broccolito/gptr | Local extension id **`gptr`** (tools `gptr__sessions`, `gptr__inspect`, `gptr__r`), renamed from `gptragent` on 2026-11-28. `gptragent` is still recognised: it stays the BAAM id and bundle name until the gptr turn-on pull request, an existing directory and launch command remain usable, and current clients project a sole configuration to `gptr`. **Private** with no institution, under both ids: `gptr` and `gptragent` are both in the closed private set in `build-registry.mjs`. The bridge lives in the gptr repository (through 0.1.2 it was Broccolito/GptrAgent, now archived) and ships with gptr's releases under gptr's version (1.3.1, asset `gptragent.brxt`). Needs gptr 1.0.0 or later (plan mode needs 1.2.0 or later, recording 1.3.0). |
 | **BioMCPAgent** | Entity-centred biomedical search with BioMCP 0.9.3 (genes, variants, drugs, trials across ClinVar, MyVariant, ClinicalTrials.gov, OncoKB and more); replaces ClinicalVariantAgent. | https://github.com/BaranziniLab/BioMCPAgent | Each data source's own terms apply. |
 | **OpenComputerUseAgent** | Fallback desktop control on Open Computer Use 1.1.5 where the built-in Biorouter Copilot does not work (for example Linux with at-spi2-core older than 2.52). | https://github.com/BaranziniLab/OpenComputerUseAgent | Needs Biorouter 1.94.6 or later. |
+
+Renamed extension ids have one map in `crates/biorouter/src/config/extension_renames.json`, mirrored in `ui/desktop/src/utils/extensionRenames.ts` and consumed by the registry generator and catalog checker. Keep each row for as long as historical tool names exist. A sole install uses the legacy name in durable config and saved rosters for older clients. Current clients show its new name and retain the selected stored id for removal. Separate installations keep separate names and exact approvals. A positive decision crosses spellings only when the configured, saved and running implementations match. Restrictions apply to both names. Removal keeps historical roster entries whose full launch configuration matches the survivor. Startup reconciles configuration under the package lease and leaves install directories and dependency environments in place. See [Extension id renames](docs/extensions/extension-renames.md).
+
+**One archive entry rule for every `.brxt` installer.** The transaction, browser installer, desktop file installer and updater read a single checked map of files. Local records start at zero, are contiguous through the central directory, and agree with their central headers. Streaming records require a matching data descriptor. The limits are 8,192 entries, 16,384 distinct file and folder paths, and a 256 MiB expansion budget including 4 KiB per distinct explicit or implicit folder. Files must have plain relative ASCII names and distinct filesystem paths. Stored and deflated entries must match their checksum and size, and their data must consume the complete recorded stream. Folders must have empty contents. Rust uses flate2 with zlib-rs. Both readers run the shared `crates/biorouter/src/extension_install/archive_entry_cases.json` table. Validate and extract from the same map, resolve all targets before writing, write each file as a new file, read it back, and restore the install folder on failure. See [The archive entry rule](docs/extensions/installing-an-extension.md#the-archive-entry-rule).
 
 ### Skill packs (`biorouter-skills`, 132 skills)
 

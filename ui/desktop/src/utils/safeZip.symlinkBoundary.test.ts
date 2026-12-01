@@ -2,10 +2,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AdmZip from 'adm-zip';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runProbe } from './dependencyChecker';
-import { safeExtractZip } from './safeZip';
+import { installCheckedZip, readCheckedZip, safeExtractZip } from './safeZip';
 
 const fixturePaths = vi.hoisted(() => ({ extensions: '', temporary: '' }));
 const events: Array<Record<string, unknown>> = [];
@@ -188,9 +189,12 @@ describe('extension updater with pre-existing links', () => {
                 tag_name: 'v2.0.0',
                 assets: [
                   {
-                    name: 'boundary-extension.brxt',
+                    // The updater takes only `<installed name>.brxt` with its
+                    // published digest, so the fixture states both.
+                    name: `${fixture.name}.brxt`,
                     browser_download_url: downloadUrl,
                     size: archive.length,
+                    digest: `sha256:${createHash('sha256').update(archive).digest('hex')}`,
                   },
                 ],
               }),
@@ -214,10 +218,36 @@ describe('extension updater with pre-existing links', () => {
         };
       });
       vi.resetModules();
-      const { runExtensionUpdateCheck } = await import('./extensionUpdater');
+      const { runExtensionUpdateCheck, setExtensionUpdateHost } =
+        await import('./extensionUpdater');
+      const update = vi.fn(async (bytes: Buffer) => {
+        const undo = await installCheckedZip(readCheckedZip(bytes), fixture.installDir);
+        try {
+          const build = await runProbe('uv', ['sync'], 120_000, { cwd: fixture.installDir });
+          if (!build.ok) throw new Error(build.stderr);
+          await undo.finish();
+        } catch (error) {
+          await undo.restore();
+          throw error;
+        }
+      });
+      setExtensionUpdateHost(() => ({
+        id: fixturePaths.extensions,
+        notify: (event) => events.push({ ...event }),
+        async inventory() {
+          return [
+            { manifest: fixture.manifest, folderName: fixture.name, hasRenamedSibling: false },
+          ];
+        },
+        update,
+      }));
 
       await runExtensionUpdateCheck();
 
+      expect(update).toHaveBeenCalledWith(
+        archive,
+        expect.objectContaining({ folderName: fixture.name })
+      );
       expect(fs.readFileSync(fixture.outsideTarget, 'utf8')).toBe(OUTSIDE_ORIGINAL);
       expect(observedAtProbe).toEqual([]);
       expect(runProbe).not.toHaveBeenCalled();

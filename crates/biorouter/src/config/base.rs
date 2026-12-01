@@ -347,8 +347,11 @@ impl DefinitionChange<'_> {
 }
 
 enum SecretChange<'a> {
-    Set(&'a str, Value),
-    Delete(&'a str),
+    Replace {
+        key: &'a str,
+        expected: Option<&'a Value>,
+        replacement: Option<Value>,
+    },
     MergeProfile(&'a str, BTreeMap<String, String>),
 }
 
@@ -2081,6 +2084,14 @@ impl Config {
             return Ok(serde_json::from_value(value)?);
         }
 
+        self.get_persisted_param(key)
+    }
+
+    /// Reads the file used by destructive changes and older processes.
+    pub(crate) fn get_persisted_param<T: for<'de> Deserialize<'de>>(
+        &self,
+        key: &str,
+    ) -> Result<T, ConfigError> {
         // Shared, not cloned: this reads ONE key, and the mapping is the whole
         // config file.
         let values = self.load_shared()?;
@@ -2379,8 +2390,11 @@ impl Config {
         replacement_definition: Option<&[u8]>,
         secret: Option<(&str, &str)>,
     ) -> Result<(), ConfigError> {
-        let secret =
-            secret.map(|(key, value)| SecretChange::Set(key, Value::String(value.to_string())));
+        let secret = secret.map(|(key, value)| SecretChange::Replace {
+            key,
+            expected: None,
+            replacement: Some(Value::String(value.to_string())),
+        });
         self.commit_saved_state(
             Some(DefinitionChange {
                 path: definition_path,
@@ -2390,6 +2404,7 @@ impl Config {
             }),
             secret,
         )
+        .map(|_| ())
     }
 
     pub(crate) fn read_profile_credentials(
@@ -2452,7 +2467,11 @@ impl Config {
     ) -> Result<(), ConfigError> {
         let key = profile_secret_key(id);
         let secret = if replacement.is_none() && has_saved_credentials {
-            Some(SecretChange::Delete(&key))
+            Some(SecretChange::Replace {
+                key: &key,
+                expected: None,
+                replacement: None,
+            })
         } else if credentials.is_empty() {
             None
         } else {
@@ -2467,6 +2486,7 @@ impl Config {
             }),
             secret,
         )
+        .map(|_| ())
     }
 
     fn snapshot_provider_definition(
@@ -2515,7 +2535,7 @@ impl Config {
         &self,
         definition: Option<DefinitionChange<'_>>,
         secret: Option<SecretChange<'_>>,
-    ) -> Result<(), ConfigError> {
+    ) -> Result<Option<Value>, ConfigError> {
         let _guard = self.guard.lock().unwrap_or_else(|e| e.into_inner());
 
         let saved_definition = definition
@@ -2530,48 +2550,45 @@ impl Config {
 
         let Some(secret) = secret else {
             return match write_definition() {
-                Ok(()) => Ok(()),
+                Ok(()) => Ok(None),
                 Err(error) if restore_definition() => Err(error),
                 Err(_) => Err(ConfigError::IndeterminateSavedState),
             };
         };
 
         let _secrets_read = self.secrets_read.lock().unwrap_or_else(|e| e.into_inner());
-        let snapshot = match &self.secrets {
-            SecretStorage::File { path } => SavedSecrets::File(SavedFile::read(path)?),
-            SecretStorage::Keyring { service } => match self.read_raw_keyring(service)? {
-                Some(entries) => SavedSecrets::Keyring(entries),
-                // Where every read goes when the credential store cannot be
-                // reached, so the write goes there too, and nothing is written
-                // over credential entries this commit could not read.
-                None => {
-                    SavedSecrets::KeyringUnavailable(SavedFile::read(&Self::secrets_file_path())?)
-                }
-            },
-        };
+        let snapshot = self.saved_secrets_snapshot()?;
         let mut values = match &snapshot {
             SavedSecrets::File(saved) | SavedSecrets::KeyringUnavailable(saved) => {
                 saved.secret_values()?
             }
             SavedSecrets::Keyring(entries) => Self::keyring_entries_values(entries)?,
         };
-        match secret {
-            SecretChange::Set(key, value) => {
-                values.insert(key.to_string(), value);
-            }
-            SecretChange::Delete(key) => {
-                values.remove(key);
+        let previous = match secret {
+            SecretChange::Replace {
+                key,
+                expected,
+                replacement,
+            } => {
+                if expected.is_some_and(|expected| values.get(key) != Some(expected)) {
+                    return Ok(None);
+                }
+                match replacement {
+                    Some(value) => values.insert(key.to_string(), value),
+                    None => values.remove(key),
+                }
             }
             SecretChange::MergeProfile(key, patch) => {
                 let mut credentials: BTreeMap<String, String> = values
-                    .remove(key)
+                    .get(key)
+                    .cloned()
                     .map(serde_json::from_value)
                     .transpose()?
                     .unwrap_or_default();
                 credentials.extend(patch);
-                values.insert(key.to_string(), serde_json::to_value(credentials)?);
+                values.insert(key.to_string(), serde_json::to_value(credentials)?)
             }
-        }
+        };
 
         // The fallback file as it was just before this commit wrote it, if it did.
         let mut fallback_before: Option<SavedFile> = None;
@@ -2586,7 +2603,7 @@ impl Config {
                 Self::select_file_storage_for_future_defaults();
             }
             *self.secrets_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(values);
-            return Ok(());
+            return Ok(previous);
         }
 
         let mut restored = restore_definition();
@@ -2607,10 +2624,22 @@ impl Config {
         }
         *self.secrets_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if restored {
-            committed
+            committed.map(|()| previous)
         } else {
             Err(ConfigError::IndeterminateSavedState)
         }
+    }
+
+    fn saved_secrets_snapshot(&self) -> Result<SavedSecrets, ConfigError> {
+        Ok(match &self.secrets {
+            SecretStorage::File { path } => SavedSecrets::File(SavedFile::read(path)?),
+            SecretStorage::Keyring { service } => match self.read_raw_keyring(service)? {
+                Some(entries) => SavedSecrets::Keyring(entries),
+                None => {
+                    SavedSecrets::KeyringUnavailable(SavedFile::read(&Self::secrets_file_path())?)
+                }
+            },
+        })
     }
 
     /// Write `values` as the whole secrets map to the backend `snapshot` was
@@ -2817,7 +2846,40 @@ impl Config {
             return Err(ConfigError::NotFound(key.to_string()));
         }
         let value = serde_json::to_value(value)?;
-        self.commit_saved_state(None, Some(SecretChange::Set(key, value)))
+        self.replace_saved_secret(key, value).map(|_| ())
+    }
+
+    pub(crate) fn replace_saved_secret(
+        &self,
+        key: &str,
+        replacement: Value,
+    ) -> Result<Option<Value>, ConfigError> {
+        self.commit_saved_state(
+            None,
+            Some(SecretChange::Replace {
+                key,
+                expected: None,
+                replacement: Some(replacement),
+            }),
+        )
+    }
+
+    /// Restore a provisional value only while this write still owns the key.
+    pub(crate) fn restore_saved_secret_if_matches(
+        &self,
+        key: &str,
+        written: &Value,
+        previous: Option<Value>,
+    ) -> Result<(), ConfigError> {
+        self.commit_saved_state(
+            None,
+            Some(SecretChange::Replace {
+                key,
+                expected: Some(written),
+                replacement: previous,
+            }),
+        )
+        .map(|_| ())
     }
 
     /// Delete a secret from the system keyring.
@@ -2834,7 +2896,15 @@ impl Config {
         if is_reserved_profile_key(key) {
             return Err(ConfigError::NotFound(key.to_string()));
         }
-        self.commit_saved_state(None, Some(SecretChange::Delete(key)))
+        self.commit_saved_state(
+            None,
+            Some(SecretChange::Replace {
+                key,
+                expected: None,
+                replacement: None,
+            }),
+        )
+        .map(|_| ())
     }
 
     /// Review or delete only an installed extension's unshared saved credentials.
@@ -3865,6 +3935,36 @@ mod tests {
         let result: Result<String, ConfigError> = config.get_secret("key");
         assert!(matches!(result, Err(ConfigError::NotFound(_))));
 
+        Ok(())
+    }
+
+    #[test]
+    fn an_install_undo_preserves_a_newer_saved_credential() -> Result<(), ConfigError> {
+        let config = new_test_config();
+        let key = "fixture_shared_setting";
+        let provisional = Value::String("while installing".into());
+        config.set_secret(key, &"original")?;
+        let before = config.replace_saved_secret(key, provisional.clone())?;
+        assert_eq!(before, Some(Value::String("original".into())));
+        config.set_secret(key, &"later edit")?;
+        config.restore_saved_secret_if_matches(key, &provisional, before.clone())?;
+        assert_eq!(
+            config.all_secrets()?.get(key),
+            Some(&Value::String("later edit".into()))
+        );
+        config.delete_secret(key)?;
+        config.restore_saved_secret_if_matches(key, &provisional, before.clone())?;
+        assert!(!config.all_secrets()?.contains_key(key));
+
+        let absent = config.replace_saved_secret(key, provisional.clone())?;
+        config.restore_saved_secret_if_matches(key, &provisional, absent)?;
+        assert!(!config.all_secrets()?.contains_key(key));
+        config.replace_saved_secret(key, provisional.clone())?;
+        config.restore_saved_secret_if_matches(key, &provisional, before)?;
+        assert_eq!(
+            config.all_secrets()?.get(key),
+            Some(&Value::String("original".into()))
+        );
         Ok(())
     }
 

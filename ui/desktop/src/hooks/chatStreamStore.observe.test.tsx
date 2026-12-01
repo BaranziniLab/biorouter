@@ -865,7 +865,7 @@ describe('ChatStreamController.observeSession — who owns the socket', () => {
 
     const controller = registry.getController('obs-transport-options');
     void controller.observeSession();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(mocks.observeSessionEvents).toHaveBeenCalledTimes(1));
 
     const options = mocks.observeSessionEvents.mock.calls[0][0];
     expect(options.sseMaxRetryAttempts).toBe(1);

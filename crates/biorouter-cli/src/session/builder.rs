@@ -581,6 +581,23 @@ async fn offer_extension_debugging_help(
     Ok(())
 }
 
+/// The both-ids notices a command line session prints when it starts: one per
+/// rename whose two ids `configs` holds (`extension_renames::held_notices`),
+/// except the one `config::get_warnings` has already printed, the
+/// `config.yaml` notice, while `config.yaml` holds both ids.
+fn rename_notices_to_print(configs: &[ExtensionConfig]) -> Vec<String> {
+    let configured_twice = biorouter::config::extension_renames::renames_configured_twice();
+    biorouter::config::extension_renames::held_notices(configs)
+        .into_iter()
+        .filter(|(index, _)| {
+            !configured_twice
+                .iter()
+                .any(|rename| configs[*index].key() == rename.from)
+        })
+        .map(|(_, notice)| notice)
+        .collect()
+}
+
 async fn load_extensions(
     agent: Agent,
     extensions_to_load: Vec<(String, ExtensionConfig)>,
@@ -1498,6 +1515,17 @@ pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
         .collect();
     extensions_to_load.extend(cli_flag_extensions_to_load);
 
+    // A chat or a command line that holds both ids of a renamed extension
+    // loads both. `get_warnings` above already said so when `config.yaml`
+    // holds both; otherwise it is said here, once.
+    let configs: Vec<ExtensionConfig> = extensions_to_load
+        .iter()
+        .map(|(_, config)| config.clone())
+        .collect();
+    for notice in rename_notices_to_print(&configs) {
+        eprintln!("{}", style(format!("Warning: {}", notice)).yellow());
+    }
+
     let agent_ptr = load_extensions(
         agent,
         extensions_to_load,
@@ -1824,6 +1852,52 @@ fn unknown_provider_advice(provider_name: &str, detail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list (a resumed chat, a workflow) that holds both ids of the gptr
+    /// rename prints its notice once, worded for the list, while `config.yaml`
+    /// holds one id; while `config.yaml` holds both, `get_warnings` has
+    /// already printed the `config.yaml` notice and the list prints nothing
+    /// more.
+    #[tokio::test]
+    async fn a_list_holding_both_ids_prints_its_notice_once() {
+        let both = vec![
+            ExtensionConfig::stdio("gptragent", "uv", "gptr Agent", 30_u64),
+            ExtensionConfig::stdio("gptr", "uv", "gptr Agent", 30_u64),
+        ];
+        let notices = rename_notices_to_print(&both);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(
+            notices[0].contains("This chat or workflow lists both"),
+            "{notices:?}"
+        );
+        assert!(rename_notices_to_print(&both[1..]).is_empty());
+
+        let entry = |name: &str| {
+            serde_json::json!({
+                "enabled": true,
+                "type": "stdio",
+                "name": name,
+                "description": "",
+                "cmd": "uv",
+                "args": ["run", "--directory", format!("/biorouter-test/extensions/{name}"), name],
+                "timeout": 300,
+            })
+        };
+        let extensions =
+            serde_json::json!({ "gptragent": entry("gptragent"), "gptr": entry("gptr") });
+        let overrides =
+            std::collections::HashMap::from([("EXTENSIONS".to_string(), extensions.to_string())]);
+        biorouter::config::with_config_overrides(overrides, async {
+            assert!(
+                biorouter::config::get_warnings()
+                    .iter()
+                    .any(|warning| warning.contains("are both configured")),
+                "get_warnings says it for config.yaml"
+            );
+            assert!(rename_notices_to_print(&both).is_empty());
+        })
+        .await;
+    }
 
     #[test]
     fn issue_544_a_prompt_file_composes_unless_replace_is_asked_for() {

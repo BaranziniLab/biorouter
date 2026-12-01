@@ -69,14 +69,20 @@ where
 impl ManagedPolicyFile {
     /// The managed verdict for a tool name, or `None` if no managed rule
     /// applies. Precedence is deny > ask > allow.
+    ///
+    /// A deny or an ask written for any id of a renamed extension's tool
+    /// governs it even while both ids are configured (two installs), and an
+    /// allow only its exact name then (`matcher_matches_any_id`), so a second
+    /// install never lifts a managed restriction.
     pub fn permission_for(&self, tool_name: &str) -> Option<ManagedVerdict> {
-        if Self::any_match(&self.permissions.deny, tool_name) {
+        use crate::hooks::matcher::{matcher_matches, matcher_matches_any_id};
+        if Self::any_match(&self.permissions.deny, tool_name, matcher_matches_any_id) {
             return Some(ManagedVerdict::Deny);
         }
-        if Self::any_match(&self.permissions.ask, tool_name) {
+        if Self::any_match(&self.permissions.ask, tool_name, matcher_matches_any_id) {
             return Some(ManagedVerdict::Ask);
         }
-        if Self::any_match(&self.permissions.allow, tool_name) {
+        if Self::any_match(&self.permissions.allow, tool_name, matcher_matches) {
             return Some(ManagedVerdict::Allow);
         }
         None
@@ -84,10 +90,14 @@ impl ManagedPolicyFile {
 
     /// Match against exact tool names or the anchored-regex matcher the hooks
     /// engine already uses (so `a|b` alternation and `foo__.*` both work).
-    fn any_match(patterns: &[String], tool_name: &str) -> bool {
+    fn any_match(
+        patterns: &[String],
+        tool_name: &str,
+        matches: fn(Option<&str>, &str) -> bool,
+    ) -> bool {
         patterns
             .iter()
-            .any(|pattern| crate::hooks::matcher::matcher_matches(Some(pattern), tool_name))
+            .any(|pattern| matches(Some(pattern), tool_name))
     }
 }
 

@@ -74,7 +74,7 @@ import { getInitialWorkingDir } from './utils/workingDir';
 import { deliverLauncherMessage } from './utils/launcherMessage';
 import { usePublicDecisionConfirm } from './components/decisions/usePublicDecisionConfirm';
 import { isPublicChatDeclined } from './utils/sessionDecisions';
-import { ChatStreamProvider } from './hooks/chatStreamStore';
+import { ChatStreamProvider, useChatStreamRegistry } from './hooks/chatStreamStore';
 import { AppTooltipLayer } from './components/ui/AppTooltipLayer';
 
 // Route Components
@@ -216,6 +216,41 @@ const PairRouteContent = ({ setChat }: { setChat: (chat: ChatType) => void }) =>
     </>
   );
 };
+
+function DictationHistoryChatRoute() {
+  const [query] = useSearchParams();
+  const navigate = useNavigate();
+  const registry = useChatStreamRegistry();
+  const entry = query.get('entry');
+  const session = query.get('session');
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const opened =
+        entry &&
+        session &&
+        (await registry.getController(session).openHistoryEntry(entry, () => active));
+      if (!active) return;
+      if (opened && session) {
+        navigate(`/pair?resumeSessionId=${encodeURIComponent(session)}`, { replace: true });
+      } else {
+        toastError({
+          title: 'Open the chat',
+          msg: 'This chat could not be opened from this dictation.',
+        });
+        navigate('/dictionary?tab=history', { replace: true });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [entry, session, registry, navigate]);
+  return (
+    <div role="status" className="p-4 text-supporting text-text-muted">
+      Opening chat…
+    </div>
+  );
+}
 
 const SettingsRoute = () => {
   const location = useLocation();
@@ -813,6 +848,7 @@ export function AppInner() {
                 <Route path="workflows" element={<WorkflowsRoute />} />
                 <Route path="skills" element={<SkillsRoute />} />
                 <Route path="knowledge" element={<KnowledgeRoute />} />
+                <Route path="dictionary/history/chat" element={<DictationHistoryChatRoute />} />
                 <Route path="dictionary" element={<DictionaryRoute />} />
                 <Route path="crew" element={<CrewApp />} />
                 <Route

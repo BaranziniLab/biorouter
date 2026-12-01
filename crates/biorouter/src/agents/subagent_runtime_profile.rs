@@ -41,6 +41,12 @@ struct ExtensionGrant {
     name: String,
     kind: String,
     tools: Vec<String>,
+    /// A distinct workflow transport cannot be reconstructed from the machine's alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    catalog_endpoint: Option<bool>,
+    /// The exact stored row found when the child was spawned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    catalog_selector: Option<String>,
 }
 
 /// The non-transcript state that makes a spawned child the same agent after its
@@ -122,12 +128,14 @@ impl SubagentRuntimeProfile {
     fn resolve_granted_extensions(&self) -> Result<Vec<ExtensionConfig>> {
         let mut extensions = Vec::new();
         for grant in &self.extension_grants {
-            let config = crate::config::get_extension_by_name(&grant.name).ok_or_else(|| {
-                anyhow!(
-                    "subagent extension '{}' is no longer present in the local catalog",
-                    grant.name
-                )
-            })?;
+            let config = grant
+                .resolve_catalog_config(crate::config::Config::global())?
+                .ok_or_else(|| {
+                    anyhow!(
+                        "subagent extension '{}' is no longer present in the local catalog",
+                        grant.name
+                    )
+                })?;
             if let Some(config) = restricted_config(config, grant)? {
                 extensions.push(config);
             }
@@ -288,6 +296,14 @@ pub(crate) fn spawn_preset_of(
 
 impl ExtensionGrant {
     fn from_runtime(extension: &ExtensionConfig, tool_names: &[String]) -> Result<Self> {
+        Self::from_catalog(crate::config::Config::global(), extension, tool_names)
+    }
+
+    fn from_catalog(
+        catalog: &crate::config::Config,
+        extension: &ExtensionConfig,
+        tool_names: &[String],
+    ) -> Result<Self> {
         let name = extension.name();
         let normalized = super::normalize(&name);
         if normalized == "workspace" {
@@ -303,11 +319,71 @@ impl ExtensionGrant {
             .collect();
         tools.sort();
         tools.dedup();
+        let catalog_selector = crate::config::extension_renames::rename_touching(&extension.key())
+            .and_then(|rename| {
+                let rows = catalog.get_persisted_param("extensions").ok();
+                let known = rows.as_ref().and_then(|rows| {
+                    crate::config::extension_renames::single_persisted_installation(rename, rows)
+                });
+                let exact = || {
+                    crate::config::extensions::stored_extension_entry(catalog, &name)
+                        .ok()
+                        .flatten()
+                        .map(|entry| entry.config)
+                };
+                known
+                    .or_else(exact)
+                    .filter(|known| {
+                        crate::config::extension_renames::same_installation(extension, known)
+                    })
+                    .map(|known| known.key())
+            });
         Ok(Self {
             name,
             kind: extension_kind(extension).to_string(),
+            catalog_endpoint: crate::config::extension_renames::rename_touching(&extension.key())
+                .map(|_| catalog_selector.is_some()),
+            catalog_selector,
             tools,
         })
+    }
+
+    fn resolve_catalog_config(
+        &self,
+        catalog: &crate::config::Config,
+    ) -> Result<Option<ExtensionConfig>> {
+        let key = super::normalize(&self.name);
+        let Some(rename) = crate::config::extension_renames::rename_touching(&key) else {
+            return Ok(crate::config::get_extension_by_name(&self.name));
+        };
+        if self.catalog_endpoint == Some(false) {
+            bail!(
+                "The saved subagent extension '{}' requires its original workflow endpoint",
+                self.name
+            );
+        }
+        let selector = self.catalog_selector.as_deref().unwrap_or(&key);
+        anyhow::ensure!(
+            selector == rename.from || selector == rename.to,
+            "The saved subagent extension '{}' has an invalid catalog selector",
+            self.name
+        );
+        let exact = crate::config::extensions::stored_extension_entry(catalog, selector)?;
+        let config = exact.map(|entry| {
+            let rows = catalog.get_persisted_param("extensions").ok();
+            let singleton = rows.as_ref().and_then(|rows| {
+                crate::config::extension_renames::single_persisted_installation(rename, rows)
+            });
+            if singleton.is_some_and(|known| known == entry.config) {
+                crate::config::extension_renames::project_config_in(
+                    entry.config,
+                    &crate::extension_install::brxt::extensions_root(),
+                )
+            } else {
+                entry.config
+            }
+        });
+        Ok(config)
     }
 
     fn ui_projection(&self) -> Result<ExtensionConfig> {
@@ -371,6 +447,15 @@ impl ExtensionGrant {
         };
         Ok(config)
     }
+}
+
+/// The manager key an extension named `name` answers to now. A grant written
+/// before its extension was renamed names it by its old id, while the config
+/// the catalog returns for it (and the one a live manager holds) carries the
+/// current one (`config::extension_renames`), so a cold child's grant check
+/// compares both by this key.
+fn current_extension_key(name: &str) -> String {
+    crate::config::extension_renames::current_key(&super::normalize(name)).to_string()
 }
 
 fn extension_kind(extension: &ExtensionConfig) -> &'static str {
@@ -473,14 +558,14 @@ impl Agent {
         let allowed: HashSet<String> = profile
             .extension_grants
             .iter()
-            .map(|grant| super::normalize(&grant.name))
+            .map(|grant| current_extension_key(&grant.name))
             .collect();
 
         let expected = profile.resolve_granted_extensions()?;
 
         for existing in self.persistable_extension_configs().await {
             let existing_name = existing.name();
-            if !allowed.contains(&super::normalize(&existing_name)) {
+            if !allowed.contains(&current_extension_key(&existing_name)) {
                 bail!(
                     "cold subagent already holds extension '{}' outside its persisted grant",
                     existing_name
@@ -638,6 +723,8 @@ mod tests {
             name: "legacy_sse".into(),
             kind: "sse".into(),
             tools: Vec::new(),
+            catalog_endpoint: None,
+            catalog_selector: None,
         };
         let restore_error = restricted_config(
             ExtensionConfig::Sse {
@@ -847,6 +934,72 @@ mod tests {
         assert_eq!(projection.len(), 1);
         assert_eq!(projection[0].name(), "remote_kb");
         assert!(!serde_json::to_string(&projection).unwrap().contains(secret));
+    }
+
+    /// A child spawned while gptr Agent was still `gptragent` shows it under
+    /// the current id: the badge projection is a config read like any other.
+    #[test]
+    fn a_distinct_delegated_workflow_keeps_its_declared_id_and_refuses_a_catalog_substitute() {
+        let extension = ExtensionConfig::stdio("gptragent", "uv", "gptr Agent", 30_u64);
+        let profile = SubagentRuntimeProfile::new(
+            "safe prompt".into(),
+            None,
+            Vec::new(),
+            &[extension],
+            &["gptragent__r".into()],
+        )
+        .unwrap();
+        let mut data = ExtensionData::new();
+        install_profile_value(&mut data, serde_json::to_value(&profile).unwrap());
+        let projection = persisted_subagent_extension_projection(&data)
+            .unwrap()
+            .unwrap();
+        assert_eq!(projection.len(), 1);
+        assert_eq!(projection[0].key(), "gptragent");
+        assert_eq!(profile.extension_grants[0].catalog_endpoint, Some(false));
+        assert!(profile.resolve_granted_extensions().is_err());
+        assert!(projection[0].is_tool_available("r"));
+        assert!(!projection[0].is_tool_available("inspect"));
+    }
+
+    #[test]
+    fn a_cold_grant_never_adopts_the_surviving_sibling_install() {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = crate::config::Config::new_with_file_secrets(
+            root.path().join("config.yaml"),
+            root.path().join("settings.yaml"),
+        )
+        .unwrap();
+        let original = ExtensionConfig::stdio("gptragent", "fixture-lab", "", 30_u64);
+        let sibling = ExtensionConfig::stdio("gptr", "fixture-library", "", 30_u64);
+        let rows = |configs: &[&ExtensionConfig]| {
+            configs
+                .iter()
+                .map(|config| {
+                    (
+                        config.key(),
+                        crate::config::ExtensionEntry {
+                            enabled: false,
+                            config: (*config).clone(),
+                        },
+                    )
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        catalog
+            .set_param("extensions", rows(&[&original, &sibling]))
+            .unwrap();
+        let grant =
+            ExtensionGrant::from_catalog(&catalog, &original, &["gptragent__r".into()]).unwrap();
+        assert_eq!(grant.catalog_selector.as_deref(), Some("gptragent"));
+        assert_eq!(
+            grant.resolve_catalog_config(&catalog).unwrap(),
+            Some(original)
+        );
+        let grant: ExtensionGrant =
+            serde_json::from_value(serde_json::to_value(grant).unwrap()).unwrap();
+        catalog.set_param("extensions", rows(&[&sibling])).unwrap();
+        assert!(grant.resolve_catalog_config(&catalog).unwrap().is_none());
     }
 
     #[tokio::test]

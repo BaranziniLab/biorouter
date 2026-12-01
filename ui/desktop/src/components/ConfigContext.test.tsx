@@ -41,7 +41,7 @@ vi.mock('./settings/extensions', () => ({
 }));
 
 function ConfigProbe() {
-  const { config, refreshConfig, upsert } = useConfig();
+  const { config, refreshConfig, upsert, addExtension } = useConfig();
   const [refreshError, setRefreshError] = useState('none');
   const [upsertResult, setUpsertResult] = useState('idle');
 
@@ -49,6 +49,29 @@ function ConfigProbe() {
     <div>
       <div data-testid="provider">{String(config.BIOROUTER_PROVIDER ?? 'none')}</div>
       <div data-testid="refresh-error">{refreshError}</div>
+      <button
+        type="button"
+        onClick={() => {
+          addExtension(
+            'notes',
+            {
+              type: 'stdio',
+              name: 'notes',
+              description: 'Fixture',
+              cmd: 'notes',
+              args: [],
+              envs: {},
+              env_keys: [],
+            },
+            false
+          ).then(
+            () => setUpsertResult('ok'),
+            () => setUpsertResult('refused')
+          );
+        }}
+      >
+        Add notes
+      </button>
       <div data-testid="upsert-result">{upsertResult}</div>
       <button
         type="button"
@@ -164,6 +187,19 @@ describe('ConfigContext provider catalog reads', () => {
     expect(screen.getByTestId('provider-catalog-cache')).toHaveTextContent('openai@work');
     expect(mocks.providers).toHaveBeenCalledTimes(2);
   });
+});
+
+it('reports a rejected registration before refreshing otherwise readable settings', async () => {
+  mocks.addExtension.mockImplementation(async (options) => {
+    if (options.throwOnError) throw new Error('Registration refused');
+    return { error: 'Registration refused' };
+  });
+  renderProbe();
+  await waitFor(() => expect(screen.getByTestId('provider')).toHaveTextContent('ollama'));
+  const previousReads = mocks.readAllConfig.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Add notes' }));
+  await waitFor(() => expect(screen.getByTestId('upsert-result')).toHaveTextContent('refused'));
+  expect(mocks.readAllConfig).toHaveBeenCalledTimes(previousReads);
 });
 
 describe('ConfigContext refreshConfig (#52)', () => {

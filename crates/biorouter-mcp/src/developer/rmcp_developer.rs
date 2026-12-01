@@ -3759,6 +3759,57 @@ mod tests {
         }
     }
 
+    /// OP-P0-03a through the Developer server's own check: a `file:` URL given to a
+    /// fetcher, `ps` with an environment option, `/proc/*/environ`, the credential store
+    /// readers and the user-action key, with the same rows and fake HOME as `secret_guard`'s
+    /// table.
+    #[test]
+    fn h1_developer_shell_refuses_op_p0_03a_commands() {
+        use crate::secret_guard::h1_fixtures::{
+            op_p0_03a_leaking_commands, op_p0_03a_round2_leaking_commands, FakeHome,
+        };
+        let fake = FakeHome::new().with_op_p0_03a_stores().with_fake_proc();
+        let env = fake.env();
+        let server = DeveloperServer::new().with_working_dir(fake.project.clone());
+        let leaked: Vec<String> = op_p0_03a_leaking_commands(&fake)
+            .into_iter()
+            .chain(op_p0_03a_round2_leaking_commands(&fake))
+            .filter(|(_, command)| {
+                server
+                    .validate_shell_command_in(command, Some(&fake.project), &env)
+                    .is_ok()
+            })
+            .map(|(name, command)| format!("  {name}: {command}"))
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "{} command(s) reached a secret through developer__shell:\n{}",
+            leaked.len(),
+            leaked.join("\n")
+        );
+    }
+
+    #[test]
+    fn h1_developer_shell_allows_op_p0_03a_ordinary_commands() {
+        use crate::secret_guard::h1_fixtures::{
+            op_p0_03a_ordinary_commands, op_p0_03a_round2_ordinary_commands, FakeHome,
+        };
+        let fake = FakeHome::new().with_op_p0_03a_stores().with_fake_proc();
+        let env = fake.env();
+        let server = DeveloperServer::new().with_working_dir(fake.project.clone());
+        for command in op_p0_03a_ordinary_commands(&fake)
+            .into_iter()
+            .chain(op_p0_03a_round2_ordinary_commands())
+        {
+            assert!(
+                server
+                    .validate_shell_command_in(&command, Some(&fake.project), &env)
+                    .is_ok(),
+                "refused an ordinary command: {command}"
+            );
+        }
+    }
+
     /// The per-call `working_directory` is where the command runs, so it is
     /// where a relative path has to be resolved.
     #[test]
@@ -6052,7 +6103,7 @@ mod tests {
             let command = if cfg!(windows) {
                 "1..150 | ForEach-Object { 'Line ' + $_ }"
             } else {
-                "for i in {1..150}; do echo \"Line $i\"; done"
+                "seq 1 150 | sed 's/^/Line /'"
             };
 
             let result = server

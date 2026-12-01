@@ -360,7 +360,9 @@ describe('opening a chat reads its row once', () => {
     );
     await settle();
 
-    expect(daemon.rowReads().map(describeRead)).toEqual([`/sessions/${chat}`]);
+    expect(daemon.rowReads().map(describeRead)).toEqual([
+      `/sessions/${chat}?include_dictation_identity=true`,
+    ]);
     expect(daemon.rowReads()[0].callerProvider).toBe('versa_azure');
     expect(screen.getByTestId('subagent-read-only-note')).toBeInTheDocument();
     defaultChatStreamRegistry.peekController(chat)?.releaseOwnership();

@@ -30,8 +30,19 @@ describe('external hidden capture integration', () => {
       source.indexOf('async function startAnywhere('),
       source.indexOf('function cancelAnywhere()')
     );
-    const consent = start.indexOf('await confirmAnywhereRemote(backend, current)');
+    const consent = start.indexOf('await confirmAnywhereRemote(backend, current,');
     expect(consent).toBeGreaterThan(0);
+    expect(start).toContain('anywhereStopWhenStarted === generation');
+    const remote = source.slice(
+      source.indexOf('async function confirmAnywhereRemote('),
+      source.indexOf('async function startAnywhere(')
+    );
+    expect(remote.indexOf('if (!requestConsent()) return null;')).toBeGreaterThan(
+      remote.indexOf('await anywhereViewerHasAcknowledged(viewer, keyValue)')
+    );
+    expect(remote.indexOf('if (!requestConsent()) return null;')).toBeLessThan(
+      remote.indexOf('await dialog.showMessageBox(')
+    );
     expect(consent).toBeLessThan(start.indexOf('await anywhereAvailability(backend)'));
     expect(consent).toBeLessThan(start.indexOf("createAnywhereWindow('dictation-capture')"));
     expect(consent).toBeLessThan(start.indexOf('sendAnywhereStartIfReady()'));

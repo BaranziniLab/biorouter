@@ -24,7 +24,7 @@ export type BrxtInstallOrigin =
        * daemon re-derives the privacy tier from the stable registry id rather
        * than from a config name the user (or the model) can rename.
        */
-      registrySource: { registryId: string; sourceUrl?: string };
+      registrySource: { registryId: string; sourceUrl?: string; expectedExtension?: string };
       /**
        * What the marketplace row said. The modal opens the moment Add is
        * clicked — before any bundle exists — so this is the only thing it has

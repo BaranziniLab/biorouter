@@ -1572,8 +1572,37 @@ pub(crate) fn handle_bridged_subagent_tool(
     )
 }
 
-fn extension_request_key(name: &str) -> String {
-    crate::agents::extension_manager::normalize(&crate::config::extensions::name_to_key(name))
+/// The manager key a spawn's extension name asks for. An id Biorouter renamed
+/// since (`gptragent`) asks for the current one (`gptr`), so a workflow, a skill
+/// or a model that learned the old name still names the extension
+/// (`config::extension_renames`).
+///
+/// `held` is the manager keys of the list the name is matched against
+/// ([`held_keys`]). While it holds both ids of a rename (two installs), each id
+/// asks for itself and never the other (`current_key_beside`).
+fn extension_request_key(name: &str, held: &[String]) -> String {
+    let key =
+        crate::agents::extension_manager::normalize(&crate::config::extensions::name_to_key(name));
+    crate::config::extension_renames::current_key_beside(&key, held).to_owned()
+}
+
+/// The manager key a held or installed config answers to, by the rule
+/// [`extension_request_key`] applies to a request: its current id, or its own
+/// while `held` holds both ids of its rename.
+fn extension_config_key(config: &crate::agents::ExtensionConfig, held: &[String]) -> String {
+    let key = crate::agents::extension_manager::normalize(&config.key());
+    crate::config::extension_renames::current_key_beside(&key, held).to_owned()
+}
+
+/// The manager keys of `configs`, as written: what [`extension_request_key`]
+/// and [`extension_config_key`] read a name against.
+fn held_keys<'a>(
+    configs: impl IntoIterator<Item = &'a crate::agents::ExtensionConfig>,
+) -> Vec<String> {
+    configs
+        .into_iter()
+        .map(|config| crate::agents::extension_manager::normalize(&config.key()))
+        .collect()
 }
 
 fn unsupported_bridged_extension_names(
@@ -1587,6 +1616,7 @@ fn unsupported_bridged_extension_names(
         .filter_map(|field| params.get(field).and_then(Value::as_array))
         .flatten()
         .collect();
+    let held = held_keys(available);
     // By key or by the label a person sees, the rule `extensions` narrows by
     // ([`narrow_child_extensions_by_name`]), so a child is never refused an
     // extension it holds for being named by its label ("Web & Documents").
@@ -1596,7 +1626,7 @@ fn unsupported_bridged_extension_names(
         .filter(|name| {
             !available
                 .iter()
-                .any(|extension| names_extension(name.trim(), extension))
+                .any(|extension| names_extension(name.trim(), extension, &held))
         })
         .map(str::to_string)
         .collect()
@@ -3611,10 +3641,11 @@ async fn default_model_for_provider(provider_name: &str) -> Result<String> {
 /// `agent_drafter`, "Code Execution" for `code_execution`).
 fn narrow_child_extensions_by_name(task_config: &mut TaskConfig, params: &SubagentParams) {
     if let Some(extension_names) = &params.extensions {
+        let held = held_keys(&task_config.extensions);
         task_config.extensions.retain(|extension| {
             extension_names
                 .iter()
-                .any(|name| names_extension(name.trim(), extension))
+                .any(|name| names_extension(name.trim(), extension, &held))
         });
     }
 }
@@ -3682,6 +3713,7 @@ fn spawn_preset_refusal(
                     extension_labels(inherited)
                 ));
             }
+            let held = held_keys(inherited);
             for requested in named {
                 let requested = requested.trim();
                 if let Some(why) = self_managed_capability(requested) {
@@ -3692,7 +3724,7 @@ fn spawn_preset_refusal(
                 }
                 if !inherited
                     .iter()
-                    .any(|config| names_extension(requested, config))
+                    .any(|config| names_extension(requested, config, &held))
                 {
                     return refuse(format!(
                         "extensions names '{requested}', which this chat does not have. With \
@@ -3710,7 +3742,7 @@ fn spawn_preset_refusal(
 
 /// Whether `requested` names the Skills capability, by key or by label.
 fn names_skills_capability(requested: &str) -> bool {
-    extension_request_key(requested) == crate::agents::skills_extension::EXTENSION_NAME
+    extension_request_key(requested, &[]) == crate::agents::skills_extension::EXTENSION_NAME
         || crate::agents::extension_manager::resolve_bundled_extension(requested).is_some_and(
             |target| {
                 crate::agents::extension_manager::normalize(&target.key())
@@ -3737,13 +3769,18 @@ fn apply_preset_to_extensions(task_config: &mut TaskConfig, preset: Option<Spawn
     }
 }
 
-/// Whether `requested` names `config`: by its manager key, the rule
-/// `extensions` uses ([`extension_request_key`]), or, for a capability
-/// Biorouter ships, by any spelling
-/// [`crate::agents::extension_manager::resolve_bundled_extension`] accepts,
-/// the label a person sees included ("Auto Visualiser", "Biorouter Copilot").
-fn names_extension(requested: &str, config: &crate::agents::ExtensionConfig) -> bool {
-    extension_request_key(requested) == crate::agents::extension_manager::normalize(&config.key())
+/// Whether `requested` names `config`, one of a list whose manager keys are
+/// `held` ([`held_keys`]): by its manager key, the rule `extensions` uses
+/// ([`extension_request_key`]), or, for a capability Biorouter ships, by any
+/// spelling [`crate::agents::extension_manager::resolve_bundled_extension`]
+/// accepts, the label a person sees included ("Auto Visualiser", "Biorouter
+/// Copilot").
+fn names_extension(
+    requested: &str,
+    config: &crate::agents::ExtensionConfig,
+    held: &[String],
+) -> bool {
+    extension_request_key(requested, held) == extension_config_key(config, held)
         || crate::agents::extension_manager::resolve_bundled_extension(requested)
             .is_some_and(|target| target.matches_config(config))
 }
@@ -3784,7 +3821,7 @@ fn extension_labels<'a>(
 fn self_managed_capability(requested: &str) -> Option<&'static str> {
     let key = crate::agents::extension_manager::resolve_bundled_extension(requested)
         .map(|target| target.key())
-        .unwrap_or_else(|| extension_request_key(requested));
+        .unwrap_or_else(|| extension_request_key(requested, &[]));
     match key.as_str() {
         "workspace" => Some("Workspace Control is never given to a subagent"),
         "crew" => Some("Crew comes to a chat only from a Crew grant or a Crew task"),
@@ -3855,6 +3892,10 @@ pub(crate) fn resolve_child_extension_changes(
              of add_extensions and remove_extensions. Nothing was started."
         ))
     };
+    // Each list is read against its own keys: while one holds both ids of a
+    // renamed extension (two installs), each id names its own entry there.
+    let inherited_keys = held_keys(inherited);
+    let installed_keys = held_keys(installed.iter().map(|entry| &entry.config));
     let mut changes = ChildExtensionChanges::default();
 
     for requested in &params.remove_extensions {
@@ -3864,7 +3905,7 @@ pub(crate) fn resolve_child_extension_changes(
         }
         let held: Vec<_> = inherited
             .iter()
-            .filter(|config| names_extension(name, config))
+            .filter(|config| names_extension(name, config, &inherited_keys))
             .collect();
         if held.is_empty() {
             if crate::agents::extension_manager::resolve_bundled_extension(name).is_some() {
@@ -3891,7 +3932,7 @@ pub(crate) fn resolve_child_extension_changes(
         }
         if let Some(config) = inherited
             .iter()
-            .find(|config| names_extension(name, config))
+            .find(|config| names_extension(name, config, &inherited_keys))
         {
             changes.add.push(config.clone());
             continue;
@@ -3915,7 +3956,7 @@ pub(crate) fn resolve_child_extension_changes(
         }
         let Some(entry) = installed
             .iter()
-            .find(|entry| names_extension(name, &entry.config))
+            .find(|entry| names_extension(name, &entry.config, &installed_keys))
         else {
             let addable = installed.iter().filter(|entry| {
                 let entry_name = entry.config.name();
@@ -11522,6 +11563,95 @@ decision_settings:
             )
             .unwrap();
             assert_eq!(names(&added.add), ["autovisualiser"]);
+        }
+
+        /// The gptr rename: a spawn that names gptr Agent by its old id (a
+        /// workflow, a skill, a model that learned the name) changes the
+        /// extension the chat holds under its current id, both ways.
+        #[test]
+        fn an_old_extension_id_names_the_extension_held_under_its_current_id() {
+            let gptr = crate::agents::ExtensionConfig::stdio("gptr", "uv", "gptr Agent", 30_u64);
+            let inherited = [builtin_extension("developer"), gptr.clone()];
+            let removed = resolve_child_extension_changes(
+                &params(json!({ "instructions": "x", "remove_extensions": ["gptragent"] })),
+                &inherited,
+                private_call(),
+                &[],
+                &HashSet::new(),
+            )
+            .unwrap();
+            assert_eq!(removed.remove, ["gptr"]);
+
+            let added = resolve_child_extension_changes(
+                &params(json!({ "instructions": "x", "add_extensions": ["GptrAgent"] })),
+                &inherited,
+                private_call(),
+                &[],
+                &HashSet::new(),
+            )
+            .unwrap();
+            assert_eq!(names(&added.add), ["gptr"]);
+
+            // Installed but not held: the old id finds the installed entry.
+            let installed_only = resolve_child_extension_changes(
+                &params(json!({ "instructions": "x", "add_extensions": ["gptragent"] })),
+                &[builtin_extension("developer")],
+                private_call(),
+                &[installed(gptr.clone(), true)],
+                &HashSet::new(),
+            )
+            .unwrap();
+            assert_eq!(names(&installed_only.add), ["gptr"]);
+
+            // And the `extensions` narrowing keeps it.
+            let mut task = parent_task_config(ProviderTier::Private, inherited.to_vec());
+            narrow_child_extensions_by_name(
+                &mut task,
+                &params(json!({ "instructions": "x", "extensions": ["gptragent"] })),
+            );
+            assert_eq!(names(&task.extensions), ["gptr"]);
+        }
+
+        /// A chat that holds BOTH ids of a renamed extension (a saved roster or
+        /// a workflow that lists both: two installs) is never read through the
+        /// rename: in a spawn each id names its own entry, so narrowing to one
+        /// does not carry the other along, removing one leaves the other, and
+        /// adding one adds that one (DESIGN "Fail-closed redesign").
+        #[test]
+        fn a_chat_holding_both_ids_names_each_entry_by_its_own_id_in_a_spawn() {
+            let old =
+                crate::agents::ExtensionConfig::stdio("gptragent", "uv", "gptr Agent", 30_u64);
+            let new = crate::agents::ExtensionConfig::stdio("gptr", "uv", "gptr Agent", 30_u64);
+            let inherited = [builtin_extension("developer"), new.clone(), old.clone()];
+
+            for (asked, kept) in [("gptr", "gptr"), ("gptragent", "gptragent")] {
+                let mut task = parent_task_config(ProviderTier::Private, inherited.to_vec());
+                narrow_child_extensions_by_name(
+                    &mut task,
+                    &params(json!({ "instructions": "x", "extensions": [asked] })),
+                );
+                assert_eq!(names(&task.extensions), [kept], "extensions: [{asked}]");
+            }
+
+            let removed = resolve_child_extension_changes(
+                &params(json!({ "instructions": "x", "remove_extensions": ["gptragent"] })),
+                &inherited,
+                private_call(),
+                &[],
+                &HashSet::new(),
+            )
+            .unwrap();
+            assert_eq!(removed.remove, ["gptragent"]);
+
+            let added = resolve_child_extension_changes(
+                &params(json!({ "instructions": "x", "add_extensions": ["gptragent"] })),
+                &inherited,
+                private_call(),
+                &[],
+                &HashSet::new(),
+            )
+            .unwrap();
+            assert_eq!(names(&added.add), ["gptragent"]);
         }
 
         /// Without the spawning call's capability (a coding-agent bridge

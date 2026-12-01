@@ -785,6 +785,69 @@ pub const BACKFILLED_CAPABILITIES: &[&str] = &["browser"];
 impl ExtensionState for EnabledExtensionsState {
     const EXTENSION_NAME: &'static str = "enabled_extensions";
     const VERSION: &'static str = "v0";
+
+    /// The stored roster as this build loads it: a config saved under an
+    /// extension id that was renamed since reads under its current id, and its
+    /// install folder follows a completed move
+    /// ([`crate::config::extension_renames::project_configs`]). The row is not
+    /// rewritten here; the next roster write stores what it read.
+    fn to_value(&self) -> Result<Value> {
+        let mut value = serde_json::to_value(self)?;
+        if let Some(entries) = value.get_mut("extensions").and_then(Value::as_array_mut) {
+            for rename in crate::config::extension_renames::renames() {
+                if !self.extensions.iter().any(|entry| entry.key() == rename.to) {
+                    continue;
+                }
+                let rows = match crate::config::Config::global()
+                    .get_persisted_param::<serde_yaml::Mapping>("extensions")
+                {
+                    Ok(rows) => rows,
+                    Err(crate::config::ConfigError::NotFound(_)) => serde_yaml::Mapping::new(),
+                    Err(error) => return Err(error.into()),
+                };
+                let known =
+                    crate::config::extension_renames::single_persisted_installation(rename, &rows);
+                let use_legacy_id = !self
+                    .extensions
+                    .iter()
+                    .any(|entry| entry.key() == rename.from)
+                    && crate::extension_rename::surviving_id(rename).as_deref()
+                        != Some(rename.to.as_str());
+                for (entry, serialized) in self.extensions.iter().zip(entries.iter_mut()) {
+                    if entry.key() != rename.to {
+                        continue;
+                    }
+                    if use_legacy_id
+                        && known.as_ref().is_some_and(|known| {
+                            crate::config::extension_renames::same_installation(entry, known)
+                        })
+                    {
+                        serialized["name"] = Value::String(rename.from.clone());
+                    } else {
+                        // An unrelated workflow endpoint cannot inherit the machine install's id.
+                        // Its exact current id must still be private to a client predating the rename.
+                        crate::extension_rename::record_identity_if_missing(
+                            &crate::extension_rename::ProvenanceFile,
+                            entry,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(value)
+    }
+
+    fn from_value(value: &Value) -> Result<Self> {
+        let mut state: Self = serde_json::from_value(value.clone()).map_err(|e| {
+            anyhow::anyhow!(
+                "Failed to deserialize {} state: {}",
+                Self::EXTENSION_NAME,
+                e
+            )
+        })?;
+        state.extensions = crate::config::extension_renames::project_configs(state.extensions);
+        Ok(state)
+    }
 }
 
 impl EnabledExtensionsState {
@@ -885,6 +948,54 @@ mod tests {
             ..with_browser
         };
         assert!(with_browser.backfill(&machine, person).is_empty());
+    }
+
+    /// A saved roster that identifies a distinct installation keeps its
+    /// endpoint, entry point, and old ID even after the machine rename.
+    #[test]
+    fn a_saved_roster_for_a_distinct_installation_keeps_the_old_id() {
+        let stored = json!({
+            "extensions": [
+                {
+                    "type": "stdio",
+                    "name": "gptragent",
+                    "description": "gptr Agent",
+                    "cmd": "uv",
+                    "args": ["run", "--directory", "/nowhere/gptragent", "gptragent"],
+                    "available_tools": ["r"],
+                },
+                {
+                    "type": "platform",
+                    "name": "todo",
+                    "description": "Todo",
+                    "bundled": true,
+                    "available_tools": [],
+                },
+            ],
+        });
+        let state = EnabledExtensionsState::from_value(&stored).unwrap();
+        let keys: Vec<String> = state.extensions.iter().map(ExtensionConfig::key).collect();
+        assert_eq!(keys, vec!["gptragent".to_string(), "todo".to_string()]);
+        match &state.extensions[0] {
+            ExtensionConfig::Stdio {
+                args,
+                available_tools,
+                ..
+            } => {
+                assert_eq!(args[3], "gptragent", "the entry point is the bundle's own");
+                assert_eq!(available_tools, &vec!["r".to_string()]);
+            }
+            other => panic!("not stdio: {other:?}"),
+        }
+
+        let mut data = ExtensionData::new();
+        data.set_extension_state(
+            EnabledExtensionsState::EXTENSION_NAME,
+            EnabledExtensionsState::VERSION,
+            stored,
+        );
+        let read = EnabledExtensionsState::from_extension_data(&data).unwrap();
+        assert_eq!(read.extensions[0].key(), "gptragent");
     }
 
     fn checklist(markdown: &str) -> TodoState {

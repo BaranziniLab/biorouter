@@ -1,5 +1,6 @@
 import type { BrowserWindow, Session } from 'electron';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { Deferred } from '../components/dictation/dictationTestKit';
 
 const electron = vi.hoisted(() => {
   const events = () => {
@@ -30,7 +31,12 @@ const electron = vi.hoisted(() => {
       loadURL: ReturnType<typeof vi.fn>;
       reload: ReturnType<typeof vi.fn>;
       executeJavaScript: ReturnType<typeof vi.fn>;
-      executeJavaScriptInIsolatedWorld: ReturnType<typeof vi.fn>;
+      executeJavaScriptInIsolatedWorld: Mock<(world: number, scripts: { code: string }[]) => Promise<unknown>>;
+      isFocused: ReturnType<typeof vi.fn>;
+      focus: ReturnType<typeof vi.fn>;
+      setGuestFocused: (focused: boolean) => void;
+      guestInsert: Mock<(command: string, showUI: boolean, text: string) => boolean>;
+      composition: (type: 'compositionstart' | 'compositionend', field: Element) => void;
       emit: (name: string, ...args: unknown[]) => void;
     };
   }> = [];
@@ -71,6 +77,37 @@ vi.mock('electron', () => ({
   WebContentsView: class {
     url = '';
     closed = false;
+    focused = true;
+    world = {};
+    listeners = new window.AbortController();
+    guestEvents = electron.events();
+    guestInsert = vi.fn((command: string, _showUI: boolean, text: string) => {
+      const field = document.activeElement;
+      if (command !== 'insertText') return false;
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+        field.setRangeText(text, field.selectionStart ?? 0, field.selectionEnd ?? 0, 'end');
+      } else if (field instanceof HTMLElement && field.isContentEditable) {
+        const range = document.getSelection()?.getRangeAt(0);
+        if (!range) return false;
+        range.deleteContents();
+        range.insertNode(document.createTextNode(text));
+      } else return false;
+      this.guestEvents.emit('input', { target: field, isTrusted: true, isComposing: false });
+      return true;
+    });
+    guestDocument = {
+      get activeElement() {
+        return document.activeElement;
+      },
+      hasFocus: () => document.hasFocus(),
+      getSelection: () => document.getSelection(),
+      createRange: () => document.createRange(),
+      execCommand: this.guestInsert,
+      addEventListener: (type: string, listener: (event: Event) => void, capture: boolean) => {
+        document.addEventListener(type, listener, { capture, signal: this.listeners.signal });
+        this.guestEvents.on(type, (event) => listener(event as Event));
+      },
+    };
     webContents = {
       ...electron.events(),
       id: 71,
@@ -85,6 +122,17 @@ vi.mock('electron', () => ({
       getZoomFactor: () => 1,
       setZoomFactor: vi.fn(),
       isLoading: () => false,
+      isLoadingMainFrame: () => false,
+      isFocused: vi.fn(() => this.focused),
+      focus: vi.fn(() => {
+        this.focused = true;
+      }),
+      setGuestFocused: (focused: boolean) => {
+        this.focused = focused;
+      },
+      guestInsert: this.guestInsert,
+      composition: (type: 'compositionstart' | 'compositionend', field: Element) =>
+        this.guestEvents.emit(type, { target: field, isTrusted: true }),
       isDestroyed: () => this.closed,
       loadURL: vi.fn(async (url: string) => {
         this.url = url;
@@ -94,12 +142,16 @@ vi.mock('electron', () => ({
       executeJavaScript: vi.fn(async (source: string) =>
         new Function('document', `return ${source}`)(document)
       ),
-      // jsdom has one world, so the stand in runs the code against the same document.
+      // Each mock guest owns its isolated globals. Its fields are inert jsdom controls.
       executeJavaScriptInIsolatedWorld: vi.fn(
         async (_worldId: number, scripts: { code: string }[]) =>
-          new Function('document', `return ${scripts[0].code}`)(document)
+          new Function('document', 'globalThis', `return ${scripts[0].code}`)(
+            this.guestDocument,
+            this.world
+          )
       ),
       close: vi.fn(() => {
+        this.listeners.abort();
         this.closed = true;
       }),
       navigationHistory: {
@@ -127,24 +179,29 @@ vi.mock('./managedAppPreviewProxy', () => ({
 }));
 
 import {
+  beginAgentInput,
+  captureEmbeddedDictationTarget,
   clearEmbeddedBrowserData,
   controlEmbeddedBrowser,
   createEmbeddedBrowser,
   destroyEmbeddedBrowser,
   destroyEmbeddedBrowsersForWindow,
   DICTATION_FOCUS_WORLD_ID,
+  GUEST_DICTATION_TIMEOUT_MS,
   managedAppHasFocusedField,
   navigateEmbeddedBrowser,
   setEmbeddedBrowserVisible,
+  settleWindowDictationBeforeAgentFocus,
 } from './embeddedBrowser';
 import { startManagedAppPreviewProxy } from './managedAppPreviewProxy';
 import { PREVIEW_ACTIVITY_INSTALL } from './previewActivity';
 
 const owner = {
   ...electron.events(),
-  webContents: { id: 19, isDestroyed: () => false, ...electron.events() },
+  webContents: { id: 19, isDestroyed: () => false, isFocused: () => true, ...electron.events() },
   contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
   isDestroyed: () => false,
+  isFocused: () => true,
 } as unknown as BrowserWindow;
 
 const lifetimes: AbortController[] = [];
@@ -654,27 +711,374 @@ describe('managed app preview handoff', () => {
  * redefine `document.activeElement` or `instanceof` and answer for itself.
  */
 describe('the Dictate into this application focus check', () => {
-  async function openApp(viewId: string) {
+  async function openApp(viewId: string, window = owner) {
     const context = backend();
+    const index = electron.views.length;
     createEmbeddedBrowser(
-      owner,
+      window,
       viewId,
       `${context.baseUrl}/apps/queue-workbench/`,
       vi.fn(),
       context
     );
-    await vi.waitFor(() => expect(electron.views[0].webContents.loadURL).toHaveBeenCalled());
-    return electron.views[0].webContents;
+    const { webContents } = electron.views[index];
+    await vi.waitFor(() => expect(webContents.loadURL).toHaveBeenCalled());
+    setEmbeddedBrowserVisible(window, viewId, true);
+    return webContents;
   }
+
+  function layout(field: HTMLElement) {
+    // jsdom has no layout engine. These stand in for Chromium's two visibility checks.
+    Object.defineProperties(field, {
+      getClientRects: { value: () => field.closest('[hidden]') ? [] : [{ width: 120, height: 24 }] },
+      getBoundingClientRect: { configurable: true, value: () => ({ width: 120, height: 24, top: 5, left: 5, right: 125, bottom: 29 }) },
+      checkVisibility: { value: () => getComputedStyle(field).visibility !== 'hidden' && getComputedStyle(field).opacity !== '0' },
+    });
+  }
+
+  function focusedInput(type = 'text') {
+    const input = document.createElement('input');
+    input.type = type;
+    layout(input);
+    document.body.append(input);
+    input.focus();
+    return input;
+  }
+
+  function pauseGuestCommand(contents: (typeof electron.views)[number]['webContents'], operation: string, afterEdit = false) {
+    const entered = new Deferred<void>();
+    const resume = new Deferred<void>();
+    const execute = contents.executeJavaScriptInIsolatedWorld.getMockImplementation()!;
+    contents.executeJavaScriptInIsolatedWorld.mockImplementation(
+      async (world: number, scripts: { code: string }[]) => {
+        if (!scripts[0].code.includes(operation)) return execute(world, scripts);
+        const result = afterEdit ? await execute(world, scripts) : undefined;
+        entered.resolve();
+        await resume.promise;
+        return afterEdit ? result : execute(world, scripts);
+      }
+    );
+    return { entered, resume };
+  }
+
+  it('accepts an untouched autofocus field after installing the composition observer', async () => {
+    const field = focusedInput();
+    await openApp('autofocus');
+    await vi.waitFor(async () => expect(await managedAppHasFocusedField(owner, 'autofocus')).toBe(true));
+    const target = await captureEmbeddedDictationTarget(owner, 'autofocus', 'fn');
+    await expect(target!.insert('test', () => true)).resolves.toBe(true);
+    expect(field.value).toBe('test');
+  });
+
+  it.each(['hidden', 'transparent', 'offscreen', 'nested scroll clip'])('declines a still-focused %s field before changing it', async (state) => {
+    const contents = await openApp('visibility');
+    const field = focusedInput();
+    const target = await captureEmbeddedDictationTarget(owner, 'visibility', 'fn');
+    if (state === 'hidden') field.hidden = true;
+    else if (state === 'transparent') field.style.opacity = '0';
+    else if (state === 'offscreen') {
+      Object.defineProperty(field, 'getBoundingClientRect', {
+        value: () => ({ width: 100, height: 20, left: -200, right: -100, top: 5, bottom: 25 }),
+      });
+    } else {
+      const outer = document.createElement('div');
+      const scroll = document.createElement('div');
+      scroll.style.overflow = 'auto';
+      Object.defineProperties(scroll, {
+        getBoundingClientRect: { value: () => ({ left: 0, top: 35 }) },
+        clientWidth: { value: 120 },
+        clientHeight: { value: 24 },
+      });
+      document.body.append(outer);
+      outer.append(scroll);
+      scroll.append(field);
+      field.focus();
+    }
+    await expect(managedAppHasFocusedField(owner, 'visibility')).resolves.toBe(false);
+    await expect(target!.insert('fixture', () => true)).resolves.toBe(false);
+    expect(contents.guestInsert).not.toHaveBeenCalled();
+    expect(field.value).toBe('');
+  });
+
+  it('refuses an overlong edit before touching the field and never repeats a partial edit', async () => {
+    const contents = await openApp('limited');
+    const field = focusedInput();
+    field.value = 'AB';
+    field.maxLength = 4;
+    field.setSelectionRange(2, 2);
+    const limited = await captureEmbeddedDictationTarget(owner, 'limited', 'fn');
+    await expect(limited!.insert('three', () => true)).resolves.toBe(false);
+    expect(field.value).toBe('AB');
+    expect(contents.guestInsert).not.toHaveBeenCalled();
+
+    field.removeAttribute('maxlength');
+    const partial = await captureEmbeddedDictationTarget(owner, 'limited', 'fn');
+    const edit = contents.guestInsert.getMockImplementation()!;
+    contents.guestInsert.mockImplementationOnce((command, showUI, text: string) => edit(command, showUI, text.slice(0, 2)));
+    await expect(partial!.insert('three', () => true)).resolves.toBe(false);
+    expect(field.value).toBe('ABth');
+    await expect(partial!.insert('three', () => true)).resolves.toBe(false);
+    expect(contents.guestInsert).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['cancel during preparation', 'agent during preparation', 'cancel during dispatch', 'agent during dispatch'])(
+    'leaves the actual field untouched after %s',
+    async (scenario) => {
+      const contents = await openApp('pending');
+      const field = focusedInput();
+      const target = await captureEmbeddedDictationTarget(owner, 'pending', 'fn');
+      const dispatch = scenario.endsWith('dispatch');
+      const gate = pauseGuestCommand(contents, dispatch ? '?.insert(' : '?.prepared(');
+      const pending = target!.insert('fixture', () => true);
+      await gate.entered.promise;
+      let acknowledged = false;
+      const handoff = Promise.resolve(
+        scenario.startsWith('agent') ? beginAgentInput(owner, 'pending') : target!.revoke()
+      ).then(() => { acknowledged = true; });
+      await Promise.resolve();
+      if (dispatch) expect(acknowledged).toBe(false);
+      expect(field.value).toBe('');
+      gate.resume.resolve();
+      await expect(pending).resolves.toBe(false);
+      await handoff;
+      expect(field.value).toBe('');
+      expect(contents.guestInsert).not.toHaveBeenCalled();
+    }
+  );
+
+  it('grants agent input only after the acknowledgement of an edit already made', async () => {
+    const contents = await openApp('committed');
+    const field = focusedInput();
+    const target = await captureEmbeddedDictationTarget(owner, 'committed', 'fn');
+    const gate = pauseGuestCommand(contents, '?.insert(', true);
+    const pending = target!.insert('once', () => true);
+    await gate.entered.promise;
+    expect(field.value).toBe('once');
+    let granted = false;
+    const handoff = beginAgentInput(owner, 'committed').then(() => { granted = true; });
+    await Promise.resolve();
+    expect(granted).toBe(false);
+    gate.resume.resolve();
+    await expect(pending).resolves.toBe(true);
+    await handoff;
+    expect(field.value).toBe('once');
+    expect(contents.guestInsert).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['acknowledgement', 'deadline'])(
+    'holds agent input on visible tab B until hidden tab A reaches its %s',
+    async (outcome) => {
+      const contents = await openApp('tab-a');
+      await openApp('tab-b');
+      const otherWindow = {
+        ...owner,
+        webContents: { ...owner.webContents, id: 20 },
+      } as unknown as BrowserWindow;
+      await openApp('other-window-tab', otherWindow);
+      const field = focusedInput();
+      const target = await captureEmbeddedDictationTarget(owner, 'tab-a', 'fn');
+      const acknowledged = outcome === 'acknowledgement';
+      vi.useFakeTimers();
+      const gate = pauseGuestCommand(contents, '?.insert(', acknowledged);
+      try {
+        const pending = target!.insert('fixture', () => true);
+        await gate.entered.promise;
+        setEmbeddedBrowserVisible(owner, 'tab-a', false);
+
+        const enteredTabB = vi.fn();
+        const enteredOtherWindow = vi.fn();
+        const tabB = beginAgentInput(owner, 'tab-b').then(enteredTabB);
+        const unrelated = beginAgentInput(otherWindow, 'other-window-tab').then(enteredOtherWindow);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(enteredTabB).not.toHaveBeenCalled();
+        expect(enteredOtherWindow).toHaveBeenCalledOnce();
+
+        if (acknowledged) gate.resume.resolve();
+        else await vi.advanceTimersByTimeAsync(GUEST_DICTATION_TIMEOUT_MS);
+        await expect(pending).resolves.toBe(acknowledged);
+        await tabB;
+        await unrelated;
+        expect(enteredTabB).toHaveBeenCalledOnce();
+        gate.resume.resolve();
+        await Promise.resolve();
+        expect(field.value).toBe(acknowledged ? 'fixture' : '');
+      } finally {
+        gate.resume.resolve();
+        destroyEmbeddedBrowsersForWindow(otherWindow);
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('leaves another tab’s prepared capture under its original token', async () => {
+    const contents = await openApp('prepared-tab');
+    await openApp('agent-tab');
+    const field = focusedInput();
+    const target = await captureEmbeddedDictationTarget(owner, 'prepared-tab', 'fn');
+    const gate = pauseGuestCommand(contents, '?.prepared(');
+    const pending = target!.insert('fixture', () => true);
+    try {
+      await gate.entered.promise;
+      await beginAgentInput(owner, 'agent-tab');
+      expect(field.value).toBe('');
+    } finally {
+      gate.resume.resolve();
+    }
+
+    await expect(pending).resolves.toBe(true);
+    expect(field.value).toBe('fixture');
+  });
+
+  it('waits before browser focus moves, then refuses a guest edit that wakes after its deadline', async () => {
+    const contents = await openApp('guest-stalled');
+    const field = focusedInput();
+    const target = await captureEmbeddedDictationTarget(owner, 'guest-stalled', 'fn');
+    vi.useFakeTimers();
+    try {
+      const gate = pauseGuestCommand(contents, '?.insert(');
+      const pending = target!.insert('synthetic transcript', () => true);
+      await gate.entered.promise;
+      let moved = false;
+      const handoff = settleWindowDictationBeforeAgentFocus(owner).then(() => {
+        moved = true;
+      });
+      await Promise.resolve();
+      expect(moved).toBe(false);
+      await vi.advanceTimersByTimeAsync(GUEST_DICTATION_TIMEOUT_MS);
+      await expect(pending).resolves.toBe(false);
+      await handoff;
+      expect(moved).toBe(true);
+      gate.resume.resolve();
+      await Promise.resolve();
+      expect(contents.guestInsert).not.toHaveBeenCalled();
+      expect(field.value).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['password', 'checkbox', 'number'])('excludes %s from the visible toolbar and Fn', async (type) => {
+    const contents = await openApp('secure');
+    focusedInput(type);
+    await expect(managedAppHasFocusedField(owner, 'secure')).resolves.toBe(false);
+    await expect(captureEmbeddedDictationTarget(owner, 'secure', 'fn')).resolves.toBeNull();
+    expect(contents.guestInsert).not.toHaveBeenCalled();
+  });
+
+  it.each(['toolbar', 'fn'] as const)('inserts once into the original field through %s', async (route) => {
+    const contents = await openApp('insert');
+    const field = focusedInput();
+    field.value = 'one two';
+    field.setSelectionRange(4, 7);
+    if (route === 'toolbar') contents.setGuestFocused(false);
+    const target = await captureEmbeddedDictationTarget(owner, 'insert', route);
+    expect(target).not.toBeNull();
+    await expect(target!.insert('three', () => true)).resolves.toBe(true);
+    expect(field.value).toBe('one three');
+    await expect(target!.insert('again', () => true)).resolves.toBe(false);
+    expect(contents.guestInsert).toHaveBeenCalledTimes(1);
+    expect(contents.focus).toHaveBeenCalledTimes(route === 'toolbar' ? 1 : 0);
+  });
+
+  it.each(['changed field', 'password', 'read-only', 'disabled', 'hidden', 'navigation', 'composition', 'cancelled'])(
+    'keeps a prior capture out of a field after %s',
+    async (change) => {
+      const contents = await openApp('changed');
+      const field = focusedInput();
+      const target = await captureEmbeddedDictationTarget(owner, 'changed', 'fn');
+      expect(target).not.toBeNull();
+      if (change === 'changed field') {
+        focusedInput();
+        field.focus();
+      }
+      if (change === 'password') field.type = 'password';
+      if (change === 'read-only') field.readOnly = true;
+      if (change === 'disabled') field.disabled = true;
+      if (change === 'hidden') {
+        setEmbeddedBrowserVisible(owner, 'changed', false);
+        setEmbeddedBrowserVisible(owner, 'changed', true);
+      }
+      if (change === 'navigation')
+        contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+      if (change === 'composition') {
+        contents.composition('compositionstart', field);
+        field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      }
+      await expect(target!.insert('fixture', () => change !== 'cancelled')).resolves.toBe(false);
+      expect(contents.guestInsert).not.toHaveBeenCalled();
+      expect(field.value).toBe('');
+    }
+  );
+
+  it('admits a plain tab through Fn only while its page owns keyboard focus and composition has ended', async () => {
+    createEmbeddedBrowser(owner, 'tab', 'https://example.org/', vi.fn());
+    const contents = electron.views[0].webContents;
+    await vi.waitFor(() => expect(contents.loadURL).toHaveBeenCalled());
+    setEmbeddedBrowserVisible(owner, 'tab', true);
+    const field = focusedInput();
+    contents.isFocused.mockReturnValueOnce(false);
+    await expect(captureEmbeddedDictationTarget(owner, 'tab', 'fn')).resolves.toBeNull();
+    contents.composition('compositionstart', field);
+    await expect(captureEmbeddedDictationTarget(owner, 'tab', 'fn')).resolves.toBeNull();
+    contents.composition('compositionend', field);
+    const target = await captureEmbeddedDictationTarget(owner, 'tab', 'fn');
+    expect(target).not.toBeNull();
+    contents.isFocused.mockReturnValueOnce(false);
+    await expect(target!.insert('fixture', () => true)).resolves.toBe(false);
+    expect(contents.guestInsert).not.toHaveBeenCalled();
+  });
+
+  it('requires a confirmed edit in the bound field and handles a rejected renderer command', async () => {
+    const contents = await openApp('refusal');
+    const field = focusedInput();
+    const refused = await captureEmbeddedDictationTarget(owner, 'refusal', 'fn');
+    contents.guestInsert.mockReturnValueOnce(true);
+    await expect(refused!.insert('fixture', () => true)).resolves.toBe(false);
+    const rejected = await captureEmbeddedDictationTarget(owner, 'refusal', 'fn');
+    contents.executeJavaScriptInIsolatedWorld.mockRejectedValueOnce(new Error('guest closed'));
+    await expect(rejected!.insert('fixture', () => true)).resolves.toBe(false);
+    expect(field.value).toBe('');
+  });
+
+  it('accepts a textarea and checks that the rich text selection belongs to the bound editor', async () => {
+    const contents = await openApp('other-fields');
+    const area = document.createElement('textarea');
+    layout(area);
+    document.body.append(area);
+    area.focus();
+    const plain = await captureEmbeddedDictationTarget(owner, 'other-fields', 'fn');
+    await expect(plain!.insert('one', () => true)).resolves.toBe(true);
+    expect(area.value).toBe('one');
+
+    const editor = document.createElement('div');
+    layout(editor);
+    editor.tabIndex = 0;
+    // jsdom does not implement isContentEditable.
+    Object.defineProperty(editor, 'isContentEditable', { value: true });
+    editor.textContent = 'two';
+    document.body.append(editor);
+    editor.focus();
+    for (const selected of [area, editor]) {
+      const target = await captureEmbeddedDictationTarget(owner, 'other-fields', 'fn');
+      expect(target).not.toBeNull();
+      const range = document.createRange();
+      range.selectNodeContents(selected);
+      const selection = document.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      await expect(target!.insert('three', () => true)).resolves.toBe(selected === editor);
+    }
+    expect(editor.textContent).toBe('three');
+    expect(contents.guestInsert).toHaveBeenCalledTimes(2);
+  });
 
   it('runs in a world of its own, never the page’s main world or the preload’s', async () => {
     expect(DICTATION_FOCUS_WORLD_ID).not.toBe(0);
     expect(DICTATION_FOCUS_WORLD_ID).not.toBe(999);
     const contents = await openApp('focus-world');
     contents.executeJavaScript.mockClear();
-    const field = document.createElement('input');
-    document.body.append(field);
-    field.focus();
+    contents.executeJavaScriptInIsolatedWorld.mockClear();
+    const field = focusedInput();
 
     await expect(managedAppHasFocusedField(owner, 'focus-world')).resolves.toBe(true);
     expect(contents.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(1);
@@ -697,11 +1101,13 @@ describe('the Dictate into this application focus check', () => {
     await expect(managedAppHasFocusedField(owner, 'focus-answers')).resolves.toBe(false);
   });
 
-  it('asks nothing of a page that is not a Biorouter app', async () => {
+  it('never queries an ordinary browser tab on behalf of the managed-app toolbar', async () => {
     createEmbeddedBrowser(owner, 'focus-plain', 'https://example.org/', vi.fn());
+    await vi.waitFor(() => expect(electron.views[0].webContents.loadURL).toHaveBeenCalled());
+    setEmbeddedBrowserVisible(owner, 'focus-plain', true);
+    const contents = electron.views[0].webContents;
+    contents.executeJavaScriptInIsolatedWorld.mockClear();
     await expect(managedAppHasFocusedField(owner, 'focus-plain')).resolves.toBe(false);
-    for (const view of electron.views) {
-      expect(view.webContents.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
-    }
+    expect(contents.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
   });
 });

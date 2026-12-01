@@ -2,7 +2,7 @@ use crate::routes::utils::{check_provider_configured, provider_readiness, Provid
 use crate::state::AppState;
 use axum::routing::put;
 use axum::{
-    extract::Path,
+    extract::{Path, State},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -39,6 +39,8 @@ use utoipa::ToSchema;
 #[derive(Serialize, ToSchema)]
 pub struct ExtensionResponse {
     pub extensions: Vec<ExtensionEntry>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub removal_ids: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -508,8 +510,49 @@ pub async fn upsert_config(
     }
 }
 
-/// What an HTTP config route is about to do to a key.
+/// A reviewed bundle stores declared secrets in the same global store as Settings.
+pub(super) async fn check_bundle_secret_write(
+    key: &str,
+    value: &str,
+    headers: &http::HeaderMap,
+) -> anyhow::Result<()> {
+    let query = UpsertConfigQuery {
+        key: key.to_owned(),
+        value: Value::String(value.to_owned()),
+        is_secret: true,
+        confirm: None,
+    };
+    if let Some((_, message)) =
+        master_switch_upsert_refusal(&query).or_else(|| usage_limits_refusal(key, headers))
+    {
+        anyhow::bail!("{message}");
+    }
+    if biorouter::privacy::privacy_tiers_enabled()
+        && biorouter::privacy::is_capability_key(key)
+        && !is_provider_choice_proven(headers)
+    {
+        anyhow::bail!(
+            "{}",
+            PrivacyRefusal::CapabilityConfigNeedsUser {
+                key: key.to_owned()
+            }
+        );
+    }
+    if let Some((_, message)) = destination_change_refusal(
+        Config::global(),
+        key,
+        DestinationChange::Write(&query.value),
+        headers,
+    )
+    .await
+    {
+        anyhow::bail!("{message}");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
+/// What an HTTP config route is about to do to a key.
 enum DestinationChange<'a> {
     Write(&'a Value),
     Remove { is_secret: bool },
@@ -1312,10 +1355,11 @@ pub async fn read_config(
     )
 )]
 pub async fn get_extensions() -> Result<Json<ExtensionResponse>, StatusCode> {
-    let extensions = biorouter::config::get_all_extensions();
+    let (extensions, removal_ids) = biorouter::config::extensions::management_inventory();
     let warnings = biorouter::config::get_warnings();
     Ok(Json(ExtensionResponse {
         extensions,
+        removal_ids,
         warnings,
     }))
 }
@@ -1339,10 +1383,11 @@ pub async fn add_extension(
 
     let is_update = extensions.iter().any(|e| e.config.key() == key);
 
-    biorouter::config::set_extension(ExtensionEntry {
+    biorouter::config::extensions::try_set_extension(ExtensionEntry {
         enabled: extension_query.enabled,
         config: extension_query.config,
-    });
+    })
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if is_update {
         Ok(Json(format!("Updated extension {}", extension_query.name)))
@@ -1360,9 +1405,20 @@ pub async fn add_extension(
         (status = 500, description = "Internal server error")
     )
 )]
-pub async fn remove_extension(Path(name): Path<String>) -> Result<Json<String>, StatusCode> {
-    let key = biorouter::config::extensions::name_to_key(&name);
-    biorouter::config::remove_extension(&key);
+pub async fn remove_extension(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<Json<String>, StatusCode> {
+    biorouter::extension_install::removal::remove_configured_extension(
+        &name,
+        state.session_manager(),
+        false,
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "Extension removal failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     Ok(Json(format!(
         "Removed extension {}. Saved credentials were retained and may be reused on reinstall.",
         name
