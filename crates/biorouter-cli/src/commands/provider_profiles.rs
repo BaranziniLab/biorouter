@@ -5,7 +5,9 @@ use std::io::IsTerminal;
 use anyhow::{bail, Context, Result};
 use biorouter::config::Config;
 use biorouter::providers::base::ConfigKey;
-use biorouter::providers::coding_agent::{native_profile_command, CodingAgentKind};
+use biorouter::providers::coding_agent::{
+    configure_native_profile_terminal, discovery::resolve_configured, CodingAgentKind,
+};
 use biorouter::providers::provider_profile_metadata;
 use biorouter::providers::provider_profiles::{
     delete_profile, get_profile, list_profiles, parse_profile_selector, profile_config_keys,
@@ -216,7 +218,7 @@ fn login(selector: &str) -> Result<()> {
         CodingAgentKind::ClaudeCode => &["auth", "login"],
         CodingAgentKind::Codex => &["login"],
     };
-    run_native(&profile, args.iter().copied().map(OsString::from))
+    run_native(&profile, kind, args.iter().copied().map(OsString::from))
 }
 
 fn exec(selector: &str, args: Vec<OsString>) -> Result<()> {
@@ -224,13 +226,21 @@ fn exec(selector: &str, args: Vec<OsString>) -> Result<()> {
         !needs_terminal::in_agent_shell(),
         "Open the provider profile from your own terminal.",
     )?;
-    let (profile, _) = get_native_profile(selector)?;
-    run_native(&profile, args)
+    let (profile, kind) = get_native_profile(selector)?;
+    run_native(&profile, kind, args)
 }
 
-fn run_native(profile: &ProviderProfile, args: impl IntoIterator<Item = OsString>) -> Result<()> {
+fn run_native(
+    profile: &ProviderProfile,
+    kind: CodingAgentKind,
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<()> {
     let home = provision_native_home(profile)?.context("The profile has no native account home")?;
-    let mut command = native_profile_command(&profile.provider, &home)?;
+    let executable = resolve_configured(kind).ok_or_else(|| {
+        anyhow::anyhow!("{}. {}", kind.not_installed_summary(), kind.install_hint())
+    })?;
+    let mut command =
+        configure_native_profile_terminal(tokio::process::Command::new(executable), kind, &home);
     command.args(args);
 
     #[cfg(unix)]

@@ -68,17 +68,13 @@ pub use discovery::{
     AgentAvailability, AuthState, CodingAgentKind,
 };
 
-/// Start the vendor's CLI with its selected account home and inherited terminal I/O.
-pub fn native_profile_command(
-    provider: &str,
+/// Apply the selected account to a vendor CLI launched from a user's terminal.
+pub fn configure_native_profile_terminal(
+    mut command: tokio::process::Command,
+    kind: CodingAgentKind,
     home: &std::path::Path,
-) -> anyhow::Result<std::process::Command> {
-    let kind = CodingAgentKind::from_provider_id(provider)
-        .ok_or_else(|| anyhow::anyhow!("{provider} does not have a native account CLI"))?;
-    let executable = discovery::resolve_configured(kind).ok_or_else(|| {
-        anyhow::anyhow!("{}. {}", kind.not_installed_summary(), kind.install_hint())
-    })?;
-    let mut command = tokio::process::Command::new(&executable);
+) -> std::process::Command {
+    let executable = std::path::Path::new(command.as_std().get_program());
     let mut search = crate::config::search_path::SearchPaths::builder()
         .with_npm()
         .with_node_runtimes();
@@ -92,7 +88,7 @@ pub fn native_profile_command(
     env::scrub_diverting_credentials(&mut command);
     let mut command = command.into_std();
     biorouter_mcp::developer::shell::strip_daemon_private_env_std(&mut command);
-    Ok(command)
+    command
 }
 
 use std::future::Future;
