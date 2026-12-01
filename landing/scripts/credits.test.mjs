@@ -179,6 +179,15 @@ test('buildCredits writes the top level in the documented order', () => {
   assert.equal(credits.skills_commit, 'c'.repeat(40));
 });
 
+test('a superseded skill credits both its redirect and its last adapted release', () => {
+  const row = CATALOGS.skills.items.find((item) => item.id === 'taste-skill');
+  const { line } = buildCredits(CATALOGS).skills[row.id];
+  assert.equal(line, 'Redirect made by the Baranzini Lab (Wanjun Gu, UCSF). Version 1.0.0 was adapted from Taste Skill by Leonxlnx (MIT).');
+  assert.ok(Buffer.byteLength(line, 'utf8') <= 512);
+  assert.equal(creditsEntry({ ...row, status: 'active' }, 'skills').line, MADE_BY_LAB);
+  assert.equal(creditsEntry({ ...row, history: [] }, 'skills').line, MADE_BY_LAB);
+});
+
 test('an entry, and every list item in it, keeps the documented key order', () => {
   const e = buildCredits(TOY_CATALOGS).skills['toy-bundle'];
   assert.deepEqual(Object.keys(e), ENTRY_KEYS);
