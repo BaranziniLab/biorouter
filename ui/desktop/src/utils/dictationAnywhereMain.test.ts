@@ -552,7 +552,7 @@ describe('Copy last dictation', () => {
     const cancel = slice('function cancelAnywhere()', 'function isDictationCaptureSender(');
     expect(cancel).toContain('anywhereGuestCancellation = committing;');
     expect(cancel).toContain('void committing.then((landed) => { finish();');
-    expect(cancel).toContain("notifyAnywhere('The dictation reached the field before you canceled.');");
+    expect(cancel).toContain("notifyAnywhere('The dictation reached the field before it was canceled.');");
     expect(cancel).toContain('delivery.held, () => generation === anywhereGeneration');
   });
 

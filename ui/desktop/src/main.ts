@@ -4783,7 +4783,7 @@ function cancelAnywhere() {
       });
       broadcastDictationHistoryChanged();
       if (landed) {
-        notifyAnywhere('The dictation reached the field before you canceled.');
+        notifyAnywhere('The dictation reached the field before it was canceled.');
       } else {
         void showAnywhereRecovery(
           'Biorouter could not confirm the insertion. Check the field before using the text on this card.',
