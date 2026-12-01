@@ -18,6 +18,7 @@ vi.mock('./ConfigContext', () => ({
 
 import { BrxtInstallModal } from './BrxtInstallModal';
 import { BRXT_INSTALL_COPY as COPY } from './brxtInstallCopy';
+import { toastService } from '../toasts';
 
 const MANIFEST: BrxtManifest = {
   name: 'playwrightagent',
@@ -690,7 +691,10 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
       'BiorOffice',
       undefined,
       expect.objectContaining({
-        reviewedManifest: expect.objectContaining({ name: 'BiorOffice', entry_point: 'bioroffice' }),
+        reviewedManifest: expect.objectContaining({
+          name: 'BiorOffice',
+          entry_point: 'bioroffice',
+        }),
       })
     );
   });
@@ -734,5 +738,51 @@ it('shows a mismatched marketplace identity before configuration or installation
     expect(install).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+/**
+ * OP-P0-11. A bundle that ships no `uv.lock` is installed with packages resolved
+ * during install, and the daemon reports `dependenciesUnpinned`. The person who
+ * pressed Install is told so in the same notice that says it installed; a bundle
+ * that ships its lock gets the plain notice.
+ */
+describe('BrxtInstallModal: a bundle without a lock file', () => {
+  for (const [unpinned, expected] of [
+    [true, `${COPY.installedToast}. ${COPY.unpinnedNote}`],
+    [false, COPY.installedToast],
+  ] as const) {
+    it(`says ${unpinned ? 'the packages were resolved during install' : 'only that it installed'}`, async () => {
+      const toastSuccess = vi.spyOn(toastService, 'success').mockImplementation(() => undefined);
+      (window as unknown as { electron: unknown }).electron = {
+        validateBrxtBundle: vi.fn(async () => ({ manifest: MANIFEST, skillsPreview: [] })),
+        installBrxtBundle: vi.fn(async () => ({
+          success: true,
+          enrolled: true,
+          enabled: true,
+          installDir: '/ext/playwrightagent',
+          manifest: MANIFEST,
+          ...(unpinned ? { dependenciesUnpinned: true } : {}),
+        })),
+      };
+      render(
+        <BrxtInstallModal
+          onClose={() => {}}
+          onInstalled={() => {}}
+          preloadedFilePath="/tmp/playwright.brxt"
+        />
+      );
+
+      await userEvent
+        .setup()
+        .click(await screen.findByRole('button', { name: 'Install extension' }));
+
+      await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+      expect(toastSuccess).toHaveBeenCalledWith({
+        title: MANIFEST.display_name,
+        msg: expected,
+      });
+      toastSuccess.mockRestore();
+    });
   }
 });

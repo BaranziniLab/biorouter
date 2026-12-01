@@ -6457,6 +6457,47 @@ mod tests {
         );
     }
 
+    /// OP-P0-11. An installed bundle starts as `uv run --frozen`, so a start
+    /// never resolves packages. One whose install folder holds no `uv.lock`
+    /// would have to resolve them, so it is refused before anything is spawned,
+    /// with a message that says why and how to pin them again.
+    #[tokio::test]
+    async fn an_installed_bundle_without_a_lock_is_refused_before_it_starts() {
+        let name = format!("oppinning{}", uuid::Uuid::new_v4().simple());
+        let dir = crate::extension_install::brxt::extensions_root().join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let em = Arc::new(ExtensionManager::new_without_provider(
+            temp_dir.path().to_path_buf(),
+        ));
+
+        let added = em
+            .add_extension(ExtensionConfig::Stdio {
+                name: name.clone(),
+                description: "installed bundle".to_string(),
+                cmd: "uv".to_string(),
+                args: vec![
+                    "run".to_string(),
+                    "--directory".to_string(),
+                    dir.display().to_string(),
+                    name.clone(),
+                ],
+                envs: crate::agents::extension::Envs::default(),
+                env_keys: vec![],
+                timeout: Some(30),
+                bundled: None,
+                available_tools: vec![],
+            })
+            .await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let error = added.expect_err("a bundle with no lock was started").to_string();
+        assert!(error.contains("has no uv.lock"), "{error}");
+        assert!(error.contains("Update or reinstall"), "{error}");
+        assert!(em.list_extensions().await.unwrap().is_empty());
+    }
+
     /// What a chat ended with: each map key and the config loaded under it.
     async fn loaded_configs(
         em: &ExtensionManager,

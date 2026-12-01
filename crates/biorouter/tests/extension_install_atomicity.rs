@@ -40,6 +40,7 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 if [ "$1" != "sync" ]; then exit 64; fi
+printf '%s|%s\n' "$(pwd -P)" "$*" >> "$(dirname "$0")/../uv-args.log"
 mkdir -p .venv/bin
 version=$(cat fixture-version)
 ln -sf /bin/sh .venv/bin/python
@@ -870,4 +871,73 @@ mod collected_door_residual {
             "parking must retain the original saved credential despite an empty environment override"
         );
     }
+}
+
+/// Every `uv` call the fake recorded in `dir`, as its arguments (OP-P0-11).
+fn uv_calls_in(dir: &Path) -> Vec<String> {
+    let dir = std::fs::canonicalize(dir).unwrap().display().to_string();
+    std::fs::read_to_string(sandbox().join("uv-args.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.split_once('|'))
+        .filter(|(folder, _)| *folder == dir)
+        .map(|(_, args)| args.to_owned())
+        .collect()
+}
+
+/// OP-P0-11. A bundle that ships its `uv.lock` is built from it with
+/// `uv sync --locked`, so a lock that no longer matches the bundle's
+/// `pyproject.toml` is refused instead of quietly resolved again, and the
+/// report carries no unpinned notice.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_bundle_that_ships_its_lock_is_built_with_uv_sync_locked() {
+    let fixture = Fixture::new("locked");
+    fixture.write_bundle("1.0.0", &[], &[("uv.lock", b"version = 1\n")]);
+
+    let report = fixture
+        .transaction()
+        .run(CredentialPolicy::Refuse, None)
+        .await;
+
+    assert_eq!(report.state, InstallState::Installed, "{report:?}");
+    assert_eq!(uv_calls_in(&fixture.install_dir()), ["sync --locked"]);
+    let reported = serde_json::to_value(&report).unwrap();
+    assert!(
+        reported.get("dependencies_unpinned").is_none(),
+        "{reported}"
+    );
+}
+
+/// OP-P0-11. A bundle that ships no `uv.lock` (BiorOffice's, as of
+/// 2026-11-30) still installs, with a plain `uv sync` that resolves and writes
+/// a lock, and the report says its packages were resolved during install
+/// rather than pinned by its author. The update path is the same transaction.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_bundle_without_a_lock_installs_unpinned_and_the_report_says_so() {
+    let fixture = Fixture::new("unlocked");
+    fixture.write_bundle("1.0.0", &[], &[]);
+
+    let report = fixture
+        .transaction()
+        .run(CredentialPolicy::Refuse, None)
+        .await;
+
+    assert_eq!(report.state, InstallState::Installed, "{report:?}");
+    assert_eq!(uv_calls_in(&fixture.install_dir()), ["sync"]);
+    let reported = serde_json::to_value(&report).unwrap();
+    assert_eq!(reported["dependencies_unpinned"], true, "{reported}");
+
+    // The next version ships its lock: the update builds from it.
+    fixture.write_bundle("2.0.0", &[], &[("uv.lock", b"version = 1\n")]);
+    let report = fixture
+        .transaction()
+        .run(CredentialPolicy::Refuse, None)
+        .await;
+    assert_eq!(report.state, InstallState::Installed, "{report:?}");
+    assert_eq!(
+        uv_calls_in(&fixture.install_dir()),
+        ["sync", "sync --locked"]
+    );
 }
