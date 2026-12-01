@@ -12,10 +12,8 @@ import { PrivacyBadge } from './ui/PrivacyBadge';
 import { Spinner } from './ui/spinner';
 import { BrxtEnvVar, BrxtManifest } from '../types/brxt';
 import { useConfig } from './ConfigContext';
-import { activateExtensionDefault } from './settings/extensions';
 import { classifyExtension } from './settings/extensions/extensionPrivacy';
-import { upsertConfig } from '../api';
-import { userActionHeaders } from '../utils/userAction';
+import { installedExtensionName, sameExtension } from '../utils/extensionRenames';
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
 import {
@@ -69,6 +67,17 @@ interface Props {
 const NO_LOCAL_PATH_MESSAGE = COPY.noLocalPath;
 
 /**
+ * The name a bundle installs under: the id the extension has now when its manifest still says
+ * one that was renamed away (`gptragent.brxt` installs as `gptr`, the folder, the provenance
+ * record and the config entry alike, so its tools are `gptr__*`), and otherwise exactly the name
+ * the manifest declares, case included (`CDWAgent` stays `CDWAgent`). The entry point is never
+ * renamed: it is the script the bundle ships.
+ */
+function installNameFor(manifestName: string): string {
+  return installedExtensionName(manifestName);
+}
+
+/**
  * A description's first sentence and the rest. The summary shows the first sentence and folds
  * the rest under "Read more" (owner, 2026-11-13: one line up front, the detail a click away), so a
  * bundle with a long description no longer stacks a paragraph above the Install button. A
@@ -92,6 +101,7 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
   const [step, setStep] = useState<Step>('select');
   const [filePath, setFilePath] = useState<string | null>(null);
   const [manifest, setManifest] = useState<BrxtManifest | null>(null);
+  const [reviewedSha256, setReviewedSha256] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const [isValidating, setIsValidating] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
@@ -105,48 +115,60 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
   const [installAttempted, setInstallAttempted] = useState(false);
   const fieldsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { addExtension } = useConfig();
+  const { getExtensions } = useConfig();
 
-  const processFile = useCallback(async (fp: string) => {
-    // An empty path means the surface could not supply one -- a browser tab
-    // cannot know where a dropped file lives, and the daemon that would open it
-    // is on another machine. Refusing here is the point: passing the bare file
-    // name on would make the daemon resolve it against ITS working directory
-    // and possibly validate some unrelated bundle.
-    if (!fp) {
-      setError(NO_LOCAL_PATH_MESSAGE);
-      return;
-    }
-    setError(null);
-    setManifest(null);
-    setSkillsPreview([]);
-    setIsValidating(true);
-    setFilePath(fp);
-
-    try {
-      const result = await window.electron.validateBrxtBundle(fp);
-      if ('error' in result) {
-        setError(result.error);
-      } else {
-        setManifest(result.manifest);
-        setSkillsPreview(result.skillsPreview);
-        setEnvEntries(
-          result.manifest.env_vars.map((v: BrxtEnvVar) => ({
-            key: v.key,
-            value: v.auto_propagate && v.default ? v.default : '',
-            secret: v.secret,
-            required: v.required,
-            description: v.description,
-            auto_propagate: v.auto_propagate,
-          }))
-        );
+  const advertisedName = registrySource?.expectedExtension;
+  const processFile = useCallback(
+    async (fp: string) => {
+      // An empty path means the surface could not supply one -- a browser tab
+      // cannot know where a dropped file lives, and the daemon that would open it
+      // is on another machine. Refusing here is the point: passing the bare file
+      // name on would make the daemon resolve it against ITS working directory
+      // and possibly validate some unrelated bundle.
+      if (!fp) {
+        setError(NO_LOCAL_PATH_MESSAGE);
+        return;
       }
-    } catch (error) {
-      setError(error instanceof Error ? error.message : COPY.readFailed);
-    } finally {
-      setIsValidating(false);
-    }
-  }, []);
+      setError(null);
+      setManifest(null);
+      setReviewedSha256(undefined);
+      setSkillsPreview([]);
+      setIsValidating(true);
+      setFilePath(fp);
+
+      try {
+        const result = await window.electron.validateBrxtBundle(fp);
+        if ('error' in result) {
+          setError(result.error);
+        } else {
+          if (advertisedName && !sameExtension(result.manifest.name, advertisedName)) {
+            setError(
+              `The marketplace selected "${advertisedName}", but this bundle declares "${result.manifest.name}".`
+            );
+            return;
+          }
+          setManifest(result.manifest);
+          setReviewedSha256(result.sha256);
+          setSkillsPreview(result.skillsPreview);
+          setEnvEntries(
+            result.manifest.env_vars.map((v: BrxtEnvVar) => ({
+              key: v.key,
+              value: v.auto_propagate && v.default ? v.default : '',
+              secret: v.secret,
+              required: v.required,
+              description: v.description,
+              auto_propagate: v.auto_propagate,
+            }))
+          );
+        }
+      } catch (error) {
+        setError(error instanceof Error ? error.message : COPY.readFailed);
+      } finally {
+        setIsValidating(false);
+      }
+    },
+    [advertisedName]
+  );
 
   useEffect(() => {
     if (preloadedFilePath) {
@@ -206,10 +228,25 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
     setError(null);
 
     try {
+      const expected = registrySource?.expectedExtension;
+      if (expected && !sameExtension(manifest.name, expected)) {
+        throw new Error(
+          `The marketplace selected "${expected}", but this bundle declares "${manifest.name}".`
+        );
+      }
+      const installName = installNameFor(expected ?? manifest.name);
+      const values = Object.fromEntries(
+        envEntries.filter((entry) => entry.value.trim()).map(({ key, value }) => [key, value])
+      );
       const result = await window.electron.installBrxtBundle(
         filePath,
-        manifest.name,
-        registrySource
+        installName,
+        registrySource,
+        {
+          reviewedManifest: manifest,
+          ...(reviewedSha256 ? { reviewedSha256 } : {}),
+          values,
+        }
       );
 
       if ('error' in result) {
@@ -217,53 +254,14 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
         return;
       }
 
-      const { installDir } = result;
-
-      // Store secrets in Biorouter's keyring; track which ones succeeded
-      const secretEnvKeys: string[] = [];
-      for (const entry of envEntries.filter((e) => e.secret && e.value.trim())) {
-        const res = await upsertConfig({
-          body: { is_secret: true, key: entry.key, value: entry.value },
-          // Issue #56 DR-16: the key here is whatever the extension's manifest
-          // declared, so it can collide with a capability key — an extension
-          // that talks to Ollama would plausibly declare OLLAMA_HOST. The guard
-          // is on the key name and does not look at `is_secret`, so without this
-          // the user clicking Install would be refused as though a model had
-          // made the call. This IS the user, so it carries the proof.
-          headers: await userActionHeaders(),
-        }).catch(() => null);
-        if (res && !res.error) {
-          secretEnvKeys.push(entry.key);
-        }
-      }
-
-      // Non-secret values go in envs; secrets that failed keyring storage are fallback-included
-      const envs: Record<string, string> = {};
-      envEntries.forEach(({ key, value, secret }) => {
-        if (!value.trim()) return;
-        if (!secret || !secretEnvKeys.includes(key)) envs[key] = value;
-      });
-
-      const extensionConfig = {
-        name: manifest.name,
-        description: manifest.description,
-        type: 'stdio' as const,
-        cmd: 'uv',
-        args: ['run', '--directory', installDir, manifest.entry_point],
-        envs,
-        env_keys: secretEnvKeys,
-        timeout: 300,
-      };
-
-      try {
-        await activateExtensionDefault({ addToConfig: addExtension, extensionConfig });
-      } catch {
+      if (result.enrolled !== true) {
         setError(COPY.registerFailed);
         return;
       }
+      await getExtensions(true);
       toastService.success({
         title: manifest.display_name,
-        msg: COPY.installedToast,
+        msg: result.enabled ? COPY.installedToast : COPY.updatedDisabledToast,
       });
       onInstalled();
       onClose();

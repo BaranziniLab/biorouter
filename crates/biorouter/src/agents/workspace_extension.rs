@@ -703,6 +703,10 @@ struct SetToolsPlan {
     /// under DR-15's opt-out) — what the first-crossing record half needs.
     write_target: Option<crate::privacy::SessionClassification>,
     add_configs: Vec<crate::agents::ExtensionConfig>,
+    /// `remove_extensions` as the target holds them: a name that is an
+    /// extension id renamed since names the extension held under the current
+    /// id (`preflight_extension_removals`).
+    remove_extensions: Vec<String>,
     new_provider: Option<(
         String,
         String,
@@ -3867,8 +3871,7 @@ impl WorkspaceClient {
     ) -> Result<Vec<Content>, String> {
         // See `handle_send_prompt`: the record half asks `crossing_payload`
         // with the same raw arguments the inspector did.
-        let raw_arguments = arguments.clone();
-        let args: WorkspaceSetToolsParams = parse_args(arguments)?;
+        let args: WorkspaceSetToolsParams = parse_args(arguments.clone())?;
 
         // ---- Resolve, gate and validate EVERYTHING before mutating anything,
         // so a bad request is a clean no-op rather than a half-applied change.
@@ -3878,6 +3881,7 @@ impl WorkspaceClient {
         let SetToolsPlan {
             write_target,
             add_configs,
+            remove_extensions,
             new_provider,
         } = self
             .preflight_set_tools(caller_session_id, cap, &args)
@@ -3905,7 +3909,7 @@ impl WorkspaceClient {
         // now changed where its roster actually lives — the session row — and
         // an agent is minted only for the provider switch, which genuinely
         // needs one.
-        let touches_extensions = !add_configs.is_empty() || !args.remove_extensions.is_empty();
+        let touches_extensions = !add_configs.is_empty() || !remove_extensions.is_empty();
         let (live, agent) = if touches_extensions || new_provider.is_some() {
             let agent_manager = crate::execution::manager::AgentManager::instance()
                 .await
@@ -3933,7 +3937,7 @@ impl WorkspaceClient {
                     cap,
                     &args.session_id,
                     add_configs,
-                    &args.remove_extensions,
+                    &remove_extensions,
                 )
                 .await?,
             );
@@ -3998,7 +4002,7 @@ impl WorkspaceClient {
             caller_session_id,
             &args.session_id,
             "workspace_set_tools",
-            raw_arguments.as_ref(),
+            arguments.as_ref(),
         );
 
         let next_turn_note = if applied.iter().any(|a| a.starts_with("model=")) {
@@ -4140,7 +4144,7 @@ impl WorkspaceClient {
         // F4: removals are judged HERE, before any approval — they used to be
         // judged only once the handler had fetched the target's agent, which is
         // after the card the user had already been asked to approve.
-        Self::preflight_extension_removals(
+        let remove_extensions = Self::preflight_extension_removals(
             self.context.session_manager.as_ref(),
             cap,
             &args.session_id,
@@ -4219,6 +4223,7 @@ impl WorkspaceClient {
         Ok(SetToolsPlan {
             write_target,
             add_configs,
+            remove_extensions,
             new_provider,
         })
     }
@@ -4254,14 +4259,22 @@ impl WorkspaceClient {
         )
     }
 
+    /// Judge `remove_extensions` against the target conversation before any
+    /// approval.
+    ///
+    /// Returns the names as the target holds them, for the handler to apply:
+    /// each one as written, except an extension id renamed since
+    /// (`config::extension_renames`) that the target holds only under its
+    /// current id, which comes back as that id. Exact first, so a target that
+    /// holds both ids keeps each name meaning its own entry.
     async fn preflight_extension_removals(
         session_manager: &crate::session::SessionManager,
         cap: crate::privacy::CallCapability,
         target_session_id: &str,
         names: &[String],
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         if names.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let live = match crate::execution::manager::AgentManager::instance().await {
             Ok(manager) => manager.peek_agent(target_session_id).await,
@@ -4280,6 +4293,7 @@ impl WorkspaceClient {
                     .map_err(|e| e.to_string())?
             }
         };
+        let mut held_names = Vec::with_capacity(names.len());
         for name in names {
             let Some(agent) = &live else {
                 if let Some(refusal) =
@@ -4291,10 +4305,18 @@ impl WorkspaceClient {
                 // second copy of it — and BELOW the privacy arm for the same
                 // reason: reachable only by a caller already entitled to see what
                 // that conversation has loaded.
-                if !saved.iter().any(|config| {
-                    crate::agents::extension_manager::normalize(&config.name())
-                        == crate::agents::extension_manager::normalize(name)
-                }) {
+                let saved_holds = |wanted: &str| {
+                    saved.iter().any(|config| {
+                        crate::agents::extension_manager::normalize(&config.name()) == wanted
+                    })
+                };
+                let key = crate::agents::extension_manager::normalize(name);
+                let current = crate::config::extension_renames::current_key(&key);
+                if saved_holds(&key) {
+                    held_names.push(name.clone());
+                } else if current != key && saved_holds(current) {
+                    held_names.push(current.to_owned());
+                } else {
                     return Err(Self::nothing_to_remove(name, target_session_id));
                 }
                 continue;
@@ -4315,8 +4337,11 @@ impl WorkspaceClient {
             {
                 return Err(Self::nothing_to_remove(name, target_session_id));
             }
+            let key = crate::agents::extension_manager::normalize(name);
+            let loaded = agent.extension_manager.loaded_key_for(name).await;
+            held_names.push(if loaded == key { name.clone() } else { loaded });
         }
-        Ok(())
+        Ok(held_names)
     }
 
     /// The knowledge-base half of the pre-flight (F4): everything
@@ -9991,9 +10016,7 @@ pub(crate) mod tests {
     /// environment and before the file, and `get_extensions_map` /
     /// `persisted_extension_names` both go through it, so an entry supplied
     /// here is visible to the gate as an operator-authored one. That is the
-    /// only machine-independent way to exercise the `enabled: false` arm:
-    /// `extension_entry_is_persisted` answers from the real config file, so a
-    /// synthetic entry that is not in *some* config can never trip it.
+    /// only machine-independent way to exercise the `enabled: false` arm.
     fn extensions_override(
         key: &str,
         name: &str,
@@ -14327,6 +14350,43 @@ pub(crate) mod tests {
             vec!["roster-alpha".to_string(), "roster-gamma".to_string()],
             "one named removal replaced the whole saved roster"
         );
+    }
+
+    /// A cold roster can hold a distinct installation under the old name.
+    /// Its current-name selector must not reach that installation.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn set_tools_on_a_cold_conversation_preserves_distinct_extension_identities() {
+        crate::workspace_services::set_for_tests(None);
+        let c = client();
+        let old = cold_target_with_roster(&c, "cold-old-id", &["roster-alpha", "gptragent"]).await;
+        let refused = call_as(
+            &c,
+            "workspace_set_tools",
+            serde_json::json!({ "session_id": old, "remove_extensions": ["gptr"] }),
+            private_caller(),
+        )
+        .await;
+        assert_eq!(refused.is_error, Some(true), "{}", text_of(&refused));
+        assert_eq!(
+            saved_names(&c, &old).await,
+            vec!["gptragent", "roster-alpha"]
+        );
+
+        let current =
+            cold_target_with_roster(&c, "cold-current-id", &["roster-alpha", "gptr"]).await;
+        for (target, held) in [(&old, "gptragent"), (&current, "gptr")] {
+            let result = call_as(
+                &c,
+                "workspace_set_tools",
+                serde_json::json!({ "session_id": target, "remove_extensions": [held] }),
+                private_caller(),
+            )
+            .await;
+            assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+            assert_eq!(saved_names(&c, target).await, vec!["roster-alpha"]);
+        }
+        crate::workspace_services::clear_test_override();
     }
 
     /// The same door, the other direction: a cold removal of a name the

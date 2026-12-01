@@ -42,13 +42,13 @@ parameters:
     input_type: string
     requirement: optional
     default: "all"
-    description: "Which test phases to run: all, basic, extensions, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access, dictation"
+    description: "Which test phases to run: all, basic, extensions, gptr, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access, dictation"
   
   - key: test_depth
     input_type: string
     requirement: optional
     default: "standard"
-    description: "Testing depth: fixture_only (native Biorouter Copilot fixtures by default, or the selected dictation fixtures and a terminal report), quick (smoke tests), standard (normal coverage), deep (exhaustive)"
+    description: "Testing depth: fixture_only (native Biorouter Copilot fixtures by default, or the selected gptr or dictation fixtures and a terminal report), quick (smoke tests), standard (normal coverage), deep (exhaustive)"
   
   - key: workspace_dir
     input_type: string
@@ -140,7 +140,9 @@ instructions: |
   - Handle errors gracefully - a test failure shouldn't stop the suite
   
   Execute only the selected phases ({{ test_phases }}). Unselected phases are not tasks.
-  {% if test_phases == "dictation" %}
+  {% if test_phases == "gptr" %}
+  Run only the named offline gptr fixtures in the dedicated checkout and report in the terminal.
+  {% elif test_phases == "dictation" %}
   This run uses the named dictation fixtures and reports their results in the terminal.
   {% elif test_depth == "fixture_only" %}
   This run authorizes only native Biorouter Copilot against {{ computer_use_fixture }}.
@@ -345,7 +347,9 @@ instructions: |
   {% endif %}
 
   ### Phase 5: Report Generation
-  {% if test_phases == "dictation" %}
+  {% if test_phases == "gptr" %}
+  Report the commands and observed gptr fixture outcomes in the terminal.
+  {% elif test_phases == "dictation" %}
   Report the commands and observed dictation fixture outcomes in the terminal.
   {% elif test_depth == "fixture_only" %}
   Summarize only observed native fixture outcomes in the terminal. Mark all unobserved
@@ -366,14 +370,14 @@ instructions: |
   - Each test logs: setup → execute → validate → result → cleanup
 
 extensions:
-# {% if test_depth != "fixture_only" and test_phases != "crew" and test_phases != "dictation" %}
+# {% if test_depth != "fixture_only" and test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" %}
   - type: platform
     name: skills
     bundled: true
     description: Discover and load the built-in contexts under test
 
 # {% endif %}
-# {% if test_depth != "fixture_only" or test_phases == "dictation" %}
+# {% if test_depth != "fixture_only" or test_phases == "gptr" or test_phases == "dictation" %}
   - type: builtin
     name: developer
     display_name: Developer
@@ -389,7 +393,7 @@ extensions:
 # {% endif %}
 
 # {% endif %}
-# {% if test_phases != "crew" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
+# {% if test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
   - type: builtin
     name: computercontroller
     display_name: Biorouter Copilot
@@ -399,7 +403,7 @@ extensions:
 
 # {% endif %}
 # {% if test_depth != "fixture_only" %}
-# {% if test_phases != "crew" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
+# {% if test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
   - type: builtin
     name: webdocuments
     display_name: Web & Documents
@@ -429,6 +433,14 @@ extensions:
 # {% endif %}
 # {% endif %}
 prompt: |
+  {% if test_phases == "gptr" %}
+  Run the gptr lifecycle fixtures from the current Biorouter source worktree using the developer shell. The fixtures create disposable configurations and use a local build stand-in. Keep the inherited Cargo target and limits, set BIOROUTER_DISABLE_KEYRING=true and run these commands sequentially with Cargo offline:
+  1. `cargo test --offline -p biorouter --test extension_rename_migration installers::a_bundle_under_the_old_id_installs_as_the_current_one -- --exact`
+  2. `cargo test --offline -p biorouter-server --test extension_removal single_entry_chats_follow_the_surviving_implementation -- --exact`
+  3. `cargo test --offline -p biorouter --lib agents::extension_manager_extension::tests::a_compatibility_storage_id_purges_only_its_verified_singleton_package -- --exact`
+  4. `cargo test --offline -p biorouter --test extension_rename_migration daemon_start_preserves_an_old_install_and_its_authorized_launch -- --exact`
+  Require one named test to run and pass in each command. Report fresh and repeat disabled enrollment, the displayed gptr name and stored removal selector, package purge, and preservation of a distinct sibling's saved roster. Report a failed or missing test with its observed output. Keep the results in the terminal.
+  {% else %}
   {% if test_phases == "crew" %}
   /no_think
   {% endif %}
@@ -1210,3 +1222,4 @@ prompt: |
   Be thorough but efficient based on the test_depth parameter.
   
   This is true first-person integration testing. Execute with precision and document with clarity.
+  {% endif %}

@@ -189,7 +189,7 @@ pub(crate) fn set_tools_confirmation_reason(args: &JsonObject) -> Option<String>
 /// The policy with its two config-derived inputs supplied by the caller.
 ///
 /// Both `add_shape_risk` and `persisted_extension_names` read
-/// `Config::global()`, i.e. the developer's or the operator's real
+/// `Config::global()`, including explicit overrides of the operator's
 /// `config.yaml`. Left inline, which branch a test reaches becomes a property
 /// of the machine it runs on — the extensions the tests name resolve to
 /// [`AddShapeRisk::Opaque`] here and the operator-authored set is empty, so
@@ -217,13 +217,13 @@ fn set_tools_confirmation_reason_with(
     }
 
     // An operator-authored entry is a human decision the agent must not undo
-    // silently. `persisted_extension_names` is exactly "entries present in the
-    // config FILE", before platform defaults are injected
+    // silently. `persisted_extension_names` reads explicitly configured entries
+    // before platform defaults are injected
     // (`config/extensions.rs`, added for #42) — so an injected default-off
     // platform extension is NOT treated as operator-authored.
     //
     // Both sides of every comparison go through `norm`, because the executor
-    // does (see `norm`'s docs). The operator-authored set holds raw config-file
+    // does (see `norm`'s docs). The operator-authored set holds the configured
     // names, so it is normalized here rather than at its source.
     let operator_authored: std::collections::HashSet<String> =
         operator_authored_raw.iter().map(|n| norm(n)).collect();

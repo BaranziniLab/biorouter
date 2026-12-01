@@ -4484,6 +4484,13 @@ pub struct ExtensionLoadResult {
     pub success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Something the person should know about this extension in this chat
+    /// that is not a failure: today only that the chat holds both ids of a
+    /// renamed extension (two installs side by side), which
+    /// `config::extension_renames::held_notices` words. Shown once, beside
+    /// the load report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone)]
@@ -8811,7 +8818,27 @@ impl Agent {
         &self,
         response: &Message,
         tools: &[rmcp::model::Tool],
+        session: &Session,
     ) -> ToolCategorizeResult {
+        let uses_renamed_prefix = response.content.iter().any(|content| {
+            let MessageContent::ToolRequest(request) = content else {
+                return false;
+            };
+            request
+                .tool_call
+                .as_ref()
+                .ok()
+                .and_then(|call| call.name.split_once("__"))
+                .is_some_and(|(prefix, _)| {
+                    crate::config::extension_renames::rename_of(prefix).is_some()
+                })
+        });
+        let identities = if uses_renamed_prefix {
+            let live = self.extension_manager.get_extension_configs().await;
+            crate::config::extension_renames::approval_identities(session, &live)
+        } else {
+            Vec::new()
+        };
         // Categorize tool requests
         let (
             frontend_requests,
@@ -8819,7 +8846,9 @@ impl Agent {
             filtered_response,
             admission_denials,
             unresolved_name_hints,
-        ) = self.categorize_tool_requests(response, tools).await;
+        ) = crate::config::extension_renames::APPROVAL_IDENTITIES
+            .scope(identities, self.categorize_tool_requests(response, tools))
+            .await;
 
         ToolCategorizeResult {
             frontend_requests,
@@ -11850,6 +11879,11 @@ impl Agent {
             }
         };
 
+        // A roster that holds both ids of a renamed extension loads both,
+        // each under its own id; the person is told so once, on the old id's
+        // result, whatever `config.yaml` holds.
+        let notices = crate::config::extension_renames::held_notices(&enabled_configs);
+
         let extension_futures = enabled_configs
             .into_iter()
             .map(|config| {
@@ -11883,6 +11917,7 @@ impl Agent {
                             name,
                             success: true,
                             error: None,
+                            notice: None,
                         };
                     }
 
@@ -11891,6 +11926,7 @@ impl Agent {
                             name,
                             success: true,
                             error: None,
+                            notice: None,
                         },
                         Err(e) => {
                             let error_msg = e.to_string();
@@ -11899,6 +11935,7 @@ impl Agent {
                                 name,
                                 success: false,
                                 error: Some(error_msg),
+                                notice: None,
                             }
                         }
                     }
@@ -11906,7 +11943,13 @@ impl Agent {
             })
             .collect::<Vec<_>>();
 
-        futures::future::join_all(extension_futures).await
+        let mut results = futures::future::join_all(extension_futures).await;
+        for (index, notice) in notices {
+            if let Some(result) = results.get_mut(index) {
+                result.notice = Some(notice);
+            }
+        }
+        results
     }
 
     /// Load an extension the user asked for.
@@ -16741,6 +16784,7 @@ impl Agent {
                                         // offers its own copy, so a shim turn is
                                         // matched against `toolshim_tools`.
                                         if tools.is_empty() { &toolshim_tools } else { &tools },
+                                        &session,
                                     )
                                     .await;
 
@@ -16872,7 +16916,9 @@ impl Agent {
                                         catalog_mutation_request_ids,
                                         mut tool_futures,
                                     ) = {
-                                        let gate = self.inspect_and_gate_tool_requests(
+                                        let live = self.extension_manager.get_extension_configs().await;
+                                        let identities = crate::config::extension_renames::approval_identities(&session, &live);
+                                        let gate = crate::config::extension_renames::APPROVAL_IDENTITIES.scope(identities, self.inspect_and_gate_tool_requests(
                                             &mut remaining_requests,
                                             admission_denials,
                                             &conversation,
@@ -16881,7 +16927,7 @@ impl Agent {
                                             &request_to_response_map,
                                             cancel_token.clone(),
                                             &turn_guard,
-                                        );
+                                        ));
                                         futures::pin_mut!(gate);
                                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::Gating);
                                         loop {
@@ -28623,6 +28669,51 @@ mod tests {
                 .any(|n| n == "workspace__workspace_send_prompt"),
             "the session's own entry must win over the injection: {names:?}"
         );
+    }
+
+    /// A saved roster that holds both ids of the gptr rename: the old id's load
+    /// result carries the person's notice (`held_notices`, matched to the
+    /// results by index after the loads run concurrently), the new id's
+    /// carries none, whether or not either load succeeds. The two commands
+    /// here do not exist, so both loads fail quickly and no process runs.
+    #[tokio::test]
+    async fn a_session_load_puts_the_both_ids_notice_on_the_old_id_s_result() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let missing = |name: &str| {
+            crate::agents::extension::ExtensionConfig::stdio(
+                name,
+                "biorouter-test-no-such-command-for-the-notice",
+                "gptr Agent",
+                5_u64,
+            )
+        };
+        let state = crate::session::EnabledExtensionsState::new(vec![
+            missing("gptr"),
+            missing("gptragent"),
+        ]);
+        let mut session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        state
+            .to_extension_data(&mut session.extension_data)
+            .unwrap();
+
+        let agent = std::sync::Arc::new(agent);
+        let results = agent.load_extensions_from_session(&session).await;
+        let notice_of = |name: &str| {
+            results
+                .iter()
+                .find(|result| result.name == name)
+                .unwrap_or_else(|| panic!("no result for {name}: {results:?}"))
+                .notice
+                .clone()
+        };
+        let notice = notice_of("gptragent").expect("the old id's result carries the notice");
+        assert!(notice.contains("'gptragent' and 'gptr'"), "{notice}");
+        assert_eq!(notice_of("gptr"), None);
     }
 
     /// The auto-injection must never reach the SESSION ROW. `persist_extension_state`

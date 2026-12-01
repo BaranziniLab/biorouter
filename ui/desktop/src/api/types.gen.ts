@@ -3759,6 +3759,14 @@ export type ExtensionEntry = ExtensionConfig & {
 export type ExtensionLoadResult = {
     error?: string | null;
     name: string;
+    /**
+     * Something the person should know about this extension in this chat
+     * that is not a failure: today only that the chat holds both ids of a
+     * renamed extension (two installs side by side), which
+     * `config::extension_renames::held_notices` words. Shown once, beside
+     * the load report.
+     */
+    notice?: string | null;
     success: boolean;
 };
 
@@ -3770,6 +3778,9 @@ export type ExtensionQuery = {
 
 export type ExtensionResponse = {
     extensions: Array<ExtensionEntry>;
+    removal_ids?: {
+        [key: string]: string;
+    };
     warnings?: Array<string>;
 };
 

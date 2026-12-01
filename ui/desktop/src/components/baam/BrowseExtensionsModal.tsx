@@ -14,6 +14,7 @@ import { MarketplaceDialog, MarketplaceRow } from './MarketplaceDialog';
 import { BROWSE_EXTENSIONS_COPY, MARKETPLACE_COPY } from './copy';
 import { PrivacyBadge } from '../ui/PrivacyBadge';
 import { readRegistryDownload } from '../../utils/registryDownloadResult';
+import { currentExtensionKey } from '../../utils/extensionRenames';
 
 interface Props {
   onClose: () => void;
@@ -74,8 +75,12 @@ export default function BrowseExtensionsModal({
     };
   }, []);
 
+  // A row keeps its registry id after the extension is renamed (`gptragent`), while an install
+  // made or moved by this release is configured under the new id (`gptr`).
   const isInstalled = (e: RegistryExtension) =>
-    installedNames.has(e.name.toLowerCase()) || installedNames.has(e.id.toLowerCase());
+    installedNames.has(e.name.toLowerCase()) ||
+    installedNames.has(e.id.toLowerCase()) ||
+    installedNames.has(currentExtensionKey(e.extension_name ?? e.id));
 
   /** Best match first under a query; registry order when there is none. */
   const filtered = useMemo(() => {
@@ -136,7 +141,13 @@ export default function BrowseExtensionsModal({
           kind: 'marketplace',
           // Issue #56 Task 43 (DR-23): the registry `id` exists only here, and
           // the install that has to record it happens one component away.
-          registrySource: { registryId: pending.entry.id, sourceUrl: pending.entry.download },
+          registrySource: {
+            registryId: pending.entry.id,
+            sourceUrl: pending.entry.download,
+            ...(pending.entry.extension_name && {
+              expectedExtension: pending.entry.extension_name,
+            }),
+          },
           entry: {
             name: pending.entry.name,
             organization: pending.entry.organization,

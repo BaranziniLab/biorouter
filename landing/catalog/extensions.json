@@ -5974,7 +5974,10 @@
       "group": "tools",
       "version": "1.3.1",
       "status": "active",
-      "aliases": [],
+      "aliases": [
+        "gptr"
+      ],
+      "renamed_locally_to": "gptr",
       "job": "r.live-session",
       "role": "tool",
       "source": {

@@ -41,6 +41,7 @@
 // seam: a non-default `XDG_CONFIG_HOME`, and Windows, where Rust's `Paths` has
 // never resolved to `~/.config/biorouter`.
 
+import { MAX_BUNDLE_BYTES, readBoundedFile } from './safeZip';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import * as crypto from 'crypto';
@@ -141,6 +142,7 @@ export interface RecordProvenanceInput {
   sourceUrl?: string;
   /** The downloaded `.brxt`, hashed as evidence. Missing/unreadable is fine. */
   bundlePath?: string;
+  bundleSha256?: string;
   /** Overridable so tests do not write into the real config directory. */
   configDir?: string;
   now?: () => string;
@@ -155,12 +157,12 @@ export interface RecordProvenanceInput {
 export function recordExtensionProvenance(input: RecordProvenanceInput): ProvenanceRecord | null {
   const configDir = input.configDir ?? biorouterConfigDir();
   try {
-    let bundleSha256: string | undefined;
-    if (input.bundlePath) {
+    let bundleSha256 = input.bundleSha256;
+    if (!bundleSha256 && input.bundlePath) {
       try {
         bundleSha256 = crypto
           .createHash('sha256')
-          .update(fsSync.readFileSync(input.bundlePath))
+          .update(readBoundedFile(input.bundlePath, MAX_BUNDLE_BYTES, 'bundle'))
           .digest('hex');
       } catch {
         // Evidence only; its absence must not stop the record being written.
