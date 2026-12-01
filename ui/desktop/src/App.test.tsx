@@ -54,6 +54,7 @@ vi.mock('./api', () => {
 
   return {
     initConfig: vi.fn().mockResolvedValue(undefined),
+    listProviderProfiles: vi.fn().mockResolvedValue({ data: { profiles: [], providers: [] } }),
     readAllConfig: vi.fn().mockResolvedValue(undefined),
     backupConfig: vi.fn().mockResolvedValue(undefined),
     recoverConfig: vi.fn().mockResolvedValue(undefined),
@@ -82,6 +83,8 @@ vi.mock('./utils/ollamaDetection', () => ({
 vi.mock('./components/ConfigContext', () => ({
   useConfig: () => ({
     read: vi.fn().mockResolvedValue(null),
+    providersList: [],
+    getProviders: vi.fn().mockResolvedValue([]),
     update: vi.fn(),
     getExtensions: vi.fn().mockReturnValue([]),
     addExtension: vi.fn(),
