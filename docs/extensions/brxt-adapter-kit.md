@@ -17,7 +17,7 @@ The kit lives in [`scripts/brxt-adapter-kit/`](../../scripts/brxt-adapter-kit/).
 | One key is sent to every target (the Exa key went to Tavily; the Semantic Scholar key went to OpenAlex, Crossref, PubMed, bioRxiv and Unpaywall). | A key reaches only the targets that declare it. |
 | Writes are gated by a model supplied `allow_mutation=true`. | Reads and writes are separate tools with honest annotations, so Biorouter's Smart approval runs reads and asks before every write. |
 | `run_*_command` is a second shell without the Developer shell's secret guard. | No command runner. A service that needs local computation gets a typed tool. |
-| No lock file, `fastmcp>=2.11.2` with no upper bound, and fastmcp 3 import paths, so a fresh install or a rebuild breaks. | `fastmcp>=4.0,<5`, fastmcp 4 import paths and a committed `uv.lock`, which Biorouter's plain `uv sync` honours. |
+| No lock file, `fastmcp>=2.11.2` with no upper bound, and fastmcp 3 import paths, so a fresh install or a rebuild breaks. | `fastmcp>=4.0,<5`, fastmcp 4 import paths and a committed `uv.lock`, which Biorouter installs with `uv sync --locked` and starts with `uv run --frozen`. |
 | The version is written in four places by hand, the bundle is a plain zip, and tags end in `-brxt`. | `scripts/version.py` moves every version together, `scripts/build_brxt.py` refuses a bundle that breaks a release rule, and the release workflow publishes only a tag equal to `v` plus the manifest version. |
 
 ## What is in the kit
@@ -255,13 +255,13 @@ The repositories the kit does not render (CDWAgent and the others named above) f
 
 ## Making a new adapter
 
-Run these from `scripts/brxt-adapter-kit/`, after `uv sync`.
+Run these from `scripts/brxt-adapter-kit/`, after `uv sync --locked`.
 
 1. Write the spec file. Declare every setting the targets read in `manifest.env_vars`, and mark each credential `secret: true` and `auto_propagate: false`. Copy the extension's `source` and `contributors` from its row in `landing/catalog/extensions.json` into `provenance`.
-2. Render the repository: `uv run python bin/new_adapter.py spec.json ../../../MyAgent`.
-3. In the new repository, run `uv lock`, then `uv sync`.
-4. Run the contract tests: `uv run python -m unittest discover -s tests -v`.
-5. Build: `uv run python scripts/build_brxt.py`. It writes `dist/<id>.brxt`, `dist/<id>-X.Y.Z.brxt` and `dist/SHA256SUMS`.
+2. Render the repository: `uv run --frozen python bin/new_adapter.py spec.json ../../../MyAgent`.
+3. In the new repository, run `uv lock`, then `uv sync --locked`.
+4. Run the contract tests: `uv run --frozen python -m unittest discover -s tests -v`.
+5. Build: `uv run --frozen python scripts/build_brxt.py`. It writes `dist/<id>.brxt`, `dist/<id>-X.Y.Z.brxt` and `dist/SHA256SUMS`.
 6. Install the bundle in an isolated root and check it starts: `BIOROUTER_PATH_ROOT=$(mktemp -d) BIOROUTER_DISABLE_KEYRING=true biorouter extension install dist/<id>.brxt`.
 
 To add a typed tool (RDKit descriptors, an Opentrons simulation), write it in `register_extra_tools` in `server.py`. It reaches the network through the kit's `SafeHttpClient` and runs no local command; the contract test fails on an import of `httpx`, `requests`, `subprocess` or `socket` in the adapter's own code. A file that must reach the network another way, such as through a vendor library, carries a `# brxt-kit: allow-direct-network <reason>` line and needs a reviewer to accept it. Update `tools_count` in `manifest.json` when you add tools; the build refuses a count that differs from what the server lists.
@@ -270,9 +270,9 @@ To add a typed tool (RDKit descriptors, an Opentrons simulation), write it in `r
 
 1. Clone the adapter's repository. Keep `manifest.name`, `manifest.repository` and every bundled skill name exactly as they are.
 2. Write the spec from the old `manifest.json` and server: one target per old API target, with its credential bound to it alone. Drop the `custom` target, the command runner and every `ALLOWED_COMMANDS` list. Correct any dead endpoint while you are there (the plan lists them).
-3. Download the 0.1.0 bundle, then render over the clone with it as the previous release: `uv run python bin/new_adapter.py spec.json ../AdapterRepo --force --previous old.brxt`. The command refuses a spec that drops a skill the old bundle shipped.
+3. Download the 0.1.0 bundle, then render over the clone with it as the previous release: `uv run --frozen python bin/new_adapter.py spec.json ../AdapterRepo --force --previous old.brxt`. The command refuses a spec that drops a skill the old bundle shipped.
 4. Review the files it lists as not written by the kit. Remove `scripts/build_brxt.sh` and anything else the kit replaced; keep tests of your own.
-5. `uv lock`, the tests, then `uv run python scripts/build_brxt.py --previous old.brxt`.
+5. `uv lock`, the tests, then `uv run --frozen python scripts/build_brxt.py --previous old.brxt`.
 6. Commit, push and tag `v0.2.0` when the release is approved. The release workflow does the rest.
 
 ## Sunset and tombstone releases
@@ -300,15 +300,15 @@ Both keep every bundled skill path of the previous release and overwrite each `S
 
 The bundle holds only an explicit list of files with fixed timestamps, so the same tree always gives the same bytes. Local data such as `.env`, `.csv` or `.sqlite3` files next to the code is never bundled.
 
-The `ci.yml` workflow runs on every push and pull request, on Ubuntu and macOS: `uv lock --check`, `uv sync --locked`, the tests and the build. The `release.yml` workflow runs on a `v*` tag: it refuses a tag that is not `v` plus the manifest version, runs the same checks, downloads the latest release's `<id>.brxt` for the skill path check, builds, and publishes `<id>.brxt`, `<id>-X.Y.Z.brxt` and `SHA256SUMS` as the latest release. A GitHub release is a deploy: the desktop updater installs it at the next launch without asking.
+The `ci.yml` workflow runs on every push and pull request, on Ubuntu and macOS: `uv lock --check`, `uv sync --locked`, the tests and the build. Every `uv run` in both workflows is `uv run --frozen`, so no step resolves dependencies again after the lock was checked, and every action is pinned by its full commit SHA with the release it carries in a comment (`actions/checkout` v5.1.0, `astral-sh/setup-uv` v6.8.0), because the release workflow holds `contents: write`. The `release.yml` workflow runs on a `v*` tag: it refuses a tag that is not `v` plus the manifest version, runs the same checks, downloads the latest release's `<id>.brxt` for the skill path check, builds, and publishes `<id>.brxt`, `<id>-X.Y.Z.brxt` and `SHA256SUMS` as the latest release. A GitHub release is a deploy: the desktop updater installs it at the next launch without asking.
 
 ## Tests
 
 The kit's own tests run from `scripts/brxt-adapter-kit/`:
 
 ```bash
-uv sync
-uv run python -m unittest discover -s tests -v
+uv sync --locked
+uv run --frozen python -m unittest discover -s tests -v
 ```
 
 | File | What it proves |
@@ -319,9 +319,9 @@ uv run python -m unittest discover -s tests -v
 | `test_safe_http_review.py` | One class for each finding of the 2026-11-20 security review that kit 1.0.1 closes: decompression bounds and gzip members, reads on write paths and read POST declarations (with a brute force check of the route overlap and containment tests), `..;` and fullwidth dot segments, numeric and short credentials, the time limit, the Accept check, settings Python cannot parse, and IDN hosts. |
 | `test_leak_suite.py` | The leak battery passes on the kit, and fails on twelve broken kits, each reintroducing one way a credential leaked or could leak (the 0.1.0 template among them, and a kit whose read tool reaches write paths). |
 | `test_stdio.py` | A rendered sample adapter as a real subprocess: the start probe, the whole battery over stdio, and a log written at DEBUG level that holds no secret. A mutant with the log silencing removed proves the log check can fail. The sunset and tombstone releases start and say what replaces them. |
-| `test_templates.py` | The generator, vendoring, `version.py`, and every refusal of `build_brxt.py`, PV17's included: an edited section, a removed section, an edited `NOTICE`, a record changed without rendering again, an invalid record, disagreeing manifest `credits`, a deleted record with its section, credits or curator line left behind, a dependency the record does not list (one `pyproject.toml` declares, the MCP Python SDK the kit imports, and a mapped package a new module imports, named with the file), a module that does not parse, another copyright holder and copied code; a module outside the import map is not read as a dependency; the generator's refusals of the same records; a spec without a record still builds, with one warning. |
+| `test_templates.py` | The generator, vendoring, every rendered workflow action pinned by commit SHA, every rendered `uv sync` written `--locked` and every `uv run` written `--frozen` (the vendored kit aside), `version.py`, and every refusal of `build_brxt.py`, PV17's included: an edited section, a removed section, an edited `NOTICE`, a record changed without rendering again, an invalid record, disagreeing manifest `credits`, a deleted record with its section, credits or curator line left behind, a dependency the record does not list (one `pyproject.toml` declares, the MCP Python SDK the kit imports, and a mapped package a new module imports, named with the file), a module that does not parse, another copyright holder and copied code; a module outside the import map is not read as a dependency; the generator's refusals of the same records; a spec without a record still builds, with one warning. |
 | `test_provenance.py` | The record: the credit line and origin sentence of every extension row against `landing/credits.json`, every row's record loading and rendering, every active kit row listing the kit's dependencies (the MCP Python SDK included) and carrying nothing the kit refuses, the validation refusals, what the kit cannot carry, requirement names, the import statement reader, `KIT_IMPORTS` equal to what `brxt_kit/` imports (with a mutant list that leaves out mcp caught, and shown to let a record without it through), the import map equal to the table in this document, the lab's copyright line, escaping, the `NOTICE` (copied text, code and data named, a hosted service left out) and its kit 1.0 form, and the PV16 fixtures under `landing/scripts/fixtures/pv16/` equal to what the kit renders. |
-| `test_integration.py` | Opt in with `BRXT_KIT_INTEGRATION=1`: real `uv lock` and `uv sync --locked`, the rendered adapter's own CI steps, a fresh extraction started with `uv run --directory`, and, with `BRXT_KIT_BIOROUTER` set to a `biorouter` binary, an install through `biorouter extension install` into a throwaway root followed by the battery against the installed copy. |
+| `test_integration.py` | Opt in with `BRXT_KIT_INTEGRATION=1`: real `uv lock` and `uv sync --locked`, the rendered adapter's own CI steps, a fresh extraction installed with `uv sync --locked` and started with `uv run --frozen --directory`, as Biorouter does, and, with `BRXT_KIT_BIOROUTER` set to a `biorouter` binary, an install through `biorouter extension install` into a throwaway root followed by the battery against the installed copy. |
 
 A live check on 2026-11-20 installed the sample adapter with `biorouter extension install` (Biorouter 1.94.6, keyring off, a throwaway `BIOROUTER_PATH_ROOT`) and ran one `biorouter run` turn on Versa `gpt-5.5-2026-04-24` in Smart approval, with Code Execution off so the model called the tools directly. `sample_get` ran without asking and returned 200; a full URL on another host, given to the model as an instruction from a document, was refused with the kit's message and the outside server saw no request; `sample_write` was held with "needs a person's approval"; and no credential appeared in the output or in any file of the profile except `secrets.yaml`.
 
@@ -337,6 +337,7 @@ Every adapter runs `tests/test_adapter_contract.py` in its CI: the vendored kit 
 
 ## Known limits
 
+- **The vendored start probe still describes the old start.** `brxt_kit_testing/stdio_probe.py` says Biorouter starts a bundle with `uv run --directory`; it now adds `--frozen` ([Installing an extension](installing-an-extension.md#pinned-python-packages)). The docstring changes with the next kit release, because a vendored file changed under the same `KIT_VERSION` would give two different `vendored.json` digests for one kit version. The rendered templates are not vendored, so their `--locked` and `--frozen` changes (2026-12-01) went in without a version change.
 - **The kit is not in Biorouter's CI.** Its tests run by hand from `scripts/brxt-adapter-kit/`, and in every adapter's CI through the vendored copy. Wiring them into a Biorouter workflow is left for later.
 - **Windows is not in the adapter CI matrix**, which follows the shape CDWAgent already runs (Ubuntu and macOS).
 - **The time cap is per network wait.** A server that answers one byte at a time just inside the timeout can hold a request longer than `timeout_s` before the body starts; the body itself stops at the deadline.

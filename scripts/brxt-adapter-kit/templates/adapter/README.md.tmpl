@@ -38,10 +38,11 @@ biorouter extension install dist/@@ID@@.brxt
 ## Develop and release
 
 ```bash
-uv sync
-uv run python -m unittest discover -s tests -v   # contract tests and leak suite
-uv run python scripts/build_brxt.py               # writes dist/@@ID@@.brxt and SHA256SUMS
-uv run python scripts/version.py X.Y.Z            # moves every version string together
+uv sync --locked                                          # installs exactly what uv.lock names
+uv run --frozen python -m unittest discover -s tests -v   # contract tests and leak suite
+uv run --frozen python scripts/build_brxt.py              # writes dist/@@ID@@.brxt and SHA256SUMS
+uv run --frozen python scripts/version.py X.Y.Z           # moves every version string together
+uv lock                                                   # after a version or dependency change
 ```
 
 Push a tag `vX.Y.Z` equal to the manifest version to publish a release. The release

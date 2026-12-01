@@ -11,7 +11,7 @@ Four surfaces install extensions: **Add extension** then **Browse marketplace** 
 ## What an install actually does
 
 ```
-download → validate → extract → uv sync → credentials → register → attach
+download → validate → extract → uv sync --locked → credentials → register → attach
 ```
 
 Only the fifth step can stop and wait for a person, and every step after a failure has to undo the ones before it. That is why these are one type ([`ExtensionInstallTransaction`](../../crates/biorouter/src/extension_install/transaction.rs)) rather than a sequence a caller composes: without the undo, a machine is left with a half-registered extension, an orphaned `~/.config/biorouter/extensions/<name>/` tree, and a credential in the keychain for something that is not installed.
@@ -31,6 +31,23 @@ Rollback is scoped to the run's own work. Before an upgrade writes package files
 > **A cancelled credential step leaves a claim on disk, and the claim is what makes it findable again.** A first install keeps its extracted tree and built Python environment. An upgrade restores the previous working package while it waits for the missing credentials. In both cases, an [`InstallClaim`](../../crates/biorouter/src/extension_install/claim.rs) in `extension-installs/`, a *sibling* of the extensions directory so a bundle cannot forge one, names the extension, its source, its stable install directory, and which keys are still needed. No values, ever.
 >
 > A resume reads the source from that durable claim, downloads again when needed, re-extracts and runs dependency setup at the stable install path. Finish a claimed install with `biorouter extension configure <name>`, which prompts with echo off.
+
+### Pinned Python packages
+
+A bundle's `uv.lock` names every Python package the extension installs, each at one version with its hashes. Biorouter holds an installed extension to that lock when it installs or updates it and every time it starts it ([`extension_install/pinning.rs`](../../crates/biorouter/src/extension_install/pinning.rs)):
+
+| When | What runs | What it rules out |
+| --- | --- | --- |
+| Install and update, bundle ships `uv.lock` | `uv sync --locked` | uv installs what the lock names. A lock that no longer matches the bundle's `pyproject.toml` fails the install, and the previous version is put back, instead of being resolved again. |
+| Install and update, bundle ships no `uv.lock` | `uv sync`, and the result says so | The packages are resolved once, at install time, from the version ranges in `pyproject.toml`. The lock that sync writes into the install folder pins every start after it. |
+| Every start | `uv run --frozen --directory <dir> <entry_point>` | A start never resolves packages. Without `--frozen`, `uv run` locks again whenever it judges the lock stale, which reaches the package index each time the extension starts. |
+| Start, install folder has no `uv.lock` | Nothing | The extension is not started, and the message says to update or reinstall it to pin its packages again. |
+
+The decision whether a bundle ships a lock is read from the checked archive, not from the install folder: extraction writes over the folder, so a `uv.lock` an earlier version left there is not the new bundle's. Every installer reaches the same two choices: the install transaction (`biorouter extension install`, the agent's install tool), the daemon's `/headless/brxt/upload-install` and `/headless/brxt/install` routes that the desktop and the `biorouter serve` browser use, and the desktop updater's `/headless/brxt/upload-update`. An install of a bundle without a lock reports `dependenciesUnpinned: true` (in the install report, the HTTP response and the agent's install result, which also carries the sentence as `dependenciesNotice`), the CLI prints a line about it, the desktop's install notice says it, and the daemon logs a warning. An update by the desktop updater is said only in the daemon log and in the `upload-update` response; its update notice does not repeat it.
+
+The config entry keeps the shape every install has always written, `uv run --directory <dir> <entry_point>`. `--frozen` is added only to the process Biorouter starts, and only for an entry of exactly that shape whose folder is directly inside the extensions folder, so the privacy classifier, removal, renames and the settings page read the entry as before, and every extension installed before this change is covered without a migration. A `uv` project configured by hand anywhere else starts exactly as written.
+
+Why a bundle without a lock is still installed: some published bundles carry none (BiorOffice's `extension/` as of 2026-11-30), and refusing them would make a marketplace extension impossible to install or update. Making the lock required is one change in `BundleLock::sync_args` once every listed bundle ships one. `--locked` and `--frozen` need uv 0.3 or later; an older uv fails the install with its own message.
 
 ### The archive entry rule
 

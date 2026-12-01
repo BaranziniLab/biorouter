@@ -2678,10 +2678,18 @@ impl ExtensionManager {
                         // Check for malicious packages before launching the process
                         extension_malware_check::deny_if_malicious_cmd_args(cmd, args).await?;
 
+                        // OP-P0-11: an installed bundle starts as `uv run --frozen`,
+                        // so a start never resolves packages, and one whose folder
+                        // holds no `uv.lock` is not started at all
+                        // (`extension_install::pinning`). Every other entry starts
+                        // exactly as written.
+                        let args = crate::extension_install::pinning::launch_args(cmd, args)
+                            .map_err(ExtensionError::SetupError)?;
+
                         let cmd = resolve_command(cmd);
 
                         let command = Command::new(cmd).configure(|command| {
-                            command.args(args).envs(all_envs);
+                            command.args(&args).envs(all_envs);
                         });
 
                         let client = child_process_client(
@@ -6492,7 +6500,9 @@ mod tests {
             .await;
         std::fs::remove_dir_all(&dir).unwrap();
 
-        let error = added.expect_err("a bundle with no lock was started").to_string();
+        let error = added
+            .expect_err("a bundle with no lock was started")
+            .to_string();
         assert!(error.contains("has no uv.lock"), "{error}");
         assert!(error.contains("Update or reinstall"), "{error}");
         assert!(em.list_extensions().await.unwrap().is_empty());

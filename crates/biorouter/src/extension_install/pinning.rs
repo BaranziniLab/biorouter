@@ -1,0 +1,365 @@
+//! Pinned Python packages for installed `.brxt` bundles (OP-P0-11).
+//!
+//! A bundle's `uv.lock` names every Python package it installs, each at one
+//! version and with its hashes. Biorouter holds an installed extension to that
+//! lock at both ends of its life:
+//!
+//! - **Install and update** build the environment with `uv sync --locked` when
+//!   the bundle ships a `uv.lock`. uv installs what the lock names and refuses,
+//!   rather than resolves again, a lock that no longer matches the bundle's
+//!   `pyproject.toml`. A plain `uv sync` would quietly write a new lock instead.
+//! - **Every start** is `uv run --frozen --directory <dir> <entry_point>`. The
+//!   environment is synced to the lock in the install folder and nothing is
+//!   resolved. A plain `uv run` locks again whenever it judges the lock stale,
+//!   which is a resolution against the package index each time an extension
+//!   starts.
+//!
+//! The config entry keeps the shape every install has always written,
+//! `uv run --directory <dir> <entry_point>`, and the flag is added only to the
+//! process that is started ([`launch_args`]). The privacy classifier, removal,
+//! renames and the settings page all read that shape, and every extension
+//! installed before this change is covered without rewriting its entry.
+//!
+//! # A bundle that ships no `uv.lock`
+//!
+//! Some published bundles carry none (BiorOffice's `extension/` is one, as of
+//! 2026-11-30), so refusing them outright would make an extension in the
+//! marketplace impossible to install or update. Such a bundle is still
+//! installed, with a plain `uv sync`, and the install says so
+//! ([`UNPINNED_NOTICE`]): its packages were resolved at install time from the
+//! version ranges in its `pyproject.toml`. That sync writes a `uv.lock` into the
+//! install folder, so every start after it runs `--frozen` against that lock
+//! like any other install, and a start never resolves.
+//!
+//! An install folder with no `uv.lock` at all (deleted by hand, or made without
+//! the installer) is refused at start with [`missing_lock_message`]: starting it
+//! would mean resolving packages while starting, which is the one thing a start
+//! must not do, and the message says how to pin them again.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::archive::CheckedArchive;
+
+/// The file that pins a bundle's Python packages.
+pub const LOCK_FILE: &str = "uv.lock";
+
+/// Whether a bundle carries its own [`LOCK_FILE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BundleLock {
+    /// The bundle ships `uv.lock` at its root: the environment is built from
+    /// it with `uv sync --locked`.
+    Shipped,
+    /// The bundle ships none: `uv sync` resolves its packages at install time,
+    /// and the install reports [`UNPINNED_NOTICE`].
+    Missing,
+}
+
+impl BundleLock {
+    /// Read off the checked archive the install writes, never off the install
+    /// folder: extraction overlays the folder, so a `uv.lock` an earlier
+    /// version left there is not this bundle's.
+    pub fn of(archive: &CheckedArchive) -> Self {
+        if archive.file(LOCK_FILE).is_some() {
+            Self::Shipped
+        } else {
+            Self::Missing
+        }
+    }
+
+    /// The arguments to `uv` that build the environment of a bundle with this
+    /// lock state.
+    pub fn sync_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Shipped => &["sync", "--locked"],
+            Self::Missing => &["sync"],
+        }
+    }
+
+    pub fn is_missing(self) -> bool {
+        self == Self::Missing
+    }
+}
+
+/// What an install of a bundle without a `uv.lock` tells the person, the model
+/// and the log.
+pub const UNPINNED_NOTICE: &str =
+    "This bundle ships no uv.lock, so its Python packages were resolved during \
+     install from the version ranges in its pyproject.toml, not pinned by its \
+     author. The lock written during install now pins them for every start.";
+
+/// Why an installed extension whose folder holds no `uv.lock` is not started.
+pub fn missing_lock_message(install_dir: &str) -> String {
+    format!(
+        "This extension was not started because its install folder has no uv.lock, \
+         so its Python packages are not pinned, and Biorouter does not resolve \
+         packages while starting an extension. Update or reinstall the extension \
+         to pin them again. Install folder: {install_dir}"
+    )
+}
+
+/// The arguments a stdio extension is started with.
+///
+/// An installed bundle's entry, `uv run --directory <dir> <entry_point>` with
+/// `<dir>` one folder directly under the extensions root, starts as
+/// `uv run --frozen --directory <dir> <entry_point>`, and is refused with
+/// [`missing_lock_message`] when `<dir>` holds no `uv.lock`. Every other entry
+/// starts exactly as written: a `uv` project someone configured by hand is
+/// theirs, and adding `--frozen` would refuse one that has no lock.
+pub fn launch_args(cmd: &str, args: &[String]) -> Result<Vec<String>, String> {
+    launch_args_under(cmd, args, &super::brxt::extensions_root())
+}
+
+/// [`launch_args`] against a given extensions root.
+pub fn launch_args_under(
+    cmd: &str,
+    args: &[String],
+    extensions_root: &Path,
+) -> Result<Vec<String>, String> {
+    let Some((dir, entry_point)) = installed_bundle_launch(cmd, args, extensions_root) else {
+        return Ok(args.to_vec());
+    };
+    if !Path::new(dir).join(LOCK_FILE).is_file() {
+        return Err(missing_lock_message(dir));
+    }
+    Ok(vec![
+        "run".to_owned(),
+        "--frozen".to_owned(),
+        "--directory".to_owned(),
+        dir.to_owned(),
+        entry_point.to_owned(),
+    ])
+}
+
+/// The install folder and entry point of an installed bundle's start command,
+/// or `None` for anything else.
+fn installed_bundle_launch<'a>(
+    cmd: &str,
+    args: &'a [String],
+    extensions_root: &Path,
+) -> Option<(&'a str, &'a str)> {
+    let [run, flag, dir, entry_point] = args else {
+        return None;
+    };
+    if !is_uv(cmd) || run != "run" || flag != "--directory" {
+        return None;
+    }
+    let path = Path::new(dir);
+    // Nothing there: started as written, so uv reports the missing folder.
+    std::fs::symlink_metadata(path).ok()?;
+    // Either spelling counts, so a folder named under the root that is a link
+    // to somewhere else is still held to a lock, and one reached through a
+    // linked root (`/var` and `/private/var` on macOS) is recognised too.
+    let as_written = path.parent() == Some(extensions_root);
+    let resolved = match (
+        std::fs::canonicalize(path),
+        std::fs::canonicalize(extensions_root),
+    ) {
+        (Ok(folder), Ok(root)) => folder.parent() == Some(root.as_path()),
+        _ => false,
+    };
+    (as_written || resolved).then_some((dir.as_str(), entry_point.as_str()))
+}
+
+/// `uv` by name, or a path to it (`/opt/homebrew/bin/uv`, `uv.exe`).
+fn is_uv(cmd: &str) -> bool {
+    let name = PathBuf::from(cmd);
+    let stem = name
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    stem == "uv" || stem.eq_ignore_ascii_case("uv.exe")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn bundle_args(dir: &Path, entry: &str) -> Vec<String> {
+        vec![
+            "run".to_owned(),
+            "--directory".to_owned(),
+            dir.display().to_string(),
+            entry.to_owned(),
+        ]
+    }
+
+    /// An extensions root holding one installed folder, `demo`, with or
+    /// without its lock.
+    fn installed(lock: bool) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("extensions");
+        let dir = root.join("demo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        if lock {
+            std::fs::write(dir.join(LOCK_FILE), "version = 1\n").unwrap();
+        }
+        (temp, root, dir)
+    }
+
+    fn archive(files: &[(&str, &str)]) -> CheckedArchive {
+        let mut bytes = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+            let options = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for (name, body) in files {
+                zip.start_file(*name, options).unwrap();
+                zip.write_all(body.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        CheckedArchive::from_bytes(&bytes, super::super::archive::MAX_ARCHIVE_BYTES).unwrap()
+    }
+
+    #[test]
+    fn a_bundle_that_ships_its_lock_is_built_with_locked() {
+        let shipped = archive(&[("manifest.json", "{}"), ("uv.lock", "version = 1\n")]);
+        assert_eq!(BundleLock::of(&shipped), BundleLock::Shipped);
+        assert_eq!(BundleLock::Shipped.sync_args(), ["sync", "--locked"]);
+    }
+
+    #[test]
+    fn a_bundle_without_a_lock_is_synced_unpinned_and_says_so() {
+        // A lock in a subfolder is not the project's lock: uv reads the one
+        // beside the root pyproject.toml.
+        let missing = archive(&[("manifest.json", "{}"), ("vendor/uv.lock", "x")]);
+        assert_eq!(BundleLock::of(&missing), BundleLock::Missing);
+        assert_eq!(BundleLock::Missing.sync_args(), ["sync"]);
+        assert!(BundleLock::Missing.is_missing());
+        assert!(UNPINNED_NOTICE.contains("uv.lock"));
+        assert!(UNPINNED_NOTICE.contains("resolved during install"));
+    }
+
+    #[test]
+    fn a_lock_that_no_longer_matches_is_explained() {
+        // uv 0.13.9's own words for a stale lock under `--locked`.
+        let stderr = "Resolved 1 package in 4ms\n\
+            error: The lockfile at `uv.lock` needs to be updated, but `--locked` was provided.\n\n\
+            hint: To update the lockfile, run `uv lock`.";
+        let hint = super::super::brxt::uv_sync_hint(stderr).unwrap();
+        assert!(hint.contains("does not match its pyproject.toml"), "{hint}");
+        assert!(hint.contains("uv lock"), "{hint}");
+    }
+
+    #[test]
+    fn an_installed_bundle_starts_frozen() {
+        let (_temp, root, dir) = installed(true);
+        let args = launch_args_under("uv", &bundle_args(&dir, "demo"), &root).unwrap();
+        assert_eq!(
+            args,
+            [
+                "run",
+                "--frozen",
+                "--directory",
+                &dir.display().to_string(),
+                "demo"
+            ]
+        );
+        for cmd in ["/opt/homebrew/bin/uv", "UV.EXE"] {
+            assert_eq!(
+                launch_args_under(cmd, &bundle_args(&dir, "demo"), &root).unwrap()[1],
+                "--frozen",
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_installed_bundle_without_a_lock_is_not_started() {
+        let (_temp, root, dir) = installed(false);
+        let refusal = launch_args_under("uv", &bundle_args(&dir, "demo"), &root).unwrap_err();
+        assert!(refusal.contains("has no uv.lock"), "{refusal}");
+        assert!(refusal.contains("Update or reinstall"), "{refusal}");
+        assert!(refusal.contains(&dir.display().to_string()), "{refusal}");
+    }
+
+    #[test]
+    fn a_uv_project_outside_the_extensions_root_starts_as_written() {
+        let (temp, root, _dir) = installed(false);
+        // Configured by hand: no lock, outside the root, so it is the
+        // person's project and is started exactly as they wrote it.
+        let own = temp.path().join("my-server");
+        std::fs::create_dir_all(&own).unwrap();
+        let args = bundle_args(&own, "server.py");
+        assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args);
+
+        // A folder nested deeper under the root is not an install folder.
+        let nested = root.join("demo").join("inner");
+        std::fs::create_dir_all(&nested).unwrap();
+        let args = bundle_args(&nested, "x");
+        assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args);
+    }
+
+    #[test]
+    fn other_start_commands_are_left_alone() {
+        let (_temp, root, dir) = installed(false);
+        let dir = dir.display().to_string();
+        for (cmd, args) in [
+            ("npx", vec!["-y".to_owned(), "server".to_owned()]),
+            ("uvx", vec!["--directory".to_owned(), dir.clone()]),
+            // Already written another way: not the installer's shape.
+            (
+                "uv",
+                vec![
+                    "run".to_owned(),
+                    "--frozen".to_owned(),
+                    "--directory".to_owned(),
+                    dir.clone(),
+                    "demo".to_owned(),
+                ],
+            ),
+            (
+                "uv",
+                vec!["run".to_owned(), "--directory".to_owned(), dir.clone()],
+            ),
+            (
+                "python",
+                vec![
+                    "run".to_owned(),
+                    "--directory".to_owned(),
+                    dir.clone(),
+                    "demo".to_owned(),
+                ],
+            ),
+        ] {
+            assert_eq!(launch_args_under(cmd, &args, &root).unwrap(), args, "{cmd}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_install_folder_is_held_to_the_lock_it_points_at() {
+        let (temp, root, _dir) = installed(true);
+        let elsewhere = temp.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let linked = root.join("linked");
+        std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+        // Named under the root, so it is an install folder, and the folder it
+        // reaches has no lock.
+        let refusal = launch_args_under("uv", &bundle_args(&linked, "x"), &root).unwrap_err();
+        assert!(refusal.contains("has no uv.lock"), "{refusal}");
+
+        // Reached through a linked root: still the install folder.
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        let args =
+            launch_args_under("uv", &bundle_args(&alias.join("demo"), "demo"), &root).unwrap();
+        assert_eq!(args[1], "--frozen");
+    }
+
+    #[test]
+    fn a_missing_folder_starts_as_written_and_fails_in_uv() {
+        // Nothing to canonicalize, so not recognised: uv reports the missing
+        // directory itself, as before.
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("extensions");
+        std::fs::create_dir_all(&root).unwrap();
+        let args = bundle_args(&root.join("gone"), "gone");
+        assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args);
+    }
+}

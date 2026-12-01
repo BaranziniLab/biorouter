@@ -11,7 +11,7 @@ writes for three synthetic rows, so the remote repository check is tested agains
 real renderer output. Two of them list sources the kit refuses (KitRecord), and
 stand for hand-made repositories. Rewrite them after a deliberate format change with:
 
-    BRXT_KIT_WRITE_PV16_FIXTURES=1 uv run python -m unittest discover -s tests -p test_provenance.py
+    BRXT_KIT_WRITE_PV16_FIXTURES=1 uv run --frozen python -m unittest discover -s tests -p test_provenance.py
 """
 
 import copy

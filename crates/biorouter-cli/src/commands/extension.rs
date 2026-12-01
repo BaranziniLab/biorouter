@@ -204,6 +204,14 @@ fn report_install(report: &InstallReport, interactive: bool) -> Result<()> {
                     style(report.configured_keys.join(", ")).dim()
                 );
             }
+            if report.dependencies_unpinned {
+                // OP-P0-11: the bundle shipped no uv.lock.
+                println!(
+                    "  {} {}",
+                    style("·").dim(),
+                    style(biorouter::extension_install::pinning::UNPINNED_NOTICE).dim()
+                );
+            }
             Ok(())
         }
         InstallState::NeedsCredentials { keys } => {
@@ -593,6 +601,7 @@ mod tests {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            dependencies_unpinned: false,
         }
     }
 

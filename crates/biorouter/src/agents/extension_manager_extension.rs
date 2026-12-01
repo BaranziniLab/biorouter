@@ -2567,6 +2567,13 @@ impl ExtensionManagerClient {
         let Some(fields) = payload.as_object_mut() else {
             return "{}".to_owned();
         };
+        if report.dependencies_unpinned {
+            // OP-P0-11: said in words, so the model can pass it on.
+            fields.insert(
+                "dependenciesNotice".to_owned(),
+                serde_json::json!(crate::extension_install::pinning::UNPINNED_NOTICE),
+            );
+        }
         match &report.state {
             InstallState::Attached => {
                 let mut available_tools = Vec::new();
@@ -6753,6 +6760,7 @@ mod tests {
             skills: Vec::new(),
             enabled: true,
             operator_pinned_off: false,
+            dependencies_unpinned: false,
         };
         let cap = CallCapability::for_test(ProviderTier::Public, true);
         let payload: serde_json::Value =
@@ -6790,6 +6798,7 @@ mod tests {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            dependencies_unpinned: false,
         };
         let payload: serde_json::Value = serde_json::from_str(
             &client

@@ -904,7 +904,7 @@ async fn a_bundle_that_ships_its_lock_is_built_with_uv_sync_locked() {
     assert_eq!(uv_calls_in(&fixture.install_dir()), ["sync --locked"]);
     let reported = serde_json::to_value(&report).unwrap();
     assert!(
-        reported.get("dependencies_unpinned").is_none(),
+        reported.get("dependenciesUnpinned").is_none(),
         "{reported}"
     );
 }
@@ -927,7 +927,7 @@ async fn a_bundle_without_a_lock_installs_unpinned_and_the_report_says_so() {
     assert_eq!(report.state, InstallState::Installed, "{report:?}");
     assert_eq!(uv_calls_in(&fixture.install_dir()), ["sync"]);
     let reported = serde_json::to_value(&report).unwrap();
-    assert_eq!(reported["dependencies_unpinned"], true, "{reported}");
+    assert_eq!(reported["dependenciesUnpinned"], true, "{reported}");
 
     // The next version ships its lock: the update builds from it.
     fixture.write_bundle("2.0.0", &[], &[("uv.lock", b"version = 1\n")]);

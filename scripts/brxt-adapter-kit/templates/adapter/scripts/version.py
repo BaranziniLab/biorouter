@@ -1,6 +1,6 @@
 """Move the version in every place it is written, together.
 
-    uv run python scripts/version.py 0.3.0
+    uv run --frozen python scripts/version.py 0.3.0
 
 It rewrites manifest.json, pyproject.toml, src/<package>/__init__.py and the
 README's "Current version" line. The User-Agent the extension sends is built
@@ -47,7 +47,7 @@ def bump(root: Path, version: str) -> str:
 
 def main() -> int:
     if len(sys.argv) != 2:
-        raise SystemExit("Usage: uv run python scripts/version.py X.Y.Z")
+        raise SystemExit("Usage: uv run --frozen python scripts/version.py X.Y.Z")
     old = bump(ROOT, sys.argv[1])
     print(f"{old} -> {sys.argv[1]}. Now run: uv lock, the tests, scripts/build_brxt.py, then tag v{sys.argv[1]}.")
     return 0

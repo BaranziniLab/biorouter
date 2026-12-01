@@ -782,6 +782,11 @@ type ElectronAPI = {
         enabled: boolean;
         /** The manifest enrolled by the daemon. */
         manifest: import('./types/brxt').BrxtManifest;
+        /**
+         * OP-P0-11: the bundle shipped no `uv.lock`, so its packages were
+         * resolved during install instead of pinned by its author.
+         */
+        dependenciesUnpinned?: boolean;
       }
     | { error: string }
   >;
@@ -1077,7 +1082,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('dictation:anywhere:review', listener);
     return () => ipcRenderer.removeListener('dictation:anywhere:review', listener);
   },
-  dictationAnywhereReviewCopy: (revision) => ipcRenderer.invoke('dictation:anywhere:review-copy', revision),
+  dictationAnywhereReviewCopy: (revision) =>
+    ipcRenderer.invoke('dictation:anywhere:review-copy', revision),
   dictationCopyText: (text) => ipcRenderer.invoke('dictation:copy-text', text),
   dictationAnywhereReviewGet: () => ipcRenderer.invoke('dictation:anywhere:review-get'),
   dictationAnywhereReviewRetry: () => ipcRenderer.invoke('dictation:anywhere:review-retry'),

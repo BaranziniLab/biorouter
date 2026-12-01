@@ -1,6 +1,6 @@
 """Render an adapter, sunset or tombstone repository from one kit spec file.
 
-    uv run python bin/new_adapter.py SPEC.json OUT_DIR [--force] [--lock] [--previous OLD.brxt]
+    uv run --frozen python bin/new_adapter.py SPEC.json OUT_DIR [--force] [--lock] [--previous OLD.brxt]
 
 SPEC.json holds the manifest fields, the adapter.json content, the bundled
 skills and the provenance record (the format is in
