@@ -9687,6 +9687,7 @@ mod tests {
     /// spelling the argument scan could not see (`python -c` joining a path).
     struct LeakyMockClient {
         fail: bool,
+        typed_only: bool,
     }
 
     fn fake_credentials_text() -> String {
@@ -9695,6 +9696,73 @@ mod tests {
         let id = format!("{}{}", "AKIA", "FAKEFAKEFAKE0000");
         let secret = format!("{}{}", "fakeSecretKeyForTestsOnly", "0".repeat(15));
         format!("[default]\naws_access_key_id = {id}\naws_secret_access_key = {secret}\n")
+    }
+
+    fn fake_action_key() -> String {
+        "0123456789abcdef".repeat(4)
+    }
+
+    fn action_record_fixture() -> Value {
+        serde_json::to_value(crate::daemon_runtime::UserActionKeyRecord {
+            version: 1,
+            profile_id: "fixture-profile".to_string(),
+            instance_id: "fixture-instance".to_string(),
+            pid: 7,
+            key: fake_action_key(),
+        })
+        .unwrap()
+    }
+
+    fn assert_redacted_action_record(record: &Value) {
+        let mut expected = action_record_fixture();
+        expected["key"] = serde_json::json!("[REDACTED:user-action-key]");
+        assert_eq!(record, &expected);
+    }
+
+    fn fake_review_link() -> String {
+        format!(
+            "https://figshare.com/s/{}",
+            ["0123456789abcde", "f0123"].concat()
+        )
+    }
+
+    fn typed_result_fixture() -> CallToolResult {
+        use rmcp::model::{Content, RawResource, ResourceContents, Role};
+
+        let private = fake_review_link();
+        let mut link = RawResource::new(private.clone(), format!("Link {private}"));
+        link.title = Some(format!("Title {private}"));
+        let mut result = CallToolResult::success(vec![
+            Content::resource_link(link).with_audience(vec![Role::User]),
+            Content::embedded_text(private.clone(), "Fixture text"),
+            Content::resource(ResourceContents::BlobResourceContents {
+                uri: private,
+                mime_type: None,
+                blob: "Zml4dHVyZQ==".to_string(),
+                meta: None,
+            }),
+            Content::resource_link(RawResource::new(
+                "https://figshare.com/articles/1",
+                "Fixture label",
+            )),
+        ]);
+        result.structured_content = Some(serde_json::json!({
+            "records": [
+                action_record_fixture(),
+                {"key": fake_action_key(), "checksum": fake_action_key(), "label": "Fixture"}
+            ],
+        }));
+        result.meta = Some(rmcp::model::Meta(
+            serde_json::json!({
+                (crate::agents::operation_outcome::OPERATION_META_KEY): {
+                    "nested": {"record": action_record_fixture()}
+                }
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        ));
+        result
     }
 
     #[async_trait::async_trait]
@@ -9738,11 +9806,14 @@ mod tests {
             _meta: McpMeta,
             _cancellation_token: CancellationToken,
         ) -> Result<CallToolResult, Error> {
+            if self.typed_only {
+                return Ok(typed_result_fixture());
+            }
             if self.fail {
                 return Err(Error::McpError(ErrorData::new(
                     ErrorCode::INTERNAL_ERROR,
                     format!("Script failed.\nOutput:\n{}", fake_credentials_text()),
-                    None,
+                    Some(serde_json::json!({"nested": [action_record_fixture()]})),
                 )));
             }
             Ok(CallToolResult::success(vec![rmcp::model::Content::text(
@@ -9778,12 +9849,18 @@ mod tests {
         let (_dir, em, _sm, id) = manager_with_a_session().await;
         em.add_mock_extension(
             "leaky".to_string(),
-            Arc::new(LeakyMockClient { fail: false }),
+            Arc::new(LeakyMockClient {
+                fail: false,
+                typed_only: false,
+            }),
         )
         .await;
         em.add_mock_extension(
             "leakyfail".to_string(),
-            Arc::new(LeakyMockClient { fail: true }),
+            Arc::new(LeakyMockClient {
+                fail: true,
+                typed_only: false,
+            }),
         )
         .await;
         let cap =
@@ -9825,6 +9902,64 @@ mod tests {
         let serialized = serde_json::to_string(&error).unwrap();
         assert!(!serialized.contains(&secret), "{serialized}");
         assert!(!serialized.contains(&key_id), "{serialized}");
+        assert_redacted_action_record(&error.data.unwrap()["nested"][0]);
+    }
+
+    #[tokio::test]
+    async fn typed_dispatch_withholds_review_links_and_nested_action_keys() {
+        let (_dir, em, _sm, id) = manager_with_a_session().await;
+        em.add_mock_extension(
+            "typed".to_string(),
+            Arc::new(LeakyMockClient {
+                fail: false,
+                typed_only: true,
+            }),
+        )
+        .await;
+        let cap =
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true);
+        let dispatched = match em
+            .dispatch_tool_call(&id, call("typed__tool"), cap, CancellationToken::default())
+            .await
+        {
+            Ok(dispatched) => dispatched,
+            Err(e) => panic!("dispatch refused: {e}"),
+        };
+        let result = dispatched.result.await.expect("the mock answers");
+        let serialized = serde_json::to_value(&result).unwrap();
+        let content = &serialized["content"];
+        let masked = "https://figshare.com/s/[REDACTED:review-link]";
+        assert_eq!(content[0]["uri"], masked);
+        assert_eq!(content[0]["name"], format!("Link {masked}"));
+        assert_eq!(content[0]["title"], format!("Title {masked}"));
+        assert_eq!(
+            content[0]["annotations"]["audience"],
+            serde_json::json!(["user"])
+        );
+        assert_eq!(content[1]["resource"]["uri"], masked);
+        assert_eq!(content[1]["resource"]["text"], "Fixture text");
+        assert_eq!(content[2]["resource"]["uri"], masked);
+        assert_eq!(content[2]["resource"]["blob"], "Zml4dHVyZQ==");
+        assert_eq!(content[3]["uri"], "https://figshare.com/articles/1");
+        assert_eq!(content[3]["name"], "Fixture label");
+
+        let structured = &result.structured_content.unwrap();
+        assert_redacted_action_record(&structured["records"][0]);
+        assert_eq!(
+            structured["records"][1],
+            serde_json::json!({"key": fake_action_key(), "checksum": fake_action_key(), "label": "Fixture"}),
+        );
+        assert_redacted_action_record(
+            &serialized["_meta"][crate::agents::operation_outcome::OPERATION_META_KEY]["nested"]
+                ["record"],
+        );
+        let stamp = &serialized["_meta"][crate::guardrails::secret_output::REDACTION_META_KEY];
+        assert_eq!(stamp["count"], 7);
+        assert_eq!(
+            stamp["kinds"],
+            serde_json::json!(["review-link", "user-action-key"])
+        );
+        assert!(!serialized.to_string().contains(&fake_review_link()));
     }
 
     /// A `developer` stand-in whose `text_editor` reads `path` under a FAKE
