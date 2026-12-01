@@ -1697,10 +1697,26 @@ mod tests {
     #[test]
     fn private_refusal_disclosure_checks_complete_identifiers() {
         for (requested, message, expected) in [
-            ("ucsfomopagent", "`ucsfomopagent` and `ucsfomop`", Some("ucsfomop")),
-            ("ucsfomop", "`ucsfomop` and `ucsfomopagent`", Some("ucsfomopagent")),
-            ("ucsfomopagent", "`ucsfomopagent` and `cdwagent`", Some("cdwagent")),
-            ("ucsfomopagent", "`ucsfomopagent` and `UCSFOMOP`", Some("ucsfomop")),
+            (
+                "ucsfomopagent",
+                "`ucsfomopagent` and `ucsfomop`",
+                Some("ucsfomop"),
+            ),
+            (
+                "ucsfomop",
+                "`ucsfomop` and `ucsfomopagent`",
+                Some("ucsfomopagent"),
+            ),
+            (
+                "ucsfomopagent",
+                "`ucsfomopagent` and `cdwagent`",
+                Some("cdwagent"),
+            ),
+            (
+                "ucsfomopagent",
+                "`ucsfomopagent` and `UCSFOMOP`",
+                Some("ucsfomop"),
+            ),
             ("ucsfomopagent", "`ucsfomopagent`", None),
         ] {
             assert_eq!(
