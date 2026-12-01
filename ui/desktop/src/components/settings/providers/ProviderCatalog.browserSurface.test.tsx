@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  listProviderProfiles: async () => ({ data: { profiles: [], providers: [] } }),
   getPrivacyDisclosure: mocks.getPrivacyDisclosure,
   ackPrivacyDisclosure: mocks.ackPrivacyDisclosure,
   getProviderSetupAccess: mocks.getProviderSetupAccess,
