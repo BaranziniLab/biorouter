@@ -586,14 +586,10 @@ async fn a_failed_install_leaves_no_claim() {
 // back, because the defect was entirely about what reaches that file.
 // ──────────────────────────────────────────────────────────────────────────────
 
-/// The `enabled` flag `config.yaml` currently carries, or `None` when it has no
-/// entry at all — the same distinction the enable gate's `persisted` argument
-/// draws.
 fn switch_in_config(name: &str) -> Option<bool> {
-    if !biorouter::config::extension_entry_is_persisted(name) {
-        return None;
-    }
-    biorouter::config::get_extension_entry_by_name(name).map(|entry| entry.enabled)
+    let yaml = std::fs::read_to_string(sandbox().join("config/config.yaml")).unwrap();
+    let config: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+    config["extensions"][name]["enabled"].as_bool()
 }
 
 /// **An install updates a package. It does not author the operator's switch.**
@@ -649,8 +645,27 @@ async fn an_install_never_rewrites_the_operators_enabled_switch() {
     );
     assert!(first.enabled, "{first:?}");
 
-    // 2. The mirror case. The user's switch stays where the user left it.
-    let second = install(false).await;
+    // A launch override can disagree with the persisted switch.
+    let overrides = HashMap::from([(
+        "EXTENSIONS".to_owned(),
+        serde_json::json!({
+            (name): {
+                "enabled": false,
+                "type": "stdio",
+                "name": name,
+                "description": "Fixture override",
+                "cmd": "fixture-override",
+                "args": [],
+            }
+        })
+        .to_string(),
+    )]);
+    let second = biorouter::config::with_config_overrides(overrides, async {
+        let effective = biorouter::config::get_extension_entry_by_name(name).unwrap();
+        assert!(!effective.enabled);
+        install(false).await
+    })
+    .await;
     assert!(second.state.is_success(), "{second:?}");
     assert_eq!(
         switch_in_config(name),
@@ -666,7 +681,12 @@ async fn an_install_never_rewrites_the_operators_enabled_switch() {
     // 3. #42's own direction, against a switch that really was set by a person.
     biorouter::config::set_extension_enabled(&key, false);
     assert_eq!(switch_in_config(name), Some(false));
-    let third = install(true).await;
+    let overrides = HashMap::from([("EXTENSIONS".to_owned(), "{}".to_owned())]);
+    let third = biorouter::config::with_config_overrides(overrides, async {
+        assert!(biorouter::config::get_extension_entry_by_name(name).is_none());
+        install(true).await
+    })
+    .await;
     assert!(third.state.is_success(), "{third:?}");
     assert_eq!(
         switch_in_config(name),

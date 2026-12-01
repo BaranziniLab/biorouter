@@ -74,4 +74,5 @@ export const BRXT_INSTALL_COPY = {
   registerFailed:
     'Extension installed but failed to register. Try adding it manually from the Extensions tab.',
   installedToast: 'Extension installed and enabled',
+  updatedDisabledToast: 'Extension installed and kept disabled',
 } as const;

@@ -39,7 +39,7 @@ vi.mock('./registry', async (importOriginal) => ({
 }));
 
 vi.mock('../ConfigContext', () => ({
-  useConfig: () => ({ addExtension: vi.fn() }),
+  useConfig: () => ({ addExtension: vi.fn(), getExtensions: vi.fn(async () => []) }),
   // `PrivacyBadge` reads the master switch off this same context and fails
   // loudly if the mock omits it — see the warning in `ui/PrivacyBadge.tsx`.
   usePrivacyTiersEnabled: () => true,
@@ -101,7 +101,14 @@ function mockElectron(
   const download = options.download ?? (async () => ({ path: '/tmp/playwright.brxt' }));
   const validate =
     options.validate ?? (async () => ({ manifest: manifestWith([]), skillsPreview: [] }));
-  const install = options.install ?? (async () => ({ installDir: '/ext/playwrightagent' }));
+  const install =
+    options.install ??
+    (async () => ({
+      installDir: '/ext/playwrightagent',
+      manifest: manifestWith([]),
+      enrolled: true,
+      enabled: true,
+    }));
   const electron = {
     downloadRegistryAsset: vi.fn(download),
     validateBrxtBundle: vi.fn(validate),
@@ -218,6 +225,10 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
       {
         registryId: 'playwright-agent',
         sourceUrl: 'https://example.test/playwright.brxt',
+      },
+      {
+        reviewedManifest: manifestWith([]),
+        values: {},
       }
     );
     await waitFor(() => expect(props.onInstalled).toHaveBeenCalled());
@@ -321,7 +332,8 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
     expect(electron.installBrxtBundle).toHaveBeenCalledWith(
       '/tmp/playwright.brxt',
       expect.anything(),
-      expect.anything()
+      expect.anything(),
+      { reviewedManifest: manifestWith([]), values: {} }
     );
   });
 
@@ -464,5 +476,55 @@ describe('BrowseExtensionsModal — each row action names its extension', () => 
     );
     for (const button of adds) expect(button).toHaveTextContent(/^Add$/);
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
+  });
+});
+
+/**
+ * The gptr rename. BAAM keeps listing gptr Agent under its registry id `gptragent` (ids never
+ * move), while an install made or migrated by this release is configured as `gptr`. The row must
+ * still read Installed, or a person is offered a second install of what they already have.
+ */
+describe('BrowseExtensionsModal: an extension installed under its new id', () => {
+  const GPTRAGENT_ROW = {
+    id: 'gptragent',
+    name: 'gptr Agent',
+    organization: 'Broccolito · UCSF',
+    version: 'v0.1.2',
+    description: 'Work inside an R session you already have open.',
+    tags: [],
+    github: 'https://github.com/Broccolito/GptrAgent',
+    download: 'https://github.com/Broccolito/GptrAgent/releases/download/v0.1.2/gptragent.brxt',
+    filename: 'gptragent.brxt',
+    privacy: 'private',
+    extension_name: 'gptragent',
+  };
+
+  beforeEach(() => {
+    loadRegistry.mockResolvedValue({
+      live: true,
+      registry: { extensions: [GPTRAGENT_ROW, REGISTRY_ENTRY], skills: [] },
+    });
+  });
+
+  it('reads Installed on the gptragent row when gptr is configured', async () => {
+    renderModal({ installedNames: new Set(['gptr']) });
+
+    const row = (await screen.findByText('gptr Agent')).closest('[data-marketplace-row]');
+    expect(within(row as HTMLElement).getByText('Installed')).toBeInTheDocument();
+    expect(
+      within(row as HTMLElement).queryByRole('button', {
+        name: BROWSE_EXTENSIONS_COPY.addNamed('gptr Agent'),
+      })
+    ).toBeNull();
+    // Only the renamed extension: an unrelated row still offers Add.
+    const other = screen.getByText('Playwright Agent').closest('[data-marketplace-row]');
+    expect(within(other as HTMLElement).queryByText('Installed')).toBeNull();
+  });
+
+  it('still reads Installed for a config not yet moved off the old id', async () => {
+    renderModal({ installedNames: new Set(['gptragent']) });
+
+    const row = (await screen.findByText('gptr Agent')).closest('[data-marketplace-row]');
+    expect(within(row as HTMLElement).getByText('Installed')).toBeInTheDocument();
   });
 });

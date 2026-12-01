@@ -1,43 +1,24 @@
-/**
- * extensionUpdater.ts
- *
- * On startup, scans installed extensions in the Biorouter config directory's
- * `extensions/` folder, reads each manifest.json for version + repository,
- * queries the GitHub releases API for the latest .brxt asset, and auto-updates
- * outdated ones in the background.
- *
- * Skips silently on network errors so offline users are unaffected.
+import { readBoundedResponse } from './boundedDownload';
+/** Select a published release for each package inventoried by the selected daemon.
+ * The daemon owns its files, setup, rollback and enrollment throughout the update.
  */
-
-import * as path from 'path';
-import * as os from 'os';
-import * as fs from 'fs/promises';
-import { BrowserWindow } from 'electron';
-import { compareVersions } from 'compare-versions';
-import AdmZip from 'adm-zip';
-import { safeExtractZip } from './safeZip';
+import { createHash } from 'crypto';
+import { readCheckedZip, type CheckedZip } from './safeZip';
 import log from './logger';
-import { runProbe } from './dependencyChecker';
-import { biorouterExtensionsDir as sharedExtensionsDir } from './biorouterPaths';
+import { isRegistryDocument, type RegistryFetchResult } from './registryCache';
+import {
+  checkBundleManifest,
+  chooseExtensionRelease,
+  cleanVersion,
+  type InstalledManifest,
+} from './extensionReleaseSource';
+import bundledRegistry from '../components/baam/registry.fallback.json';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-interface ExtensionManifest {
-  name: string;
+interface ExtensionManifest extends InstalledManifest {
   display_name: string;
   description: string;
-  version: string;
-  entry_point: string;
-  repository: string; // e.g. "https://github.com/owner/repo"
-}
-
-interface GitHubRelease {
-  tag_name: string;
-  assets: Array<{
-    name: string;
-    browser_download_url: string;
-    size: number;
-  }>;
 }
 
 interface ExtensionUpdateInfo {
@@ -46,7 +27,14 @@ interface ExtensionUpdateInfo {
   currentVersion: string;
   latestVersion: string;
   downloadUrl: string;
-  installDir: string;
+  /** The release asset's file name, for the notices. */
+  assetName: string;
+  /** 64 lowercase hex digits: the digest GitHub published for the asset. */
+  sha256: string;
+  /** The installed manifest the bundle is held to. */
+  installed: ExtensionManifest;
+  folderName: string;
+  installKey: string;
 }
 
 export interface ExtensionUpdateEvent {
@@ -69,49 +57,47 @@ export interface ExtensionUpdateEvent {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * The `extensions/` directory this updater reads, writes and runs `uv sync` in.
- *
- * ⚠ **Resolved by `utils/biorouterPaths.ts`, per call, and never at module
- * load.** This used to be a module-level constant built from `os.homedir()`,
- * which made the updater ignore `BIOROUTER_PATH_ROOT`. That is not a cosmetic
- * inconsistency: this module is a *writer* — it extracts a downloaded `.brxt`
- * over `installDir` and then runs `uv sync` there — so a sandboxed dev build
- * pointed at a scratch root still enumerated, and would have overwritten, the
- * developer's real extensions 15 s after every launch. Measured live: a
- * sandboxed build listed all nine of the developer's installed extensions.
- *
- * ⚠ This note used to call the updater "the one main-process module that
- * ignored `BIOROUTER_PATH_ROOT`". It was not: `main.ts`'s two `.brxt` handlers
- * (one of which recursively deletes) and `extensionProvenance.ts` all derived
- * `~/.config/biorouter` themselves, and the sentence was exactly what a
- * reviewer would use to conclude #146 was closed. It is closed now because
- * every one of them resolves through the shared module — the fix was to remove
- * the other derivations, not to describe them away.
+ * Where the BAAM catalogue comes from. `main.ts` registers the live one (the
+ * same document and last-good cache `registry:fetch` serves the Browse modal)
+ * before the startup check is scheduled; the menu's own checks call
+ * `runExtensionUpdateCheck()` with no argument and read the same loader.
  */
-export function biorouterExtensionsDir(): string {
-  return sharedExtensionsDir();
+export type ExtensionUpdateRegistryLoader = () => Promise<RegistryFetchResult | null | undefined>;
+
+let registryLoader: ExtensionUpdateRegistryLoader | undefined;
+
+export function setExtensionUpdateRegistry(
+  loader: ExtensionUpdateRegistryLoader | undefined
+): void {
+  registryLoader = loader;
 }
 
-const GITHUB_API_BASE = 'https://api.github.com/repos';
-
-/** Parse owner/repo from a GitHub URL. Returns null for non-GitHub URLs. */
-function parseGitHubRepo(repoUrl: string): { owner: string; repo: string } | null {
-  try {
-    const url = new URL(repoUrl);
-    if (!url.hostname.includes('github.com')) return null;
-    const parts = url.pathname.replace(/^\//, '').replace(/\/$/, '').split('/');
-    if (parts.length < 2) return null;
-    const [owner, repo] = parts;
-    if (!owner || !repo) return null;
-    return { owner, repo: repo.replace(/\.git$/, '') };
-  } catch {
-    return null;
+/**
+ * The catalogue for one check: the registered loader's document, or the
+ * snapshot bundled with the app when there is no loader or it has nothing to
+ * give (offline with no cache, a page that is not a catalogue). Falling back
+ * matters: with no catalogue at all, a BAAM-listed extension would be treated
+ * as unlisted and asked of `releases/latest`, which is exactly what its row
+ * exists to prevent. A stale snapshot can never move an install backwards,
+ * because only a newer version is ever installed.
+ */
+async function loadUpdateRegistry(): Promise<unknown> {
+  if (registryLoader) {
+    try {
+      const result = await registryLoader();
+      if (result && isRegistryDocument(result.registry)) return result.registry;
+      log.warn(
+        '[ExtensionUpdater] The marketplace catalog could not be read; using the one bundled with the app.',
+        result?.error ?? ''
+      );
+    } catch (err) {
+      log.warn(
+        '[ExtensionUpdater] The marketplace catalog could not be read; using the one bundled with the app.',
+        (err as Error).message
+      );
+    }
   }
-}
-
-/** Clean version string: strip leading 'v' and whitespace. */
-function cleanVersion(v: string): string {
-  return v.trim().replace(/^v/i, '');
+  return bundledRegistry;
 }
 
 /** Fetch with a timeout and a User-Agent header (GitHub requires it). */
@@ -130,77 +116,98 @@ async function fetchJson<T>(url: string, timeoutMs = 15000): Promise<T> {
   }
 }
 
-/** Download a URL to a file, tracking progress. */
-async function downloadFile(
+/**
+ * The largest bundle the updater reads. A bundle is held in memory whole so its
+ * digest can be checked before anything is written, so an unbounded download is
+ * unbounded memory. Extension bundles are megabytes; this leaves room for one
+ * that ships a runtime.
+ */
+export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Download a URL into memory, tracking progress, refusing more than `maxBytes`:
+ * by the stated size before reading, and by the bytes received while reading,
+ * since the stated size is the server's word.
+ */
+export async function downloadBytes(
   url: string,
-  dest: string,
-  onProgress: (percent: number) => void
-): Promise<void> {
+  onProgress: (percent: number) => void,
+  maxBytes = MAX_BUNDLE_BYTES
+): Promise<Buffer> {
   const res = await fetch(url, {
     headers: { 'User-Agent': 'Biorouter-ExtensionUpdater/1.0' },
   });
   if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
 
-  const total = Number(res.headers.get('content-length') || 0);
-  let received = 0;
-  const chunks: Uint8Array[] = [];
+  return readBoundedResponse(res, maxBytes, onProgress);
+}
 
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('No response body');
+/**
+ * Releases this run of the app refused for what the published bundle IS (its
+ * manifest, or entries that cannot be extracted safely), keyed by the install
+ * and the asset's digest. The same bytes are refused the same way at every
+ * check, so the notice is shown once per run rather than at each startup and
+ * menu check; a new release has a new digest and is judged afresh. A digest
+ * mismatch or a network failure is not recorded: those can pass on a retry.
+ */
+const refusedReleases = new Set<string>();
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    if (total > 0) onProgress(Math.round((received / total) * 100));
+function refusalKey(installKey: string, sha256: string): string {
+  return `${installKey}\0${sha256}`;
+}
+
+/** A refusal that comes from the published bytes themselves. */
+export class BundleRefusal extends Error {}
+
+/**
+ * The bundle's own `manifest.json`, parsed from the checked map (the one entry
+ * the extraction writes there), or null when it has none it can read.
+ */
+function readBundleManifest(checked: CheckedZip): unknown {
+  const entry = checked.file('manifest.json');
+  if (!entry) return null;
+  try {
+    return JSON.parse(entry.data.toString('utf8'));
+  } catch {
+    return null;
   }
-
-  const buf = Buffer.concat(chunks);
-  await fs.writeFile(dest, buf);
 }
 
 // ─── Core update flow ─────────────────────────────────────────────────────────
 
-async function scanInstalledExtensions(): Promise<
-  Array<{ manifest: ExtensionManifest; installDir: string }>
-> {
-  const extensionsDir = biorouterExtensionsDir();
-  try {
-    const entries = await fs.readdir(extensionsDir, { withFileTypes: true });
-    const results: Array<{ manifest: ExtensionManifest; installDir: string }> = [];
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const manifestPath = path.join(extensionsDir, entry.name, 'manifest.json');
-      try {
-        const raw = await fs.readFile(manifestPath, 'utf8');
-        const manifest = JSON.parse(raw) as ExtensionManifest;
-        if (manifest.name && manifest.version && manifest.repository) {
-          results.push({ manifest, installDir: path.join(extensionsDir, entry.name) });
-        }
-      } catch {
-        // skip malformed manifests
-      }
-    }
-    return results;
-  } catch {
-    return [];
-  }
+export interface PackageUpdateHost {
+  id: string;
+  notify: (event: ExtensionUpdateEvent) => void;
+  inventory: () => Promise<
+    Array<{ manifest: ExtensionManifest; folderName: string; hasRenamedSibling: boolean }>
+  >;
+  update: (
+    bytes: Buffer,
+    input: { folderName: string; installed: ExtensionManifest; version: string; sha256: string }
+  ) => Promise<void>;
+}
+
+interface InstalledExtension {
+  hasRenamedSibling: boolean;
+  manifest: ExtensionManifest;
+  installKey: string;
+  /** The folder's name under `extensions/`, which can differ from the manifest's name. */
+  folderName: string;
 }
 
 async function checkExtensionUpdate(
-  manifest: ExtensionManifest,
-  installDir: string
+  { manifest, installKey, folderName, hasRenamedSibling }: InstalledExtension,
+  registry: unknown
 ): Promise<ExtensionUpdateInfo | null> {
-  const parsed = parseGitHubRepo(manifest.repository);
-  if (!parsed) return null;
-
-  const { owner, repo } = parsed;
-  const apiUrl = `${GITHUB_API_BASE}/${owner}/${repo}/releases/latest`;
-
-  let release: GitHubRelease;
+  let decision;
   try {
-    release = await fetchJson<GitHubRelease>(apiUrl);
+    decision = await chooseExtensionRelease({
+      folderName,
+      hasRenamedSibling,
+      manifest,
+      registry,
+      fetchJson: (url) => fetchJson<unknown>(url),
+    });
   } catch (err) {
     log.warn(
       `[ExtensionUpdater] Cannot fetch release for ${manifest.name}:`,
@@ -209,49 +216,51 @@ async function checkExtensionUpdate(
     return null;
   }
 
-  const latestVersion = cleanVersion(release.tag_name);
-  const currentVersion = cleanVersion(manifest.version);
-
-  let cmp: number;
-  try {
-    cmp = compareVersions(latestVersion, currentVersion);
-  } catch {
-    cmp = 0;
+  switch (decision.kind) {
+    case 'up-to-date':
+      return null;
+    case 'skip':
+      log.info(`[ExtensionUpdater] Not checking ${folderName}: ${decision.reason}.`);
+      return null;
+    case 'refuse':
+      log.warn(`[ExtensionUpdater] Not updating ${manifest.name}: ${decision.reason}.`);
+      return null;
+    case 'update':
+      break;
   }
-  if (cmp <= 0) return null; // already up-to-date
 
-  // Find a .brxt asset
-  const asset = release.assets.find((a) => a.name.endsWith('.brxt'));
-  if (!asset) {
-    log.info(`[ExtensionUpdater] No .brxt asset in release ${latestVersion} for ${manifest.name}`);
+  const { release } = decision;
+  if (refusedReleases.has(refusalKey(installKey, release.sha256))) {
+    log.info(
+      `[ExtensionUpdater] Not updating ${manifest.name}: ${release.tag}/${release.assetName} was refused earlier in this run.`
+    );
     return null;
   }
-
+  log.info(
+    `[ExtensionUpdater] ${manifest.name} ${manifest.version} → ${release.version} ` +
+      `from ${release.from === 'registry' ? 'its marketplace entry' : 'the latest release'} ` +
+      `(${release.tag}/${release.assetName}${release.prerelease ? ', a prerelease' : ''})`
+  );
   return {
     name: manifest.name,
     displayName: manifest.display_name,
-    currentVersion,
-    latestVersion,
-    downloadUrl: asset.browser_download_url,
-    installDir,
+    currentVersion: cleanVersion(manifest.version),
+    latestVersion: release.version,
+    downloadUrl: release.downloadUrl,
+    assetName: release.assetName,
+    sha256: release.sha256,
+    installed: manifest,
+    folderName,
+    installKey,
   };
 }
 
 async function applyUpdate(
   info: ExtensionUpdateInfo,
-  send: (e: ExtensionUpdateEvent) => void
+  send: (e: ExtensionUpdateEvent) => void,
+  host: PackageUpdateHost
 ): Promise<boolean> {
-  let tmpDir: string | undefined;
-  let backupRoot: string | undefined;
-  let backupDir: string | undefined;
-  let backupReady = false;
-  let retainBackup = false;
-  let error: string | undefined;
-
   try {
-    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'biorouter-ext-update-'));
-    const tmpBrxt = path.join(tmpDir, 'extension.brxt');
-
     send({
       type: 'update-start',
       ext: info.name,
@@ -261,56 +270,45 @@ async function applyUpdate(
     });
 
     // Download
-    await downloadFile(info.downloadUrl, tmpBrxt, (percent) => {
+    const bytes = await downloadBytes(info.downloadUrl, (percent) => {
       send({ type: 'update-progress', ext: info.name, percent });
     });
     send({ type: 'update-progress', ext: info.name, percent: 100 });
 
-    const zip = new AdmZip(tmpBrxt);
-    // Keep the backup nested so a surviving backup cannot be scanned as an
-    // installed extension. Build at the stable path: venv launchers embed it.
-    backupRoot = await fs.mkdtemp(path.join(path.dirname(info.installDir), '.update-'));
-    backupDir = path.join(backupRoot, 'package');
-    await fs.cp(info.installDir, backupDir, { recursive: true, verbatimSymlinks: true });
-    backupReady = true;
-    safeExtractZip(zip, info.installDir);
-
-    // Re-run uv sync to apply any dependency changes.
-    // Async, not spawnSync: this runs on a background timer 8 s after launch,
-    // and a synchronous child froze the whole app for up to two minutes (#88).
-    const uvResult = await runProbe('uv', ['sync'], 120_000, { cwd: info.installDir });
-
-    if (!uvResult.ok) {
-      const detail =
-        uvResult.stderr ||
-        uvResult.stdout ||
-        uvResult.error ||
-        `exited with status ${uvResult.code}`;
-      throw new Error(`uv sync failed: ${detail}`);
+    // Every check below runs before the install is touched, so a refused bundle
+    // leaves nothing to restore. The digest first, before the archive is even
+    // opened: until it matches, these bytes are not the release.
+    const actual = createHash('sha256').update(bytes).digest('hex');
+    if (actual !== info.sha256) {
+      throw new Error(
+        `The download does not match the checksum GitHub published for ${info.assetName}. Nothing was changed.`
+      );
     }
+    let checked: CheckedZip;
+    try {
+      // One read of the downloaded bytes, checked whole by the one archive
+      // entry rule (`safeZip.ts`): a layout readers disagree about, an entry
+      // that is not one plain ASCII path, a link, or a second spelling of a
+      // file (`./manifest.json`, `MANIFEST.JSON`) refuses the bundle before the
+      // backup is taken. The manifest below is read from this
+      // map. The daemon validates the same bytes before writing them.
+      checked = readCheckedZip(bytes);
+    } catch (err) {
+      throw new BundleRefusal(`${(err as Error).message}. Nothing was changed.`);
+    }
+    const candidate = readBundleManifest(checked);
+    const mismatch = checkBundleManifest(info.installed, candidate, info.latestVersion);
+    if (mismatch) throw new BundleRefusal(`${mismatch} Nothing was changed.`);
+
+    await host.update(bytes, {
+      folderName: info.folderName,
+      installed: info.installed,
+      version: info.latestVersion,
+      sha256: info.sha256,
+    });
   } catch (err) {
-    error = (err as Error).message;
-    if (backupReady && backupDir) {
-      try {
-        await fs.rm(info.installDir, { recursive: true, force: true });
-        await fs.rename(backupDir, info.installDir);
-      } catch (restoreError) {
-        retainBackup = true;
-        error += `. Could not restore the previous version: ${(restoreError as Error).message}. Its backup remains at ${backupDir}`;
-      }
-    }
-  } finally {
-    for (const directory of [tmpDir, retainBackup ? undefined : backupRoot]) {
-      if (!directory) continue;
-      try {
-        await fs.rm(directory, { recursive: true, force: true });
-      } catch {
-        /* best-effort cleanup — ignore if the temp dir is already gone */
-      }
-    }
-  }
-
-  if (error !== undefined) {
+    if (err instanceof BundleRefusal) refusedReleases.add(refusalKey(info.installKey, info.sha256));
+    const error = (err as Error).message;
     log.error(`[ExtensionUpdater] Failed to update ${info.name}:`, error);
     send({ type: 'update-error', ext: info.name, error });
     return false;
@@ -328,45 +326,45 @@ async function applyUpdate(
 
 // ─── Public entry point ───────────────────────────────────────────────────────
 
-let updateCheckInFlight: Promise<void> | undefined;
+const checks = new Map<string, Promise<void>>();
+let selectedHost: (() => PackageUpdateHost | undefined) | undefined;
 
-export function runExtensionUpdateCheck(): Promise<void> {
-  // Startup and menu requests share the check so a failed update cannot roll
-  // its older snapshot back over another check's committed package.
-  if (!updateCheckInFlight) {
-    updateCheckInFlight = checkInstalledExtensionUpdates().finally(() => {
-      updateCheckInFlight = undefined;
-    });
-  }
-  return updateCheckInFlight;
+export function setExtensionUpdateHost(resolve: () => PackageUpdateHost | undefined): void {
+  selectedHost = resolve;
 }
 
-async function checkInstalledExtensionUpdates(): Promise<void> {
-  // The directory is logged because it is now variable: when this check turns
-  // out to have touched the wrong tree, the log says which tree it was.
-  log.info(`[ExtensionUpdater] Starting extension update check in ${biorouterExtensionsDir()}`);
+export function runExtensionUpdateCheck(): Promise<void> {
+  const host = selectedHost?.();
+  if (!host) return Promise.resolve();
+  const key = host.id;
+  const underway = checks.get(key);
+  if (underway) return underway;
+  const check = checkInstalledExtensionUpdates(host).finally(() => checks.delete(key));
+  checks.set(key, check);
+  return check;
+}
 
-  const installed = await scanInstalledExtensions();
+async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<void> {
+  const installed: InstalledExtension[] = (await host.inventory()).map((row) => ({
+    ...row,
+    installKey: JSON.stringify([host.id, row.folderName]),
+  }));
   if (installed.length === 0) {
     log.info('[ExtensionUpdater] No installed extensions found.');
     return;
   }
+  const registry = await loadUpdateRegistry();
 
-  // Notify all windows about updates via a push event
-  const send = (evt: ExtensionUpdateEvent) => {
-    BrowserWindow.getAllWindows().forEach((win) => {
-      if (!win.isDestroyed()) win.webContents.send('extension-update-event', evt);
-    });
-  };
+  const send = host.notify;
 
   let updatedCount = 0;
-  for (const { manifest, installDir } of installed) {
+  for (const extension of installed) {
     let updateInfo: ExtensionUpdateInfo | null = null;
     try {
-      updateInfo = await checkExtensionUpdate(manifest, installDir);
+      updateInfo = await checkExtensionUpdate(extension, registry);
     } catch (err) {
       // Network/parse error — skip silently (offline fallback)
-      log.warn(`[ExtensionUpdater] Skipping ${manifest.name}:`, (err as Error).message);
+      log.warn(`[ExtensionUpdater] Skipping ${extension.manifest.name}:`, (err as Error).message);
       continue;
     }
 
@@ -379,7 +377,7 @@ async function checkInstalledExtensionUpdates(): Promise<void> {
       from: updateInfo.currentVersion,
       to: updateInfo.latestVersion,
     });
-    if (await applyUpdate(updateInfo, send)) updatedCount++;
+    if (await applyUpdate(updateInfo, send, host)) updatedCount++;
   }
 
   send({ type: 'all-done', updatedCount });

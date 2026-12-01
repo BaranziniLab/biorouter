@@ -77,6 +77,26 @@ impl HookMatcherGroup {
                 .as_ref()
                 .is_none_or(|input_matcher| input_matcher.matches(tool_input))
     }
+
+    /// [`Self::matches`] with the key under every id of a renamed extension,
+    /// even while both ids are configured
+    /// ([`matcher::matcher_matches_any_id`]): the groups that may still
+    /// restrict a call.
+    pub fn matches_any_id(
+        &self,
+        matcher_key: Option<&str>,
+        tool_input: Option<&serde_json::Value>,
+    ) -> bool {
+        let name_matches = match matcher_key {
+            Some(key) => matcher::matcher_matches_any_id(self.matcher.as_deref(), key),
+            None => true,
+        };
+        name_matches
+            && self
+                .input_matcher
+                .as_ref()
+                .is_none_or(|input_matcher| input_matcher.matches(tool_input))
+    }
 }
 
 /// Parsed hooks configuration: event name -> matcher groups.

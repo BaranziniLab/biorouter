@@ -113,6 +113,12 @@ tokio-util = { version = "0.7.15", features = ["compat"] }
 unicode-normalization = "0.1"
 biorouter-mcp = { path = "../biorouter-mcp" }
 zip = "0.6"
+# The extension bundle reader (`extension_install::archive`) parses a bundle's
+# zip layout itself and inflates each deflate entry to its stream's end with
+# `flate2::Decompress` (zip 0.6's reader returns end of file at the end of the
+# input whether or not the stream ended), checking `flate2::Crc`. Select
+# zlib-rs directly so this reader always uses the backend checked by its corpus.
+flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 sys-info = "0.9"
 
 schemars = { version = "1.0.4", default-features = false, features = ["derive"] }

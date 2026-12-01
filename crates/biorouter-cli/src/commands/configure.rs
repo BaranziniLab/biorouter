@@ -9,7 +9,7 @@ use biorouter::agents::{extension::Envs, ExtensionConfig};
 use biorouter::config::declarative_providers::{create_custom_provider, remove_custom_provider};
 use biorouter::config::extensions::{
     get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    name_to_key, remove_extension, set_extension, set_extension_enabled,
+    name_to_key, set_extension, set_extension_enabled,
 };
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionLevel;
@@ -796,7 +796,7 @@ async fn handle_existing_config() -> anyhow::Result<()> {
     match action {
         "toggle" => toggle_extensions_dialog(),
         "add" => configure_extensions_dialog(),
-        "remove" => remove_extension_dialog(),
+        "remove" => remove_extension_dialog().await,
         "settings" => configure_settings_dialog().await,
         "providers" => configure_provider_dialog().await.map(|_| ()),
         "custom_providers" => configure_custom_provider_dialog(),
@@ -2201,12 +2201,12 @@ pub fn configure_extensions_dialog() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn remove_extension_dialog() -> anyhow::Result<()> {
+pub async fn remove_extension_dialog() -> anyhow::Result<()> {
     for warning in biorouter::config::get_warnings() {
         eprintln!("{}", style(format!("Warning: {}", warning)).yellow());
     }
 
-    let extensions = get_all_extensions();
+    let (extensions, selectors) = biorouter::config::extensions::management_inventory();
 
     // Create a list of extension names and their enabled status
     let mut extension_status: Vec<(String, bool)> = extensions
@@ -2251,8 +2251,16 @@ pub fn remove_extension_dialog() -> anyhow::Result<()> {
         .interact()?;
 
     for name in selected {
-        remove_extension(&name_to_key(name));
-        PermissionManager::instance().remove_extension(&name_to_key(name));
+        let stored = selectors.get(name).unwrap_or(name);
+        anyhow::ensure!(
+            biorouter::extension_install::removal::remove_configured_extension(
+                stored,
+                &biorouter::session::SessionManager::instance(),
+                false
+            )
+            .await?,
+            "The extension configuration changed before removal"
+        );
         cliclack::outro(format!("Removed {} extension", style(name).green()))?;
     }
 

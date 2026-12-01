@@ -206,6 +206,11 @@ pub struct ExtensionInstallTransaction {
     /// otherwise be attached on a pre-flight that never saw it.
     #[allow(clippy::type_complexity)]
     attach_guard: Option<Box<dyn Fn(&str) -> Option<String> + Send + Sync>>,
+    /// The extension the caller says this bundle is: a marketplace row's stated
+    /// `extension_name`. A bundle whose manifest names another extension is
+    /// refused before anything is written. See
+    /// [`ExtensionInstallTransaction::expect_extension`].
+    expected_extension: Option<String>,
     /// Everything this run created, in the order it created it, so a failure
     /// undoes exactly its own work and nothing else.
     undo: Undo,
@@ -217,53 +222,42 @@ struct Undo {
     /// Armed before extraction so even a partial first extraction is owned.
     created_install_dir: bool,
     previous_install: Option<tempfile::TempDir>,
-    install_lock: Option<std::fs::File>,
+    install_lease: Option<PackageLease>,
     config_key: Option<String>,
+    provenance: Option<(
+        String,
+        crate::privacy::provenance::ExtensionProvenance,
+        Option<crate::privacy::provenance::ExtensionProvenance>,
+    )>,
     written_secrets: Vec<StoredSecretUndo>,
 }
 
 struct StoredSecretUndo {
     key: String,
+    written: serde_json::Value,
     previous: Option<serde_json::Value>,
 }
 
-fn copy_install_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
-    let metadata = std::fs::symlink_metadata(source)?;
-    if metadata.file_type().is_symlink() {
-        let target = std::fs::read_link(source)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, destination)?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::FileTypeExt;
-            if metadata.file_type().is_symlink_dir() {
-                std::os::windows::fs::symlink_dir(target, destination)?;
-            } else {
-                std::os::windows::fs::symlink_file(target, destination)?;
-            }
-        }
-    } else if metadata.is_dir() {
-        std::fs::create_dir(destination)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            copy_install_tree(&entry.path(), &destination.join(entry.file_name()))?;
-        }
-        std::fs::set_permissions(destination, metadata.permissions())?;
-    } else if metadata.is_file() {
-        std::fs::copy(source, destination)?;
-    } else {
-        anyhow::bail!(
-            "Cannot back up this extension file type: {}",
-            source.display()
-        );
-    }
-    Ok(())
+use super::archive::copy_install_tree;
+
+/// `<config>/extension-install-locks`: one lock file per extension key, held
+/// for the whole of an install and by `extension_rename`'s move.
+pub(crate) fn install_lock_root() -> PathBuf {
+    crate::config::paths::Paths::in_config_dir("extension-install-locks")
 }
 
-fn open_install_lock_file(key: &str) -> anyhow::Result<std::fs::File> {
-    let lock_root = crate::config::paths::Paths::in_config_dir("extension-install-locks");
-    std::fs::create_dir_all(&lock_root)?;
-    let lock_name = format!("{:x}.lock", Sha256::digest(key.as_bytes()));
+pub(crate) fn open_install_lock_file(key: &str) -> anyhow::Result<std::fs::File> {
+    open_install_lock_file_in(&install_lock_root(), key)
+}
+
+/// [`open_install_lock_file`] under `lock_root`, for a caller (or a test) that
+/// names its own config folder.
+pub(crate) fn open_install_lock_file_in(
+    lock_root: &Path,
+    key: &str,
+) -> anyhow::Result<std::fs::File> {
+    std::fs::create_dir_all(lock_root)?;
+    let lock_name = lock_filename(key);
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -271,6 +265,76 @@ fn open_install_lock_file(key: &str) -> anyhow::Result<std::fs::File> {
         .write(true)
         .open(lock_root.join(lock_name))?;
     Ok(lock)
+}
+
+fn lock_filename(key: &str) -> String {
+    format!("{:x}.lock", Sha256::digest(key.as_bytes()))
+}
+
+#[derive(Debug)]
+pub struct PackageLease {
+    _locks: Vec<std::fs::File>,
+    marker: PathBuf,
+    generation: String,
+}
+
+impl PackageLease {
+    pub fn marker(&self) -> &Path {
+        &self.marker
+    }
+    pub fn generation(&self) -> &str {
+        &self.generation
+    }
+    pub fn check(&self) -> anyhow::Result<()> {
+        use std::io::Read;
+        let mut marker = String::new();
+        std::fs::File::open(&self.marker)?
+            .take(self.generation.len() as u64 + 1)
+            .read_to_string(&mut marker)?;
+        anyhow::ensure!(
+            marker == self.generation,
+            "The installed extension was replaced by another operation"
+        );
+        Ok(())
+    }
+}
+
+/// Rust and Electron hold these same sidecar locks across package mutation and rollback.
+pub fn acquire_package_lease(name: &str) -> anyhow::Result<PackageLease> {
+    use std::io::Write;
+    let key = name_to_key(name);
+    let mut ids = match crate::config::extension_renames::rename_touching(&key) {
+        Some(rename) => vec![rename.from.as_str(), rename.to.as_str()],
+        None => vec![key.as_str()],
+    };
+    ids.sort_unstable();
+    let marker = install_lock_root()
+        .join(lock_filename(ids[0]))
+        .with_extension("generation");
+    let mut locks = Vec::with_capacity(ids.len());
+    for id in ids {
+        let lock = open_install_lock_file(id)?;
+        if let Err(error) = fs2::FileExt::try_lock_exclusive(&lock) {
+            if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+                anyhow::bail!(
+                    "An install for `{name}` is already in progress. Retry when it finishes."
+                );
+            }
+            return Err(error.into());
+        }
+        locks.push(lock);
+    }
+    let generation = uuid::Uuid::new_v4().to_string();
+    // Windows denies reads through another handle to an exclusively locked file.
+    let mut next = tempfile::NamedTempFile::new_in(install_lock_root())?;
+    next.write_all(generation.as_bytes())?;
+    next.as_file().sync_data()?;
+    next.persist(&marker)?;
+    Ok(PackageLease {
+        _locks: locks,
+        marker,
+        generation,
+    })
 }
 
 impl ExtensionInstallTransaction {
@@ -284,6 +348,7 @@ impl ExtensionInstallTransaction {
             registered_enabled: None,
             manager: None,
             attach_guard: None,
+            expected_extension: None,
             undo: Undo::default(),
         }
     }
@@ -320,6 +385,26 @@ impl ExtensionInstallTransaction {
         self
     }
 
+    /// Refuse a bundle that is not the extension `name`, the `extension_name`
+    /// a BAAM registry row states. Every id the extension has had counts
+    /// (`gptragent` and `gptr` are one extension), so a row written before a
+    /// rename still accepts the renamed bundle and the reverse.
+    ///
+    /// ⚠ Only a name the registry STATED (`advertises_name`). A row without one
+    /// falls back to its registry id, which is not the extension's name
+    /// (`spokeagent-0.4.1` installed as `spokeagent`), and expecting it would
+    /// refuse a correct bundle.
+    pub fn expect_extension(mut self, name: impl Into<String>) -> Self {
+        self.expected_extension = Some(name.into());
+        self
+    }
+
+    /// The extension this install is held to, if any
+    /// ([`Self::expect_extension`]).
+    pub fn expected_extension(&self) -> Option<&str> {
+        self.expected_extension.as_deref()
+    }
+
     pub fn install_id(&self) -> &str {
         &self.install_id
     }
@@ -334,7 +419,38 @@ impl ExtensionInstallTransaction {
         mut policy: CredentialPolicy,
         cancel: Option<&CancellationToken>,
     ) -> InstallReport {
-        match self.run_inner(&mut policy, cancel).await {
+        self.run_with_source(
+            None,
+            &mut policy,
+            cancel,
+            |dir| async move { run_uv_sync(&dir) },
+        )
+        .await
+    }
+
+    /// Install the bytes reviewed on this host. Interactive inputs cannot be resumed from a
+    /// temporary upload. A missing value or a failed save restores the previous package.
+    pub async fn run_reviewed_file<F, Fut>(mut self, file: PathBuf, build: F) -> InstallReport
+    where
+        F: FnOnce(PathBuf) -> Fut,
+        Fut: std::future::Future<Output = anyhow::Result<()>>,
+    {
+        self.run_with_source(Some(file), &mut CredentialPolicy::Refuse, None, build)
+            .await
+    }
+
+    async fn run_with_source<F, Fut>(
+        &mut self,
+        reviewed: Option<PathBuf>,
+        policy: &mut CredentialPolicy,
+        cancel: Option<&CancellationToken>,
+        build: F,
+    ) -> InstallReport
+    where
+        F: FnOnce(PathBuf) -> Fut,
+        Fut: std::future::Future<Output = anyhow::Result<()>>,
+    {
+        match self.run_inner(reviewed, policy, cancel, build).await {
             Ok(report) => report,
             Err(e) => {
                 let reason = match self.rollback() {
@@ -346,19 +462,25 @@ impl ExtensionInstallTransaction {
         }
     }
 
-    async fn run_inner(
+    async fn run_inner<F, Fut>(
         &mut self,
+        reviewed: Option<PathBuf>,
         policy: &mut CredentialPolicy,
         cancel: Option<&CancellationToken>,
-    ) -> anyhow::Result<InstallReport> {
-        if !uv_available() {
+        build: F,
+    ) -> anyhow::Result<InstallReport>
+    where
+        F: FnOnce(PathBuf) -> Fut,
+        Fut: std::future::Future<Output = anyhow::Result<()>>,
+    {
+        let interactive = reviewed.is_some();
+        if !interactive && !uv_available() {
             anyhow::bail!("{}", uv_missing_message());
         }
-
-        // ── download ──────────────────────────────────────────────────────
-        let (bundle_path, _temp) = match &self.source {
-            InstallSource::LocalFile { path } => (path.clone(), None),
-            InstallSource::Marketplace { url, .. } => {
+        let (bundle_path, _temp) = match (&self.source, reviewed) {
+            (_, Some(path)) => (path, None),
+            (InstallSource::LocalFile { path }, None) => (path.clone(), None),
+            (InstallSource::Marketplace { url, .. }, None) => {
                 let (path, guard) = download_bundle(url).await?;
                 (path, Some(guard))
             }
@@ -366,30 +488,22 @@ impl ExtensionInstallTransaction {
 
         // ── validate ──────────────────────────────────────────────────────
         let bundle = BrxtBundle::open(&bundle_path)?;
-        let manifest = bundle.manifest().clone();
+        // From here `manifest.name` is the name this install registers, which
+        // for a renamed id is the current one (`extension_renames`). Every
+        // later use (key, folder, lock, switch, attach guard, config entry,
+        // claim, catalogue event, provenance) reads it.
+        let manifest = match self.manifest_to_install(&bundle) {
+            Ok(manifest) => manifest,
+            Err(refusal) => return Ok(InstallReport::failed(self.install_id.clone(), refusal)),
+        };
         let skills = bundle.skills().to_vec();
         let key = name_to_key(&manifest.name);
-        let lock = open_install_lock_file(&key)?;
-        if let Err(error) = fs2::FileExt::try_lock_exclusive(&lock) {
-            if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
-                return Ok(InstallReport::failed(
-                    self.install_id.clone(),
-                    format!(
-                        "An install for `{}` is already in progress. Retry when it finishes.",
-                        manifest.name
-                    ),
-                ));
-            }
-            return Err(error.into());
-        }
-        // Keep the sidecar open through rollback; replacing the package must
-        // not release its lease while another transaction can still write it.
-        self.undo.install_lock = Some(lock);
+        self.lease_package_and_check_identity(&key, &bundle.manifest().name)?;
         // #42. Sampled HERE — the first point the extension's real name is
         // known, and still before this run has written a byte of config — so
         // the register step below decides against the operator's switch as it
         // stood when the install started, never against its own write.
-        self.operator_switch = persisted_enabled_state(&manifest.name);
+        self.operator_switch = crate::config::extensions::stored_install_switch(&manifest.name)?;
 
         // ── extract + build ───────────────────────────────────────────────
         let root = extensions_root();
@@ -401,6 +515,8 @@ impl ExtensionInstallTransaction {
         if !install_dir.starts_with(&root) {
             anyhow::bail!("Refusing to install under an invalid extension name");
         }
+        super::brxt::check_installed_identity(&install_dir, &manifest.name)?;
+        let previous = existing_package(&manifest, &install_dir)?;
         let existed = install_dir.exists();
         let ctx = InstallContext {
             manifest: &manifest,
@@ -408,38 +524,38 @@ impl ExtensionInstallTransaction {
             install_dir: &install_dir,
             existed_before: existed,
         };
-        // Before the first byte is written, so a tree that appears on disk is
-        // always a tree something on disk claims.
-        self.record_claim(self.claim_for(&ctx));
-        self.undo.install_dir = Some(install_dir.clone());
-        self.undo.created_install_dir = !existed;
-        if existed {
-            let backup = tempfile::Builder::new()
-                .prefix(".install-backup-")
-                .tempdir_in(&root)?;
-            // Nest the package so a surviving backup cannot contribute a
-            // manifest or skills. Build at the final path for absolute venvs.
-            copy_install_tree(&install_dir, &backup.path().join("package"))?;
-            self.undo.previous_install = Some(backup);
-        }
-        bundle.extract_to(&install_dir)?;
-        run_uv_sync(&install_dir)?;
+        self.stage_package(&bundle, &ctx, &root)?;
+        build(install_dir.clone()).await?;
+        self.verify_package_lease()?;
 
         // ── credentials ───────────────────────────────────────────────────
-        let mut values = ResolvedValues::default();
+        let mut values = previous
+            .as_ref()
+            .map(|existing| existing.settings_for(&manifest))
+            .unwrap_or_default();
         if let Some(stopped) = self
             .settle_credentials(&ctx, &mut values, policy, cancel)
             .await?
         {
+            if interactive {
+                if let InstallState::NeedsCredentials { keys } = &stopped.state {
+                    anyhow::bail!("Missing required settings: {}", keys.join(", "));
+                }
+                anyhow::bail!("Installation was cancelled");
+            }
             self.restore_previous_install()?;
             return Ok(stopped);
         }
         let ResolvedValues { envs, mut env_keys } = values;
 
         // ── register ──────────────────────────────────────────────────────
+        self.verify_package_lease()?;
         env_keys.sort();
         env_keys.dedup();
-        let config = compose_config(&manifest, &install_dir, envs, env_keys.clone());
+        let mut config = compose_config(&manifest, &install_dir, envs, env_keys.clone());
+        if let Some(existing) = previous {
+            existing.preserve_operator_controls(&mut config);
+        }
         // ⚠ **An install may update a package. It may not author the
         // operator's switch — in EITHER direction.** Issue #42's pin — a
         // persisted `enabled: false` — is enforced by `manage_extensions`,
@@ -483,16 +599,18 @@ impl ExtensionInstallTransaction {
         // Silent, then announced below with the bundle's skills folded in —
         // `set_extension` cannot see those, and two events for one install
         // would leave the second as the only complete one.
+        if let InstallSource::Marketplace { registry_id, url } = &self.source {
+            let previous = crate::privacy::provenance::extension_provenance_for_key(&key);
+            let receipt = record_provenance(&manifest.name, registry_id, url, &install_dir)?;
+            self.undo.provenance = Some((key.clone(), receipt, previous));
+        }
         set_extension_silent(ExtensionEntry {
             enabled: enable,
             config: config.clone(),
-        });
+        })?;
         self.undo.config_key = Some(key.clone());
         self.registered_enabled = Some(enable);
         announce_install(&key, &manifest, &config, enable, &skills);
-        if let InstallSource::Marketplace { registry_id, url } = &self.source {
-            record_provenance(&manifest.name, registry_id, url, &install_dir);
-        }
 
         // ── attach ────────────────────────────────────────────────────────
         let attached = attach_now && self.attach(config).await;
@@ -509,6 +627,65 @@ impl ExtensionInstallTransaction {
             &skills,
             &env_keys,
         ))
+    }
+
+    fn lease_package_and_check_identity(
+        &mut self,
+        key: &str,
+        bundled_name: &str,
+    ) -> anyhow::Result<()> {
+        self.undo.install_lease = Some(acquire_package_lease(key)?);
+        crate::extension_rename::check_package_target(key, bundled_name)?;
+        if let Some(expected) = self.expected_extension.as_deref() {
+            crate::extension_rename::check_package_target(key, expected)?;
+        }
+        if let InstallSource::Marketplace { registry_id, .. } = &self.source {
+            crate::extension_rename::check_marketplace_identity(key, registry_id)?;
+        }
+        Ok(())
+    }
+
+    fn stage_package(
+        &mut self,
+        bundle: &BrxtBundle,
+        ctx: &InstallContext<'_>,
+        root: &Path,
+    ) -> anyhow::Result<()> {
+        self.verify_package_lease()?;
+        // Mark the claim before any package files become visible.
+        self.record_claim(self.claim_for(ctx));
+        self.undo.install_dir = Some(ctx.install_dir.to_owned());
+        self.undo.created_install_dir = !ctx.existed_before;
+        if ctx.existed_before {
+            let backup = tempfile::Builder::new()
+                .prefix(".install-backup-")
+                .tempdir_in(root)?;
+            // Build at the final path so absolute venv paths survive the install.
+            copy_install_tree(ctx.install_dir, &backup.path().join("package"))?;
+            self.undo.previous_install = Some(backup);
+        }
+        bundle.extract_to(ctx.install_dir)
+    }
+
+    fn verify_package_lease(&self) -> anyhow::Result<()> {
+        self.undo
+            .install_lease
+            .as_ref()
+            .expect("package lease acquired before installation")
+            .check()
+    }
+
+    /// The manifest this run registers, or why the bundle is refused.
+    ///
+    /// Asked before anything is locked or written: a marketplace row names the
+    /// extension it lists ([`Self::expect_extension`]), and a bundle that is
+    /// another one is not it.
+    fn manifest_to_install(&self, bundle: &BrxtBundle) -> Result<BrxtManifest, String> {
+        let bundled = bundle.manifest();
+        match bundle_refusal(&bundled.name, self.expected_extension.as_deref()) {
+            Some(refusal) => Err(refusal),
+            None => Ok(installed_manifest(bundled.clone())),
+        }
     }
 
     /// The credential phase: write what the caller already had, ask for what is
@@ -566,13 +743,7 @@ impl ExtensionInstallTransaction {
                         if manifest.env_vars.iter().any(|v| v.key == k && v.secret)
                             && !values.env_keys.contains(&k)
                         {
-                            values.env_keys.push(k.clone());
-                            if matches!(policy, CredentialPolicy::Ask { .. }) {
-                                self.undo.written_secrets.push(StoredSecretUndo {
-                                    key: k,
-                                    previous: None,
-                                });
-                            }
+                            values.env_keys.push(k);
                         }
                     }
                 }
@@ -651,20 +822,25 @@ impl ExtensionInstallTransaction {
         env_keys: &mut Vec<String>,
     ) -> anyhow::Result<()> {
         let (secret_keys, settings) = classify_supplied(manifest, &self.supplied);
-        let config = crate::config::Config::global();
         for key in secret_keys {
-            let value = &self.supplied[&key];
-            let previous = config.all_secrets()?.get(&key).cloned();
-            self.undo.written_secrets.push(StoredSecretUndo {
-                key: key.clone(),
-                previous,
-            });
-            config
-                .set_secret(&key, value)
-                .map_err(|e| anyhow::anyhow!("Failed to store `{key}`: {e}"))?;
+            let value = self.supplied[&key].clone();
+            self.store_install_secret(&key, value)?;
             env_keys.push(key);
         }
         envs.extend(settings);
+        Ok(())
+    }
+
+    fn store_install_secret(&mut self, key: &str, value: String) -> anyhow::Result<()> {
+        let written = serde_json::Value::String(value);
+        let previous = crate::config::Config::global()
+            .replace_saved_secret(key, written.clone())
+            .map_err(|e| anyhow::anyhow!("Failed to store `{key}`: {e}"))?;
+        self.undo.written_secrets.push(StoredSecretUndo {
+            key: key.to_owned(),
+            written,
+            previous,
+        });
         Ok(())
     }
 
@@ -681,21 +857,13 @@ impl ExtensionInstallTransaction {
                 let values = ask(unmet)?;
                 let mut configured_keys = Vec::new();
                 let mut settings = HashMap::new();
-                let config = crate::config::Config::global();
                 for (key, value) in values {
                     if value.trim().is_empty() {
                         continue;
                     }
                     let secret = unmet.iter().any(|v| v.key == key && v.secret);
                     if secret {
-                        let previous = config.all_secrets()?.get(&key).cloned();
-                        self.undo.written_secrets.push(StoredSecretUndo {
-                            key: key.clone(),
-                            previous,
-                        });
-                        config
-                            .set_secret(&key, &value)
-                            .map_err(|e| anyhow::anyhow!("Failed to store `{key}`: {e}"))?;
+                        self.store_install_secret(&key, value)?;
                     } else {
                         settings.insert(key.clone(), value);
                     }
@@ -826,11 +994,26 @@ impl ExtensionInstallTransaction {
         }
         let config = crate::config::Config::global();
         let mut problems = Vec::new();
-        for undo in std::mem::take(&mut self.undo.written_secrets) {
-            let restored = match &undo.previous {
-                Some(previous) => config.set_secret(&undo.key, previous),
-                None => config.delete_secret(&undo.key),
-            };
+        if let Some((key, receipt, previous)) = self.undo.provenance.take() {
+            let restored =
+                crate::privacy::provenance::remove_extension_provenance_if_matches(&key, &receipt)
+                    .and_then(|removed| match previous {
+                        Some(old) if removed => crate::privacy::provenance::record(&key, old),
+                        _ => Ok(()),
+                    });
+            if let Err(error) = restored {
+                problems.push(format!("Could not restore provenance for {key}: {error}"));
+            }
+        }
+        for undo in std::mem::take(&mut self.undo.written_secrets)
+            .into_iter()
+            .rev()
+        {
+            let restored = config.restore_saved_secret_if_matches(
+                &undo.key,
+                &undo.written,
+                undo.previous.clone(),
+            );
             if let Err(error) = restored {
                 problems.push(format!(
                     "Could not restore credential `{}`: {error}",
@@ -874,6 +1057,17 @@ impl ExtensionInstallTransaction {
 
     /// Undo everything this run created.
     fn rollback(&mut self) -> anyhow::Result<()> {
+        if let Some(lease) = &self.undo.install_lease {
+            if let Err(error) = lease.check() {
+                if let Some(previous) = self.undo.previous_install.take() {
+                    anyhow::bail!(
+                        "{error}. The earlier package was kept at {}",
+                        previous.keep().display()
+                    );
+                }
+                return Err(error);
+            }
+        }
         let credentials = self.rollback_config_only();
         let restored = self.restore_previous_install();
         let removed = if self.undo.created_install_dir {
@@ -1037,29 +1231,9 @@ fn adopt_stored_secrets(manifest: &BrxtManifest, env_keys: &mut Vec<String>) {
     adopt_stored_secrets_with(manifest, env_keys, secret_already_stored);
 }
 
-/// The `enabled` flag the operator's own `config.yaml` carries for this
-/// extension, or `None` when the file has no entry for it.
-///
-/// Issue #42's pin, generalised from "is it pinned off?" to "what does the
-/// switch say?", because an install has to honour it in both positions.
-///
-/// "Persisted" is the load-bearing half: a default-off PLATFORM extension is
-/// absent from the config file and injected with its default by
-/// [`get_extension_entry_by_name`](crate::config::extensions::get_extension_entry_by_name),
-/// so `extension_entry_is_persisted` is what separates a deliberate operator
-/// decision from an injected default. An injected default answers `None` here
-/// and the install authors the row, exactly as it does for a first install.
-fn persisted_enabled_state(extension_name: &str) -> Option<bool> {
-    if !crate::config::extensions::extension_entry_is_persisted(extension_name) {
-        return None;
-    }
-    crate::config::extensions::get_extension_entry_by_name(extension_name)
-        .map(|entry| entry.enabled)
-}
-
 /// What an install may write to an extension's `enabled` flag.
 ///
-/// `operator_switch` is [`persisted_enabled_state`] sampled **before** this run
+/// `operator_switch` is sampled from the stored install **before** this run
 /// wrote anything; `None` means the config file carried no entry, so this
 /// install is the row's author and the caller's request stands.
 ///
@@ -1078,6 +1252,29 @@ fn persisted_enabled_state(extension_name: &str) -> Option<bool> {
 ///    operator pin — so the model could not put it back either.
 fn enabled_to_persist(operator_switch: Option<bool>, requested: bool) -> bool {
     operator_switch.unwrap_or(requested)
+}
+
+/// Why a bundle whose manifest declares `bundled` may not be installed as the
+/// extension `expected`, or `None` when it may (or nothing was expected).
+fn bundle_refusal(bundled: &str, expected: Option<&str>) -> Option<String> {
+    let expected = expected?;
+    if crate::extension_rename::is_same_extension(bundled, expected) {
+        return None;
+    }
+    Some(format!(
+        "The downloaded bundle is the `{bundled}` extension, not `{expected}`, which the \
+         marketplace lists. Nothing was installed."
+    ))
+}
+
+/// The manifest as this install registers it: an old id is installed under its
+/// current one (`gptragent.brxt` installs as `gptr`), so the key, the folder,
+/// the lock, the config entry and the provenance record all carry the name the
+/// extension has now. The entry point is the bundle's own, because it names a
+/// script inside the bundle.
+fn installed_manifest(mut manifest: BrxtManifest) -> BrxtManifest {
+    manifest.name = crate::extension_rename::installed_name(&manifest.name);
+    manifest
 }
 
 /// What the credential phase is working on, so the helpers below take one
@@ -1108,6 +1305,84 @@ impl ResolvedValues {
         !(self.envs.contains_key(&var.key)
             || (var.secret && self.env_keys.iter().any(|k| k == &var.key))
             || var.has_stored_secret())
+    }
+}
+
+struct ExistingPackage {
+    manifest: BrxtManifest,
+    config: ExtensionConfig,
+}
+
+fn existing_package(
+    manifest: &BrxtManifest,
+    install_dir: &Path,
+) -> anyhow::Result<Option<ExistingPackage>> {
+    let Some(installed) = super::brxt::installed_manifest(install_dir)? else {
+        return Ok(None);
+    };
+    let installed: BrxtManifest = serde_json::from_value(installed)?;
+    let Some(config) = crate::config::extensions::get_extension_entry_by_name(&manifest.name)
+        .map(|entry| entry.config)
+    else {
+        return Ok(None);
+    };
+    let ExtensionConfig::Stdio { cmd, args, .. } = &config else {
+        return Ok(None);
+    };
+    let [verb, flag, directory, entry_point] = args.as_slice() else {
+        return Ok(None);
+    };
+    let canonical_directory = install_dir.canonicalize()?;
+    Ok((cmd == "uv"
+        && verb == "run"
+        && flag == "--directory"
+        && entry_point == &installed.entry_point
+        && std::fs::canonicalize(directory).ok().as_ref() == Some(&canonical_directory))
+    .then_some(ExistingPackage {
+        manifest: installed,
+        config,
+    }))
+}
+
+impl ExistingPackage {
+    fn settings_for(&self, replacement: &BrxtManifest) -> ResolvedValues {
+        let ExtensionConfig::Stdio { envs, .. } = &self.config else {
+            unreachable!("existing package launches through uv");
+        };
+        let mut envs = envs.get_env();
+        envs.retain(|key, _| {
+            self.manifest
+                .env_vars
+                .iter()
+                .any(|var| var.key == *key && !var.secret)
+                && replacement
+                    .env_vars
+                    .iter()
+                    .any(|var| var.key == *key && !var.secret)
+        });
+        ResolvedValues {
+            envs,
+            env_keys: Vec::new(),
+        }
+    }
+
+    fn preserve_operator_controls(self, replacement: &mut ExtensionConfig) {
+        if let (
+            ExtensionConfig::Stdio {
+                available_tools,
+                timeout,
+                ..
+            },
+            ExtensionConfig::Stdio {
+                available_tools: tools,
+                timeout: limit,
+                ..
+            },
+        ) = (self.config, replacement)
+        {
+            *tools = available_tools;
+            *limit = timeout;
+        }
     }
 }
 
@@ -1162,7 +1437,12 @@ fn announce_install(
 ///
 /// `install_dir` is what survives that rename — the `--directory` argument
 /// cannot move without breaking the launch — so it is recorded alongside.
-fn record_provenance(name: &str, registry_id: &str, url: &str, install_dir: &std::path::Path) {
+fn record_provenance(
+    name: &str,
+    registry_id: &str,
+    url: &str,
+    install_dir: &std::path::Path,
+) -> std::io::Result<crate::privacy::provenance::ExtensionProvenance> {
     let provenance = crate::privacy::provenance::ExtensionProvenance {
         install_id: None,
         registry_id: registry_id.to_string(),
@@ -1171,12 +1451,8 @@ fn record_provenance(name: &str, registry_id: &str, url: &str, install_dir: &std
         bundle_sha256: None,
         recorded_at: Some(chrono::Utc::now().to_rfc3339()),
     };
-    if let Err(e) = crate::privacy::provenance::record(name, provenance) {
-        // A missing provenance record fails CLOSED at read time — the tier
-        // falls back to the config-name join — so this is a degradation, not a
-        // reason to undo a good install.
-        warn!("Could not record marketplace provenance for {name}: {e}");
-    }
+    crate::privacy::provenance::record(name, provenance.clone())?;
+    Ok(provenance)
 }
 
 /// A downloaded bundle, and the temp dir that owns it.
@@ -1191,19 +1467,83 @@ async fn download_bundle(url: &str) -> anyhow::Result<(PathBuf, tempfile::TempDi
     if !response.status().is_success() {
         anyhow::bail!("Could not download the bundle: HTTP {}", response.status());
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|e| anyhow::anyhow!("Could not read the bundle: {e}"))?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("bundle.brxt");
-    std::fs::write(&path, &bytes)?;
+    write_bounded_response(response, &path, super::archive::MAX_ARCHIVE_BYTES).await?;
     Ok((path, dir))
+}
+
+/// Stream the received bytes to a new staging file. Its owner discards incomplete downloads.
+pub async fn write_bounded_response(
+    mut response: reqwest::Response,
+    path: &Path,
+    limit: u64,
+) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    anyhow::ensure!(
+        response.content_length().is_none_or(|size| size <= limit),
+        "Download too large."
+    );
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await?;
+    let mut left = limit;
+    while let Some(chunk) = response.chunk().await? {
+        left = left
+            .checked_sub(chunk.len() as u64)
+            .ok_or_else(|| anyhow::anyhow!("Download too large."))?;
+        file.write_all(&chunk).await?;
+    }
+    file.flush().await?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_names_hold_one_lease_until_the_operation_finishes() {
+        let original = acquire_package_lease("gptr").unwrap();
+        assert!(acquire_package_lease("gptragent").is_err());
+        original.check().unwrap();
+        assert_ne!(
+            original.marker(),
+            install_lock_root().join(lock_filename("gptr")).as_path()
+        );
+        assert_eq!(
+            std::fs::read_to_string(original.marker()).unwrap(),
+            original.generation()
+        );
+        std::fs::write(original.marker(), "different generation").unwrap();
+        assert!(original.check().is_err());
+        drop(original);
+        assert!(acquire_package_lease("gptragent").is_ok());
+    }
+
+    #[tokio::test]
+    async fn streamed_downloads_enforce_the_measured_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let response = |parts: Vec<&'static str>| {
+            let chunks = futures::stream::iter(parts.into_iter().map(Ok::<_, std::io::Error>));
+            reqwest::Response::from(axum::http::Response::new(reqwest::Body::wrap_stream(
+                chunks,
+            )))
+        };
+        let target = root.path().join("notes");
+        write_bounded_response(response(vec!["ab", "cd"]), &target, 4)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"abcd");
+        let over_limit = response(vec!["ab", "cde"]);
+        assert_eq!(over_limit.content_length(), None);
+        let error = write_bounded_response(over_limit, &root.path().join("limited"), 4)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Download too large.");
+    }
 
     /// The report is what a tool result carries back to the model. Nothing in
     /// its shape can hold a value, and this asserts that against a state that
@@ -1460,6 +1800,114 @@ mod tests {
         );
         assert!(json.contains("https://biorouter.ucsf.edu/"), "{json}");
         assert!(json.contains("spokeagent-0.4.1"), "{json}");
+    }
+
+    fn renamed_manifest(name: &str) -> BrxtManifest {
+        BrxtManifest {
+            name: name.to_string(),
+            display_name: "gptr Agent".to_string(),
+            entry_point: "gptragent".to_string(),
+            repository: "https://github.com/Broccolito/gptr".to_string(),
+            env_vars: Vec::new(),
+            ..spoke_manifest()
+        }
+    }
+
+    /// `gptragent.brxt` installs as `gptr`: its tools are `gptr__*` from the
+    /// first start. The entry point names a script inside the bundle, so it is
+    /// the bundle's own and never renamed.
+    #[test]
+    fn a_renamed_id_installs_under_its_current_name_with_its_own_entry_point() {
+        for bundled in ["gptragent", "GptrAgent", "gptr"] {
+            let installed = installed_manifest(renamed_manifest(bundled));
+            assert_eq!(installed.name, "gptr", "{bundled}");
+            assert_eq!(installed.entry_point, "gptragent", "{bundled}");
+            assert_eq!(installed.display_name, "gptr Agent", "{bundled}");
+            let config = compose_config(
+                &installed,
+                Path::new("/ext/gptr"),
+                HashMap::new(),
+                Vec::new(),
+            );
+            assert_eq!(config.name(), "gptr");
+            let ExtensionConfig::Stdio { args, .. } = &config else {
+                panic!("a bundle registers a stdio extension")
+            };
+            assert_eq!(args, &["run", "--directory", "/ext/gptr", "gptragent"]);
+        }
+        // Every other name keeps the manifest's exact spelling.
+        for kept in ["CDWAgent", "spokeagent", "gptragentx"] {
+            assert_eq!(installed_manifest(renamed_manifest(kept)).name, kept);
+        }
+    }
+
+    #[test]
+    fn a_reviewed_reinstall_preserves_operator_restrictions_and_ordinary_settings() {
+        let declaration = |key: &str, secret: bool| BrxtEnvVar {
+            key: key.into(),
+            required: false,
+            auto_propagate: false,
+            default: None,
+            description: String::new(),
+            secret,
+        };
+        let mut manifest = renamed_manifest("gptr");
+        manifest.env_vars = vec![declaration("MODE", false), declaration("MARKER", false)];
+        let root = Path::new("gptr");
+        let mut existing = compose_config(
+            &manifest,
+            root,
+            HashMap::from([
+                ("MODE".into(), "retained".into()),
+                ("MARKER".into(), "previous ordinary value".into()),
+            ]),
+            Vec::new(),
+        );
+        if let ExtensionConfig::Stdio {
+            timeout,
+            available_tools,
+            ..
+        } = &mut existing
+        {
+            *timeout = Some(30);
+            *available_tools = vec!["view".into()];
+        }
+        let previous = ExistingPackage {
+            manifest: manifest.clone(),
+            config: existing,
+        };
+        manifest.env_vars = vec![declaration("MODE", false), declaration("MARKER", true)];
+        let values = previous.settings_for(&manifest);
+        assert_eq!(
+            values.envs,
+            HashMap::from([("MODE".into(), "retained".into())])
+        );
+        let mut replacement = compose_config(&manifest, root, values.envs, values.env_keys);
+        previous.preserve_operator_controls(&mut replacement);
+        assert!(replacement.is_tool_available("view"));
+        assert!(!replacement.is_tool_available("edit"));
+        let ExtensionConfig::Stdio { timeout, .. } = replacement else {
+            unreachable!()
+        };
+        assert_eq!(timeout, Some(30));
+    }
+
+    /// A marketplace row names the extension it lists. A bundle that turns out
+    /// to be another extension is refused; one under any id the listed
+    /// extension has had is the same extension.
+    #[test]
+    fn a_marketplace_row_accepts_its_bundle_under_any_id_and_refuses_another() {
+        assert_eq!(bundle_refusal("spokeagent", None), None);
+        assert_eq!(bundle_refusal("gptragent", Some("gptragent")), None);
+        assert_eq!(bundle_refusal("gptr", Some("gptragent")), None);
+        assert_eq!(bundle_refusal("GptrAgent", Some("gptr")), None);
+        assert_eq!(bundle_refusal("CDWAgent", Some("cdwagent")), None);
+        let refusal = bundle_refusal("spokeagent", Some("gptragent"))
+            .expect("a bundle of another extension is refused");
+        assert!(
+            refusal.contains("spokeagent") && refusal.contains("gptragent"),
+            "{refusal}"
+        );
     }
 
     /// An optional, non-secret variable must not be able to summon a dialog —

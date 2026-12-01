@@ -11,7 +11,8 @@ use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Context, Result};
 use biorouter::agents::extension::ExtensionConfig;
-use biorouter::config::extensions::{get_all_extensions, name_to_key, remove_extension};
+use biorouter::config::extensions::name_to_key;
+#[cfg(test)]
 use biorouter::config::paths::Paths;
 use biorouter::extension_install::{
     claim, BrxtEnvVar, ClaimSource, CredentialPolicy, ExtensionInstallTransaction, InstallClaim,
@@ -21,6 +22,7 @@ use console::{style, Color};
 
 const ACCENT: Color = Color::Color256(137);
 
+#[cfg(test)]
 fn extensions_root() -> PathBuf {
     Paths::config_dir().join("extensions")
 }
@@ -257,9 +259,10 @@ fn report_install(report: &InstallReport, interactive: bool) -> Result<()> {
 /// transaction rather than editing an entry that does not exist.
 pub async fn handle_configure(name: String) -> Result<()> {
     let key = name_to_key(&name);
-    let entry = get_all_extensions()
+    let entry = biorouter::config::extensions::extension_management_entries()
         .into_iter()
-        .find(|e| name_to_key(&e.config.name()) == key);
+        .find(|entry| entry.config.key() == key)
+        .or_else(|| biorouter::config::extensions::get_extension_entry_by_name(&name));
     let Some(entry) = entry else {
         let claim = claim::read_claims()
             .into_iter()
@@ -365,6 +368,7 @@ async fn finish_parked_install(name: &str, claim: InstallClaim) -> Result<()> {
     let values = prompt_for_values(&vars)?;
     let source = resume_source(name, claim.source)?;
     let report = ExtensionInstallTransaction::new(source)
+        .expect_extension(claim.extension_name)
         .with_install_id(claim.install_id)
         .with_values(values)
         .run(CredentialPolicy::Prompt(Box::new(prompt_for_values)), None)
@@ -471,20 +475,22 @@ fn store_configured_values(
     env_keys.sort();
     env_keys.dedup();
 
-    biorouter::config::extensions::set_extension(biorouter::config::extensions::ExtensionEntry {
-        enabled: entry.enabled,
-        config: ExtensionConfig::Stdio {
-            name: cfg_name,
-            description,
-            cmd,
-            args,
-            envs: biorouter::agents::extension::Envs::new(env_map),
-            env_keys,
-            timeout,
-            bundled,
-            available_tools,
+    biorouter::config::extensions::try_set_extension(
+        biorouter::config::extensions::ExtensionEntry {
+            enabled: entry.enabled,
+            config: ExtensionConfig::Stdio {
+                name: cfg_name,
+                description,
+                cmd,
+                args,
+                envs: biorouter::agents::extension::Envs::new(env_map),
+                env_keys,
+                timeout,
+                bundled,
+                available_tools,
+            },
         },
-    });
+    )?;
     written.sort();
     Ok(written)
 }
@@ -494,7 +500,7 @@ fn store_configured_values(
 // ──────────────────────────────────────────────────────────────────────────────
 
 pub async fn handle_list(format: &str) -> Result<()> {
-    let entries = get_all_extensions();
+    let (entries, selectors) = biorouter::config::extensions::management_inventory();
 
     if format == "json" {
         let items: Vec<_> = entries
@@ -502,6 +508,7 @@ pub async fn handle_list(format: &str) -> Result<()> {
             .map(|e| {
                 serde_json::json!({
                     "name": e.config.name(),
+                    "removal_id": selectors.get(&e.config.name()).cloned().unwrap_or_else(|| e.config.name()),
                     "enabled": e.enabled,
                     "type": kind_str(&e.config),
                 })
@@ -534,6 +541,9 @@ pub async fn handle_list(format: &str) -> Result<()> {
             style(kind_str(&entry.config)).dim(),
             width = width
         );
+        if let Some(id) = selectors.get(&entry.config.name()) {
+            println!("      {} {}", style("Removal id").dim(), id);
+        }
     }
     Ok(())
 }
@@ -543,34 +553,29 @@ pub async fn handle_list(format: &str) -> Result<()> {
 // ──────────────────────────────────────────────────────────────────────────────
 
 pub async fn handle_remove(name: String, purge: bool) -> Result<()> {
-    let key = name_to_key(&name);
-    let existed = get_all_extensions()
-        .iter()
-        .any(|e| name_to_key(&e.config.name()) == key);
-    if !existed {
+    if !biorouter::extension_install::removal::remove_configured_extension(
+        &name,
+        &biorouter::session::SessionManager::instance(),
+        purge,
+    )
+    .await?
+    {
+        let (_, selectors) = biorouter::config::extensions::management_inventory();
+        if let Some(stored) = selectors.get(&name) {
+            let options = if purge { " --purge" } else { "" };
+            bail!("The removal id for '{name}' is '{stored}'. Run `biorouter extension remove {stored}{options}`.");
+        }
         bail!(
             "No extension named '{}'. Run `biorouter extension list`.",
             name
         );
     }
-    remove_extension(&key);
     println!(
         "  {} removed extension {}",
         style("✓").green(),
         style(&name).bold()
     );
 
-    if purge {
-        let dir = extensions_root().join(&name);
-        if dir.starts_with(extensions_root()) && dir.exists() {
-            fs::remove_dir_all(&dir).ok();
-            println!(
-                "  {} purged {}",
-                style("·").dim(),
-                style(dir.display()).dim()
-            );
-        }
-    }
     Ok(())
 }
 

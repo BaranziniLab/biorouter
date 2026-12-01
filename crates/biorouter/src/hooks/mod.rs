@@ -38,6 +38,18 @@ use crate::managed::ManagedPolicy;
 use crate::providers::base::Provider;
 use config::CachedProjectHooks;
 
+/// The part of a hook's outcome a group matched only under another id of a
+/// renamed extension may keep: a block or an ask, its context and its
+/// messages. Its allow and its input rewrite are dropped, so one install's
+/// hook never approves or rewrites the other install's call.
+fn restricting_only(mut outcome: HookOutcome) -> HookOutcome {
+    if matches!(outcome.decision, Some(HookDecision::Allow { .. })) {
+        outcome.decision = None;
+    }
+    outcome.updated_input = None;
+    outcome
+}
+
 /// Default timeout for command hooks.
 pub const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 60;
 /// Default timeout for prompt (LLM judge) hooks.
@@ -415,7 +427,9 @@ impl HooksManager {
             .any(|group| {
                 !group.hooks.is_empty()
                     && match matcher_key {
-                        Some(key) => matcher::matcher_matches(group.matcher.as_deref(), key),
+                        // Every id of a renamed tool: a group that may only
+                        // restrict a call still has to run (`dispatch_where`).
+                        Some(key) => matcher::matcher_matches_any_id(group.matcher.as_deref(), key),
                         None => true,
                     }
             })
@@ -479,16 +493,41 @@ impl HooksManager {
         }
         let groups = self.resolved_groups(event, working_dir).await;
         let tool_input = payload.tool_input.as_ref();
-        let mut definitions: Vec<HookDefinition> = groups
+        // `true` marks a hook whose group matches the key only under another
+        // id of a renamed extension while both ids are configured (two
+        // installs): it may still block or ask, so a second install never
+        // lifts a restriction, but it never approves or rewrites the call
+        // (`restricting_only`).
+        let mut definitions: Vec<(HookDefinition, bool)> = groups
             .iter()
-            .filter(|group| group.matches(matcher_key, tool_input))
-            .flat_map(|group| group.hooks.iter().cloned())
+            .filter_map(|group| {
+                if group.matches(matcher_key, tool_input) {
+                    Some((group, false))
+                } else if group.matches_any_id(matcher_key, tool_input) {
+                    Some((group, true))
+                } else {
+                    None
+                }
+            })
+            .flat_map(|(group, restricting)| {
+                group
+                    .hooks
+                    .iter()
+                    .cloned()
+                    .map(move |hook| (hook, restricting))
+            })
             .collect();
 
         // Runtime session-scoped hooks always match (no matcher).
-        definitions.extend(self.session_definitions(&payload.session_id, event).await);
+        definitions.extend(
+            self.session_definitions(&payload.session_id, event)
+                .await
+                .into_iter()
+                .map(|hook| (hook, false)),
+        );
         if !model_hooks {
-            definitions.retain(|definition| !matches!(definition, HookDefinition::Prompt { .. }));
+            definitions
+                .retain(|(definition, _)| !matches!(definition, HookDefinition::Prompt { .. }));
         }
 
         if definitions.is_empty() {
@@ -503,9 +542,19 @@ impl HooksManager {
         );
 
         let payload_json = payload.to_json();
+        let payload_json = payload_json.as_str();
         let futures = definitions
             .into_iter()
-            .map(|definition| self.run_one(definition, event, &payload_json, payload, working_dir));
+            .map(|(definition, restricting)| async move {
+                let outcome = self
+                    .run_one(definition, event, payload_json, payload, working_dir)
+                    .await;
+                if restricting {
+                    restricting_only(outcome)
+                } else {
+                    outcome
+                }
+            });
         let outcomes = futures::future::join_all(futures).await;
 
         let aggregate = outcome::merge_outcomes(outcomes);
@@ -1498,6 +1547,64 @@ PreToolUse:
             .pre_tool_use("s1", test_cwd(), "unmatched_tool", &serde_json::json!({}))
             .await;
         assert!(aggregate.decision.is_none());
+    }
+
+    /// While both ids are configured (two installs), a hook written for one
+    /// id's tool still BLOCKS the other's (a restriction is never lost to a
+    /// second install), but never approves it: its allow and its input rewrite
+    /// are dropped there. Measured before the fix: the deny hook for
+    /// `gptragent__r` did not run for `gptr__r`.
+    #[tokio::test]
+    async fn with_both_ids_configured_a_hook_blocks_both_spellings_and_approves_its_own() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let manager = manager_with_yaml_commands(
+                    r#"
+PreToolUse:
+  - matcher: "gptragent__r"
+    hooks:
+      - type: command
+        command: $DENY
+  - matcher: "gptragent__inspect"
+    hooks:
+      - type: command
+        command: $ALLOW
+"#,
+                    &[
+                        (
+                            "$DENY",
+                            stdout_command(
+                                r#"{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"r blocked"}}"#,
+                            ),
+                        ),
+                        (
+                            "$ALLOW",
+                            stdout_command(
+                                r#"{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"x":1}}}"#,
+                            ),
+                        ),
+                    ],
+                );
+                let blocked = manager
+                    .pre_tool_use("s1", test_cwd(), "gptr__r", &serde_json::json!({}))
+                    .await;
+                assert!(blocked.is_denied());
+                assert_eq!(blocked.deny_reason(), Some("r blocked"));
+
+                let other = manager
+                    .pre_tool_use("s1", test_cwd(), "gptr__inspect", &serde_json::json!({}))
+                    .await;
+                assert!(other.decision.is_none(), "{:?}", other.decision);
+                assert!(other.updated_input.is_none());
+
+                let own = manager
+                    .pre_tool_use("s1", test_cwd(), "gptragent__inspect", &serde_json::json!({}))
+                    .await;
+                assert!(matches!(own.decision, Some(HookDecision::Allow { .. })));
+            },
+        )
+        .await;
     }
 
     // ---- BR-28: fire() aggregates are captured, not dropped ----
