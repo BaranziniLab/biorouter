@@ -527,8 +527,8 @@ mod tests {
         let keys = keys();
         config.set_secret(API_KEY, &"global-key").unwrap();
         config.set_secret(HEADERS, &"global-headers").unwrap();
-        config.set_param(HOST, &"global-host").unwrap();
-        config.set_param(UNRELATED, &"unrelated-value").unwrap();
+        config.set_param(HOST, "global-host").unwrap();
+        config.set_param(UNRELATED, "unrelated-value").unwrap();
         let a = store
             .save(
                 "openai",
@@ -675,12 +675,12 @@ mod tests {
             "BIOROUTER_PROVIDER",
             crate::agents::default_worker::WORKER_PROVIDER_KEY,
         ] {
-            config.set_param(key, &profile.selector()).unwrap();
+            config.set_param(key, profile.selector()).unwrap();
             assert!(matches!(
                 store.delete(&profile.selector()),
                 Err(ProfileError::InUse)
             ));
-            config.set_param(key, &"openai").unwrap();
+            config.set_param(key, "openai").unwrap();
         }
         store.delete(&profile.selector()).unwrap();
     }

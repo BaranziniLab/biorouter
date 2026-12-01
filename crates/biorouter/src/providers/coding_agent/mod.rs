@@ -64,7 +64,7 @@ pub mod mirror;
 pub mod transcript;
 
 pub use discovery::{
-    codex_home, configured_command, probe, probe_all, probe_native_profile, resolve_binary,
+    codex_home, configured_command, probe, probe_all, probe_native_profile_auth, resolve_binary,
     AgentAvailability, AuthState, CodingAgentKind,
 };
 

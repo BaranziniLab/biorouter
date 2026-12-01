@@ -5,7 +5,7 @@ import { PageHeader } from '../../Layout/PageHeader';
 import { getTitlebarControlInset } from '../../Layout/TitlebarControls';
 import ProviderCatalog from './ProviderCatalog';
 import { useConfig } from '../../ConfigContext';
-import { ProviderDetails, type SessionClassification } from '../../../api';
+import type { SessionClassification } from '../../../api';
 import { createNavigationHandler } from '../../../utils/navigationUtils';
 import { persistDetectedProviderSetup } from '../../onboarding/CommercialSetupCard';
 import type { DetectedProviderSetup } from '../../onboarding/CommercialSetupCard';
@@ -32,18 +32,18 @@ export default function ProviderSettings({
   chatPrivacyTier,
   heldChatTabId,
 }: ProviderSettingsProps) {
-  const { getProviders, read, upsert } = useConfig();
+  const { getProviders, providersList, read, upsert } = useConfig();
   const navigate = useNavigate();
   // HashRouter, so the hint lives in the fragment's own query string:
   // `#/configure-providers?tab=public`.
   const { search } = useLocation();
-  const [loading, setLoading] = useState(true);
-  const [providers, setProviders] = useState<ProviderDetails[]>([]);
+  const [loading, setLoading] = useState(providersList.length === 0);
   // `undefined` until read: the catalog holds its opening tab until it knows (`holdUntilSettled`).
   const [configuredProvider, setConfiguredProvider] = useState<string | null | undefined>(
     undefined
   );
-  const initialLoadDone = useRef(false);
+  const initialLoadDone = useRef(!loading);
+  const initialLoadStarted = useRef(false);
   // The band's tab slot, which the catalog draws its tabs into (`ProviderCatalog.tabsHost`). State
   // rather than a ref: the catalog must re-render when the element exists.
   const [tabsHost, setTabsHost] = useState<HTMLElement | null>(null);
@@ -51,28 +51,19 @@ export default function ProviderSettings({
   const setView = useMemo(() => createNavigationHandler(navigate), [navigate]);
   const tabHint = useMemo(() => new URLSearchParams(search).get('tab'), [search]);
 
-  // Create a function to load providers that can be called multiple times
-  const loadProviders = useCallback(async () => {
-    setLoading(true);
-    try {
-      // Only force refresh when explicitly requested, not on initial load
-      const result = await getProviders(!initialLoadDone.current);
-      if (result) {
-        setProviders(result);
-        initialLoadDone.current = true;
-      }
-    } catch (error) {
-      console.error('Failed to load providers:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [getProviders]);
-
-  // Load providers only once when component mounts
+  // Warm entries can paint immediately while a fresh list picks up changes made on the host.
+  // A cold entry joins the shared initial read so it does not queue a second request.
   useEffect(() => {
-    loadProviders();
+    if (initialLoadStarted.current) return;
+    initialLoadStarted.current = true;
+    void getProviders(initialLoadDone.current)
+      .catch((error: unknown) => console.error('Failed to load providers:', error))
+      .finally(() => {
+        initialLoadDone.current = true;
+        setLoading(false);
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Intentionally not including loadProviders in deps to prevent reloading
+  }, []);
 
   /**
    * Which provider is bound right now — read once, purely to pick the opening
@@ -97,9 +88,7 @@ export default function ProviderSettings({
   // This function will be passed to the catalog for manual refreshes after config changes
   const refreshProviders = useCallback(async () => {
     if (!initialLoadDone.current) return;
-    const result = await getProviders(true);
-    if (result) setProviders(result);
-    return result;
+    return getProviders(true);
   }, [getProviders]);
 
   /**
@@ -160,8 +149,8 @@ export default function ProviderSettings({
               draws the skeleton until it knows which tab opens, then opens there at rest. */}
           <ProviderCatalog
             tabsHost={tabsHost}
-            providers={providers}
-            loading={loading}
+            providers={providersList}
+            loading={loading && providersList.length === 0}
             holdUntilSettled
             mode={isOnboarding ? 'onboarding' : 'settings'}
             refreshProviders={refreshProviders}

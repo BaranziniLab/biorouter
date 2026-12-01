@@ -18965,25 +18965,23 @@ impl Agent {
             }
         };
 
-        let create_provider = async {
-            if row_records_a_model {
+        #[cfg(test)]
+        let provider_override = seams::rebind_override(
+            self.config.session_manager.as_ref(),
+            &session.id,
+            &provider_name,
+        );
+        #[cfg(not(test))]
+        let provider_override = None;
+        let provider = match provider_override {
+            Some(provider) => provider,
+            None => if row_records_a_model {
                 crate::providers::create_from_persisted(&provider_name, model_config).await
             } else {
                 crate::providers::create(&provider_name, model_config).await
             }
-            .map_err(|e| anyhow!("Could not create provider: {}", e))
+            .map_err(|e| anyhow!("Could not create provider: {}", e))?,
         };
-        #[cfg(test)]
-        let provider = match seams::rebind_override(
-            self.config.session_manager.as_ref(),
-            &session.id,
-            &provider_name,
-        ) {
-            Some(provider) => provider,
-            None => create_provider.await?,
-        };
-        #[cfg(not(test))]
-        let provider = create_provider.await?;
 
         // The instance's own tier, which is what the bind below uses. A door has
         // already asked the same predicate of the DECLARED tier before changing

@@ -17,6 +17,7 @@ import { KEY_STORAGE_NOTICE } from './modal/subcomponents/SecureStorageNotice';
 
 const mocks = vi.hoisted(() => ({
   getProviders: vi.fn(),
+  providersList: [] as { name: string }[],
   read: vi.fn(),
   upsert: vi.fn(),
 }));
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../ConfigContext', () => ({
   useConfig: () => ({
     getProviders: mocks.getProviders,
+    providersList: mocks.providersList,
     read: mocks.read,
     upsert: mocks.upsert,
   }),
@@ -38,16 +40,19 @@ vi.mock('./ProviderCatalog', () => ({
     loading,
     holdUntilSettled,
     configuredProvider,
+    providers,
   }: {
     mode: string;
     tabsHost?: HTMLElement | null;
     loading?: boolean;
     holdUntilSettled?: boolean;
     configuredProvider?: string | null;
+    providers: { name: string }[];
   }) => (
     <div
       data-testid="catalog"
       data-loading={String(Boolean(loading))}
+      data-providers={providers.map(({ name }) => name).join(',')}
       data-hold={String(Boolean(holdUntilSettled))}
       data-configured={configuredProvider === undefined ? 'unread' : String(configuredProvider)}
     >
@@ -73,12 +78,14 @@ describe('the provider page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getProviders.mockResolvedValue([]);
+    mocks.providersList = [];
     mocks.read.mockResolvedValue('');
   });
 
   it('outside first run is a band with the title and where keys are kept behind its InfoTip', async () => {
     renderPage(false);
     expect(await screen.findByTestId('catalog')).toHaveTextContent('settings');
+    expect(mocks.getProviders).toHaveBeenCalledWith(false);
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(providerPageCopy.title);
     const tip = screen.getByRole('button', { name: `About ${providerPageCopy.title}` });
@@ -88,6 +95,27 @@ describe('the provider page', () => {
     expect(screen.getByText(KEY_STORAGE_NOTICE)).toBeInTheDocument();
     // No description paragraph under the title.
     expect(screen.queryByText(/Configure your AI model providers/)).toBeNull();
+  });
+
+  it('shows cached rows while one background refresh picks up provider changes', () => {
+    mocks.providersList = [{ name: 'codex@cached' }];
+    mocks.getProviders.mockReturnValue(new Promise(() => {}));
+    const { rerender } = renderPage(false);
+
+    const catalog = screen.getByTestId('catalog');
+    expect(catalog).toHaveAttribute('data-loading', 'false');
+    expect(catalog).toHaveAttribute('data-providers', 'codex@cached');
+    expect(mocks.getProviders).toHaveBeenCalledExactlyOnceWith(true);
+
+    mocks.providersList = [{ name: 'codex@cached' }, { name: 'codex@created-in-cli' }];
+    rerender(
+      <MemoryRouter>
+        <ProviderSettings onClose={vi.fn()} isOnboarding={false} />
+      </MemoryRouter>
+    );
+
+    expect(catalog).toHaveAttribute('data-providers', 'codex@cached,codex@created-in-cli');
+    expect(mocks.getProviders).toHaveBeenCalledTimes(1);
   });
 
   it('during first run says nothing under the title: the lead is the InfoTip’s', async () => {

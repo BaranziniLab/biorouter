@@ -403,8 +403,19 @@ pub async fn probe(kind: CodingAgentKind) -> AgentAvailability {
     probe_resolved(kind, resolve_configured(kind), None).await
 }
 
-pub async fn probe_native_profile(kind: CodingAgentKind, home: &Path) -> AgentAvailability {
-    probe_resolved(kind, resolve_configured(kind), Some(home)).await
+/// Check the saved account of a named CLI profile without spawning a version probe.
+pub async fn probe_native_profile_auth(kind: CodingAgentKind, home: &Path) -> AuthState {
+    match resolve_configured(kind) {
+        Some(exe) => probe_auth(kind, &exe, Some(home)).await,
+        None => AuthState::NotInstalled,
+    }
+}
+
+async fn probe_auth(kind: CodingAgentKind, exe: &Path, home: Option<&Path>) -> AuthState {
+    match kind {
+        CodingAgentKind::ClaudeCode => probe_claude_auth(exe, home).await,
+        CodingAgentKind::Codex => probe_codex_auth(exe, home).await,
+    }
 }
 
 pub(crate) async fn probe_resolved(
@@ -416,10 +427,7 @@ pub(crate) async fn probe_resolved(
         None => (None, AuthState::NotInstalled),
         Some(exe) => {
             let version = probe_version(exe, home.map(|home| (kind, home))).await;
-            let auth = match kind {
-                CodingAgentKind::ClaudeCode => probe_claude_auth(exe, home).await,
-                CodingAgentKind::Codex => probe_codex_auth(exe, home).await,
-            };
+            let auth = probe_auth(kind, exe, home).await;
             (version, auth)
         }
     };
@@ -738,6 +746,7 @@ mod tests {
             r#"#!/bin/sh
 test "$1" = "-c" && test "$2" = 'cli_auth_credentials_store="file"' || exit 2
 if test "$3" = "--version"; then
+    touch "$0.version"
     echo "codex test"
     exit 0
 fi
@@ -759,10 +768,12 @@ fi
         assert!(availability.is_ready());
         assert_eq!(availability.version.as_deref(), Some("codex test"));
 
+        let version_marker = exe.with_extension("version");
+        std::fs::remove_file(&version_marker).unwrap();
         std::fs::remove_file(home.path().join("auth.json")).unwrap();
-        let availability =
-            probe_resolved(CodingAgentKind::Codex, Some(exe), Some(home.path())).await;
-        assert_eq!(availability.auth, AuthState::SignedOut);
+        let auth = probe_auth(CodingAgentKind::Codex, &exe, Some(home.path())).await;
+        assert_eq!(auth, AuthState::SignedOut);
+        assert!(!version_marker.exists());
     }
 
     /// The ids are the pricing keys. Spelled out as a literal assertion because

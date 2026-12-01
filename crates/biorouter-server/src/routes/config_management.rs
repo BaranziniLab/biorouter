@@ -1730,8 +1730,8 @@ async fn named_coding_agent_unavailable(selector: &str) -> Option<String> {
     if !home.is_dir() {
         return Some(login());
     }
-    let readiness = biorouter::providers::coding_agent::probe_native_profile(kind, &home).await;
-    (!readiness.is_ready()).then(login)
+    let auth = biorouter::providers::coding_agent::probe_native_profile_auth(kind, &home).await;
+    (!auth.is_subscription()).then(login)
 }
 
 #[utoipa::path(
