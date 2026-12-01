@@ -1674,17 +1674,39 @@ mod tests {
         assert!(text.contains("'versa_azure'"), "{text}");
     }
 
+    fn extension_identifiers(message: &str) -> impl Iterator<Item = &str> {
+        message.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+    }
+
+    fn disclosed_other_private_extension(message: &str, requested: &str) -> Option<&'static str> {
+        crate::privacy::private_extension_ids()
+            .filter(|id| *id != requested)
+            .find(|id| extension_identifiers(message).any(|name| name.eq_ignore_ascii_case(id)))
+    }
+
     fn assert_only_requested_private_extension(message: &str, requested: &str) {
-        let names =
-            message.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')));
         assert!(
-            names.clone().any(|name| name == requested),
+            extension_identifiers(message).any(|name| name == requested),
             "the caller's own extension must be named: {message}"
         );
-        for other in crate::privacy::private_extension_ids().filter(|id| *id != requested) {
-            assert!(
-                !names.clone().any(|name| name.eq_ignore_ascii_case(other)),
-                "refusal leaked the classification of {other}: {message}"
+        if let Some(other) = disclosed_other_private_extension(message, requested) {
+            panic!("refusal leaked the classification of {other}: {message}");
+        }
+    }
+
+    #[test]
+    fn private_refusal_disclosure_checks_complete_identifiers() {
+        for (requested, message, expected) in [
+            ("ucsfomopagent", "`ucsfomopagent` and `ucsfomop`", Some("ucsfomop")),
+            ("ucsfomop", "`ucsfomop` and `ucsfomopagent`", Some("ucsfomopagent")),
+            ("ucsfomopagent", "`ucsfomopagent` and `cdwagent`", Some("cdwagent")),
+            ("ucsfomopagent", "`ucsfomopagent` and `UCSFOMOP`", Some("ucsfomop")),
+            ("ucsfomopagent", "`ucsfomopagent`", None),
+        ] {
+            assert_eq!(
+                disclosed_other_private_extension(message, requested),
+                expected,
+                "{message}"
             );
         }
     }
