@@ -103,6 +103,7 @@ export type ActionRequiredData = {
     preview?: ToolPreview | null;
     prompt?: string | null;
     risk?: ToolRisk | null;
+    sessionApprovalToken?: string | null;
     toolName: string;
 } | {
     actionType: 'elicitation';
