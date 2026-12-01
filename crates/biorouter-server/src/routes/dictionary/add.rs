@@ -2,10 +2,10 @@ use super::{
     entry_view, is_secret, json_body, msg_same_letters, on_store, policy_allows_writes, reach_of,
     read_chat, read_chat_identity, session_reach, shared_store, store, warm_after_write,
     write_failed, AddOutcome, Answer, AppState, Arc, BiasPolicy, Bytes, BytesRejection,
-    Deserialize, DictionaryBias, DictionaryEntryAnswer, DictionaryError, DictionaryErrorBody,
-    DictionaryMatch, DictionaryStore, DictionaryTermKind, DictionaryWrite, EntryTier, HeaderMap,
-    HttpCaller, IntoResponse, Json, NewTerm, Response, RowAffiliation, Serialize, State,
-    StatusCode, StoreError, ToSchema, MAX_JSON_BYTES,
+    Deserialize, DictionaryBias, DictionaryEntryAnswer, DictionaryError, DictionaryMatch,
+    DictionaryStore, DictionaryTermKind, DictionaryWrite, EntryTier, HeaderMap, HttpCaller,
+    IntoResponse, Json, NewTerm, Response, RowAffiliation, Serialize, State, StatusCode,
+    StoreError, ToSchema, MAX_JSON_BYTES,
 };
 use biorouter::dictation::history::{HistoryEntry, Surface};
 
