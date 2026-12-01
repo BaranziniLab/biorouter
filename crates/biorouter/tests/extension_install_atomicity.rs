@@ -903,10 +903,7 @@ async fn a_bundle_that_ships_its_lock_is_built_with_uv_sync_locked() {
     assert_eq!(report.state, InstallState::Installed, "{report:?}");
     assert_eq!(uv_calls_in(&fixture.install_dir()), ["sync --locked"]);
     let reported = serde_json::to_value(&report).unwrap();
-    assert!(
-        reported.get("dependenciesUnpinned").is_none(),
-        "{reported}"
-    );
+    assert!(reported.get("dependenciesUnpinned").is_none(), "{reported}");
 }
 
 /// OP-P0-11. A bundle that ships no `uv.lock` (BiorOffice's, as of
