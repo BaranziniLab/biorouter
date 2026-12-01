@@ -852,11 +852,17 @@ class RecorderCapture implements Capture {
 
   private readonly onRecorderError = (event: Event): void => {
     const error = (event as Event & { error?: unknown }).error ?? new Error('MediaRecorder failed');
+    this.failRecorder(error);
+    this.stopRecorder();
+  };
+
+  private failRecorder(error: unknown): void {
     this.recorderFailure = { error };
     this.ending.resolve('track-ended');
     this.rejectPendingStop?.(error);
-    this.cancel();
-  };
+    this.discardRecording();
+    stopTracks(this.stream);
+  }
 
   stop(): Promise<void> {
     if (this.stopping) return this.stopping;
@@ -886,7 +892,8 @@ class RecorderCapture implements Capture {
       try {
         this.recorder.stop();
       } catch (error) {
-        this.rejectPendingStop?.(error);
+        // The recorder already refused Stop. Release the device directly.
+        this.failRecorder(error);
       }
     })
       .then(() => {
@@ -906,16 +913,25 @@ class RecorderCapture implements Capture {
   }
 
   cancel(): void {
+    if (this.cancelled) return;
+    this.discardRecording();
+    this.ending.resolve('stopped');
+    this.stopRecorder();
+    stopTracks(this.stream);
+  }
+
+  private discardRecording(): void {
     this.cancelled = true;
     this.parts.length = 0;
     this.detachRecorderListeners();
-    this.ending.resolve('stopped');
+  }
+
+  private stopRecorder(): void {
     try {
       if (this.recorder.state !== 'inactive') this.recorder.stop();
     } catch {
       // Already stopped.
     }
-    stopTracks(this.stream);
   }
 
   private async decodeAndDeliver(): Promise<void> {

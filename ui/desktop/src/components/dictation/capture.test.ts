@@ -954,6 +954,56 @@ describe('the MediaRecorder fallback', () => {
     }
   );
 
+  it('releases the track when the recorder throws synchronously on Stop', async () => {
+    failAddModule = true;
+    const error = new Error('recorder refused Stop');
+    const stopRecorder = vi.fn(() => {
+      throw error;
+    });
+    const recorders: ThrowingRecorder[] = [];
+    class ThrowingRecorder extends EventTarget {
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+
+      constructor() {
+        super();
+        recorders.push(this);
+      }
+
+      start() {
+        this.state = 'recording';
+        queueMicrotask(() => this.dispatchEvent(new Event('start')));
+      }
+
+      stop = stopRecorder;
+    }
+    vi.stubGlobal('MediaRecorder', ThrowingRecorder);
+    const media = new FakeMediaStream();
+    getUserMedia.mockResolvedValueOnce(media);
+    const { options: opts, onLive, chunks } = options();
+    const capture = await startCapture(opts);
+    expect(capture.mode).toBe('recorder');
+    expect(onLive).toHaveBeenCalledOnce();
+    expect(media.tracks[0].readyState).toBe('live');
+
+    const ended = vi.fn();
+    void capture.ended.then(ended);
+    const stopping = capture.stop();
+    await expect(stopping).rejects.toBe(error);
+    expect(media.tracks[0].readyState).toBe('ended');
+    expect(ended).toHaveBeenCalledExactlyOnceWith('track-ended');
+
+    const [recorder] = recorders;
+    recorder.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob(['late']) }));
+    recorder.dispatchEvent(new Event('stop'));
+    recorder.dispatchEvent(new Event('error'));
+    capture.cancel();
+    expect(capture.stop()).toBe(stopping);
+    expect(stopRecorder).toHaveBeenCalledOnce();
+    expect(ended).toHaveBeenCalledOnce();
+    expect(chunks).toHaveLength(0);
+  });
+
   it('records when the worklet cannot load, then delivers 16 kHz chunks on stop', async () => {
     failAddModule = true;
     // jsdom's Blob has no arrayBuffer(); the browser's does.
