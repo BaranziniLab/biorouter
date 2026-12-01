@@ -11811,6 +11811,9 @@
           "400": {
             "description": "Invalid chat id"
           },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
           "403": {
             "description": "Chat out of reach"
           },
@@ -11878,6 +11881,9 @@
           },
           "400": {
             "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
           },
           "403": {
             "description": "Chat out of reach or no user proof"

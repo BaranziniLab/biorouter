@@ -17631,6 +17631,10 @@ export type GetSessionCompactionErrors = {
      */
     400: unknown;
     /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
      * Chat out of reach
      */
     403: unknown;
@@ -17680,6 +17684,10 @@ export type PutSessionCompactionErrors = {
      * Invalid request
      */
     400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
     /**
      * Chat out of reach or no user proof
      */
