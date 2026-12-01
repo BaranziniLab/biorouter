@@ -3976,6 +3976,18 @@ impl ExtensionManager {
         let keys: Vec<String> = extensions.keys().cloned().collect();
         let name = Self::resolve_extension_key(&keys, prefixed_name)?;
         let extension = extensions.get(name)?;
+        if super::session_confirmation::SESSION_APPROVAL_DISPATCH
+            .try_with(|()| ())
+            .is_ok()
+            && !(prefixed_name == super::session_confirmation::SKILL_SEARCH_TOOL
+                && extension.trusted_bundled
+                && resolve_bundled_extension("skills").is_some_and(|target| {
+                    target.key() == name && target.matches_config(&extension.config)
+                })
+                && extension.config.is_tool_available("searchSkills"))
+        {
+            return None;
+        }
         Some((
             name.to_string(),
             extension.get_client(),

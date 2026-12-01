@@ -146,6 +146,29 @@ pub async fn confirm_tool_action(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let (folder_request, authority) =
         confirmation_authority(state.as_ref(), &headers, &request).await?;
+    if request.action == "allow_session" && !folder_request {
+        super::session_reach::session_reach(state.session_manager(), &request.session_id, &headers)
+            .await
+            .map_err(|error| status_only(error.status))?;
+        let agent = state.peek_agent(&request.session_id).await;
+        let status = match agent {
+            Some(agent) => match agent
+                .approve_tool_for_session(
+                    &request.session_id,
+                    &request.id,
+                    request.principal_type,
+                    authority,
+                )
+                .await
+            {
+                ConfirmationOutcome::Delivered => "delivered",
+                ConfirmationOutcome::Unknown => "unknown",
+                ConfirmationOutcome::Unproven => "refused",
+            },
+            None => "unknown",
+        };
+        return Ok(Json(serde_json::json!({ "status": status })));
+    }
     let permission = match request.action.as_str() {
         "allow_session"
             if matches!(

@@ -1317,6 +1317,9 @@ async fn delete_session(
     let released =
         biorouter::pending_user_action::PendingUserActions::global().cancel_session(&session_id);
     biorouter::folder_access::FolderAccessManager::global().end_session(&session_id);
+    if let Some(agent) = state.peek_agent(&session_id).await {
+        agent.revoke_session_approvals(&session_id);
+    }
     // A job watch of a deleted chat must never check or resume anything.
     biorouter::agents::cancel_job_watches_for_session(&session_id);
     if released > 0 {
