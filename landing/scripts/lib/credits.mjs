@@ -7,9 +7,9 @@
 // under the registry's generation lock, and compares both in --check),
 // write-credits.mjs (writes the lines into baam.html), check-catalog.mjs (PV14)
 // and the browser test. No file system and no network: callers pass parsed
-// catalogs and page text. Every credit text comes from catalog-rules.mjs
+// catalogs and page text. Credit wording comes from catalog-rules.mjs
 // (creditLine, originSentence, CURATED_BY), the file biorouter-skills shares
-// verbatim, so the page, the app and the skills repository print the same words.
+// verbatim. An installed skill's fallback can also describe its earlier release.
 //
 // credits.json, version 1. registry.json cannot grow a field (registry v2 is
 // parsed with deny_unknown_fields by every daemon since v1.90.0), so credits
@@ -61,6 +61,7 @@ import {
 
 export const CREDITS_VERSION = 1;
 export const CREDITS_SOURCE = 'https://biorouter.ucsf.edu/baam';
+const MAX_CREDIT_TEXT_BYTES = 512; // The daemon and desktop readers drop longer lines.
 /** The two copies build-registry.mjs writes, relative to the repository root. Same bytes. */
 export const CREDITS_PATHS = Object.freeze([
   'landing/credits.json',
@@ -190,6 +191,24 @@ function extensionLinks(row) {
   return { licence_files: `https://github.com/${repo}/blob/${encodeURIComponent(tag)}/${encPath(notice)}`, record: null };
 }
 
+function entryCreditLine(row, catalog) {
+  const line = creditLine(row, { catalog });
+  if (catalog !== 'skills' || !row?.status?.startsWith('superseded_by:')) return line;
+  const prior = list(row.history).findLast((h) =>
+    text(h?.version) && h.version !== row.version && h.origin === 'adapted' &&
+    h.origin !== row.source?.origin && list(h.upstreams).length);
+  if (!prior) return line;
+
+  // Older installations can lack their own credit and version in SKILL.md.
+  const earlier = creditLine({ source: { origin: prior.origin, upstreams: prior.upstreams } }, { catalog });
+  const redirect = line.replace(/^./, (first) => first.toLowerCase());
+  const combined = `Redirect ${redirect} Version ${prior.version} was ${earlier.replace(/^Adapted/, 'adapted')}`;
+  if (new TextEncoder().encode(combined).length > MAX_CREDIT_TEXT_BYTES) {
+    throw new Error(`${row.id}: redirect credit exceeds ${MAX_CREDIT_TEXT_BYTES} bytes`);
+  }
+  return combined;
+}
+
 /** The credits entry of one row. `catalog` is "extensions" or "skills". */
 export function creditsEntry(row, catalog, { skillsCommit = null } = {}) {
   const src = row?.source ?? {};
@@ -197,7 +216,7 @@ export function creditsEntry(row, catalog, { skillsCommit = null } = {}) {
   return {
     status: row?.status ?? null,
     origin: src.origin ?? null,
-    line: creditLine(row, { catalog }),
+    line: entryCreditLine(row, catalog),
     summary: originSentence(row, { catalog }),
     licence: text(row?.licence),
     sources: list(src.upstreams).map(sourceEntry),
