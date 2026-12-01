@@ -2377,36 +2377,29 @@ mod tests {
             // effects say whether a chat exists and what it touched.
             (
                 dictionary_rs,
-                "async fn read_chat(",
+                "async fn read_chat_identity(",
                 "session_reach(",
-                "target_tier(",
-                "the chat's stored tier, which says whether it exists and is private",
+                "history_session_facts(",
+                "the stored chat's incarnation, tier and institutions",
             ),
             (
                 dictionary_rs,
-                "async fn read_chat(",
+                "async fn read_chat_identity(",
                 "session_reach(",
                 "live_model(",
                 "the live agent's bound model, which says whether the chat is private",
             ),
-            (
-                dictionary_rs,
-                "async fn read_chat(",
-                "session_reach(",
-                "history_session_facts(",
-                "the institutions whose connectors the chat touched",
-            ),
             // ── PR-15: a dictation stream into a chat (DD-29, DD-30) ──
             //
-            // The stream reads the chat only to decide its bias scope, and a refusal
-            // degrades to public terms with a byte identical answer; a tier or agent
-            // read before the gate would make that answer an existence oracle.
+            // The stream reads the chat to decide its bias scope and, if recorded, to
+            // stamp the history entry (DD-96). The facts read covers its stored tier,
+            // institutions and incarnation. A refusal degrades to public terms silently.
             (
                 dictation_rs,
                 "async fn stream_target(",
                 "session_reach(",
-                "target_tier(",
-                "the chat's stored tier, which says whether it exists and is private",
+                "history_session_facts(",
+                "the stored chat's incarnation, tier and institutions",
             ),
             (
                 dictation_rs,
@@ -2414,26 +2407,6 @@ mod tests {
                 "session_reach(",
                 "peek_agent(",
                 "the live agent's bound model, which says whether the chat is private",
-            ),
-            // ── DD-96: the history entry a stream into a chat is stamped with ──
-            //
-            // A recorded stream also reads the institutions the chat touched, for a
-            // private entry's stamp (P-16), and the chat's incarnation, so a reissued id
-            // never links the entry to another chat. Either read before the gate would let
-            // the entry's tier or link say whether a chat exists and what it touched.
-            (
-                dictation_rs,
-                "async fn stream_target(",
-                "session_reach(",
-                "session_affiliations(",
-                "the institutions whose connectors the chat touched",
-            ),
-            (
-                dictation_rs,
-                "async fn stream_target(",
-                "session_reach(",
-                "history_session_facts(",
-                "the incarnation of the chat now holding the id, which says whether it exists",
             ),
             (
                 reply_rs,
@@ -2735,6 +2708,15 @@ mod tests {
             );
         }
 
+        // The legacy dictionary path must delegate before touching session data itself.
+        let (_, legacy_read) = body_of(dictionary_rs, "async fn read_chat(")
+            .split_once('{')
+            .expect("the legacy dictionary reader has a body");
+        assert_eq!(
+            legacy_read.trim(),
+            "read_chat_identity(state, session_id, headers, None).await"
+        );
+
         // The OVER-READ controls, so the scan is provably not vacuous: a handler
         // in each file whose body does not name the gate must come back without
         // it, or `body_of` is over-reading past a function end and every
@@ -2774,6 +2756,7 @@ mod tests {
             (session_rs, "pub fn routes("),
             (agent_rs, "async fn agent_remove_extension"),
             (agent_rs, "async fn update_agent_provider"),
+            (dictionary_rs, "async fn read_chat("),
             // BOTH sides in the two files this sweep added, for the same reason:
             // `system_info` sits before `diagnostics` and `routes` after it,
             // `bus_lag_resync_frame` before `observe_session_events` and `routes`

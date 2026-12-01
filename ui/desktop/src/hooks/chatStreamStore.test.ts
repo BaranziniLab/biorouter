@@ -579,9 +579,10 @@ describe('ChatStreamRegistry', () => {
   it('pins the public browser subagent observer and stops reconnecting after the linked row changes', async () => {
     const marker = document.documentElement.dataset.biorouterSurface;
     document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+    const id = 'history-child';
+    const controller = new ChatStreamRegistry().getController(id);
+    const observed = createControlledStream();
     try {
-      const id = 'history-child';
-      const controller = new ChatStreamRegistry().getController(id);
       vi.mocked(getDictationHistoryChat).mockResolvedValue({
         data: {
           session: { ...session(id), session_type: 'sub_agent', privacy_tier: 'Public' },
@@ -589,20 +590,29 @@ describe('ChatStreamRegistry', () => {
           initializing: false,
         },
       } as never);
-      vi.mocked(observeSessionEvents).mockResolvedValue({
-        stream: { [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true }) }) },
-      } as never);
+      vi.mocked(observeSessionEvents).mockResolvedValue({ stream: observed.stream } as never);
       expect(await controller.openHistoryEntry('dch_child', () => true)).toBe(true);
       await controller.loadSession();
       expect(controller.getSnapshot().session?.session_type).toBe('sub_agent');
-      expect(observeSessionEvents).toHaveBeenCalledWith(
-        expect.objectContaining({ headers: expect.objectContaining({ 'x-biorouter-session-incarnation': '17' }) })
+      await vi.waitFor(() =>
+        expect(observeSessionEvents).toHaveBeenCalledWith(
+          expect.objectContaining({
+            path: { session_id: id },
+            headers: expect.objectContaining({ 'x-biorouter-session-incarnation': '17' }),
+          })
+        )
       );
-      vi.mocked(getDictationHistoryChat).mockRejectedValue(new Error('404'));
+      vi.mocked(getDictationHistoryChat).mockClear().mockRejectedValue(new Error('404'));
+      observed.close();
       await vi.advanceTimersByTimeAsync(15_000);
+      expect(getDictationHistoryChat).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ path: { id: 'dch_child' }, query: { metadata_only: true } })
+      );
       expect(observeSessionEvents).toHaveBeenCalledOnce();
       expect(resumeAgent).not.toHaveBeenCalled();
     } finally {
+      controller.stopObserving();
+      observed.close();
       if (marker === undefined) delete document.documentElement.dataset.biorouterSurface;
       else document.documentElement.dataset.biorouterSurface = marker;
     }
@@ -625,13 +635,15 @@ describe('ChatStreamRegistry', () => {
     const controller = registry.getController(sessionId);
     await controller.loadSession();
 
-    expect(controller.getSnapshot()).toMatchObject({
-      session: { id: sessionId },
-      turnError: {
-        code: 'provider_restore_failed',
-        scope: 'session',
-      },
-    });
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot()).toMatchObject({
+        session: { id: sessionId },
+        turnError: {
+          code: 'provider_restore_failed',
+          scope: 'session',
+        },
+      })
+    );
     expect(controller.getSnapshot().sessionLoadError).toBeUndefined();
   });
 
@@ -1105,16 +1117,27 @@ describe('ChatStreamRegistry', () => {
     const first = createControlledStream();
     const second = createControlledStream();
 
-    vi.mocked(resumeAgent)
-      .mockResolvedValueOnce({ data: { session: session('s1') } } as never)
-      .mockResolvedValueOnce({ data: { session: session('s2') } } as never);
-    vi.mocked(reply)
-      .mockResolvedValueOnce({ stream: first.stream } as never)
-      .mockResolvedValueOnce({ stream: second.stream } as never);
+    const streams = new Map([
+      ['s1', first],
+      ['s2', second],
+    ]);
+    vi.mocked(resumeAgent).mockImplementation(
+      async ({ body }) => ({ data: { session: session(body.session_id) } }) as never
+    );
+    vi.mocked(reply).mockImplementation(
+      async ({ body }) => ({ stream: streams.get(body.session_id)?.stream }) as never
+    );
 
-    const firstSubmit = registry.getController('s1').handleSubmit('first');
-    const secondSubmit = registry.getController('s2').handleSubmit('second');
-    await flush();
+    const firstController = registry.getController('s1');
+    const secondController = registry.getController('s2');
+    const firstSubmit = firstController.handleSubmit('first');
+    const secondSubmit = secondController.handleSubmit('second');
+    await vi.waitFor(() =>
+      expect(vi.mocked(reply).mock.calls.map(([request]) => request.body.session_id).sort()).toEqual([
+        's1',
+        's2',
+      ])
+    );
 
     first.push({
       type: 'Message',
@@ -1126,7 +1149,14 @@ describe('ChatStreamRegistry', () => {
       message: assistantMessage('a2', 'second running'),
       token_state: tokenState,
     });
-    await flush();
+    await vi.waitFor(() => {
+      expect(firstController.getSnapshot().messages).toContainEqual(
+        expect.objectContaining({ id: 'a1' })
+      );
+      expect(secondController.getSnapshot().messages).toContainEqual(
+        expect.objectContaining({ id: 'a2' })
+      );
+    });
 
     expect(
       registry
@@ -3039,7 +3069,7 @@ describe('ChatStreamRegistry — progressive loading', () => {
     const first = registry.getController('cached-1');
     await first.loadSession();
     releaseAgent();
-    await flush();
+    await vi.waitFor(() => expect(first.getSnapshot().agentReady).toBe(true));
     vi.mocked(resumeAgent).mockClear();
 
     // ...then reach the session through a brand new controller, which takes the
@@ -3049,15 +3079,21 @@ describe('ChatStreamRegistry — progressive loading', () => {
     const fresh = new ChatStreamRegistry().getController('cached-1');
     await fresh.loadSession();
 
-    const agentCalls = vi
-      .mocked(resumeAgent)
-      .mock.calls.filter(
-        (c) =>
-          (c[0] as { body: { load_model_and_extensions: boolean } }).body.load_model_and_extensions
+    try {
+      await vi.waitFor(() =>
+        expect(resumeAgent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            body: expect.objectContaining({
+              session_id: 'cached-1',
+              load_model_and_extensions: true,
+            }),
+          })
+        )
       );
-    expect(agentCalls.length).toBeGreaterThan(0);
-    release2();
-    await flush();
+    } finally {
+      release2();
+    }
+    await vi.waitFor(() => expect(fresh.getSnapshot().agentReady).toBe(true));
   });
 
   it('only loads the agent once, however many callers ask', async () => {
@@ -3222,20 +3258,27 @@ describe('ChatStreamRegistry turn timestamps', () => {
     vi.mocked(reply).mockResolvedValue({ stream: controlled.stream } as never);
 
     const controller = registry.getController('ts4');
-    void controller.handleSubmit('go');
-    await vi.advanceTimersByTimeAsync(0);
-    await flush();
+    const submit = controller.handleSubmit('go');
+    await vi.waitFor(() => expect(reply).toHaveBeenCalledOnce());
+    const turnId = vi.mocked(reply).mock.calls[0][0].body.turn_id;
+    expect(turnId).toEqual(expect.any(String));
 
     controlled.push({
       type: 'Message',
       message: assistantMessage('m1', 'working'),
       token_state: tokenState,
     } as MessageEvent);
-    await flush();
-    expect(controller.getSnapshot().lastMessageAt).toBeTypeOf('number');
+    await vi.waitFor(() => expect(controller.getSnapshot().lastMessageAt).toBeTypeOf('number'));
+    expect(controller.getSnapshot().turnStartedAt).toBeTypeOf('number');
 
-    controller.stopStreaming();
-    await flush();
+    await expect(controller.stopStreaming()).resolves.toBe(true);
+    expect(cancelTurn).toHaveBeenCalledOnce();
+    expect(vi.mocked(cancelTurn).mock.calls[0][0].body).toEqual({
+      session_id: 'ts4',
+      expected_turn_id: turnId,
+      wait_for_idle: true,
+      continuation_pending: false,
+    });
 
     const snapshot = controller.getSnapshot();
     expect(snapshot.chatState).toBe(ChatState.Idle);
@@ -3243,6 +3286,7 @@ describe('ChatStreamRegistry turn timestamps', () => {
     expect(snapshot.lastMessageAt).toBeUndefined();
 
     controlled.close();
+    await submit;
   });
 
   it('does not stamp lastMessageAt when replaying a saved session', async () => {

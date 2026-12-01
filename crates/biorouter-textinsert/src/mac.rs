@@ -887,7 +887,10 @@ mod tests {
             );
             assert_eq!(desk.text().as_deref(), Some("original fixture"));
             assert!(desk.posts.borrow().is_empty());
-            assert_eq!(replies, vec![refused_line(1, Refusal::Failed)]);
+            assert_eq!(
+                replies,
+                vec![serde_json::json!({"id":1,"type":"refused","reason":"failed"})]
+            );
         });
     }
 
