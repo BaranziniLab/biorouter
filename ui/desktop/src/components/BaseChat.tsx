@@ -2971,6 +2971,7 @@ function BaseChatContent({
     [
       transcriptMessages,
       sessionId,
+      sessionIncarnation,
       toolCallNotifications,
       chatState,
       turnStartedAt,
