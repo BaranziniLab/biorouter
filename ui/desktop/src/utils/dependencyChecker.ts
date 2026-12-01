@@ -49,6 +49,7 @@ export interface DependencyEvent {
     | 'recheck-results';
   dep?: string;
   deps?: DependencyInfo[];
+  manual?: boolean;
   output?: string;
   error?: string;
   installed?: boolean;
@@ -814,8 +815,8 @@ export function registerDependencyIpcHandlers(): void {
 
 // ─── Startup orchestrator ─────────────────────────────────────────────────────
 
-function broadcastResults(deps: DependencyInfo[]): void {
-  const payload: DependencyEvent = { type: 'check-results', deps };
+function broadcastResults(deps: DependencyInfo[], manual = false): void {
+  const payload: DependencyEvent = { type: 'check-results', deps, manual };
   BrowserWindow.getAllWindows().forEach((win) => {
     if (!win.isDestroyed()) win.webContents.send('dependency-event', payload);
   });
@@ -854,7 +855,7 @@ export function setupDependencyChecker(delayMs = 4000): void {
 export function triggerDependencyCheck(): void {
   void (async () => {
     try {
-      broadcastResults(await checkAllDependencies({ force: true }));
+      broadcastResults(await checkAllDependencies({ force: true }), true);
     } catch (err) {
       log.error('[DependencyChecker] manual check error:', err);
     }

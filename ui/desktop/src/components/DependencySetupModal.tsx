@@ -9,7 +9,7 @@
  * again (user may have installed things in the meantime).
  */
 
-import { useState, useEffect, useRef, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
 import { Button } from './ui/button';
 import { Spinner } from './ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
@@ -21,6 +21,7 @@ import type { DependencyInfo, DependencyEvent } from '../utils/dependencyChecker
 import { ModalShell } from './ModalShell';
 import { launchDependencyDebugSession } from '../utils/launchDependencyDebug';
 import { fitsInfoTip } from '../utils/proseFold';
+import { isDictationRunning, subscribeDictationRunning } from './dictation/dictationSession';
 
 type InstallState = 'idle' | 'running' | 'done' | 'error' | 'installed';
 
@@ -140,9 +141,43 @@ function HelpTooltip({ help, children }: { help: string; children: ReactElement 
   );
 }
 
+type CliStatus = {
+  bundled: string | null;
+  onPath: boolean;
+  pathLocation: string | null;
+  bundledVersion: string | null;
+  pathVersion: string | null;
+  needsUpdate: boolean;
+  brokenOnPath: boolean;
+};
+
+const cliNeedsAttention = (s: CliStatus | null): boolean =>
+  !!s && !!s.bundled && (!s.onPath || s.needsUpdate || s.brokenOnPath);
+
+const cliDismissKey = (s: CliStatus): string =>
+  `cli-update-dismissed:${s.pathVersion ?? 'none'}->${s.bundledVersion ?? 'unknown'}`;
+
+function canPromptForCli(s: CliStatus): boolean {
+  return (
+    cliNeedsAttention(s) &&
+    !sessionStorage.getItem('cli-install-dismissed') &&
+    !localStorage.getItem(cliDismissKey(s))
+  );
+}
+
+function missingDependencyRows(deps: DependencyInfo[]): DepState[] {
+  // A timed-out probe established nothing about whether the tool is installed.
+  return deps
+    .filter((info) => !info.installed && !info.timedOut)
+    .map((info) => ({ info, installState: 'idle', output: '', errorMsg: '' }));
+}
+
 export default function DependencySetupModal() {
   const [deps, setDeps] = useState<DepState[]>([]);
   const [visible, setVisible] = useState(false);
+  const dictating = useSyncExternalStore(subscribeDictationRunning, isDictationRunning);
+  const pendingDeps = useRef<DepState[] | null>(null);
+  const pendingCli = useRef<CliStatus | null>(null);
   const outputRefs = useRef<Record<string, HTMLDivElement | null>>({});
   // `dep:install` returns as soon as the child is SPAWNED — completion arrives
   // later as a push event. "Install all" has to wait on the event, or every
@@ -172,31 +207,32 @@ export default function DependencySetupModal() {
   }, []);
 
   // Biorouter CLI install state (the bundled `biorouter` onto PATH).
-  type CliStatus = {
-    bundled: string | null;
-    onPath: boolean;
-    pathLocation: string | null;
-    bundledVersion: string | null;
-    pathVersion: string | null;
-    needsUpdate: boolean;
-    brokenOnPath: boolean;
-  };
   const [cli, setCli] = useState<CliStatus | null>(null);
   const [cliState, setCliState] = useState<InstallState>('idle');
   const [cliOutput, setCliOutput] = useState('');
   const [cliError, setCliError] = useState('');
   const [cliCommand, setCliCommand] = useState<string | undefined>(undefined);
 
-  // Whether a given status warrants showing the card: not installed at all, a
-  // stale (older) install after an app upgrade, or a broken/dangling entry.
-  const cliNeedsAttention = (s: CliStatus | null): boolean =>
-    !!s && !!s.bundled && (!s.onPath || s.needsUpdate || s.brokenOnPath);
+  const showPendingPrompts = useCallback(() => {
+    if (isDictationRunning()) return;
+    const missing = pendingDeps.current;
+    pendingDeps.current = null;
+    if (missing?.length) {
+      setDeps(missing);
+      setVisible(true);
+    }
+    const status = pendingCli.current;
+    pendingCli.current = null;
+    if (status && canPromptForCli(status)) {
+      setCli(status);
+      setVisible(true);
+    }
+  }, []);
 
-  // Dismissing a specific version-pair upgrade prompt persists across app
-  // launches (localStorage) — a *new* app version prompts again, and the
-  // toolbar CLI button can always re-open the card explicitly.
-  const cliDismissKey = (s: CliStatus | null): string =>
-    `cli-update-dismissed:${s?.pathVersion ?? 'none'}->${s?.bundledVersion ?? 'unknown'}`;
+  // A startup dialog takes pointer events away from the composer, including Stop.
+  useEffect(() => {
+    if (!dictating) showPendingPrompts();
+  }, [dictating, showPendingPrompts]);
 
   // On startup, offer to install/upgrade the CLI if it isn't callable from a
   // terminal or is older than what this app ships (once per launch).
@@ -205,22 +241,15 @@ export default function DependencySetupModal() {
     window.electron
       .cliStatus()
       .then((s) => {
-        if (cancelled || !s) return;
-        if (
-          cliNeedsAttention(s) &&
-          !sessionStorage.getItem('cli-install-dismissed') &&
-          !localStorage.getItem(cliDismissKey(s))
-        ) {
-          setCli(s);
-          setVisible(true);
-        }
+        if (cancelled || !s || !cliNeedsAttention(s)) return;
+        pendingCli.current = s;
+        showPendingPrompts();
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [showPendingPrompts]);
 
   // The toolbar CLI button dispatches this event when the CLI isn't installed
   // (or is stale) — re-open the modal with the install/update card even if it
@@ -232,6 +261,7 @@ export default function DependencySetupModal() {
         .then((s) => {
           if (!s) return;
           if (cliNeedsAttention(s)) {
+            pendingCli.current = null;
             setCli(s);
             setCliState('idle');
             setVisible(true);
@@ -241,7 +271,6 @@ export default function DependencySetupModal() {
     };
     window.addEventListener('biorouter:open-cli-install', handler);
     return () => window.removeEventListener('biorouter:open-cli-install', handler);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleInstallCli = async () => {
@@ -302,19 +331,17 @@ export default function DependencySetupModal() {
     const handler = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => {
       const payload = args[0] as DependencyEvent;
       if (payload.type === 'check-results' && payload.deps) {
-        // Never prompt to install something whose check merely timed out: the
-        // probe established nothing, and offering an install asserts absence.
-        const missing = payload.deps.filter((d) => !d.installed && !d.timedOut);
-        if (missing.length === 0) return;
-        setDeps(
-          missing.map((info) => ({
-            info,
-            installState: 'idle' as InstallState,
-            output: '',
-            errorMsg: '',
-          }))
-        );
-        setVisible(true);
+        const missing = missingDependencyRows(payload.deps);
+        if (!payload.manual) {
+          pendingDeps.current = missing;
+          showPendingPrompts();
+        } else {
+          pendingDeps.current = null;
+          if (missing.length > 0) {
+            setDeps(missing);
+            setVisible(true);
+          }
+        }
       }
 
       if (payload.type === 'install-start' && payload.dep) {
@@ -377,7 +404,7 @@ export default function DependencySetupModal() {
     };
 
     return window.electron.on('dependency-event', handler);
-  }, []);
+  }, [showPendingPrompts]);
 
   // Auto-dismiss when all are installed
   useEffect(() => {
@@ -507,7 +534,7 @@ export default function DependencySetupModal() {
   const handleDismiss = () => {
     if (isBusy) return;
     sessionStorage.setItem('cli-install-dismissed', '1');
-    if (cliIsUpdate) localStorage.setItem(cliDismissKey(cli), '1');
+    if (cli && cliIsUpdate) localStorage.setItem(cliDismissKey(cli), '1');
     setVisible(false);
   };
 
