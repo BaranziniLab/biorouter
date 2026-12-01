@@ -34122,9 +34122,8 @@ mod mid_turn_compaction_tests {
         Files: rows.csv.\nErrors: none.\nPending Tasks: report the count.\n\
         Current Work: counting.";
 
-    /// One long reply: the first request makes a tool call and reports a
-    /// context far over the 200k ceiling; the summarizer answers with a usable
-    /// summary; the request after it answers in text.
+    /// The first request makes a tool call and reports usage above the 80% threshold.
+    /// The summarizer returns a usable summary. The next request answers in text.
     struct LongReplyProvider {
         calls: Arc<AtomicUsize>,
         requests: Arc<std::sync::Mutex<Vec<Vec<Message>>>>,
