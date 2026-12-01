@@ -497,8 +497,11 @@ fn nul_separated_values(text: &str, spans: &mut Vec<(usize, usize, &'static str)
         let pair = if start == 0 {
             let mut offset = 0;
             field.split_inclusive('\n').find_map(|line| {
-                let value =
-                    nul_secret_pair(line).map(|value| &field[offset + line.len() - value.len()..]);
+                let value = nul_secret_pair(line).map(|value| {
+                    field
+                        .get(offset + line.len() - value.len()..)
+                        .expect("the value starts within the current field line")
+                });
                 offset += line.len();
                 value
             })
