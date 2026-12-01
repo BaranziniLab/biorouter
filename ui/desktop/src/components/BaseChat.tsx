@@ -1835,6 +1835,7 @@ function BaseChatContent({
 
   const {
     session,
+    sessionIncarnation,
     messages,
     chatState,
     setChatState,
@@ -2936,6 +2937,7 @@ function BaseChatContent({
     () => (
       <FolderRequesterContext.Provider value={folderRequester}>
         <ProgressiveMessageList
+          sessionIncarnation={sessionIncarnation}
           messages={transcriptMessages}
           chat={{ sessionId }}
           toolCallNotifications={toolCallNotifications}
@@ -2969,6 +2971,7 @@ function BaseChatContent({
     [
       transcriptMessages,
       sessionId,
+      sessionIncarnation,
       toolCallNotifications,
       chatState,
       turnStartedAt,
@@ -3087,6 +3090,7 @@ function BaseChatContent({
         )}
         <PendingChatModelContext.Provider value={pendingChatModelScope}>
           <ChatInput
+            sessionIncarnation={sessionIncarnation}
             sessionId={sessionId}
             // The chat stream's own copy of the row, which the reply stream keeps
             // current from turn START. `ChatInput` still reads the tier itself for

@@ -56,6 +56,7 @@ const STUBS: Record<string, string> = {
   ConfigContext: `
     export const useConfig = () => ({
       getProviders: async () => [],
+      providersList: [],
       read: async () => '',
       upsert: async () => {},
     });

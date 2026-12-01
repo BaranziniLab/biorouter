@@ -2,24 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/**
- * F-13: the desktop is the THIRD installer of a `.brxt` bundle, and the name it
- * is handed is the bundle's own `manifest.name` — so the archive names the
- * directory it is written into.
- *
- * A bundle declaring `"name": "../../evil"` therefore escapes the extensions
- * root unless every installer refuses it. The Rust transaction refuses it
- * (`extension_install::brxt::validate_extension_name`) and so does
- * `routes::shell`; this asserts the desktop's copy has not drifted or been
- * deleted.
- *
- * ⚠ Asserted against `main.ts` as SOURCE TEXT, following
- * `workspaceChannelCsp.test.ts`. The handler is an Electron main-process IPC
- * registration: importing it would start the app, and there is no seam to call
- * the check through. A source assertion is weaker than an executed one and is
- * chosen deliberately over no assertion at all — a validation that is silently
- * removed is exactly the change this is here to notice.
- */
 const MAIN_TS = readFileSync(join(__dirname, 'main.ts'), 'utf8');
 
 /** The body of one `ipcMain.handle('<channel>', …)` registration. */
@@ -30,41 +12,26 @@ function handlerBody(channel: string): string {
   return MAIN_TS.slice(start, start + 4000);
 }
 
-describe('brxt:install rejects a bundle that names its own directory unsafely', () => {
-  const body = handlerBody('brxt:install');
-
-  it('refuses an empty name, a traversal, and a separator', () => {
-    // Catches deleting the guard outright — the shape that lets
-    // `"name": "../../evil"` out of the extensions root.
-    expect(body).toMatch(/!extensionName/);
-    expect(body).toMatch(/\/\[\/\\\\\]\/\.test\(extensionName\)/);
-    expect(body).toMatch(/extensionName === '\.\.'/);
-    expect(body).toMatch(/extensionName === '\.'/);
+describe('package operations use the selected window daemon', () => {
+  it('uploads the selected bytes and reviewed identity without supplying a workstation path', () => {
+    const install = handlerBody('brxt:install').split("ipcMain.handle('brxt:uninstall'")[0];
+    expect(install).toContain('biorouterdClients.get(owner.id)');
+    expect(install).toContain('readBoundedFile(request.filePath');
+    expect(install).toMatch(
+      /postPackageBytes\(\s*client,\s*'\/headless\/brxt\/upload-install',\s*bytes,/
+    );
+    expect(install).toMatch(/reviewedBrxt\.verify\(\s*event\.sender,\s*client,/);
+    expect(install).toContain('reviewedManifest');
+    expect(install).not.toContain('installCheckedZip');
   });
 
-  it('checks the name before it is joined onto a path', () => {
-    // Catches a guard that is present but runs too late: validating after the
-    // join has already resolved the traversal is validation of the wrong value.
-    const guard = body.search(/extensionName === '\.\.'/);
-    const join = body.search(/path\.join\(/);
-    expect(guard).toBeGreaterThan(-1);
-    if (join > -1) {
-      expect(guard).toBeLessThan(join);
-    }
-  });
-
-  it('also confines the resolved directory to the extensions root', () => {
-    // Defence in depth: the name check is a denylist of shapes, and this is the
-    // property that actually matters. Catches removing the containment check on
-    // the grounds that the name check "already covers it".
-    expect(body).toMatch(/startsWith\(/);
-  });
-
-  it('is mirrored by the uninstall handler on the same string', () => {
-    // Catches fixing one direction only: a name that cannot be installed but
-    // can be uninstalled is a deletion primitive pointed anywhere on disk.
+  it('sends removal with the same window daemon’s user action proof', () => {
     const uninstall = handlerBody('brxt:uninstall');
-    expect(uninstall).toMatch(/extensionName === '\.\.'/);
-    expect(uninstall).toMatch(/\/\[\/\\\\\]\/\.test\(extensionName\)/);
+    expect(uninstall).toContain('biorouterdClients.get(owner.id)');
+    expect(uninstall).toContain("attachedDaemonKey(windowDaemons, owner.id, 'userActionKey'");
+    expect(uninstall.indexOf('if (!proof)')).toBeGreaterThan(-1);
+    expect(uninstall.indexOf('if (!proof)')).toBeLessThan(uninstall.indexOf('client.post'));
+    expect(uninstall).toContain("headers: { 'X-User-Action': proof }");
+    expect(uninstall).toContain("url: '/headless/brxt/uninstall'");
   });
 });

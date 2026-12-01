@@ -67,6 +67,7 @@ const bottomGap = (scroller: HTMLElement) =>
   scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 
 interface ProgressiveMessageListProps {
+  sessionIncarnation?: string;
   messages: Message[];
   chat: Pick<ChatType, 'sessionId'>;
   toolCallNotifications?: Map<string, NotificationEvent[]>; // Make optional
@@ -125,6 +126,7 @@ interface ProgressiveMessageListProps {
 }
 
 export default function ProgressiveMessageList({
+  sessionIncarnation,
   messages: storedMessages,
   chat,
   toolCallNotifications = new Map(),
@@ -470,6 +472,7 @@ export default function ProgressiveMessageList({
             {isUser ? (
               !isToolResponseOnly(message) && (
                 <UserMessage
+                  sessionIncarnation={sessionIncarnation}
                   message={message}
                   onMessageUpdate={recoveryIds.has(message.id) ? undefined : onMessageUpdate}
                   deliveryUnconfirmed={recoveryIds.has(message.id)}
@@ -507,6 +510,7 @@ export default function ProgressiveMessageList({
     shownTo,
     renderMessage,
     isUserMessage,
+    sessionIncarnation,
     chat,
     toolCallNotifications,
     isStreamingMessage,

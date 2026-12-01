@@ -136,7 +136,8 @@ describe('conversation-scoped reasoning in actual reply requests', () => {
     const sending = controller.handleSubmit('Submitted before loading completed');
     setReasoningEffort(sessionReasoningScope(SID), 'deep');
     await act(async () => {
-      await Promise.resolve();
+      await vi.waitFor(() => expect(resumeAgent).toHaveBeenCalledTimes(1));
+      expect(reply).not.toHaveBeenCalled();
       finishResume({ data: { session: session(SID) } });
       await sending;
     });

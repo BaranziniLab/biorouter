@@ -9,7 +9,7 @@ use biorouter::agents::{extension::Envs, ExtensionConfig};
 use biorouter::config::declarative_providers::{create_custom_provider, remove_custom_provider};
 use biorouter::config::extensions::{
     get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    name_to_key, remove_extension, set_extension, set_extension_enabled,
+    name_to_key, set_extension, set_extension_enabled,
 };
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionLevel;
@@ -99,6 +99,9 @@ const SECRET_PROMPT_NEEDS_A_TERMINAL: &str =
 /// slow provider leaves the saved settings exactly as they were. The provider
 /// and model choice is not changed.
 pub async fn handle_configure_provider_secret(provider: String) -> anyhow::Result<()> {
+    if biorouter::providers::provider_profiles::parse_profile_selector(&provider)?.is_some() {
+        anyhow::bail!("Use `biorouter models profile set {provider}` to update a named profile.");
+    }
     if super::needs_terminal::in_agent_shell() {
         super::needs_terminal::require(false, SECRET_ENTRY_IS_A_PERSONS)?;
     }
@@ -259,7 +262,9 @@ fn prompt_for_secret_settings(
 ///
 /// ⚠ A pipe whose writer never closes it is waited for: the bound is on size,
 /// not time.
-fn read_secret_input(input: impl std::io::Read) -> anyhow::Result<zeroize::Zeroizing<Vec<u8>>> {
+pub(crate) fn read_secret_input(
+    input: impl std::io::Read,
+) -> anyhow::Result<zeroize::Zeroizing<Vec<u8>>> {
     use std::io::Read;
     let mut bytes = zeroize::Zeroizing::new(Vec::new());
     input
@@ -796,7 +801,7 @@ async fn handle_existing_config() -> anyhow::Result<()> {
     match action {
         "toggle" => toggle_extensions_dialog(),
         "add" => configure_extensions_dialog(),
-        "remove" => remove_extension_dialog(),
+        "remove" => remove_extension_dialog().await,
         "settings" => configure_settings_dialog().await,
         "providers" => configure_provider_dialog().await.map(|_| ()),
         "custom_providers" => configure_custom_provider_dialog(),
@@ -1577,6 +1582,9 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
     // reads it while they can still pick something else — and unconditionally on
     // the master privacy switch, which turns off enforcement and not the truth.
     print_non_private_model_disclosure(provider_meta)?;
+    if biorouter::providers::provider_profiles::parse_profile_selector(provider_name)?.is_some() {
+        return configure_saved_profile(config, provider_meta).await;
+    }
 
     // W2-PRV-2: before the first write, so a key the provider refuses below
     // never replaces the one that worked. Typed values are no longer written
@@ -1860,6 +1868,37 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
             Ok(false)
         }
     }
+}
+
+async fn configure_saved_profile(
+    config: &Config,
+    metadata: &biorouter::providers::base::ProviderMetadata,
+) -> anyhow::Result<bool> {
+    let current_model = config
+        .get_biorouter_provider()
+        .ok()
+        .filter(|provider| provider == &metadata.name)
+        .and_then(|_| config.get_biorouter_model().ok());
+    let provider = create(&metadata.name, ModelConfig::new(&metadata.default_model)?).await?;
+    let models = provider.fetch_recommended_models().await?;
+    let model = match models {
+        Some(models) if !models.is_empty() => {
+            select_model_from_list(&models, metadata, current_model.as_deref())?
+        }
+        _ => prompt_for_unlisted_provider_model(
+            metadata,
+            current_model.as_deref(),
+            "Enter a model from that provider:",
+            &metadata.default_model,
+        )?,
+    };
+    let toolshim_enabled = std::env::var("BIOROUTER_TOOLSHIM")
+        .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    let toolshim_model = std::env::var("BIOROUTER_TOOLSHIM_OLLAMA_MODEL").ok();
+    test_provider_configuration(&metadata.name, &model, toolshim_enabled, toolshim_model).await?;
+    config.set_biorouter_provider_and_model(&metadata.name, &model)?;
+    print_config_file_saved()?;
+    Ok(true)
 }
 
 /// Configure capabilities and extensions that can be used with biorouter.
@@ -2201,12 +2240,12 @@ pub fn configure_extensions_dialog() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn remove_extension_dialog() -> anyhow::Result<()> {
+pub async fn remove_extension_dialog() -> anyhow::Result<()> {
     for warning in biorouter::config::get_warnings() {
         eprintln!("{}", style(format!("Warning: {}", warning)).yellow());
     }
 
-    let extensions = get_all_extensions();
+    let (extensions, selectors) = biorouter::config::extensions::management_inventory();
 
     // Create a list of extension names and their enabled status
     let mut extension_status: Vec<(String, bool)> = extensions
@@ -2251,8 +2290,16 @@ pub fn remove_extension_dialog() -> anyhow::Result<()> {
         .interact()?;
 
     for name in selected {
-        remove_extension(&name_to_key(name));
-        PermissionManager::instance().remove_extension(&name_to_key(name));
+        let stored = selectors.get(name).unwrap_or(name);
+        anyhow::ensure!(
+            biorouter::extension_install::removal::remove_configured_extension(
+                stored,
+                &biorouter::session::SessionManager::instance(),
+                false
+            )
+            .await?,
+            "The extension configuration changed before removal"
+        );
         cliclack::outro(format!("Removed {} extension", style(name).green()))?;
     }
 

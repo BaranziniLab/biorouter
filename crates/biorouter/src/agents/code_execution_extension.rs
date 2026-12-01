@@ -5857,10 +5857,20 @@ mod tests {
                     && cut_at + token.len() > MAX_TOOL_CALL_RECORD_TEXT_BYTES,
                 "the fixture must straddle the cut"
             );
-            let kept = record_args(&args);
-            assert!(kept.len() <= MAX_TOOL_CALL_RECORD_TEXT_BYTES + '…'.len_utf8());
-            assert!(!kept.contains("sk-ant-A1b"), "split at {split_at}: {kept}");
-            assert!(!kept.contains("A1b2C3d4"), "split at {split_at}: {kept}");
+            for record in [
+                ToolCallRecord::ok("fixture__describe", &args, 0),
+                ToolCallRecord::failed(
+                    "fixture__describe",
+                    &args,
+                    Some("fixture error"),
+                    "tool_failure",
+                ),
+            ] {
+                let kept = record.args;
+                assert!(kept.len() <= MAX_TOOL_CALL_RECORD_TEXT_BYTES + '…'.len_utf8());
+                assert!(!kept.contains("sk-ant-A1b"), "split at {split_at}: {kept}");
+                assert!(!kept.contains("A1b2C3d4"), "split at {split_at}: {kept}");
+            }
         }
 
         let secret = "q9w8e7r6t5y4u3i2o1p0";
@@ -5868,16 +5878,32 @@ mod tests {
             "command": format!("echo start\nexport DEPLOY_TOKEN={secret}\nrun")
         })
         .to_string();
-        assert!(
-            crate::guardrails::secret_output::redact_text(&args).is_none(),
-            "the text form alone does not see it, which is why the strings are read too"
-        );
         let kept = record_args(&args);
         assert!(!kept.contains(secret), "{kept}");
         assert!(kept.contains("echo start"), "{kept}");
 
         let plain = serde_json::json!({ "command": "ls -la" }).to_string();
         assert_eq!(record_args(&plain), plain);
+    }
+
+    #[test]
+    fn every_nested_record_string_is_checked() {
+        let mut value = serde_json::json!({
+            "rows": ["sample marker", {"labels": ["left", "sample marker", "right"]}],
+            "title": "sample marker",
+            "count": 4,
+        });
+        let withhold = |text: &str| (text == "sample marker").then(|| "withheld".to_owned());
+        assert!(withhold_strings(&mut value, &withhold));
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "rows": ["withheld", {"labels": ["left", "withheld", "right"]}],
+                "title": "withheld",
+                "count": 4,
+            })
+        );
+        assert!(!withhold_strings(&mut value, &withhold));
     }
 
     #[test]

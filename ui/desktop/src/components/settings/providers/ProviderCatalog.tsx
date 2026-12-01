@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { ProviderCard } from './subcomponents/ProviderCard';
 import ProviderConfigurationModal from './modal/ProviderConfiguationModal';
+import { ProviderProfileDialog } from './modal/ProviderProfileDialog';
+import { useProvidersAreHostManaged } from '../../../utils/providerSetupAccess';
 import {
   DeclarativeProviderConfig,
   getCustomProvider,
+  listProviderProfiles,
+  type ProviderProfiles,
   ProviderDetails,
   removeCustomProvider,
   updateCustomProvider,
@@ -119,7 +123,7 @@ export function createdCustomProviderId(answer: unknown): string | null {
 interface ProviderCatalogProps {
   providers: ProviderDetails[];
   mode: ProviderCatalogMode;
-  refreshProviders?: () => void;
+  refreshProviders?: () => void | Promise<ProviderDetails[] | undefined>;
   setView?: (view: View) => void;
   /** A model was chosen in the Choose Model modal — onboarding is finished. */
   onModelSelected?: (model?: string) => void;
@@ -321,7 +325,30 @@ export default function ProviderCatalog({
   holdUntilSettled = false,
 }: ProviderCatalogProps) {
   const isOnboarding = mode === 'onboarding';
-  const { read } = useConfig();
+  const { read, getProviders } = useConfig();
+  const hostManaged = useProvidersAreHostManaged();
+  const [profiles, setProfiles] = useState<ProviderProfiles>();
+  const [profileEditor, setProfileEditor] = useState<string | null>(null);
+  const refreshProfiles = useCallback(async () => {
+    try {
+      const { data } = await listProviderProfiles({ throwOnError: true });
+      setProfiles(data);
+    } catch {
+      // Older daemons can still serve the catalog without profile management.
+    }
+  }, []);
+  useEffect(() => {
+    void refreshProfiles();
+  }, [refreshProfiles]);
+  const editedProfile = profiles?.profiles.find((profile) => profile.selector === profileEditor);
+  const profileProvider = profiles?.providers.find(
+    (entry) => entry.provider === (editedProfile?.provider ?? profileEditor)
+  );
+  const canAddProfile = (provider: string) =>
+    !hostManaged && profiles?.providers.some((entry) => entry.provider === provider);
+  const profileProviderName = providers.find((entry) => entry.name === profileProvider?.provider)
+    ?.metadata.display_name;
+
   // T3-SH-2: a chat not sent yet, named by its tab, gets the model step's pick.
   const unsentChatTabId = !chatSessionId && heldChatTabId ? heldChatTabId : undefined;
   const holdForUnsentChat = useCallback(
@@ -590,6 +617,10 @@ export default function ProviderCatalog({
 
   const configureProviderViaModal = useCallback(
     async (provider: ProviderDetails) => {
+      if (provider.name.includes('@')) {
+        setProfileEditor(provider.name);
+        return;
+      }
       const generation = ++customDialogGenerationRef.current;
       if (provider.provider_type === 'Custom' || provider.provider_type === 'Declarative') {
         const result = await getCustomProvider({ path: { id: provider.name }, throwOnError: true });
@@ -813,7 +844,10 @@ export default function ProviderCatalog({
           summary={
             isCodingAgentProviderId(provider.name)
               ? agentCopy.rowSummary(AGENT_SUBSCRIPTION[provider.name])
-              : providerRowSummary[provider.name]
+              : (providerRowSummary[provider.name] ??
+                (provider.name.includes('@')
+                  ? (provider.unavailable_reason ?? undefined)
+                  : undefined))
           }
         >
           {expandable ? (
@@ -828,6 +862,13 @@ export default function ProviderCatalog({
                 </div>
               ) : (
                 setupPanel
+              )}
+              {isOnboarding && canAddProfile(provider.name) && (
+                <div className="mt-3">
+                  <Button variant="secondary" onClick={() => setProfileEditor(provider.name)}>
+                    Add profile
+                  </Button>
+                </div>
               )}
             </ViewPrimaryParticipant>
           ) : null}
@@ -1088,6 +1129,43 @@ export default function ProviderCatalog({
           provider={configuringProvider}
           onClose={onCloseProviderConfig}
           onConfigured={onProviderConfigured}
+          onAddProfile={
+            canAddProfile(configuringProvider.name)
+              ? () => {
+                  setProfileEditor(configuringProvider.name);
+                  setConfiguringProvider(null);
+                }
+              : undefined
+          }
+        />
+      )}
+      {profileProvider && (
+        <ProviderProfileDialog
+          key={profileEditor}
+          provider={profileProvider}
+          providerName={profileProviderName ?? profileProvider.provider}
+          initialProfile={editedProfile}
+          existingAliases={
+            profiles?.profiles
+              .filter(({ provider }) => provider === profileProvider.provider)
+              .map(({ alias }) => alias) ?? []
+          }
+          available={providers.some((entry) => entry.name === profileEditor && entry.is_configured)}
+          hostManaged={hostManaged}
+          onClose={() => setProfileEditor(null)}
+          onChange={refreshProfiles}
+          onRemoved={() => {
+            void refreshProfiles();
+            void refreshProviders?.();
+          }}
+          onCheck={async (selector) => {
+            const result = (await refreshProviders?.()) ?? (await getProviders(true));
+            return result.some((provider) => provider.name === selector && provider.is_configured);
+          }}
+          onChoose={(selector) => {
+            setProfileEditor(null);
+            handleProviderReady(selector);
+          }}
         />
       )}
       {showSwitchModelModal && (

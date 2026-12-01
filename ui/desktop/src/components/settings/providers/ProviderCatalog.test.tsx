@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   checkProvider: vi.fn(),
   read: vi.fn(),
   getCustomProvider: vi.fn(),
+  listProviderProfiles: vi.fn(),
   updateCustomProvider: vi.fn(),
   createCustomProvider: vi.fn(),
   removeCustomProvider: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('../../../api', async (importOriginal) => ({
   // The configure form's submit handler validates the saved keys through it.
   checkProvider: mocks.checkProvider,
   getCustomProvider: mocks.getCustomProvider,
+  listProviderProfiles: mocks.listProviderProfiles,
   updateCustomProvider: mocks.updateCustomProvider,
   createCustomProvider: mocks.createCustomProvider,
   removeCustomProvider: mocks.removeCustomProvider,
@@ -205,6 +207,7 @@ const openTab = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.read.mockResolvedValue(null);
+  mocks.listProviderProfiles.mockResolvedValue({});
   __resetDisclosureStoreForTests();
   mocks.fetchCodingAgentStatus.mockResolvedValue({ agents: [] });
   mocks.getPrivacyDisclosure.mockResolvedValue({
@@ -1906,5 +1909,45 @@ describe('ProviderCatalog — settling (FR-R1-1)', () => {
     await act(async () => answer(ready));
     expect(openTab()).toBe('institutional');
     expect(screen.queryByRole('status', { name: providerPageCopy.loading })).toBeNull();
+  });
+});
+
+describe('ProviderCatalog — named profiles', () => {
+  it('opens the profile editor for a native alias and uses that selector for model selection', async () => {
+    mocks.listProviderProfiles.mockResolvedValue({
+      data: {
+        profiles: [
+          {
+            provider: 'codex',
+            alias: 'work',
+            selector: 'codex@work',
+            settings: {},
+            configured_secrets: [],
+          },
+        ],
+        providers: [{ provider: 'codex', native: true, config_keys: [] }],
+      },
+    });
+    render(
+      <ProviderCatalog
+        mode="settings"
+        initialTab="public"
+        providers={[provider('codex', {}, 'Codex'), provider('codex@work', {}, 'Codex · work')]}
+      />
+    );
+
+    const agents = await screen.findByTestId('catalog-section-agents');
+    const manage = within(agents).getByRole('button', { name: 'Configure Codex · work' });
+    fireEvent.click(manage);
+    expect(
+      await screen.findByRole('dialog', { name: 'Configure Codex · work' })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose model' }));
+
+    expect(screen.getByTestId('switch-model-modal')).toHaveAttribute(
+      'data-initial-provider',
+      'codex@work'
+    );
+    expect(mocks.read).not.toHaveBeenCalledWith('CODEX_COMMAND', false);
   });
 });

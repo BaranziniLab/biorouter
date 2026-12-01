@@ -1746,6 +1746,19 @@ pub async fn reply(
         .get_session(&request.session_id, false)
         .await
         .ok();
+    let expected = match crate::routes::session_reach::expected_session_incarnation(&headers) {
+        Ok(expected) => expected,
+        Err(refusal) => return refusal.into_response(),
+    };
+    if let Err(refusal) = crate::routes::session_reach::confirm_session_incarnation(
+        state.session_manager(),
+        &request.session_id,
+        expected,
+    )
+    .await
+    {
+        return refusal.into_response();
+    }
     let is_subagent = target_session.as_ref().is_some_and(|session| {
         session.session_type == biorouter::session::session_manager::SessionType::SubAgent
     });
@@ -1952,7 +1965,13 @@ pub async fn reply(
     let runner_cancel = cancel_token.clone();
     let handle = tokio::spawn(biorouter::native_client::scope(
         native_client,
-        crate::workspace::turn::run_turn(runner_state, turn_request, turn_guard, runner_cancel),
+        crate::workspace::turn::run_turn_for_session(
+            runner_state,
+            turn_request,
+            turn_guard,
+            runner_cancel,
+            expected,
+        ),
     ));
 
     // The pump — see `pump_bus_into_stream`, which is a named function precisely

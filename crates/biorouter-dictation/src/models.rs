@@ -3043,6 +3043,7 @@ mod tests {
         let (_, partial, _) = partial_paths(&models, entry);
         assert!(partial.exists(), "a running download's partial was deleted");
         assert!(model_path(&models, entry).exists());
+        fs2::FileExt::unlock(&held).unwrap();
         drop(held);
         assert!(!install_running(&models, entry));
 

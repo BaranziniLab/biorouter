@@ -430,9 +430,10 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/agent.rs",
-                counts: c(7, 7, 0),
+                counts: c(7, 12, 0),
                 kind: SiteKind::Guard,
-                what: "`POST /agent/resume`, `POST /agent/update_from_session`, and `POST \
+                what: "Five additional module qualifiers name incarnation checks and the refusal. \
+                       `POST /agent/resume`, `POST /agent/update_from_session`, and `POST \
                        /agent/update_working_dir`, plus the shared `authorize_agent_control` \
                        gate used by provider, extension, stop, and restart mutations — and, \
                        since QA's 2026-09-10 M2, `GET /agent/tools` (a private chat's \
@@ -466,30 +467,26 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/dictation.rs",
-                counts: c(1, 3, 1),
+                counts: c(1, 4, 1),
                 kind: SiteKind::Guard,
-                what: "`POST /dictation/streams` into a chat (PR-15, DD-29, DD-30): the gate \
-                       before the chat's tier and live model are read, a refusal degrading to \
-                       public terms with a byte identical answer. The three refs are the \
-                       MODULE qualifier on this call, `target_tier` and `http_caller`, and the \
-                       import is the `use` that brings the module in",
+                what: "The gate before a stream reads the chat tier, live model and recording identity. \
+                       The four module qualifiers name this gate and three calls to `http_caller`.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation_history.rs",
+                counts: c(1, 10, 1),
+                kind: SiteKind::Guard,
+                what: "Open Chat gates the linked session before reading its transcript. The other \
+                       nine module qualifiers name eight `http_caller` calls and the history \
+                       entry gate.",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/dictionary.rs",
-                counts: c(1, 19, 1),
+                counts: c(1, 18, 1),
                 kind: SiteKind::Guard,
-                what: "`read_chat` (PR-16, O-35, O-36): the gate before a stamp reads the chat \
-                       an add started in (`origin_session_id`) or an observation names, a \
-                       refusal giving the unknown institutions for an add and a silent no op \
-                       for an observation. The nineteen refs are the MODULE qualifier: on this \
-                       call, on `target_tier`, on `gate_dictionary_entry` in the router, and on \
-                       `http_caller` in each of the sixteen places that resolve their caller \
-                       (PR-23 added the agent row Undo and the activation choice; \
-                       `admit_dictionary_attach`, DD-56, asks for `POST /agent/add_extension`; \
-                       the user run suggestions of 2026-11-13 added starting and stopping the \
-                       scan of recent chats, `admit_scan` and `stop_dictionary_suggestion_scan`, \
-                       neither of which names a chat); the import is the `use` that brings the \
-                       module in",
+                what: "The ordinary dictionary routes gate access before reading an origin chat \
+                       for a term or an observation. The module qualifiers are that call, \
+                       `gate_dictionary_entry` and sixteen `http_caller` calls.",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/knowledge.rs",
@@ -515,9 +512,10 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/reply.rs",
-                counts: c(3, 3, 0),
+                counts: c(3, 5, 0),
                 kind: SiteKind::Guard,
-                what: "`POST /reply`, which runs an agent turn with tools inside the named \
+                what: "Two additional module qualifiers name incarnation checks. \
+                       `POST /reply`, which runs an agent turn with tools inside the named \
                        session, plus the explicit continuation takeover and group-abandon \
                        recovery mutation. `/agent/cancel` and `/agent/continuation/abandon` reach \
                        the gate for the chat they name only on a keyless daemon, and through \
@@ -676,6 +674,18 @@ const REGISTRY: &[Guard] = &[
                        piece of running work belongs to, so stopping a chat's work is gated by \
                        the very call that gates reading it",
             },
+            Site {
+                file: "crates/biorouter-server/src/workspace/turn.rs",
+                counts: c(0, 3, 0),
+                kind: SiteKind::Unrelated,
+                what: "Module qualifiers on two incarnation checks and the shared refusal.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary/add.rs",
+                counts: c(0, 1, 1),
+                kind: SiteKind::Unrelated,
+                what: "Imports the module and calls `http_caller` for the human Add route.",
+            },
         ],
     },
     Guard {
@@ -727,6 +737,116 @@ const REGISTRY: &[Guard] = &[
         }],
     },
     Guard {
+        ident: "expected_session_incarnation",
+        defined_in: SESSION_REACH,
+        decides: "Parse an optional session binding and refuse an invalid token.",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: SESSION_REACH,
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The shared session gate checks the request binding after ordinary reach.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/agent.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Agent resume and update check the request binding.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/reply.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Reply captures the binding for admission and the detached turn.",
+            },
+        ],
+    },
+    Guard {
+        ident: "confirm_session_incarnation",
+        defined_in: SESSION_REACH,
+        decides: "Whether an expected binding still names the stored chat.",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: SESSION_REACH,
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The shared session gate validates the request binding.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/agent.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Agent resume and update check the stored identity at their operation boundaries.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/reply.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Reply checks the binding again before starting the detached turn.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/workspace/turn.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The detached runner and its setup check revalidate the original binding.",
+            },
+        ],
+    },
+    Guard {
+        ident: "reaches_stored_session",
+        defined_in: SESSION_REACH,
+        decides: "Apply singular session reach to the tier in a bound snapshot.",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Check the origin chat before and after reading the live model.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Check the stream target before and after reading the live model.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation_history.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Authorize the bound Open Chat snapshot before returning its contents.",
+            },
+        ],
+    },
+    Guard {
+        ident: "session_changed",
+        defined_in: SESSION_REACH,
+        decides: "Return a nondisclosing refusal for an invalid, missing or replaced binding.",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: SESSION_REACH,
+                counts: c(1, 1, 0),
+                kind: SiteKind::Guard,
+                what: "Return the same refusal for a malformed token and for a failed stored match.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/agent.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Refuse a replaced session while preparing an agent resume.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/workspace/turn.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Publish the same message and abandon a prepared turn after the binding changes.",
+            },
+        ],
+    },
+    Guard {
         ident: "refuse_unless_reachable",
         defined_in: SESSION_REACH,
         decides: "the pure decision under the gate: enforced × target tier × proof → reach or \
@@ -734,7 +854,7 @@ const REGISTRY: &[Guard] = &[
         status: Status::WiredThrough("session_reach"),
         sites: &[Site {
             file: SESSION_REACH,
-            counts: c(7, 0, 0),
+            counts: c(8, 0, 0),
             kind: SiteKind::Guard,
             what: "`session_reach` itself, which is this predicate plus the two lookups that \
                    feed it; and since QA's 2026-09-10 sweep `HttpCaller::admits` (a listing is \
@@ -749,8 +869,9 @@ const REGISTRY: &[Guard] = &[
                    varied with the id would say which private bases exist. And, from 2026-09-14, \
                    `schedule_reach` TWICE: once at `Unreadable` to answer an admitted caller \
                    without reading the store or the provider registry (the `lists_work` \
-                   observation), and once on the schedule's resolved work. ONE decision, six \
-                   subjects: a second spelling of it is what this census exists to stop. \
+                   observation), and once on the schedule's resolved work. The eighth call is \
+                   `reaches_stored_session`, for callers holding a bound session snapshot. \
+                   Reusing the predicate across subjects is deliberate: a second spelling of it is what this census exists to stop. \
                    ⚠ This row read `four` on both sides of the #237 merge — each branch added \
                    a subject and neither could see the other's — which is exactly the arithmetic \
                    this census is here to refuse to take on trust",
@@ -792,10 +913,18 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/dictation.rs",
-                counts: c(1, 0, 0),
+                counts: c(3, 0, 0),
                 kind: SiteKind::Guard,
-                what: "`POST /dictation/streams` (PR-15, DD-30), resolved once per stream for \
-                       `dictation_standing`, which reads only its proof and stated capability",
+                what: "The dictionary task resolves the caller for bias and recording. Stream \
+                       admission resolves it before returning the session identity, and \
+                       `stream_target` checks the tier of the bound chat snapshot.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation_history.rs",
+                counts: c(8, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The listing, four history writes, both settings handlers and Open Chat each \
+                       resolve their caller before consulting the selected entry or the store.",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/dictionary.rs",
@@ -803,7 +932,7 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "every `/dictionary/*` handler (PR-16, DD-37, DD-38), each resolving its \
                        caller once for the listing decision, the write rules, the stamp and \
-                       private standing: the listing, add, edit, delete, tier change, the bulk \
+                       private standing: the listing, edit, delete, tier change, the bulk \
                        routes' shared reader, import, export, observations, both halves of the \
                        settings, since PR-23 the agent row Undo \
                        (`POST /dictionary/entries/{id}/undo-agent-add`) and the activation \
@@ -855,11 +984,12 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: SESSION_REACH,
-                counts: c(2, 0, 0),
+                counts: c(3, 0, 0),
                 kind: SiteKind::Guard,
                 what: "`gate_knowledge_base`, the layer on every `/knowledge/bases/{id}` route, \
-                       and `gate_dictionary_entry`, the layer on every `/dictionary/entries/{id}` \
-                       route (PR-16)",
+                       `gate_dictionary_entry`, the layer on every `/dictionary/entries/{id}` \
+                       route (PR-16), and `gate_dictation_history_entry`, the layer on every \
+                       `/dictation/history/{id}` route (DD-96)",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/workflow.rs",
@@ -867,6 +997,12 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`POST /workflows/create`, whose workflow names the chat's knowledge \
                        bases — filtered to the ones its caller may open",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary/add.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Resolve the caller before authorizing Add to dictionary and checking its provenance.",
             },
         ],
     },
@@ -878,6 +1014,18 @@ const REGISTRY: &[Guard] = &[
                   redaction",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation_history.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`linked_chats` (DD-96), whether a history entry's chat id is shown: only \
+                       when the chat now holding the id has the incarnation the entry recorded \
+                       and this caller may list it at the tier it has NOW, so an entry \
+                       dictated into a private chat and then made public never hands that \
+                       chat's id to a public caller. ONE decision written as two calls, one \
+                       per arm of the resolved tier (`Public`, `Private`); an unreadable chat \
+                       shows no id at all. Omission of the field, never a refusal",
+            },
             Site {
                 file: "crates/biorouter-server/src/routes/schedule.rs",
                 counts: c(1, 0, 0),
@@ -1177,26 +1325,10 @@ const REGISTRY: &[Guard] = &[
         ident: "target_tier",
         defined_in: SESSION_REACH,
         decides: "resolves the named session's tier metadata-only, failing closed to Unreadable",
-        // `WiredThrough("session_reach")` until PR-15, when the dictation stream became
-        // its first caller outside this file.
-        status: Status::Wired,
+        // Dictation now checks the tier in its bound session snapshot. The remaining
+        // callers are this module's session gate and running-work listing.
+        status: Status::WiredThrough("session_reach"),
         sites: &[
-            Site {
-                file: "crates/biorouter-server/src/routes/dictation.rs",
-                counts: c(1, 0, 0),
-                kind: SiteKind::Guard,
-                what: "`POST /dictation/streams` into a chat (PR-15, DD-30): the stored tier \
-                       `chat_reach` reads beside the live model, asked only after \
-                       `session_reach` admitted the caller",
-            },
-            Site {
-                file: "crates/biorouter-server/src/routes/dictionary.rs",
-                counts: c(1, 0, 0),
-                kind: SiteKind::Guard,
-                what: "`read_chat` (PR-16): the stored tier an observation's stamp reads \
-                       through `chat_reach` beside the live model, asked only after \
-                       `session_reach` admitted the caller",
-            },
             Site {
                 file: SESSION_REACH,
                 counts: c(2, 0, 0),
@@ -1222,19 +1354,16 @@ const REGISTRY: &[Guard] = &[
         sites: &[
             Site {
                 file: "crates/biorouter-server/src/routes/dictation.rs",
-                counts: c(1, 0, 0),
+                counts: c(2, 0, 0),
                 kind: SiteKind::Guard,
-                what: "`POST /dictation/streams`, once per stream, beside the target the \
-                       daemon decides; `bias_request` reads both (PERF-1)",
+                what: "Read for the open stream's target admission and for the dictionary task.",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/dictionary.rs",
-                counts: c(6, 0, 0),
+                counts: c(5, 0, 0),
                 kind: SiteKind::Guard,
-                what: "the dictionary routes (PR-16, oracle rule 5): whether a listing, an \
-                       add's, an edit's and a tier change's answer carry the usage figures and \
-                       `suggested_in`; whether an export may include private rows; and the \
-                       standing an observation's `bias_set` admission check reads",
+                what: "Dictionary listing and write responses use private standing to decide \
+                       whether to expose usage information.",
             },
             Site {
                 file: SESSION_REACH,
@@ -1245,6 +1374,12 @@ const REGISTRY: &[Guard] = &[
                        `dictionary_write_stamp` (such a daemon stamps a write with the \
                        caller's standing): the same standing a dictation is biased by, never \
                        the served operator's tier",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary/add.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Private standing controls the usage information in the Add response.",
             },
         ],
     },
@@ -1287,9 +1422,9 @@ const REGISTRY: &[Guard] = &[
         sites: &[
             Site {
                 file: "crates/biorouter-server/src/routes/dictionary.rs",
-                counts: c(14, 0, 0),
+                counts: c(13, 0, 0),
                 kind: SiteKind::Guard,
-                what: "every write and the export: add, edit, delete, the tier change (again \
+                what: "the other writes and the export: edit, delete, the tier change (again \
                        after the gate, right before the tier proof is built), the bulk routes' \
                        shared reader, import, export, observations, the settings change, the \
                        settings answer's `authority`, which asks once for managed writes and \
@@ -1307,6 +1442,12 @@ const REGISTRY: &[Guard] = &[
                 what: "`gate_dictionary_entry`, which decides the tier route before it reads \
                        the id, so its answer is the same for every id",
             },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary/add.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Judge the requested write tier before looking up any provenance.",
+            },
         ],
     },
     Guard {
@@ -1316,13 +1457,20 @@ const REGISTRY: &[Guard] = &[
                   the person's choice on a daemon that holds a key, the caller's standing on \
                   one that holds none, and never a tier a client sends",
         status: Status::Wired,
-        sites: &[Site {
-            file: "crates/biorouter-server/src/routes/dictionary.rs",
-            counts: c(3, 0, 0),
-            kind: SiteKind::Guard,
-            what: "an add, an edit (whose higher stamp lands in the private twin) and an \
-                   import's default tier",
-        }],
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "An edit whose higher stamp lands in the private twin, and the import default.",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary/add.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Choose the Add row tier before reading provenance.",
+            },
+        ],
     },
     Guard {
         ident: "gate_dictionary_entry",
@@ -1338,6 +1486,115 @@ const REGISTRY: &[Guard] = &[
             what: "`route_layer(from_fn(session_reach::gate_dictionary_entry))` on \
                    `entry_routes()` in `routes`. A REFERENCE, as `gate_knowledge_base`'s is: a \
                    middleware never appears with parentheses",
+        }],
+    },
+    // ------------------------------------------------- the dictation history
+    // (DD-96, P-17, SD-20). The person's own record of what they dictated: stricter
+    // than the dictionary on purpose, because a stated private capability is a
+    // model's, and no model lists the history over HTTP.
+    Guard {
+        ident: "lists_dictation_history_entry",
+        defined_in: SESSION_REACH,
+        decides: "whether a caller may be shown a dictation history entry of a tier (DD-96, \
+                  P-17): public entries to every holder of the secret, private entries to the \
+                  person alone (the user action proof, or the served person on a daemon with \
+                  no key, SD-20) and to everyone with tiers switched off; never to a stated \
+                  private capability or the served operator's tier. Omission, never a count",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation_history.rs",
+                counts: c(8, 0, 0),
+                kind: SiteKind::Guard,
+                what: "the listing's `visible` predicate, which the store applies BEFORE the \
+                       limit and the `total`, so a private entry never uses up a public \
+                       caller's page or shows in its count; the `admits` predicate of every \
+                       write the store applies under its lock (the single delete, the bulk \
+                       delete, the clear and the tier change), so an entry the caller may not \
+                       list is skipped as missing; `entry_view`'s `private_terms`, shown only \
+                       to a caller that may list private entries; and the settings answer's \
+                       `list_private` allowance. `visible_entry` also checks an explicitly selected \
+                       source for Open Chat or Add to dictionary.",
+            },
+            Site {
+                file: SESSION_REACH,
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`authorizes_dictation_history_write`'s keyless arm, which answers a \
+                       write naming an entry the caller cannot list as a missing one, and \
+                       `gate_dictation_history_entry`, which answers an unlisted id exactly as \
+                       a missing one, before the handler runs",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictionary/add.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Revalidate the selected row under the history lock before a dictionary write.",
+            },
+        ],
+    },
+    Guard {
+        ident: "records_dictation_history",
+        defined_in: SESSION_REACH,
+        decides: "whether a dictation stream is kept in the history (DD-96, P-17): a stream \
+                  the person started, the user action proof on a daemon that holds a key and \
+                  the served person on one that holds none (SD-20). A holder of the secret \
+                  who uploads audio gets its transcript and leaves no entry",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter-server/src/routes/dictation.rs",
+            counts: c(2, 0, 0),
+            kind: SiteKind::Guard,
+            what: "The dictionary task carries this decision in `HistoryFacts` and the open \
+                      stream also checks it before reading the target identity. A refused \
+                      recording never reaches `record_history`.",
+        }],
+    },
+    Guard {
+        ident: "authorizes_dictation_history_write",
+        defined_in: SESSION_REACH,
+        decides: "whether a caller may make a dictation history write (DD-96, SD-20), from the \
+                  request alone, before any entry is read: the proof on a daemon that holds a \
+                  key (MSG-HISTORY-AGENT otherwise); on one that holds none, deletes and clears \
+                  of listable entries and lowered settings, with tier changes and raised \
+                  settings the served person's and otherwise refused with the host sentences",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation_history.rs",
+                counts: c(6, 0, 0),
+                kind: SiteKind::Guard,
+                what: "every write, each before the store is touched: the single delete, the \
+                       bulk delete, the clear, the tier change (again after the gate, so the \
+                       handler refuses on its own if it is ever mounted without it) and the \
+                       settings change; and `authority_of`'s one `ask`, which the settings \
+                       answer's `write`, `tier_change` and `raise_settings` allowances are all \
+                       built from, so no control is offered when its route would refuse",
+            },
+            Site {
+                file: SESSION_REACH,
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`gate_dictation_history_entry`, which decides the tier route before it \
+                       reads the id, so its answer is the same for every id",
+            },
+        ],
+    },
+    Guard {
+        ident: "gate_dictation_history_entry",
+        defined_in: SESSION_REACH,
+        decides: "the route layer on every `/dictation/history/{id}` route (DD-96): 404 with \
+                  MSG-HISTORY-NOT-FOUND for a malformed, missing or unlisted id alike, and the \
+                  tier route's authority and the managed `history` key decided before the id \
+                  is read",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter-server/src/routes/dictation_history.rs",
+            counts: c(0, 1, 0),
+            kind: SiteKind::Guard,
+            what: "`route_layer(from_fn(session_reach::gate_dictation_history_entry))` on \
+                   `entry_routes()` in `routes`. A REFERENCE, as `gate_dictionary_entry`'s is: \
+                   a middleware never appears with parentheses",
         }],
     },
     // ----------------------------------------------------- extension tiering
@@ -1488,6 +1745,16 @@ const REGISTRY: &[Guard] = &[
                        and its caller's standing give",
             },
             Site {
+                file: "crates/biorouter/src/dictation/history.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`agent_reads_dictation` (DD-100, Gate D's rule): whether a history entry \
+                       may reach the model of a tool call, an entry's tier read as a \
+                       classification against the call's ADMITTED capability, asked only when \
+                       that sample enforced the tiers, never the master switch or the slot \
+                       read again",
+            },
+            Site {
                 file: VISIBILITY,
                 counts: c(3, 0, 1),
                 kind: SiteKind::Guard,
@@ -1568,8 +1835,9 @@ const REGISTRY: &[Guard] = &[
         defined_in: "crates/biorouter/src/dictation/target.rs",
         decides: "whether a chat is private, from its stored tier and its live agent's \
                   bound model (DD-30): the one answer the dictation stream target, the \
-                  observation stamp and the extractor stamp share, a target counting \
-                  `Unknown` as public and a stamp as private",
+                  observation stamp, the extractor stamp and the history stamp's chat \
+                  target (DD-96) share, a bias target counting `Unknown` as public and a \
+                  stamp as private",
         status: Status::Wired,
         sites: &[
             Site {
@@ -1579,11 +1847,20 @@ const REGISTRY: &[Guard] = &[
                 what: "terminal adds and observations use the session's stored tier and live model to stamp a row",
             },
             Site {
-                file: "crates/biorouter-server/src/routes/dictation.rs",
-                counts: c(1, 0, 0),
+                file: "crates/biorouter-cli/src/dictation/history_record.rs",
+                counts: c(1, 0, 1),
                 kind: SiteKind::Guard,
-                what: "`POST /dictation/streams` into a chat (PR-15), after `session_reach` \
-                       admitted the caller",
+                what: "`chat_target` (DD-96): the terminal's history entry for a dictation into \
+                       a chat, its reach from the chat's stored tier and its live model, so \
+                       `history_stamp` reads a chat on a private model as private even before \
+                       its first turn ratchets the row; plus the `use` that brings it in",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Stream target admission and recording revalidation resolve reach from the \
+                       gated stored session tier and its live model.",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/dictionary.rs",
@@ -1608,6 +1885,63 @@ const REGISTRY: &[Guard] = &[
                 what: "the `pub use` re-export",
             },
         ],
+    },
+    // DD-96 and DD-100: the two privacy decisions of the dictation history in the core
+    // crate. Curated rows, since `dictation/history.rs` is not a complete module: its other
+    // public functions (`history_dir`, `open_history`) are places, not decisions, and
+    // `dictation_history_readers.rs` holds which files may open them.
+    Guard {
+        ident: "history_stamp",
+        defined_in: "crates/biorouter/src/dictation/history.rs",
+        decides: "the tier and institutions a finished dictation is kept with (DD-96, 6.3 of \
+                  the history design): private unless the person turned on public by default \
+                  and the dictation used no private term and went into a public chat, a public \
+                  new chat or no chat; a private entry's institutions the union of its chat's \
+                  and its private rows', unknown failing toward a model on this computer only \
+                  (P-16)",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter-cli/src/dictation/history_record.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`record_in`, the terminal's one recorder (`biorouter dictate` and the \
+                       terminal front ends, never `transcribe` or `--no-history`), over the \
+                       destination `chat_target` read and the private rows of the recording's \
+                       own bias set; plus the `use` that brings it in",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/dictation.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`record_history`, once per stream a person started, over the target \
+                       `stream_target` decided after `session_reach` and the private rows of \
+                       the stream's own bias set, with the person's switches and the managed \
+                       `history` key read at the moment the entry is written. ⚠ Exactly two \
+                       files, the daemon's and the terminal's: a third caller is a door that \
+                       keeps text with a tier of its own choosing",
+            },
+        ],
+    },
+    Guard {
+        ident: "agent_reads_dictation",
+        defined_in: "crates/biorouter/src/dictation/history.rs",
+        decides: "whether one dictation history entry may reach the model of a tool call \
+                  (DD-100, P-18's one exception): Gate D's rule on the call's admitted \
+                  `CallCapability`, then P-16's institution rule through the same \
+                  capability's DR-26 check, one allowlist per stored institution",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter/src/agents/dictionary_extension.rs",
+            counts: c(1, 0, 0),
+            kind: SiteKind::Guard,
+            what: "`search_dictations_in`, the `visible` closure built once per call from \
+                   `meta.capability` and handed to both the store's search, which applies it \
+                   BEFORE the limit, and `resume_point`, which reads a cursor naming an \
+                   entry this call may not see as one naming none. One call site for both, \
+                   deliberately: a page and its cursor judged by two predicates is how a \
+                   withheld entry becomes a paging oracle",
+        }],
     },
     Guard {
         ident: "assert_alt_provider_matches_session",

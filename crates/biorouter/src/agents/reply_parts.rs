@@ -66,8 +66,17 @@ pub(crate) enum OfferedToolName<'a> {
 /// Execution narrowed, the toolshim's roster when the native one is empty), never
 /// the extension manager's full roster: the refusal lists names, and a hidden
 /// private server's tool names must never reach a public model.
+///
+/// A name whose extension prefix is an id Biorouter renamed since
+/// (`gptragent__r`, read from a transcript, a skill or a workflow) is the
+/// renamed tool (`gptr__r`) when, and only when, this turn offered that tool
+/// ([`crate::config::extension_renames::current_tool_name`]). It is resolved
+/// here, before inspection, for the same reason a bare name is (I5).
 pub(crate) fn offered_tool_for_name<'a>(tools: &'a [Tool], name: &str) -> OfferedToolName<'a> {
     if let Some(tool) = tools.iter().find(|tool| tool.name == name) {
+        return OfferedToolName::Offered(tool);
+    }
+    if let Some(tool) = offered_renamed_tool(tools, name) {
         return OfferedToolName::Offered(tool);
     }
     if name.contains("__") {
@@ -88,6 +97,33 @@ pub(crate) fn offered_tool_for_name<'a>(tools: &'a [Tool], name: &str) -> Offere
             quoted_tool_names(several.iter().map(|tool| tool.name.as_ref()))
         )),
     }
+}
+
+/// The offered tool `name` means after an extension rename, if `name` carries a
+/// renamed extension's old id and the tool under its current name is offered.
+/// Never anything outside `tools`.
+///
+/// Not while both ids are held: `current_tool_name` leaves the name alone
+/// while `config.yaml` holds both, and a chat that offers any tool under the
+/// old id holds that extension too, so the old name is its own tool there and
+/// never one of the other install's.
+fn offered_renamed_tool<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Tool> {
+    let current = crate::config::extension_renames::current_tool_name(name);
+    let (target, _) = current.split_once("__")?;
+    if current == name
+        || !crate::config::extension_renames::APPROVAL_IDENTITIES
+            .try_with(|ids| ids.contains(&target))
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    let old_prefix = name
+        .split_once("__")
+        .map(|(prefix, _)| format!("{prefix}__"));
+    if old_prefix.is_some_and(|prefix| tools.iter().any(|tool| tool.name.starts_with(&prefix))) {
+        return None;
+    }
+    tools.iter().find(|tool| tool.name == current.as_ref())
 }
 
 /// The refusal for a bare name no offered tool ends in, listing up to
@@ -163,7 +199,10 @@ fn offered_names_listing(name: &str, tools: &[Tool]) -> Option<String> {
 /// list (a frontend or platform tool, an extension enabled this turn); the hint
 /// is added only when dispatch answers that no such tool exists.
 fn unoffered_prefixed_name_hint(name: &str, tools: &[Tool]) -> Option<String> {
-    if !name.contains("__") || tools.iter().any(|tool| tool.name == name) {
+    if !name.contains("__")
+        || tools.iter().any(|tool| tool.name == name)
+        || offered_renamed_tool(tools, name).is_some()
+    {
         return None;
     }
     let listing = offered_names_listing(name, tools)?;
@@ -198,7 +237,11 @@ fn offered_request(
             OfferedToolName::Offered(tool) => {
                 // The provider-authored name stays in the raw response, so the
                 // execution audit records both.
-                tool_call.name = tool.name.clone();
+                // A prefixed request keeps its declared identity until dispatch checks the
+                // live roster again. Bare shorthand still acquires the offered tool's prefix.
+                if !tool_call.name.contains("__") {
+                    tool_call.name = tool.name.clone();
+                }
                 let schema_value = Value::Object(tool.input_schema.as_ref().clone());
                 tool_call.arguments =
                     coerce_tool_arguments(tool_call.arguments.clone(), &schema_value);
@@ -4097,6 +4140,85 @@ mod offered_name_tests {
         assert!(reason.contains("`docker__shell`"), "{reason}");
         assert!(!reason.contains("memory__remember"), "{reason}");
         assert!(reason.contains("was not run"), "{reason}");
+    }
+
+    /// I5 of the gptr rename: a model that writes a tool by its extension's
+    /// old id (from a transcript, a skill or a workflow) runs the renamed tool,
+    /// and the rename happens here, before inspection, so permissions, hooks
+    /// and policy judge the name that will run.
+    #[tokio::test]
+    async fn model_reply_preserves_declared_identity_until_a_verified_singleton_is_dispatched() {
+        let tools = offered(&["gptr__r", "gptr__inspect", "developer__shell"]);
+        let MessageContent::ToolRequest(request) = MessageContent::tool_request(
+            "fixture-request",
+            Ok(rmcp::model::CallToolRequestParams {
+                task: None,
+                name: "gptragent__r".into(),
+                arguments: None,
+                meta: None,
+            }),
+        ) else {
+            unreachable!()
+        };
+        for (identities, proven) in [(Vec::new(), false), (vec!["gptr"], true)] {
+            crate::config::extension_renames::APPROVAL_IDENTITIES
+                .scope(identities, async {
+                    assert_eq!(
+                        resolved(&tools, "gptragent__r"),
+                        proven.then_some("gptr__r")
+                    );
+                    let mut hints = HashMap::new();
+                    let admitted = offered_request(&request, &tools, &mut Vec::new(), &mut hints);
+                    assert_eq!(admitted.tool_call.unwrap().name, "gptragent__r");
+                    assert_eq!(hints.contains_key("fixture-request"), !proven);
+                })
+                .await;
+        }
+        let both = offered(&["gptragent__r", "gptr__r"]);
+        assert_eq!(resolved(&both, "gptragent__r"), Some("gptragent__r"));
+    }
+
+    /// I5: the old name resolves only to a tool this turn OFFERED. A renamed
+    /// tool Gate E withheld (a private server's, from a public model) stays
+    /// unresolved, so dispatch refuses it as it refuses any unoffered name and
+    /// its current name is never written into the request.
+    #[test]
+    fn an_old_tool_name_never_resolves_to_a_tool_this_turn_did_not_offer() {
+        let tools = offered(&["developer__shell"]);
+        assert!(matches!(
+            offered_tool_for_name(&tools, "gptragent__r"),
+            OfferedToolName::Unresolved
+        ));
+        let tools = offered(&["gptr__inspect"]);
+        assert!(matches!(
+            offered_tool_for_name(&tools, "gptragent__r"),
+            OfferedToolName::Unresolved
+        ));
+    }
+
+    /// A chat that offers tools under both ids holds both extensions (two
+    /// installs), so an old name is never resolved to the other install's
+    /// tool, not even when the old extension's own tool of that name was
+    /// withheld this turn. With both ids in `config.yaml` the same holds in a
+    /// chat that offers only the new id's tools.
+    #[tokio::test]
+    async fn an_old_tool_name_is_its_own_while_both_ids_are_held() {
+        let tools = offered(&["gptragent__inspect", "gptr__r"]);
+        assert!(matches!(
+            offered_tool_for_name(&tools, "gptragent__r"),
+            OfferedToolName::Unresolved
+        ));
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let tools = offered(&["gptr__r"]);
+                assert!(matches!(
+                    offered_tool_for_name(&tools, "gptragent__r"),
+                    OfferedToolName::Unresolved
+                ));
+            },
+        )
+        .await;
     }
 
     #[test]

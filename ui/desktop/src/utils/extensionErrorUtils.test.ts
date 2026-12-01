@@ -10,7 +10,7 @@ import {
   resetExtensionLoadFailuresForTests,
   showingExtensionLoadFailureNotice,
 } from './extensionLoadFailures';
-import { toastService } from '../toasts';
+import { toastService, toastWarning } from '../toasts';
 
 vi.mock('../toasts', () => ({
   toastService: {
@@ -20,6 +20,7 @@ vi.mock('../toasts', () => ({
     dismissExtensionFailureReport: vi.fn(),
     isExtensionToastActive: vi.fn(() => false),
   },
+  toastWarning: vi.fn(),
 }));
 
 const ok = (name: string) => ({ name, success: true, error: null });
@@ -369,5 +370,39 @@ describe("the Extensions page announces a failure in the toast's place", () => {
 
     expect(toastService.dismiss).not.toHaveBeenCalled();
     expect(toastService.dismissExtensionFailureReport).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A chat whose own roster holds both ids of a renamed extension (two installs)
+ * loads both; the daemon puts one notice on the old id's result, and the person
+ * is shown it once, whichever chat loaded it, however often chats reload.
+ */
+describe('showExtensionLoadResults: a load result notice', () => {
+  const NOTICE =
+    "'gptragent' and 'gptr' are both configured: one extension installed twice. Remove one to finish the rename.";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetExtensionToastState();
+    resetExtensionLoadFailuresForTests();
+  });
+
+  it('shows the notice once, beside a clean load, in any chat', () => {
+    setFocusedChatSession('chat-a');
+    const results = [{ ...ok('gptragent'), notice: NOTICE }, ok('gptr')];
+
+    showExtensionLoadResults(results, 'chat-b');
+    showExtensionLoadResults(results, 'chat-a');
+
+    expect(toastWarning).toHaveBeenCalledTimes(1);
+    expect(toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({ msg: NOTICE, clampMessage: false })
+    );
+  });
+
+  it('shows nothing for results without a notice', () => {
+    showExtensionLoadResults([ok('gptr')], 'chat-a');
+    expect(toastWarning).not.toHaveBeenCalled();
   });
 });

@@ -50,7 +50,7 @@ use axum::{Json, Router};
 use biorouter::dictation::{bias_set, BiasTarget};
 use biorouter::managed::ManagedPolicy;
 use biorouter::privacy::affiliation::{self, InstitutionId, RowInstitutions, WriterModel};
-use biorouter::privacy::{ModelAffiliation, ProviderTier, SessionClassification};
+use biorouter::privacy::{ModelAffiliation, ProviderTier};
 use biorouter::security::dictionary_store::{self, store};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -64,10 +64,11 @@ use store::{
 };
 use utoipa::{IntoParams, ToSchema};
 
-use crate::routes::session_reach::{
-    self, DictionaryRefusal, DictionaryWrite, HttpCaller, TargetTier,
-};
+use crate::routes::session_reach::{self, DictionaryRefusal, DictionaryWrite, HttpCaller};
 use crate::state::AppState;
+
+mod add;
+pub use add::{__path_add_dictionary_entry, add_dictionary_entry, DictionaryAddRequest};
 
 // ── limits ───────────────────────────────────────────────────────────────────────────
 
@@ -833,38 +834,6 @@ pub async fn list_dictionary_entries(
 
 // ── adding ───────────────────────────────────────────────────────────────────────────
 
-/// `POST /dictionary/entries`.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
-pub struct DictionaryAddRequest {
-    pub written: String,
-    #[serde(default)]
-    pub spoken_forms: Vec<String>,
-    #[serde(default)]
-    pub kind: Option<DictionaryTermKind>,
-    #[serde(default)]
-    pub note: Option<String>,
-    /// **Only in private chats.** On a daemon with no key, refused without private
-    /// standing (MSG-DICTIONARY-HOST-PRIVATE); there every term is stamped with the
-    /// caller's standing.
-    #[serde(default)]
-    pub private: bool,
-    #[serde(default, rename = "match")]
-    pub match_policy: Option<DictionaryMatch>,
-    #[serde(default)]
-    pub bias: Option<DictionaryBias>,
-    #[serde(default)]
-    pub context_cues: Vec<String>,
-    /// The chat the add started in (the context menu's **Add to Biorouter dictionary…**):
-    /// a private row takes its institutions (O-36), read after `session_reach` admits
-    /// the caller.
-    #[serde(default)]
-    pub origin_session_id: Option<String>,
-    /// The add started in a chat the renderer could not resolve (a shared transcript): a
-    /// private row's institutions are unknown, `[]`.
-    #[serde(default)]
-    pub origin_unresolved: bool,
-}
-
 /// 201 for a new row, with MSG-SAME-LETTERS when a row this caller can list folds to the
 /// same letters; 200 with `created: false` when the row already exists in the stamp tier.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -945,139 +914,46 @@ fn stored_institutions(row: RowInstitutions) -> Option<RowAffiliation> {
 /// Read a chat for a stamp: `None` when `session_reach` refuses the caller, which reads
 /// nothing of the chat first.
 async fn read_chat(state: &AppState, session_id: &str, headers: &HeaderMap) -> Option<ChatRead> {
+    read_chat_identity(state, session_id, headers, None).await
+}
+
+async fn read_chat_identity(
+    state: &AppState,
+    session_id: &str,
+    headers: &HeaderMap,
+    expected: Option<i64>,
+) -> Option<ChatRead> {
     let manager = state.session_manager();
     session_reach::session_reach(manager, session_id, headers)
         .await
         .ok()?;
-    let stored = match session_reach::target_tier(manager, session_id).await {
-        TargetTier::Private => Some(SessionClassification::Private),
-        TargetTier::Public => Some(SessionClassification::Public),
-        TargetTier::Unreadable => None,
-    };
+    let caller = session_reach::http_caller(headers).await;
+    let bound = manager.dictation_session_facts(session_id).await.ok()??;
+    if expected.is_some_and(|value| value != bound.incarnation)
+        || !caller.reaches_stored_session(bound.tier)
+    {
+        return None;
+    }
     let (live_tier, model) = match live_model(state, session_id).await {
         LiveModel::NotLive => (None, None),
         LiveModel::Unanswered => (Some(ProviderTier::Private), None),
         LiveModel::Read(tier, affiliation) => (Some(tier), Some(affiliation)),
     };
-    let reach = biorouter::dictation::chat_reach(stored, live_tier);
+    let current = manager.dictation_session_facts(session_id).await.ok()??;
+    if current.incarnation != bound.incarnation || !caller.reaches_stored_session(current.tier) {
+        return None;
+    }
+    let stored = if bound.tier.is_private() {
+        bound.tier
+    } else {
+        current.tier
+    };
+    let reach = biorouter::dictation::chat_reach(Some(stored), live_tier);
     Some(ChatRead {
         private: reach.stamp_private(),
         model,
-        touched: manager.session_affiliations(session_id).await,
+        touched: current.affiliations,
     })
-}
-
-#[utoipa::path(
-    post,
-    path = "/dictionary/entries",
-    request_body = DictionaryAddRequest,
-    responses(
-        (status = 201, description = "A new row", body = DictionaryEntryAnswer),
-        (status = 200, description = "The row already exists in the stamp tier; created is false", body = DictionaryEntryAnswer),
-        (status = 403, description = "agent (MSG-DICTIONARY-AGENT), host_private (MSG-DICTIONARY-HOST-PRIVATE) or policy (MSG-POLICY)", body = DictionaryErrorBody),
-        (status = 409, description = "cap (MSG-DICTIONARY-CAP)", body = DictionaryErrorBody),
-        (status = 422, description = "A validation code", body = DictionaryErrorBody),
-        (status = 503, description = "unreadable (MSG-DICTIONARY-FILE)", body = DictionaryErrorBody),
-    )
-)]
-pub async fn add_dictionary_entry(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
-) -> Answer<Response> {
-    let caller = session_reach::http_caller(&headers).await;
-    let request: DictionaryAddRequest = json_body(body, MAX_JSON_BYTES)?;
-    // Judged from the request alone, before any row is read (oracle rule 1).
-    caller.authorizes_dictionary_write(
-        &DictionaryWrite::Entries {
-            private: request.private,
-        },
-        None,
-    )?;
-    policy_allows_writes()?;
-    if std::iter::once(&request.written)
-        .chain(&request.spoken_forms)
-        .chain(&request.context_cues)
-        .any(|text| is_secret(text))
-    {
-        return Err(DictionaryError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            store::ValidationCode::SecretShaped.as_str(),
-            store::ValidationCode::SecretShaped.message(),
-        ));
-    }
-    let chosen = if request.private {
-        EntryTier::Private
-    } else {
-        EntryTier::Public
-    };
-    let tier = caller.dictionary_write_stamp(chosen, None);
-    // The person's add with no chat carries no institution; one inside a chat takes the
-    // chat's; one the renderer could not place carries the unknown value (O-36).
-    let affiliation = if !tier.is_private() {
-        None
-    } else if let Some(origin) = request.origin_session_id.as_deref() {
-        match read_chat(&state, origin, &headers).await {
-            Some(chat) => chat.institutions(),
-            None => Some(RowAffiliation::unknown()),
-        }
-    } else if request.origin_unresolved {
-        Some(RowAffiliation::unknown())
-    } else {
-        None
-    };
-    let term = NewTerm {
-        spoken_forms: request.spoken_forms,
-        kind: request.kind.map(Into::into),
-        match_policy: request.match_policy.map(Into::into),
-        bias: request.bias.map_or(BiasPolicy::Auto, Into::into),
-        context_cues: request.context_cues,
-        note: request.note,
-        affiliation,
-        ..NewTerm::person(request.written, tier)
-    };
-    let reach = reach_of(&caller);
-    let standing = caller.dictation_standing().is_private();
-    // The answer's row is the one this write left, read under the store's lock, so a
-    // row the terminal moves to the other tier right after is never shown as it is then.
-    let (outcome, entry, view) = on_store(move |store| {
-        let (outcome, entry) = store.write(|file| {
-            let outcome = file.add(term, reach, store::schema::now())?;
-            let entry = match &outcome {
-                AddOutcome::Created { id, .. } | AddOutcome::Exists { id } => {
-                    file.find(id).cloned()
-                }
-                AddOutcome::Skipped => None,
-            };
-            Ok((outcome, entry))
-        })?;
-        Ok((outcome, entry, store.view()?))
-    })
-    .await?;
-    warm_after_write();
-    let (created, warning) = match outcome {
-        AddOutcome::Created { same_letters, .. } => {
-            (true, same_letters.as_deref().map(msg_same_letters))
-        }
-        AddOutcome::Exists { .. } => (false, None),
-        // A person's add passes tombstones and caps refuse; nothing else skips it.
-        AddOutcome::Skipped => return Err(DictionaryError::from(write_failed())),
-    };
-    let entry = entry.ok_or_else(|| DictionaryError::from(write_failed()))?;
-    let status = if created {
-        StatusCode::CREATED
-    } else {
-        StatusCode::OK
-    };
-    Ok((
-        status,
-        Json(DictionaryEntryAnswer {
-            entry: entry_view(&entry, &view, standing),
-            created,
-            warning,
-        }),
-    )
-        .into_response())
 }
 
 // ── editing and deleting one row ─────────────────────────────────────────────────────

@@ -90,7 +90,7 @@ async function modelsOf(
   const known = (provider.metadata?.known_models ?? [])
     .map((model) => model?.name)
     .filter((name): name is string => typeof name === 'string' && name !== '');
-  if (known.length > 0) return known;
+  if (known.length > 0 && !provider.name.startsWith('codex@')) return known;
   try {
     const listed = await getProviderModels(provider.name);
     return (Array.isArray(listed) ? listed : []).filter(
@@ -98,7 +98,7 @@ async function modelsOf(
     );
   } catch {
     // A provider whose list cannot be fetched still takes a model typed by name.
-    return [];
+    return known;
   }
 }
 

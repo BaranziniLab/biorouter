@@ -2891,10 +2891,13 @@ async fn execute_job(
     // ⚠ This function's frame sits under the whole agent loop of the run, so its large
     // awaits (the provider, each extension, the setup block) are boxed: in a debug build
     // every inline await keeps copies of its future in this frame (`Agent::reply`'s note).
-    let agent_provider = Box::pin(crate::providers::create_from_persisted(
-        &provider_name,
-        model_config,
-    ))
+    let agent_provider = Box::pin(async {
+        if model_source == RunModelSource::CreatorChat {
+            crate::providers::create_from_persisted(&provider_name, model_config).await
+        } else {
+            crate::providers::create(&provider_name, model_config).await
+        }
+    })
     .await?;
     // The same question of the instance the bind below will use, before any
     // extension is added or any chat is made.

@@ -313,8 +313,13 @@ async fn standing_is_the_stated_provider_never_the_operators_tier() {
         .apply()
         .await
         .unwrap();
+    let incarnation = manager
+        .session_incarnation(&chat.id)
+        .await
+        .unwrap()
+        .unwrap();
     let into_chat = json!({"sample_rate": 16000, "format": "s16le", "target_kind": "chat",
-                           "session_id": chat.id});
+                           "session_id": chat.id, "session_incarnation": incarnation.to_string()});
     let new_chat = json!({"sample_rate": 16000, "format": "s16le", "target_kind": "new_chat"});
 
     assert_eq!(

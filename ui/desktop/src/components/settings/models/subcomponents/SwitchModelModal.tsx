@@ -924,6 +924,9 @@ export const SwitchModelModal = ({
   };
 
   useEffect(() => {
+    if (loadedProvidersRef.current) return;
+    loadedProvidersRef.current = true;
+
     // Load predefined models if enabled
     if (usePredefinedModels) {
       const models = getPredefinedModelsFromEnv();
@@ -932,12 +935,16 @@ export const SwitchModelModal = ({
       // Initialize selected predefined model with current model
       (async () => {
         try {
-          const currentModelName =
-            initialModel || ((await read('BIOROUTER_MODEL', false)) as string);
-          const matchingModel = models.find((model) => model.name === currentModelName);
-          if (matchingModel) {
-            setSelectedPredefinedModel(matchingModel);
-          }
+          const [currentModelName, selectedProvider] = await Promise.all([
+            initialModel || read('BIOROUTER_MODEL', false),
+            initialProviderResolved || read('BIOROUTER_PROVIDER', false),
+          ]);
+          const matchingModel = models.find(
+            (model) =>
+              model.name === currentModelName &&
+              (!selectedProvider || model.provider === selectedProvider)
+          );
+          setSelectedPredefinedModel(matchingModel ?? null);
         } catch (error) {
           console.error('Failed to get current model for selection:', error);
         }
@@ -957,8 +964,6 @@ export const SwitchModelModal = ({
     // cached list is fine here — the user can reopen the modal to pick up
     // newly-configured providers.
     (async () => {
-      if (loadedProvidersRef.current) return;
-      loadedProvidersRef.current = true;
       try {
         // Onboarding has just written a new API key, so the provider catalog
         // loaded at app startup is stale. Refresh it once before resolving the
@@ -1061,7 +1066,14 @@ export const SwitchModelModal = ({
         console.error('Failed to query providers:', error);
       }
     })();
-  }, [getProviders, initialModel, initialProvider, usePredefinedModels, read]);
+  }, [
+    getProviders,
+    initialModel,
+    initialProvider,
+    initialProviderResolved,
+    usePredefinedModels,
+    read,
+  ]);
 
   useEffect(() => {
     if (usePredefinedModels || !provider || modelOptionsByProvider[provider]) return;
@@ -1330,18 +1342,19 @@ export const SwitchModelModal = ({
                 // The predefined branch swaps both selects for this flat list, so it bypasses
                 // `isDisabled` on them entirely: the same hole `validation` documents for the
                 // tier pre-flight, and it has to be closed here for the same reason.
-                const radioId = `${fieldIdPrefix}-predefined-${model.id || model.name}`;
+                const choiceId = model.id ?? `${model.provider}/${model.name}`;
+                const radioId = `${fieldIdPrefix}-predefined-${choiceId}`;
                 const recommended = model.alias?.toLowerCase().includes('recommended');
                 // The name every surface shows (T1 F2), with the id it stands for under it, as
                 // the provider's model list draws its rows (`chatModelOption`).
                 const shownName = model.alias || modelDisplayName(model.name);
                 return (
                   <CustomRadio
-                    key={model.id || model.name}
+                    key={choiceId}
                     id={radioId}
                     name={`${fieldIdPrefix}-predefined`}
                     value={model.name}
-                    checked={selectedPredefinedModel?.name === model.name}
+                    checked={selectedPredefinedModel === model}
                     disabled={hostManaged || crewFixed}
                     onChange={() => setSelectedPredefinedModel(model)}
                     label={

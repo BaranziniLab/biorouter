@@ -253,7 +253,7 @@ fn calibration_for(provider_name: &str, runs_on_this_machine: bool) -> f64 {
     if runs_on_this_machine {
         return NON_OPENAI_TOKEN_MARGIN;
     }
-    match provider_name {
+    match crate::providers::provider_profiles::canonical_provider_name(provider_name) {
         // Native OpenAI tokenizer (o200k / cl100k) — the estimate is accurate.
         "openai" | "azure" => 1.0,
         // Everything else routes to a non-OpenAI tokenizer that o200k

@@ -298,12 +298,7 @@ impl Drop for Tui {
 #[cfg(feature = "dictation")]
 async fn prepare_dictation(session: &CliSession, app: &mut App) {
     app.dictation_session = Some(session.session_id.clone());
-    app.dictation_affiliation = session
-        .agent
-        .provider()
-        .await
-        .ok()
-        .and_then(|provider| provider.affiliation());
+    app.dictation_agent = Some(session.agent.clone());
     app.dictation_available = crate::dictation::frontend::hint_admitted_without_device()
         && biorouter::dictation::service::service()
             .resolve_for(

@@ -2,7 +2,7 @@ use crate::routes::utils::{check_provider_configured, provider_readiness, Provid
 use crate::state::AppState;
 use axum::routing::put;
 use axum::{
-    extract::Path,
+    extract::{Path, State},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -15,9 +15,11 @@ use biorouter::model::ModelConfig;
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::auto_detect::{detect_provider_from_api_key, detectable_providers};
 use biorouter::providers::base::{ConfigKey, ProviderAffiliation, ProviderMetadata, ProviderType};
+use biorouter::providers::coding_agent::discovery::CodingAgentKind;
 use biorouter::providers::create_with_default_model;
 use biorouter::providers::errors::ProviderError;
 use biorouter::providers::pricing::{resolved_provider_model_pricing, ProviderModelPricing};
+use biorouter::providers::provider_profiles::{get_profile, parse_profile_selector};
 use biorouter::providers::providers as get_providers;
 use biorouter::providers::{retry_operation, RetryConfig};
 use biorouter::{
@@ -37,6 +39,8 @@ use utoipa::ToSchema;
 #[derive(Serialize, ToSchema)]
 pub struct ExtensionResponse {
     pub extensions: Vec<ExtensionEntry>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub removal_ids: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -506,8 +510,49 @@ pub async fn upsert_config(
     }
 }
 
-/// What an HTTP config route is about to do to a key.
+/// A reviewed bundle stores declared secrets in the same global store as Settings.
+pub(super) async fn check_bundle_secret_write(
+    key: &str,
+    value: &str,
+    headers: &http::HeaderMap,
+) -> anyhow::Result<()> {
+    let query = UpsertConfigQuery {
+        key: key.to_owned(),
+        value: Value::String(value.to_owned()),
+        is_secret: true,
+        confirm: None,
+    };
+    if let Some((_, message)) =
+        master_switch_upsert_refusal(&query).or_else(|| usage_limits_refusal(key, headers))
+    {
+        anyhow::bail!("{message}");
+    }
+    if biorouter::privacy::privacy_tiers_enabled()
+        && biorouter::privacy::is_capability_key(key)
+        && !is_provider_choice_proven(headers)
+    {
+        anyhow::bail!(
+            "{}",
+            PrivacyRefusal::CapabilityConfigNeedsUser {
+                key: key.to_owned()
+            }
+        );
+    }
+    if let Some((_, message)) = destination_change_refusal(
+        Config::global(),
+        key,
+        DestinationChange::Write(&query.value),
+        headers,
+    )
+    .await
+    {
+        anyhow::bail!("{message}");
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
+/// What an HTTP config route is about to do to a key.
 enum DestinationChange<'a> {
     Write(&'a Value),
     Remove { is_secret: bool },
@@ -1310,10 +1355,11 @@ pub async fn read_config(
     )
 )]
 pub async fn get_extensions() -> Result<Json<ExtensionResponse>, StatusCode> {
-    let extensions = biorouter::config::get_all_extensions();
+    let (extensions, removal_ids) = biorouter::config::extensions::management_inventory();
     let warnings = biorouter::config::get_warnings();
     Ok(Json(ExtensionResponse {
         extensions,
+        removal_ids,
         warnings,
     }))
 }
@@ -1337,10 +1383,11 @@ pub async fn add_extension(
 
     let is_update = extensions.iter().any(|e| e.config.key() == key);
 
-    biorouter::config::set_extension(ExtensionEntry {
+    biorouter::config::extensions::try_set_extension(ExtensionEntry {
         enabled: extension_query.enabled,
         config: extension_query.config,
-    });
+    })
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     if is_update {
         Ok(Json(format!("Updated extension {}", extension_query.name)))
@@ -1358,9 +1405,20 @@ pub async fn add_extension(
         (status = 500, description = "Internal server error")
     )
 )]
-pub async fn remove_extension(Path(name): Path<String>) -> Result<Json<String>, StatusCode> {
-    let key = biorouter::config::extensions::name_to_key(&name);
-    biorouter::config::remove_extension(&key);
+pub async fn remove_extension(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<Json<String>, StatusCode> {
+    biorouter::extension_install::removal::remove_configured_extension(
+        &name,
+        state.session_manager(),
+        false,
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "Extension removal failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     Ok(Json(format!(
         "Removed extension {}. Saved credentials were retained and may be reused on reinstall.",
         name
@@ -1689,11 +1747,18 @@ async fn provider_details(
     provider_type: ProviderType,
 ) -> ProviderDetails {
     let metadata = with_context_override(metadata);
-    let (is_configured, unavailable_reason) = match provider_readiness(&metadata, provider_type) {
-        ProviderReadiness::Configured => (true, None),
-        ProviderReadiness::NotConfigured => (false, None),
-        ProviderReadiness::Unavailable(reason) => (false, Some(reason)),
-    };
+    let (mut is_configured, mut unavailable_reason) =
+        match provider_readiness(&metadata, provider_type) {
+            ProviderReadiness::Configured => (true, None),
+            ProviderReadiness::NotConfigured => (false, None),
+            ProviderReadiness::Unavailable(reason) => (false, Some(reason)),
+        };
+    if is_configured {
+        if let Some(reason) = named_coding_agent_unavailable(&metadata.name).await {
+            is_configured = false;
+            unavailable_reason = Some(reason);
+        }
+    }
     // Issue #56, DR-26. Both resolved from the instance, never from the name —
     // see `resolve_provider_axes`.
     let (resolved_tier, affiliation) = if is_configured {
@@ -1711,6 +1776,18 @@ async fn provider_details(
         resolved_tier,
         unavailable_reason,
     }
+}
+
+async fn named_coding_agent_unavailable(selector: &str) -> Option<String> {
+    let (provider, _) = parse_profile_selector(selector).ok().flatten()?;
+    let kind = CodingAgentKind::from_provider_id(provider)?;
+    let home = get_profile(selector).ok()?.native_home()?;
+    let login = || format!("Sign in with biorouter models profile login {selector}.");
+    if !home.is_dir() {
+        return Some(login());
+    }
+    let auth = biorouter::providers::coding_agent::probe_native_profile_auth(kind, &home).await;
+    (!auth.is_subscription()).then(login)
 }
 
 #[utoipa::path(
@@ -1764,7 +1841,9 @@ pub async fn get_provider_models(
     let Some((metadata, provider_type)) = all.into_iter().find(|(m, _)| m.name == name) else {
         return Err(StatusCode::BAD_REQUEST);
     };
-    if !check_provider_configured(&metadata, provider_type) {
+    if !check_provider_configured(&metadata, provider_type)
+        || named_coding_agent_unavailable(&name).await.is_some()
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
 
@@ -2518,6 +2597,20 @@ pub async fn check_provider(
     // SD-18: the person in a `biorouter serve` page proves themselves here as the
     // desktop's person does, so a check of the key they just saved runs with it.
     let proof = biorouter_server::auth::provider_choice_proof(&headers);
+    if parse_profile_selector(&provider).ok().flatten().is_some() {
+        if candidate.is_some() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Save the provider profile before checking its credentials.".into(),
+            ));
+        }
+        if live && !is_provider_choice_proven(&headers) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Checking saved profile credentials requires a person.".into(),
+            ));
+        }
+    }
     if let Some(refusal) = credential_check_refusal(live, candidate.is_some(), &proof) {
         return Err(refusal);
     }

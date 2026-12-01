@@ -46,6 +46,7 @@ export type { ExtensionConfig } from '../api/types.gen';
 // Define a local version that matches the structure of the imported one
 export type FixedExtensionEntry = ExtensionConfig & {
   enabled: boolean;
+  removalId?: string;
 };
 
 interface ConfigContextType {
@@ -127,6 +128,12 @@ const APP_MODEL_SELECTION_KEYS: ReadonlySet<string> = new Set([
 export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
   const [config, setConfig] = useState<ConfigResponse['config']>({});
   const [providersList, setProvidersList] = useState<ProviderDetails[]>([]);
+  const providerCatalog = useRef<{
+    rows: ProviderDetails[] | null;
+    pending: Promise<ProviderDetails[]> | null;
+    started: number;
+    applied: number;
+  }>({ rows: null, pending: null, started: 0, applied: 0 });
   const [extensionsList, setExtensionsList] = useState<FixedExtensionEntry[]>([]);
   const [extensionWarnings, setExtensionWarnings] = useState<string[]>([]);
   const configReadTicket = useRef(0);
@@ -317,9 +324,13 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
     }
 
     const extensionResponse: ExtensionResponse = result.data;
-    setExtensionsList(extensionResponse.extensions);
+    const entries = extensionResponse.extensions.map((entry) => {
+      const id = extensionResponse.removal_ids?.[entry.name];
+      return id ? { ...entry, removalId: id } : entry;
+    });
+    setExtensionsList(entries);
     setExtensionWarnings(extensionResponse.warnings || []);
-    return extensionResponse.extensions;
+    return entries;
   }, []);
 
   const addExtension = useCallback(
@@ -327,6 +338,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
       const query: ExtensionQuery = { name, config, enabled };
       await apiAddExtension({
         body: query,
+        throwOnError: true,
       });
       await reloadConfigAfterWrite();
       // Refresh extensions list after successful addition
@@ -337,7 +349,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
 
   const removeExtension = useCallback(
     async (name: string) => {
-      await apiRemoveExtension({ path: { name: name } });
+      await apiRemoveExtension({ path: { name }, throwOnError: true });
       await reloadConfigAfterWrite();
       // Refresh extensions list after successful removal
       await refreshExtensions();
@@ -367,22 +379,42 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
     [addExtension, getExtensions]
   );
 
-  const getProviders = useCallback(
-    async (forceRefresh = false): Promise<ProviderDetails[]> => {
-      if (forceRefresh || providersList.length === 0) {
-        try {
-          const response = await providers();
-          const providersData = response.data || [];
-          setProvidersList(providersData);
-          return providersData;
-        } catch (error) {
-          console.error('Failed to fetch providers:', error);
-          return [];
+  const readProviderCatalog = useCallback((forceRefresh = false) => {
+    const catalog = providerCatalog.current;
+    if (!forceRefresh) {
+      if (catalog.rows) return Promise.resolve(catalog.rows);
+      if (catalog.pending) return catalog.pending;
+    }
+
+    const ticket = ++catalog.started;
+    const pending = (async () => {
+      try {
+        const { data } = await providers({ throwOnError: true });
+        // A request made before a setup write can finish after its forced refresh.
+        if (ticket < catalog.applied) return catalog.rows ?? [];
+        if (data) {
+          catalog.applied = ticket;
+          catalog.rows = data;
+          setProvidersList(data);
         }
+        return data ?? [];
+      } catch (error) {
+        console.error('Failed to fetch providers:', error);
+        return ticket < catalog.applied ? (catalog.rows ?? []) : [];
       }
-      return providersList;
-    },
-    [providersList]
+    })().finally(() => {
+      if (ticket === catalog.started) catalog.pending = null;
+    });
+    catalog.pending = pending;
+    return pending;
+  }, []);
+
+  const getProviders = useCallback(
+    (forceRefresh = false) =>
+      !forceRefresh && providersList === providerCatalog.current.rows
+        ? Promise.resolve(providersList)
+        : readProviderCatalog(forceRefresh),
+    [providersList, readProviderCatalog]
   );
 
   const getProviderModels = useCallback(async (providerName: string): Promise<string[]> => {
@@ -478,15 +510,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
         console.error('Failed to load config:', error);
       }
 
-      // Load providers
-      try {
-        const providersResponse = await providers();
-        const providersData = providersResponse.data || [];
-        setProvidersList(providersData);
-      } catch (error) {
-        console.error('Failed to load providers:', error);
-        setProvidersList([]);
-      }
+      await readProviderCatalog();
 
       // Load extensions
       try {
@@ -498,7 +522,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
         console.error('Failed to load extensions:', error);
       }
     })();
-  }, [reloadConfig]);
+  }, [readProviderCatalog, reloadConfig]);
 
   const contextValue = useMemo(() => {
     const disableAllExtensions = async () => {

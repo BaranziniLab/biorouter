@@ -3,6 +3,7 @@ pub mod biorouter_mode;
 pub mod declarative_providers;
 mod experiments;
 pub mod extension_credentials;
+pub mod extension_renames;
 pub mod extensions;
 pub mod paths;
 pub mod permission;
@@ -16,7 +17,9 @@ pub mod test_binary_credentials;
 pub mod usage;
 
 pub use crate::agents::ExtensionConfig;
-pub use base::{with_config_overrides, Config, ConfigError, ConfigWriteFailure};
+pub use base::{
+    is_reserved_profile_key, with_config_overrides, Config, ConfigError, ConfigWriteFailure,
+};
 pub use biorouter_mode::BioRouterMode;
 pub use declarative_providers::DeclarativeProviderConfig;
 pub use experiments::ExperimentManager;

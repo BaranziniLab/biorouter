@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,12 @@ const mocks = vi.hoisted(() => ({
   getExtensions: vi.fn(async () => []),
   toggleExtensionDefault: vi.fn(async () => undefined),
   activateExtensionDefault: vi.fn(async () => undefined),
-  deleteExtension: vi.fn(async () => undefined),
+  deleteExtension: vi.fn(
+    async (_args: {
+      name: string;
+      removeFromConfig: (id: string) => Promise<void>;
+    }): Promise<void> => undefined
+  ),
   success: vi.fn(),
   error: vi.fn(),
 }));
@@ -169,6 +174,40 @@ describe('ExtensionsSection — the groups and the row menu', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.extensionsList = [customEntry];
+  });
+
+  it.each([
+    ['/sandbox/config/extensions/medcp', 'medcp', 'medcp'],
+    ['C:\\sandbox\\config\\extensions\\medcp', 'medcp', 'medcp'],
+    ['/sandbox/config/extensions/GptrAgent', 'gptr', 'gptragent'],
+  ])('removes the installed uv package once from Settings (%s)', async (dir, name, selector) => {
+    const uninstall = vi.fn().mockResolvedValue({ success: true });
+    vi.stubGlobal('electron', { ...window.electron, uninstallBrxtExtension: uninstall });
+    try {
+      mocks.extensionsList = [
+        {
+          ...customEntry,
+          name,
+          removalId: selector,
+          cmd: 'uv',
+          args: ['run', '--directory', dir, name],
+        },
+      ];
+      mocks.deleteExtension.mockImplementationOnce(async ({ name, removeFromConfig }) =>
+        removeFromConfig(name)
+      );
+      const user = userEvent.setup({ delay: null });
+      render(<ExtensionsSection />);
+      await user.click(await screen.findByRole('button', { name: /More actions for / }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Remove…' }));
+      const dialog = await screen.findByRole('dialog', { name: `Remove "${name}"?` });
+      await user.click(within(dialog).getByRole('button', { name: 'Confirm removal' }));
+      await waitFor(() => expect(uninstall).toHaveBeenCalledWith(selector));
+      expect(uninstall).toHaveBeenCalledTimes(1);
+      expect(mocks.removeExtension).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('labels the groups in the caps style with a count and no dot', async () => {

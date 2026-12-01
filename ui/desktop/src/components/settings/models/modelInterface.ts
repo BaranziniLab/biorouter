@@ -155,7 +155,8 @@ export async function fetchModelsForProviders(
             ...knownModels.slice(defaultIndex + 1),
           ]
         : knownModels;
-    const usesAccountCatalogue = providerName === 'codex' || providerName === 'github_copilot';
+    const baseProvider = providerName.split('@', 1)[0];
+    const usesAccountCatalogue = baseProvider === 'codex' || baseProvider === 'github_copilot';
 
     // When a curated known_models list exists, use it exclusively so only
     // tested/supported models are shown (live API includes old deprecated models).
@@ -165,12 +166,12 @@ export async function fetchModelsForProviders(
 
     try {
       const models = await getProviderModelsFunc(providerName);
-      if (providerName === 'codex' && !models?.length) {
+      if (baseProvider === 'codex' && !models?.length) {
         return { provider: p, models: declaredModels, error: null };
       }
       return { provider: p, models: models || [], error: null };
     } catch (e: unknown) {
-      if (providerName === 'github_copilot') {
+      if (baseProvider === 'github_copilot') {
         // Capability metadata also serves saved models; it is not an account catalogue.
         return { provider: p, models: [p.metadata.default_model], error: null };
       }

@@ -23,6 +23,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Hold the install locks for the bundled desktop until its pipe closes.
+    #[command(hide = true)]
+    ExtensionLease {
+        #[arg(long)]
+        registry_id: Option<String>,
+        #[arg(long)]
+        declared_name: Vec<String>,
+        name: String,
+    },
     /// Run the agent server
     Agent {
         /// Stop when process PID is no longer this daemon's parent.
@@ -87,6 +96,38 @@ async fn async_main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
+        Commands::ExtensionLease {
+            name,
+            registry_id,
+            declared_name,
+        } => {
+            use std::io::Write;
+            let lease = biorouter::extension_install::transaction::acquire_package_lease(&name)?;
+            let check = || -> anyhow::Result<()> {
+                for declared in &declared_name {
+                    biorouter::extension_rename::check_package_target(&name, declared)?;
+                }
+                if let Some(registry) = registry_id.as_deref() {
+                    biorouter::extension_rename::check_marketplace_identity(&name, registry)?;
+                }
+                Ok(())
+            };
+            if let Err(error) = check() {
+                writeln!(
+                    std::io::stdout(),
+                    "{}",
+                    serde_json::json!({"error": error.to_string()})
+                )?;
+                return Ok(());
+            }
+            writeln!(
+                std::io::stdout(),
+                "{}",
+                serde_json::json!({"marker":lease.marker(),"generation":lease.generation()})
+            )?;
+            std::io::stdout().flush()?;
+            std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink())?;
+        }
         Commands::BrowserKey { source } => {
             // No logging, configuration or network: one line of hex on stdout, or an exit code.
             let source = biorouter::browser_key::KeySource::parse(&source)

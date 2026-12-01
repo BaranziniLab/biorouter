@@ -11,9 +11,9 @@ type ProviderConstructor =
 
 #[derive(Clone)]
 pub struct ProviderEntry {
-    metadata: ProviderMetadata,
+    pub(crate) metadata: ProviderMetadata,
     pub(crate) constructor: ProviderConstructor,
-    provider_type: ProviderType,
+    pub(crate) provider_type: ProviderType,
 }
 
 impl ProviderEntry {

@@ -93,6 +93,7 @@ interface UserMessageProps {
    * with public terms only.
    */
   sessionId?: string;
+  sessionIncarnation?: string;
   /** Where the microphone's **More in Settings** goes; without it the link opens Settings by route. */
   setView?: (view: View, options?: ViewOptions) => void;
 }
@@ -103,11 +104,21 @@ export default function UserMessage({
   onSendAgain,
   deliveryUnconfirmed = false,
   sessionId,
+  sessionIncarnation,
   setView,
 }: UserMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editComposing = useRef(false);
+  const editCompositionEpoch = useRef(0);
+  const [deferEditCommand, setDeferEditCommand] = useState(false);
+  const commandCaret = useRef<{
+    field: HTMLTextAreaElement;
+    caret: number;
+    prose: string;
+    epoch: number;
+  } | null>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   // Set when the editor closes by the person's own act (Cancel, Escape, Save),
   // so focus goes back to the Edit button that opened it instead of to the body.
@@ -175,8 +186,8 @@ export default function UserMessage({
   // …and a leading `/bug ` is the command chip, as in the composer. The message
   // keeps it at its start; the textarea holds the prose after it.
   const { command: editCommand, prose: editProse } = useMemo(
-    () => splitLeadingCommand(editBody),
-    [editBody]
+    () => (deferEditCommand ? { command: null, prose: editBody } : splitLeadingCommand(editBody)),
+    [deferEditCommand, editBody]
   );
 
   // The editor's microphone (DD-60), immediately left of Save, so Save stays
@@ -193,6 +204,7 @@ export default function UserMessage({
     key: dictationKey,
     textAreaRef: textareaRef,
     storesDraft: false,
+    isComposing: () => editComposing.current,
     target: () => {
       const field = textareaRef.current;
       const prose = editProseRef.current;
@@ -202,18 +214,29 @@ export default function UserMessage({
       const context = dictationContext(prose.slice(0, at));
       return {
         target_kind: 'editor',
-        ...(sessionId ? { session_id: sessionId } : {}),
+        ...(sessionId && sessionIncarnation
+          ? { session_id: sessionId, session_incarnation: sessionIncarnation }
+          : {}),
         ...(context ? { context } : {}),
       };
     },
     setByState: (value, caret) => {
+      const field = textareaRef.current;
+      const epoch = editCompositionEpoch.current;
       setEditContent(
         joinComposerText(joinLeadingCommand(editCommandRef.current, value), editRefsRef.current)
       );
       setError(null);
       requestAnimationFrame(() => {
-        const field = textareaRef.current;
-        if (field && document.activeElement === field) field.setSelectionRange(caret, caret);
+        if (
+          field &&
+          field === textareaRef.current &&
+          document.activeElement === field &&
+          epoch === editCompositionEpoch.current &&
+          !editComposing.current
+        ) {
+          field.setSelectionRange(caret, caret);
+        }
       });
     },
     onInserted: (event) => {
@@ -238,6 +261,10 @@ export default function UserMessage({
       editSpansRef.current = recorded.dictation;
       ledgerTextRef.current = recorded.text;
     },
+    // The editor's field exists only while editing: a closed editor neither attaches to the
+    // session nor offers itself to fn, so a dictation never chooses a field that is not there
+    // (a transcript then would have gone nowhere).
+    enabled: isEditing,
   });
   const lastEditProseRef = useRef(editProse);
   useLayoutEffect(() => {
@@ -320,6 +347,8 @@ export default function UserMessage({
 
   // Initialize edit mode with current message content
   const initializeEditMode = useCallback(() => {
+    editComposing.current = false;
+    setDeferEditCommand(false);
     editSpansRef.current = [];
     editGenerationRef.current += 1;
     ledgerTextRef.current = editableText(displayText);
@@ -335,11 +364,18 @@ export default function UserMessage({
     // Initialize edit content when entering edit mode
     if (newEditingState) {
       initializeEditMode();
+      const generation = editGenerationRef.current;
+      const epoch = editCompositionEpoch.current;
       window.electron.logInfo(`Edit interface shown for message: ${message.id}`);
 
       // Focus the textarea after a brief delay to ensure it's rendered
       setTimeout(() => {
-        if (textareaRef.current) {
+        if (
+          textareaRef.current &&
+          generation === editGenerationRef.current &&
+          epoch === editCompositionEpoch.current &&
+          !editComposing.current
+        ) {
           textareaRef.current.focus();
           textareaRef.current.setSelectionRange(
             textareaRef.current.value.length,
@@ -352,23 +388,50 @@ export default function UserMessage({
     window.electron.logInfo(`Edit state toggled: ${newEditingState} for message: ${message.id}`);
   }, [isEditing, initializeEditMode, message.id]);
 
-  // Handle content changes in edit mode
+  const rememberCommandCaret = useCallback((field: HTMLTextAreaElement) => {
+    const converted = splitLeadingCommand(field.value);
+    if (!converted.command) return;
+    const caret = Math.max(0, field.selectionStart - (field.value.length - converted.prose.length));
+    commandCaret.current = { field, caret, prose: converted.prose, epoch: editCompositionEpoch.current };
+  }, []);
+
+  useLayoutEffect(() => {
+    const pending = commandCaret.current;
+    if (!pending || !editCommand) return;
+    commandCaret.current = null;
+    if (
+      pending.field === textareaRef.current &&
+      document.activeElement === pending.field &&
+      pending.prose === editProse &&
+      pending.epoch === editCompositionEpoch.current &&
+      !editComposing.current
+    ) pending.field.setSelectionRange(pending.caret, pending.caret);
+  }, [editCommand, editProse]);
+
+  function finishEditComposition(field: HTMLTextAreaElement) {
+    editComposing.current = false;
+    if (!deferEditCommand) return;
+    const epoch = editCompositionEpoch.current;
+    // The final input can follow compositionend. Keep its raw text until that event has run.
+    window.setTimeout(() => {
+      if (
+        field !== textareaRef.current ||
+        editComposing.current ||
+        epoch !== editCompositionEpoch.current
+      )
+        return;
+      rememberCommandCaret(field);
+      setDeferEditCommand(false);
+    }, 0);
+  }
+
   const handleContentChange = useCallback(
     (e: React.ChangeEvent<HTMLTextAreaElement>) => {
       // The textarea holds the prose; the command and the references ride along
       // untouched. `/bug ` typed at the start with no chip yet becomes the chip
       // (the split claims it); the caret goes back to where the user was typing.
       const value = e.target.value;
-      if (!editCommand) {
-        const converted = splitLeadingCommand(value);
-        if (converted.command) {
-          const caret = Math.max(
-            0,
-            e.target.selectionStart - (value.length - converted.prose.length)
-          );
-          setTimeout(() => textareaRef.current?.setSelectionRange(caret, caret), 0);
-        }
-      }
+      if (!editCommand && !deferEditCommand && !editComposing.current) rememberCommandCaret(e.target);
       const newContent = joinComposerText(joinLeadingCommand(editCommand, value), editRefs);
       if (!isDictationInserting(dictationKey)) {
         fieldEditRef.current = {
@@ -379,7 +442,7 @@ export default function UserMessage({
       setEditContent(newContent);
       setError(null); // Clear any previous errors
     },
-    [editCommand, editRefs, dictationKey]
+    [editCommand, deferEditCommand, editRefs, dictationKey, rememberCommandCaret]
   );
 
   const handleRemoveEditReference = useCallback((index: number) => {
@@ -452,6 +515,7 @@ export default function UserMessage({
   // Handle keyboard events for accessibility
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.nativeEvent.isComposing || editComposing.current) return;
       window.electron.logInfo(
         `Key pressed: ${e.key}, metaKey: ${e.metaKey}, ctrlKey: ${e.ctrlKey}`
       );
@@ -591,6 +655,12 @@ export default function UserMessage({
               ref={textareaRef}
               value={editProse}
               onChange={handleContentChange}
+              onCompositionStart={() => {
+                editComposing.current = true;
+                editCompositionEpoch.current += 1;
+                if (!editCommand) setDeferEditCommand(true);
+              }}
+              onCompositionEnd={(event) => finishEditComposition(event.currentTarget)}
               onKeyDown={handleKeyDown}
               onFocus={dictation.noteInterest}
               rows={3}

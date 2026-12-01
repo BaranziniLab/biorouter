@@ -244,7 +244,21 @@ impl CompiledRule {
             return false;
         }
         if let Some(globs) = &self.tool_globs {
-            if !globs.iter().any(|g| g.matches(tool)) {
+            // Every spelling of the tool: a rule written for a tool before its
+            // extension was renamed still governs it, so a deny cannot be lost
+            // by the rename (`config::extension_renames`). A deny or an ask
+            // judges every id even while both ids are configured (two
+            // installs); an allow then governs its exact name only.
+            let spellings = match self.rule.decision {
+                Decision::Allow => crate::config::extension_renames::tool_name_aliases(tool),
+                Decision::Ask | Decision::Deny => {
+                    crate::config::extension_renames::tool_name_spellings(tool)
+                }
+            };
+            if !spellings
+                .iter()
+                .any(|spelling| globs.iter().any(|g| g.matches(spelling)))
+            {
                 return false;
             }
         }
@@ -323,5 +337,58 @@ fn compile_globs(
             }
             Ok(Some(globs))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule_for_tools(tools: &[&str]) -> CompiledRule {
+        let tools: Vec<String> = tools.iter().map(|tool| format!("\"{tool}\"")).collect();
+        let yaml = format!(
+            "id: renamed-tool\nmatch:\n  tools: [{}]\ndecision: deny\n",
+            tools.join(", ")
+        );
+        CompiledRule::compile(serde_yaml::from_str(&yaml).unwrap()).unwrap()
+    }
+
+    /// I4 of the gptr rename: a policy rule whose tool globs name an old tool
+    /// still applies to the renamed tool, so a deny cannot be lost by the
+    /// rename, and it reaches no other tool.
+    #[test]
+    fn a_tool_glob_written_for_an_old_tool_name_matches_the_renamed_tool() {
+        let cmd = ParsedCommand::parse("echo hi", std::path::Path::new("/tmp"));
+        assert!(rule_for_tools(&["gptragent__r"]).matches("gptr__r", &cmd));
+        assert!(rule_for_tools(&["gptragent__*"]).matches("gptr__inspect", &cmd));
+        assert!(rule_for_tools(&["gptr__r"]).matches("gptragent__r", &cmd));
+        assert!(!rule_for_tools(&["gptragent__r"]).matches("gptr__inspect", &cmd));
+        assert!(!rule_for_tools(&["gptragent__*"]).matches("developer__shell", &cmd));
+        assert!(rule_for_tools(&["developer__shell"]).matches("developer__shell", &cmd));
+    }
+
+    /// While both ids are configured (two installs), a deny or an ask written
+    /// for either id's tool still governs both, so a second install never
+    /// lifts a restriction; an allow governs its exact name only. Measured
+    /// before the fix: the deny for `gptragent__r` no longer matched `gptr__r`.
+    #[tokio::test]
+    async fn with_both_ids_configured_a_restriction_governs_both_spellings() {
+        crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async {
+                let cmd = ParsedCommand::parse("echo hi", std::path::Path::new("/tmp"));
+                let rule = |tool: &str, decision: &str| {
+                    let yaml =
+                        format!("id: held\nmatch:\n  tools: [\"{tool}\"]\ndecision: {decision}\n");
+                    CompiledRule::compile(serde_yaml::from_str(&yaml).unwrap()).unwrap()
+                };
+                assert!(rule("gptragent__r", "deny").matches("gptr__r", &cmd));
+                assert!(rule("gptr__r", "ask").matches("gptragent__r", &cmd));
+                assert!(!rule("gptragent__r", "allow").matches("gptr__r", &cmd));
+                assert!(rule("gptragent__r", "allow").matches("gptragent__r", &cmd));
+                assert!(!rule("gptragent__r", "deny").matches("gptr__inspect", &cmd));
+            },
+        )
+        .await;
     }
 }

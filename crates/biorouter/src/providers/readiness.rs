@@ -17,6 +17,7 @@ use crate::config::declarative_providers::load_provider;
 use crate::config::Config;
 use crate::providers::base::{ConfigKey, ProviderMetadata, ProviderType};
 use crate::providers::coding_agent::discovery::{self, CodingAgentKind};
+use crate::providers::provider_profiles::{get_profile, parse_profile_selector, ProviderProfile};
 
 /// Whether a provider can be used, as `GET /config/providers` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +50,20 @@ pub fn provider_readiness(
     metadata: &ProviderMetadata,
     provider_type: ProviderType,
 ) -> ProviderReadiness {
+    if let Ok(Some((provider, _))) = parse_profile_selector(&metadata.name) {
+        let Ok(profile) = get_profile(&metadata.name) else {
+            return ProviderReadiness::NotConfigured;
+        };
+        if ensure_profile_credentials(&profile, metadata).is_err() {
+            return ProviderReadiness::NotConfigured;
+        }
+        if let Some(kind) = CodingAgentKind::from_provider_id(provider) {
+            if discovery::resolve_configured(kind).is_none() {
+                return ProviderReadiness::Unavailable(kind.not_installed_summary());
+            }
+        }
+        return ProviderReadiness::Configured;
+    }
     if !keys_are_saved(metadata, provider_type) {
         return ProviderReadiness::NotConfigured;
     }
@@ -68,6 +83,29 @@ pub fn provider_readiness(
     }
 
     ProviderReadiness::Configured
+}
+
+pub(super) fn ensure_profile_credentials(
+    profile: &ProviderProfile,
+    metadata: &ProviderMetadata,
+) -> anyhow::Result<()> {
+    for key in &metadata.config_keys {
+        if !key.required || key.default.is_some() {
+            continue;
+        }
+        let present = if key.secret {
+            profile.configured_secrets.contains(&key.name)
+        } else {
+            profile.settings.contains_key(&key.name)
+        };
+        anyhow::ensure!(
+            present,
+            "Provider profile '{}' needs {}",
+            profile.selector(),
+            key.name
+        );
+    }
+    Ok(())
 }
 
 /// Whether every key the provider requires has been saved — the whole of what

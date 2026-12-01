@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../api', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  listProviderProfiles: async () => ({ data: { profiles: [], providers: [] } }),
   getPrivacyDisclosure: mocks.getPrivacyDisclosure,
   llamacppStatus: mocks.llamacppStatus,
   // The key box asks which providers a key can be detected for; its list is its own suite's.

@@ -29,12 +29,14 @@ interface ProviderConfigurationModalProps {
   provider: ProviderDetails;
   onClose: () => void;
   onConfigured?: (provider: ProviderDetails) => void;
+  onAddProfile?: () => void;
 }
 
 export default function ProviderConfigurationModal({
   provider,
   onClose,
   onConfigured,
+  onAddProfile,
 }: ProviderConfigurationModalProps) {
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
   const { upsert, remove, read, getProviders } = useConfig();
@@ -456,6 +458,13 @@ export default function ProviderConfigurationModal({
             />
             {provider.metadata.config_keys.some((parameter) => parameter.secret) && (
               <SecureStorageNotice />
+            )}
+            {onAddProfile && (
+              <div>
+                <Button variant="secondary" disabled={isSubmitting} onClick={onAddProfile}>
+                  Add profile
+                </Button>
+              </div>
             )}
           </div>
         )}

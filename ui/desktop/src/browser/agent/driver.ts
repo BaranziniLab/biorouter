@@ -12,6 +12,7 @@ import {
   navigateAgentBrowserTab,
   reportAgentActivity,
   setAgentDownloadRoute,
+  settleWindowDictationBeforeAgentFocus,
   showAgentBrowserTab,
   type AgentDownloadReport,
   type AgentTabInfo,
@@ -249,6 +250,7 @@ async function waitShown(
   let info = agentBrowserTab(window, viewId);
   if (!info) throw new OpFailure('The browser tab was closed. Use browser_open to open a page.');
   if (info.visible) return info;
+  await raceAbort(settleWindowDictationBeforeAgentFocus(window), signal);
   showAgentBrowserTab(window, viewId);
   const until = Date.now() + SHOW_WAIT_MS;
   while (Date.now() < until) {
@@ -1355,8 +1357,8 @@ async function opScroll(ctx: Context): Promise<BrowserAgentResult> {
   }
   const deltaX = direction === 'left' ? -amount : direction === 'right' ? amount : 0;
   const deltaY = direction === 'up' ? -amount : direction === 'down' ? amount : 0;
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     await dispatchMouse(ctx, 'mouseWheel', point, { deltaX, deltaY });
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
@@ -1373,8 +1375,8 @@ async function opHover(ctx: Context): Promise<BrowserAgentResult> {
   const facts = await factsOf(ctx, node);
   const point = await actionablePoint(ctx, node, facts, false);
   const hide = await highlight(ctx, node);
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     await dispatchMouse(ctx, 'mouseMoved', point);
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
@@ -1479,8 +1481,8 @@ async function opClick(ctx: Context): Promise<BrowserAgentResult> {
   const hide = await highlight(ctx, node);
   const before = ctx.state.mainNavigations;
   const stopDownloads = withDownloads(ctx);
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     await dispatchMouse(ctx, 'mouseMoved', point);
     await dispatchMouse(ctx, 'mousePressed', point);
     await untilDialog(ctx, dispatchMouse(ctx, 'mouseReleased', point));
@@ -1532,8 +1534,8 @@ async function opFill(ctx: Context): Promise<BrowserAgentResult> {
   if (facts.readOnly) throw new OpFailure(`${node.label} is read-only.`);
   await actionablePoint(ctx, node, facts, true);
   const hide = await highlight(ctx, node);
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     await focusNode(ctx, node);
     if (facts.tag === 'input' && SET_VALUE_INPUT_TYPES.has(facts.type)) {
       await callOn(
@@ -1615,8 +1617,8 @@ async function opType(ctx: Context): Promise<BrowserAgentResult> {
     }
   }
   const before = ctx.state.mainNavigations;
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     for (const char of text) {
       if (ctx.signal.aborted) throw abortError(ctx.signal);
       const stroke = strokeForCharacter(char);
@@ -1646,8 +1648,8 @@ async function opPress(ctx: Context): Promise<BrowserAgentResult> {
   }
   const before = ctx.state.mainNavigations;
   const stopDownloads = withDownloads(ctx);
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     await untilDialog(ctx, pressStroke(ctx, parsed.stroke));
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
@@ -1676,8 +1678,8 @@ async function opSelect(ctx: Context): Promise<BrowserAgentResult> {
   const values = (ctx.request.args.values as unknown[]).map(String).slice(0, 100);
   const hide = await highlight(ctx, node);
   let outcome: { chosen?: string[]; missing?: string };
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     outcome = await callOn(
       ctx,
       node.objectId,
@@ -1981,8 +1983,8 @@ async function opDrag(ctx: Context): Promise<BrowserAgentResult> {
   const hideSource = await highlight(ctx, source);
   const before = ctx.state.mainNavigations;
   let mechanism: string;
-  beginAgentInput(ctx.window, ctx.info.viewId);
   try {
+    await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     const steps = Number(ctx.request.args.steps);
     mechanism = await performDrag(ctx.state.cdp, {
       from,
@@ -2025,6 +2027,11 @@ async function opDrag(ctx: Context): Promise<BrowserAgentResult> {
     data: { navigated, refs_invalidated: true },
   };
 }
+
+const PAGE_MUTATING_OPERATIONS = new Set([
+  'open', 'navigate', 'screenshot', 'scroll', 'hover', 'click', 'fill',
+  'type', 'press', 'select', 'dialog', 'drag',
+]);
 
 const OPERATIONS: Record<string, (ctx: Context) => Promise<BrowserAgentResult>> = {
   open: opOpen,
@@ -2137,6 +2144,7 @@ export async function runAgentBrowserOperation(
     if (request.op === 'tabs') {
       const action = String(request.args.action);
       if (action === 'close') {
+        await raceAbort(settleWindowDictationBeforeAgentFocus(window), controller.signal);
         closeAgentBrowserTab(window, info.viewId);
         const key = sessionKey(window, request.sessionId);
         if (currentTabs.get(key) === info.viewId) currentTabs.delete(key);
@@ -2182,7 +2190,10 @@ export async function runAgentBrowserOperation(
         worlds: new Map(),
       };
       reportAgentActivity(window, shownInfo.viewId, true);
+      const blocksGuestDictation = PAGE_MUTATING_OPERATIONS.has(request.op);
       try {
+        if (blocksGuestDictation)
+          await raceAbort(beginAgentInput(window, shownInfo.viewId), controller.signal);
         // Inside the deadline: attaching waits for the tab's renderer.
         await raceAbort(state.cdp.attach(), controller.signal);
         const result = await raceAbort(OPERATIONS[request.op](ctx), controller.signal);
@@ -2204,6 +2215,7 @@ export async function runAgentBrowserOperation(
           data: { ...tabFacts(ctx, before), ...(failure?.extra ?? {}) },
         };
       } finally {
+        if (blocksGuestDictation) endAgentInput(window, shownInfo.viewId);
         reportAgentActivity(window, shownInfo.viewId, false);
       }
     };

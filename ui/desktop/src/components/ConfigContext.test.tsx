@@ -41,7 +41,7 @@ vi.mock('./settings/extensions', () => ({
 }));
 
 function ConfigProbe() {
-  const { config, refreshConfig, upsert } = useConfig();
+  const { config, refreshConfig, upsert, addExtension } = useConfig();
   const [refreshError, setRefreshError] = useState('none');
   const [upsertResult, setUpsertResult] = useState('idle');
 
@@ -49,6 +49,29 @@ function ConfigProbe() {
     <div>
       <div data-testid="provider">{String(config.BIOROUTER_PROVIDER ?? 'none')}</div>
       <div data-testid="refresh-error">{refreshError}</div>
+      <button
+        type="button"
+        onClick={() => {
+          addExtension(
+            'notes',
+            {
+              type: 'stdio',
+              name: 'notes',
+              description: 'Fixture',
+              cmd: 'notes',
+              args: [],
+              envs: {},
+              env_keys: [],
+            },
+            false
+          ).then(
+            () => setUpsertResult('ok'),
+            () => setUpsertResult('refused')
+          );
+        }}
+      >
+        Add notes
+      </button>
       <div data-testid="upsert-result">{upsertResult}</div>
       <button
         type="button"
@@ -101,6 +124,83 @@ function renderProbe() {
     </ConfigProvider>
   );
 }
+
+function ProviderCatalogProbe() {
+  const { getProviders, providersList } = useConfig();
+  const [received, setReceived] = useState<string[]>([]);
+  const readCatalog = (force: boolean) => {
+    void getProviders(force).then((rows) => {
+      setReceived((previous) => [...previous, rows.map(({ name }) => name).join(',')]);
+    });
+  };
+  return (
+    <>
+      <div data-testid="provider-catalog-cache">
+        {providersList.map(({ name }) => name).join(',')}
+      </div>
+      <div data-testid="provider-catalog-reads">{received.join(' ')}</div>
+      <button type="button" onClick={() => readCatalog(false)}>
+        Read catalog
+      </button>
+      <button type="button" onClick={() => readCatalog(true)}>
+        Refresh catalog
+      </button>
+    </>
+  );
+}
+
+describe('ConfigContext provider catalog reads', () => {
+  it('shares the mount request with cold readers and keeps the result of a newer forced refresh', async () => {
+    let finishMountRead = () => {};
+    const mountRead = new Promise<void>((resolve) => {
+      finishMountRead = resolve;
+    });
+    mocks.providers
+      .mockImplementationOnce(async () => {
+        await mountRead;
+        return { data: [{ name: 'openai' }] };
+      })
+      .mockResolvedValue({ data: [{ name: 'openai@work' }] });
+
+    render(
+      <ConfigProvider>
+        <ProviderCatalogProbe />
+      </ConfigProvider>
+    );
+
+    await waitFor(() => expect(mocks.providers).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Read catalog' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Read catalog' }));
+    expect(mocks.providers).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh catalog' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('provider-catalog-cache')).toHaveTextContent('openai@work')
+    );
+    expect(mocks.providers).toHaveBeenCalledTimes(2);
+
+    await act(async () => finishMountRead());
+
+    expect(screen.getByTestId('provider-catalog-reads')).toHaveTextContent(
+      'openai@work openai@work openai@work'
+    );
+    expect(screen.getByTestId('provider-catalog-cache')).toHaveTextContent('openai@work');
+    expect(mocks.providers).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('reports a rejected registration before refreshing otherwise readable settings', async () => {
+  mocks.addExtension.mockImplementation(async (options) => {
+    if (options.throwOnError) throw new Error('Registration refused');
+    return { error: 'Registration refused' };
+  });
+  renderProbe();
+  await waitFor(() => expect(screen.getByTestId('provider')).toHaveTextContent('ollama'));
+  const previousReads = mocks.readAllConfig.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Add notes' }));
+  await waitFor(() => expect(screen.getByTestId('upsert-result')).toHaveTextContent('refused'));
+  expect(mocks.readAllConfig).toHaveBeenCalledTimes(previousReads);
+});
 
 describe('ConfigContext refreshConfig (#52)', () => {
   it('re-reads the backing config on demand', async () => {

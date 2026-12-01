@@ -1,4 +1,5 @@
 use super::base::Config;
+use super::extension_renames::{current_key, project_config, project_config_in, rename_of};
 use crate::agents::extension::PLATFORM_EXTENSIONS;
 use crate::agents::ExtensionConfig;
 use indexmap::IndexMap;
@@ -76,15 +77,23 @@ fn parsed_extensions_map(raw: Mapping) -> IndexMap<String, ExtensionEntry> {
 }
 
 fn get_extensions_map() -> IndexMap<String, ExtensionEntry> {
-    let raw: Mapping = Config::global()
-        .get_param(EXTENSIONS_CONFIG_KEY)
-        .unwrap_or_else(|err| {
-            warn!(
-                "Failed to load {}: {err}. Falling back to empty object.",
-                EXTENSIONS_CONFIG_KEY
-            );
-            Default::default()
-        });
+    configured_extensions_map(true)
+}
+
+fn configured_extensions_map(project_renames: bool) -> IndexMap<String, ExtensionEntry> {
+    let config = Config::global();
+    let raw: Mapping = if project_renames {
+        config.get_param(EXTENSIONS_CONFIG_KEY)
+    } else {
+        config.get_persisted_param(EXTENSIONS_CONFIG_KEY)
+    }
+    .unwrap_or_else(|err| {
+        warn!(
+            "Failed to load {}: {err}. Falling back to empty object.",
+            EXTENSIONS_CONFIG_KEY
+        );
+        Default::default()
+    });
 
     let mut extensions_map = parsed_extensions_map(raw);
 
@@ -115,9 +124,22 @@ fn get_extensions_map() -> IndexMap<String, ExtensionEntry> {
             }
         }
     }
+    projected_extensions_map(extensions_map, project_renames)
+}
+
+fn projected_extensions_map(
+    mut extensions_map: IndexMap<String, ExtensionEntry>,
+    project_renames: bool,
+) -> IndexMap<String, ExtensionEntry> {
     // Also project the idempotent split on reads, including a concurrent pre-migration snapshot.
     migrate_computer_use_capabilities(&mut extensions_map);
     rename_application_drafter(&mut extensions_map);
+    if project_renames {
+        project_renamed_extensions(
+            &mut extensions_map,
+            &crate::extension_install::brxt::extensions_root(),
+        );
+    }
     inject_builtin_extensions(&mut extensions_map);
     inject_platform_extensions(&mut extensions_map);
     extensions_map
@@ -271,6 +293,79 @@ fn rename_application_drafter(extensions: &mut IndexMap<String, ExtensionEntry>)
     }
 }
 
+/// Read every entry of a renamed extension as this build loads it
+/// (`config::extension_renames`): an entry under an old id gets the current id
+/// as its name AND its map key, in the same position, and an entry of either
+/// id follows a moved install folder. Collision-safe like `project_configs`:
+/// while the map holds both ids, NEITHER entry is projected (two installs;
+/// `get_warnings` says so). Every write saves the projection.
+fn project_renamed_extensions(
+    extensions: &mut IndexMap<String, ExtensionEntry>,
+    root: &std::path::Path,
+) {
+    let renamed = |key: &str| super::extension_renames::all_keys(key).len() > 1;
+    if !extensions
+        .values()
+        .any(|entry| renamed(&entry.config.key()))
+    {
+        return;
+    }
+    let config_keys: Vec<String> = extensions
+        .values()
+        .map(|entry| entry.config.key())
+        .collect();
+    let stored = std::mem::take(extensions);
+    let stored_keys: Vec<String> = stored.keys().cloned().collect();
+    let taken_by_another = |key: &str, this: &str| {
+        stored_keys
+            .iter()
+            .any(|stored| stored == key && stored != this)
+    };
+    for (stored_key, entry) in stored {
+        let key = entry.config.key();
+        let target = match rename_of(&key) {
+            // An old id. While the map holds the current id too, leave it as it
+            // was: both stay private by name and load under their own keys.
+            Some(rename) => {
+                if config_keys.contains(&rename.to) || taken_by_another(&rename.to, &stored_key) {
+                    None
+                } else {
+                    Some(rename.to.clone())
+                }
+            }
+            // The current id while the map holds the old id too: both ids
+            // configured is two installs, and neither is projected.
+            None if renamed(&key)
+                && super::extension_renames::old_keys(&key)
+                    .any(|old| config_keys.iter().any(|k| k == old)) =>
+            {
+                None
+            }
+            // The current id: only its folder may need to follow a move, and a
+            // map key still spelled as the old id moves to the current one.
+            None if renamed(&key) => match rename_of(&name_to_key(&stored_key)) {
+                Some(rename) if rename.to == key && !taken_by_another(&rename.to, &stored_key) => {
+                    Some(rename.to.clone())
+                }
+                _ => Some(stored_key.clone()),
+            },
+            None => None,
+        };
+        match target {
+            Some(target) if !extensions.contains_key(&target) => {
+                let projected = ExtensionEntry {
+                    enabled: entry.enabled,
+                    config: project_config_in(entry.config, root),
+                };
+                extensions.insert(target, projected);
+            }
+            _ => {
+                extensions.insert(stored_key, entry);
+            }
+        }
+    }
+}
+
 pub fn bundled_extension_display_name(name: &str) -> Option<&'static str> {
     match name {
         "Workspace" | "workspace" => return Some("Workspace Control"),
@@ -362,12 +457,67 @@ fn platform_entry_matches_key(entry: &ExtensionEntry, key: &str) -> bool {
     )
 }
 
-fn save_extensions_map(extensions: IndexMap<String, ExtensionEntry>) {
-    let config = Config::global();
-    if let Err(e) = config.set_param(EXTENSIONS_CONFIG_KEY, &extensions) {
-        // TODO(jack) why is this just a debug statement?
-        tracing::debug!("Failed to save extensions config: {}", e);
+fn extensions_for_write() -> Result<(IndexMap<String, ExtensionEntry>, Mapping), super::ConfigError>
+{
+    let original: Mapping = match Config::global().get_persisted_param(EXTENSIONS_CONFIG_KEY) {
+        Ok(rows) => rows,
+        Err(super::ConfigError::NotFound(_)) => Mapping::new(),
+        Err(error) => return Err(error),
+    };
+    let entries = projected_extensions_map(parsed_extensions_map(original.clone()), true);
+    Ok((entries, original))
+}
+
+fn save_extensions_map(extensions: IndexMap<String, ExtensionEntry>, original: &Mapping) {
+    if let Err(error) = try_save_extensions_map(extensions, original) {
+        tracing::error!(%error, "Could not save the extension configuration");
     }
+}
+
+fn try_save_extensions_map(
+    extensions: IndexMap<String, ExtensionEntry>,
+    original: &Mapping,
+) -> Result<(), super::ConfigError> {
+    Config::global().update_values(|values| {
+        let changed = match values.get(EXTENSIONS_CONFIG_KEY) {
+            Some(value) => value.as_mapping() != Some(original),
+            None => !original.is_empty(),
+        };
+        if changed {
+            return Err(std::io::Error::other(
+                "The extension configuration changed before it could be saved",
+            )
+            .into());
+        }
+        let mut serialized = serde_yaml::to_value(&extensions)?;
+        let outgoing = serialized
+            .as_mapping_mut()
+            .expect("an extension map serializes as a mapping");
+        if let Some(previous) = values
+            .get(EXTENSIONS_CONFIG_KEY)
+            .and_then(serde_yaml::Value::as_mapping)
+        {
+            for (key, raw) in previous {
+                if serde_yaml::from_value::<ExtensionEntry>(raw.clone()).is_err() {
+                    if outgoing.contains_key(key) {
+                        return Err(std::io::Error::other(
+                            "An unrecognized configuration row occupies this extension key",
+                        )
+                        .into());
+                    }
+                    outgoing.insert(key.clone(), raw.clone());
+                }
+            }
+        }
+        crate::extension_rename::keep_compatible_ids(
+            outgoing,
+            &crate::extension_rename::ProvenanceFile,
+            &crate::extension_rename::survivors(values)?,
+        )?;
+        values.insert(serde_yaml::Value::from(EXTENSIONS_CONFIG_KEY), serialized);
+        Ok(Some(()))
+    })?;
+    Ok(())
 }
 
 fn retain_bundled_extensions(extensions: &mut IndexMap<String, ExtensionEntry>) -> usize {
@@ -389,8 +539,8 @@ pub fn get_extension_by_name(name: &str) -> Option<ExtensionConfig> {
     get_extension_entry_by_name(name).map(|entry| entry.config)
 }
 
-/// Names (`config.name()`) of every extension entry actually present in the
-/// persisted config file — i.e. operator-authored entries, before
+/// Names (`config.name()`) of every extension entry supplied by operator
+/// configuration, including environment and task-local overrides, before
 /// [`get_extensions_map`] injects absent platform extensions with their
 /// defaults. Malformed entries are skipped, mirroring `get_extensions_map`.
 ///
@@ -406,22 +556,41 @@ pub fn persisted_extension_names() -> std::collections::HashSet<String> {
     persisted_names_from_raw(&raw)
 }
 
+/// A renamed extension's persisted entry answers for its current name as well
+/// (`config::extension_renames`): the file says `gptragent` until the daemon
+/// moves it, and every reader loads the entry as `gptr`.
 fn persisted_names_from_raw(raw: &Mapping) -> std::collections::HashSet<String> {
-    raw.iter()
-        .filter_map(
-            |(k, v)| match (k, serde_yaml::from_value::<ExtensionEntry>(v.clone())) {
-                (serde_yaml::Value::String(_), Ok(entry)) => Some(entry.config.name().to_string()),
-                _ => None,
-            },
-        )
-        .collect()
+    let mut names = std::collections::HashSet::new();
+    for (k, v) in raw {
+        if let (serde_yaml::Value::String(_), Ok(entry)) =
+            (k, serde_yaml::from_value::<ExtensionEntry>(v.clone()))
+        {
+            let name = entry.config.name().to_string();
+            let key = name_to_key(&name);
+            let current = current_key(&key);
+            if current != key {
+                names.insert(current.to_owned());
+            }
+            names.insert(name);
+        }
+    }
+    names
 }
 
-/// True when `name` has an entry the operator actually wrote into the config
-/// file, as opposed to an injected platform default. See
-/// [`persisted_extension_names`].
+/// True when the operator configured `name` explicitly. See
+/// [`persisted_extension_names`]. An old id of a renamed extension answers for
+/// its current entry.
 pub fn extension_entry_is_persisted(name: &str) -> bool {
-    persisted_extension_names().contains(name)
+    extension_names_contain(&persisted_extension_names(), name)
+}
+
+fn extension_names_contain(names: &std::collections::HashSet<String>, name: &str) -> bool {
+    if names.contains(name) {
+        return true;
+    }
+    let key = name_to_key(name);
+    let current = current_key(&key);
+    current != key && names.contains(current)
 }
 
 /// Like [`get_extension_by_name`], but returns the whole config entry so
@@ -437,6 +606,30 @@ fn find_entry_by_name<'a>(
     extensions
         .values()
         .find(|entry| entry.config.name() == name)
+        .or_else(|| {
+            // An old id of a renamed extension finds its current entry.
+            let key = name_to_key(name);
+            let current = current_key(&key);
+            (current != key)
+                .then(|| {
+                    extensions
+                        .values()
+                        .find(|entry| entry.config.key() == current)
+                })
+                .flatten()
+        })
+}
+
+/// The map key `key` names in `extensions`: itself when present, and for an
+/// old id of a renamed extension, the current id the projection moved it to.
+fn resolve_map_key<'a>(extensions: &IndexMap<String, ExtensionEntry>, key: &'a str) -> &'a str {
+    if extensions.contains_key(key) {
+        return key;
+    }
+    match rename_of(&name_to_key(key)) {
+        Some(rename) if extensions.contains_key(&rename.to) => rename.to.as_str(),
+        _ => key,
+    }
 }
 
 /// Issue #112. The three functions below are the ONLY places this process
@@ -484,6 +677,47 @@ fn change_row(
     }
 }
 
+/// An entry a writer names by an old id of a renamed extension is written as
+/// the current entry, so the file never holds the extension twice (two entries
+/// would load two copies of its tools). The one exception is a map that still
+/// holds the old id as an entry of its own (both ids configured, which the
+/// projection leaves alone): a write naming the old id is that entry's.
+fn current_entry_in(
+    extensions: &IndexMap<String, ExtensionEntry>,
+    entry: ExtensionEntry,
+) -> ExtensionEntry {
+    let key = entry.config.key();
+    if rename_of(&key).is_some() && extensions.values().any(|other| other.config.key() == key) {
+        return entry;
+    }
+    ExtensionEntry {
+        enabled: entry.enabled,
+        config: project_config(entry.config),
+    }
+}
+
+fn stored_write_key(
+    extensions: &IndexMap<String, ExtensionEntry>,
+    name: &str,
+) -> Result<String, super::ConfigError> {
+    let mut matching = extensions
+        .iter()
+        .filter(|(_, entry)| entry.config.key() == name)
+        .map(|(key, _)| key);
+    let key = matching.next().cloned().unwrap_or_else(|| name.to_owned());
+    if matching.next().is_some()
+        || extensions
+            .get(&key)
+            .is_some_and(|entry| entry.config.key() != name)
+    {
+        return Err(std::io::Error::other(
+            "An ambiguous configuration key is occupied by another extension",
+        )
+        .into());
+    }
+    Ok(key)
+}
+
 /// Write an entry **without announcing it**, for a caller that will publish a
 /// richer catalogue event itself.
 ///
@@ -495,27 +729,37 @@ fn change_row(
 /// ⚠ **A caller that uses this and then fails to publish leaves every inventory
 /// stale**, which is the exact bug #112 exists to fix. Use `set_extension`
 /// unless you are the one publishing.
-pub fn set_extension_silent(entry: ExtensionEntry) {
-    let mut extensions = get_extensions_map();
-    extensions.insert(entry.config.key(), entry);
-    save_extensions_map(extensions);
+pub fn set_extension_silent(entry: ExtensionEntry) -> Result<(), super::ConfigError> {
+    let (mut extensions, original) = extensions_for_write()?;
+    let entry = current_entry_in(&extensions, entry);
+    let key = stored_write_key(&extensions, &entry.config.key())?;
+    extensions.insert(key, entry);
+    try_save_extensions_map(extensions, &original)?;
     crate::catalog::CatalogEvents::global().sync_snapshot(&get_all_extensions());
+    Ok(())
 }
 
 pub fn set_extension(entry: ExtensionEntry) {
+    if let Err(error) = try_set_extension(entry) {
+        tracing::error!(%error, "Could not save the extension configuration");
+    }
+}
+
+pub fn try_set_extension(entry: ExtensionEntry) -> Result<(), super::ConfigError> {
     use crate::catalog::{CatalogChangeReason, CatalogEntryChange};
-    let mut extensions = get_extensions_map();
+    let (mut extensions, original) = extensions_for_write()?;
+    let entry = current_entry_in(&extensions, entry);
     let key = entry.config.key();
-    let previous = extensions.get(&key).cloned();
+    let stored_key = stored_write_key(&extensions, &key)?;
+    let previous = extensions.get(&stored_key).cloned();
     // ⚠ An identical rewrite is not a change. `syncBundledExtensions` and the
     // capability migrations both re-save entries at every startup, and
     // announcing those would have every client in the app refetch its whole
     // inventory on launch for nothing.
     if let Some(before) = &previous {
         if before.enabled == entry.enabled && fingerprint(before) == fingerprint(&entry) {
-            extensions.insert(key, entry);
-            save_extensions_map(extensions);
-            return;
+            extensions.insert(stored_key, entry);
+            return try_save_extensions_map(extensions, &original);
         }
     }
     let (reason, change) = match &previous {
@@ -535,21 +779,83 @@ pub fn set_extension(entry: ExtensionEntry) {
         Some(_) => (CatalogChangeReason::Update, CatalogEntryChange::Updated),
     };
     let row = change_row(&key, Some(&entry), change);
-    extensions.insert(key, entry);
-    save_extensions_map(extensions);
+    extensions.insert(stored_key, entry);
+    try_save_extensions_map(extensions, &original)?;
     announce(reason, row);
+    Ok(())
+}
+
+/// The config the person selected, including a hand-written map key or a
+/// pre-migration entry displayed under its current id.
+pub(crate) fn entry_for_removal(
+    name: &str,
+) -> Result<Option<ExtensionEntry>, super::base::ConfigError> {
+    stored_extension_entry(Config::global(), name)
+}
+
+pub(crate) fn stored_extension_entries(
+    config: &Config,
+) -> Result<IndexMap<String, ExtensionEntry>, super::base::ConfigError> {
+    match config.get_persisted_param::<Mapping>(EXTENSIONS_CONFIG_KEY) {
+        Ok(raw) => Ok(parsed_extensions_map(raw)),
+        Err(super::base::ConfigError::NotFound(_)) => Ok(IndexMap::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Read the switch on the same projected disk row the install would write.
+pub(crate) fn stored_install_switch(name: &str) -> Result<Option<bool>, super::ConfigError> {
+    let mut entries = stored_extension_entries(Config::global())?;
+    project_renamed_extensions(
+        &mut entries,
+        &crate::extension_install::brxt::extensions_root(),
+    );
+    let key = stored_write_key(&entries, &name_to_key(name))?;
+    Ok(entries.get(&key).map(|entry| entry.enabled))
+}
+
+pub(crate) fn stored_extension_entry(
+    config: &Config,
+    name: &str,
+) -> Result<Option<ExtensionEntry>, super::base::ConfigError> {
+    let key = name_to_key(name);
+    let entries = stored_extension_entries(config)?;
+    let mut matches = entries.values().filter(|entry| entry.config.key() == key);
+    let selected = matches.next();
+    if matches.next().is_some() {
+        return Err(std::io::Error::other(
+            "More than one stored configuration has that removal id",
+        )
+        .into());
+    }
+    Ok(selected
+        .or_else(|| {
+            if super::extension_renames::rename_touching(&key).is_none() {
+                entries.get(name)
+            } else {
+                None
+            }
+        })
+        .cloned())
 }
 
 pub fn remove_extension(key: &str) {
     use crate::catalog::{CatalogChangeReason, CatalogEntryChange};
-    let mut extensions = get_extensions_map();
+    let (mut extensions, original) = match extensions_for_write() {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::error!(%error, "Could not read the extension configuration");
+            return;
+        }
+    };
+    let key = resolve_map_key(&extensions, key);
     let Some(removed) = extensions.shift_remove(key) else {
         // Nothing was there. Announcing a removal would wake every client to
         // refetch an unchanged inventory.
         return;
     };
     let row = change_row(key, Some(&removed), CatalogEntryChange::Removed);
-    save_extensions_map(extensions);
+    save_extensions_map(extensions, &original);
     announce(
         CatalogChangeReason::Uninstall,
         crate::catalog::CatalogExtensionChange {
@@ -578,12 +884,71 @@ pub fn remove_extension_if_matches(
     key: &str,
     expected: &ExtensionEntry,
 ) -> Result<Option<String>, super::base::ConfigError> {
+    remove_if_matches(key, expected, false)
+}
+
+pub(crate) fn remove_stored_extension_if_matches(
+    key: &str,
+    expected: &ExtensionEntry,
+) -> Result<Option<String>, super::base::ConfigError> {
+    remove_if_matches(key, expected, true)
+}
+
+fn remove_if_matches(
+    key: &str,
+    expected: &ExtensionEntry,
+    exact_id: bool,
+) -> Result<Option<String>, super::base::ConfigError> {
     use crate::catalog::{CatalogChangeReason, CatalogEntryChange};
     let expected = expected.clone();
-    let removed = Config::global().update_param::<IndexMap<String, ExtensionEntry>, _, _>(
-        EXTENSIONS_CONFIG_KEY,
-        |extensions| remove_matching_extension(extensions, key, &expected),
-    )?;
+    let removed = Config::global().update_values(|values| {
+        let mut survivors = crate::extension_rename::survivors(values)?;
+        let Some(raw) = values
+            .get_mut(EXTENSIONS_CONFIG_KEY)
+            .and_then(serde_yaml::Value::as_mapping_mut)
+        else {
+            return Ok(None);
+        };
+        let extensions = parsed_extensions_map(raw.clone());
+        let Some(stored_key) = stored_key_of(&extensions, key, &expected) else {
+            return Ok(None);
+        };
+        let removed = &extensions[&stored_key];
+        let id = removed.config.key();
+        if exact_id && id != expected.config.key() {
+            return Ok(None);
+        }
+        if let Some(rename) = super::extension_renames::rename_touching(&id) {
+            let other = if id == rename.from {
+                &rename.to
+            } else {
+                &rename.from
+            };
+            if let Some(peer) = extensions
+                .values()
+                .find(|entry| entry.config.key() == *other)
+            {
+                crate::extension_rename::record_identity_if_missing(
+                    &crate::extension_rename::ProvenanceFile,
+                    &peer.config,
+                )?;
+                super::PermissionManager::instance().revoke_grants_for_id(&id)?;
+                survivors.insert(rename.to.clone(), other.clone());
+            } else {
+                survivors.remove(&rename.to);
+            }
+        }
+        raw.remove(serde_yaml::Value::from(stored_key.as_str()));
+        if survivors.is_empty() {
+            values.remove(crate::extension_rename::SURVIVORS_KEY);
+        } else {
+            values.insert(
+                crate::extension_rename::SURVIVORS_KEY.into(),
+                serde_yaml::to_value(survivors)?,
+            );
+        }
+        Ok(Some((stored_key, removed.clone())))
+    })?;
     let Some((stored_key, removed)) = removed else {
         return Ok(None);
     };
@@ -599,6 +964,7 @@ pub fn remove_extension_if_matches(
     Ok(Some(stored_key))
 }
 
+#[cfg(test)]
 fn remove_matching_extension(
     extensions: &mut IndexMap<String, ExtensionEntry>,
     key: &str,
@@ -638,8 +1004,29 @@ fn stored_key_of(
     key: &str,
     expected: &ExtensionEntry,
 ) -> Option<String> {
+    // The caller validated the entry as every reader loads it, so a stored
+    // entry of a renamed extension matches through its projection too.
     let matches = |current: &ExtensionEntry| {
-        current.enabled == expected.enabled && current.config == expected.config
+        if current.enabled != expected.enabled {
+            return false;
+        }
+        if current.config == expected.config {
+            return true;
+        }
+        let key = current.config.key();
+        let Some(rename) = super::extension_renames::rename_touching(&key) else {
+            return false;
+        };
+        let both = [&rename.from, &rename.to].iter().all(|id| {
+            extensions
+                .values()
+                .any(|entry| entry.config.key() == id.as_str())
+        });
+        !both
+            && project_config_in(
+                current.config.clone(),
+                &crate::extension_install::brxt::extensions_root(),
+            ) == expected.config
     };
     if extensions.get(key).is_some_and(matches) {
         return Some(key.to_owned());
@@ -693,7 +1080,14 @@ fn insert_extension_if_absent(
 
 pub fn set_extension_enabled(key: &str, enabled: bool) {
     use crate::catalog::{CatalogChangeReason, CatalogEntryChange};
-    let mut extensions = get_extensions_map();
+    let (mut extensions, original) = match extensions_for_write() {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::error!(%error, "Could not read the extension configuration");
+            return;
+        }
+    };
+    let key = resolve_map_key(&extensions, key);
     let Some(entry) = extensions.get_mut(key) else {
         return;
     };
@@ -710,7 +1104,7 @@ pub fn set_extension_enabled(key: &str, enabled: bool) {
             CatalogEntryChange::Disabled
         },
     );
-    save_extensions_map(extensions);
+    save_extensions_map(extensions, &original);
     announce(
         if enabled {
             CatalogChangeReason::Enable
@@ -799,6 +1193,39 @@ pub(crate) fn set_dictionary_activation_in(
     Ok(())
 }
 
+/// Settings and the removal menu identify the actual stored installation so
+/// a repeated delete cannot select a surviving alias before the next startup migration.
+pub fn extension_management_entries() -> Vec<ExtensionEntry> {
+    configured_extensions_map(false).into_values().collect()
+}
+
+/// Current display entries paired with the stored selectors required for destructive changes.
+pub fn management_inventory() -> (
+    Vec<ExtensionEntry>,
+    std::collections::BTreeMap<String, String>,
+) {
+    let mut displayed = configured_extensions_map(false);
+    let mut old_names = Vec::new();
+    for rename in super::extension_renames::renames() {
+        let old = displayed.values().find(|e| e.config.key() == rename.from);
+        let current = displayed.values().any(|e| e.config.key() == rename.to);
+        if let Some(old) = old.filter(|_| !current) {
+            old_names.push((rename, old.config.name()));
+        }
+    }
+    project_renamed_extensions(
+        &mut displayed,
+        &crate::extension_install::brxt::extensions_root(),
+    );
+    let mut selectors = std::collections::BTreeMap::new();
+    for (rename, selector) in old_names {
+        if let Some(entry) = displayed.values().find(|e| e.config.key() == rename.to) {
+            selectors.insert(entry.config.name(), selector);
+        }
+    }
+    (displayed.into_values().collect(), selectors)
+}
+
 pub fn get_all_extensions() -> Vec<ExtensionEntry> {
     let extensions = get_extensions_map();
     extensions.into_values().collect()
@@ -811,6 +1238,7 @@ pub fn get_all_extension_names() -> Vec<String> {
 
 pub fn is_extension_enabled(key: &str) -> bool {
     let extensions = get_extensions_map();
+    let key = resolve_map_key(&extensions, key);
     extensions.get(key).map(|e| e.enabled).unwrap_or(false)
 }
 
@@ -824,10 +1252,15 @@ pub fn get_enabled_extensions() -> Vec<ExtensionConfig> {
 
 pub fn get_warnings() -> Vec<String> {
     let raw: Mapping = Config::global()
-        .get_param(EXTENSIONS_CONFIG_KEY)
+        .get_persisted_param(EXTENSIONS_CONFIG_KEY)
         .unwrap_or_default();
 
-    let mut warnings = Vec::new();
+    // One extension installed under its old id and its new one: each loads as
+    // written, nothing is renamed, and the person resolves it by removing one.
+    let mut warnings: Vec<String> = super::extension_renames::renames_configured_twice()
+        .into_iter()
+        .map(super::extension_renames::both_ids_configured_notice)
+        .collect();
     for (k, v) in raw {
         if let (serde_yaml::Value::String(key), Ok(entry)) =
             (k, serde_yaml::from_value::<ExtensionEntry>(v))
@@ -859,16 +1292,27 @@ pub fn get_warnings() -> Vec<String> {
     warnings
 }
 
+/// The extensions a new session starts with: a workflow's list, else the
+/// caller's override, else the enabled entries of `config.yaml`.
+///
+/// ⚠ **A given list is projected here, as a list**
+/// (`extension_renames::project_configs`): a workflow saved before an
+/// extension was renamed lists the old id, and one id becomes the current one
+/// while a list holding both keeps both. Every new session takes its list from
+/// here (a new chat, `biorouter run --workflow`, a scheduled run). The CLI and
+/// the scheduler used to add the list raw, so the projected entry remembered
+/// the old id, and a later add of the configured current id in the same chat
+/// read it as the other id and loaded the one install twice.
 pub fn resolve_extensions_for_new_session(
     workflow_extensions: Option<&[ExtensionConfig]>,
     override_extensions: Option<Vec<ExtensionConfig>>,
 ) -> Vec<ExtensionConfig> {
     if let Some(exts) = workflow_extensions {
-        return exts.to_vec();
+        return crate::config::extension_renames::project_configs(exts.to_vec());
     }
 
     if let Some(exts) = override_extensions {
-        return exts;
+        return crate::config::extension_renames::project_configs(exts);
     }
 
     get_enabled_extensions()
@@ -1106,6 +1550,282 @@ mod entry_lookup_tests {
         assert!(!entry.enabled);
 
         assert!(find_entry_by_name(&extensions, "missing").is_none());
+    }
+}
+
+#[cfg(test)]
+mod rename_projection_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn stdio(name: &str, dir: &Path) -> ExtensionEntry {
+        ExtensionEntry {
+            enabled: false,
+            config: ExtensionConfig::Stdio {
+                name: name.to_owned(),
+                description: "Work in a live R session.".to_owned(),
+                cmd: "uv".to_owned(),
+                args: vec![
+                    "run".to_owned(),
+                    "--directory".to_owned(),
+                    dir.display().to_string(),
+                    "gptragent".to_owned(),
+                ],
+                envs: Default::default(),
+                env_keys: vec!["GPTR_TOKEN".to_owned()],
+                timeout: Some(120),
+                bundled: None,
+                available_tools: vec!["r".to_owned()],
+            },
+        }
+    }
+
+    fn other(name: &str) -> ExtensionEntry {
+        ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::stdio(name, "run-me", "another", 30_u64),
+        }
+    }
+
+    fn folder_arg(entry: &ExtensionEntry) -> PathBuf {
+        match &entry.config {
+            ExtensionConfig::Stdio { args, .. } => PathBuf::from(&args[2]),
+            _ => panic!("stdio"),
+        }
+    }
+
+    /// A workflow or explicit override can name a different installation.
+    /// Without a matching saved machine entry, the caller's own IDs survive.
+    #[test]
+    fn a_distinct_workflow_list_keeps_its_installation_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = vec![stdio("gptragent", dir.path()).config];
+        let keys: Vec<String> = resolve_extensions_for_new_session(Some(&one), None)
+            .iter()
+            .map(ExtensionConfig::key)
+            .collect();
+        assert_eq!(keys, vec!["gptragent".to_owned()]);
+
+        let both = vec![
+            stdio("gptragent", dir.path()).config,
+            stdio("gptr", dir.path()).config,
+        ];
+        let keys: Vec<String> = resolve_extensions_for_new_session(Some(&both), None)
+            .iter()
+            .map(ExtensionConfig::key)
+            .collect();
+        assert_eq!(keys, vec!["gptragent".to_owned(), "gptr".to_owned()]);
+
+        let overrides = vec![stdio("gptragent", dir.path()).config];
+        let keys: Vec<String> = resolve_extensions_for_new_session(None, Some(overrides))
+            .iter()
+            .map(ExtensionConfig::key)
+            .collect();
+        assert_eq!(keys, vec!["gptragent".to_owned()]);
+    }
+
+    #[test]
+    fn an_old_entry_reads_under_its_current_id_in_place_and_follows_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("gptragent");
+        let new = root.path().join("gptr");
+        std::fs::create_dir(&old).unwrap();
+        let stored = IndexMap::from([
+            ("alpha".to_owned(), other("alpha")),
+            ("gptragent".to_owned(), stdio("GptrAgent", &old)),
+            ("omega".to_owned(), other("omega")),
+        ]);
+
+        let mut before_move = stored.clone();
+        project_renamed_extensions(&mut before_move, root.path());
+        assert_eq!(
+            before_move.keys().collect::<Vec<_>>(),
+            ["alpha", "gptr", "omega"]
+        );
+        let entry = &before_move["gptr"];
+        assert_eq!(entry.config.name(), "gptr");
+        assert!(!entry.enabled, "the operator's switch is kept");
+        assert_eq!(folder_arg(entry), old, "the folder has not moved yet");
+        assert_eq!(before_move["alpha"], other("alpha"));
+
+        std::fs::rename(&old, &new).unwrap();
+        let mut after_move = stored.clone();
+        project_renamed_extensions(&mut after_move, root.path());
+        assert_eq!(folder_arg(&after_move["gptr"]), new);
+
+        // A current entry still pointing at the old folder follows it too, and
+        // an old map key holding it moves to the current id.
+        let mut current = IndexMap::from([("gptragent".to_owned(), stdio("gptr", &old))]);
+        project_renamed_extensions(&mut current, root.path());
+        assert_eq!(current.keys().collect::<Vec<_>>(), ["gptr"]);
+        assert_eq!(folder_arg(&current["gptr"]), new);
+
+        // Projecting twice is projecting once.
+        let once = after_move.clone();
+        project_renamed_extensions(&mut after_move, root.path());
+        assert_eq!(after_move, once);
+    }
+
+    #[test]
+    fn a_map_that_already_holds_the_current_id_keeps_the_old_entry_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let both = IndexMap::from([
+            (
+                "gptragent".to_owned(),
+                stdio("gptragent", &root.path().join("gptragent")),
+            ),
+            ("gptr".to_owned(), stdio("gptr", &root.path().join("gptr"))),
+        ]);
+        let mut projected = both.clone();
+        project_renamed_extensions(&mut projected, root.path());
+        assert_eq!(projected, both);
+
+        // Two entries of the old id never collapse into one.
+        let twice = IndexMap::from([
+            (
+                "gptragent".to_owned(),
+                stdio("gptragent", &root.path().join("a")),
+            ),
+            (
+                "GptrAgent".to_owned(),
+                stdio("GptrAgent", &root.path().join("b")),
+            ),
+        ]);
+        let mut projected = twice.clone();
+        project_renamed_extensions(&mut projected, root.path());
+        assert_eq!(projected.len(), 2, "{projected:?}");
+    }
+
+    #[test]
+    fn a_write_under_the_old_id_is_the_current_entry_unless_both_are_configured() {
+        let dir = Path::new("/nonexistent/extensions/gptragent");
+        let mut single = IndexMap::from([("gptragent".to_owned(), stdio("gptragent", dir))]);
+        project_renamed_extensions(
+            &mut single,
+            &crate::extension_install::brxt::extensions_root(),
+        );
+        assert_eq!(
+            current_entry_in(&single, stdio("gptragent", dir))
+                .config
+                .name(),
+            "gptr"
+        );
+
+        let both = IndexMap::from([
+            ("gptragent".to_owned(), stdio("gptragent", dir)),
+            ("gptr".to_owned(), stdio("gptr", dir)),
+        ]);
+        let written = current_entry_in(&both, stdio("gptragent", dir));
+        assert_eq!(
+            written.config.name(),
+            "gptragent",
+            "a write naming the old id is that entry's while both are configured"
+        );
+        assert_eq!(
+            current_entry_in(&both, other("alpha")),
+            other("alpha"),
+            "other extensions are written as given"
+        );
+    }
+
+    #[test]
+    fn a_lookup_by_the_old_name_finds_the_current_entry() {
+        let root = tempfile::tempdir().unwrap();
+        let mut extensions = IndexMap::from([(
+            "gptragent".to_owned(),
+            stdio("gptragent", &root.path().join("gptragent")),
+        )]);
+        project_renamed_extensions(&mut extensions, root.path());
+        for name in ["gptragent", "GptrAgent", "gptr"] {
+            let entry = find_entry_by_name(&extensions, name)
+                .unwrap_or_else(|| panic!("{name} finds the gptr entry"));
+            assert_eq!(entry.config.name(), "gptr");
+        }
+        assert!(find_entry_by_name(&extensions, "gptragentx").is_none());
+    }
+
+    /// #42's operator switch is read as "persisted AND `enabled: false`", and
+    /// the persisted set is read from the raw file, which still says
+    /// `gptragent` until the daemon moves it. The current name must count.
+    #[test]
+    fn a_persisted_old_entry_answers_for_the_current_name() {
+        let raw: Mapping = serde_yaml::from_str(
+            r#"
+gptragent:
+  enabled: false
+  type: stdio
+  name: gptragent
+  cmd: uv
+  args: []
+  description: ""
+  timeout: 300
+"#,
+        )
+        .unwrap();
+        let names = persisted_names_from_raw(&raw);
+        assert!(names.contains("gptragent"));
+        assert!(names.contains("gptr"), "{names:?}");
+    }
+
+    /// An uninstall validates the entry it SAW, which is the projection; the
+    /// file still holds the old one. A removal must find it.
+    #[test]
+    fn a_removal_validated_against_the_projected_entry_finds_the_stored_one() {
+        let dir = Path::new("/nonexistent/extensions/gptragent");
+        let stored = IndexMap::from([
+            ("alpha".to_owned(), other("alpha")),
+            ("gptragent".to_owned(), stdio("gptragent", dir)),
+        ]);
+        let mut projected = stored.clone();
+        project_renamed_extensions(
+            &mut projected,
+            &crate::extension_install::brxt::extensions_root(),
+        );
+        let seen = projected["gptr"].clone();
+        assert_eq!(
+            stored_key_of(&stored, "gptr", &seen).as_deref(),
+            Some("gptragent")
+        );
+        // A real replacement is still left alone.
+        let mut replaced = seen.clone();
+        replaced.enabled = true;
+        assert!(stored_key_of(&stored, "gptr", &replaced).is_none());
+    }
+
+    /// Both ids configured is a standing condition the person has to resolve,
+    /// so `get_warnings` (read by the Extensions page, `biorouter configure`
+    /// and the start of a command line session) names it once, with both ids
+    /// and what to do. Nothing is said while only one id is configured.
+    #[tokio::test]
+    async fn both_ids_configured_is_one_warning_naming_both_and_the_fix() {
+        let warnings = crate::config::with_config_overrides(
+            crate::config::extension_renames::config_holding_both_gptr_ids(),
+            async { get_warnings() },
+        )
+        .await;
+        let named: Vec<&String> = warnings
+            .iter()
+            .filter(|warning| warning.contains("'gptragent'") && warning.contains("'gptr'"))
+            .collect();
+        assert_eq!(named.len(), 1, "{warnings:?}");
+        assert!(named[0].contains("Remove one"), "{}", named[0]);
+
+        let only_new = std::collections::HashMap::from([(
+            "EXTENSIONS".to_string(),
+            serde_json::json!({ "gptr": {
+                "enabled": true, "type": "stdio", "name": "gptr", "description": "",
+                "cmd": "uv", "args": [], "timeout": 300,
+            }})
+            .to_string(),
+        )]);
+        let warnings =
+            crate::config::with_config_overrides(only_new, async { get_warnings() }).await;
+        assert!(
+            !warnings
+                .iter()
+                .any(|warning| warning.contains("'gptragent'")),
+            "{warnings:?}"
+        );
     }
 }
 

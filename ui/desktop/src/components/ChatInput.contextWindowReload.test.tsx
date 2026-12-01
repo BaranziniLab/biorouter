@@ -1,20 +1,9 @@
 /**
  * The footer's context ring after a full reload of an open chat.
  *
- * Measured live (2026-11-05, Versa Azure gpt-5.5, CDP network log): a reload
- * issues about a dozen `GET /config/providers` within its first 1.5 s, one per
- * consumer that asks while the app's catalog cache is still empty (the
- * `ConfigProvider` itself, the model chip, the privacy hooks, the disclosure
- * gate, this composer). Chromium serialises identical GETs to one URL, and the
- * daemon takes about 0.8 s to answer each, because it constructs every
- * configured provider. The composer used to force its OWN fetch and draw the
- * ring only when that fetch answered: it stood last in the line, and the ring
- * appeared 11 to 12 s after load (23.6 s in an earlier run), while the app's
- * own catalog, which already named the model's window, had landed at about 2 s.
- *
- * Here the composer runs inside the REAL `ConfigProvider` over a fake daemon
- * whose catalog fetches are held open by hand, so "the composer's own fetch is
- * still queued" is something the test controls rather than assumes.
+ * The composer runs inside the real ConfigProvider. The fake daemon holds the
+ * shared cold read and the model lookup's explicit refresh separately so we can
+ * verify which response the ring displays as the chat's binding changes.
  */
 import React from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,8 +65,8 @@ vi.mock('../api', () => ({
 vi.mock('./ModelAndProviderContext', () => ({
   useModelAndProvider: () => ({
     getCurrentModelAndProvider: async () => ({
-      model: 'gpt-5.5',
-      provider: 'versa_azure',
+      model: selection.model ?? '',
+      provider: selection.provider ?? '',
     }),
     currentModel: selection.model,
     currentProvider: selection.provider,
@@ -109,14 +98,14 @@ import { ChatState } from '../types/chatState';
 /** The catalog the daemon serves: the chat's model has a 1.1M window. */
 const CATALOG: Catalog = [
   {
-    name: 'versa_azure',
+    name: 'versa_azure@work',
     metadata: { known_models: [{ name: 'gpt-5.5', context_limit: 1_100_000 }] },
   },
 ];
 /** The same catalog after the model's window changed on the daemon. */
 const CATALOG_400K: Catalog = [
   {
-    name: 'versa_azure',
+    name: 'versa_azure@work',
     metadata: { known_models: [{ name: 'gpt-5.5', context_limit: 400_000 }] },
   },
 ];
@@ -189,53 +178,49 @@ const held = (index: number): HeldFetch => daemon.fetches[index] as HeldFetch;
  */
 async function reload() {
   const view = render(composer(ChatState.LoadingConversation));
-  // The ConfigProvider's own mount fetch, and the composer's first lookup.
-  await waitFor(() => expect(fetchCount()).toBe(2));
+  await waitFor(() => expect(fetchCount()).toBe(1));
 
   selection.model = 'gpt-5.5';
-  selection.provider = 'versa_azure';
+  selection.provider = 'versa_azure@work';
   view.rerender(composer(ChatState.Idle));
-  // The selection moved, so the composer looks the window up again.
-  await waitFor(() => expect(fetchCount()).toBe(3));
-  return { view, own: 2 };
+  // A bound model starts its own explicit refresh.
+  await waitFor(() => expect(fetchCount()).toBe(2));
+  return { view, own: 1 };
 }
 
-describe('the context ring after a reload (catalog fetches queued)', () => {
+describe('the context ring after a reload', () => {
   it('appears as soon as the app’s catalog lands, while the composer’s own fetch is still queued', async () => {
     const { own } = await reload();
     expect(ring()).toBeNull();
 
-    // Everything ahead of the composer's fetch in the line answers; its own does not.
-    await act(async () => {
-      for (let i = 0; i < own; i++) held(i).resolve(CATALOG);
-    });
+    expect(fetchCount()).toBe(own + 1);
+    // The shared cold read answers while the model's explicit refresh is still pending.
+    await act(async () => held(0).resolve(CATALOG));
 
     await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
   });
 
   it('draws nothing while the chat is still loading, even with the catalog in hand (V2-R4-1)', async () => {
     const view = render(composer(ChatState.LoadingConversation));
-    await waitFor(() => expect(fetchCount()).toBe(2));
-    await act(async () => {
-      held(0).resolve(CATALOG);
-      held(1).resolve(CATALOG);
-    });
-    // The window is known for the model for NEW chats, but this chat's binding is not.
-    expect(ring()).toBeNull();
+    await waitFor(() => expect(fetchCount()).toBe(1));
+    await act(async () => held(0).resolve(CATALOG));
 
     selection.model = 'gpt-5.5';
-    selection.provider = 'versa_azure';
+    selection.provider = 'versa_azure@work';
+    view.rerender(composer(ChatState.LoadingConversation));
+    await waitFor(() => expect(fetchCount()).toBe(2));
+    // The model and its window are known, but the chat is still loading.
+    expect(ring()).toBeNull();
+
     view.rerender(composer(ChatState.Idle));
-    // A warm catalog answers at once: no waiting on the lookup's own fetch.
+    // The cached catalog answers without waiting for the explicit refresh.
     await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
-    expect(fetchCount()).toBe(3);
+    expect(fetchCount()).toBe(2);
   });
 
   it('takes a fresher window from its own fetch when that one answers', async () => {
     const { own } = await reload();
-    await act(async () => {
-      for (let i = 0; i < own; i++) held(i).resolve(CATALOG);
-    });
+    await act(async () => held(0).resolve(CATALOG));
     await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
 
     await act(async () => held(own).resolve(CATALOG_400K));
@@ -244,9 +229,7 @@ describe('the context ring after a reload (catalog fetches queued)', () => {
 
   it('keeps the catalog’s window when its own fetch then fails', async () => {
     const { own } = await reload();
-    await act(async () => {
-      for (let i = 0; i < own; i++) held(i).resolve(CATALOG);
-    });
+    await act(async () => held(0).resolve(CATALOG));
     await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
 
     // `getProviders` reports a failed fetch as an empty catalog. That is no news
@@ -261,11 +244,12 @@ describe('the context ring after a reload (catalog fetches queued)', () => {
   it('draws no window from a catalog that does not name the model, and falls back as before', async () => {
     const { own } = await reload();
     const other: Catalog = [
-      { name: 'versa_azure', metadata: { known_models: [{ name: 'other', context_limit: 9 }] } },
+      {
+        name: 'versa_azure@work',
+        metadata: { known_models: [{ name: 'other', context_limit: 9 }] },
+      },
     ];
-    await act(async () => {
-      for (let i = 0; i < own; i++) held(i).resolve(other);
-    });
+    await act(async () => held(0).resolve(other));
     expect(ring()).toBeNull();
 
     // Its own fetch does not name it either: the default window, as it always was.
@@ -277,19 +261,20 @@ describe('the context ring after a reload (catalog fetches queued)', () => {
     const { view, own } = await reload();
     // The person switches this chat to a model the catalog does not name yet,
     // while every fetch, the old lookup's included, is still out.
-    view.rerender(composer(ChatState.Idle, { provider: 'versa_azure', model: 'gpt-6-sol' }));
+    view.rerender(composer(ChatState.Idle, { provider: 'versa_azure@work', model: 'gpt-6-sol' }));
     await waitFor(() => expect(fetchCount()).toBe(own + 2));
 
     // The app's catalog lands naming only the model the chat was on.
     await act(async () => {
-      for (let i = 0; i <= own; i++) held(i).resolve(CATALOG);
+      held(0).resolve(CATALOG);
+      held(own).resolve(CATALOG);
     });
     expect(ring()).toBeNull();
 
     // The new model's own lookup answers, and only that is drawn.
     const withSol: Catalog = [
       {
-        name: 'versa_azure',
+        name: 'versa_azure@work',
         metadata: {
           known_models: [
             { name: 'gpt-5.5', context_limit: 1_100_000 },

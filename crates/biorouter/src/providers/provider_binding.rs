@@ -146,6 +146,13 @@ impl PersistedRetryConfig {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProviderRestoreBinding {
+    Profile {
+        selector: String,
+        profile_id: uuid::Uuid,
+        settings_digest: String,
+        destination_digest: Option<String>,
+        provider: Box<ProviderRestoreBinding>,
+    },
     Registry {
         provider_name: String,
         model: ModelConfig,
@@ -239,6 +246,13 @@ impl PersistedStandaloneProviderBinding {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum UncheckedProviderRestoreBinding {
+    Profile {
+        selector: String,
+        profile_id: uuid::Uuid,
+        settings_digest: String,
+        destination_digest: Option<String>,
+        provider: Box<ProviderRestoreBinding>,
+    },
     Registry {
         provider_name: String,
         model: ModelConfig,
@@ -282,6 +296,19 @@ impl TryFrom<UncheckedProviderRestoreBinding> for ProviderRestoreBinding {
 
     fn try_from(value: UncheckedProviderRestoreBinding) -> Result<Self> {
         let binding = match value {
+            UncheckedProviderRestoreBinding::Profile {
+                selector,
+                profile_id,
+                settings_digest,
+                destination_digest,
+                provider,
+            } => Self::Profile {
+                selector,
+                profile_id,
+                settings_digest,
+                destination_digest,
+                provider,
+            },
             UncheckedProviderRestoreBinding::Registry {
                 provider_name,
                 model,
@@ -337,6 +364,7 @@ impl ProviderRestoreBinding {
 
     pub(crate) fn model(&self) -> &ModelConfig {
         match self {
+            Self::Profile { provider, .. } => provider.model(),
             Self::Registry { model, .. }
             | Self::VersaAzure { model, .. }
             | Self::VersaBedrock { model, .. }
@@ -347,6 +375,7 @@ impl ProviderRestoreBinding {
 
     pub(crate) fn model_mut(&mut self) -> &mut ModelConfig {
         match self {
+            Self::Profile { provider, .. } => provider.model_mut(),
             Self::Registry { model, .. }
             | Self::VersaAzure { model, .. }
             | Self::VersaBedrock { model, .. }
@@ -357,6 +386,7 @@ impl ProviderRestoreBinding {
 
     pub(crate) fn provider_name(&self) -> &str {
         match self {
+            Self::Profile { selector, .. } => selector,
             Self::Registry { provider_name, .. } => provider_name,
             Self::VersaAzure { .. } => "versa_azure",
             Self::VersaBedrock { .. } => "versa_bedrock",
@@ -379,6 +409,27 @@ impl ProviderRestoreBinding {
             "nested persisted provider configuration is not allowed"
         );
         match self {
+            Self::Profile {
+                selector,
+                profile_id,
+                settings_digest,
+                destination_digest,
+                provider,
+            } => {
+                let selection = super::provider_profiles::parse_profile_selector(selector)?;
+                let is_digest = |value: &str| {
+                    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                };
+                anyhow::ensure!(
+                    selection.is_some_and(|(kind, _)| kind == provider.provider_name())
+                        && !matches!(provider.as_ref(), Self::Profile { .. })
+                        && !profile_id.is_nil()
+                        && is_digest(settings_digest)
+                        && destination_digest.as_deref().is_none_or(is_digest),
+                    "invalid saved provider profile binding"
+                );
+                provider.validate()?;
+            }
             Self::VersaAzure {
                 deployment,
                 api_version,
@@ -466,6 +517,31 @@ mod tests {
 
     fn model() -> ModelConfig {
         ModelConfig::new_or_fail("test-model")
+    }
+
+    #[test]
+    fn profile_binding_keeps_the_account_reference_and_requires_the_same_adapter() {
+        let profile_id = uuid::Uuid::new_v4();
+        let binding = ProviderRestoreBinding::Profile {
+            selector: "openai@lab".into(),
+            profile_id,
+            settings_digest: "0".repeat(64),
+            destination_digest: Some("1".repeat(64)),
+            provider: Box::new(ProviderRestoreBinding::registry("openai".into(), model())),
+        };
+        let persisted = PersistedStandaloneProviderBinding::new(binding)
+            .unwrap()
+            .to_model_config()
+            .unwrap();
+        let saved = PersistedStandaloneProviderBinding::from_model_config(&persisted)
+            .unwrap()
+            .unwrap();
+        assert!(saved.clone().into_binding("openai@personal").is_err());
+        let binding = saved.into_binding("openai@lab").unwrap();
+        let mut saved = serde_json::to_value(binding).unwrap();
+        assert_eq!(saved["profile_id"], profile_id.to_string());
+        saved["selector"] = serde_json::json!("anthropic@lab");
+        assert!(serde_json::from_value::<ProviderRestoreBinding>(saved).is_err());
     }
 
     #[test]
