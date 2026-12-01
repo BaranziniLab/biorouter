@@ -2647,6 +2647,12 @@ export type DictationHistoryAuthority = {
     write: Allowance;
 };
 
+export type DictationHistoryChat = {
+    initializing: boolean;
+    session: Session;
+    session_incarnation: string;
+};
+
 /**
  * `POST /dictation/history/clear`.
  */
@@ -2915,6 +2921,7 @@ export type DictationStreamCreated = {
     idle_timeout_s: number;
     max_chunk_bytes: number;
     max_seconds: number;
+    session_incarnation?: string | null;
     stream_id: string;
 };
 
@@ -2959,6 +2966,10 @@ export type DictationStreamRequest = {
      */
     new_chat_provider?: string | null;
     /**
+     * Retained audio from an earlier stream. Use `unacknowledged` if no stream ID was received.
+     */
+    retry_of?: string | null;
+    /**
      * 16000, or the declared native rate (8,000 to 96,000).
      */
     sample_rate: number;
@@ -2966,6 +2977,10 @@ export type DictationStreamRequest = {
      * `chat` and `editor` only.
      */
     session_id?: string | null;
+    /**
+     * Exact identity of the chat painted when the person began recording.
+     */
+    session_incarnation?: string | null;
     surface?: DictationHistorySurface | null;
     target_kind: DictationTargetKind;
 };
@@ -3087,9 +3102,17 @@ export type DictionaryActivationRequest = {
 export type DictionaryAddRequest = {
     bias?: DictionaryBias | null;
     context_cues?: Array<string>;
+    /**
+     * The person saw the private dictation warning and chose a public term.
+     */
+    history_public_confirmed?: boolean;
     kind?: DictionaryTermKind | null;
     match?: DictionaryMatch | null;
     note?: string | null;
+    /**
+     * Resolve a word selected from dictation History against that entry at submission.
+     */
+    origin_dictation_id?: string | null;
     /**
      * The chat the add started in (the context menu's **Add to Biorouter dictionary…**):
      * a private row takes its institutions (O-36), read after `session_reach` admits
@@ -7156,6 +7179,10 @@ export type ResumeAgentRequest = {
      * pending Stop-and-Send lease. It is not an authentication credential.
      */
     continuation_owner_id?: string | null;
+    /**
+     * Include the exact chat identity when painting a dictation-capable composer.
+     */
+    include_dictation_identity?: boolean;
     load_model_and_extensions: boolean;
     session_id: string;
 };
@@ -7172,6 +7199,7 @@ export type ResumeAgentResponse = {
     initializing: boolean;
     pending_continuation?: PendingContinuationRef | null;
     session: Session;
+    session_incarnation?: string | null;
 };
 
 /**
@@ -7654,6 +7682,7 @@ export type SessionDecisionSummary = {
  */
 export type SessionDetail = Session & {
     privacyBasis?: PrivacyBasis | null;
+    session_incarnation?: string | null;
 };
 
 export type SessionDisplayInfo = {
@@ -14345,6 +14374,35 @@ export type DeleteDictationHistoryEntryResponses = {
 
 export type DeleteDictationHistoryEntryResponse = DeleteDictationHistoryEntryResponses[keyof DeleteDictationHistoryEntryResponses];
 
+export type GetDictationHistoryChatData = {
+    body?: never;
+    path: {
+        /**
+         * History entry
+         */
+        id: string;
+    };
+    query?: {
+        metadata_only?: boolean;
+    };
+    url: '/dictation/history/{id}/chat';
+};
+
+export type GetDictationHistoryChatErrors = {
+    /**
+     * Entry or chat unavailable
+     */
+    404: DictationHistoryErrorBody;
+};
+
+export type GetDictationHistoryChatError = GetDictationHistoryChatErrors[keyof GetDictationHistoryChatErrors];
+
+export type GetDictationHistoryChatResponses = {
+    200: DictationHistoryChat;
+};
+
+export type GetDictationHistoryChatResponse = GetDictationHistoryChatResponses[keyof GetDictationHistoryChatResponses];
+
 export type ChangeDictationHistoryTierData = {
     body: DictationHistoryTierRequest;
     path: {
@@ -17369,6 +17427,10 @@ export type GetSessionData = {
         session_id: string;
     };
     query?: {
+        /**
+         * Include the exact identity of the chat opened in this window
+         */
+        include_dictation_identity?: boolean | null;
         /**
          * Omit conversation history when only session metadata is needed
          */

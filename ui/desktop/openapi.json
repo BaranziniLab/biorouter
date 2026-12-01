@@ -7204,6 +7204,57 @@
         }
       }
     },
+    "/dictation/history/{id}/chat": {
+      "get": {
+        "tags": [
+          "super::routes::dictation_history"
+        ],
+        "summary": "Read the linked chat and its attachments in one authorized snapshot. This route",
+        "description": "only reads the transcript, including when a browser opens a public subagent.",
+        "operationId": "get_dictation_history_chat",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "History entry",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "metadata_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictationHistoryChat"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Entry or chat unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictationHistoryErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/dictation/history/{id}/tier": {
       "post": {
         "tags": [
@@ -11488,6 +11539,16 @@
         ],
         "operationId": "get_session",
         "parameters": [
+          {
+            "name": "include_dictation_identity",
+            "in": "query",
+            "description": "Include the exact identity of the chat opened in this window",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "nullable": true
+            }
+          },
           {
             "name": "session_id",
             "in": "path",
@@ -19080,6 +19141,25 @@
           }
         }
       },
+      "DictationHistoryChat": {
+        "type": "object",
+        "required": [
+          "initializing",
+          "session",
+          "session_incarnation"
+        ],
+        "properties": {
+          "initializing": {
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "session_incarnation": {
+            "type": "string"
+          }
+        }
+      },
       "DictationHistoryClearRequest": {
         "type": "object",
         "description": "`POST /dictation/history/clear`.",
@@ -19678,6 +19758,10 @@
             "format": "int64",
             "minimum": 0
           },
+          "session_incarnation": {
+            "type": "string",
+            "nullable": true
+          },
           "stream_id": {
             "type": "string"
           }
@@ -19728,6 +19812,11 @@
             "description": "`new_chat` only: the tab's provider pick, honoured only with the user action proof.",
             "nullable": true
           },
+          "retry_of": {
+            "type": "string",
+            "description": "Retained audio from an earlier stream. Use `unacknowledged` if no stream ID was received.",
+            "nullable": true
+          },
           "sample_rate": {
             "type": "integer",
             "format": "int32",
@@ -19737,6 +19826,11 @@
           "session_id": {
             "type": "string",
             "description": "`chat` and `editor` only.",
+            "nullable": true
+          },
+          "session_incarnation": {
+            "type": "string",
+            "description": "Exact identity of the chat painted when the person began recording.",
             "nullable": true
           },
           "surface": {
@@ -20015,6 +20109,10 @@
               "type": "string"
             }
           },
+          "history_public_confirmed": {
+            "type": "boolean",
+            "description": "The person saw the private dictation warning and chose a public term."
+          },
           "kind": {
             "allOf": [
               {
@@ -20033,6 +20131,11 @@
           },
           "note": {
             "type": "string",
+            "nullable": true
+          },
+          "origin_dictation_id": {
+            "type": "string",
+            "description": "Resolve a word selected from dictation History against that entry at submission.",
             "nullable": true
           },
           "origin_session_id": {
@@ -28013,6 +28116,10 @@
             "description": "Stable per-window label used only to rehydrate that same window's\npending Stop-and-Send lease. It is not an authentication credential.",
             "nullable": true
           },
+          "include_dictation_identity": {
+            "type": "boolean",
+            "description": "Include the exact chat identity when painting a dictation-capable composer."
+          },
           "load_model_and_extensions": {
             "type": "boolean"
           },
@@ -28065,6 +28172,10 @@
           },
           "session": {
             "$ref": "#/components/schemas/Session"
+          },
+          "session_incarnation": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -28839,6 +28950,10 @@
                     "$ref": "#/components/schemas/PrivacyBasis"
                   }
                 ],
+                "nullable": true
+              },
+              "session_incarnation": {
+                "type": "string",
                 "nullable": true
               }
             }
