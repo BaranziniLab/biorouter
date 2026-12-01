@@ -54,7 +54,7 @@ svg { display: block; }
 :root { --text-default: #111; }
 `;
 
-/** The gauge inside the card reads the threshold through ConfigContext: none is saved here (80%). */
+/** Provide stable configuration callbacks and store each chat's threshold independently. */
 const stubConfig: Plugin = {
   name: 'stub-config-context',
   setup(builder) {
@@ -67,20 +67,25 @@ const stubConfig: Plugin = {
       namespace: 'compaction-stub',
     }));
     builder.onLoad({ filter: /.*/, namespace: 'compaction-stub' }, () => ({
-      contents: `const reading = {
-        threshold: null, defaultThreshold: 0.8, maxTokens: null, incarnation: '111', editable: true,
-      };
-      export const readSessionCompaction = async () => reading;
-      export const writeSessionCompaction = async (_id, _incarnation, threshold) => ({
-        ...reading, threshold,
-      });`,
+      contents: `const overrides = new Map<string, number>();
+      const reading = (id: string) => ({
+        threshold: overrides.get(id) ?? null, defaultThreshold: 0.8,
+        maxTokens: null, incarnation: '111', editable: true,
+      });
+      export const readSessionCompaction = async (id: string) => reading(id);
+      export const writeSessionCompaction = async (
+        id: string, _incarnation: string, threshold: number | null
+      ) => {
+        if (threshold === null) overrides.delete(id);
+        else overrides.set(id, threshold);
+        return reading(id);
+      };`,
       loader: 'ts',
     }));
     builder.onLoad({ filter: /.*/, namespace: 'config-stub' }, () => ({
-      contents: `export const useConfig = () => ({
-        read: async () => null,
-        upsert: async () => undefined,
-      });`,
+      contents: `const read = async () => null;
+      const upsert = async () => undefined;
+      export const useConfig = () => ({ read, upsert });`,
       loader: 'ts',
     }));
   },
