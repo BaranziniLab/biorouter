@@ -10,6 +10,8 @@
  * its caller whether anything landed, so a control can say "Copy failed" instead of nothing.
  */
 
+import { isBrowserSurface } from './surface';
+
 /** How long a refused clipboard write waits, after focusing the window, before its one retry. */
 export const CLIPBOARD_RETRY_DELAY_MS = 50;
 
@@ -19,6 +21,18 @@ async function writeClipboard(text: string): Promise<void> {
   // catch at the call site.
   if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
   await navigator.clipboard.writeText(text);
+}
+
+/** An explicit History or held-dictation Copy uses the clipboard selected by the desktop main process. */
+export async function copyDictationText(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (!isBrowserSurface()) return (await window.electron?.dictationCopyText?.(text)) === true;
+    await writeClipboard(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));

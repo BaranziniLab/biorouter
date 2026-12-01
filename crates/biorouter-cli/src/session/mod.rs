@@ -239,7 +239,7 @@ impl HistoryManager {
 }
 
 pub struct CliSession {
-    agent: Agent,
+    agent: Arc<Agent>,
     messages: Conversation,
     session_id: String,
     completion_cache: Arc<std::sync::RwLock<CompletionCache>>,
@@ -501,7 +501,7 @@ impl CliSession {
             .unwrap();
 
         CliSession {
-            agent,
+            agent: Arc::new(agent),
             messages,
             session_id,
             completion_cache: Arc::new(std::sync::RwLock::new(CompletionCache::new())),
@@ -1003,15 +1003,9 @@ impl CliSession {
                 &format!("{left}{right}"),
             );
         }
-        let affiliation = self
-            .agent
-            .provider()
-            .await
-            .ok()
-            .and_then(|provider| provider.affiliation());
         let transcript = crate::dictation::frontend::capture_in_terminal(
             Some(self.session_id.clone()),
-            affiliation,
+            Some(Arc::clone(&self.agent)),
             dictation_state.clone(),
         )
         .await;
@@ -1060,15 +1054,9 @@ impl CliSession {
         dictation_state: &crate::dictation::frontend::FrontendSession,
     ) -> Option<(String, String)> {
         pending_spans.clear();
-        let affiliation = self
-            .agent
-            .provider()
-            .await
-            .ok()
-            .and_then(|provider| provider.affiliation());
         match crate::dictation::frontend::retry_in_terminal(
             Some(self.session_id.clone()),
-            affiliation,
+            Some(Arc::clone(&self.agent)),
             dictation_state.clone(),
         )
         .await

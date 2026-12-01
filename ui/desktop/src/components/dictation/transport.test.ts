@@ -358,7 +358,12 @@ describe('creating a stream', () => {
       body: { code: 'tooManyStreams', message: '' },
       headers: { 'Retry-After': '10' },
     });
-    const stream = createDictationStream(REQUEST);
+    const stream = createDictationStream({
+      ...REQUEST,
+      target_kind: 'chat',
+      session_id: 'busy-fixture',
+      session_incarnation: '17',
+    });
     const failed = vi.fn();
     stream.onFailed(failed);
     stream.push(audio(2));
@@ -383,6 +388,13 @@ describe('creating a stream', () => {
     await vi.advanceTimersByTimeAsync(10);
     await expect(second).resolves.toEqual(TRANSCRIPT);
     expect(Array.from(daemon.audio('free'))).toEqual(Array.from(audio(2)));
+    const creates = daemon.requests.filter((r) => r.path === '/dictation/streams');
+    expect(creates[0].json).toMatchObject({ session_id: 'busy-fixture', session_incarnation: '17' });
+    for (const attempt of creates.slice(1)) {
+      expect(attempt.json).toMatchObject({ retry_of: 'unacknowledged' });
+      expect(attempt.json).not.toHaveProperty('session_id');
+      expect(attempt.json).not.toHaveProperty('session_incarnation');
+    }
   });
 });
 
@@ -834,7 +846,17 @@ describe('finishing', () => {
       id === 's1'
         ? { status: 500, body: { code: 'engineFailed', message: 'x' } }
         : { status: 200, body: TRANSCRIPT };
-    const stream = createDictationStream(REQUEST);
+    const create = daemon.onCreate;
+    daemon.onCreate = async (req) => {
+      const response = await create(req);
+      return { ...response, body: { ...(response.body as object), session_incarnation: '-91' } };
+    };
+    const stream = createDictationStream({
+      ...REQUEST,
+      target_kind: 'chat',
+      session_id: 'fixture',
+      session_incarnation: '-91',
+    });
     await stream.ready;
     await speak(stream, 3);
     const first = stream.finish();
@@ -848,6 +870,14 @@ describe('finishing', () => {
     await vi.advanceTimersByTimeAsync(10);
     await expect(second).resolves.toEqual(TRANSCRIPT);
     expect(stream.id).toBe('s2');
+    const creates = daemon.requests.filter(
+      (request) => request.path === '/dictation/streams' && request.method === 'POST'
+    );
+    expect(creates[creates.length - 1]?.json).toMatchObject({
+      retry_of: 's1',
+      session_incarnation: '-91',
+      session_id: 'fixture',
+    });
     expect(Array.from(daemon.audio('s2'))).toEqual(Array.from(audio(3)));
     // The failed stream was dropped.
     expect(

@@ -242,6 +242,9 @@ class Stream implements DictationStream {
   private recoveries = 0;
   private capWarned = false;
   private capReached = false;
+  private originalStream: string | null = null;
+  private sessionIncarnation: string | undefined;
+  private replaying = false;
   private waits = 0;
   private lastPartial: string | null = null;
 
@@ -336,6 +339,16 @@ class Stream implements DictationStream {
 
   private body(): StreamRequest {
     const body: StreamRequest = { ...this.request, format: 's16le', sample_rate: this.rate };
+    if (this.replaying) {
+      body.retry_of = this.originalStream ?? 'unacknowledged';
+      if (body.session_id) {
+        if (this.sessionIncarnation) body.session_incarnation = this.sessionIncarnation;
+        else {
+          delete body.session_id;
+          delete body.session_incarnation;
+        }
+      }
+    }
     if (body.context !== undefined) body.context = truncateUtf8(body.context, 2048);
     return body;
   }
@@ -358,6 +371,8 @@ class Stream implements DictationStream {
           void this.api.drop(created.stream_id);
           throw CANCELLED();
         }
+        this.originalStream ??= created.stream_id;
+        this.sessionIncarnation ??= created.session_incarnation;
         this.id = created.stream_id;
         if (created.max_chunk_bytes > 0) {
           this.maxChunkBytes = created.max_chunk_bytes;
@@ -379,6 +394,7 @@ class Stream implements DictationStream {
         }
         this.busy.emit(seconds);
         await this.sleep(seconds * 1000);
+        if (this.total > 0) this.replaying = true;
         continue;
       }
       throw createFailure(result);
@@ -394,16 +410,20 @@ class Stream implements DictationStream {
   }
 
   private async restart(): Promise<void> {
+    this.replaying = true;
     const old = this.id;
     this.id = null;
-    if (old) void this.api.drop(old);
     this.seq = 0;
     this.cursor = 0;
     this.seqStarts = [];
     this.chunkLimitBytes = this.maxChunkBytes;
     this.ready = this.create();
     this.ready.catch(() => undefined);
-    await this.ready;
+    try {
+      await this.ready;
+    } finally {
+      if (old) void this.api.drop(old);
+    }
   }
 
   // ── uploading ─────────────────────────────────────────────────────────────

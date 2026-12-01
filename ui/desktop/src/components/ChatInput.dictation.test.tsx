@@ -126,6 +126,7 @@ function renderComposer(overrides: Partial<React.ComponentProps<typeof ChatInput
   const result = render(
     <ChatInput
       sessionId="chat-1"
+      sessionIncarnation="-73"
       handleSubmit={handleSubmit}
       chatState={ChatState.Idle}
       onStop={vi.fn()}
@@ -343,6 +344,7 @@ describe('the stream target', () => {
     expect(streams[0].request).toMatchObject({
       target_kind: 'chat',
       session_id: 'chat-1',
+      session_incarnation: '-73',
       context: 'The gene',
       sample_rate: 16000,
     });

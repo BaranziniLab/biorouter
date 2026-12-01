@@ -685,6 +685,11 @@ impl From<&biorouter::privacy::decision_axes::LoweredBy> for PrivacyBasis {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDetail {
+    #[serde(
+        rename = "session_incarnation",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub session_incarnation: Option<String>,
     #[serde(flatten)]
     pub session: Session,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -828,6 +833,8 @@ async fn attach_public_because(state: &AppState, rows: &mut [SidebarRow]) {
 #[derive(Default, Deserialize)]
 struct SessionReadQuery {
     #[serde(default)]
+    include_dictation_identity: bool,
+    #[serde(default)]
     metadata_only: bool,
 }
 
@@ -835,6 +842,7 @@ struct SessionReadQuery {
     get,
     path = "/sessions/{session_id}",
     params(
+        ("include_dictation_identity" = Option<bool>, Query, description = "Include the exact identity of the chat opened in this window"),
         ("session_id" = String, Path, description = "Unique identifier for the session"),
         ("metadata_only" = Option<bool>, Query, description = "Omit conversation history when only session metadata is needed")
     ),
@@ -876,6 +884,16 @@ async fn get_session(
     {
         return refusal.into_response();
     }
+    let manager = state.session_manager();
+    let before = if query.include_dictation_identity {
+        manager
+            .session_incarnation(&session_id)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let Ok(session) = state
         .session_manager()
         .get_session(&session_id, !query.metadata_only)
@@ -885,7 +903,19 @@ async fn get_session(
     };
 
     let privacy_basis = privacy_basis(&state, &session).await;
+    let session_incarnation = if let Some(before) = before {
+        manager
+            .session_incarnation(&session_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|after| *after == before)
+            .map(|token| token.to_string())
+    } else {
+        None
+    };
     Json(SessionDetail {
+        session_incarnation,
         session,
         privacy_basis,
     })
@@ -4872,6 +4902,7 @@ mod privacy_basis_tests {
     #[test]
     fn the_single_session_read_carries_the_basis_beside_the_session() {
         let detail = SessionDetail {
+            session_incarnation: None,
             session: chat(Some("dr33-basis")),
             privacy_basis: basis_for(&chat(Some("dr33-basis")), ProviderTier::Private),
         };
@@ -4882,6 +4913,7 @@ mod privacy_basis_tests {
         );
         assert_eq!(wire["privacyBasis"]["model"], "joey-1");
         let bare = serde_json::to_value(SessionDetail {
+            session_incarnation: None,
             session: chat(None),
             privacy_basis: None,
         })

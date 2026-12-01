@@ -198,17 +198,26 @@ const DICTATION_CHANNELS: Record<string, Array<keyof typeof SENDER_CHECKS>> = {
   'dictation:anywhere:set': ['app'],
   'dictation:anywhere:settings-ready': ['app'],
   'dictation:busy': ['app'],
+  'dictation:copy-text': ['app'],
   // The fn key shortcut's setting and the system settings panes it points to (macOS).
   'dictation:fn:get': ['app'],
   'dictation:fn:open-settings': ['app'],
   'dictation:fn:set': ['app'],
   // The on-screen indicator hears every page that records: composers and the hidden capture page.
   'dictation:indicator': ['app', 'capture'],
+  // Typing a dictation into the app in front (DD-97, macOS): the setting and the one
+  // Accessibility request.
+  'dictation:insert:get': ['app'],
+  'dictation:insert:open-settings': ['app'],
+  'dictation:insert:set': ['app'],
   // The hidden capture window asks for the microphone as a composer does.
   'dictation:mic-request': ['app', 'capture'],
   'dictation:mic-status': ['app', 'capture'],
   'dictation:open-mic-settings': ['app'],
   'dictation:show-models-folder': ['app'],
+  // A composer published a transcript, so every window's History tab reads again (F18). The
+  // hidden capture page needs none: main sends the same word after its finished reply.
+  'dictation:transcribed': ['app'],
 };
 
 /** The exact first statement a handler for `channel` must open with. */
@@ -315,8 +324,10 @@ describe('the main process answers dictation IPC only from a Biorouter window', 
         'anywhereCaptureWindow = null',
         'anywhereReviewWindow = null',
         'anywhereCaptureWindow = opened',
-        "anywhereReviewWindow = await createAnywhereWindow('dictation-review')",
       ])
+    );
+    expect(flat(functionText('showAnywhereReview'))).toContain(
+      "anywhereReviewOpening ??= createAnywhereWindow('dictation-review')"
     );
     const create = flat(functionText('createAnywhereWindow'));
     expect(create).toContain('const win = new BrowserWindow(');
@@ -405,5 +416,65 @@ describe('one module talks to the daemon’s dictation routes', () => {
       .filter((file) => /['`]\/dictation\//.test(read(file)))
       .map((file) => relative(src, file));
     expect(spellers).toEqual(['components/dictation/dictationApi.ts']);
+  });
+});
+
+describe('where an fn dictation may go, and what it may do there', () => {
+  const session = read(join(here, 'dictationSession.ts'));
+  const client = read(join(here, 'fnGestureClient.ts'));
+
+  it('a message editor offers itself only while it is open, so a closed one is never chosen', () => {
+    const message = read(join(src, 'components/UserMessage.tsx'));
+    const call = message.slice(message.indexOf('useDictationComposer({'));
+    expect(call.slice(0, call.indexOf('\n  });'))).toMatch(/\n {4}enabled: isEditing,$/);
+    // And the hook gates both doors on it.
+    const hook = read(join(here, 'useDictationComposer.ts'));
+    expect(hook).toMatch(/const available = options\.enabled \?\? true;/);
+    for (const door of ['attachDictationComposer({', 'registerFnGestureTarget(key, {']) {
+      const at = hook.indexOf(door);
+      expect(at, door).toBeGreaterThan(0);
+      expect(hook.slice(hook.lastIndexOf('useEffect(() => {', at), at), door).toMatch(
+        /if \(!available\) return;/
+      );
+    }
+  });
+
+  it('a field no composer owns dictates with public terms only', () => {
+    expect(client).toMatch(/startDictation\(\{ key, target: \{ target_kind: 'external' \} \}\)/);
+    expect(client).not.toMatch(/include_private_terms/);
+  });
+
+  it('kept text reaches the clipboard only from the person’s click on Copy', () => {
+    // The session writes it in one function, and nothing else in these modules writes the clipboard.
+    expect(session).not.toContain('navigator.clipboard');
+    const copy = session.slice(session.indexOf('export async function copyLostDictation'));
+    expect(copy.slice(0, copy.indexOf('\n}\n'))).toMatch(/copyDictationText\(text\)/);
+    expect(client).not.toMatch(/clipboard/);
+    // It reaches a composer only through the composer's notes, and is called from a click.
+    const names = (pattern: RegExp) =>
+      walk(src)
+        .filter((file) => !/\.test\.tsx?$/.test(file))
+        .filter((file) => pattern.test(read(file)))
+        .map((file) => relative(src, file))
+        .sort();
+    expect(names(/copyLostDictation/)).toEqual([
+      'components/dictation/dictationSession.ts',
+      'components/dictation/useDictationComposer.ts',
+    ]);
+    expect(names(/\.copyLost\(/)).toEqual(['components/ChatInput.tsx']);
+    const composer = read(join(src, 'components/ChatInput.tsx'));
+    expect(composer.match(/\.copyLost\(/g)).toHaveLength(1);
+    expect(composer).toMatch(/onClick=\{async \(\) => \{\s*if \(await notes\.copyLost\(\)\)/);
+  });
+
+  it('the one-time fn note touches storage only inside try', () => {
+    const lines = client.split('\n');
+    const uses = lines
+      .map((text, index) => ({ text, index }))
+      .filter(({ text }) => /localStorage/.test(text) && !/^\s*(\/?\*|\/\/)/.test(text));
+    expect(uses.length).toBeGreaterThan(0);
+    for (const { text, index } of uses) {
+      expect(lines[index - 1].trim(), text).toBe('try {');
+    }
   });
 });

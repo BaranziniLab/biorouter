@@ -10,7 +10,9 @@ import {
   type WebContentsViewConstructorOptions,
 } from 'electron';
 import log from 'electron-log';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { DICTATION_INPUT_TYPES } from './dictationFieldTypes';
 import {
   isAllowedEmbeddedRequestUrl,
   isAuthenticationNavigation,
@@ -127,6 +129,8 @@ type Entry = {
   visible: boolean;
   bounds: EmbeddedBrowserBounds;
   revision: number;
+  dictationToken: string | null;
+  dictationCommit: Promise<boolean> | null;
   onState: (state: EmbeddedBrowserState) => void;
   managed?: ManagedAppPreviewSession;
   releaseManagedView?: () => void;
@@ -967,6 +971,8 @@ function registerEntry(
     visible: false,
     bounds,
     revision: 0,
+    dictationToken: null,
+    dictationCommit: null,
     onState: options.onState,
     managed: options.managed,
     record: newRecord(null, options.inherit),
@@ -1025,8 +1031,15 @@ function registerEntry(
   });
   contents.on('will-redirect', guardNavigation);
 
+  let loadingInput = { seen: false };
+  contents.on('before-input-event', () => { loadingInput.seen = true; });
+  contents.on('before-mouse-event', (_event, input) => {
+    if (input.type === 'mouseDown') loadingInput.seen = true;
+  });
   contents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
+      loadingInput = { seen: false };
+      revokeGuestDictation(entry);
       entry.error = null;
       entry.errorOffersExternal = false;
       entry.blankRefusal = false;
@@ -1039,6 +1052,13 @@ function registerEntry(
     }
   });
   contents.on('did-start-loading', () => pushState(entry));
+  contents.on('dom-ready', () => {
+    const documentInput = loadingInput;
+    void inDictationWorld(entry, INSTALL_DICTATION_FIELDS).then((installed) => {
+      if (installed && documentInput === loadingInput && !documentInput.seen)
+        void inDictationWorld(entry, `${GUEST_FIELDS}?.allowUntouchedAutofocus()`);
+    });
+  });
   if (managed) {
     contents.on('dom-ready', () => {
       if (!contents.isDestroyed())
@@ -1299,6 +1319,7 @@ export function releaseEmbeddedBrowser(window: BrowserWindow, viewId: string): v
   const entry = entryFor(window, viewId);
   if (!entry) return;
   entry.visible = false;
+  revokeGuestDictation(entry);
   entry.view.setVisible(false);
 }
 
@@ -1344,6 +1365,7 @@ export function setEmbeddedBrowserVisible(
   const entry = entryFor(window, viewId);
   if (!entry) return;
   entry.visible = visible;
+  if (!visible) revokeGuestDictation(entry);
   entry.view.setVisible(visible);
 }
 
@@ -1664,6 +1686,7 @@ export async function clearEmbeddedBrowserData(
 }
 
 function closeEntry(entry: Entry): void {
+  revokeGuestDictation(entry);
   if (entry.claimTimer) {
     clearTimeout(entry.claimTimer);
     entry.claimTimer = null;
@@ -1941,15 +1964,30 @@ export function agentBrowserTabLoad(window: BrowserWindow, viewId: string): Agen
   return { state: 'loaded' };
 }
 
+/** Let a dispatched edit settle before the agent changes which tab is shown. */
+export async function settleWindowDictationBeforeAgentFocus(window: BrowserWindow): Promise<void> {
+  const pending = [...views.values()]
+    .filter((entry) => entry.window === window)
+    .map((entry) => revokeGuestDictation(entry));
+  await Promise.all(pending);
+}
+
 /**
  * Bracket the agent's own input on a tab: input events inside are the agent's (so they never
  * read as the person interacting), and a click inside counts as the gesture a page needs to
  * open a tab (BB-04), because a popup the agent's click opens is a tab the agent then sees.
  */
-export function beginAgentInput(window: BrowserWindow, viewId: string): void {
+export async function beginAgentInput(window: BrowserWindow, viewId: string): Promise<void> {
   const entry = entryFor(window, viewId);
   if (!entry) return;
   entry.agentInputDepth += 1;
+  revokeGuestDictation(entry);
+  // A dispatched edit can still be acknowledging after its tab was hidden.
+  // Other tabs' prepared captures keep their own tokens when focus stays put.
+  const pending = [...views.values()]
+    .filter((candidate) => candidate.window === window && candidate.dictationCommit !== null)
+    .map((candidate) => candidate.dictationCommit);
+  if (pending.length > 0) await Promise.all(pending);
   entry.record.lastUserInputAt = Date.now();
 }
 
@@ -1971,50 +2009,257 @@ export function setAgentDownloadRoute(
   if (entry) entry.agentDownload = route;
 }
 
-const FOCUSED_EDITABLE_EXPRESSION = `(() => {
-  const active = document.activeElement;
-  if (!active) return false;
-  if (active instanceof HTMLInputElement) return !active.disabled && !active.readOnly;
-  if (active instanceof HTMLTextAreaElement) return !active.disabled && !active.readOnly;
-  return active instanceof HTMLElement && active.isContentEditable;
+/** Electron isolates these globals from the page and its preload. No field value crosses into main. */
+export const DICTATION_FOCUS_WORLD_ID = 1907;
+export const GUEST_DICTATION_TIMEOUT_MS = 1_000;
+const GUEST_FIELDS = "globalThis[Symbol.for('biorouter.dictation.fields')]";
+const INSTALL_DICTATION_FIELDS = `(() => {
+  if (${GUEST_FIELDS}) return true;
+  const types = new Set(${JSON.stringify(DICTATION_INPUT_TYPES)});
+  function host(el) {
+    if (!(el instanceof HTMLElement) || el.closest('[inert]')) return null;
+    if (!el.getClientRects().length || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      return null;
+    if (!visibleInsideScrollContainers(el)) return null;
+    if (el instanceof HTMLInputElement)
+      return !el.matches(':disabled') && !el.readOnly && types.has(el.type) ? el : null;
+    if (el instanceof HTMLTextAreaElement) return !el.matches(':disabled') && !el.readOnly ? el : null;
+    if (!el.isContentEditable) return null;
+    while (el.parentElement?.isContentEditable) el = el.parentElement;
+    return el;
+  }
+  function visibleInsideScrollContainers(el) {
+    const box = el.getBoundingClientRect();
+    let left = Math.max(0, box.left), right = Math.min(innerWidth, box.right);
+    let top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      const clipX = /^(auto|scroll|hidden|clip|overlay)$/.test(style.overflowX || style.overflow);
+      const clipY = /^(auto|scroll|hidden|clip|overlay)$/.test(style.overflowY || style.overflow);
+      if (!clipX && !clipY) continue;
+      const clip = parent.getBoundingClientRect();
+      const clipLeft = clip.left + parent.clientLeft, clipTop = clip.top + parent.clientTop;
+      if (clipX) {
+        left = Math.max(left, clipLeft);
+        right = Math.min(right, clipLeft + parent.clientWidth);
+      }
+      if (clipY) {
+        top = Math.max(top, clipTop);
+        bottom = Math.min(bottom, clipTop + parent.clientHeight);
+      }
+    }
+    return right > left && bottom > top;
+  }
+  const composing = new WeakSet();
+  // An autofocus field might already be composing when this document becomes ready.
+  let unknown = host(document.activeElement);
+  let field = null;
+  let token = null;
+  let inserting = null;
+  let changed = false;
+  document.addEventListener('compositionstart', e => {
+    if (!e.isTrusted) return;
+    const el = host(e.target);
+    if (el) composing.add(el);
+  }, true);
+  document.addEventListener('compositionend', e => {
+    if (!e.isTrusted) return;
+    const el = host(e.target);
+    if (el) composing.delete(el);
+    if (unknown === el) unknown = null;
+  }, true);
+  document.addEventListener('focusin', e => {
+    if (!e.isTrusted) return;
+    const el = host(e.target);
+    if (el !== unknown) unknown = null;
+    if (el !== field) { field = null; token = null; }
+  }, true);
+  document.addEventListener('input', e => {
+    if (!e.isTrusted || e.isComposing !== false) return;
+    const el = host(e.target);
+    if (el === unknown) unknown = null;
+    if (el && el === inserting) changed = true;
+  }, true);
+  function eligible() {
+    const el = host(document.activeElement);
+    return el && el !== unknown && !composing.has(el) ? el : null;
+  }
+  ${GUEST_FIELDS} = {
+    allowUntouchedAutofocus: () => { unknown = null; return true; },
+    ready: () => eligible() !== null,
+    bind: id => {
+      field = eligible();
+      token = field ? id : null;
+      return field !== null;
+    },
+    revoke: id => {
+      if (token === id) { token = null; field = null; }
+      return true;
+    },
+    prepared: id => !!field && id === token && eligible() === field,
+    insert: (id, text, deadline) => {
+      const el = eligible();
+      if (!el || el !== field || id !== token || !document.hasFocus() || Date.now() >= deadline) return false;
+      token = null;
+      field = null;
+      let expected;
+      if (el.isContentEditable) {
+        const selection = document.getSelection();
+        if (!selection?.rangeCount || !el.contains(selection.anchorNode) || !el.contains(selection.focusNode))
+          return false;
+        const range = selection.getRangeAt(0);
+        const prefix = document.createRange();
+        prefix.selectNodeContents(el);
+        prefix.setEnd(range.startContainer, range.startOffset);
+        const suffix = document.createRange();
+        suffix.selectNodeContents(el);
+        suffix.setStart(range.endContainer, range.endOffset);
+        expected = prefix.toString() + text + suffix.toString();
+      } else {
+        const start = el.selectionStart, end = el.selectionEnd;
+        if (start === null || end === null) return false;
+        expected = el.value.slice(0, start) + text + el.value.slice(end);
+        if (el.maxLength >= 0 && expected.length > el.maxLength) return false;
+        if (el instanceof HTMLInputElement && /[\\r\\n]/.test(text)) return false;
+      }
+      // The identity check and mutation share a guest task. A second focus-based IPC could
+      // otherwise deliver this text to a different control after the check.
+      if (Date.now() >= deadline) return false;
+      inserting = el;
+      changed = false;
+      try {
+        return document.execCommand('insertText', false, text) === true && changed &&
+          (el.isContentEditable ? el.textContent : el.value) === expected;
+      } finally {
+        inserting = null;
+      }
+    }
+  };
+  return true;
 })()`;
 
-/**
- * The isolated world the **Dictate into this application** focus check runs in (S15). World 0 is the
- * page's own main world, where the app's script can replace `document.activeElement`, the
- * element constructors or `instanceof` itself and so decide the answer; 999 is the world
- * Electron gives a preload under context isolation. This id is used for nothing else, so the
- * check sees the shared DOM through globals the page cannot reach.
- */
-export const DICTATION_FOCUS_WORLD_ID = 1907;
+async function inDictationWorld(
+  entry: Entry,
+  code: string,
+  deadline = Date.now() + GUEST_DICTATION_TIMEOUT_MS
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    if (Date.now() >= deadline) return false;
+    const result = await Promise.race([
+      entry.view.webContents.executeJavaScriptInIsolatedWorld(DICTATION_FOCUS_WORLD_ID, [{ code }]),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
+      }),
+    ]);
+    return result === true;
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 export async function managedAppHasFocusedField(
   window: BrowserWindow,
   viewId: string
 ): Promise<boolean> {
-  const entry = entryFor(window, viewId);
-  if (!entry?.managed?.isActive() || entry.view.webContents.isDestroyed()) return false;
-  try {
-    return (
-      (await entry.view.webContents.executeJavaScriptInIsolatedWorld(DICTATION_FOCUS_WORLD_ID, [
-        { code: FOCUSED_EDITABLE_EXPRESSION },
-      ])) === true
-    );
-  } catch {
-    return false;
-  }
+  const entry = dictationEntry(window, viewId, 'toolbar');
+  return !!entry && inDictationWorld(entry, `${GUEST_FIELDS}?.ready()`);
 }
 
-export async function insertIntoManagedAppFocusedField(
+/**
+ * The view of `window` whose page has keyboard focus (`focused`, from
+ * `webContents.getFocusedWebContents()`): a managed app preview or an in-app browser tab that is
+ * shown. fn dictates into it on its own route (DESIGN 4.1), so the text lands in the field the
+ * person is typing in, not in a composer behind it. Null when no shown view of that window has
+ * focus.
+ */
+export function focusedEmbeddedViewId(
+  window: BrowserWindow,
+  focused: WebContents | null | undefined
+): string | null {
+  if (!focused || focused.isDestroyed()) return null;
+  for (const entry of views.values()) {
+    if (entry.window !== window || !entry.visible) continue;
+    if (entry.view.webContents.isDestroyed() || entry.view.webContents !== focused) continue;
+    return entry.viewId;
+  }
+  return null;
+}
+
+type DictationGuestRoute = 'fn' | 'toolbar';
+
+function dictationEntry(
   window: BrowserWindow,
   viewId: string,
-  text: string
-): Promise<boolean> {
-  if (!text || text.length > 32_000 || !(await managedAppHasFocusedField(window, viewId)))
-    return false;
+  route: DictationGuestRoute
+): Entry | null {
   const entry = entryFor(window, viewId);
-  if (!entry?.managed?.isActive() || entry.view.webContents.isDestroyed()) return false;
-  entry.view.webContents.focus();
-  entry.view.webContents.insertText(text);
-  return true;
+  if (!entry?.visible || window.isDestroyed() || !window.isFocused()) return null;
+  const contents = entry.view.webContents;
+  if (contents.isDestroyed() || contents.isLoadingMainFrame() || entry.agentInputDepth > 0)
+    return null;
+  if (entry.managed && !entry.managed.isActive()) return null;
+  if (route === 'toolbar' && !entry.managed) return null;
+  if (!contents.isFocused() && !(route === 'toolbar' && window.webContents.isFocused()))
+    return null;
+  return entry;
+}
+
+export interface EmbeddedDictationTarget {
+  insert(text: string, current: () => boolean): Promise<boolean>;
+  revoke(): Promise<boolean> | null;
+}
+
+/** A commit already handed to Chromium must settle before control can pass to another operation. */
+function revokeGuestDictation(entry: Entry, token = entry.dictationToken): Promise<boolean> | null {
+  if (token && entry.dictationToken === token) {
+    entry.dictationToken = null;
+    void inDictationWorld(entry, `${GUEST_FIELDS}?.revoke(${JSON.stringify(token)})`);
+  }
+  return entry.dictationCommit;
+}
+
+/** Bind the exact guest document and field before any consent or capture awaits. */
+export async function captureEmbeddedDictationTarget(
+  window: BrowserWindow,
+  viewId: string,
+  route: DictationGuestRoute
+): Promise<EmbeddedDictationTarget | null> {
+  const entry = dictationEntry(window, viewId, route);
+  if (!entry || entry.dictationCommit) return null;
+  const revision = sourceRevision(entry);
+  const token = randomUUID();
+  entry.dictationToken = token;
+  const valid = () =>
+    entry.dictationToken === token &&
+    entry.dictationCommit === null &&
+    sourceRevision(entry) === revision &&
+    dictationEntry(window, viewId, route) === entry;
+  const bound = await inDictationWorld(entry, `${GUEST_FIELDS}?.bind(${JSON.stringify(token)})`);
+  if (!bound || !valid()) return null;
+  return {
+    revoke: () => revokeGuestDictation(entry, token),
+    async insert(text, current) {
+      if (!text || text.length > 32_000 || !current() || !valid()) return false;
+      const prepared = await inDictationWorld(entry, `${GUEST_FIELDS}?.prepared(${JSON.stringify(token)})`);
+      if (!prepared || !current() || !valid()) return false;
+      if (route === 'toolbar' && !entry.view.webContents.isFocused()) entry.view.webContents.focus();
+      if (!current() || !valid()) return false;
+      const deadline = Date.now() + GUEST_DICTATION_TIMEOUT_MS;
+      const commit = inDictationWorld(
+        entry,
+        `${GUEST_FIELDS}?.insert(${JSON.stringify(token)}, ${JSON.stringify(text)}, ${deadline})`,
+        deadline
+      );
+      entry.dictationCommit = commit;
+      try {
+        return await commit;
+      } finally {
+        entry.dictationCommit = null;
+        revokeGuestDictation(entry, token);
+      }
+    },
+  };
 }

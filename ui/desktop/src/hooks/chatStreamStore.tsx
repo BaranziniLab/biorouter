@@ -6,6 +6,7 @@ import {
   cancelTurn,
   ChatRequest,
   getSession,
+  getDictationHistoryChat,
   interrupt,
   listSessions,
   Message,
@@ -13,6 +14,7 @@ import {
   observeSessionEvents,
   reply,
   resumeAgent,
+  type ResumeAgentResponse,
   respondToElicitation,
   Session,
   SessionClassification,
@@ -361,6 +363,7 @@ function resumeRequestBody(sessionId: string, loadModelAndExtensions: boolean) {
   return {
     session_id: sessionId,
     load_model_and_extensions: loadModelAndExtensions,
+    ...(!loadModelAndExtensions ? { include_dictation_identity: true } : {}),
     continuation_owner_id: getContinuationOwnerId(),
   };
 }
@@ -852,6 +855,12 @@ export const NOTIFY_FALLBACK_MS = 32;
 
 const OBSERVER_INITIALIZATION_REFRESH_INTERVAL_MS = 1000;
 
+class HistoryChatUnavailable extends Error {
+  constructor() {
+    super('This chat could not be opened from this dictation.');
+  }
+}
+
 class ChatStreamController {
   private snapshot: ChatStreamSnapshot = {
     messages: [],
@@ -1305,6 +1314,7 @@ class ChatStreamController {
     if (this.snapshot.session) {
       cacheSet(this.sessionId, {
         session: this.snapshot.session,
+        sessionIncarnation: this.sessionIncarnation,
         messages: this.snapshot.messages,
       });
     }
@@ -1389,7 +1399,7 @@ class ChatStreamController {
       try {
         const response = await resumeAgent({
           body: resumeRequestBody(this.sessionId, false),
-          headers: await userActionHeaders(),
+          headers: await this.sessionHeaders(),
           throwOnError: true,
         });
         if (!this.observing || this.observedTurnGeneration !== generation) return;
@@ -1594,6 +1604,7 @@ class ChatStreamController {
     if (this.snapshot.session) {
       cacheSet(this.sessionId, {
         session: this.snapshot.session,
+        sessionIncarnation: this.sessionIncarnation,
         messages: this.snapshot.messages,
       });
     }
@@ -1958,7 +1969,7 @@ class ChatStreamController {
       try {
         const response = await resumeAgent({
           body: resumeRequestBody(this.sessionId, false),
-          headers: await userActionHeaders(),
+          headers: await this.sessionHeaders(),
           throwOnError: true,
         });
         if (
@@ -2021,7 +2032,8 @@ class ChatStreamController {
    * toast, and still resolves, so a submit parked on it can proceed and produce
    * a real error rather than hanging forever.
    */
-  private ensureAgentLoaded(): Promise<void> {
+  private ensureAgentLoaded(explicitHistorySend = false): Promise<void> {
+    if (this.historyEntry && !explicitHistorySend) return Promise.resolve();
     if (!this.sessionId) return Promise.resolve();
     if (this.agentLoadPromise) return this.agentLoadPromise;
     // A subagent's chat in a browser has no agent this tab may load: the
@@ -2031,15 +2043,20 @@ class ChatStreamController {
     // `loadReadOnlySubagentChat` for why nothing may read agent state here.
     if (isReadOnlySubagentChat(this.snapshot.session?.session_type)) return Promise.resolve();
 
+    const history = this.historyEntry;
     this.agentLoadPromise = (async () => {
       let initializing = false;
+      let ready = false;
       try {
-        const response = await resumeAgent({
-          body: resumeRequestBody(this.sessionId, true),
-          headers: await userActionHeaders(),
-          throwOnError: true,
-        });
-        const resumeData = response.data;
+        const resumeData = (
+          await resumeAgent({
+            body: resumeRequestBody(this.sessionId, true),
+            headers: await this.sessionHeaders(),
+            throwOnError: true,
+          })
+        ).data;
+        if (history && !this.matchesHistorySession(resumeData?.session_incarnation))
+          throw new HistoryChatUnavailable();
         this.notePendingContinuation(resumeData);
         initializing = isInitializingResume(resumeData);
         this.noteChildInitialization(initializing, false);
@@ -2074,14 +2091,17 @@ class ChatStreamController {
           try {
             await updateFromSession({
               body: { session_id: resumeData.session.id },
-              headers: await userActionHeaders(),
+              headers: await this.sessionHeaders(),
               throwOnError: true,
             });
           } catch (err) {
+            if (history) throw err;
             console.warn('Failed to update agent from session:', err);
           }
         }
+        ready = true;
       } catch (error) {
+        if (history) throw new HistoryChatUnavailable();
         console.warn('Failed to load model and extensions:', error);
         this.updateSnapshot((prev) => ({
           ...prev,
@@ -2089,7 +2109,7 @@ class ChatStreamController {
           turnError: prev.turnError ?? clientTurnError(error, 'agent_load_failed', 'session'),
         }));
       } finally {
-        if (initializing) {
+        if (initializing || (history && !ready)) {
           this.agentLoadPromise = null;
         } else {
           this.updateSnapshot((prev) => ({ ...prev, agentReady: true }));
@@ -2105,11 +2125,10 @@ class ChatStreamController {
    * off if nothing has yet — the cached-transcript path reaches submit without
    * ever having gone through `loadSession`'s cold path.
    */
-  whenAgentReady(): Promise<void> {
-    // Initializing children accept user input into the delegated first turn;
-    // waiting for readiness here would prevent the very `/reply` that queues it.
-    if (this.snapshot.agentReady || this.childInitializing) return Promise.resolve();
-    return this.ensureAgentLoaded();
+  async whenAgentReady(): Promise<void> {
+    if (this.historyEntry) await this.confirmHistoryChat();
+    if (this.snapshot.agentReady || this.childInitializing) return;
+    return this.ensureAgentLoaded(true);
   }
 
   private reobserveReleasedSession(
@@ -2122,6 +2141,130 @@ class ChatStreamController {
       (this.releasedObserver || session?.session_type === 'sub_agent')
     ) {
       void this.observeSession();
+    }
+  }
+
+  private paintResumedSession(
+    resumeData: ResumeAgentResponse | undefined,
+    ownershipGeneration: number
+  ): void {
+    this.notePendingContinuation(resumeData);
+    this.noteChildInitialization(isInitializingResume(resumeData));
+    const loadedSession = resumeData?.session;
+    this.sessionIncarnation = resumeData?.session_incarnation ?? undefined;
+
+    this.messagesRef = loadedSession?.conversation || [];
+    // `/agent/resume` returns `get_session(id, true)` — the same read
+    // `edit_message`'s freshness check makes, hidden rows included — so
+    // this view provably names every stored row. See
+    // `viewNamesEveryStoredRow`.
+    this.viewNamesEveryStoredRow = true;
+    this.updateSnapshot((prev) => ({
+      ...prev,
+      session: loadedSession,
+      messages: this.messagesRef,
+      tokenState: {
+        inputTokens: loadedSession?.input_tokens ?? 0,
+        outputTokens: loadedSession?.output_tokens ?? 0,
+        totalTokens: loadedSession?.total_tokens ?? 0,
+        accumulatedInputTokens: loadedSession?.accumulated_input_tokens ?? 0,
+        accumulatedOutputTokens: loadedSession?.accumulated_output_tokens ?? 0,
+        accumulatedTotalTokens: loadedSession?.accumulated_total_tokens ?? 0,
+      },
+      // BR-71: `hasLiveTurn()`, not a bare `abortController` — an
+      // observer holds one of those too, and reading its feed as a
+      // running turn leaves `prev.chatState` (LoadingConversation, set at
+      // the top of this load) pinned until some frame happens to move it.
+      // On a quiet observed session that is a tab stuck on the loading
+      // state forever.
+      chatState:
+        this.hasLiveTurn() || this.childInitializing
+          ? isRunningState(prev.chatState)
+            ? prev.chatState
+            : ChatState.Thinking
+          : ChatState.Idle,
+      sessionLoadError: undefined,
+      turnError: undefined,
+    }));
+
+    this.reobserveReleasedSession(loadedSession, ownershipGeneration);
+  }
+
+  sessionIncarnation: string | undefined;
+  private historyEntry: { id: string; incarnation: string } | null = null;
+
+  private async sessionHeaders(): Promise<Record<string, string>> {
+    const headers = await userActionHeaders();
+    const linked = this.historyEntry;
+    return linked ? { ...headers, 'x-biorouter-session-incarnation': linked.incarnation } : headers;
+  }
+
+  private matchesHistorySession(incarnation: string | null | undefined): boolean {
+    return this.historyEntry === null || incarnation === this.historyEntry.incarnation;
+  }
+
+  private async confirmHistoryChat(): Promise<void> {
+    const linked = this.historyEntry;
+    if (!linked) return;
+    const checked = await this.readHistoryChat(linked.id, true).catch(() => null);
+    if (!checked || checked.session_incarnation !== linked.incarnation || this.historyEntry !== linked)
+      throw new HistoryChatUnavailable();
+  }
+
+  private async readHistoryChat(entry: string, metadataOnly: boolean) {
+    const { data } = await getDictationHistoryChat({
+      path: { id: entry },
+      query: { metadata_only: metadataOnly },
+      headers: await userActionHeaders(),
+      throwOnError: true,
+    });
+    return data?.session.id === this.sessionId &&
+      typeof data.session_incarnation === 'string' &&
+      /^-?[1-9][0-9]*$/.test(data.session_incarnation)
+      ? data
+      : null;
+  }
+
+  async openHistoryEntry(entry: string, current: () => boolean): Promise<boolean> {
+    try {
+      await this.loadPromise;
+      await this.agentLoadPromise;
+      if (!current()) return false;
+      const checked = await this.readHistoryChat(entry, true);
+      if (!current() || !checked) return false;
+      if (this.snapshot.session && this.sessionIncarnation === checked.session_incarnation) {
+        this.historyEntry = { id: entry, incarnation: checked.session_incarnation };
+        if (this.observing) {
+          this.stopObserving();
+          void this.observeSession();
+        }
+        return true;
+      }
+      if (this.hasLiveTurn() || this.observing) return false;
+      const transcript = await this.readHistoryChat(entry, false);
+      if (
+        !current() ||
+        !transcript ||
+        transcript.session_incarnation !== checked.session_incarnation
+      )
+        return false;
+      if (this.hasLiveTurn() || this.observing) {
+        if (this.sessionIncarnation !== checked.session_incarnation) return false;
+        this.historyEntry = { id: entry, incarnation: checked.session_incarnation };
+        if (this.observing) {
+          this.stopObserving();
+          void this.observeSession();
+        }
+        return true;
+      }
+      this.historyEntry = { id: entry, incarnation: transcript.session_incarnation };
+      this.agentLoadPromise = null;
+      this.updateSnapshot((prev) => ({ ...prev, agentReady: false }));
+      this.paintResumedSession(transcript, this.ownershipGeneration);
+      if (isReadOnlySubagentChat(transcript.session.session_type)) void this.observeSession();
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -2141,6 +2284,7 @@ class ChatStreamController {
 
     const cached = cacheGet(this.sessionId);
     if (cached) {
+      this.sessionIncarnation = cached.sessionIncarnation;
       this.messagesRef = cached.messages;
       // The LRU holds whatever the transcript last looked like, which may be a
       // streamed view. Not a store read, so it proves nothing.
@@ -2190,50 +2334,11 @@ class ChatStreamController {
           // came here to read the conversation; give them the conversation.
           const response = await resumeAgent({
             body: resumeRequestBody(this.sessionId, false),
-            headers: await userActionHeaders(),
+            headers: await this.sessionHeaders(),
             throwOnError: true,
           });
           const resumeData = response.data;
-          this.notePendingContinuation(resumeData);
-          this.noteChildInitialization(isInitializingResume(resumeData));
-          const loadedSession = resumeData?.session;
-
-          this.messagesRef = loadedSession?.conversation || [];
-          // `/agent/resume` returns `get_session(id, true)` — the same read
-          // `edit_message`'s freshness check makes, hidden rows included — so
-          // this view provably names every stored row. See
-          // `viewNamesEveryStoredRow`.
-          this.viewNamesEveryStoredRow = true;
-          this.updateSnapshot((prev) => ({
-            ...prev,
-            session: loadedSession,
-            messages: this.messagesRef,
-            tokenState: {
-              inputTokens: loadedSession?.input_tokens ?? 0,
-              outputTokens: loadedSession?.output_tokens ?? 0,
-              totalTokens: loadedSession?.total_tokens ?? 0,
-              accumulatedInputTokens: loadedSession?.accumulated_input_tokens ?? 0,
-              accumulatedOutputTokens: loadedSession?.accumulated_output_tokens ?? 0,
-              accumulatedTotalTokens: loadedSession?.accumulated_total_tokens ?? 0,
-            },
-            // BR-71: `hasLiveTurn()`, not a bare `abortController` — an
-            // observer holds one of those too, and reading its feed as a
-            // running turn leaves `prev.chatState` (LoadingConversation, set at
-            // the top of this load) pinned until some frame happens to move it.
-            // On a quiet observed session that is a tab stuck on the loading
-            // state forever.
-            chatState:
-              this.hasLiveTurn() || this.childInitializing
-                ? isRunningState(prev.chatState)
-                  ? prev.chatState
-                  : ChatState.Thinking
-                : ChatState.Idle,
-            sessionLoadError: undefined,
-            turnError: undefined,
-          }));
-
-          this.reobserveReleasedSession(loadedSession, ownershipGeneration);
-
+          this.paintResumedSession(resumeData, ownershipGeneration);
           // PHASE 2 — model + extensions, off the paint path. Deliberately not
           // awaited: `loadSession` resolves as soon as the transcript is up.
           void this.ensureAgentLoaded();
@@ -2323,14 +2428,17 @@ class ChatStreamController {
    */
   private async loadReadOnlySubagentChat(ownershipGeneration: number): Promise<boolean> {
     if (!isBrowserSurface()) return false;
+    let identity: string | undefined;
     let loaded: Session | undefined;
     try {
       const response = await getSession({
         path: { session_id: this.sessionId },
-        headers: await userActionHeaders(),
+        query: { include_dictation_identity: true },
+        headers: await this.sessionHeaders(),
         throwOnError: true,
       });
       loaded = response.data;
+      identity = response.data?.session_incarnation ?? undefined;
     } catch {
       return false;
     }
@@ -2338,6 +2446,7 @@ class ChatStreamController {
       return false;
     }
     const session = loaded;
+    this.sessionIncarnation = identity;
     this.messagesRef = session.conversation || [];
     // Unlike `/agent/resume` (`get_session(id, true)`), this read does not
     // promise to name every stored row — see `viewNamesEveryStoredRow`.
@@ -2400,15 +2509,15 @@ class ChatStreamController {
     try {
       const response = await getSession({
         path: { session_id: this.sessionId },
-        query: { metadata_only: true },
+        query: { metadata_only: true, ...(this.historyEntry && { include_dictation_identity: true }) },
         // Issue #56 Task 58: reading a private chat needs the proof-of-user —
         // and a chat this call exists to notice has JUST become private is
         // exactly the one that would be refused without it.
-        headers: await userActionHeaders(),
+        headers: await this.sessionHeaders(),
         throwOnError: true,
       });
       const row = response.data;
-      if (!row) return;
+      if (!row || !this.matchesHistorySession(row.session_incarnation)) return;
       // Two ways an answer can be about something other than what is on screen
       // now, checked in that order because the first is unconditional and the
       // second is about time.
@@ -2692,14 +2801,14 @@ class ChatStreamController {
               // The name and the flag are all this reads, and it reads them up
               // to eight times per turn — so it must not drag the whole
               // conversation across with them.
-              query: { metadata_only: true },
+              query: { metadata_only: true, ...(this.historyEntry && { include_dictation_identity: true }) },
               // Issue #56 Task 58: reading a private chat needs the
               // proof-of-user.
-              headers: await userActionHeaders(),
+              headers: await this.sessionHeaders(),
               throwOnError: true,
             });
             const data = response.data;
-            if (!data) continue;
+            if (!data || !this.matchesHistorySession(data.session_incarnation)) continue;
             // The naming call is billed to this chat and lands after the turn's last frame, so
             // its tokens reach the row before its name does: carry them into the live counters,
             // which is what makes the footer's cost and the Limit line read the ledger again.
@@ -2769,7 +2878,7 @@ class ChatStreamController {
     try {
       const response = await resumeAgent({
         body: resumeRequestBody(this.sessionId, false),
-        headers: await userActionHeaders(),
+        headers: await this.sessionHeaders(),
         throwOnError: true,
       });
       if (this.activeStreamId !== streamId) return true;
@@ -3244,7 +3353,7 @@ class ChatStreamController {
       try {
         const response = await resumeAgent({
           body: resumeRequestBody(this.sessionId, false),
-          headers: await userActionHeaders(),
+          headers: await this.sessionHeaders(),
           throwOnError: true,
         });
         this.notePendingContinuation(response.data);
@@ -3277,7 +3386,7 @@ class ChatStreamController {
     try {
       const response = await getSession({
         path: { session_id: this.sessionId },
-        headers: await userActionHeaders(),
+        headers: await this.sessionHeaders(),
         throwOnError: true,
       });
       const conversation = response.data?.conversation;
@@ -3330,7 +3439,7 @@ class ChatStreamController {
     // the stream id first would leave a window in which this reattach claims the
     // turn with no stream on it. The guard is re-run afterwards because the
     // await is a window in which a submit or a Stop can arrive.
-    const headers = withCardEndings(await userActionHeaders());
+    const headers = withCardEndings(await this.sessionHeaders());
     if (this.activeStreamId !== streamId) return false;
     this.reattachesThisTurn += 1;
 
@@ -3452,6 +3561,8 @@ class ChatStreamController {
         // counted as time on the wire.
         let openedAt: number | null = null;
         try {
+          if (this.historyEntry) await this.confirmHistoryChat();
+          if (socket.signal.aborted) return;
           const { stream } = await observeSessionEvents({
             // `GET /sessions/{id}/events` is on the gated list too (it is the
             // stored transcript plus a live tail), so an observer tab on a
@@ -3467,7 +3578,7 @@ class ChatStreamController {
             // `stopObserving()` arriving in that window would abort the OLD
             // socket and then be overwritten by a fresh un-aborted one —
             // leaving `hasLiveTurn()` true for a loop that is being torn down.
-            headers: withCardEndings(await userActionHeaders()),
+            headers: withCardEndings(await this.sessionHeaders()),
             path: { session_id: this.sessionId },
             throwOnError: true,
             signal: socket.signal,
@@ -3486,7 +3597,8 @@ class ChatStreamController {
           // async generator, so the await above resolves before a byte is
           // fetched and transport errors surface inside `streamFromResponse`.
           // Kept for the client-side throws that DO land here (a malformed URL).
-          if (error instanceof Error && error.name === 'AbortError') return;
+          if (error instanceof HistoryChatUnavailable || (error instanceof Error && error.name === 'AbortError'))
+            return;
           // fall through to retry
         } finally {
           // ⚠ **Close THIS iteration's connection, by the local, every time.**
@@ -3784,7 +3896,7 @@ class ChatStreamController {
         // person: `submitPreparedMessage` sends the proof here and this did not,
         // which made every mid-turn reload of a private chat a 403 that the SSE
         // client turns into an empty stream. See `userActionHeaders`.
-        headers: withCardEndings(await userActionHeaders()),
+        headers: withCardEndings(await this.sessionHeaders()),
         body: buildAttachRequest(
           this.sessionId,
           turnId,
@@ -4109,7 +4221,7 @@ class ChatStreamController {
         // the user's surface, so every call it makes is a user act; the model
         // reaching this route over HTTP is precisely the caller the header
         // separates out.
-        headers: withCardEndings(await userActionHeaders()),
+        headers: withCardEndings(await this.sessionHeaders()),
         body: {
           session_id: this.sessionId,
           user_message: newMessage,
@@ -4140,7 +4252,8 @@ class ChatStreamController {
           onFirstEvent: () => this.releaseContinuationLeaseLocally(continuationLease),
           queuedInitializingChildMessage,
           hadTransportError: () => streamTransportError,
-          refusedBeforeAdmission: () => refusedStatus === 409,
+          refusedBeforeAdmission: () =>
+            refusedStatus === 409 || (this.historyEntry !== null && refusedStatus === 404),
           onRefusedBeforeAdmission: () =>
             this.recoverRefusedSubmit(newMessage, updateMessageList, streamId, continuationLease),
         }
@@ -4148,6 +4261,10 @@ class ChatStreamController {
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         await this.abandonContinuationIfOwned(continuationLease);
+        return;
+      }
+      if (error instanceof HistoryChatUnavailable) {
+        await this.recoverRefusedSubmit(newMessage, updateMessageList, streamId, continuationLease);
         return;
       }
       // A connection failure can happen after the daemon accepted the POST but
@@ -4203,13 +4320,20 @@ class ChatStreamController {
       pendingSteer: undefined,
     }));
     this.flushNotify();
+    if (this.historyEntry) {
+      this.updateSnapshot((prev) => ({
+        ...prev,
+        turnError: clientTurnError(new HistoryChatUnavailable(), 'history_chat_unavailable', 'session'),
+      }));
+      return;
+    }
     console.warn(
       `The daemon refused to start a turn in session ${this.sessionId} (409); checking what is running`
     );
     try {
       const response = await resumeAgent({
         body: resumeRequestBody(this.sessionId, false),
-        headers: await userActionHeaders(),
+        headers: await this.sessionHeaders(),
         throwOnError: true,
       });
       this.notePendingContinuation(response.data);
@@ -4500,7 +4624,7 @@ class ChatStreamController {
         userData === null
           ? { session_id: this.sessionId, id: elicitationId, cancelled: true }
           : { session_id: this.sessionId, id: elicitationId, data: userData },
-      headers: await userActionHeaders(),
+      headers: await this.sessionHeaders(),
       throwOnError: true,
     });
     if (
@@ -4525,7 +4649,7 @@ class ChatStreamController {
         body: {
           userWorkflowValues: user_workflow_values,
         },
-        headers: await userActionHeaders(),
+        headers: await this.sessionHeaders(),
         throwOnError: true,
       });
       this.updateSnapshot((prev) =>
@@ -4620,7 +4744,7 @@ class ChatStreamController {
           try {
             const response = await getSession({
               path: { session_id: this.sessionId },
-              headers: await userActionHeaders(),
+              headers: await this.sessionHeaders(),
               throwOnError: true,
             });
             if (response.data?.conversation?.some((message) => message.id === steerMessageId)) {
@@ -4709,7 +4833,7 @@ class ChatStreamController {
             turn_id: key,
             ...(expectedTurnId ? { expected_turn_id: expectedTurnId } : {}),
           },
-          headers: await userActionHeaders(),
+          headers: await this.sessionHeaders(),
           // The fields form keeps the status, which decides retry-or-refuse.
           throwOnError: false,
           signal: socket.signal,
@@ -4784,7 +4908,7 @@ class ChatStreamController {
       // possible (a fetch that never reaches a response) and still handled below.
       const result = await cancelTurn({
         body,
-        headers: await userActionHeaders(),
+        headers: await this.sessionHeaders(),
         throwOnError: false,
       });
       if (result?.error !== undefined) {
@@ -5251,7 +5375,7 @@ class ChatStreamController {
         // since QA's 2026-09-10 sweep it asks the read's reach gate, because a
         // caller that may not read a private chat may not cut its history
         // either.
-        headers: await userActionHeaders(),
+        headers: await this.sessionHeaders(),
         throwOnError: true,
       });
 
@@ -5281,7 +5405,7 @@ class ChatStreamController {
         const sessionResponse = await getSession({
           path: { session_id: targetSessionId },
           // Issue #56 Task 58: reading a private chat needs the proof-of-user.
-          headers: await userActionHeaders(),
+          headers: await this.sessionHeaders(),
           throwOnError: true,
         });
 

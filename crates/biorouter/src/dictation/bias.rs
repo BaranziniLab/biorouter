@@ -286,8 +286,21 @@ fn copy_rows(view: &StoreView, decided: &Decided) -> EligibleEntries {
     // holds, so a dictation sends no table again, while every write, in either tier, gives
     // every table a new revision (oracle rule 9). Usage moves no revision: the table holds
     // written forms and bias policies, never counters.
+    let private_rows = decided
+        .rows
+        .iter()
+        .filter_map(|&at| entries.get(at as usize))
+        .filter(|entry| entry.tier.is_private())
+        .map(|entry| {
+            entry
+                .affiliation
+                .as_ref()
+                .map(|row| row.institutions.clone())
+        })
+        .collect();
     EligibleEntries::new_filtered(
         rows,
+        private_rows,
         decided.table.clone(),
         decided.scope,
         view.content_stamp(),
