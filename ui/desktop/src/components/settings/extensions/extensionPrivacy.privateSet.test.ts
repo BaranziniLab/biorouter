@@ -36,16 +36,24 @@ describe('the desktop private set', () => {
     expect([...PRIVATE_EXTENSION_KEYS]).toEqual(compiled);
   });
 
-  it('is exactly the four keys the operator named, both ids of gptr Agent included', () => {
-    expect([...PRIVATE_EXTENSION_KEYS]).toEqual(['cdwagent', 'gptr', 'gptragent', 'ucsfomopagent']);
+  it('is exactly both ids of each of the three private extensions', () => {
+    expect([...PRIVATE_EXTENSION_KEYS]).toEqual([
+      'cdw',
+      'cdwagent',
+      'gptr',
+      'gptragent',
+      'ucsfomop',
+      'ucsfomopagent',
+    ]);
   });
 
   it('badges a renamed private extension Private under either of its ids', () => {
     for (const { from, to } of EXTENSION_RENAMES) {
       expect(classifyExtension(from), from).toBe(classifyExtension(to));
     }
-    expect(classifyExtension('gptr')).toBe('private');
-    expect(classifyExtension('gptragent')).toBe('private');
+    for (const key of PRIVATE_EXTENSION_KEYS) {
+      expect(classifyExtension(key), key).toBe('private');
+    }
     expect(classifyExtension(' GptrAgent ')).toBe('private');
   });
 });

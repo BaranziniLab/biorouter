@@ -360,7 +360,19 @@ test('a public card is not refused for describing patients honestly', () => {
   assert.match(reg.extensions[0].description, /patient population/);
 });
 
-test('the closed private set is exactly the four keys the operator named', () => {
+function assertReviewedPrivateSet(rust) {
+  const normalized = rust.replace(/\s+/g, ' ').replace(/,\s*\]/g, ']').replace(/\[\s+/g, '[');
+  assert.match(
+    normalized,
+    /PRIVATE_EXTENSIONS: &\[&str\] = &\["cdw", "cdwagent", "gptr", "gptragent", "ucsfomop", "ucsfomopagent"\];/
+  );
+  assert.match(
+    normalized,
+    /EXTENSION_AFFILIATIONS: &\[\(&str, &\[&str\]\)\] = &\[\("cdw", &\["ucsf"\]\), \("cdwagent", &\["ucsf"\]\), \("ucsfomop", &\["ucsf"\]\), \("ucsfomopagent", &\["ucsf"\]\)\];/
+  );
+}
+
+test('the closed private set is exactly the six keys the operator named', () => {
   // The assertion inside the generator is checked against fixtures above; this
   // is the other half — that the list it holds is still the right list, read
   // off the committed security artifact rather than off the generator's own
@@ -371,14 +383,7 @@ test('the closed private set is exactly the four keys the operator named', () =>
   // under the id it was renamed to on 2026-11-28, emitted from the rename map
   // so that both ids stay private; it has no affiliation row either.
   const rust = readFileSync(join(REAL_REPO, 'crates/biorouter/src/privacy/registry_private.rs'), 'utf8');
-  assert.match(
-    rust,
-    /PRIVATE_EXTENSIONS: &\[&str\] =\s*&\["cdwagent", "gptr", "gptragent", "ucsfomopagent"\];/
-  );
-  assert.match(
-    rust,
-    /EXTENSION_AFFILIATIONS: &\[\(&str, &\[&str\]\)\] =\s*&\[\("cdwagent", &\["ucsf"\]\), \("ucsfomopagent", &\["ucsf"\]\)\];/
-  );
+  assertReviewedPrivateSet(rust);
 });
 
 test('--assert-private-set is refused on a real run, which always asserts it', () => {
@@ -1143,16 +1148,9 @@ test('the closed set accepts a private extension with no affiliation, and emits 
   const r = run({ input: fixture('private-set-unaffiliated'), out, args: ['--assert-private-set', '--emit-rust', rs] });
   assert.equal(r.code, 0, r.both);
   const rust = readFileSync(rs, 'utf8');
-  assert.match(
-    rust,
-    /PRIVATE_EXTENSIONS: &\[&str\] =\s*&\["cdwagent", "gptr", "gptragent", "ucsfomopagent"\];/
-  );
+  assertReviewedPrivateSet(rust);
   assert.doesNotMatch(rust, /\("gptragent", &\[/, 'an unaffiliated private extension gets no affiliation row');
   assert.doesNotMatch(rust, /\("gptr", &\[/, 'nor does the id it was renamed to');
-  assert.match(
-    rust,
-    /EXTENSION_AFFILIATIONS: &\[\(&str, &\[&str\]\)\] =\s*&\[\("cdwagent", &\["ucsf"\]\), \("ucsfomopagent", &\["ucsf"\]\)\];/
-  );
   const reg = JSON.parse(readFileSync(out, 'utf8'));
   const gptr = reg.extensions.find((e) => e.id === 'gptragent');
   assert.equal(gptr.privacy, 'private');
@@ -1258,8 +1256,10 @@ test('mutant caught (m3): without the rename map, the closed set names gptr and 
     r.stderr,
     /^registry: the closed private set names "gptr", but no card in this catalog declares data-privacy="private" with that data-extension-name/m
   );
-  // Only gptr: every other listed key still has its card.
-  assert.doesNotMatch(r.stderr, /names "(cdwagent|gptragent|ucsfomopagent)"/);
+  const missingKeys = [...r.stderr.matchAll(/the closed private set names "([^"]+)"/g)]
+    .map((match) => match[1])
+    .sort();
+  assert.deepEqual(missingKeys, ['cdw', 'gptr', 'ucsfomop']);
   assert.equal(existsSync(out), false, 'a rejected run must leave the file it was asked to write absent');
 });
 

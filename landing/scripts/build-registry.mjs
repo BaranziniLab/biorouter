@@ -318,7 +318,9 @@ const INSTITUTION_NAMES = Object.fromEntries(INSTITUTIONS.map((i) => [i.id, i.na
 // it, and this list does not change.
 const EXPECTED_PRIVATE_EXTENSIONS = [
   ['cdwagent', ['ucsf']],
+  ['cdw', ['ucsf']],
   ['ucsfomopagent', ['ucsf']],
+  ['ucsfomop', ['ucsf']],
   // gptr Agent: a live R session holds whatever the person loaded, so it is
   // withheld from public models; it is the person's own machine, so no
   // institution's agreements apply (BAAM refresh, owner decision 1, 2026-11).
