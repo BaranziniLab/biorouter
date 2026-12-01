@@ -162,6 +162,39 @@ describe('responsive Sidebar', () => {
       'expanded'
     );
   });
+
+  /**
+   * #575: the drawer is portalled, so no collapsed sidebar sits beside the inset for the band's
+   * reserve to key on, and the wrapper says it is a drawer instead (`main.css`, "THE DRAWER TAKES
+   * THE SAME RESERVE"). Only the drawer says so: a wide browser and a narrow desktop window keep
+   * the collapsed-sidebar rule, and a second reserve there would double it.
+   */
+  it('marks the wrapper as a drawer only while the drawer is the layout', () => {
+    const wrapper = (container: HTMLElement) =>
+      container.querySelector('[data-slot="sidebar-wrapper"]');
+    const shell = () => (
+      <SidebarProvider>
+        <Sidebar>
+          <div>chats</div>
+        </Sidebar>
+        <SidebarInset />
+      </SidebarProvider>
+    );
+
+    const drawer = render(shell());
+    expect(wrapper(drawer.container)).toHaveAttribute('data-sidebar-drawer', '');
+    drawer.unmount();
+
+    isMobile.value = false;
+    const wide = render(shell());
+    expect(wrapper(wide.container)).not.toHaveAttribute('data-sidebar-drawer');
+    wide.unmount();
+
+    isMobile.value = true;
+    delete document.documentElement.dataset.biorouterSurface;
+    const desktop = render(shell());
+    expect(wrapper(desktop.container)).not.toHaveAttribute('data-sidebar-drawer');
+  });
 });
 
 /**
