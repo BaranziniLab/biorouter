@@ -10,6 +10,7 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -186,6 +187,9 @@ export default function DependencySetupModal() {
   const [pendingDeps, setPendingDeps] = useState<DepState[] | null>(null);
   const [pendingCli, setPendingCli] = useState<CliStatus | null>(null);
   const cliRequest = useRef(0);
+  const invalidateCliRequest = useCallback(() => {
+    cliRequest.current++;
+  }, []);
   const outputRefs = useRef<Record<string, HTMLDivElement | null>>({});
   // `dep:install` returns as soon as the child is SPAWNED — completion arrives
   // later as a push event. "Install all" has to wait on the event, or every
@@ -280,10 +284,10 @@ export default function DependencySetupModal() {
     };
     window.addEventListener('biorouter:open-cli-install', handler);
     return () => {
-      cliRequest.current++;
+      invalidateCliRequest();
       window.removeEventListener('biorouter:open-cli-install', handler);
     };
-  }, []);
+  }, [invalidateCliRequest]);
 
   const handleInstallCli = async () => {
     if (cliState === 'running') return;
@@ -546,7 +550,7 @@ export default function DependencySetupModal() {
     if (isBusy) return;
     sessionStorage.setItem('cli-install-dismissed', '1');
     if (cli && cliIsUpdate) localStorage.setItem(cliDismissKey(cli), '1');
-    cliRequest.current++;
+    invalidateCliRequest();
     setPendingCli(null);
     setVisible(false);
   };
