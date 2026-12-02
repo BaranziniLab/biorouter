@@ -1,6 +1,6 @@
 # Waiting on jobs
 
-> **What this is.** How the agent waits for a long-running job (a database export, a cluster run, a background shell command) without spending a model request on every status check: the `code_execution__wait_for` tool, the `code_execution__watch_job` tool that ends the turn and resumes the chat when the job finishes, the `wait_for()` and `sleep()` functions inside `execute_code` scripts, and the pacing that holds a status check made too soon after the last one.
+> **What this is.** How the agent waits for a long-running job (a database export, a cluster run, a background shell command) without spending a model request on every status check: the `code_execution__wait_for` tool, the `code_execution__watch_job` tool that observes a job outside the turn, the `wait_for()` and `sleep()` functions inside `execute_code` scripts, and the pacing that holds a status check made too soon after the last one.
 > **Status:** Current. Code: `crates/biorouter/src/agents/code_execution_extension.rs` and its `wait.rs` and `watch.rs`, `crates/biorouter/src/tool_monitor/job_status.rs` and `poll_pacing.rs`, the one call in `ExtensionManager::dispatch_tool_call`, and the `job_watch` kind in `crates/biorouter-mcp/src/active_work.rs`.
 > **Audience:** people who run long jobs from a chat, extension authors whose tools start jobs, and anyone changing the agent loop's tool dispatch.
 
@@ -15,7 +15,7 @@ The fix is to let the host do the waiting. A status check the host makes costs n
 | The job takes | Use | Model requests while it runs |
 |---|---|---|
 | Seconds to a few minutes, and the next step needs the result | `wait_for()` inside the script that started the job, or `code_execution__wait_for` | None until the job ends; one more per 10 minutes of waiting |
-| Longer than a few minutes, or an unknown time | `code_execution__watch_job`, then end the turn | None. The chat is resumed once, when the job ends |
+| Longer than a few minutes, or an unknown time | `code_execution__watch_job`, then end the turn | None during polling. The terminal notice may be followed by a continuation |
 | A loop the script controls (several jobs, a custom condition) | `sleep()` and a status call inside one script | None, for up to 600 seconds per script |
 
 A request made to check a job is the expensive way, whatever the interval: it re-reads the whole conversation to learn one status word.
@@ -44,53 +44,34 @@ The result names how the wait ended, how many checks it made and how long it too
 
 **Why ten minutes.** The 300 second per-call timeout (`DEFAULT_EXTENSION_TIMEOUT`) is enforced on the transport of an MCP extension (`mcp_client::await_response`). Code Execution is an in-process platform extension, and `ExtensionManager::dispatch_tool_call` adds no timeout of its own, so a `wait_for` call may block longer than 300 seconds. Each check it makes is an ordinary short call to the status tool and stays under that limit. The cap stays at ten minutes because the turn is open while it waits: a message the person sends meanwhile waits too (Stop ends the wait at once). A coding-agent bridge (Claude Code or Codex calling Biorouter's tools) has its own tool timeout, often 300 seconds, so a bridged child should keep the default. Longer jobs belong to `watch_job`.
 
-**Status tools that hand out output once.** The Developer capability's `shell_status` returns only what the job printed since the last call, then moves past it, so a later call cannot return that output again. A wait or a watch makes those calls itself, so it keeps the new output of every check before the last one (at most 8 KB, keeping the end) and puts it in its result under "Output from the earlier checks", before the last result. Without that, everything the job printed before the final check would be read once and lost. Other status tools return their whole state each time, so nothing extra is kept for them.
+**Status tools that hand out output once.** The Developer capability's `shell_status` returns only what the job printed since the last call, then moves past it, so a later call cannot return that output again. A wait or a legacy shell watch makes those calls itself, so it keeps the new output of every check before the last one (at most 8 KB, keeping the end) and puts it in its result under "Output from the earlier checks", before the last result. Without that, everything the job printed before the final check would be read once and lost. Other status tools return their whole state each time, so nothing extra is kept for them.
 
 Every check goes through the same path as a call an `execute_code` script makes: the boundary refusals, the permission judge, Gate C at dispatch, the secret guard on the arguments and the output redaction. The first check is judged in full; later checks repeat that same admitted call, so they meet the boundary refusals again but not the judge. A person is asked at most once per wait, not once per check. Each check appears in the tool card's executed-calls list.
 
 ## `code_execution__watch_job`
 
-A watch is assigned by the agent and fires on its own. The agent calls `watch_job` after starting a job and then ends its turn. Biorouter checks the job in the background and resumes the chat once when the job ends. No model request is made while the job runs, however long it takes.
+Call the watch from a person's chat after starting a job, then end the turn. Durable registration verifies the supplier and writes the watch before returning its ID. Registration can discover the tool schema and does not poll the job. Status polling happens in the daemon and uses no model requests.
 
-| Argument | Meaning |
-|---|---|
-| `tool`, `arguments`, `until` | As for `wait_for`. |
-| `min_interval_seconds` | The first background check comes after at least this long, and never sooner than 30 seconds. |
-| `max_wait_minutes` | How long to watch. Default 60, at most 240. |
-| `note` | What to do when resumed, at most 500 characters. It comes back with the job's last status. |
-| `cancel` | A watch id such as `watch-3`, or `all`, to cancel this chat's watch instead of starting one. |
+| Input | Behavior |
+| --- | --- |
+| `tool` and `arguments` | Use a fully qualified read-only tool named `status` or ending in `_status` (hyphenated spelling also works), with exactly one opaque string `job_id`. The built-in `code_execution__transfer_status` takes exactly one canonical UUID `operation_id`. Use the top-level watch tool to observe this built-in. |
+| `until` | Defaults to `inactive`. Use `changed` to compare with the first successful observation, or provide a JSON pointer and matching values. |
+| `min_interval_seconds` | The first check is due immediately. Subsequent checks start at 30 seconds or the supplied minimum and back off toward 5 minutes. Job hints can extend the interval up to 15 minutes. |
+| `max_wait_minutes` | Defaults to 60 and caps at 240. The absolute deadline starts at registration and includes daemon downtime. The daemon reports a timeout without making another status call after that deadline. |
+| `note` | Up to 500 characters shown with the terminal notice. |
+| `cancel` | A watch ID or `all` for the current chat. This cancels observation and leaves the underlying job running. |
 
-What happens:
+The daemon restores a durable watch using its original watch ID, job reference, deadline and session incarnation. A repeated registration of the same tool and reference returns the existing ID. The daemon rechecks the current capability, catalogue, permission policy, endpoint or install provenance, and tool schema before sending the stored reference. A missing or changed source ends the durable watch. Configurations with embedded authentication material and sources without a verifiable identity use process-local observation. A call that needs human approval or a matching tool hook cannot run in the background. Cold recovery uses the recorded provider and the matching extension in the saved roster. HTTP and the built-in transfer status can be loaded cold. A watcher for a local process or frontend extension waits for that extension to become available in the interactive chat, within the original deadline. Recovering a transfer watch does not start or resume the transfer itself.
 
-1. **One check now.** `watch_job` checks the job once, in the turn, admitted in full like `wait_for`'s first check (boundary refusals, the permission judge, Gate C, the secret guard and output redaction). A job that is already done is answered at once and no watch is set. A result with no job state is answered as for `wait_for`.
-2. **A watch id.** Otherwise the result names the watch (`watch-3`), says "End your turn; this chat resumes automatically when the job finishes.", and echoes the current state in short. Watching the same tool with the same arguments again returns the same watch, even when the two calls run at the same time (parallel tool calls, or a call and a script's): both first checks run, one watch is set, and the other call is answered with its id, so the chat is resumed once. A chat may hold 8 watches, the process 64; both limits are checked again as the watch is registered, under the same lock.
-3. **Checks in the background.** The first background check comes after the longer of 30 seconds and the job's own hint (`recommended_poll_seconds`, `retry_after`, `poll_after`). Each later interval is half again as long, up to 5 minutes, and a longer hint is honoured up to 15 minutes. Each check repeats the admitted call: it samples the chat's capability afresh from the model bound now, re-runs the boundary refusals (never the judge, so a person is asked at most once per watch), and dispatches through `ExtensionManager::dispatch_tool_call`, where Gate C, the private-extension ratchet and the output redaction apply. Three failed checks in a row end the watch.
-4. **A notice for the person.** When the turn that set the watch ends and the watch is still live, the chat shows a line the model never reads: "Watching `<tool>` (`watch-3`). This chat will continue by itself when the job finishes; no model requests are made meanwhile." The open tab is asked to follow the chat live (the same `observe` workspace frame `workspace_send_prompt` sends), so the notice and the later turn appear without a reload. While `watch_job` itself runs, the activity line reads "Setting a watch on the job", not "Running the tool".
-5. **One wake.** When the job is no longer active (or the result changed or matched), when the checks keep failing, or when the time limit passes, the chat receives one message of at most about 2,000 characters: `[watch watch-3] <tool>: <how it ended> (<checks> over <time>)`, the last status with its timing fields left out (a plain-text status longer than 1,500 characters keeps its start and its end), and the agent's note. For a status tool that hands out output once (`shell_status`), the message also carries what the job printed during the earlier checks, at most 8 KB more, including the output of the check made in the turn. The message is framed as injected text from "Biorouter job watch", since the status it quotes came from an extension, and it never counts as the person typing (it does not buy the turn extra steps past a safety limit).
+The chat shows a queued notice, progress and a bounded terminal outcome. Progress and terminal notices are user-only and use stable message IDs. If delivery is interrupted, the daemon can replay the pending notice under its original ID so it appears once in chat history. A matching JSON value is shown as bounded data. Three consecutive check failures end the observation. The registered watch remains separate from the underlying job and its receipts.
 
-How the chat is resumed:
+**Model continuation is best effort.** Once the terminal notice is durably visible, Biorouter can steer a running turn or start an idle turn. It retries a few times when a turn is closing. The continuation carries the watch ID, outcome, transcript notice ID, and sanitized bounded match data and note in an untrusted frame. Usage limits, authorization, a closing turn or a daemon interruption can leave the chat idle with the terminal notice available. Recovery replays the notice when needed. It never replays a model continuation or an underlying tool action.
 
-- **A turn is running**: the message is steered into it, at the next safe boundary (see [Steering a running turn](steering-a-running-turn.md)).
-- **The chat is idle**: a turn starts on the message, through the same detached-turn runner `workspace_send_prompt` uses. The turn runs on the chat's own bound model under its own privacy tier, and its message is ordinary activity, so the chat moves in the sidebar like any other reply. The window that shows the chat is asked to follow it before the turn starts and again after, so the turn streams into an open tab live, in the foreground or in a background tab or window. The frame names the chat and nothing else; the tab reads it through the observer route (`GET /sessions/{id}/events`), whose own reach gate applies, and a tab that is driving a turn of its own keeps its stream.
-- **The chat is paused by a usage limit**: no turn starts. The message is stored with the limit's notice and the words "This chat is paused by a usage limit, so the watch did not resume it." (See [Usage limits](usage-limits.md).)
-- **The chat asks before running tools and no Biorouter window is open** to show the card: the message is stored as a note and says to send any message to continue, so no approval waits unseen.
-- **A turn is closing** and still holds the lock: the wake retries for a few seconds, then stores a note.
+The active-work list gives each live watch a daemon-local cancel handle and shows the durable watch ID in its title. Either cancel entry stops observation only. The active-work button requests cancellation through the live worker, while the tool acknowledges it after removing the saved watch. Stop on the creating turn cancels the watch while that turn is still active. Stop on later turns leaves the watch running. A separate status call in the same chat can retire the watch when it already sees a terminal result or matches the watch pointer. Deleting the chat retires its observations and prevents recovery under a reused ID.
 
-How a watch ends without the job:
+**Process-local observation.** Other status calls, including complex argument objects, job IDs containing a colon or slash, and `developer__shell_status`, use the existing process-local path. It makes a judged check in the creating turn and ends on daemon restart. Shell watches also keep output drained by later checks.
 
-| Cause | What the chat gets |
-|---|---|
-| The person cancels it from the active work list (`POST /active_work/{id}/cancel`, kind `job_watch`) | A note saying the watch was cancelled and the chat will not be resumed for it |
-| Stop is pressed during the turn that set it | A note saying Stop ended the watch |
-| The agent calls `watch_job` with `cancel` | Nothing more; the tool result said so |
-| The chat's agent is stopped (`POST /agent/stop`) | A note saying the watch ended because the chat was stopped |
-| A status read of the same tool and arguments in the chat sees the job end: the agent's own check, a `wait_for`, or a call in a later script | Nothing. The agent has that result already, so the watch is retired and the chat is not woken again. A read counts when its state reads finished, or when the watch's `until` pointer matches. The watch's own background checks never retire it. The read is seen at the pacing hook in `ExtensionManager::dispatch_tool_call`, the one place every status call passes |
-| The chat is deleted | Nothing. The watch compares the chat's incarnation before every check and before the wake, so it never checks or writes for a deleted chat or for a later chat that reuses the id |
-| Biorouter restarts | Nothing: watches live in memory only, and the tool result says so when the watch is set |
-
-Stop pressed on a later turn does not end a watch; cancel it from the active work list or ask the agent to. The active work row names the chat, so `GET /active_work` shows it only to a caller that could open that chat.
-
-`watch_job` needs the Biorouter app or daemon, which owns the turn lock and the detached-turn runner. Without one (the CLI talking to the session store directly) it refuses and points at `wait_for`.
+The app or daemon is required for `watch_job`. A standalone CLI session can use `wait_for`.
 
 ## Waiting inside a script
 
@@ -140,7 +121,7 @@ A job tool helps the host most when its status result:
 
 - carries the `io.biorouter/operation` envelope, or at least a job id and a `status` field using the words above;
 - suggests a realistic `recommended_poll_seconds` (30 seconds or more while a job is queued or running, not 5);
-- puts the job's final details (row count, output path, error) in the finished result, since that is what `wait_for` hands back and what a watch's wake message quotes (its top-level fields first, when the result is long).
+- puts the job's final details (row count, output path, error) in the finished result, so `wait_for` and direct status reads can return them.
 
 ## Related documentation
 

@@ -473,7 +473,9 @@ impl PermissionInspector {
     /// The judge's model call is charged to `session_id` (the inspected chat)
     /// as a side call, so the cost card and the usage limits count it.
     async fn judge_read_only(&self, session_id: &str, candidates: &[&ToolRequest]) -> Vec<String> {
-        if candidates.is_empty() {
+        if candidates.is_empty()
+            || crate::agents::code_execution_extension::confidential_page_admission()
+        {
             return vec![];
         }
         if crate::agents::mcp_client::crew_sampling_allowed(&self.provider)

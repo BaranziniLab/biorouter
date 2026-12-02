@@ -197,6 +197,49 @@ pub fn install_workspace_services(state: Arc<AppState>) {
     biorouter::workspace_services::install(Arc::new(ServerWorkspaceServices::new(state)));
 }
 
+pub async fn restore_job_watches(state: Arc<AppState>) {
+    let manager = Arc::new(biorouter::session::SessionManager::instance());
+    let loader: biorouter::agents::WatchAgentLoader = Arc::new({
+        let manager = Arc::clone(&manager);
+        move |session_id, incarnation, tool| {
+            let manager = Arc::clone(&manager);
+            let state = Arc::clone(&state);
+            Box::pin(async move {
+                let live = state.peek_agent(&session_id).await;
+                biorouter::agents::restore_watch_agent(
+                    manager,
+                    live,
+                    &session_id,
+                    incarnation,
+                    &tool,
+                )
+                .await
+            })
+        }
+    });
+    if biorouter::agents::restore_job_watches(manager, loader)
+        .await
+        .is_err()
+    {
+        tracing::error!("Could not restore saved job observations");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn watch_startup_loader_peeks_and_restores_the_saved_incarnation() {
+    let source = include_str!("services.rs");
+    let bootstrap = crate::routes::body_of(source, "pub async fn restore_job_watches(");
+    assert!(bootstrap.contains("state.peek_agent(&session_id).await"));
+    let compact: String = bootstrap.split_whitespace().collect();
+    assert!(
+        compact.contains("restore_watch_agent(manager,live,&session_id,incarnation,&tool,).await")
+    );
+    assert!(compact.contains("restore_job_watches(manager,loader).await"));
+    assert!(!bootstrap.contains("start_detached_turn"));
+    assert!(!bootstrap.contains("get_agent("));
+}
+
 #[async_trait::async_trait]
 impl WorkspaceServices for ServerWorkspaceServices {
     fn gui_attached(&self) -> bool {
