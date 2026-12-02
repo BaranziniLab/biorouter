@@ -97,7 +97,7 @@ class FakeCapture implements Capture {
    */
   backlog: { pcm: Int16Array; arrived: Deferred<void> } | null = null;
   lastChunkDelivered = false;
-  constructor(private readonly options: CaptureOptions) {}
+  constructor(readonly options: CaptureOptions) {}
   speak(seconds: number, amplitude = 8000): void {
     const chunk = RATE / 10;
     for (let done = 0; done < seconds * RATE; done += chunk) {
@@ -1189,6 +1189,111 @@ describe('stops that arrive before the microphone opened', () => {
     await expect(outcome).resolves.toEqual({ kind: 'cancelled' });
     expect(captures).toHaveLength(0);
     expect(streams.every((stream) => stream.cancelled)).toBe(true);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('a stop while the microphone is still opening still says why it could not open', async () => {
+    captureGate = new Deferred<void>();
+    composer('tab:a');
+    const outcome = startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
+    stopDictation('tab:a');
+    captureGate.reject(new DOMException('denied', 'NotAllowedError'));
+    await expect(outcome).resolves.toMatchObject({
+      kind: 'failed',
+      notice: { id: 'MSG-MIC-DENIED-MAC', action: 'open-settings' },
+    });
+    await settle();
+    expect(getDictationSnapshot()).toMatchObject({
+      key: 'tab:a',
+      activity: 'error',
+      notice: { id: 'MSG-MIC-DENIED-MAC', failure: true },
+    });
+    expect(streams[0].finishCalls).toBe(0);
+    expect(streams[0].cancelled).toBe(true);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('a stop while a stalled setup runs out of time says the recording failed', async () => {
+    captureGate = new Deferred<void>();
+    composer('tab:a');
+    const outcome = startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
+    stopDictation('tab:a');
+    captureGate.reject(new DOMException('setup timed out', 'TimeoutError'));
+    await expect(outcome).resolves.toMatchObject({
+      kind: 'failed',
+      notice: { id: 'MSG-RECORDING-FAILED', failure: true },
+    });
+    await settle();
+    expect(getDictationSnapshot()).toMatchObject({
+      key: 'tab:a',
+      activity: 'error',
+      notice: { id: 'MSG-RECORDING-FAILED', failure: true },
+    });
+    expect(window.electron.dictationMicStatus).not.toHaveBeenCalled();
+    expect(streams[0].cancelled).toBe(true);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('a stop while the failure is being explained still shows it', async () => {
+    const micStatus = new Deferred<string>();
+    const readStatus = window.electron.dictationMicStatus as unknown as Mock<() => Promise<string>>;
+    readStatus.mockImplementation(() => micStatus.promise);
+    captureGate = new Deferred<void>();
+    composer('tab:a');
+    const outcome = startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
+    captureGate.reject(new DOMException('denied', 'NotAllowedError'));
+    await settle();
+    expect(readStatus).toHaveBeenCalledTimes(1);
+    stopDictation('tab:a');
+    await settle();
+    micStatus.resolve('denied');
+    await expect(outcome).resolves.toMatchObject({
+      kind: 'failed',
+      notice: { id: 'MSG-MIC-DENIED-MAC' },
+    });
+    await settle();
+    expect(getDictationSnapshot()).toMatchObject({
+      key: 'tab:a',
+      activity: 'error',
+      notice: { id: 'MSG-MIC-DENIED-MAC', failure: true },
+    });
+    expect(streams[0].finishCalls).toBe(0);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('Escape while the microphone is still opening aborts the setup and shows no failure', async () => {
+    captureGate = new Deferred<void>();
+    composer('tab:a');
+    const outcome = startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
+    cancelDictation('tab:a');
+    expect(captures[0].options.signal?.aborted).toBe(true);
+    captureGate.reject(new DOMException('aborted', 'AbortError'));
+    await expect(outcome).resolves.toEqual({ kind: 'cancelled' });
+    await settle();
+    expect(getDictationSnapshot()).toMatchObject({ key: 'tab:a', activity: 'idle', notice: null });
+    expect(window.electron.dictationMicStatus).not.toHaveBeenCalled();
+    expect(streams[0].cancelled).toBe(true);
+    expect(busy).toEqual([true, false]);
+  });
+
+  it('a pane displaced while its microphone opens ends quietly when the setup fails', async () => {
+    const gateA = new Deferred<void>();
+    captureGate = gateA;
+    composer('tab:a');
+    composer('tab:b');
+    const first = startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
+    captureGate = null;
+    await expect(
+      startDictation({ key: 'tab:b', target: { target_kind: 'chat' } })
+    ).resolves.toEqual({ kind: 'recording' });
+    gateA.reject(new DOMException('denied', 'NotAllowedError'));
+    await expect(first).resolves.toEqual({ kind: 'cancelled' });
+    await settle();
+    expect(getDictationSnapshot()).toMatchObject({ key: 'tab:b', notice: null });
+    expect(streams[0].cancelled).toBe(true);
+    cancelDictation('tab:b');
+    await settle();
+    expect(isDictationRunning()).toBe(false);
     expect(busy).toEqual([true, false]);
   });
 });

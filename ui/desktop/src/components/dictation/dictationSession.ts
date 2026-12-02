@@ -946,6 +946,10 @@ class Dictation {
     }
     // The capture may still be starting; its last partial chunk arrives before stop() settles.
     const capture = await this.captureOnceSettled();
+    // No capture and no cancel: the microphone never opened. The start that asked for it
+    // (`startDictationBody`) says why and ends this dictation; a stop that raced the failure
+    // must not end it first as too short and so hide the reason.
+    if (!capture && !this.cancelled) return;
     const captured = capture
       ? await capture.stop().then(
           () => true,
@@ -1398,13 +1402,22 @@ function startDictationBody(options: StartDictationOptions, token: object = {}):
     try {
       capture = await capturePromise;
     } catch (error) {
-      if (active !== dictation) return { kind: 'cancelled' };
+      // Cancelled, or displaced by a press in another pane: nothing is shown for it. A stop does
+      // not end a dictation whose microphone never opened (`finish`), so the failure below still
+      // shows after one; `cancel` ends a displaced dictation here, and is a no-op once cancelled.
+      if (active !== dictation) {
+        dictation.cancel();
+        return { kind: 'cancelled' };
+      }
       const setupTimedOut = error instanceof DOMException && error.name === 'TimeoutError';
       const osStatus =
         setupTimedOut || isBrowserSurface()
           ? 'unknown'
           : await Promise.resolve(window.electron?.dictationMicStatus?.()).catch(() => undefined);
-      if (active !== dictation) return { kind: 'cancelled' };
+      if (active !== dictation) {
+        dictation.cancel();
+        return { kind: 'cancelled' };
+      }
       const failed: DictationNotice = setupTimedOut
         ? notice('MSG-RECORDING-FAILED', true)
         : {
