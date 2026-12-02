@@ -9112,7 +9112,7 @@
       "manifest_name": "scientificwebresearch",
       "repository": "BaranziniLab/biorouter-scientific-web-research",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "scientificwebresearchagent",
@@ -9253,9 +9253,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "scientificwebresearchagent.brxt",
-        "sha256": "5e37ba05da469a56d3337c96587e154b4fb9abd8bc82cabc1799580e85c3a855"
+        "sha256": "afe20de67e77104fae806473e64b2c0ee7ab3471a428c475c34c7dbacb4f92c5"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9306,6 +9306,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "README unified: opens with the display name and 'A Biorouter extension for scientific web search (Exa and Tavily).', links the releases of biorouter-scientific-web-research for the file install. Repository renamed from ScientificWebResearch. No code, tool, id or dependency change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-02",
+          "note": "Use the canonical repository URL and align FastMCP, HTTPX and Pydantic provenance entries in the bundled README and NOTICE.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }

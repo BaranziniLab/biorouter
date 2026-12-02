@@ -523,7 +523,7 @@
       "id": "scientificwebresearch",
       "name": "Scientific Web Research",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Search the web for scientific sources with Exa and Tavily, with typed search tools. Each key goes only to its own service. Replaces ScientificWebResearchAgent. Tools: webresearch_status, webresearch_get.",
       "tags": [
         "MCP",
@@ -533,7 +533,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-scientific-web-research",
-      "download": "https://github.com/BaranziniLab/biorouter-scientific-web-research/releases/download/v0.2.2/scientificwebresearchagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-scientific-web-research/releases/download/v0.2.3/scientificwebresearchagent.brxt",
       "filename": "scientificwebresearchagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
