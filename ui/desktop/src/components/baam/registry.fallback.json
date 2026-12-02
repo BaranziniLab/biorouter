@@ -3045,35 +3045,6 @@
       "license": "Apache-2.0 AND MIT"
     },
     {
-      "id": "clinical-text-deidentification",
-      "name": "Clinical Text De-identification",
-      "category": "Core",
-      "type": "Auto-applied",
-      "description": "Replaces identifiers in clinical free text (notes, letters, reports, transcripts) with typed placeholders using a local script the agent never reads through, with an optional private key to restore them. Not certified de-identification.",
-      "tags": [
-        "Deidentification",
-        "De Identification",
-        "Phi"
-      ],
-      "keywords": [
-        "clinical-text-deidentification",
-        "deidentification",
-        "de-identification",
-        "phi",
-        "free-text",
-        "clinical-notes",
-        "transcripts",
-        "pseudonymization",
-        "placeholders",
-        "privacy",
-        "hipaa",
-        "re-identification-risk"
-      ],
-      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-text-deidentification/clinical-text-deidentification.zip",
-      "filename": "clinical-text-deidentification.zip",
-      "license": "Apache-2.0"
-    },
-    {
       "id": "code-review",
       "name": "Code Review",
       "category": "Developer",

@@ -17427,68 +17427,6 @@
       "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/325fcb9a66ce6423216927aeace2abae1d3919ee/pdf-accessibility/LICENSE-UPSTREAM",
       "record": "https://github.com/BaranziniLab/biorouter-skills/blob/325fcb9a66ce6423216927aeace2abae1d3919ee/README.md#provenance-and-credits"
     },
-    "clinical-text-deidentification": {
-      "status": "active",
-      "origin": "ideas-derived",
-      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from confide (Gleb Kalinin).",
-      "summary": "Written by the Baranzini Lab. The sources below shaped its design; none of their text or code is included.",
-      "licence": "Apache-2.0",
-      "sources": [
-        {
-          "name": "phi-deidentification",
-          "url": "https://github.com/BaranziniLab/biorouter-skills",
-          "pin": "version 1.0.2",
-          "licence": "Apache-2.0",
-          "credit": "Baranzini Lab (Wanjun Gu, UCSF)",
-          "people": [],
-          "use": [
-            "code"
-          ],
-          "what": "the identifier patterns, the date finder and the category words of phi-deidentification's safe_harbor.py, copied unchanged (the same text in versions 1.0.1 and 1.0.2) as this item's scripts/phi_patterns.py",
-          "owner": "lab",
-          "via": []
-        },
-        {
-          "name": "pdf-pii-redaction",
-          "url": "https://github.com/BaranziniLab/biorouter-skills",
-          "pin": "version 1.0.0",
-          "licence": "Apache-2.0",
-          "credit": "Baranzini Lab (Wanjun Gu, UCSF)",
-          "people": [],
-          "use": [
-            "code"
-          ],
-          "what": "the way pdf-pii-redaction's detect.py applies phi-deidentification's patterns in the Scrubber's order and maps each replacement back to the original characters, rewritten for free text as this item's scripts/text_detect.py",
-          "owner": "lab",
-          "via": []
-        }
-      ],
-      "ideas": [
-        {
-          "name": "confide",
-          "url": "https://github.com/glebis/claude-skills",
-          "credit": "Gleb Kalinin",
-          "people": [
-            "Gleb Kalinin"
-          ],
-          "what": "the reversible-map design of the confide anon, rehydrate, view, audit and annotate skills: typed placeholders, the same exact value getting the same placeholder, a structured key file that records the digest of the placeholder copy, and restoring only after a check that the key and the copy are a pair. The sentinel grammar, key schema, detectors, review page and every script here are new",
-          "cite": null
-        }
-      ],
-      "data_and_services": [],
-      "people": [
-        {
-          "name": "Wanjun Gu",
-          "affiliation": "Baranzini Lab, UCSF",
-          "role": "curated it"
-        }
-      ],
-      "written_for_biorouter": [],
-      "earlier": [],
-      "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/325fcb9a66ce6423216927aeace2abae1d3919ee/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/325fcb9a66ce6423216927aeace2abae1d3919ee/README.md#provenance-and-credits"
-    },
     "repo-sensitive-data-hygiene": {
       "status": "active",
       "origin": "adapted",
