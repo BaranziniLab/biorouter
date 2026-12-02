@@ -58,7 +58,7 @@
 // its generated section. A run with neither flag makes no request. No
 // dependencies.
 
-import { readHeldIds, withoutHeld } from './lib/app-holds.mjs';
+import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -272,6 +272,9 @@ export function skillRuleItems(catalog) {
   return items;
 }
 
+/** The "Replaces <name>." sentences of a card description (rule D4's wording). */
+export const withoutRedirectSentences = (text) => String(text).replace(/\s*Replaces [^.]+\./g, '');
+
 export function extensionRuleItems(catalog) {
   const items = [];
   for (const row of catalog?.items ?? []) {
@@ -279,7 +282,10 @@ export function extensionRuleItems(catalog) {
     items.push({
       ref, catalog: 'extensions', kind: 'extension', id: row.id, display_name: row.display_name,
       status: row.status, aliases: row.aliases ?? [], job: row.job, distinct_from: row.distinct_from ?? [],
-      text: [row.display_name, row.summary ?? '', ...(row.keywords ?? [])],
+      // A "Replaces X." sentence is redirect metadata that rule D4 reads off the
+      // card; it says nothing about the job, so the look-alike screen (D3) does
+      // not read it. Left in, the word "replaces" is shared by every renamed row.
+      text: [row.display_name, withoutRedirectSentences(row.summary ?? ''), ...(row.keywords ?? [])],
     });
     for (const b of row.bundled_skills ?? []) {
       items.push({
@@ -683,9 +689,35 @@ export function checkCatalogs({
     const [kind, id] = ref.split(':');
     return kind === 'extension' ? extRows.find((r) => r.id === id) : kind === 'skill' ? skillRows.find((r) => r.id === id) : null;
   };
+  // A renamed extension's old row stays reserved under its old id, and the
+  // old id often folds to the very name the new row, or the skill the new
+  // row bundles, carries (cdwagent and cdw, adaptyvbiofoundryagent and the
+  // bundled adaptyv-biofoundry). D2's own exceptions each take exactly two
+  // owners, so a third, the superseded row, failed them. It is covered when
+  // its successor is among the owners; what is left must then be one owner,
+  // or an extension and a skill it bundles.
+  function coveredByTheirSuccessor(owners, rowOfRef) {
+    const succ = (ref) => {
+      const [kind, id] = ref.split(':');
+      if (kind !== 'extension') return null;
+      const row = rowOfRef(ref);
+      return row?.status?.startsWith('superseded_by:') ? `extension:${statusTarget(row.status)}` : null;
+    };
+    const parentOf = (ref) => (ref.startsWith('bundled:') ? `extension:${ref.slice('bundled:'.length).split('/')[0]}` : null);
+    const covered = owners.filter((o) => {
+      const t = succ(o);
+      return t && owners.some((x) => x === t || parentOf(x) === t);
+    });
+    if (!covered.length) return false;
+    const rest = owners.filter((o) => !covered.includes(o));
+    if (rest.length <= 1) return true;
+    if (rest.length === 2) return parentOf(rest[0]) === rest[1] || parentOf(rest[1]) === rest[0];
+    return false;
+  }
   raw.push(
     ...ruleD2(all, builtins).filter((f) => {
       const owners = [...new Set(f.refs)];
+      if (coveredByTheirSuccessor(owners, rowOf)) return false;
       if (owners.length !== 2) return true;
       const [a, b] = owners.map(rowOf);
       if (!a || !b) return true;
@@ -732,9 +764,19 @@ export function mirroredBytes(skillsJsonText) {
   return skillsJsonText.replace(/^ {2}"source_commit": "[0-9a-f]{40}",\n/m, '');
 }
 
-function compareMirror(label, upstream, local, held = []) {
-  if (withoutHeld(upstream, held) === mirroredBytes(local)) return [];
-  return [failure('mirror', label, `landing/catalog/skills.json differs from ${label}; run landing/scripts/sync-skill-catalog.mjs`)];
+/**
+ * skills.json against `upstream` (catalog.json at source_commit) minus the held
+ * skills. A held id upstream does not list is its own failure, subject
+ * `hold:<id>`, because a hold on nothing leaves the mirror equal to upstream
+ * and so passes the comparison while holding nothing back.
+ */
+export function compareMirror(label, upstream, local, held = []) {
+  const out = heldIdsMissingUpstream(upstream, held).map((id) =>
+    failure('mirror', `hold:${id}`, `landing/catalog/app-holds.json holds "${id}", which ${label} does not list; correct the id or delete the hold`));
+  if (withoutHeld(upstream, held) !== mirroredBytes(local)) {
+    out.push(failure('mirror', label, `landing/catalog/skills.json differs from ${label}; run landing/scripts/sync-skill-catalog.mjs`));
+  }
+  return out;
 }
 
 /**

@@ -11,10 +11,10 @@ import type { FixedExtensionEntry } from '../../ConfigContext';
  */
 describe('extensionDisplayName', () => {
   it('names a key from the marketplace catalogue, spelling and capitals included', () => {
-    expect(extensionDisplayName('cdwagent')).toBe('CDWAgent');
-    expect(extensionDisplayName('spokeagent')).toBe('SPOKEAgent');
-    expect(extensionDisplayName('codegraphagent')).toBe('CodeGraph Agent');
-    expect(extensionDisplayName('playwrightagent')).toBe('Playwright Agent');
+    expect(extensionDisplayName('cdwagent')).toBe('UCSF Clinical Data Warehouse');
+    expect(extensionDisplayName('spokeagent')).toBe('SPOKE Knowledge Graph');
+    expect(extensionDisplayName('codegraphagent')).toBe('CodeGraph for Biorouter');
+    expect(extensionDisplayName('playwrightagent')).toBe('Playwright for Biorouter');
   });
 
   it('names a bundled capability from its own catalogue, not by its key', () => {
@@ -97,7 +97,7 @@ describe('extensionDisplayName', () => {
     // to rename the marketplace's.
     expect(
       extensionDisplayName({ name: 'cdwagent', type: 'stdio', display_name: 'Something else' })
-    ).toBe('CDWAgent');
+    ).toBe('UCSF Clinical Data Warehouse');
   });
 
   it('never turns an installed extension into a bundled one, whatever it is called', () => {
@@ -137,7 +137,7 @@ describe('extensionDisplayName', () => {
 
   it('is what the Extensions rows are titled with', () => {
     const installed = { name: 'cdwagent', type: 'stdio', enabled: true } as FixedExtensionEntry;
-    expect(getFriendlyTitle(installed)).toBe('CDWAgent');
+    expect(getFriendlyTitle(installed)).toBe('UCSF Clinical Data Warehouse');
     const bundled = {
       name: 'computercontroller',
       type: 'builtin',

@@ -427,7 +427,7 @@ test('a REAL run applies the closed private set, not only a run that asks for it
   protectingArtifacts(() => {
     try {
       const mutated = original.replace(
-        'data-extension-name="CDWAgent"',
+        'data-extension-name="cdw"',
         'data-extension-name="NotListedAgent"'
       );
       assert.notEqual(mutated, original, 'the mutation must actually apply, or this proves nothing');
@@ -438,7 +438,7 @@ test('a REAL run applies the closed private set, not only a run that asks for it
       assert.match(r.stderr, /"notlistedagent" is not in the closed private set/);
       assert.match(
         r.stderr,
-        /the closed private set names "cdwagent", but no card in this catalog declares/
+        /the closed private set names "cdw", but no card in this catalog declares/
       );
       // The advice is part of the rule, not decoration: a gate that says only
       // "unexpected" is one people delete.

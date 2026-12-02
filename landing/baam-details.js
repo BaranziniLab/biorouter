@@ -3,7 +3,7 @@
    the row, so none of this text is searched or read by the tag facets.
    Checked against each extension's repository, manifest and server code. */
 window.BAAM_DETAILS = {
-  cdwagent: {
+  cdw: {
     domain: 'Clinical data',
     what: 'Gives the agent access to the de-identified UCSF Clinical Data Warehouse (Epic Caboodle on SQL Server). It can read the data and cannot change it. It resolves diagnosis, medication, lab and procedure codes, builds a patient cohort in one call across eight data types, pulls the records of each patient, and searches clinical notes by NLP concept, social determinant or exact text. Every SQL statement is checked before it runs, and the schema can be looked up offline from a bundled data dictionary.',
     asks: [
@@ -21,7 +21,7 @@ window.BAAM_DETAILS = {
       'The UCSF OMOP_DEID person table, used only to match a patient across the two databases'
     ]
   },
-  ucsfomopagent: {
+  ucsfomop: {
     domain: 'Clinical data',
     what: 'Runs SQL against the de-identified UCSF clinical database in the OMOP Common Data Model (v5.4 on Microsoft SQL Server, database OMOP_DEID). A query must be a single SELECT or WITH statement, so it can read and cannot change anything. At the start of a session it gives the model the OMOP and T-SQL conventions. It searches OMOP vocabulary concepts so the model does not guess concept IDs, finds lab and vital measurements with sample values for each unit, and reads the live schema.',
     asks: [
@@ -36,7 +36,7 @@ window.BAAM_DETAILS = {
       'OMOP standard vocabularies (the concept tables)'
     ]
   },
-  playwrightagent: {
+  'biorouter-playwright': {
     domain: 'Web & browser',
     what: 'Packages Microsoft\'s @playwright/mcp server, pinned at 0.0.86, as a Biorouter extension started by a small Python launcher through npx. The agent can open pages, click, type, fill forms, handle dialogs, manage tabs and read the structure of a page through accessibility snapshots, so no vision model is needed. The 24 tools are a reviewed set: the server\'s option to run arbitrary code in the page is off.',
     asks: [
@@ -48,7 +48,7 @@ window.BAAM_DETAILS = {
     needs: 'Node.js 18 or later with npx on PATH, and access to the npm registry the first time it starts. No credentials.',
     sources: ['Any website the browser visits', 'The @playwright/mcp package from npm (Microsoft)']
   },
-  spokeagent: {
+  spoke: {
     domain: 'Knowledge graphs',
     what: 'Queries SPOKE, a Neo4j biomedical knowledge graph of about 43 million nodes that links diseases, genes, proteins, compounds, pathways, anatomy and side effects. It reads the live schema into a compact map of edge types, resolves names, synonyms and identifiers to canonical nodes and checks labels before a query runs, describes the relationships of a node, and finds the shortest paths between two entities. Its Cypher queries can only read, with an automatic LIMIT and a time limit on each transaction, and long queries run as jobs the agent can wait on.',
     asks: [
@@ -65,7 +65,7 @@ window.BAAM_DETAILS = {
     ],
     links: [{ label: 'SPOKEAgent credentials page', href: 'https://wiki.library.ucsf.edu/spaces/~Wanjun.Gu@ucsf.edu/pages/755904655/SPOKEAgent+Credentials' }]
   },
-  codegraphagent: {
+  'biorouter-codegraph': {
     domain: 'Code',
     what: 'Indexes the project you name into upstream CodeGraph\'s SQLite graph of symbols and call edges, so the agent can explore code, look up a symbol, search and find callers without reading every file. It runs CodeGraph 1.6.4 (MIT) on about 30 languages, including Python, R, TypeScript, C and C++, Rust, Go and Java. It never indexes your home folder, keeps its state apart from a global ~/.codegraph, and sends no telemetry.',
     asks: [
@@ -90,7 +90,7 @@ window.BAAM_DETAILS = {
     needs: 'No credentials and no Microsoft Office. OfficeCLI 1.0.163 ships inside the bundle for macOS on Apple silicon, with its licence and notices. Other platforms download the same release the first time it starts, checked against its published SHA-256. The engine never installs or updates itself. It needs uv.',
     sources: ['Local .docx, .xlsx and .pptx files']
   },
-  benchlingagent: {
+  benchling: {
     domain: 'Lab & ELN',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reaches your Benchling tenant\'s REST API v2: projects, notebook entries, sequences, registry entities and inventory. benchling_get only reads, so it runs without asking; benchling_write changes data, so Biorouter asks you before each call.',
     asks: [
@@ -102,7 +102,7 @@ window.BAAM_DETAILS = {
     needs: 'BENCHLING_API_KEY (secret) and BENCHLING_TENANT (the subdomain, for example mylab for https://mylab.benchling.com). The key goes only to your tenant. It needs uv.',
     sources: ['Benchling REST API v2 on your tenant', 'Benchling JSON exports you hand to summarize_benchlingagent_resource']
   },
-  dnanexusagent: {
+  dnanexus: {
     domain: 'Compute & workflows',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reaches the DNAnexus platform API. Every DNAnexus call is a POST, so dnanexus_get sends POST only on the routes that read (find, describe, listFolder, getDetails); dnanexus_write changes data, so Biorouter asks you before each call.',
     asks: [
@@ -115,7 +115,7 @@ window.BAAM_DETAILS = {
     needs: 'DNANEXUS_API_TOKEN (secret), sent only to api.dnanexus.com. It needs uv.',
     sources: ['DNAnexus platform API (api.dnanexus.com)']
   },
-  protocolsioagent: {
+  protocolsio: {
     domain: 'Lab & ELN',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It searches and reads protocols on protocols.io through the v3 API and keeps their IDs, versions, authors, DOIs and URLs for citation. It is read only.',
     asks: [
@@ -128,7 +128,7 @@ window.BAAM_DETAILS = {
     needs: 'PROTOCOLS_IO_TOKEN (secret), sent only to www.protocols.io. The extension\'s settings mark it optional, but without it the v3 API answers "Authorization token is not correct", so set it before you search. It needs uv.',
     sources: ['Protocols.io API v3']
   },
-  idcagent: {
+  idc: {
     domain: 'Imaging',
     what: 'A thin bridge to the official MCP server that NCI Imaging Data Commons hosts. The agent can list collections, attributes, analysis results and clinical tables, build a cohort, get download and viewer URLs, and run SQL over IDC\'s index. If IDC is busy or down when Biorouter starts the extension, the error is reported as a tool result rather than as an empty tool list.',
     asks: [
@@ -140,7 +140,7 @@ window.BAAM_DETAILS = {
     needs: 'Nothing. IDC\'s data is public and the hosted server needs no key. Network access to api.imaging.datacommons.cancer.gov.',
     sources: ['NCI Imaging Data Commons REST API (api.imaging.datacommons.cancer.gov)']
   },
-  literatureagent: {
+  literature: {
     domain: 'Literature',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reads scholarly metadata from OpenAlex, Crossref, PubMed (NCBI E-utilities), Semantic Scholar, bioRxiv and medRxiv, and Unpaywall, and returns the JSON with the exact request, so DOIs, PMIDs, titles and authors can be checked against the source. It is read only. It replaces StructuredPaperSearchAgent.',
     asks: [
@@ -193,7 +193,7 @@ window.BAAM_DETAILS = {
       'Local tools: python, uv, obabel, rdkit, datamol'
     ]
   },
-  proteinstructureagent: {
+  proteinstructure: {
     domain: 'Chemistry & structure',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reads public structure and sequence records from the RCSB PDB data and search APIs, AlphaFold DB and UniProt. It is read only, and it runs no local programs.',
     asks: [
@@ -210,7 +210,7 @@ window.BAAM_DETAILS = {
       'UniProt REST (rest.uniprot.org)'
     ]
   },
-  opentronsagent: {
+  opentrons: {
     domain: 'Lab & ELN',
     what: 'Simulates protocols written with the Opentrons Python API through the opentrons 10.1.0 package (Apache-2.0) and returns the run log, step counts and any error, such as a pipette asked to hold more than its volume or labware in a slot that cannot take it. A simulation runs the protocol\'s Python on this computer, so the source must first pass a static check (only opentrons and a few standard modules may be imported; no eval, exec, open, str.format or underscore attributes), a run stops after 60 seconds or 2 million protocol lines, and Biorouter asks before each run. Opentrons 10 simulates Flex protocols only. It also searches and shows the standard labware definitions that ship with the package, with no network call, and reads Opentrons shared data on GitHub. It never talks to a robot.',
     asks: [
@@ -227,7 +227,7 @@ window.BAAM_DETAILS = {
       'GitHub contents API for the Opentrons repository (api.github.com)'
     ]
   },
-  lamindbagent: {
+  lamindb: {
     domain: 'Lab & ELN',
     what: 'Connects to the LaminDB instance named in LAMINDB_INSTANCE (owner/name) with the lamindb 2.12.2 library (Apache-2.0) and reads its registry: LaminDB\'s ranked text search, field filters over one registry, and one record\'s description with its features, labels, storage path and lineage. Every tool only reads; filter, field and sort names are checked against the registry\'s model before a query runs, and nothing is saved, deleted or moved. lamindb keeps its settings in the extension\'s own data folder, so your ~/.lamin is neither read nor changed, and your key is handed to lamindb inside the extension\'s own process. lamindb_get reaches a LaminHub API address only if you set LAMINDB_API_URL.',
     asks: [
@@ -240,7 +240,7 @@ window.BAAM_DETAILS = {
     needs: 'A LaminDB instance, named in LAMINDB_INSTANCE as owner/name. For a LaminHub instance, LAMINDB_API_KEY (secret), which goes only to Lamin. It needs uv; lamindb installs with the extension.',
     sources: ['Your LaminDB instance (its registry database and storage), through the lamindb library', 'LaminHub (lamin.ai)']
   },
-  cellxgenecensusagent: {
+  cellxgenecensus: {
     domain: 'Genomics & omics',
     what: 'Queries the CELLxGENE Census of single-cell data with the cellxgene-census library (MIT): Census releases, datasets, cell counts, cell metadata and per-group gene expression summaries, each with a size cap, plus the CELLxGENE Discover curation API. It replaces SingleCellOmicsAgent.',
     asks: [
@@ -252,7 +252,7 @@ window.BAAM_DETAILS = {
     needs: 'Nothing. No account or API key. The Census is read from public storage. It needs uv.',
     sources: ['CELLxGENE API (api.cellxgene.cziscience.com)']
   },
-  primekgagent: {
+  primekg: {
     domain: 'Knowledge graphs',
     what: 'Downloads the PrimeKG precision medicine knowledge graph once from Harvard Dataverse (doi:10.7910/DVN/IXA7BM), checks its checksums, and answers queries on this computer: node lookup, neighbours and short paths between drugs, diseases, genes and phenotypes.',
     asks: [
@@ -264,7 +264,7 @@ window.BAAM_DETAILS = {
     needs: 'No credentials. About 1 GB of disk and network access once, for the download. It needs uv.',
     sources: ['PrimeKG repository files (raw.githubusercontent.com/mims-harvard/PrimeKG)', 'GitHub REST API (api.github.com)']
   },
-  zoteroagent: {
+  zotero: {
     domain: 'Literature',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reaches the Zotero Web API for a user or group library: items, collections, tags and searches. Public libraries read without a key. zotero_get only reads, so it runs without asking; zotero_write only creates items and collections, and Biorouter asks before each call; editing and deleting are not offered.',
     asks: [
@@ -276,7 +276,7 @@ window.BAAM_DETAILS = {
     needs: 'ZOTERO_API_KEY (secret) for a private library, sent only to api.zotero.org. ZOTERO_USER_ID or ZOTERO_GROUP_ID names the library. It needs uv.',
     sources: ['Zotero Web API (api.zotero.org)']
   },
-  markitdownagent: {
+  'biorouter-markitdown': {
     domain: 'Productivity',
     what: 'Wraps Microsoft\'s MarkItDown 0.1.9 (MIT, Copyright (c) Microsoft Corporation) as one tool, convert_to_markdown, that converts a local file or a URL to Markdown. It is meant for the formats the built-in document tools do not read: PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. MarkItDown is installed with only the extras docx, outlook, pdf, pptx, xls, xlsx and youtube-transcription, so speech is never transcribed (audio gives its metadata only) and the Azure cloud converters and PyMuPDF are not installed. The tool refuses addresses on this machine and link-local addresses and never loads MarkItDown plugins. Its error messages are ported from Microsoft\'s markitdown-mcp (MIT). Adam Fourney is the listed author of markitdown and markitdown-mcp, and MarkItDown\'s PDF converter carries work by the GitHub account lesyk.',
     asks: [
@@ -288,7 +288,7 @@ window.BAAM_DETAILS = {
     needs: 'No credentials. MarkItDown and the converters for these formats install with the extension. It needs uv, and on a Mac macOS 13 or later. Image and audio metadata come from exiftool when it is installed.',
     sources: ['Local documents, and http or https URLs, that you name']
   },
-  adaptyvbiofoundryagent: {
+  adaptyvbiofoundry: {
     domain: 'Lab & ELN',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reaches Adaptyv Bio\'s foundry API: experiments, cost estimates and results. Submitting or confirming an experiment can spend money, so its skill estimates first; adaptyv_write changes data, so Biorouter asks you before each call. Paying invoices and managing tokens or webhooks are not offered.',
     asks: [
@@ -300,7 +300,7 @@ window.BAAM_DETAILS = {
     needs: 'ADAPTYV_API_KEY (secret), sent only to devs.adaptyvbio.com. It needs uv.',
     sources: ['Adaptyv Bio API (api.adaptyvbio.com)']
   },
-  scientificwebresearchagent: {
+  scientificwebresearch: {
     domain: 'Web & browser',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It searches the web with Exa and Tavily through two typed tools, and webresearch_get reaches their other read routes. Each key is sent only to its own service. It is general web search, not scholarly search: LiteratureAgent is the extension for papers.',
     asks: [
@@ -312,7 +312,7 @@ window.BAAM_DETAILS = {
     needs: 'EXA_API_KEY, TAVILY_API_KEY or both (secret). A search needs the key of the service it uses. It needs uv.',
     sources: ['Exa API (api.exa.ai)', 'Tavily API (api.tavily.com)', 'Any URL you give it']
   },
-  tamarindbioagent: {
+  tamarindbio: {
     domain: 'Chemistry & structure',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reaches the Tamarind Bio API for hosted folding, design and docking jobs. Submitting a job uses your Tamarind quota, so its skill validates and estimates first; tamarind_write changes data, so Biorouter asks you before each call.',
     asks: [
@@ -324,7 +324,7 @@ window.BAAM_DETAILS = {
     needs: 'TAMARIND_API_KEY (secret) from your Tamarind Bio account, sent only to app.tamarind.bio. It needs uv.',
     sources: ['Tamarind Bio API (api.tamarind.bio)']
   },
-  rowanmolecularmodelingagent: {
+  rowanmolecularmodeling: {
     domain: 'Chemistry & structure',
     what: 'Submits Rowan cloud molecular modelling workflows for one molecule (a SMILES), polls their status and reads their results, through rowan-python 3.3.4 (MIT). rowan_workflow_types lists the workflow types it can submit, such as pKa, conformer search, descriptors, solubility and docking, with no network call. A submission spends credits from your Rowan account, so rowan_submit_workflow is marked destructive and Biorouter asks before every call; it takes max_credits to cap the cost, and a draft is saved in Rowan without starting and costs nothing. rowan-python\'s address is pinned to api.rowansci.com, so a ROWAN_API_URL in the environment cannot move the key, and the key is removed from every error. rowan_get and rowan_write reach the same API route by route, and Biorouter asks before each rowan_write call.',
     asks: [
@@ -337,7 +337,7 @@ window.BAAM_DETAILS = {
     needs: 'ROWAN_API_KEY (secret) from your Rowan account, sent only to api.rowansci.com. A submission spends your Rowan credits. It needs uv and Python 3.13 or later; rowan-python and RDKit install with the extension.',
     sources: ['Rowan API (api.rowansci.com), through rowan-python']
   },
-  gptragent: {
+  gptr: {
     domain: 'Code',
     what: 'Connects Biorouter to an R session you already have open, through the gptr package\'s MCP endpoint. The agent can find your running sessions, look at objects in memory without reloading data, and run R code in that session to analyse, plot or fix things in place. Every call passes gptr\'s own permission settings, and Biorouter asks before code runs. The extension is private: a chat on a public model never sees it, because a live session holds whatever you loaded. The bridge lives in the gptr repository and is released with gptr.',
     asks: [
@@ -351,7 +351,7 @@ window.BAAM_DETAILS = {
       'Your own R session, through gptr (Broccolito/gptr)'
     ]
   },
-  biomcpagent: {
+  'biorouter-biomcp': {
     domain: 'Genomics & omics',
     what: 'Launches BioMCP 0.9.3 (genomoncology/biomcp, MIT) for entity-centred biomedical search: start from a gene, variant, drug, disease or trial and pivot to the others across curated sources. Each data source\'s own terms apply, and some restrict commercial or clinical use. It replaces ClinicalVariantAgent.',
     asks: [
@@ -363,7 +363,7 @@ window.BAAM_DETAILS = {
     needs: 'No credentials for the public sources. Some sources, such as OncoKB, give more with their own key. Network access. It needs uv.',
     sources: ['PubMed, Europe PMC and PubTator', 'ClinVar and MyVariant.info', 'MyGene.info', 'ClinicalTrials.gov', 'OncoKB', 'OpenFDA', 'Reactome', 'cBioPortal']
   },
-  opencomputeruseagent: {
+  'biorouter-open-computer-use': {
     domain: 'Productivity',
     what: 'A fallback for desktop control where the built-in Biorouter Copilot does not work, built on Open Computer Use 1.1.5 (MIT) with patches. Use it on Linux with at-spi2-core older than 2.52 (Ubuntu 22.04, Debian 12, Rocky 9), or for an app whose controls Copilot cannot read. It asks once per chat before it acts, refuses what Copilot refuses, never types into password fields or terminals, and refuses whole-display capture.',
     asks: [
@@ -377,7 +377,7 @@ window.BAAM_DETAILS = {
       'Your desktop\'s accessibility tree, through the bundled Open Computer Use helper'
     ]
   },
-  unifiedpublicdatabaselookupagent: {
+  publicbiodatabases: {
     domain: 'Genomics & omics',
     what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. Public Bio Databases looks up genes, sequences, proteins, variants and drug-gene annotations in NCBI E-utilities and BLAST, UniProt, Ensembl and ClinPGx. It is read only. Literature search moved to LiteratureAgent and chemistry to ChemoinformaticsAgent. It replaces NCBIAgent.',
     asks: [

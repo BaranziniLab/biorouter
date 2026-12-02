@@ -1,7 +1,7 @@
 # Extension id renames
 
 The current runtime uses the new tool prefix. Shared configuration and saved chats keep an identity that earlier Biorouter versions can read.
-> **Status:** The first migration was `gptragent` to `gptr`. This page uses R for the first app release carrying a given rename. During the compatibility period, BAAM serves the pinned legacy bundles under their existing ids. The gptr turn-on example is at the end.
+> **Status:** The first migration was `gptragent` to `gptr`. This page uses R for the first app release carrying a given rename. Since the first release after 1.94.7, BAAM lists 25 of the 26 renamed extensions under their new ids and still serves the pinned legacy bundles (see [The BAAM switch](#the-baam-switch)). The gptr turn-on example is at the end.
 > **Audience:** developers working on extensions, the BAAM catalog or the extension updater, and reviewers of a rename.
 
 An extension’s id identifies its tools, configuration and provenance. A physical package directory and a custom configuration key can use an earlier spelling. Saved chats, workflows, recipes, subagent lists, transcripts, skills, permissions, hooks and managed policy also refer to extension and tool names.
@@ -106,6 +106,14 @@ The natural way to move BAAM to `gptr` safely would be a row that says which Bio
 - No existing field can hold it. `version` is the extension's own version, the asset URL may carry no query and no fragment (`validate_https_url`), and its last segment must equal `filename`.
 
 Old clients read the live registry, so the moment it names `gptr.brxt`, a client older than R can install the `gptr`-named bundle while knowing nothing of the rename: it shows a `gptragent` install as not installed, and its updater takes the first `.brxt` of `releases/latest`, a `gptragent`-named bundle, over a `gptr` install whose config runs a `gptr` script. So BAAM keeps pointing at `gptragent.brxt` (the row's current release) until the owner judges clients older than R rare. A registry v3 at a new address, read only by new clients, could carry a minimum version and a digest later.
+
+## The BAAM switch
+
+After 1.94.7 shipped with the map, one catalog pull request moved BAAM to the new ids. Each switched extension has a new active row and a card under its new id and display name, its old row is `superseded_by` the new id, and `registry.json` publishes the new id as `id` and `extension_name`. No repository had published a new-named bundle on `releases/latest`, and none may (see the updater rules above), so every switched row still downloads its legacy-named bundle from the pinned release. A client that carries the map accepts that pairing. A client older than 1.94.7 does not know the map, so it can refuse that pairing, which is the cost the owner accepted when the switch was approved. An extension already installed keeps working in every version.
+
+`chemoinformaticsagent` is not switched: its approved id `chemoinformatics` is also the id of the `chemoinformatics` skill, and the catalog's one-name rule (D2) refuses that without an owner decision. [The BAAM catalog](baam-catalog.md#rename-an-extension-id) lists what a switch changes.
+
+gptr was switched with the rest, on its legacy bundle. The repository variable `GPTR_NAMED_BUNDLE` is `true` on Broccolito/gptr since 2026-12-02, so the next full gptr release publishes `bridge-vX.Y.Z` (a prerelease that is never latest) holding `gptr.brxt`. When it exists, verify its bytes and move the `gptr` row's `release` and `manifest_name` to it, the change described below.
 
 ## The gptr turn-on pull request
 

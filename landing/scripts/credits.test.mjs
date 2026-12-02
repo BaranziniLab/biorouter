@@ -240,16 +240,16 @@ test('an extension entry links its NOTICE at its release tag and has no full rec
 test('an extension built from a folder of its repository links the NOTICE in that folder', () => {
   // gptr Agent lives in the gptr package repository from 1.3.1, under mcp-bridge/;
   // that tag has no NOTICE at the repository root.
-  assert.deepEqual({ ...EXTENSION_NOTICE_PATHS }, { gptragent: 'mcp-bridge/NOTICE' });
-  const row = CATALOGS.extensions.items.find((r) => r.id === 'gptragent');
+  assert.deepEqual({ ...EXTENSION_NOTICE_PATHS }, { gptr: 'mcp-bridge/NOTICE', gptragent: 'mcp-bridge/NOTICE' });
+  const row = CATALOGS.extensions.items.find((r) => r.id === 'gptr');
   assert.equal(row.repository, 'Broccolito/gptr');
   assert.equal(
-    buildCredits(CATALOGS).extensions.gptragent.licence_files,
+    buildCredits(CATALOGS).extensions.gptr.licence_files,
     `https://github.com/Broccolito/gptr/blob/${row.release.tag}/mcp-bridge/NOTICE`,
   );
   // Every other extension keeps its NOTICE at the root, at its own release tag.
   for (const [id, entry] of Object.entries(buildCredits(CATALOGS).extensions)) {
-    if (id === 'gptragent' || entry.licence_files === null) continue;
+    if (id === 'gptr' || id === 'gptragent' || entry.licence_files === null) continue;
     assert.match(entry.licence_files, /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[^/]+\/NOTICE$/, id);
   }
 });
@@ -706,7 +706,7 @@ caught(
   "the extensions shelf's curator line moved onto an extension card (shelf)",
   (h) => {
     const without = once(h, SHELF_LINE, '');
-    const s = sitesOf(without, 'extensions').find((x) => x.id === 'cdwagent');
+    const s = sitesOf(without, 'extensions').find((x) => x.id === 'cdw');
     return replaceSpan(without, s.credits[0].end, s.credits[0].end, SHELF_LINE);
   },
   'shelf:extensions-section',
@@ -857,22 +857,23 @@ test('a reference that shows as its own characters is read as those characters, 
 
 test('an extension card states its id with data-registry-id when its download name carries a version', () => {
   // build-registry.mjs and baam.js take data-registry-id before the download
-  // name, so the credit line must be looked up under the same id.
-  const s = extById('cdwagent');
+  // name, so the credit line must be looked up under the same id. The committed
+  // cdw card states "cdw" and still downloads the legacy-named cdwagent.brxt.
+  const s = extById('cdw');
   const span = WRITTEN.html.slice(s.start, s.end);
   const dl = 'releases/download/v0.7.1/cdwagent.brxt';
-  assert.ok(span.includes(dl), "cdwagent's card downloads cdwagent.brxt, or this proves nothing");
-  const tagEnd = span.indexOf('>');
-  const card = span.slice(0, tagEnd) + ' data-registry-id="cdwagent"' + span.slice(tagEnd).replace(dl, 'releases/download/v0.7.1/cdwagent-0.7.1.brxt');
-  const page = replaceSpan(WRITTEN.html, s.start, s.end, card);
+  assert.ok(span.includes(dl), "cdw's card downloads cdwagent.brxt, or this proves nothing");
+  assert.ok(span.includes('data-registry-id="cdw"'), "cdw's card states its id, or this proves nothing");
+  const versioned = span.replace(dl, 'releases/download/v0.7.1/cdwagent-0.7.1.brxt');
+  const page = replaceSpan(WRITTEN.html, s.start, s.end, versioned);
   const site = sitesOf(page, 'extensions').find((x) => x.start === s.start);
-  assert.equal(site.id, 'cdwagent');
+  assert.equal(site.id, 'cdw');
   assert.deepEqual(creditPageProblems(page, WRITTEN.credits), []);
   // Without the attribute the versioned name is the id, as the registry reads it.
-  const bare = replaceSpan(WRITTEN.html, s.start, s.end, span.replace(dl, 'releases/download/v0.7.1/cdwagent-0.7.1.brxt'));
+  const bare = replaceSpan(WRITTEN.html, s.start, s.end, versioned.replace(' data-registry-id="cdw"', ''));
   assert.equal(sitesOf(bare, 'extensions').find((x) => x.start === s.start).id, 'cdwagent-0.7.1');
   // An empty attribute falls back to the download name, as build-registry's publishedId does.
-  const empty = replaceSpan(WRITTEN.html, s.start, s.end, span.slice(0, tagEnd) + ' data-registry-id=""' + span.slice(tagEnd));
+  const empty = replaceSpan(WRITTEN.html, s.start, s.end, span.replace('data-registry-id="cdw"', 'data-registry-id=""'));
   assert.equal(sitesOf(empty, 'extensions').find((x) => x.start === s.start).id, 'cdwagent');
 });
 

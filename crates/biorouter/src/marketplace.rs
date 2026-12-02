@@ -199,7 +199,16 @@ impl MarketplaceCatalog {
         // Install authorization is absolute: the diagnostic privacy switch may
         // relax ordinary data-flow gates, but it cannot confer marketplace
         // authority on a public model.
-        let Some(entry) = self.extensions.get(id) else {
+        // A registry id the rename map retired (`cdwagent`, now `cdw`) still names its
+        // extension: a chat, a skill or a person who typed the id from before the BAAM
+        // switch reaches the same entry. The answer a caller gets for it is the new id's,
+        // so a public caller is refused a private one exactly as before.
+        let entry = self.extensions.get(id).or_else(|| {
+            let key = id.split_whitespace().collect::<String>().to_lowercase();
+            let rename = crate::config::extension_renames::rename_of(&key)?;
+            self.extensions.get(rename.to.as_str())
+        });
+        let Some(entry) = entry else {
             return Err(if caller.is_private() {
                 MarketplaceError::UnknownExtension { id: id.to_owned() }
             } else {
@@ -850,17 +859,39 @@ mod tests {
     fn shipped_registry_snapshot_is_a_valid_offline_catalog() {
         let catalog = MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).unwrap();
         let spoke = catalog
-            .resolve_extension_for_install("spokeagent", ProviderTier::Public)
+            .resolve_extension_for_install("spoke", ProviderTier::Public)
             .unwrap();
+        // The id before the BAAM switch reaches the same entry.
+        assert_eq!(
+            catalog
+                .resolve_extension_for_install("spokeagent", ProviderTier::Public)
+                .unwrap()
+                .registry_id,
+            "spoke"
+        );
+        // A private extension stays private under its old id: a public caller gets the
+        // answer it gets for any hidden id.
+        assert!(matches!(
+            catalog.resolve_extension_for_install("cdwagent", ProviderTier::Public),
+            Err(MarketplaceError::ExtensionUnavailableForCaller { .. })
+        ));
+        assert_eq!(
+            catalog
+                .resolve_extension_for_install("cdwagent", ProviderTier::Private)
+                .unwrap()
+                .registry_id,
+            "cdw"
+        );
         // ⚠ The ID carries no version. A registry id is a name, and SPOKEAgent's
         // used to be `spokeagent-0.4.1` — which the descriptor then advertised
         // as the extension's name, while the extension that installs is
         // `spokeagent`. Through v0.4.1 the card downloaded the versioned asset
         // `spokeagent-0.4.1.brxt`; from v0.5.0 it downloads the release's
-        // unversioned `spokeagent.brxt`, and the id stays `spokeagent` either way.
+        // unversioned `spokeagent.brxt`. Since the BAAM switch after 1.94.7 the id is
+        // `spoke`, still downloading the legacy-named bundle until a named one ships.
         assert_eq!(spoke.version, "v0.5.1");
         assert_eq!(spoke.filename, "spokeagent.brxt");
-        assert_eq!(spoke.extension_name, "spokeagent");
+        assert_eq!(spoke.extension_name, "spoke");
         assert!(
             spoke.advertises_name,
             "the registry must STATE the name, not leave it to the id fallback"
@@ -1220,7 +1251,7 @@ mod tests {
         let names = catalog
             .browse_extensions(ProviderTier::Private)
             .iter()
-            .filter(|entry| entry.name.to_lowercase().contains("agent"))
+            .filter(|entry| entry.filename.to_lowercase().contains("agent"))
             .count();
         let orgs = catalog
             .browse_extensions(ProviderTier::Private)
@@ -1258,13 +1289,14 @@ mod tests {
                 .map(|hit| hit.entry.registry_id.clone())
                 .collect()
         };
-        assert_eq!(ids("SPOKEAgent"), ["spokeagent"]);
+        // The old name still finds the renamed card, through its "Replaces SPOKEAgent." sentence.
+        assert_eq!(ids("SPOKEAgent"), ["spoke"]);
         assert_eq!(ids("BaranziniLab").len(), orgs, "the lab, by its own name");
         let ucsf = ids("UCSF");
         assert!(
             ucsf.len() >= 2
-                && ucsf.contains(&"cdwagent".to_owned())
-                && ucsf.contains(&"ucsfomopagent".to_owned()),
+                && ucsf.contains(&"cdw".to_owned())
+                && ucsf.contains(&"ucsfomop".to_owned()),
             "UCSF by name: {ucsf:?}"
         );
     }
