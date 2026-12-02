@@ -53,7 +53,7 @@
       "id": "biorouter-playwright",
       "name": "Playwright for Biorouter",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.2.1",
+      "version": "v0.2.2",
       "description": "Browser automation via Microsoft's @playwright/mcp 0.0.86, pinned to a reviewed set of 24 tools. Navigate websites, extract data, fill forms, and run web research workflows using structured accessibility snapshots. No vision model required. Requires Node.js on the host. Replaces Playwright Agent.",
       "tags": [
         "MCP",
@@ -61,7 +61,7 @@
         "Automation"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-playwright",
-      "download": "https://github.com/BaranziniLab/biorouter-playwright/releases/download/v0.2.1/playwrightagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-playwright/releases/download/v0.2.2/playwrightagent.brxt",
       "filename": "playwrightagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"

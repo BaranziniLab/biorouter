@@ -668,7 +668,7 @@
       "manifest_name": "biorouter-playwright",
       "repository": "BaranziniLab/biorouter-playwright",
       "group": "tools",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "playwrightagent"
@@ -717,9 +717,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "playwrightagent.brxt",
-        "sha256": "4560a903bf4dcd9a88ef08494ae38fe2d9efba46144572bdd595b72fbef7bf37"
+        "sha256": "76c55a81082370afed99fd35b3323582a708fba500368ad4d8aeeeacdd139017"
       },
       "privacy": "public",
       "affiliation": null,
@@ -750,6 +750,13 @@
           "version": "0.2.1",
           "date": "2026-12-02",
           "note": "README opens with the display name Playwright for Biorouter and the line A Biorouter extension for Playwright. The repository is now biorouter-playwright. No code, tool, id or engine change (@playwright/mcp 0.0.86).",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "Use the canonical repository URL and display name in the bundled manifest. Preserve the extension ID and existing asset filenames.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }

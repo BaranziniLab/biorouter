@@ -325,10 +325,16 @@
           "version": "0.2.1",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "kind": "version",
+          "version": "0.2.2",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-playwright/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-playwright/blob/v0.2.2/NOTICE",
       "record": null
     },
     "spokeagent": {
