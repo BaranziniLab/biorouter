@@ -36,11 +36,16 @@ import {
 } from './crew/state/useCrewConnections';
 import { LoadingStatus } from './ui/Dot';
 import { Progress as ProgressBarPrimitive } from './ui/progress';
-import { AlertTriangle } from './icons/app-icons';
+import { AlertTriangle, FileText } from './icons/app-icons';
 import MCPUIResourceRenderer from './MCPUIResourceRenderer';
 import { isUIResource } from '@mcp-ui/client';
 import { CallToolResponse, Content, EmbeddedResource } from '../api';
 import type { ArtifactSource } from './artifacts/artifactTypes';
+import {
+  basenameFromPath,
+  fileArtifactPathsFromSuccessfulToolCall,
+  PROVIDER_EXECUTED_KEY,
+} from './artifacts/artifactUtils';
 import { crossAffiliationOffer } from '../utils/crossAffiliation';
 import { personFacingToolError } from '../utils/repetitionStop';
 import { CrossAffiliationAcceptCard } from './privacy/CrossAffiliationAcceptCard';
@@ -59,6 +64,7 @@ import { acceptTerms, keepTerms, undoAgentAdd } from './dictionary/useDictionary
 import { openDictionaryPage } from './dictionary/navigation';
 import { toastError } from '../toasts';
 import {
+  ARTIFACT_CARD_COPY,
   FIGURE_COPY,
   FIGURE_NAMES,
   TOOL_ROW_COPY,
@@ -265,18 +271,6 @@ function normalizeExecutedCalls(value: unknown): ExecutedToolCall[] {
     ];
   });
 }
-
-/**
- * The reserved per-tool provider-metadata key a coding-agent provider stamps on
- * a **mirrored** tool call — one the child agent already executed, replayed into
- * the transcript so the ordinary card can draw it.
- *
- * ⚠ Must match `mirror::PROVIDER_EXECUTED_KEY` in
- * `crates/biorouter/src/providers/coding_agent/mirror.rs`. It rides
- * `ToolRequest.metadata` / `ToolResponse.metadata`, which are already part of
- * the serialized schema, so nothing here needs a generated type.
- */
-const PROVIDER_EXECUTED_KEY = 'biorouterProviderExecuted';
 
 /**
  * Who ran a mirrored call, and therefore which guarantees hold.
@@ -594,6 +588,15 @@ function ToolCallWithResponseContent({
     return null;
   }
 
+  const writtenFiles = fileArtifactPathsFromSuccessfulToolCall(
+    toolCall.name,
+    toolCall.arguments,
+    workingDir,
+    toolResponse?.toolResult,
+    toolRequest.metadata,
+    toolResponse?.metadata
+  );
+
   return (
     <>
       {/* No `overflow-hidden` here: it clipped the row's focus edge. Overflow
@@ -615,16 +618,37 @@ function ToolCallWithResponseContent({
           }}
         />
       </div>
-      {/* A `ui://` resource — an Auto Visualiser figure, an application
-          card. It is NEVER drawn here: MCPUIResourceRenderer emits a
-          click-to-open card and the artifact side panel is the only surface
-          that renders the thing itself. */}
+      {writtenFiles.map((path) => {
+        const title = basenameFromPath(path);
+        return (
+          <div key={path} className="mt-2">
+            <button
+              type="button"
+              className="br-artifact-card"
+              aria-label={ARTIFACT_CARD_COPY.openLabel(path, false)}
+              onClick={() => onOpenArtifact({ kind: 'file', title, path })}
+            >
+              <span className="br-artifact-card-tile" aria-hidden="true">
+                <FileText />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-label text-text-default">{title}</span>
+                <span className="block truncate text-supporting text-text-muted">{path}</span>
+              </span>
+            </button>
+          </div>
+        );
+      })}
+      {/* MCP UI resources and file-backed resource payloads have preview cards in chat. */}
       {toolResponse?.toolResult &&
         getToolResultContent(toolResponse.toolResult).map((content, index) => {
           const resourceContent = isEmbeddedResource(content)
             ? { ...content, type: 'resource' as const }
             : null;
-          if (resourceContent && isUIResource(resourceContent)) {
+          if (
+            resourceContent &&
+            (/^file:/i.test(resourceContent.resource.uri) || isUIResource(resourceContent))
+          ) {
             return (
               <div key={index} className="mt-2">
                 <MCPUIResourceRenderer content={resourceContent} onOpenArtifact={onOpenArtifact} />

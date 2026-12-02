@@ -2559,6 +2559,8 @@ struct ToolCallRecord {
     todo_tasks: Vec<TodoTaskRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     operation: Option<OperationOutcome>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    builtin_file_writer: bool,
 }
 
 impl ToolCallRecord {
@@ -2573,6 +2575,7 @@ impl ToolCallRecord {
             todo_task: None,
             todo_tasks: Vec::new(),
             operation: None,
+            builtin_file_writer: false,
         }
     }
 
@@ -2602,6 +2605,7 @@ impl ToolCallRecord {
             todo_task: None,
             todo_tasks: Vec::new(),
             operation: None,
+            builtin_file_writer: false,
         }
     }
 
@@ -3767,7 +3771,7 @@ impl CodeExecutionClient {
         Vec<TodoTaskRecord>,
         Option<OperationOutcome>,
     ) {
-        let (outcome, _reading) = Self::dispatch_sub_call_observed(
+        let ((value, kind, user, todo, operation, _), _reading) = Self::dispatch_sub_call_observed(
             session_id,
             cap,
             tool_name,
@@ -3778,7 +3782,7 @@ impl CodeExecutionClient {
             PacingMode::DelayQuietly,
         )
         .await;
-        outcome
+        (value, kind, user, todo, operation)
     }
 
     /// [`Self::dispatch_sub_call`], plus what the result says about a job
@@ -3801,6 +3805,7 @@ impl CodeExecutionClient {
             Option<String>,
             Vec<TodoTaskRecord>,
             Option<OperationOutcome>,
+            bool,
         ),
         StatusReading,
     ) {
@@ -3828,6 +3833,7 @@ impl CodeExecutionClient {
                     None,
                     Vec::new(),
                     None,
+                    false,
                 ),
                 StatusReading::default(),
             );
@@ -3840,6 +3846,7 @@ impl CodeExecutionClient {
                     None,
                     Vec::new(),
                     None,
+                    false,
                 ),
                 StatusReading::default(),
             );
@@ -3880,6 +3887,15 @@ impl CodeExecutionClient {
                             user,
                             todo_tasks,
                             OperationOutcome::from_call(&result),
+                            result
+                                .meta
+                                .as_ref()
+                                .and_then(|meta| {
+                                    meta.0
+                                        .get(super::extension_manager::FILE_PREVIEW_SOURCE_META_KEY)
+                                })
+                                .and_then(serde_json::Value::as_str)
+                                == Some("writer"),
                         ),
                         reading,
                     )
@@ -3896,6 +3912,7 @@ impl CodeExecutionClient {
                             None,
                             Vec::new(),
                             None,
+                            false,
                         ),
                         StatusReading::default(),
                     )
@@ -3908,6 +3925,7 @@ impl CodeExecutionClient {
                     None,
                     Vec::new(),
                     None,
+                    false,
                 ),
                 StatusReading::default(),
             ),
@@ -4103,18 +4121,20 @@ impl CodeExecutionClient {
         cancellation_token: &CancellationToken,
         pacing: PacingMode,
     ) -> (Result<String, ScriptFailure>, StatusReading) {
-        let ((result, mut failure_kind, user_error, mut todo_tasks, operation), reading) =
-            Self::dispatch_sub_call_observed(
-                session_id,
-                cap,
-                tool_name,
-                arguments,
-                extension_manager,
-                collected_artifacts,
-                cancellation_token,
-                pacing,
-            )
-            .await;
+        let (
+            (result, mut failure_kind, user_error, mut todo_tasks, operation, builtin_file_writer),
+            reading,
+        ) = Self::dispatch_sub_call_observed(
+            session_id,
+            cap,
+            tool_name,
+            arguments,
+            extension_manager,
+            collected_artifacts,
+            cancellation_token,
+            pacing,
+        )
+        .await;
         let result = result.and_then(|value| {
             if value.len() > MAX_JS_TOOL_RESULT_BYTES {
                 failure_kind = "result_too_large";
@@ -4143,6 +4163,7 @@ impl CodeExecutionClient {
                         record.todo_tasks = todo_tasks;
                     }
                     record.operation = operation;
+                    record.builtin_file_writer = builtin_file_writer;
                     record
                 }
                 Err(error) => ToolCallRecord::failed_with_provenance(

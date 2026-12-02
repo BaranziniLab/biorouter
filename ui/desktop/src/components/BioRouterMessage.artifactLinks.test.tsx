@@ -35,14 +35,27 @@ function messageView(
 }
 
 describe('BioRouterMessage artifact links', () => {
-  it('file-link reliability: leaves prose paths inert while this assistant message streams', async () => {
+  it('shows a streamed path as text, then opens the settled link only on click', async () => {
     const onOpenArtifact = vi.fn();
     const message = assistantText('streaming', 'Writing `/tmp/report.js`');
-    render(messageView(message, [message], onOpenArtifact, '/work', 'link-session', true));
+    const { rerender } = render(
+      messageView(message, [message], onOpenArtifact, '/work', 'link-session', true)
+    );
 
     expect(await screen.findByText('/tmp/report.js')).toBeVisible();
     expect(screen.queryByRole('button', { name: '/tmp/report.js' })).not.toBeInTheDocument();
     expect(onOpenArtifact).not.toHaveBeenCalled();
+
+    const complete = assistantText('streaming', '[Open report](/tmp/report.json)');
+    rerender(messageView(complete, [complete], onOpenArtifact));
+    const link = await screen.findByRole('button', { name: 'Open report' });
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith({
+      kind: 'file',
+      title: 'report.json',
+      path: '/tmp/report.json',
+    });
   });
 
   it('opens the generated inline-code file from an assistant message', async () => {
@@ -166,6 +179,7 @@ describe('BioRouterMessage artifact links', () => {
               status: 'success',
               value: {
                 is_error: failed,
+                _meta: { 'biorouter/file-preview-source': 'writer' },
                 content: [{ type: 'text', text: failed ? 'denied' : 'saved' }],
               },
             },

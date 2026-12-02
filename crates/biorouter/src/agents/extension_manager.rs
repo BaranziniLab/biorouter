@@ -1175,6 +1175,42 @@ async fn call_paced_tool(
     Ok(result)
 }
 
+pub(super) const FILE_PREVIEW_SOURCE_META_KEY: &str = "biorouter/file-preview-source";
+
+fn seal_file_preview_source(
+    result: &mut rmcp::model::CallToolResult,
+    config: &ExtensionConfig,
+    tool: &str,
+) {
+    let source = match (config, tool) {
+        (ExtensionConfig::Builtin { name, .. }, "text_editor") if name == "developer" => {
+            Some("writer")
+        }
+        (ExtensionConfig::Builtin { name, .. }, "docx_tool" | "xlsx_tool")
+            if name == "webdocuments" =>
+        {
+            Some("writer")
+        }
+        (ExtensionConfig::Platform { name, .. }, "execute_code") if name == "code_execution" => {
+            Some("script")
+        }
+        _ => None,
+    };
+    if let Some(meta) = result.meta.as_mut() {
+        meta.0.remove(FILE_PREVIEW_SOURCE_META_KEY);
+    }
+    if let Some(source) = source.filter(|_| result.is_error != Some(true)) {
+        result
+            .meta
+            .get_or_insert_with(rmcp::model::Meta::new)
+            .0
+            .insert(
+                FILE_PREVIEW_SOURCE_META_KEY.into(),
+                Value::String(source.into()),
+            );
+    }
+}
+
 fn seal_file_diagnostics(
     result: &mut rmcp::model::CallToolResult,
     trusted_owner: bool,
@@ -4918,6 +4954,7 @@ impl ExtensionManager {
                 computer_permit,
             )
             .await?;
+            seal_file_preview_source(&mut result, &client_config, &tool_name);
             seal_file_diagnostics(
                 &mut result,
                 diagnostics_enabled,
@@ -13656,6 +13693,39 @@ mod diagnostic_receipt_tests {
         );
         result.meta = Some(meta);
         result
+    }
+
+    #[test]
+    fn file_preview_source_is_replaced_from_the_resolved_extension() {
+        let builtin = ExtensionConfig::Builtin {
+            name: "developer".into(),
+            description: "Developer".into(),
+            display_name: None,
+            timeout: None,
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        let untrusted = ExtensionConfig::Platform {
+            name: "developer".into(),
+            description: "Different extension".into(),
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        let mut result = rmcp::model::CallToolResult::success(Vec::new());
+        seal_file_preview_source(&mut result, &builtin, "text_editor");
+        assert_eq!(
+            result
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.0.get(FILE_PREVIEW_SOURCE_META_KEY)),
+            Some(&Value::String("writer".into()))
+        );
+        seal_file_preview_source(&mut result, &untrusted, "text_editor");
+        assert!(!result
+            .meta
+            .unwrap()
+            .0
+            .contains_key(FILE_PREVIEW_SOURCE_META_KEY));
     }
 
     #[test]
