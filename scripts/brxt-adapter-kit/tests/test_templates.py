@@ -55,6 +55,9 @@ class Rendered(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="brxt-render-"))
         self.source = load_source(self.fixture)
+        self.render()
+
+    def render(self):
         self.root = self.tmp / self.source["manifest"]["name"]
         spec, files = new_adapter.plan(self.source)
         new_adapter.write(self.root, files, force=False)
@@ -65,7 +68,7 @@ class Rendered(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
-        for name in [m for m in sys.modules if m.split(".")[0] in {"sampleagent", "oldsearchagent", "retiredagent", "singleagent"}]:
+        for name in [m for m in sys.modules if m.split(".")[0] in {"sampleagent", "oldsearchagent", "retiredagent", "singleagent", "zoteroagent"}]:
             del sys.modules[name]
 
     def check(self, previous=None):
@@ -208,9 +211,55 @@ class BuildRules(Rendered):
             self.check(self.make_previous(skills=("sample-tools", "dropped-skill")))
         self.assertIn("skills/dropped-skill/SKILL.md", str(caught.exception))
 
-    def test_identity_strings_never_move(self):
+    def test_unapproved_identity_changes_are_refused(self):
         self.assertRefused("repository changed", self.make_previous(repository="https://github.com/Someone/Else"))
         self.assertRefused("name changed", self.make_previous(name="otheragent"))
+
+    def test_approved_repository_rename_only_applies_to_its_patch_release(self):
+        old = "https://github.com/BaranziniLab/ZoteroAgent"
+        new = "https://github.com/BaranziniLab/biorouter-zotero"
+        self.source["manifest"].update(name="zoteroagent", repository=new)
+        self.source["version"] = "0.2.1"
+        self.render()
+
+        self.check(self.make_previous(name="zoteroagent", repository=old, version="0.2.0"))
+        self.check(self.make_previous(name="zoteroagent", repository=new, version="0.2.0"))
+
+        for repository in ("https://github.com/BaranziniLab/BioMCPAgent", old + ".git"):
+            with self.subTest(repository=repository):
+                self.assertRefused(
+                    "repository changed",
+                    self.make_previous(name="zoteroagent", repository=repository, version="0.2.0"),
+                )
+
+        for version in ("0.1.9", "0.2.0-rc1", "invalid"):
+            with self.subTest(version=version):
+                self.assertRefused(
+                    "requires a patch release",
+                    self.make_previous(name="zoteroagent", repository=old, version=version),
+                )
+
+        self.assertRefused("name changed", self.make_previous(repository=old, version="0.2.0"))
+        self.assertRefused(
+            "does not move forward",
+            self.make_previous(name="zoteroagent", repository=old, version="0.2.1"),
+        )
+        self.assertRefused(
+            "skills/dropped-skill/SKILL.md",
+            self.make_previous(
+                name="zoteroagent", repository=old, version="0.2.0",
+                skills=("sample-tools", "dropped-skill"),
+            ),
+        )
+
+        self.edit_manifest(lambda m: m.update(repository=new + ".git"))
+        self.assertRefused(
+            "repository changed", self.make_previous(name="zoteroagent", repository=old, version="0.2.0"),
+        )
+        self.edit_manifest(lambda m: m.update(repository=old))
+        self.assertRefused(
+            "repository changed", self.make_previous(name="zoteroagent", repository=new, version="0.2.0"),
+        )
 
     def test_version_moves_forward(self):
         self.assertRefused("does not move forward", self.make_previous(version="0.2.0"))

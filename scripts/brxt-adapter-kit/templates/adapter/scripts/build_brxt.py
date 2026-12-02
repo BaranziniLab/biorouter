@@ -33,8 +33,8 @@ It refuses unless:
   skill path in --previous is still present (an in place update never deletes a
   file, so a dropped skill would keep its old text forever);
 * the server starts in process and lists exactly manifest.tools_count tools;
-* with --previous, the name and repository are unchanged and the version moved
-  forward.
+* with --previous, the name is unchanged and the version moved forward; the
+  repository is unchanged or uses an approved rename in a patch release.
 
 The bundle is built from an explicit allowlist with fixed timestamps, so the
 same tree always gives the same bytes.
@@ -62,6 +62,103 @@ ENV = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
 README_VERSION = re.compile(r"Current version: \*\*(\d+\.\d+\.\d+)\*\*")
 INIT_VERSION = re.compile(r'(?m)^__version__ = "([^"]+)"')
 ZIP_TIME = (2020, 1, 1, 0, 0, 0)
+
+# The December 2026 approved BAAM renames. The source URLs are the exact
+# values in the release manifests, which predate some GitHub renames.
+APPROVED_REPOSITORY_RENAMES = {
+    "adaptyvbiofoundryagent": (
+        "https://github.com/BaranziniLab/AdaptyvBioFoundryAgent",
+        "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry",
+    ),
+    "benchlingagent": (
+        "https://github.com/BaranziniLab/BenchlingAgent",
+        "https://github.com/BaranziniLab/biorouter-benchling",
+    ),
+    "biomcpagent": (
+        "https://github.com/BaranziniLab/BioMCPAgent",
+        "https://github.com/BaranziniLab/biorouter-biomcp",
+    ),
+    "cdwagent": (
+        "https://github.com/BaranziniLab/CDWAgent",
+        "https://github.com/BaranziniLab/biorouter-ucsf-cdw",
+    ),
+    "cellxgenecensusagent": (
+        "https://github.com/BaranziniLab/CellxGeneCensusAgent",
+        "https://github.com/BaranziniLab/biorouter-cellxgene-census",
+    ),
+    "chemoinformaticsagent": (
+        "https://github.com/BaranziniLab/ChemoinformaticsAgent",
+        "https://github.com/BaranziniLab/biorouter-chemoinformatics",
+    ),
+    "codegraphagent": (
+        "https://github.com/Broccolito/CodeGraphAgent",
+        "https://github.com/Broccolito/biorouter-codegraph",
+    ),
+    "dnanexusagent": (
+        "https://github.com/BaranziniLab/DNAnexusAgent",
+        "https://github.com/BaranziniLab/biorouter-dnanexus",
+    ),
+    "idcagent": (
+        "https://github.com/BaranziniLab/IDCAgent",
+        "https://github.com/BaranziniLab/biorouter-imaging-data-commons",
+    ),
+    "lamindbagent": (
+        "https://github.com/BaranziniLab/LaminDBAgent",
+        "https://github.com/BaranziniLab/biorouter-lamindb",
+    ),
+    "literatureagent": (
+        "https://github.com/BaranziniLab/LiteratureAgent",
+        "https://github.com/BaranziniLab/biorouter-literature",
+    ),
+    "markitdownagent": (
+        "https://github.com/BaranziniLab/MarkItDownAgent",
+        "https://github.com/BaranziniLab/biorouter-markitdown",
+    ),
+    "opentronsagent": (
+        "https://github.com/BaranziniLab/OpentronsAgent",
+        "https://github.com/BaranziniLab/biorouter-opentrons",
+    ),
+    "playwrightagent": (
+        "https://github.com/BaranziniLab/PlaywrightAgent",
+        "https://github.com/BaranziniLab/biorouter-playwright",
+    ),
+    "primekgagent": (
+        "https://github.com/BaranziniLab/PrimeKGAgent",
+        "https://github.com/BaranziniLab/biorouter-primekg",
+    ),
+    "proteinstructureagent": (
+        "https://github.com/BaranziniLab/ProteinStructureAgent",
+        "https://github.com/BaranziniLab/biorouter-protein-structure",
+    ),
+    "protocolsioagent": (
+        "https://github.com/BaranziniLab/ProtocolsIOAgent",
+        "https://github.com/BaranziniLab/biorouter-protocols-io",
+    ),
+    "rowanmolecularmodelingagent": (
+        "https://github.com/BaranziniLab/RowanMolecularModelingAgent",
+        "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling",
+    ),
+    "scientificwebresearchagent": (
+        "https://github.com/BaranziniLab/ScientificWebResearchAgent",
+        "https://github.com/BaranziniLab/biorouter-scientific-web-research",
+    ),
+    "tamarindbioagent": (
+        "https://github.com/BaranziniLab/TamarindBioAgent",
+        "https://github.com/BaranziniLab/biorouter-tamarind-bio",
+    ),
+    "ucsfomopagent": (
+        "https://github.com/BaranziniLab/UCSFOMOPAgent",
+        "https://github.com/BaranziniLab/biorouter-ucsf-omop",
+    ),
+    "unifiedpublicdatabaselookupagent": (
+        "https://github.com/BaranziniLab/UnifiedPublicDatabaseLookupAgent",
+        "https://github.com/BaranziniLab/biorouter-public-bio-databases",
+    ),
+    "zoteroagent": (
+        "https://github.com/BaranziniLab/ZoteroAgent",
+        "https://github.com/BaranziniLab/biorouter-zotero",
+    ),
+}
 
 
 class Refused(SystemExit):
@@ -343,11 +440,24 @@ def check(
             previous_manifest = json.loads(archive.read("manifest.json"))
         if previous_manifest.get("name") != name:
             raise Refused("the manifest name changed since the previous release.")
-        if previous_manifest.get("repository") != manifest["repository"]:
-            raise Refused("the manifest repository changed since the previous release.")
-        previous_version = str(previous_manifest.get("version", "0.0.0"))
-        previous_core = re.match(r"\d+\.\d+\.\d+", previous_version)
-        if previous_core and _version_tuple(version) <= _version_tuple(previous_core.group(0)):
+        previous_repository = previous_manifest.get("repository")
+        repository = manifest["repository"]
+        previous_version = previous_manifest.get("version", "0.0.0")
+        previous_core = VERSION.match(str(previous_version))
+        current_parts = _version_tuple(version)
+        previous_parts = _version_tuple(previous_core.group(0)) if previous_core else ()
+        if previous_repository != repository:
+            approved_pair = APPROVED_REPOSITORY_RENAMES.get(name)
+            if approved_pair != (previous_repository, repository):
+                raise Refused("the manifest repository changed since the previous release.")
+            if (
+                "version" not in previous_manifest
+                or not isinstance(previous_version, str)
+                or not VERSION.fullmatch(previous_version)
+                or previous_parts[:2] != current_parts[:2]
+            ):
+                raise Refused("an approved manifest repository change requires a patch release.")
+        if previous_parts and current_parts <= previous_parts:
             raise Refused(f"version {version} does not move forward from {previous_version}.")
         previous_skills = {n for n in previous_names if n.startswith("skills/") and n.endswith("/SKILL.md")}
         current_skills = {f"skills/{s}/SKILL.md" for s in found}

@@ -294,7 +294,7 @@ Both keep every bundled skill path of the previous release and overwrite each `S
 - every setting `adapter.json` reads is declared, every credential is declared secret, no secret has a default or is propagated from the machine, every declared secret is bound to a target, and a tombstone declares none;
 - the vendored kit matches `vendored.json`;
 - the bundled skills are exactly the manifest's, each names itself in its frontmatter, and, with `--previous`, every skill path of the previous bundle is still there;
-- with `--previous`, the name and repository are unchanged and the version moved forward;
+- with `--previous`, the name is unchanged and the version moved forward. The repository URL must match exactly unless the extension name and the old and new manifest URLs match an approved BAAM rename in `APPROVED_REPOSITORY_RENAMES`. That exception applies only to a patch release within the previous major and minor version;
 - with a `provenance.json`, the README's Provenance and credits section, `NOTICE` and manifest `credits` are what it renders, the record lists a dependency upstream for every package `pyproject.toml` declares, every distribution the vendored kit imports and every mapped distribution the modules under `src/<package>/` import, bundles and copies nothing the kit cannot ship, and carries the lab's copyright line (PV17); without one it warns and goes on, unless the repository still carries what the kit renders from a record;
 - the server starts in process and lists exactly `tools_count` tools.
 
