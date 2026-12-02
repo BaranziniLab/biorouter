@@ -154,17 +154,54 @@ pub fn resolve_extension(
     key: &str,
     config: Option<&crate::agents::extension::ExtensionConfig>,
 ) -> ExtensionClassification {
-    let identities = identities(key, config);
-    let compiled = resolve_identities_in(&REGISTRY, &identities);
-    let Some(live_affiliation) = super::registry_live::resolve(&identities) else {
-        return compiled;
-    };
+    resolve_extension_with(
+        key,
+        config,
+        super::provenance::registry_ids_for,
+        super::registry_live::resolve,
+    )
+}
+
+fn resolve_extension_with(
+    key: &str,
+    config: Option<&crate::agents::extension::ExtensionConfig>,
+    registry_ids_for: impl Fn(&[String], &[String]) -> Vec<String>,
+    resolve_live: impl Fn(&[String]) -> Option<ExtensionAffiliation>,
+) -> ExtensionClassification {
+    let (mut identities, direct_count) = identities_with(key, config, registry_ids_for);
+    let mut compiled = resolve_identities_in(&REGISTRY, &identities);
+    // The deployed registry can remember a private historical ID before a local
+    // install ever receives a receipt. Apply its authority to projected names.
+    let additional_ids: BTreeSet<_> = identities[..direct_count]
+        .iter()
+        .filter_map(|id| crate::config::extension_renames::rename_touching(id))
+        .filter(|rename| !rename.previous_ids.is_empty())
+        .flat_map(|rename| rename.ids())
+        .filter(|id| !identities.iter().any(|known| known.as_str() == *id))
+        .collect();
+    for id in additional_ids {
+        if is_private_key(&REGISTRY, id) {
+            let affiliation = affiliation_for(&REGISTRY, &[id.to_owned()]);
+            compiled = tighten_with_private_authority(compiled, affiliation);
+        }
+        identities.push(id.to_owned());
+    }
+    match resolve_live(&identities) {
+        Some(affiliation) => tighten_with_private_authority(compiled, affiliation),
+        None => compiled,
+    }
+}
+
+fn tighten_with_private_authority(
+    classification: ExtensionClassification,
+    authority: ExtensionAffiliation,
+) -> ExtensionClassification {
     ExtensionClassification {
         tier: ProviderTier::Private,
-        affiliation: if compiled.tier == ProviderTier::Private {
-            restrict_affiliation(compiled.affiliation, live_affiliation)
+        affiliation: if classification.tier == ProviderTier::Private {
+            restrict_affiliation(classification.affiliation, authority)
         } else {
-            live_affiliation
+            authority
         },
     }
 }
@@ -189,7 +226,7 @@ pub(crate) fn tier_with_records(
         private,
         affiliations: &[],
     };
-    let identities = identities_with(key, config, |keys, referenced| {
+    let (identities, _) = identities_with(key, config, |keys, referenced| {
         super::provenance::registry_ids_in(records, keys, referenced)
     });
     resolve_identities_in(&snapshot, &identities).tier
@@ -201,7 +238,7 @@ fn resolve_in(
     key: &str,
     config: Option<&crate::agents::extension::ExtensionConfig>,
 ) -> ExtensionClassification {
-    let identities = identities(key, config);
+    let (identities, _) = identities_with(key, config, super::provenance::registry_ids_for);
     resolve_identities_in(registry, &identities)
 }
 
@@ -248,20 +285,14 @@ fn restrict_affiliation(
 /// was written to forbid. The cost is one `stat` of a config-dir file (the store
 /// itself is stat-cached) for extensions that are already private by name, which
 /// is the two the snapshot publishes.
-fn identities(
-    key: &str,
-    config: Option<&crate::agents::extension::ExtensionConfig>,
-) -> Vec<String> {
-    identities_with(key, config, super::provenance::registry_ids_for)
-}
-
-/// [`identities`], with the provenance join supplied: the store this process
-/// reads in production, a fixed one in [`tier_with_records`].
+///
+/// Returns the registry identities and the length of the leading slice of
+/// directly configured keys. A receipt identifies only the registry row it names.
 fn identities_with(
     key: &str,
     config: Option<&crate::agents::extension::ExtensionConfig>,
     registry_ids_for: impl Fn(&[String], &[String]) -> Vec<String>,
-) -> Vec<String> {
+) -> (Vec<String>, usize) {
     use crate::config::extensions::name_to_key;
     let mut keys = vec![name_to_key(key)];
     if let Some(config) = config {
@@ -270,6 +301,7 @@ fn identities_with(
             keys.push(declared);
         }
     }
+    let direct_count = keys.len();
     let referenced = config.map(referenced_paths).unwrap_or_default();
     // ⚠ Looked up with the CONFIG keys only. Feeding recorded ids back in would
     // let one record reach another record's row, chaining identities the install
@@ -280,7 +312,7 @@ fn identities_with(
             keys.push(id);
         }
     }
-    keys
+    (keys, direct_count)
 }
 
 /// The union of what every matched identity declares.
@@ -776,6 +808,47 @@ mod tests {
     /// that merely checked `cdwagent` is UCSF would pass while a generator bug
     /// tagged a third extension, or dropped an institution from the map that the
     /// warning copy needs.
+    #[test]
+    fn projected_extension_inherits_live_authority_without_joining_alias_receipts() {
+        let current = "chemoinformatics-tools";
+        let config = uv_config(current, "/fixtures/current-package");
+        for historical in ["chemoinformaticsagent", "chemoinformatics"] {
+            let classification = resolve_extension_with(
+                current,
+                Some(&config),
+                |keys, _paths| {
+                    assert_eq!(keys, [current.to_owned()]);
+                    Vec::new()
+                },
+                |keys| {
+                    keys.iter()
+                        .any(|key| key == historical)
+                        .then(|| owned_by(&["ucsf"]))
+                },
+            );
+            assert_eq!(classification.tier, ProviderTier::Private, "{historical}");
+            assert_eq!(
+                classification.affiliation,
+                owned_by(&["ucsf"]),
+                "{historical}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_receipt_does_not_import_authority_from_other_spellings_of_its_registry_id() {
+        let classification = resolve_extension_with(
+            "unrelated-fixture",
+            None,
+            |_, _| vec!["chemoinformatics-tools".to_owned()],
+            |keys| {
+                assert!(!keys.iter().any(|key| key == "chemoinformatics"));
+                None
+            },
+        );
+        assert_eq!(classification.tier, ProviderTier::Public);
+    }
+
     #[test]
     fn the_generated_affiliation_table_contains_both_ids_of_each_ucsf_extension() {
         assert_eq!(
