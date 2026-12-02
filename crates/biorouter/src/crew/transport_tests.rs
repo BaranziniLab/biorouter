@@ -1003,18 +1003,53 @@ async fn fingerprints_and_the_final_cause_survive_truncation() {
     );
 }
 
+/// The largest pipe an unprivileged process can ask for on Linux:
+/// `/proc/sys/fs/pipe-max-size`, 1 MiB unless an administrator raised it.
+const LARGEST_UNPRIVILEGED_PIPE: usize = 1024 * 1024;
+
+/// The stderr flood below: four times [`LARGEST_UNPRIVILEGED_PIPE`].
+const STDERR_FLOOD: usize = 4 * LARGEST_UNPRIVILEGED_PIPE;
+const _: () = assert!(STDERR_FLOOD > 2 * LARGEST_UNPRIVILEGED_PIPE);
+
 #[tokio::test]
 async fn stderr_larger_than_the_pipe_never_blocks_and_is_truncated() {
-    // 256 KiB of stderr before the peer even reads its request: four Linux pipe
-    // buffers. Undrained, the peer would block forever and the request time out.
+    // More stderr than any pipe can hold, before the peer even reads its request.
+    // Undrained, the peer would block forever and the request time out. So the
+    // peer cannot answer until the drain has read most of the flood, and the drain
+    // keeps each chunk before it reads the next: by the time the answer arrives,
+    // the capture is necessarily full, which is what makes the assertion on its
+    // length below deterministic.
+    //
+    // ⚠ The flood must stay larger than any pipe, not only the 64 KiB default.
+    // It was 256 KiB, "four pipe buffers", until 2026-11-29, when `lib tests
+    // (ubuntu)` read 0 bytes where it expected 8192. Ubuntu 26.04's `head`
+    // (uutils coreutils) enlarges its output pipe to the byte count it is asked
+    // for, up to the 1 MiB above, before it writes. The whole 256 KiB then fit in
+    // the pipe, the peer answered without anyone draining it, and the answer and
+    // the first stderr bytes could reach this test's runtime in one driver turn,
+    // which polls the test body before the drain task: the capture was still
+    // empty when the test read it.
+    //
+    // Where the limit can be read (Linux), it is checked rather than assumed.
+    if let Some(largest) = fs::read_to_string("/proc/sys/fs/pipe-max-size")
+        .ok()
+        .and_then(|text| text.trim().parse::<usize>().ok())
+    {
+        assert!(
+            STDERR_FLOOD > 2 * largest,
+            "this machine allows {largest}-byte pipes, so a {STDERR_FLOOD}-byte flood \
+             could fit in one undrained and the capture assertion would race the drain"
+        );
+    }
     let script = r#"
-        yes 'debug1: a very chatty ssh' | head -c 262144 >&2
+        yes 'debug1: a very chatty ssh' | head -c FLOOD_BYTES >&2
         IFS= read -r line
         printf '%s\n' '{"version":1,"id":"loud","result":{"ok":true}}'
         IFS= read -r line
         exit 255
-    "#;
-    let mut transport = spawn_peer(script, None);
+    "#
+    .replace("FLOOD_BYTES", &STDERR_FLOOD.to_string());
+    let mut transport = spawn_peer(&script, None);
     let answered = tokio::time::timeout(
         Duration::from_secs(20),
         transport.request(
