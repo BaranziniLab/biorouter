@@ -858,7 +858,7 @@ mod tests {
         // `spokeagent`. Through v0.4.1 the card downloaded the versioned asset
         // `spokeagent-0.4.1.brxt`; from v0.5.0 it downloads the release's
         // unversioned `spokeagent.brxt`, and the id stays `spokeagent` either way.
-        assert_eq!(spoke.version, "v0.5.0");
+        assert_eq!(spoke.version, "v0.5.1");
         assert_eq!(spoke.filename, "spokeagent.brxt");
         assert_eq!(spoke.extension_name, "spokeagent");
         assert!(
