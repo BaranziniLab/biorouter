@@ -1139,11 +1139,18 @@ async function main(argv) {
   const registry = JSON.parse(readFileSync(resolve(opt('--registry') ?? join(LANDING, 'registry.json')), 'utf8'));
   const html = readFileSync(resolve(opt('--html') ?? join(LANDING, 'baam.html')), 'utf8');
   const catalogs = loadCatalogs(dir);
+  const held = readHeldIds(dir);
   // The committed credits.json and the app's copy (absent = null), for PV14's file and entry halves.
   const creditsTexts = Object.fromEntries(CREDITS_PATHS.map((p) => [p, readOrNull(join(REPO_ROOT, p))]));
   // The panel data PV14 scans for credit wording.
   const detailsText = readFileSync(resolve(opt('--details') ?? join(LANDING, 'baam-details.js')), 'utf8');
   const res = checkCatalogs({ registry, html, catalogs, builtins: readBuiltins(REPO_ROOT), creditsTexts, detailsText });
+  const mirroredIds = new Set(catalogs.skills.items.map((item) => item.id));
+  for (const id of held) {
+    if (mirroredIds.has(id)) {
+      res.errors.push(failure('mirror', `hold:${id}`, `landing/catalog/skills.json includes held skill "${id}"; run landing/scripts/sync-skill-catalog.mjs`));
+    }
+  }
   const skillsText = readFileSync(join(dir, 'skills.json'), 'utf8');
   const rulesText = readFileSync(join(REPO_ROOT, RULES_PATH), 'utf8');
   const commit = catalogs.skills.source_commit;
@@ -1152,7 +1159,7 @@ async function main(argv) {
     if (!existsSync(join(repo, '.git'))) throw new Error(`${repo} is not a git checkout`);
     const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER });
     const upstream = git('show', `${commit}:catalog.json`);
-    res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, readHeldIds(dir)));
+    res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, held));
     let upstreamRules = null;
     try {
       upstreamRules = execFileSync('git', ['-C', repo, 'show', `${commit}:${SKILLS_RULES_PATH}`], {
@@ -1169,7 +1176,7 @@ async function main(argv) {
     const url = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/catalog.json`;
     const resp = await fetch(url);
     if (!resp.ok) res.errors.push(failure('mirror', 'remote', `could not fetch ${url}: HTTP ${resp.status}`));
-    else res.errors.push(...compareMirror(url, await resp.text(), skillsText, readHeldIds(dir)));
+    else res.errors.push(...compareMirror(url, await resp.text(), skillsText, held));
     const rulesUrl = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/${SKILLS_RULES_PATH}`;
     const rulesResp = await fetch(rulesUrl);
     if (!rulesResp.ok) res.errors.push(failure('mirror', 'rules', `could not fetch ${rulesUrl}: HTTP ${rulesResp.status}`));
