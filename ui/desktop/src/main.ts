@@ -1593,9 +1593,12 @@ setExtensionUpdateHost(() => {
       return data.installed;
     },
     async update(bytes, input) {
-      await postPackageBytes(client, '/headless/brxt/upload-update', bytes, input, {
+      const result = await postPackageBytes(client, '/headless/brxt/upload-update', bytes, input, {
         'X-User-Action': proof,
       });
+      // OP-P0-11: the new bundle shipped no uv.lock, so the daemon resolved its packages during
+      // the update. The updater says so in its notice.
+      return { dependenciesUnpinned: result.dependenciesUnpinned === true };
     },
   };
 });
@@ -7710,7 +7713,14 @@ async function postPackageBytes(
   headers: Record<string, string> = {}
 ) {
   const { data } = await client.post<
-    { 200: { success?: boolean; error?: string; enrolled?: boolean } },
+    {
+      200: {
+        success?: boolean;
+        error?: string;
+        enrolled?: boolean;
+        dependenciesUnpinned?: boolean;
+      };
+    },
     unknown,
     true
   >({

@@ -20,6 +20,11 @@
 //! renames and the settings page all read that shape, and every extension
 //! installed before this change is covered without rewriting its entry.
 //!
+//! The start rule fails closed for the extensions folder: a `uv` or `uvx` start
+//! whose project folder is inside it, however that folder is spelled, is either
+//! held to the install folder's lock or refused ([`unrecognised_start_message`]).
+//! Only a start whose project folder is elsewhere is passed through as written.
+//!
 //! # A bundle that ships no `uv.lock`
 //!
 //! Some published bundles carry none (BiorOffice's `extension/` is one, as of
@@ -100,14 +105,43 @@ pub fn missing_lock_message(install_dir: &str) -> String {
     )
 }
 
+/// Why a start that names an install folder in a shape Biorouter cannot hold
+/// to its lock is not started.
+pub fn unrecognised_start_message(install_dir: &str) -> String {
+    format!(
+        "This extension was not started because its start command names a folder in \
+         Biorouter's extensions folder but is not the command Biorouter writes \
+         (uv run --directory <folder> <entry point>), so Biorouter cannot hold it to \
+         that folder's uv.lock. Reinstall the extension, or move a project you set up \
+         yourself out of the extensions folder. Install folder: {install_dir}"
+    )
+}
+
 /// The arguments a stdio extension is started with.
 ///
-/// An installed bundle's entry, `uv run --directory <dir> <entry_point>` with
-/// `<dir>` one folder directly under the extensions root, starts as
-/// `uv run --frozen --directory <dir> <entry_point>`, and is refused with
-/// [`missing_lock_message`] when `<dir>` holds no `uv.lock`. Every other entry
-/// starts exactly as written: a `uv` project someone configured by hand is
-/// theirs, and adding `--frozen` would refuse one that has no lock.
+/// A `uv` or `uvx` start whose project folder (`--directory` or `--project`,
+/// as `--flag <dir>` or `--flag=<dir>`) is inside the extensions root, by any
+/// spelling, is held to the `uv.lock` of the install folder that holds it, the
+/// folder directly under the root. Any spelling means a relative path, `.` and
+/// `..` segments, a trailing separator, a link named under the root, or the root
+/// reached through a link: the folder counts when either its written path,
+/// made absolute and normalised without the disk, or its resolved path is
+/// inside the root.
+///
+/// - `uv run` followed by nothing but one `--directory` or `--project` and an
+///   optional `--frozen`, in either order, then the entry point (after an
+///   optional `--`) and its own arguments, starts with `--frozen` added right
+///   after `run` when it is not there already. The rest is passed as written.
+/// - Any other shape is refused with [`unrecognised_start_message`]: a uv option
+///   this rule does not know may resolve packages at start (`--with`,
+///   `--upgrade`) or be refused beside `--frozen` (`--locked`), options before
+///   `run` are not read, and `uvx` installs what it runs from the package index.
+/// - An install folder with no `uv.lock` is refused with [`missing_lock_message`].
+///
+/// A named folder that does not exist starts as written, and uv reports it. A
+/// start that names no folder in the extensions root starts exactly as written:
+/// a `uv` project someone configured by hand elsewhere is theirs, and adding
+/// `--frozen` would refuse one that has no lock.
 pub fn launch_args(cmd: &str, args: &[String]) -> Result<Vec<String>, String> {
     launch_args_under(cmd, args, &super::brxt::extensions_root())
 }
@@ -118,59 +152,176 @@ pub fn launch_args_under(
     args: &[String],
     extensions_root: &Path,
 ) -> Result<Vec<String>, String> {
-    let Some((dir, entry_point)) = installed_bundle_launch(cmd, args, extensions_root) else {
+    let Some(command) = uv_command(cmd) else {
         return Ok(args.to_vec());
     };
-    if !Path::new(dir).join(LOCK_FILE).is_file() {
-        return Err(missing_lock_message(dir));
+    let run = match command {
+        UvCommand::Uv => uv_run(args),
+        UvCommand::Uvx => None,
+    };
+    let Some(run) = run else {
+        // Not a shape this rule can hold: refused when a folder option
+        // anywhere in it names an install folder, started as written otherwise.
+        return match folder_options(args).find_map(|dir| install_folder(dir, extensions_root)) {
+            Some(install_dir) => Err(unrecognised_start_message(
+                &install_dir.display().to_string(),
+            )),
+            None => Ok(args.to_vec()),
+        };
+    };
+    // A `uv run` whose own project is elsewhere, or that names none, is the
+    // person's: what its entry point is handed is the entry point's business.
+    let Some(install_dir) = run
+        .folder
+        .and_then(|dir| install_folder(dir, extensions_root))
+    else {
+        return Ok(args.to_vec());
+    };
+    if !install_dir.join(LOCK_FILE).is_file() {
+        return Err(missing_lock_message(&install_dir.display().to_string()));
     }
-    Ok(vec![
-        "run".to_owned(),
-        "--frozen".to_owned(),
-        "--directory".to_owned(),
-        dir.to_owned(),
-        entry_point.to_owned(),
-    ])
+    if run.frozen {
+        return Ok(args.to_vec());
+    }
+    let mut frozen = Vec::with_capacity(args.len() + 1);
+    frozen.push(args[0].clone());
+    frozen.push("--frozen".to_owned());
+    frozen.extend(args[1..].iter().cloned());
+    Ok(frozen)
 }
 
-/// The install folder and entry point of an installed bundle's start command,
-/// or `None` for anything else.
-fn installed_bundle_launch<'a>(
-    cmd: &str,
-    args: &'a [String],
-    extensions_root: &Path,
-) -> Option<(&'a str, &'a str)> {
-    let [run, flag, dir, entry_point] = args else {
-        return None;
-    };
-    if !is_uv(cmd) || run != "run" || flag != "--directory" {
+/// The options that name a uv project folder.
+const FOLDER_OPTIONS: [&str; 2] = ["--directory", "--project"];
+
+/// The value of a `--directory`/`--project` written as one argument
+/// (`--directory=<dir>`).
+fn joined_folder_value(arg: &str) -> Option<&str> {
+    FOLDER_OPTIONS
+        .iter()
+        .find_map(|option| arg.strip_prefix(option)?.strip_prefix('='))
+}
+
+/// Every value given to a folder option, in either spelling, anywhere in
+/// `args`.
+fn folder_options(args: &[String]) -> impl Iterator<Item = &str> {
+    args.iter().enumerate().filter_map(|(index, arg)| {
+        if FOLDER_OPTIONS.contains(&arg.as_str()) {
+            args.get(index + 1).map(String::as_str)
+        } else {
+            joined_folder_value(arg)
+        }
+    })
+}
+
+/// A `uv run` in the one shape [`launch_args`] can hold to a lock.
+struct UvRun<'a> {
+    /// The project folder it names, if any.
+    folder: Option<&'a str>,
+    /// `--frozen` is already there (uv refuses it twice).
+    frozen: bool,
+}
+
+/// `run`, then only `--frozen` and one project folder option, then the entry
+/// point (after an optional `--`). `None` for anything else.
+fn uv_run(args: &[String]) -> Option<UvRun<'_>> {
+    let (run, rest) = args.split_first()?;
+    if run != "run" {
         return None;
     }
-    let path = Path::new(dir);
+    let mut shape = UvRun {
+        folder: None,
+        frozen: false,
+    };
+    let mut index = 0;
+    loop {
+        let arg = rest.get(index)?.as_str();
+        if arg == "--frozen" && !shape.frozen {
+            shape.frozen = true;
+            index += 1;
+        } else if FOLDER_OPTIONS.contains(&arg) && shape.folder.is_none() {
+            shape.folder = Some(rest.get(index + 1)?.as_str());
+            index += 2;
+        } else if let Some(dir) = joined_folder_value(arg).filter(|_| shape.folder.is_none()) {
+            shape.folder = Some(dir);
+            index += 1;
+        } else if arg == "--" {
+            // The entry point must follow.
+            rest.get(index + 1)?;
+            return Some(shape);
+        } else if arg.starts_with('-') {
+            return None;
+        } else {
+            // The entry point; what follows is its own.
+            return Some(shape);
+        }
+    }
+}
+
+/// The install folder `dir` is in, when it is inside the extensions root by
+/// its written path made absolute and normalised, or by its resolved path.
+fn install_folder(dir: &str, extensions_root: &Path) -> Option<PathBuf> {
+    let dir = Path::new(dir);
     // Nothing there: started as written, so uv reports the missing folder.
-    std::fs::symlink_metadata(path).ok()?;
-    // Either spelling counts, so a folder named under the root that is a link
-    // to somewhere else is still held to a lock, and one reached through a
-    // linked root (`/var` and `/private/var` on macOS) is recognised too.
-    let as_written = path.parent() == Some(extensions_root);
-    let resolved = match (
-        std::fs::canonicalize(path),
-        std::fs::canonicalize(extensions_root),
-    ) {
-        (Ok(folder), Ok(root)) => folder.parent() == Some(root.as_path()),
-        _ => false,
-    };
-    (as_written || resolved).then_some((dir.as_str(), entry_point.as_str()))
+    std::fs::symlink_metadata(dir).ok()?;
+    let as_written = normalised(dir)
+        .zip(normalised(extensions_root))
+        .and_then(|(dir, root)| folder_under(&dir, &root));
+    as_written.or_else(|| {
+        let dir = std::fs::canonicalize(dir).ok()?;
+        let root = std::fs::canonicalize(extensions_root).ok()?;
+        folder_under(&dir, &root)
+    })
 }
 
-/// `uv` by name, or a path to it (`/opt/homebrew/bin/uv`, `uv.exe`).
-fn is_uv(cmd: &str) -> bool {
-    let name = PathBuf::from(cmd);
-    let stem = name
+/// The folder directly under `root` that holds `dir`, or `root` itself.
+fn folder_under(dir: &Path, root: &Path) -> Option<PathBuf> {
+    let rest = dir.strip_prefix(root).ok()?;
+    Some(match rest.components().next() {
+        Some(first) => root.join(first),
+        None => root.to_path_buf(),
+    })
+}
+
+/// `path` made absolute against the working directory, with `.` segments
+/// dropped and `..` taking off the segment before it, without reading the disk.
+fn normalised(path: &Path) -> Option<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut normal = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normal.pop();
+            }
+            other => normal.push(other.as_os_str()),
+        }
+    }
+    Some(normal)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UvCommand {
+    Uv,
+    Uvx,
+}
+
+/// `uv` or `uvx` by name, or a path to either (`/opt/homebrew/bin/uv`,
+/// `uv.exe`), in any case.
+fn uv_command(cmd: &str) -> Option<UvCommand> {
+    let name = Path::new(cmd)
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    stem == "uv" || stem.eq_ignore_ascii_case("uv.exe")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        "uv" => Some(UvCommand::Uv),
+        "uvx" => Some(UvCommand::Uvx),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -342,7 +493,10 @@ mod tests {
         for args in other_spellings(&dir) {
             let refusal = launch_args_under("uv", &args, &root).unwrap_err();
             assert!(refusal.contains("has no uv.lock"), "{args:?}: {refusal}");
-            assert!(refusal.contains("Update or reinstall"), "{args:?}: {refusal}");
+            assert!(
+                refusal.contains("Update or reinstall"),
+                "{args:?}: {refusal}"
+            );
         }
     }
 
@@ -350,11 +504,23 @@ mod tests {
     fn an_already_frozen_start_keeps_its_one_flag() {
         // uv refuses `--frozen` given twice, so it is not added again.
         let (_temp, root, dir) = installed(true);
-        let args = strings(&["run", "--frozen", "--directory", &dir.display().to_string(), "demo"]);
+        let args = strings(&[
+            "run",
+            "--frozen",
+            "--directory",
+            &dir.display().to_string(),
+            "demo",
+        ]);
         assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args);
 
         let (_temp, root, dir) = installed(false);
-        let args = strings(&["run", "--frozen", "--directory", &dir.display().to_string(), "demo"]);
+        let args = strings(&[
+            "run",
+            "--frozen",
+            "--directory",
+            &dir.display().to_string(),
+            "demo",
+        ]);
         let refusal = launch_args_under("uv", &args, &root).unwrap_err();
         assert!(refusal.contains("has no uv.lock"), "{refusal}");
     }
@@ -365,7 +531,10 @@ mod tests {
         let nested = dir.join("inner");
         std::fs::create_dir_all(&nested).unwrap();
         let args = bundle_args(&nested, "x");
-        assert_eq!(launch_args_under("uv", &args, &root).unwrap()[1], "--frozen");
+        assert_eq!(
+            launch_args_under("uv", &args, &root).unwrap()[1],
+            "--frozen"
+        );
 
         std::fs::remove_file(dir.join(LOCK_FILE)).unwrap();
         let refusal = launch_args_under("uv", &args, &root).unwrap_err();
@@ -385,13 +554,25 @@ mod tests {
             ("uv", strings(&["--directory", &text, "run", "demo"])),
             // Options that resolve packages at start, or that uv refuses
             // beside `--frozen`.
-            ("uv", strings(&["run", "--with", "requests", "--directory", &text, "demo"])),
-            ("uv", strings(&["run", "--upgrade", "--directory", &text, "demo"])),
-            ("uv", strings(&["run", "--locked", "--directory", &text, "demo"])),
+            (
+                "uv",
+                strings(&["run", "--with", "requests", "--directory", &text, "demo"]),
+            ),
+            (
+                "uv",
+                strings(&["run", "--upgrade", "--directory", &text, "demo"]),
+            ),
+            (
+                "uv",
+                strings(&["run", "--locked", "--directory", &text, "demo"]),
+            ),
             // No entry point.
             ("uv", strings(&["run", "--directory", &text])),
             // The project named twice.
-            ("uv", strings(&["run", "--directory", &text, "--project", &text, "demo"])),
+            (
+                "uv",
+                strings(&["run", "--directory", &text, "--project", &text, "demo"]),
+            ),
             // `uvx` installs what it runs from the package index.
             ("uvx", strings(&["--directory", &text, "demo"])),
             ("UVX.EXE", strings(&["--directory", &text, "demo"])),
@@ -419,11 +600,22 @@ mod tests {
             strings(&["run", "--with", "requests", "--directory", &own, "server"]),
             strings(&["--directory", &own, "run", "server"]),
             // The entry point's own arguments are its business.
-            strings(&["run", "--directory", &own, "server", "--directory", &dir.display().to_string()]),
+            strings(&[
+                "run",
+                "--directory",
+                &own,
+                "server",
+                "--directory",
+                &dir.display().to_string(),
+            ]),
             // No folder at all.
             strings(&["run", "server.py"]),
         ] {
-            assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args, "{args:?}");
+            assert_eq!(
+                launch_args_under("uv", &args, &root).unwrap(),
+                args,
+                "{args:?}"
+            );
         }
     }
 

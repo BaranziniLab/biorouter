@@ -15,6 +15,20 @@
 import { useEffect } from 'react';
 import { toastError, toastService } from '../toasts';
 
+/**
+ * OP-P0-11: the sentence an update notice adds for the updated extensions whose
+ * new bundles shipped no `uv.lock`, so the daemon resolved their packages
+ * during the update rather than installing versions their authors pinned.
+ */
+function unpinnedUpdateNote(names: string[]): string {
+  if (names.length === 0) return '';
+  if (names.length === 1) {
+    return `${names[0]} had no lock file, so its packages were resolved during the update.`;
+  }
+  const list = `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${list} had no lock files, so their packages were resolved during the update.`;
+}
+
 export default function ExtensionUpdateReporter() {
   useEffect(() => {
     // Optional-chained deliberately. This sits in the app shell, so a host that
@@ -42,9 +56,10 @@ export default function ExtensionUpdateReporter() {
       // "0 extensions updated" on every launch is noise.
       if (event.type === 'all-done' && (event.updatedCount ?? 0) > 0) {
         const n = event.updatedCount ?? 0;
+        const note = unpinnedUpdateNote(event.unpinned ?? []);
         toastService.success({
           title: 'Extensions updated',
-          msg: `${n} extension${n === 1 ? '' : 's'} updated to the latest version.`,
+          msg: `${n} extension${n === 1 ? '' : 's'} updated to the latest version.${note ? ` ${note}` : ''}`,
         });
       }
     });

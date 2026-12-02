@@ -52,6 +52,16 @@ export interface ExtensionUpdateEvent {
   percent?: number;
   error?: string;
   updatedCount?: number;
+  /**
+   * OP-P0-11, on `update-done`: the new bundle shipped no `uv.lock`, so the
+   * daemon resolved its packages during the update. Absent otherwise.
+   */
+  dependenciesUnpinned?: boolean;
+  /**
+   * OP-P0-11, on `all-done`: the display names of the updated extensions whose
+   * new bundles shipped no `uv.lock`. Absent when there were none.
+   */
+  unpinned?: string[];
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -175,6 +185,15 @@ function readBundleManifest(checked: CheckedZip): unknown {
 
 // ─── Core update flow ─────────────────────────────────────────────────────────
 
+/** What the daemon says about an update it committed. */
+export interface PackageUpdateResult {
+  /**
+   * OP-P0-11: the new bundle shipped no `uv.lock`, so its packages were
+   * resolved during the update rather than pinned by its author.
+   */
+  dependenciesUnpinned?: boolean;
+}
+
 export interface PackageUpdateHost {
   id: string;
   notify: (event: ExtensionUpdateEvent) => void;
@@ -184,7 +203,7 @@ export interface PackageUpdateHost {
   update: (
     bytes: Buffer,
     input: { folderName: string; installed: ExtensionManifest; version: string; sha256: string }
-  ) => Promise<void>;
+  ) => Promise<PackageUpdateResult | void>;
 }
 
 interface InstalledExtension {
@@ -255,11 +274,16 @@ async function checkExtensionUpdate(
   };
 }
 
+/**
+ * Apply one update. Returns null when it failed, or what the daemon said about
+ * the committed update.
+ */
 async function applyUpdate(
   info: ExtensionUpdateInfo,
   send: (e: ExtensionUpdateEvent) => void,
   host: PackageUpdateHost
-): Promise<boolean> {
+): Promise<{ dependenciesUnpinned: boolean } | null> {
+  let dependenciesUnpinned = false;
   try {
     send({
       type: 'update-start',
@@ -300,18 +324,19 @@ async function applyUpdate(
     const mismatch = checkBundleManifest(info.installed, candidate, info.latestVersion);
     if (mismatch) throw new BundleRefusal(`${mismatch} Nothing was changed.`);
 
-    await host.update(bytes, {
+    const result = await host.update(bytes, {
       folderName: info.folderName,
       installed: info.installed,
       version: info.latestVersion,
       sha256: info.sha256,
     });
+    dependenciesUnpinned = result?.dependenciesUnpinned === true;
   } catch (err) {
     if (err instanceof BundleRefusal) refusedReleases.add(refusalKey(info.installKey, info.sha256));
     const error = (err as Error).message;
     log.error(`[ExtensionUpdater] Failed to update ${info.name}:`, error);
     send({ type: 'update-error', ext: info.name, error });
-    return false;
+    return null;
   }
 
   send({
@@ -319,9 +344,16 @@ async function applyUpdate(
     ext: info.name,
     displayName: info.displayName,
     to: info.latestVersion,
+    // OP-P0-11: said to the window, not only in the daemon log.
+    ...(dependenciesUnpinned ? { dependenciesUnpinned: true } : {}),
   });
   log.info(`[ExtensionUpdater] Updated ${info.name} → ${info.latestVersion}`);
-  return true;
+  if (dependenciesUnpinned) {
+    log.warn(
+      `[ExtensionUpdater] ${info.name} ${info.latestVersion} ships no uv.lock, so its packages were resolved during the update.`
+    );
+  }
+  return { dependenciesUnpinned };
 }
 
 // ─── Public entry point ───────────────────────────────────────────────────────
@@ -358,6 +390,7 @@ async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<
   const send = host.notify;
 
   let updatedCount = 0;
+  const unpinned: string[] = [];
   for (const extension of installed) {
     let updateInfo: ExtensionUpdateInfo | null = null;
     try {
@@ -377,10 +410,13 @@ async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<
       from: updateInfo.currentVersion,
       to: updateInfo.latestVersion,
     });
-    if (await applyUpdate(updateInfo, send, host)) updatedCount++;
+    const applied = await applyUpdate(updateInfo, send, host);
+    if (!applied) continue;
+    updatedCount++;
+    if (applied.dependenciesUnpinned) unpinned.push(updateInfo.displayName || updateInfo.name);
   }
 
-  send({ type: 'all-done', updatedCount });
+  send({ type: 'all-done', updatedCount, ...(unpinned.length > 0 ? { unpinned } : {}) });
   log.info(`[ExtensionUpdater] Done. ${updatedCount} extension(s) updated.`);
 }
 

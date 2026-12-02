@@ -6819,6 +6819,50 @@ mod tests {
             .contains("Attach the extension"));
     }
 
+    /// OP-P0-11. A bundle that shipped no `uv.lock` had its packages resolved
+    /// during install. The agent's install result says so in a field and in a
+    /// sentence the model can pass on; a bundle that shipped one gets neither.
+    #[tokio::test]
+    async fn an_install_result_says_when_packages_were_resolved_during_install() {
+        let (_dir, _em, client, _session_id) = a_live_tool_client().await;
+        for unpinned in [true, false] {
+            let report = crate::extension_install::InstallReport {
+                install_id: "install-fixture".to_owned(),
+                state: crate::extension_install::InstallState::Installed,
+                extension_name: Some("publicfixture".to_owned()),
+                display_name: Some("Public Fixture".to_owned()),
+                configured_keys: Vec::new(),
+                skills: Vec::new(),
+                enabled: false,
+                operator_pinned_off: false,
+                dependencies_unpinned: unpinned,
+            };
+            let payload: serde_json::Value = serde_json::from_str(
+                &client
+                    .install_report_json(
+                        &report,
+                        CallCapability::for_test(ProviderTier::Public, true),
+                    )
+                    .await,
+            )
+            .unwrap();
+
+            if unpinned {
+                assert_eq!(payload["dependenciesUnpinned"], true, "{payload}");
+                assert_eq!(
+                    payload["dependenciesNotice"],
+                    crate::extension_install::pinning::UNPINNED_NOTICE,
+                    "{payload}"
+                );
+            } else {
+                assert!(payload.get("dependenciesUnpinned").is_none(), "{payload}");
+                assert!(payload.get("dependenciesNotice").is_none(), "{payload}");
+            }
+            // The rest of the result is unchanged by it.
+            assert_eq!(payload["toolAvailability"], "notAttached", "{payload}");
+        }
+    }
+
     #[tokio::test]
     async fn detach_result_names_every_tool_that_is_revoked_immediately() {
         let (_dir, em, client, session_id) = a_live_tool_client().await;

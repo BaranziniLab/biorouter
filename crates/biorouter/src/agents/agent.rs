@@ -28794,7 +28794,9 @@ mod tests {
             "the other extension did not load: {tools:?}"
         );
         assert!(
-            !tools.iter().any(|tool| tool.starts_with(&format!("{name}__"))),
+            !tools
+                .iter()
+                .any(|tool| tool.starts_with(&format!("{name}__"))),
             "{tools:?}"
         );
     }

@@ -2345,10 +2345,17 @@ async fn brxt_upload_update(form: axum::extract::Multipart) -> Response {
                 .await
             })
             .await??;
-            Ok(serde_json::json!({"success":true, "dependenciesUnpinned": lock.is_missing()}))
+            Ok(update_succeeded(lock))
         }
         .await,
     )
+}
+
+/// The `upload-update` response for a committed update. `dependenciesUnpinned`
+/// says the new bundle shipped no `uv.lock`, so its packages were resolved
+/// during the update (OP-P0-11); the desktop updater carries it to its notice.
+fn update_succeeded(lock: biorouter::extension_install::pinning::BundleLock) -> serde_json::Value {
+    serde_json::json!({"success": true, "dependenciesUnpinned": lock.is_missing()})
 }
 
 /// Returns whether the bundle shipped its `uv.lock` (OP-P0-11), which decided
@@ -4372,6 +4379,70 @@ mod tests {
         })
         .await
         .is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// OP-P0-11. The `upload-update` response says whether the new bundle
+    /// shipped its `uv.lock`, so the desktop updater can say so in its notice.
+    /// The answer is read off the new bundle, never the install folder, which
+    /// still holds the installed version's lock while the update runs.
+    #[tokio::test]
+    async fn the_update_response_says_when_the_new_bundle_ships_no_lock() {
+        use biorouter::extension_install::pinning::BundleLock;
+        use sha2::Digest;
+        assert_eq!(
+            update_succeeded(BundleLock::Missing),
+            serde_json::json!({"success": true, "dependenciesUnpinned": true})
+        );
+        assert_eq!(
+            update_succeeded(BundleLock::Shipped),
+            serde_json::json!({"success": true, "dependenciesUnpinned": false})
+        );
+
+        let staging = TempDir::new().unwrap();
+        let name = "fixture-update-lock";
+        let dir = extensions_dir().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = |version: &str| serde_json::json!({"name": name, "entry_point": "notes", "version": version});
+        fs::write(dir.join("manifest.json"), manifest("1.0.0").to_string()).unwrap();
+        // The installed version's lock, which the new bundle does not ship.
+        fs::write(dir.join("uv.lock"), "version = 1\n").unwrap();
+        let mut installed = manifest("1.0.0");
+        for (version, lock, expected) in [
+            ("1.1.0", None, BundleLock::Missing),
+            ("1.2.0", Some(&b"version = 1\n"[..]), BundleLock::Shipped),
+        ] {
+            let candidate = manifest(version).to_string();
+            let mut entries: Vec<(&str, &[u8])> = vec![
+                ("manifest.json", candidate.as_bytes()),
+                ("README.md", b"note"),
+            ];
+            entries.extend(lock.map(|lock| ("uv.lock", lock)));
+            let bytes = office_zip(&entries);
+            let package = staging.path().join(format!("{version}.brxt"));
+            fs::write(&package, &bytes).unwrap();
+            let request = BrxtUpdateRequest {
+                folder_name: name.into(),
+                installed: installed.clone(),
+                version: version.into(),
+                sha256: hex::encode(Sha256::digest(&bytes)),
+            };
+            let seen = std::sync::Mutex::new(None);
+            let lock = update_reviewed_with(&package, request, |_, lock| {
+                *seen.lock().unwrap() = Some(lock);
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+            assert_eq!(lock, expected, "{version}");
+            assert_eq!(*seen.lock().unwrap(), Some(expected), "{version}");
+            assert_eq!(
+                update_succeeded(lock)["dependenciesUnpinned"],
+                serde_json::json!(expected.is_missing()),
+                "{version}"
+            );
+            installed = manifest(version);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
