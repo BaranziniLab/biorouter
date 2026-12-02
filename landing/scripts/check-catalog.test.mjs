@@ -1017,7 +1017,7 @@ test('PV16 reads the default branch of each active row, in the folder the extens
   assert.deepEqual(Object.keys(files).sort(), active.map((r) => r.id).sort());
   assert.equal(seen.length, active.length * PV16_FILES.length);
   const cdw = rows.find((r) => r.id === 'cdwagent');
-  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/CDWAgent/HEAD/README.md');
+  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/UCSF-CDW/HEAD/README.md');
   const gptr = rows.find((r) => r.id === 'gptragent');
   assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
   assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));
