@@ -248,6 +248,31 @@ describe('screen-scoped toasts', () => {
     expect(mocks.error.mock.calls[0][1]).toMatchObject({ autoClose: false });
   });
 
+  /**
+   * OP-P0-11, review round 2. A warning that asks a person to act carries the
+   * action and stays until it is answered or closed: a question that expires
+   * unread was never asked, and a click that misses the button must not take
+   * the button away.
+   */
+  it('keeps a warning that asks for an action until it is answered', async () => {
+    const { toast } = await import('react-toastify');
+    const onClick = vi.fn();
+    toastWarning({ title: 'Held', msg: 'Needs your OK', action: { label: 'Do it', onClick } });
+    const options = mocks.warning.mock.calls[0][1];
+    expect(options).toMatchObject({ autoClose: false, closeOnClick: false, role: 'alert' });
+    const body = mocks.warning.mock.calls[0][0] as {
+      props: { actions?: { props: { children: unknown; onClick: () => void } } };
+    };
+    expect(body.props.actions?.props.children).toBe('Do it');
+    body.props.actions?.props.onClick();
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(toast.dismiss).toHaveBeenCalledWith(options.toastId);
+
+    // A plain warning still expires.
+    toastWarning({ title: 'Careful', msg: 'short' });
+    expect(mocks.warning.mock.calls[1][1]).toMatchObject({ autoClose: 5000 });
+  });
+
   it('lets a warning show its whole sentence', () => {
     toastWarning({ title: 'Message not sent', msg: 'a long sentence', clampMessage: false });
     const body = mocks.warning.mock.calls[0][0] as { props: { clampMessage?: boolean } };

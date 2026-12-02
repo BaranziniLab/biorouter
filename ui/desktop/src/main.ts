@@ -207,6 +207,7 @@ import {
   SPAWN_ENV,
 } from './utils/dependencyChecker';
 import {
+  acceptUnpinnedExtensionUpdate,
   runExtensionUpdateCheck,
   setExtensionUpdateHost,
   type PackageUpdateHost,
@@ -1593,11 +1594,22 @@ setExtensionUpdateHost(() => {
       return data.installed;
     },
     async update(bytes, input) {
-      await postPackageBytes(client, '/headless/brxt/upload-update', bytes, input, {
+      // `input` carries `acceptUnpinned` only when a person accepted a held update (OP-P0-11).
+      const result = await postPackageBytes(client, '/headless/brxt/upload-update', bytes, input, {
         'X-User-Action': proof,
       });
+      // OP-P0-11: the new bundle shipped no uv.lock, so the daemon resolved its packages during
+      // the update. The updater says so in its notice.
+      return { dependenciesUnpinned: result.dependenciesUnpinned === true };
     },
   };
+});
+
+// OP-P0-11: the person's answer to a held update notice. The updater keeps what it held; the
+// renderer names it and nothing else.
+ipcMain.handle('extension-update:accept-unpinned', async (_event, heldId: unknown) => {
+  if (typeof heldId !== 'string') return { error: 'No held update was named.' };
+  return acceptUnpinnedExtensionUpdate(heldId);
 });
 
 /**
@@ -7710,7 +7722,14 @@ async function postPackageBytes(
   headers: Record<string, string> = {}
 ) {
   const { data } = await client.post<
-    { 200: { success?: boolean; error?: string; enrolled?: boolean } },
+    {
+      200: {
+        success?: boolean;
+        error?: string;
+        enrolled?: boolean;
+        dependenciesUnpinned?: boolean;
+      };
+    },
     unknown,
     true
   >({
@@ -8825,8 +8844,12 @@ function buildApplicationMenu() {
               },
               {
                 label: 'Check for Dependencies…',
-                click() {
-                  triggerDependencyCheck();
+                click(_item, browserWindow) {
+                  const target =
+                    browserWindow instanceof BrowserWindow
+                      ? browserWindow
+                      : BrowserWindow.getFocusedWindow();
+                  if (target) void triggerDependencyCheck(target);
                 },
               },
               {

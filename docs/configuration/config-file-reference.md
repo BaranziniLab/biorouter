@@ -41,8 +41,8 @@ Set these at the root level of `config.yaml`.
 | `BIOROUTER_CLI_SHOW_COST` | Show estimated cost for token use in the CLI | true/false | false | No |
 | `BIOROUTER_ALLOWLIST` | URL for allowed extensions | Valid URL | None | No |
 | `BIOROUTER_WORKFLOW_GITHUB_REPO` | GitHub repository for workflows | Format: `"org/repo"` | None | No |
-| `BIOROUTER_AUTO_COMPACT_THRESHOLD` | Percentage threshold at which biorouter automatically summarizes your session | Float between 0.0 and 1.0 (disabled at 0.0) | 0.8 | No |
-| `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` | Token count at which a session is summarized whatever the window size; the trigger is the lower of this and the threshold | Whole number of tokens; 0 removes the ceiling | 200000 | No |
+| `BIOROUTER_AUTO_COMPACT_THRESHOLD` | Default share of the model's context window at which chats summarize earlier messages | Float between 0.0 and 1.0 (disabled at 0.0) | 0.8 | No |
+| `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` | Optional token ceiling. When configured, the trigger is the lower of this count and the chat's threshold | Whole number of tokens. `0` removes the ceiling | Unset | No |
 | `BIOROUTER_LARGE_RESPONSE_TOKENS` | Largest tool result kept in the chat. A larger result is saved to a file under `.biorouter/tool-output/` in the working directory and replaced by a preview and the file's path | Whole number of tokens | 10000 | No |
 | `BIOROUTER_LARGE_RESPONSE_PREVIEW_TOKENS` | How much of a saved tool result stays in the chat as a head and tail preview | Whole number of tokens, below the limit above | 2000 | No |
 | `BIOROUTER_STATUS_CHECK_MIN_INTERVAL_SECONDS` | Shortest time between two identical status checks of a job that is still running. A check made sooner is held until the interval has passed (at most 120 seconds, and Stop ends the hold), never refused; a longer interval the job itself asks for wins. See [Waiting on jobs](../agent-loop/waiting-on-jobs.md) | Whole seconds; 0 turns the hold off | 30 | No |

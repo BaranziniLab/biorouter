@@ -2678,10 +2678,18 @@ impl ExtensionManager {
                         // Check for malicious packages before launching the process
                         extension_malware_check::deny_if_malicious_cmd_args(cmd, args).await?;
 
+                        // OP-P0-11: an installed bundle starts as `uv run --frozen`,
+                        // so a start never resolves packages, and one whose folder
+                        // holds no `uv.lock` is not started at all
+                        // (`extension_install::pinning`). Every other entry starts
+                        // exactly as written.
+                        let args = crate::extension_install::pinning::launch_args(cmd, args)
+                            .map_err(ExtensionError::SetupError)?;
+
                         let cmd = resolve_command(cmd);
 
                         let command = Command::new(cmd).configure(|command| {
-                            command.args(args).envs(all_envs);
+                            command.args(&args).envs(all_envs);
                         });
 
                         let client = child_process_client(
@@ -3976,6 +3984,18 @@ impl ExtensionManager {
         let keys: Vec<String> = extensions.keys().cloned().collect();
         let name = Self::resolve_extension_key(&keys, prefixed_name)?;
         let extension = extensions.get(name)?;
+        if super::session_confirmation::SESSION_APPROVAL_DISPATCH
+            .try_with(|()| ())
+            .is_ok()
+            && !(prefixed_name == super::session_confirmation::SKILL_SEARCH_TOOL
+                && extension.trusted_bundled
+                && resolve_bundled_extension("skills").is_some_and(|target| {
+                    target.key() == name && target.matches_config(&extension.config)
+                })
+                && extension.config.is_tool_available("searchSkills"))
+        {
+            return None;
+        }
         Some((
             name.to_string(),
             extension.get_client(),
@@ -6357,6 +6377,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_approved_skill_search_rechecks_the_resolved_extension() {
+        use crate::agents::session_confirmation::{SESSION_APPROVAL_DISPATCH, SKILL_SEARCH_TOOL};
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
+        let target = resolve_bundled_extension("skills").unwrap();
+        let config = ExtensionConfig::Platform {
+            name: "skills".into(),
+            description: "Fixture Skills".into(),
+            bundled: Some(true),
+            available_tools: vec!["searchSkills".into()],
+        };
+        manager
+            .add_client(
+                target.key(),
+                config.clone(),
+                Arc::new(MockClient {}),
+                None,
+                None,
+            )
+            .await;
+        manager
+            .extensions
+            .lock()
+            .await
+            .get_mut(&target.key())
+            .unwrap()
+            .trusted_bundled = true;
+        assert!(
+            manager
+                .is_bundled_target_tool_available(&target, "searchSkills")
+                .await
+        );
+        assert!(SESSION_APPROVAL_DISPATCH
+            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .await
+            .is_some());
+
+        manager
+            .add_client(target.key(), config, Arc::new(MockClient {}), None, None)
+            .await;
+        assert!(manager
+            .get_client_for_tool(SKILL_SEARCH_TOOL)
+            .await
+            .is_some());
+        assert!(SESSION_APPROVAL_DISPATCH
+            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .await
+            .is_none());
+    }
+
+    #[tokio::test]
     async fn an_unbound_current_endpoint_only_dispatches_its_declared_tool_prefix() {
         let temp_dir = tempfile::tempdir().unwrap();
         let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
@@ -6455,6 +6527,49 @@ mod tests {
             em.list_extensions().await.unwrap(),
             vec!["gptr".to_string()]
         );
+    }
+
+    /// OP-P0-11. An installed bundle starts as `uv run --frozen`, so a start
+    /// never resolves packages. One whose install folder holds no `uv.lock`
+    /// would have to resolve them, so it is refused before anything is spawned,
+    /// with a message that says why and how to pin them again.
+    #[tokio::test]
+    async fn an_installed_bundle_without_a_lock_is_refused_before_it_starts() {
+        let name = format!("oppinning{}", uuid::Uuid::new_v4().simple());
+        let dir = crate::extension_install::brxt::extensions_root().join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let em = Arc::new(ExtensionManager::new_without_provider(
+            temp_dir.path().to_path_buf(),
+        ));
+
+        let added = em
+            .add_extension(ExtensionConfig::Stdio {
+                name: name.clone(),
+                description: "installed bundle".to_string(),
+                cmd: "uv".to_string(),
+                args: vec![
+                    "run".to_string(),
+                    "--directory".to_string(),
+                    dir.display().to_string(),
+                    name.clone(),
+                ],
+                envs: crate::agents::extension::Envs::default(),
+                env_keys: vec![],
+                timeout: Some(30),
+                bundled: None,
+                available_tools: vec![],
+            })
+            .await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let error = added
+            .expect_err("a bundle with no lock was started")
+            .to_string();
+        assert!(error.contains("has no uv.lock"), "{error}");
+        assert!(error.contains("Update or reinstall"), "{error}");
+        assert!(em.list_extensions().await.unwrap().is_empty());
     }
 
     /// What a chat ended with: each map key and the config loaded under it.

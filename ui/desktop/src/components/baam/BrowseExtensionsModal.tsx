@@ -148,6 +148,7 @@ export default function BrowseExtensionsModal({
               expectedExtension: pending.entry.extension_name,
             }),
           },
+          credit: registryCredit(credits, 'extensions', pending.entry.id),
           entry: {
             name: pending.entry.name,
             organization: pending.entry.organization,

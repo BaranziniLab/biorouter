@@ -231,6 +231,7 @@
 //! | `POST /sessions/{session_id}/edit_message`, `editType: edit` | Truncates the chat in place. (`diverge` keeps DR-19's stricter proof gate.) |
 //! | `GET /sessions/{session_id}/extensions` · `usage` | The chat's extensions by name (M2's sibling); its usage, whose 200/404 was an existence oracle. |
 //! | `GET|PUT /sessions/{session_id}/usage-limit` | The chat's usage limit and what it used (`routes::usage_limit`, through its own `reach_chat`). The PUT also takes the user-action proof on a daemon that holds a key, so a model cannot lift its own limit, and refuses a subagent's chat, which is held to its parent's limit. |
+//! | `GET|PUT /sessions/{session_id}/compaction` | Reads the chat's auto-compaction preference after session reach and checks it again in an identity-bound snapshot. The PUT requires session reach, user-action proof, and the issued chat incarnation. Only the matching stored chat can be updated, and writes to subagent chats are refused. |
 //! | `GET /agent/tools` | QA M2: a private chat's private-connector tool names, handed to a secret-only caller while `add_extension` on the same chat refused. Like the `callable_tool_count` row above it mints an agent for the chat, so the gate runs first. The empty `session_id` of the settings page names no chat and is not gated. |
 //! | `POST /workflows/create` | Loads the chat's whole transcript and returns what a model makes of it. |
 //! | `POST /skills/session` | Writes a skill's instructions into the chat's next turn. |
@@ -4672,6 +4673,7 @@ mod bypass_tests {
             ("GET", format!("/sessions/{id}/extensions"), None),
             ("GET", format!("/sessions/{id}/usage"), None),
             ("GET", format!("/sessions/{id}/usage-limit"), None),
+            ("GET", format!("/sessions/{id}/compaction"), None),
             ("GET", format!("/sessions/{id}/subagents"), None),
             // Decision models: the log holds what was sent, and the settings
             // choose which model reads the chat. `routes::decisions`' own tests
@@ -4711,6 +4713,11 @@ mod bypass_tests {
                 "PUT",
                 format!("/sessions/{id}/usage-limit"),
                 Some(serde_json::json!({ "mode": "unlimited" })),
+            ),
+            (
+                "PUT",
+                format!("/sessions/{id}/compaction"),
+                Some(serde_json::json!({ "threshold": 0.6 })),
             ),
             (
                 "PUT",
@@ -5018,6 +5025,7 @@ mod bypass_tests {
             ("GET", format!("/sessions/{id}/extensions"), StatusCode::OK),
             ("GET", format!("/sessions/{id}/usage"), StatusCode::OK),
             ("GET", format!("/sessions/{id}/usage-limit"), StatusCode::OK),
+            ("GET", format!("/sessions/{id}/compaction"), StatusCode::OK),
             ("DELETE", format!("/sessions/{id}"), StatusCode::OK),
         ] {
             let (status, body) = call(state.clone(), method, &uri, None, &[]).await;

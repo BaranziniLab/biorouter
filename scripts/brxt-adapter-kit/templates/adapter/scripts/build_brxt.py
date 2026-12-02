@@ -2,9 +2,9 @@
 
 Writes dist/<id>.brxt, dist/<id>-X.Y.Z.brxt (the same bytes) and dist/SHA256SUMS.
 
-    uv run python scripts/build_brxt.py                  # check and build
-    uv run python scripts/build_brxt.py --check          # check only
-    uv run python scripts/build_brxt.py --previous old.brxt
+    uv run --frozen python scripts/build_brxt.py                  # check and build
+    uv run --frozen python scripts/build_brxt.py --check          # check only
+    uv run --frozen python scripts/build_brxt.py --previous old.brxt
 
 It refuses unless:
 

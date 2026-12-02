@@ -236,7 +236,14 @@ describe('extension updater with pre-existing links', () => {
         notify: (event) => events.push({ ...event }),
         async inventory() {
           return [
-            { manifest: fixture.manifest, folderName: fixture.name, hasRenamedSibling: false },
+            {
+              manifest: fixture.manifest,
+              folderName: fixture.name,
+              hasRenamedSibling: false,
+              // OP-P0-11: not pinned by a shipped uv.lock, so this lockless
+              // bundle reaches the daemon's own checks rather than being held.
+              dependenciesPinned: false,
+            },
           ];
         },
         update,

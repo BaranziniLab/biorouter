@@ -51,6 +51,7 @@ use super::brxt::{
 };
 use super::claim::{self, ClaimSource, InstallClaim};
 use super::credentials::{request_credentials, CredentialSpec, DEFAULT_CREDENTIAL_TTL};
+use super::pinning::{record_installed_lock, BundleLock, UNPINNED_NOTICE};
 
 /// Where the bundle comes from.
 #[derive(Debug, Clone)]
@@ -152,6 +153,11 @@ pub struct InstallReport {
     /// install half-failed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub operator_pinned_off: bool,
+    /// The bundle shipped no `uv.lock`, so its Python packages were resolved
+    /// during install from its `pyproject.toml` ranges rather than pinned by its
+    /// author (OP-P0-11, [`UNPINNED_NOTICE`]). Absent when the lock was shipped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dependencies_unpinned: bool,
 }
 
 impl InstallReport {
@@ -167,6 +173,7 @@ impl InstallReport {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            dependencies_unpinned: false,
         }
     }
 }
@@ -195,6 +202,10 @@ pub struct ExtensionInstallTransaction {
     /// Read only by [`ExtensionInstallTransaction::report`], so the report's
     /// `enabled` is the value on disk rather than a second guess at it.
     registered_enabled: Option<bool>,
+    /// Whether the bundle this run built shipped its `uv.lock` (OP-P0-11), or
+    /// `None` until the environment was built. Read only by
+    /// [`ExtensionInstallTransaction::report`].
+    bundle_lock: Option<BundleLock>,
     manager: Option<std::sync::Weak<ExtensionManager>>,
     /// Asked with the extension's REAL name — the one in the downloaded
     /// bundle's manifest — immediately before the attach. `Some(reason)` blocks
@@ -346,6 +357,7 @@ impl ExtensionInstallTransaction {
             enable: true,
             operator_switch: None,
             registered_enabled: None,
+            bundle_lock: None,
             manager: None,
             attach_guard: None,
             expected_extension: None,
@@ -419,12 +431,9 @@ impl ExtensionInstallTransaction {
         mut policy: CredentialPolicy,
         cancel: Option<&CancellationToken>,
     ) -> InstallReport {
-        self.run_with_source(
-            None,
-            &mut policy,
-            cancel,
-            |dir| async move { run_uv_sync(&dir) },
-        )
+        self.run_with_source(None, &mut policy, cancel, |dir, lock| async move {
+            run_uv_sync(&dir, lock)
+        })
         .await
     }
 
@@ -432,7 +441,7 @@ impl ExtensionInstallTransaction {
     /// temporary upload. A missing value or a failed save restores the previous package.
     pub async fn run_reviewed_file<F, Fut>(mut self, file: PathBuf, build: F) -> InstallReport
     where
-        F: FnOnce(PathBuf) -> Fut,
+        F: FnOnce(PathBuf, BundleLock) -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         self.run_with_source(Some(file), &mut CredentialPolicy::Refuse, None, build)
@@ -447,7 +456,7 @@ impl ExtensionInstallTransaction {
         build: F,
     ) -> InstallReport
     where
-        F: FnOnce(PathBuf) -> Fut,
+        F: FnOnce(PathBuf, BundleLock) -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         match self.run_inner(reviewed, policy, cancel, build).await {
@@ -470,7 +479,7 @@ impl ExtensionInstallTransaction {
         build: F,
     ) -> anyhow::Result<InstallReport>
     where
-        F: FnOnce(PathBuf) -> Fut,
+        F: FnOnce(PathBuf, BundleLock) -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         let interactive = reviewed.is_some();
@@ -525,8 +534,13 @@ impl ExtensionInstallTransaction {
             existed_before: existed,
         };
         self.stage_package(&bundle, &ctx, &root)?;
-        build(install_dir.clone()).await?;
+        // OP-P0-11: whether the bundle ships its lock decides `--locked`, read
+        // off the archive just written rather than the folder, which may hold
+        // an earlier version's `uv.lock`.
+        let lock = bundle.lock();
+        build(install_dir.clone(), lock).await?;
         self.verify_package_lease()?;
+        self.keep_bundle_lock(&install_dir, lock, &manifest.name)?;
 
         // ── credentials ───────────────────────────────────────────────────
         let mut values = previous
@@ -665,6 +679,27 @@ impl ExtensionInstallTransaction {
             self.undo.previous_install = Some(backup);
         }
         bundle.extract_to(ctx.install_dir)
+    }
+
+    /// Records whether the bundle shipped its `uv.lock` and keeps it for the
+    /// report (OP-P0-11).
+    fn keep_bundle_lock(
+        &mut self,
+        install_dir: &Path,
+        lock: BundleLock,
+        extension: &str,
+    ) -> anyhow::Result<()> {
+        // What a later background update reads to tell a pinned install from
+        // one whose packages were resolved (`pinning::installed_packages_pinned`).
+        // A failure rolls the folder back with the rest of the install.
+        record_installed_lock(install_dir, lock).map_err(|error| {
+            anyhow::anyhow!("Could not record whether the bundle shipped its uv.lock: {error}")
+        })?;
+        self.bundle_lock = Some(lock);
+        if lock.is_missing() {
+            warn!(extension = %extension, "{UNPINNED_NOTICE}");
+        }
+        Ok(())
     }
 
     fn verify_package_lease(&self) -> anyhow::Result<()> {
@@ -1120,6 +1155,7 @@ impl ExtensionInstallTransaction {
             configured_keys: configured_keys.to_vec(),
             skills: skills.to_vec(),
             operator_pinned_off: pinned_off,
+            dependencies_unpinned: self.bundle_lock.is_some_and(BundleLock::is_missing),
         }
     }
 }
@@ -1561,6 +1597,7 @@ mod tests {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            dependencies_unpinned: false,
         };
         let json = serde_json::to_string(&report).unwrap();
         assert!(json.contains("SPOKEAGENT_PASSCODE"));

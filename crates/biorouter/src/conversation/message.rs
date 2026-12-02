@@ -120,6 +120,8 @@ pub struct ToolConfirmationRequest {
 pub enum ActionRequiredData {
     #[serde(rename_all = "camelCase")]
     ToolConfirmation {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_approval_token: Option<String>,
         id: String,
         tool_name: String,
         arguments: JsonObject,
@@ -517,6 +519,7 @@ impl MessageContent {
     ) -> Self {
         MessageContent::ActionRequired(ActionRequired {
             data: ActionRequiredData::ToolConfirmation {
+                session_approval_token: None,
                 id: id.into(),
                 tool_name,
                 arguments,

@@ -237,16 +237,21 @@ windows-gnu, and `no-ai-coauthor` as before.
   merge can join a gate's `needs` instead.
 - vitest commands are read by `ui/desktop/src/test/vitestIsolation.test.ts`, which hands each one
   to vitest's own parser, so write literal flags (`--shard=2/3`), not `${{ }}` expressions.
-- Every workflow holds a top-level `permissions:` block that writes nothing, because this
-  repository's default token can write to every scope. A job that writes (a release, a Pages
-  deploy) names the scope in its own `permissions:` block, as `deploy` in `deploy-landing.yml`
-  and `windows-runtime` in `release-artifact-smoke.yml` do.
+- Every workflow holds a top-level `permissions:` block that writes nothing. The repository's
+  default workflow token has been read-only since 2026-11-30, but that is a repository setting,
+  not part of the tree, so the block is what keeps each workflow least privilege. A job that
+  writes (a release, a Pages deploy) names the scope in its own `permissions:` block, as
+  `deploy` in `deploy-landing.yml` and `windows-runtime` in `release-artifact-smoke.yml` do.
 - Every action is named by its full commit SHA with the release it carries,
   `uses: actions/checkout@<40-character SHA> # v4.4.0`, and so are the BRXT adapter kit's
   workflow templates. Resolve the SHA from the tag with `gh api` (a tag can point at a tag
   object; follow it to the commit), never from memory. `scripts/check-workflow-hardening.py`
   enforces both rules in `guards` and in `just check-everything`, and its `--self-test` shows
   each rule refusing what it should.
+- Dependabot (`.github/dependabot.yml`) checks the pinned actions weekly and opens one grouped
+  pull request that moves each SHA and its `# vX.Y.Z` comment together, with at most two open at
+  a time. It scans `.github/workflows`, not the composite actions under `.github/actions` or the
+  BRXT adapter kit's templates, so a pin there still moves by hand.
 
 ## Related documentation
 

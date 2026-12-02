@@ -65,6 +65,16 @@ let fakeHome: string;
 
 const sentEvents: Array<Record<string, unknown>> = [];
 
+/** What the fixture daemon was asked to update, in order (OP-P0-11). */
+const updateInputs: Array<Record<string, unknown>> = [];
+
+/**
+ * How the fixture daemon's inventory reports `dependenciesPinned` (OP-P0-11):
+ * read off the folder the way the daemon does, or left out, as an older daemon
+ * leaves it.
+ */
+const inventoryPinning = { mode: 'folder' as 'folder' | 'absent' };
+
 vi.mock('electron', () => ({
   BrowserWindow: {
     getAllWindows: () => [
@@ -132,7 +142,10 @@ const IS_WINDOWS = process.platform === 'win32';
  * before any test could move it — so a static import here would let the broken
  * implementation pass the redirect tests by accident.
  */
-async function loadUpdater() {
+async function loadUpdater(
+  /** What the fixture daemon answers to an update it committed (OP-P0-11). */
+  updateResult?: { dependenciesUnpinned?: boolean }
+) {
   vi.resetModules();
   const updater = await import('./extensionUpdater');
   const { biorouterExtensionsDir } = await import('./biorouterPaths');
@@ -158,11 +171,21 @@ async function loadUpdater() {
           hasRenamedSibling:
             isRenamedAway(entry.name) &&
             entries.some((other) => other.name.toLowerCase() === currentExtensionKey(entry.name)),
+          // The daemon's answer: a `uv.lock` its bundle shipped, and no record
+          // of an install whose packages were resolved instead.
+          ...(inventoryPinning.mode === 'folder'
+            ? {
+                dependenciesPinned:
+                  existsSync(path.join(root, entry.name, 'uv.lock')) &&
+                  !existsSync(path.join(root, entry.name, '.biorouter-unpinned')),
+              }
+            : {}),
         });
       }
       return rows;
     },
     async update(bytes, input) {
+      updateInputs.push({ ...input });
       const dir = path.join(biorouterExtensionsDir(), input.folderName);
       const backup = await fs.mkdtemp(path.join(path.dirname(dir), '.fixture-backup-'));
       const copy = path.join(backup, 'package');
@@ -192,6 +215,7 @@ async function loadUpdater() {
       } finally {
         await fs.rm(backup, { recursive: true, force: true });
       }
+      return updateResult;
     },
   }));
   return { ...updater, biorouterExtensionsDir };
@@ -239,6 +263,8 @@ function restoreEnv(name: string, value: string | undefined) {
 beforeEach(async () => {
   immediateFilesystem.enabled = false;
   sentEvents.length = 0;
+  updateInputs.length = 0;
+  inventoryPinning.mode = 'folder';
   bundledRegistry.extensions.length = 0;
   vi.mocked(runProbe).mockReset().mockRejectedValue(new Error('unexpected dependency probe'));
   delete process.env.BIOROUTER_PATH_ROOT;
@@ -297,10 +323,16 @@ describe('extension update commit reporting and rollback', () => {
     return { name, dir, manifest };
   }
 
-  function bundle(manifest: Record<string, unknown>, partialExtraction = false, version = '2.0.0') {
+  function bundle(
+    manifest: Record<string, unknown>,
+    partialExtraction = false,
+    version = '2.0.0',
+    shipsLock = false
+  ) {
     const zip = new AdmZip();
     zip.addFile('manifest.json', Buffer.from(JSON.stringify({ ...manifest, version })));
     zip.addFile('main.py', Buffer.from(`replacement version ${version.split('.')[0]}\n`));
+    if (shipsLock) zip.addFile('uv.lock', Buffer.from('version = 1\n'));
     if (partialExtraction) {
       zip.addFile('z-conflict', Buffer.from('file blocks a later parent directory'));
       zip.addFile('z-conflict/child', Buffer.from('cannot extract'));
@@ -310,9 +342,12 @@ describe('extension update commit reporting and rollback', () => {
 
   function releases(
     packages: Array<{ name: string; manifest: Record<string, unknown> }>,
-    partial = false
+    partial = false,
+    shipsLock = false
   ) {
-    const downloads = new Map(packages.map((pkg) => [pkg.name, bundle(pkg.manifest, partial)]));
+    const downloads = new Map(
+      packages.map((pkg) => [pkg.name, bundle(pkg.manifest, partial, '2.0.0', shipsLock)])
+    );
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL | Request) => {
@@ -406,6 +441,175 @@ describe('extension update commit reporting and rollback', () => {
     expect(runProbe).not.toHaveBeenCalled();
     expect(await packageBytes(pkg.dir)).toEqual(before);
     expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 0 });
+  });
+
+  /**
+   * OP-P0-11. The daemon builds an update whose new bundle ships no `uv.lock` by
+   * resolving its packages during the update, and says so in its response. The
+   * updater carries that to the window, so the update notice can say it too.
+   */
+  it('carries an update whose new bundle shipped no lock file to the report', async () => {
+    const pkg = await installedPackage('op-unpinned-update');
+    releases([pkg]);
+    vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+    const { runExtensionUpdateCheck } = await loadUpdater({ dependenciesUnpinned: true });
+
+    await runExtensionUpdateCheck();
+
+    expect(sentEvents).toContainEqual(
+      expect.objectContaining({ type: 'update-done', ext: pkg.name, dependenciesUnpinned: true })
+    );
+    expect(sentEvents[sentEvents.length - 1]).toEqual({
+      type: 'all-done',
+      updatedCount: 1,
+      unpinned: [pkg.manifest.display_name],
+    });
+  });
+
+  it('says nothing about lock files when the new bundle shipped one', async () => {
+    const pkg = await installedPackage('op-pinned-update');
+    releases([pkg]);
+    vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+    const { runExtensionUpdateCheck } = await loadUpdater({ dependenciesUnpinned: false });
+
+    await runExtensionUpdateCheck();
+
+    const done = sentEvents.find((event) => event.type === 'update-done');
+    expect(done).toBeDefined();
+    expect(done).not.toHaveProperty('dependenciesUnpinned');
+    expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 1 });
+  });
+
+  /**
+   * OP-P0-11, review round 2. The background updater runs with nobody present,
+   * so it never turns an install whose packages are pinned by the lock its
+   * author shipped into one whose packages are resolved during the update. It
+   * holds that release, changes nothing, and says why; a person accepts it with
+   * one action, which is the only way such an update is sent.
+   */
+  describe('an update that would unpin a pinned install', () => {
+    async function pinnedPackage(name: string) {
+      const pkg = await installedPackage(name);
+      await fs.writeFile(path.join(pkg.dir, 'uv.lock'), 'version = 1\n');
+      return pkg;
+    }
+
+    it('is held, changes nothing, and is said', async () => {
+      const pkg = await pinnedPackage('op-held-update');
+      const before = await packageBytes(pkg.dir);
+      releases([pkg]);
+      vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+      const { runExtensionUpdateCheck } = await loadUpdater({ dependenciesUnpinned: true });
+
+      await runExtensionUpdateCheck();
+
+      expect(updateInputs).toEqual([]);
+      expect(runProbe).not.toHaveBeenCalled();
+      expect(await packageBytes(pkg.dir)).toEqual(before);
+      const held = sentEvents.find((event) => event.type === 'update-held');
+      expect(held).toMatchObject({
+        type: 'update-held',
+        ext: pkg.name,
+        displayName: pkg.manifest.display_name,
+        from: '1.0.0',
+        to: '2.0.0',
+      });
+      expect(typeof held?.heldId).toBe('string');
+      expect(sentEvents.filter((event) => event.type === 'update-error')).toEqual([]);
+      expect(sentEvents.filter((event) => event.type === 'update-done')).toEqual([]);
+      expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 0 });
+    });
+
+    it('is sent, saying so, only when a person accepts it', async () => {
+      const pkg = await pinnedPackage('op-accepted-update');
+      releases([pkg]);
+      vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+      const { runExtensionUpdateCheck, acceptUnpinnedExtensionUpdate } = await loadUpdater({
+        dependenciesUnpinned: true,
+      });
+      await runExtensionUpdateCheck();
+      const held = sentEvents.find((event) => event.type === 'update-held');
+      sentEvents.length = 0;
+
+      expect(await acceptUnpinnedExtensionUpdate(String(held?.heldId))).toEqual({ ok: true });
+
+      expect(updateInputs).toEqual([
+        expect.objectContaining({ folderName: pkg.name, version: '2.0.0', acceptUnpinned: true }),
+      ]);
+      expect(sentEvents).toContainEqual(
+        expect.objectContaining({ type: 'update-done', ext: pkg.name, dependenciesUnpinned: true })
+      );
+      expect(sentEvents[sentEvents.length - 1]).toEqual({
+        type: 'all-done',
+        updatedCount: 1,
+        unpinned: [pkg.manifest.display_name],
+      });
+      expect(await fs.readFile(path.join(pkg.dir, 'main.py'), 'utf8')).toBe(
+        'replacement version 2\n'
+      );
+
+      // One acceptance, one update: the same held release is not sent twice.
+      expect(await acceptUnpinnedExtensionUpdate(String(held?.heldId))).toEqual({
+        error: expect.stringContaining('no longer waiting'),
+      });
+      expect(updateInputs).toHaveLength(1);
+    });
+
+    it('refuses an acceptance it never offered', async () => {
+      const { acceptUnpinnedExtensionUpdate } = await loadUpdater();
+      expect(await acceptUnpinnedExtensionUpdate('not-a-held-update')).toEqual({
+        error: expect.stringContaining('no longer waiting'),
+      });
+      expect(updateInputs).toEqual([]);
+    });
+
+    it('is held when the daemon does not say whether the install is pinned', async () => {
+      const pkg = await installedPackage('op-unknown-pinning');
+      releases([pkg]);
+      inventoryPinning.mode = 'absent';
+      vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+      const { runExtensionUpdateCheck } = await loadUpdater();
+
+      await runExtensionUpdateCheck();
+
+      expect(updateInputs).toEqual([]);
+      expect(sentEvents).toContainEqual(
+        expect.objectContaining({ type: 'update-held', ext: pkg.name })
+      );
+    });
+
+    it('is applied as before when the new bundle ships its lock', async () => {
+      const pkg = await pinnedPackage('op-pinned-to-pinned');
+      releases([pkg], false, true);
+      vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+      const { runExtensionUpdateCheck } = await loadUpdater({ dependenciesUnpinned: false });
+
+      await runExtensionUpdateCheck();
+
+      expect(updateInputs).toEqual([expect.objectContaining({ folderName: pkg.name })]);
+      expect(updateInputs[0]).not.toHaveProperty('acceptUnpinned');
+      expect(sentEvents.filter((event) => event.type === 'update-held')).toEqual([]);
+      expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 1 });
+    });
+
+    it('is applied as before when the install was already unpinned', async () => {
+      const pkg = await pinnedPackage('op-unpinned-to-unpinned');
+      await fs.writeFile(path.join(pkg.dir, '.biorouter-unpinned'), 'resolved during install\n');
+      releases([pkg]);
+      vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+      const { runExtensionUpdateCheck } = await loadUpdater({ dependenciesUnpinned: true });
+
+      await runExtensionUpdateCheck();
+
+      expect(updateInputs).toEqual([expect.objectContaining({ folderName: pkg.name })]);
+      expect(updateInputs[0]).not.toHaveProperty('acceptUnpinned');
+      expect(sentEvents.filter((event) => event.type === 'update-held')).toEqual([]);
+      expect(sentEvents[sentEvents.length - 1]).toEqual({
+        type: 'all-done',
+        updatedCount: 1,
+        unpinned: [pkg.manifest.display_name],
+      });
+    });
   });
 
   it('counts only the committed package in a mixed success and failure check', async () => {
@@ -1258,7 +1462,14 @@ describe('which release the updater installs, and what it checks first', () => {
       id: 'selected-fixture',
       notify,
       inventory: async () => [
-        { folderName: 'remote-notes', manifest: daemonManifest, hasRenamedSibling: false },
+        {
+          folderName: 'remote-notes',
+          manifest: daemonManifest,
+          hasRenamedSibling: false,
+          // OP-P0-11: installed from a bundle that shipped no uv.lock, so an
+          // update without one is not held.
+          dependenciesPinned: false,
+        },
       ],
       update,
     }));

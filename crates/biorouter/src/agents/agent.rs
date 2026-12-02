@@ -59,7 +59,7 @@ use crate::config::permission::PermissionManager;
 use crate::config::{BioRouterMode, Config};
 use crate::context_mgmt::{
     check_if_compaction_needed, compact_messages, compact_messages_with_recovery,
-    overflow_recovery_for_attempt, DEFAULT_COMPACTION_THRESHOLD,
+    overflow_recovery_for_attempt, session_auto_compact_threshold,
 };
 use crate::conversation::message::{
     new_message_id, ActionRequiredData, Message, MessageContent, ProvenanceKind, ProviderMetadata,
@@ -2451,10 +2451,7 @@ pub(crate) fn is_parking_workspace_tool(name: &str) -> bool {
 /// whichever bound fired, the share of the window
 /// (`BIOROUTER_AUTO_COMPACT_THRESHOLD`) or the token ceiling
 /// (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`) a large window compacts at first.
-fn auto_compaction_notice(provider: &dyn Provider) -> String {
-    let threshold = Config::global()
-        .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-        .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
+fn auto_compaction_notice(provider: &dyn Provider, threshold: f64) -> String {
     crate::context_mgmt::auto_compact_notice(
         provider.get_model_config().context_limit(),
         threshold,
@@ -5326,6 +5323,11 @@ const SPAWN_WAITS_FOR_NEXT_TURN: &str =
      switch applies from the next message. A subagent cannot be started until then. Do \
      not retry in this turn; finish without it, or tell the person.";
 
+pub(super) struct PendingConfirmation {
+    pub(super) token: uuid::Uuid,
+    pub(super) sender: oneshot::Sender<PermissionConfirmation>,
+}
+
 /// The main biorouter Agent
 pub struct Agent {
     pub(super) provider: SharedProvider,
@@ -5399,8 +5401,9 @@ pub struct Agent {
     /// `/action-required` POST can no longer resolve a *different* pending
     /// request, and [`Agent::handle_confirmation`] can tell its caller whether
     /// the id was still live — which is what makes the route idempotent.
-    pub(super) pending_confirmations:
-        Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<PermissionConfirmation>>>>,
+    pub(super) pending_confirmations: Arc<std::sync::Mutex<HashMap<String, PendingConfirmation>>>,
+    pub(super) session_confirmations:
+        std::sync::Mutex<super::session_confirmation::SessionConfirmations>,
     pub(super) tool_result_tx: mpsc::Sender<(String, ToolResult<CallToolResult>)>,
     pub(super) tool_result_rx: ToolResultReceiver,
 
@@ -6243,7 +6246,7 @@ async fn run_background_compaction(
     hooks_manager: Arc<crate::hooks::HooksManager>,
     session_config: SessionConfig,
     working_dir: std::path::PathBuf,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(String, Vec<Tool>)>,
     can_read_saved_output: bool,
 ) {
@@ -6355,7 +6358,7 @@ async fn compaction_due(
     provider: &dyn Provider,
     session_manager: &SessionManager,
     session_id: &str,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(&str, &[Tool])>,
 ) -> bool {
     let Ok(session) = session_manager.get_session(session_id, true).await else {
@@ -6368,7 +6371,7 @@ async fn compaction_due(
     crate::context_mgmt::check_if_compaction_needed(
         provider,
         &conversation,
-        Some(threshold),
+        threshold,
         &session,
         fixed_prompt,
     )
@@ -6843,6 +6846,7 @@ impl Agent {
             frontend_instructions: Mutex::new(None),
             prompt_manager: Mutex::new(PromptManager::new()),
             pending_confirmations: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            session_confirmations: Default::default(),
             tool_result_tx: tool_tx,
             tool_result_rx: Arc::new(Mutex::new(tool_rx)),
             retry_manager: RetryManager::new(),
@@ -9840,9 +9844,6 @@ impl Agent {
         let settled = Arc::clone(&self.eager_compaction_settled);
         let session_config = session_config.clone();
         let working_dir = working_dir.to_path_buf();
-        let threshold = Config::global()
-            .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-            .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
         let session_id = session_config.id.clone();
         // Owned only now, past every early return: a skipped spawn copies nothing.
         let fixed_prompt =
@@ -9865,7 +9866,7 @@ impl Agent {
                 hooks_manager,
                 session_config,
                 working_dir,
-                threshold,
+                None,
                 fixed_prompt,
                 can_read_saved_output,
             )
@@ -12601,20 +12602,30 @@ impl Agent {
     /// Register a pending tool-permission prompt and get the receiver the loop
     /// parks on. Called *before* the confirmation message is yielded so a client
     /// that answers instantly still finds a live sender (BR-62).
-    pub(super) fn register_confirmation(
+    #[cfg(test)]
+    fn register_confirmation(&self, request_id: &str) -> oneshot::Receiver<PermissionConfirmation> {
+        self.register_confirmation_channel(request_id).0
+    }
+
+    pub(super) fn register_confirmation_channel(
         &self,
         request_id: &str,
-    ) -> oneshot::Receiver<PermissionConfirmation> {
-        let (tx, rx) = oneshot::channel();
+    ) -> (oneshot::Receiver<PermissionConfirmation>, uuid::Uuid) {
+        let (sender, receiver) = oneshot::channel();
+        let token = uuid::Uuid::new_v4();
         if let Ok(mut pending) = self.pending_confirmations.lock() {
-            pending.insert(request_id.to_string(), tx);
+            pending.insert(
+                request_id.to_string(),
+                PendingConfirmation { token, sender },
+            );
         }
-        rx
+        (receiver, token)
     }
 
     /// Drop a pending prompt without a decision (it expired, the turn was
     /// cancelled, or it was already answered). Idempotent.
     pub(super) fn forget_confirmation(&self, request_id: &str) {
+        self.forget_session_approval_prompt(request_id);
         if let Ok(mut pending) = self.pending_confirmations.lock() {
             pending.remove(request_id);
         }
@@ -12689,8 +12700,8 @@ impl Agent {
             .and_then(|mut pending| pending.remove(&request_id));
 
         match sender {
-            Some(tx) => {
-                if tx.send(confirmation).is_ok() {
+            Some(pending) => {
+                if pending.sender.send(confirmation).is_ok() {
                     ConfirmationOutcome::Delivered
                 } else {
                     // The waiter went away between our lookup and the send (turn
@@ -13593,10 +13604,11 @@ impl Agent {
             None
         };
 
+        let auto_compact_threshold = session_auto_compact_threshold(&session);
         let mut needs_auto_compact = check_if_compaction_needed(
             self.provider().await?.as_ref(),
             &conversation,
-            None,
+            Some(auto_compact_threshold),
             &session,
             cold_path_tools_and_prompt
                 .as_ref()
@@ -13612,7 +13624,7 @@ impl Agent {
             needs_auto_compact = check_if_compaction_needed(
                 self.provider().await?.as_ref(),
                 &conversation,
-                None,
+                Some(auto_compact_threshold),
                 &session,
                 Some((system_prompt.as_str(), tools.as_slice())),
             )
@@ -13650,7 +13662,7 @@ impl Agent {
             } else {
                 // Names whichever bound fired: the share of the window, or the
                 // token ceiling a large window compacts at first.
-                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref());
+                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref(), auto_compact_threshold);
 
                 yield AgentEvent::Message(
                     inline_notice(inline_msg,)
@@ -15500,7 +15512,7 @@ impl Agent {
         system_prompt: &str,
         tools: &[Tool],
         state: &mut MidTurnCompaction,
-    ) -> Option<crate::context_mgmt::OverflowRecovery> {
+    ) -> Option<(crate::context_mgmt::OverflowRecovery, String)> {
         if state.exhausted {
             return None;
         }
@@ -15511,10 +15523,11 @@ impl Agent {
             .get_session(session_id, false)
             .await
             .ok()?;
+        let threshold = session_auto_compact_threshold(&session);
         let needed = match check_if_compaction_needed(
             provider.as_ref(),
             conversation,
-            None,
+            Some(threshold),
             &session,
             Some((system_prompt, tools)),
         )
@@ -15536,7 +15549,12 @@ impl Agent {
                  further compaction this reply"
             );
         }
-        decision
+        decision.map(|recovery| {
+            (
+                recovery,
+                auto_compaction_notice(provider.as_ref(), threshold),
+            )
+        })
     }
 
     /// Run one mid-turn compaction: the same persisted, race-safe swap the
@@ -15718,6 +15736,7 @@ impl Agent {
         // length: the normalizer merges and drops messages at turn start, and
         // the retry manager pushes messages that are never persisted, so the two
         // are routinely unequal with zero concurrency.
+        let session_incarnation = rewrite_basis.revision.session_incarnation();
         let mut rewrite_basis = rewrite_basis;
 
         // BR-63: the turn's reasoning effort. `Normal` (the default) changes
@@ -16300,7 +16319,7 @@ impl Agent {
                 // signed reasoning replay cannot be rewritten, so it is left to
                 // the overflow path. See `MidTurnCompaction`.
                 if turns_taken > 1 && signed_replay_context.is_none() {
-                    if let Some(recovery) = boxed_off_frame(|| self.mid_turn_compaction_due(
+                    if let Some((recovery, notice)) = boxed_off_frame(|| self.mid_turn_compaction_due(
                         &session_config.id,
                         &conversation,
                         &system_prompt,
@@ -16309,7 +16328,6 @@ impl Agent {
                     ))
                     .await
                     {
-                        let notice = auto_compaction_notice(self.provider().await?.as_ref());
                         yield AgentEvent::Message(inline_notice(notice));
                         yield AgentEvent::Message(thinking_notice(COMPACTION_THINKING_TEXT));
                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::AutoCompaction);
@@ -16978,6 +16996,7 @@ impl Agent {
                                         &request_to_response_map,
                                         cancel_token.clone(),
                                         &session,
+                                        session_incarnation,
                                         &inspection_results,
                                     );
 
@@ -28718,6 +28737,89 @@ mod tests {
         assert_eq!(notice_of("gptr"), None);
     }
 
+    /// OP-P0-11. An enabled extension whose install folder holds no `uv.lock`
+    /// is refused when a chat loads it, and the refusal reaches the person: its
+    /// load result carries the whole sentence (the desktop shows a failed load
+    /// result in its notice and on the Extensions page, the CLI prints it), and
+    /// the chat's other extensions still load. Nothing is spawned for it.
+    #[tokio::test]
+    async fn a_session_load_reports_an_unpinned_install_folder_and_loads_the_rest() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let name = format!("oppinningload{}", uuid::Uuid::new_v4().simple());
+        let dir = crate::extension_install::brxt::extensions_root().join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        let state = crate::session::EnabledExtensionsState::new(vec![
+            crate::agents::extension::ExtensionConfig::Stdio {
+                name: name.clone(),
+                description: "installed bundle".to_string(),
+                cmd: "uv".to_string(),
+                args: vec![
+                    "run".to_string(),
+                    "--directory".to_string(),
+                    dir.display().to_string(),
+                    name.clone(),
+                ],
+                envs: crate::agents::extension::Envs::default(),
+                env_keys: vec![],
+                timeout: Some(30),
+                bundled: None,
+                available_tools: vec![],
+            },
+            crate::agents::extension::ExtensionConfig::Platform {
+                name: "workspace".into(),
+                description: "Workspace Control".into(),
+                bundled: Some(true),
+                available_tools: vec![],
+            },
+        ]);
+        let mut session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        state
+            .to_extension_data(&mut session.extension_data)
+            .unwrap();
+
+        let agent = std::sync::Arc::new(agent);
+        let results = agent.load_extensions_from_session(&session).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let refused = results
+            .iter()
+            .find(|result| result.name == name)
+            .unwrap_or_else(|| panic!("no result for {name}: {results:?}"));
+        assert!(!refused.success, "{results:?}");
+        let error = refused.error.as_deref().unwrap_or_default();
+        assert!(error.contains("has no uv.lock"), "{error}");
+        assert!(error.contains("Update or reinstall"), "{error}");
+        assert!(error.contains(&dir.display().to_string()), "{error}");
+
+        let workspace = results
+            .iter()
+            .find(|result| result.name == "workspace")
+            .unwrap_or_else(|| panic!("no result for workspace: {results:?}"));
+        assert!(workspace.success, "{results:?}");
+        let tools: Vec<String> = agent
+            .list_tools(&session_id, None)
+            .await
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        assert!(
+            tools.iter().any(|tool| tool.starts_with("workspace__")),
+            "the other extension did not load: {tools:?}"
+        );
+        assert!(
+            !tools
+                .iter()
+                .any(|tool| tool.starts_with(&format!("{name}__"))),
+            "{tools:?}"
+        );
+    }
+
     /// The auto-injection must never reach the SESSION ROW. `persist_extension_state`
     /// snapshots every loaded extension, so without the exclusion this test's
     /// second half fails and Settings shows Workspace Control enabled on a
@@ -32250,7 +32352,7 @@ mod usage_limit_compaction_tests {
             Arc::clone(&hooks),
             config.clone(),
             dir.path().to_path_buf(),
-            0.8,
+            Some(0.8),
             None,
             false,
         )
@@ -32272,7 +32374,7 @@ mod usage_limit_compaction_tests {
             hooks,
             config,
             dir.path().to_path_buf(),
-            0.8,
+            Some(0.8),
             None,
             false,
         )
@@ -33343,16 +33445,16 @@ mod crew_compaction_order_tests {
             .apply()
             .await
             .unwrap();
-        assert!(!compaction_due(&provider, &store, &session.id, 0.8, None).await);
+        assert!(!compaction_due(&provider, &store, &session.id, Some(0.8), None).await);
         store
             .update(&session.id)
             .total_tokens(Some(i32::try_from(limit).unwrap_or(i32::MAX)))
             .apply()
             .await
             .unwrap();
-        assert!(compaction_due(&provider, &store, &session.id, 0.8, None).await);
+        assert!(compaction_due(&provider, &store, &session.id, Some(0.8), None).await);
         // Compaction switched off is never due.
-        assert!(!compaction_due(&provider, &store, &session.id, 0.0, None).await);
+        assert!(!compaction_due(&provider, &store, &session.id, Some(0.0), None).await);
     }
 
     /// W2-DMN-14: in the background compaction, a Crew chat's threshold check comes before
@@ -34122,9 +34224,8 @@ mod mid_turn_compaction_tests {
         Files: rows.csv.\nErrors: none.\nPending Tasks: report the count.\n\
         Current Work: counting.";
 
-    /// One long reply: the first request makes a tool call and reports a
-    /// context far over the 200k ceiling; the summarizer answers with a usable
-    /// summary; the request after it answers in text.
+    /// The first request makes a tool call and reports usage above the 80% threshold.
+    /// The summarizer returns a usable summary. The next request answers in text.
     struct LongReplyProvider {
         calls: Arc<AtomicUsize>,
         requests: Arc<std::sync::Mutex<Vec<Vec<Message>>>>,
@@ -34186,7 +34287,7 @@ mod mid_turn_compaction_tests {
                     ),
                     ProviderUsage::new(
                         "long-model".into(),
-                        Usage::new(Some(250_000), Some(50), Some(250_050)),
+                        Usage::new(Some(850_000), Some(50), Some(850_050)),
                     ),
                 ));
             }
@@ -34292,7 +34393,7 @@ mod mid_turn_compaction_tests {
             reasoning_effort: None,
         };
         // A pasted table: the conversation, not the fixed prompt, is most of
-        // what the reported 250k tokens measure, so compacting can help.
+        // what the reported 850k tokens measure. That exceeds the 840k default trigger.
         let pasted = format!("count the rows\n{}", "1,2,3,4\n".repeat(8_000));
         let mut stream = agent
             .reply(Message::user().with_text(pasted), config, None)
@@ -34326,8 +34427,8 @@ mod mid_turn_compaction_tests {
         );
         assert!(
             said.iter()
-                .any(|text| text.contains("auto-compact limit of 200,000 tokens")),
-            "the notice names the ceiling that fired: {said:?}"
+                .any(|text| text.contains("auto-compact threshold of 80%")),
+            "the notice names the share that fired: {said:?}"
         );
         assert!(
             said.iter().any(|text| text == "Compaction complete"),

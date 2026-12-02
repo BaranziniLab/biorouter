@@ -473,6 +473,9 @@ function SidebarProvider({
       <AppTooltipProvider>
         <div
           data-slot="sidebar-wrapper"
+          // The drawer is portalled, so nothing beside the inset says the sidebar is away: the
+          // page band's titlebar reserve keys on this in its place (`main.css`, #575).
+          data-sidebar-drawer={isMobile ? '' : undefined}
           style={
             {
               '--sidebar-width': `${width}px`,

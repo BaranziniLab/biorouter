@@ -12,9 +12,10 @@ metadata:
 
 A `.brxt` file is a standard ZIP archive renamed with the `.brxt` extension.
 Biorouter validates and installs it by unzipping it to
-`~/.config/biorouter/extensions/<name>/`, running `uv sync` to build the Python
-virtual environment, and registering a stdio MCP server that Biorouter launches
-with `uv run --directory <dir> <entry_point>`.
+`~/.config/biorouter/extensions/<name>/`, running `uv sync --locked` to build
+the Python virtual environment from the bundle's `uv.lock`, and registering a
+stdio MCP server that Biorouter launches with
+`uv run --frozen --directory <dir> <entry_point>`.
 
 ## Required ZIP Contents
 
@@ -93,10 +94,12 @@ config.
 ## Python Package (pyproject.toml + src/)
 
 The extension is a Python package that implements an MCP server. Use `uv` for
-dependency management. Biorouter runs `uv sync` on install.
+dependency management, and ship a `uv.lock` beside `pyproject.toml`: Biorouter
+runs `uv sync --locked` on install and update, so the lock decides every
+package version, and refuses a lock that no longer matches `pyproject.toml`.
 
 **`entry_point` is a console-script command, not a module.** At runtime
-Biorouter starts the server with `uv run --directory <install-dir>
+Biorouter starts the server with `uv run --frozen --directory <install-dir>
 <entry_point>`, so `entry_point` must name a console script your package
 declares under `[project.scripts]`. It is **not** run as `python -m
 <entry_point>`.
@@ -112,7 +115,7 @@ dependencies = [
   "mcp>=1.0.0",
 ]
 
-# The command Biorouter runs via `uv run <entry_point>`. The left-hand name
+# The command Biorouter runs via `uv run --frozen <entry_point>`. The left-hand name
 # MUST match manifest.json's "entry_point"; the right-hand side is
 # "<module>:<callable>", naming the function that starts your MCP server.
 [project.scripts]
@@ -170,9 +173,13 @@ uv pip compile pyproject.toml --python-platform x86_64-unknown-linux-gnu | grep 
 Guidelines:
 - Prefer dependency versions that ship wheels for **every** platform you
   support. Check a package's "Download files" page on PyPI for the wheel tags.
-- Commit a `uv.lock` for reproducible installs. After adding a constraint, run
-  `uv lock` and `uv lock --check`. The lock is what `uv sync` consumes, so an
-  invalid lock breaks installs outright. Always validate it.
+- Commit a `uv.lock` and ship it in the bundle. After adding a constraint, run
+  `uv lock` and `uv lock --check`. The lock is what `uv sync --locked` consumes,
+  so a stale or invalid lock fails the install outright. Always validate it.
+- A bundle without a `uv.lock` still installs, but its packages are resolved on
+  the user's machine at install time from the ranges in `pyproject.toml`, and
+  Biorouter says so in the install result. The lock that install writes then
+  pins every start.
 - Pure-Python packages (no compiled extension) are always safe. The risk is
   packages with native code: `cryptography`, `pymssql`, `pydantic-core`,
   anything built with maturin/setuptools-rust/cffi.
@@ -236,11 +243,15 @@ Exclude `.venv/`, `__pycache__/`, and any build artifacts.
 
 Biorouter installs by:
 1. Unzipping all contents to `~/.config/biorouter/extensions/<name>/`.
-2. Running `uv sync` to build the virtual environment. If it fails, Biorouter
+2. Running `uv sync --locked` (plain `uv sync` when the bundle ships no
+   `uv.lock`) to build the virtual environment. If it fails, Biorouter
    surfaces uv's output along with a hint for common causes (missing/broken
-   Rust toolchain, no wheel for the platform).
+   Rust toolchain, no wheel for the platform, a lock that does not match
+   `pyproject.toml`).
 3. Registering a stdio MCP extension that runs `uv run --directory <dir>
-   <entry_point>`, storing any secret env vars in the OS keyring.
+   <entry_point>`, storing any secret env vars in the OS keyring. Biorouter
+   adds `--frozen` when it starts the extension, so a start never resolves
+   packages, and it refuses to start an install folder that has no `uv.lock`.
 
 The desktop app and the `biorouter extension install` CLI run the same three
 steps and both require the same four archive entries, but they diverge in two
@@ -271,13 +282,14 @@ Before distributing a `.brxt`, verify:
 [ ] env_vars is present and is a JSON array (use [] when there are none) — the
     desktop app and the HTTP install path both reject a manifest without it
 [ ] pyproject.toml declares [project.scripts] with an entry whose name equals
-    manifest.json's entry_point (Biorouter runs `uv run <entry_point>`)
+    manifest.json's entry_point (Biorouter runs `uv run --frozen <entry_point>`)
 [ ] Each SKILL.md has --- frontmatter with name and description, and name is
     the folder slug (lowercase, hyphenated)
 [ ] .venv/ and __pycache__/ are excluded from the ZIP
-[ ] uv sync completes cleanly from the unzipped directory
+[ ] uv.lock is in the ZIP, and `uv sync --locked` completes cleanly from the
+    unzipped directory
 [ ] Every dependency has a wheel for each target platform, OR a marker-scoped
     constraint caps it to a version that does (verify with `uv pip compile
     --python-platform ...`, including x86_64-apple-darwin for Intel Macs)
-[ ] If a uv.lock is committed, `uv lock --check` passes
+[ ] `uv lock --check` passes
 ```

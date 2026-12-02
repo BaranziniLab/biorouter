@@ -98,8 +98,7 @@ export const AlertBox = ({ alert, className }: AlertBoxProps) => {
   }, [read]);
 
   const currentThreshold = loadedThreshold;
-  // Where it really fires: the lower of the threshold's share and the token
-  // ceiling (a window over 250k tokens compacts at 200k by default).
+  // An explicit token ceiling can come before the default threshold's share.
   const trigger = alert.progress
     ? effectiveAutoCompactTrigger(
         currentThreshold > 0 && currentThreshold < 1 ? currentThreshold * 100 : null,

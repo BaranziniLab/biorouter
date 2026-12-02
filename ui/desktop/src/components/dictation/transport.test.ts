@@ -3,8 +3,10 @@ import { dictationApi, resetDictationApiForTests, type DictationApi } from './di
 import {
   createDictationStream,
   DictationStreamError,
+  FINISH_TIMEOUT_MS,
   HELD_READ_MS,
   MIN_CHUNK_BYTES,
+  WAIT_NOTICE_MS,
   type DictationStream,
   type StreamRequest,
   type Transcript,
@@ -736,6 +738,92 @@ describe('finishing', () => {
     const [a, b] = daemon.finishes();
     expect(b.seq).toBe(a.seq);
     expect(Array.from(b.body!)).toEqual(Array.from(a.body!));
+  });
+
+  it('bounds a finish whose transport ignores abort after seven normal cycles', async () => {
+    for (let cycle = 0; cycle < 7; cycle += 1) {
+      const stream = createDictationStream(REQUEST);
+      await stream.ready;
+      stream.push(audio(1));
+      const transcript = stream.finish();
+      await flush();
+      await expect(transcript).resolves.toEqual(TRANSCRIPT);
+      stream.release();
+      await flush();
+    }
+    expect(daemon.finishes()).toHaveLength(7);
+
+    type FinishResult = Awaited<ReturnType<DictationApi['finish']>>;
+    const reply: FinishResult = { ok: true, status: 200, data: TRANSCRIPT };
+    let resolveDelayedReply!: (value: FinishResult) => void;
+    const delayedReply = new Promise<FinishResult>((resolve) => {
+      resolveDelayedReply = resolve;
+    });
+    const finish = vi.fn<DictationApi['finish']>();
+    finish.mockImplementationOnce(() => delayedReply).mockResolvedValue(reply);
+    const stream = createDictationStream(REQUEST, { api: { ...dictationApi, finish } });
+    await stream.ready;
+    stream.push(audio(1));
+    const transcript = vi.fn();
+    void stream.finish().then(transcript, transcript);
+
+    try {
+      await flush();
+      expect(finish).toHaveBeenCalledTimes(1);
+      const firstSignal = finish.mock.calls[0][2];
+      expect(firstSignal?.aborted).toBe(false);
+
+      const heartbeat = vi.fn();
+      setTimeout(heartbeat, FINISH_TIMEOUT_MS + 1);
+      await vi.advanceTimersByTimeAsync(FINISH_TIMEOUT_MS + 1);
+      expect(heartbeat).toHaveBeenCalledOnce();
+      expect(firstSignal?.aborted).toBe(true);
+      expect(
+        finish,
+        'Expected a retry after the abort-ignoring request exceeded its deadline'
+      ).toHaveBeenCalledTimes(2);
+      expect(finish.mock.calls[1].slice(0, 2)).toEqual(finish.mock.calls[0].slice(0, 2));
+      expect(transcript).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT);
+    } finally {
+      resolveDelayedReply(reply);
+      await flush();
+      await stream.cancel();
+    }
+    expect(transcript).toHaveBeenCalledExactlyOnceWith(TRANSCRIPT);
+  });
+
+  it('cancels a held read whose transport ignores abort and rejects late', async () => {
+    daemon.onFinish = () => ({ status: 202, body: { pending: true } });
+    const owner = new AbortController();
+    let rejectPoll!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+      rejectPoll = reject;
+    });
+    const poll = vi.fn<DictationApi['poll']>().mockReturnValue(pending);
+    const stream = createDictationStream(REQUEST, {
+      api: { ...dictationApi, poll },
+      signal: owner.signal,
+    });
+    const waiting = vi.fn();
+    stream.onWaiting(waiting);
+    await stream.ready;
+    const settled = vi.fn();
+    void stream.finish().then(settled, settled);
+    await flush();
+    await vi.advanceTimersByTimeAsync(WAIT_NOTICE_MS);
+    expect(waiting.mock.calls).toEqual([[true]]);
+
+    owner.abort();
+    await flush();
+    expect(poll.mock.calls[0][2]?.aborted).toBe(true);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'cancelled' }));
+    expect(waiting.mock.calls).toEqual([[true], [false]]);
+
+    rejectPoll(new Error('late network error'));
+    await vi.runOnlyPendingTimersAsync();
+    expect(poll).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledOnce();
+    expect(waiting.mock.calls).toEqual([[true], [false]]);
   });
 
   it('a 413 on the tail halves it and sends the rest as PUTs first', async () => {

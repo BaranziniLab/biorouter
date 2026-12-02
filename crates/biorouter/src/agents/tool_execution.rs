@@ -31,8 +31,11 @@ impl From<ToolResult<rmcp::model::CallToolResult>> for ToolCallResult {
 }
 
 use super::agent::{tool_stream, ToolStream};
+use super::session_confirmation::{SessionApproval, SkillSearch, SESSION_APPROVAL_DISPATCH};
 use crate::agents::Agent;
-use crate::conversation::message::{Message, ToolRequest};
+use crate::conversation::message::{
+    ActionRequired, ActionRequiredData, Message, MessageContent, ToolRequest,
+};
 use crate::session::Session;
 use crate::tool_inspection::get_security_finding_id_from_results;
 
@@ -288,7 +291,7 @@ async fn write_tool_response(
 }
 
 impl Agent {
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn handle_approval_tool_requests<'a>(
         &'a self,
         tool_requests: &'a [ToolRequest],
@@ -296,6 +299,7 @@ impl Agent {
         request_to_response_map: &'a HashMap<String, Arc<Mutex<Message>>>,
         cancellation_token: Option<CancellationToken>,
         session: &'a Session,
+        session_incarnation: Option<i64>,
         inspection_results: &'a [crate::tool_inspection::InspectionResult],
     ) -> BoxStream<'a, anyhow::Result<Message>> {
         try_stream! {
@@ -413,24 +417,6 @@ impl Agent {
                     _ => {}
                 }
 
-                // No hook decision: notify hooks that a permission prompt is
-                // being shown, then fall through to the normal confirmation.
-                // Where nobody can be asked (#543) no prompt is shown.
-                if !crate::user_surface::no_human_surface() {
-                    let mut payload = crate::hooks::HookPayload::new(
-                        crate::hooks::HookEvent::Notification,
-                        &session.id,
-                        session.working_dir.to_string_lossy(),
-                    );
-                    payload.message = Some(format!("Permission required for {}", tool_call.name));
-                    self.hooks_manager.fire(
-                        crate::hooks::HookEvent::Notification,
-                        Some("permission_prompt".to_string()),
-                        payload,
-                        session.working_dir.clone(),
-                    );
-                }
-
                 // What the card tells the user about *why* they are being asked.
                 let security_message = crate::tool_inspection::approval_prompt_for_request(
                     &request.id,
@@ -450,7 +436,7 @@ impl Agent {
                 // BR-62: register this prompt's own channel BEFORE the card is
                 // yielded, so an instant answer cannot arrive before there is a
                 // sender to route it to.
-                let confirmation_rx = self.register_confirmation(&request.id);
+                let (confirmation_rx, confirmation_token) = self.register_confirmation_channel(&request.id);
 
                 // BR-71 Task 36b: an agent-created session's approvals belong to
                 // the agent that created it. This decides within the chain's own
@@ -503,14 +489,54 @@ impl Agent {
                     continue;
                 }
 
+                let session_approval = if !requires_a_human
+                    && security_message.is_none()
+                    && risk == crate::permission::tool_risk::ToolRisk::Low
+                    && matches!(delegation, crate::agents::approval_relay::Delegation::NotDelegated)
+                {
+                    match SkillSearch::ordinary_prompt(&tool_call.name, &arguments, &request.id, inspection_results) {
+                        Some(search) => self.prepare_session_approval(
+                            session,
+                            session_incarnation,
+                            &request.id,
+                            confirmation_token,
+                            search,
+                            cancellation_token.as_ref(),
+                        ).await,
+                        None => SessionApproval::Ineligible,
+                    }
+                } else {
+                    SessionApproval::Ineligible
+                };
+
+                // No hook decision: notify hooks that a permission prompt is
+                // being shown, then fall through to the normal confirmation.
+                // Where nobody can be asked (#543) no prompt is shown.
+                if !matches!(session_approval, SessionApproval::Reused)
+                    && !crate::user_surface::no_human_surface()
+                {
+                    let mut payload = crate::hooks::HookPayload::new(
+                        crate::hooks::HookEvent::Notification,
+                        &session.id,
+                        session.working_dir.to_string_lossy(),
+                    );
+                    payload.message = Some(format!("Permission required for {}", tool_call.name));
+                    self.hooks_manager.fire(
+                        crate::hooks::HookEvent::Notification,
+                        Some("permission_prompt".to_string()),
+                        payload,
+                        session.working_dir.clone(),
+                    );
+                }
+
                 // A card for an ask an ancestor already answered would flash and
                 // vanish. `deliver` has already sent the decision into
                 // `confirmation_rx`, so the wait below returns immediately.
                 if !matches!(
                     delegation,
                     crate::agents::approval_relay::Delegation::DecidedByAncestor(_)
-                ) {
-                    let confirmation = Message::assistant()
+                ) && !matches!(session_approval, SessionApproval::Reused) {
+                    let mut confirmation = Message::assistant()
                         .with_action_required_with_context(
                             request.id.clone(),
                             tool_call.name.to_string().clone(),
@@ -520,6 +546,14 @@ impl Agent {
                             preview,
                         )
                         .user_only();
+                    if let SessionApproval::Offer(token) = &session_approval {
+                        if let Some(MessageContent::ActionRequired(ActionRequired {
+                            data: ActionRequiredData::ToolConfirmation { session_approval_token, .. },
+                        })) = confirmation.content.last_mut()
+                        {
+                            *session_approval_token = Some(token.to_string());
+                        }
+                    }
                     // A-4, surface TWO. The chat where the escalation landed
                     // sees the SAME card value, carrying the SAME request id —
                     // which is what lets `approval_relay::lookup` route a
@@ -555,17 +589,31 @@ impl Agent {
                 // it — before BR-62 only tearing the SSE socket down did), and a
                 // TTL (so a decision that never arrives cannot park the turn
                 // forever).
-                let wait = await_confirmation(
-                    confirmation_rx,
-                    cancellation_token.clone(),
-                    confirmation_timeout(),
-                )
-                .await;
+                let wait = if matches!(session_approval, SessionApproval::Reused) {
+                    ConfirmationWait::Confirmed(PermissionConfirmation {
+                        principal_type: crate::permission::permission_confirmation::PrincipalType::Tool,
+                        permission: Permission::AllowOnce,
+                    })
+                } else {
+                    await_confirmation(
+                        confirmation_rx,
+                        cancellation_token.clone(),
+                        confirmation_timeout(),
+                    )
+                    .await
+                };
                 // Answered, expired, or cancelled — either way this id is no
                 // longer accepting a decision.
                 self.forget_confirmation(&request.id);
                 crate::agents::approval_relay::forget(&ask);
 
+                let wait = if !matches!(session_approval, SessionApproval::Ineligible)
+                    && cancellation_token.as_ref().is_some_and(CancellationToken::is_cancelled)
+                {
+                    ConfirmationWait::Cancelled
+                } else {
+                    wait
+                };
                 let confirmation = match wait {
                     ConfirmationWait::Confirmed(confirmation) => confirmation,
                     ConfirmationWait::Expired => {
@@ -627,7 +675,12 @@ impl Agent {
                 }
 
                 if confirmation.permission == Permission::AllowOnce || confirmation.permission == Permission::AlwaysAllow {
-                    let (req_id, tool_result) = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session).await;
+                    let dispatch = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session);
+                    let (req_id, tool_result) = if matches!(session_approval, SessionApproval::Ineligible) {
+                        dispatch.await
+                    } else {
+                        SESSION_APPROVAL_DISPATCH.scope((), dispatch).await
+                    };
                     let mut futures = tool_futures.lock().await;
 
                     futures.push((req_id, match tool_result {
@@ -1026,6 +1079,7 @@ mod issue543_approval_tests {
             &responses,
             Some(cancel.clone()),
             &f.session,
+            None,
             results,
         );
         let mut observed = Vec::new();

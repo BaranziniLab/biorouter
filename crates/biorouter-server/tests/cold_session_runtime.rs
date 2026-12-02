@@ -305,6 +305,146 @@ async fn a_cold_http_reply_can_call_the_saved_builtin_before_any_resume() {
     discard(&state, &session.id).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn http_session_approval_consumes_a_live_offer_once() {
+    if !test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    use biorouter::agents::extension_manager::resolve_bundled_extension;
+    use biorouter::agents::{Agent, AgentConfig, AgentEvent, SessionConfig};
+    use biorouter::config::{permission::PermissionManager, BioRouterMode};
+    use biorouter::conversation::message::ActionRequiredData;
+    use biorouter::session::SessionManager;
+    use futures::StreamExt;
+    use tokio_util::sync::CancellationToken;
+
+    const TOOL: &str = "skills__searchSkills";
+    install_person_proof();
+    let state = AppState::new().await.unwrap();
+    let skills = resolve_bundled_extension("skills")
+        .unwrap()
+        .into_config("Installed skills fixture".into());
+    let (workspace, session) = saved_session(&state, vec![skills.clone()], SessionType::User).await;
+    let provider = RosterProvider::new(Some((TOOL, json!({"query": "example formatting"}))));
+    let agent = Arc::new(Agent::with_config(
+        AgentConfig::new(
+            Arc::new(SessionManager::instance()),
+            Arc::new(PermissionManager::new(workspace.path().join("permissions"))),
+            None,
+            BioRouterMode::Approve,
+        )
+        .with_project_hooks(false),
+    ));
+    agent.update_provider(provider, &session.id).await.unwrap();
+    agent.add_extension(skills).await.unwrap();
+    AgentManager::instance()
+        .await
+        .unwrap()
+        .register_agent(session.id.clone(), Arc::clone(&agent))
+        .await;
+
+    let mut stream = tokio::time::timeout(
+        BOUND,
+        agent.reply(
+            Message::user().with_text("cold-roster-session-approval"),
+            SessionConfig {
+                id: session.id.clone(),
+                schedule_id: None,
+                max_turns: Some(3),
+                max_tool_calls: None,
+                budget: None,
+                retry_config: None,
+                reasoning_effort: None,
+            },
+            Some(CancellationToken::new()),
+        ),
+    )
+    .await
+    .expect("the synthetic reply starts")
+    .unwrap();
+    let token = tokio::time::timeout(BOUND, async {
+        while let Some(event) = stream.next().await {
+            if let AgentEvent::Message(message) = event.unwrap() {
+                for content in message.content {
+                    if let MessageContent::ActionRequired(action) = content {
+                        if let ActionRequiredData::ToolConfirmation {
+                            tool_name,
+                            session_approval_token,
+                            ..
+                        } = action.data
+                        {
+                            assert_eq!(tool_name, TOOL);
+                            return session_approval_token.expect("live session approval token");
+                        }
+                    }
+                }
+            }
+        }
+        panic!("the agent turn completed without an approval card");
+    })
+    .await
+    .expect("the agent surfaces its approval card");
+
+    let app = biorouter_server::routes::action_required::routes(Arc::clone(&state));
+    let approval = || {
+        post(
+            "/action-required/tool-confirmation",
+            json!({"id": token, "sessionId": session.id, "action": "allow_session"}),
+        )
+    };
+    let mut request = approval();
+    request.headers_mut().remove("X-User-Action");
+    let (status, body) = send(app.clone(), request).await;
+    if status != StatusCode::FORBIDDEN {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["status"],
+            "refused"
+        );
+    }
+
+    for (expected, app) in [("delivered", app.clone()), ("unknown", app)] {
+        let (status, body) = send(app, approval()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["status"],
+            expected
+        );
+    }
+
+    tokio::time::timeout(BOUND, async {
+        while let Some(event) = stream.next().await {
+            event.unwrap();
+        }
+    })
+    .await
+    .expect("the proven session decision releases the reply");
+    drop(stream);
+    let stored = state
+        .session_manager()
+        .get_session(&session.id, true)
+        .await
+        .unwrap();
+    assert!(stored
+        .conversation
+        .unwrap()
+        .messages()
+        .iter()
+        .any(|message| {
+            message.content.iter().any(|content| {
+                content.as_tool_response().is_some_and(|response| {
+                    response.id == "cold-roster-session-approval-tool"
+                        && response
+                            .tool_result
+                            .as_ref()
+                            .is_ok_and(|result| result.is_error != Some(true))
+                })
+            })
+        }));
+    discard(&state, &session.id).await;
+}
+
 #[derive(Clone)]
 struct ProbeServer {
     starts: Arc<AtomicUsize>,

@@ -2135,13 +2135,21 @@ export async function runAgentBrowserOperation(
   const deadlineMs = Math.min(120_000, Math.max(1_000, request.deadlineMs || 30_000));
   const deadline = Date.now() + deadlineMs;
   const timer = setTimeout(() => controller.abort(new Error('timeout')), deadlineMs);
-  inFlight.set(request.requestId, { controller, contents: null });
+  const running: { controller: AbortController; contents: WebContents | null } = {
+    controller,
+    contents: null,
+  };
+  const abortDetail = () =>
+    abortError(controller.signal).message === 'timeout'
+      ? `The operation timed out after ${Math.round(deadlineMs / 1000)} s. The page may have changed: take a browser_snapshot before acting again, and never repeat a click, fill or submit blindly.`
+      : 'The operation was canceled.';
+  inFlight.set(request.requestId, running);
   let info: AgentTabInfo | null = null;
   try {
     info = pickTab(window, request);
     const contents = info.contents;
-    inFlight.set(request.requestId, { controller, contents });
     if (request.op === 'tabs') {
+      running.contents = contents;
       const action = String(request.args.action);
       if (action === 'close') {
         await raceAbort(settleWindowDictationBeforeAgentFocus(window), controller.signal);
@@ -2177,6 +2185,10 @@ export async function runAgentBrowserOperation(
     }
     const before = new Set(agentBrowserTabs(window, request.sessionId).map((tab) => tab.viewId));
     const run = async (): Promise<BrowserAgentResult> => {
+      if (Date.now() >= deadline) controller.abort(new Error('timeout'));
+      controller.signal.throwIfAborted();
+      // A queued cancel must never stop the navigation owned by the current entry.
+      running.contents = contents;
       const ctx: Context = {
         window,
         request,
@@ -2201,9 +2213,7 @@ export async function runAgentBrowserOperation(
       } catch (error) {
         const failure = error instanceof OpFailure ? error : null;
         const reason = controller.signal.aborted
-          ? String(controller.signal.reason?.message ?? controller.signal.reason) === 'timeout'
-            ? `The operation timed out after ${Math.round(deadlineMs / 1000)} s. The page may have changed: take a browser_snapshot before acting again, and never repeat a click, fill or submit blindly.`
-            : 'The operation was canceled.'
+          ? abortDetail()
           : failure
             ? failure.message
             : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`;
@@ -2221,7 +2231,14 @@ export async function runAgentBrowserOperation(
     };
     const queued = state.queue.then(run, run);
     state.queue = queued.catch(() => undefined);
-    return await queued;
+    try {
+      return await raceAbort(queued, controller.signal);
+    } catch (error) {
+      // Once running, let the operation finish its abort cleanup and include
+      // the tab facts it collected. Queued callers can return immediately.
+      if (running.contents && controller.signal.aborted) return await queued;
+      throw error;
+    }
   } catch (error) {
     const failure = error instanceof OpFailure ? error : null;
     return {
@@ -2229,7 +2246,7 @@ export async function runAgentBrowserOperation(
       detail: failure
         ? failure.message
         : controller.signal.aborted
-          ? 'The operation was canceled.'
+          ? abortDetail()
           : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`,
       data: {
         ...(info ? { tab: info.label, url: info.url, title: info.title } : {}),

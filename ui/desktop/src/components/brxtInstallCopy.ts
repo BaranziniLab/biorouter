@@ -75,4 +75,6 @@ export const BRXT_INSTALL_COPY = {
     'Extension installed but failed to register. Try adding it manually from the Extensions tab.',
   installedToast: 'Extension installed and enabled',
   updatedDisabledToast: 'Extension installed and kept disabled',
+  /** OP-P0-11: appended to the notice when the bundle ships no uv.lock. */
+  unpinnedNote: 'Its bundle has no lock file, so its packages were resolved during install',
 } as const;
