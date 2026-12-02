@@ -369,6 +369,37 @@ impl Record {
     }
 }
 
+async fn verify_incarnation(
+    sessions: &crate::session::SessionManager,
+    owner: &str,
+    incarnation: i64,
+) -> Result<(), Failure> {
+    if sessions
+        .session_incarnation(owner)
+        .await
+        .map_err(|_| Failure::Admission)?
+        != Some(incarnation)
+    {
+        return Err(Failure::Admission);
+    }
+    Ok(())
+}
+
+async fn bound_workspace(
+    sessions: &crate::session::SessionManager,
+    owner: &str,
+    incarnation: i64,
+) -> Result<std::path::PathBuf, Failure> {
+    verify_incarnation(sessions, owner, incarnation).await?;
+    let workspace = sessions
+        .get_session(owner, false)
+        .await
+        .map_err(|_| Failure::Admission)?
+        .working_dir;
+    verify_incarnation(sessions, owner, incarnation).await?;
+    Ok(workspace)
+}
+
 // Publication and the session database cannot share a transaction. The intent
 // records the exact staged inode before linkat. A status read after a crash
 // verifies the destination under read authority and never publishes a file.
@@ -383,14 +414,8 @@ async fn reconcile_publication(
     {
         use biorouter_sandbox::{bounded_fs::authorized_path, AccessMode};
         let binding = &record.binding;
-        let session = sessions
-            .get_session(&binding.owner, false)
-            .await
-            .map_err(|_| Failure::Admission)?;
-        if session.session_incarnation() != Some(incarnation) {
-            return Err(Failure::Admission);
-        }
-        let path = session.working_dir.join(&binding.filename);
+        let workspace = bound_workspace(sessions, &binding.owner, incarnation).await?;
+        let path = workspace.join(&binding.filename);
         if path != intent.proof.receipt.path
             || intent.proof.receipt.operation_id != binding.operation_id
         {
@@ -408,7 +433,7 @@ async fn reconcile_publication(
             .admit_in_tree(
                 &binding.owner,
                 "code_execution__transfer_status",
-                &session.working_dir,
+                &workspace,
                 &plan,
                 &token,
                 None,
@@ -426,14 +451,15 @@ async fn reconcile_publication(
             )
             .map_err(|_| Failure::Admission)
         };
-        let root = bound(&session.working_dir)?
+        let root = bound(&workspace)?
             .open_dir()
             .map_err(|_| Failure::Admission)?
             .identity();
         if bound(&path)?.absolute_path() != path {
             return Err(Failure::Admission);
         }
-        if sink::TransferSink::verify_published(&session.working_dir, binding, root, &intent.proof)
+        verify_incarnation(sessions, &binding.owner, incarnation).await?;
+        if sink::TransferSink::verify_published(&workspace, binding, root, &intent.proof)
             .map_err(|_| Failure::Storage)?
         {
             record.progress.receipt = Some(public_receipt(&intent.proof.receipt, &intent.source));
@@ -633,6 +659,7 @@ async fn cleanup_aborted(
     if owner.as_slice() == id.as_bytes() {
         if let Some(root) = record.workspace_root {
             let disk = DiskAuthority::admit(sessions, binding, &CancellationToken::new()).await?;
+            verify_incarnation(sessions, &binding.owner, incarnation).await?;
             let approved = disk.verify(&binding.owner)?;
             if root != (approved.device, approved.file, approved.created_nanos) {
                 return Err(Failure::Admission);
@@ -1045,7 +1072,10 @@ impl CodeExecutionClient {
             if record.save(&sessions, incarnation).await.is_err() {
                 tracing::warn!("Could not persist terminal transfer status");
             } else if let Some((mut sink, disk)) = cleanup {
-                if disk.verify(&record.binding.owner).is_ok()
+                if verify_incarnation(&sessions, &record.binding.owner, incarnation)
+                    .await
+                    .is_ok()
+                    && disk.verify(&record.binding.owner).is_ok()
                     && sink.cleanup_after_durable_receipt().is_ok()
                 {
                     if reservation
@@ -1084,19 +1114,11 @@ impl DiskAuthority {
         stop: &CancellationToken,
     ) -> Result<Self, Failure> {
         use biorouter_sandbox::AccessMode;
-        let session = sessions
-            .get_session(&binding.owner, false)
-            .await
+        let incarnation = binding
+            .session_incarnation
+            .parse::<i64>()
             .map_err(|_| Failure::Admission)?;
-        if session
-            .session_incarnation()
-            .map(|value| value.to_string())
-            .as_ref()
-            != Some(&binding.session_incarnation)
-        {
-            return Err(Failure::Admission);
-        }
-        let workspace = session.working_dir;
+        let workspace = bound_workspace(sessions, &binding.owner, incarnation).await?;
         let stage = workspace.join(format!(".biorouter-transfer-{}", binding.operation_id));
         let targets = vec![
             workspace.join(&binding.filename),
@@ -1336,6 +1358,7 @@ async fn run_transfer(
             };
             bytes.extend_from_slice(&page.bytes);
             caller.check_binding().await?;
+            verify_incarnation(sessions, &binding.owner, caller.incarnation).await?;
             disk.verify(&binding.owner)?;
             check()?;
             sink.append_page(&bytes, page.row_count as u64, next)
@@ -1538,7 +1561,11 @@ mod tests {
             )
             .await
             .unwrap();
-        let inc = session.session_incarnation().unwrap();
+        let inc = sessions
+            .session_incarnation(&session.id)
+            .await
+            .unwrap()
+            .unwrap();
         let binding = binding(&session.id, inc, &fixture()).unwrap();
         let id = binding.operation_id;
         crate::folder_access::FolderAccessManager::global()
