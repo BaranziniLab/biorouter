@@ -22,9 +22,9 @@ paths is what replaces the old instructions.
 ## Develop and release
 
 ```bash
-uv sync
-uv run python -m unittest discover -s tests -v
-uv run python scripts/build_brxt.py
+uv sync --locked
+uv run --frozen python -m unittest discover -s tests -v
+uv run --frozen python scripts/build_brxt.py
 ```
 
 Do not edit `src/@@PKG@@/_kit/` or `tests/kit_testing/`: they are vendored from the BRXT

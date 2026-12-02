@@ -12,6 +12,8 @@
 //!   writer of a bundle's archive (every Rust installer, the `serve` browser
 //!   installer included).
 //! - [`brxt`] reads a bundle: validate, manifest, extract, `uv sync`.
+//! - [`pinning`] holds an installed bundle to its `uv.lock`: `uv sync --locked`
+//!   on install and update, `uv run --frozen` on every start (OP-P0-11).
 //! - [`credentials`] is the secret-safe collection path. Read its header before
 //!   touching anything that carries a value.
 //! - [`transaction`] is the state machine and its rollback.
@@ -22,6 +24,7 @@ pub mod archive;
 pub mod brxt;
 pub mod claim;
 pub mod credentials;
+pub mod pinning;
 pub mod removal;
 pub mod transaction;
 

@@ -210,7 +210,7 @@ node --test landing/scripts/check-catalog.test.mjs
 node --test landing/scripts/credits.test.mjs
 node --test landing/scripts/build-registry.test.mjs
 node --test landing/scripts/baam-credits.browser.test.mjs
-(cd scripts/brxt-adapter-kit && uv run python -m unittest discover -s tests)
+(cd scripts/brxt-adapter-kit && uv run --frozen python -m unittest discover -s tests)
 ```
 
 The kit's tests include PV17 and the credit line parity with `landing/credits.json`. The browser test needs `ui/desktop/node_modules` (`cd ui/desktop && npm ci`) and Playwright's Chromium. In biorouter-skills:

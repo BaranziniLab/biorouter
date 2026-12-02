@@ -2,7 +2,8 @@
 
 Run the suite from scripts/brxt-adapter-kit/:
 
-    uv run python -m unittest discover -s tests -v
+    uv sync --locked
+    uv run --frozen python -m unittest discover -s tests -v
 """
 
 from __future__ import annotations

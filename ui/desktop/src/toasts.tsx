@@ -332,6 +332,13 @@ type ToastWarningProps = ToastSuccessProps & {
    * went) passes `false`, or the reader is left with "Your…".
    */
   clampMessage?: boolean;
+  /**
+   * One thing the person can do about the warning. The toast then stays until
+   * it is answered or closed: a question that expires unread was never asked,
+   * and a click that misses the button must not take the button away. The
+   * button closes the toast and then runs `onClick`.
+   */
+  action?: { label: string; onClick: () => void | Promise<void> };
 };
 
 export function toastSuccess({ title, msg, toastOptions = {} }: ToastSuccessProps) {
@@ -369,7 +376,9 @@ export function toastWarning({
   toastOptions = {},
   scope,
   clampMessage = true,
+  action,
 }: ToastWarningProps) {
+  const toastId = toastOptions.toastId ?? dedupeKey('warning', title, msg);
   return remember(
     scope,
     toast.warning(
@@ -378,14 +387,29 @@ export function toastWarning({
         title={title}
         message={msg}
         clampMessage={clampMessage}
+        actions={
+          action ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                toast.dismiss(toastId);
+                void action.onClick();
+              }}
+            >
+              {action.label}
+            </Button>
+          ) : undefined
+        }
       />,
       {
         ...commonToastOptions,
         icon: false,
         role: TOAST_ROLE_ASSERTIVE,
-        autoClose: TOAST_AUTO_CLOSE_MS,
-        toastId: dedupeKey('warning', title, msg),
+        autoClose: action ? false : TOAST_AUTO_CLOSE_MS,
+        ...(action ? { closeOnClick: false } : {}),
         ...toastOptions,
+        toastId,
       }
     )
   );

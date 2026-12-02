@@ -1,6 +1,6 @@
 """The real path, end to end. Opt in: it runs uv against PyPI and takes a minute or two.
 
-    BRXT_KIT_INTEGRATION=1 uv run python -m unittest discover -s tests -p test_integration.py -v
+    BRXT_KIT_INTEGRATION=1 uv run --frozen python -m unittest discover -s tests -p test_integration.py -v
 
 With BRXT_KIT_BIOROUTER set to a biorouter binary it also installs the bundle with
 `biorouter extension install` into a throwaway BIOROUTER_PATH_ROOT (keyring off)
@@ -8,8 +8,8 @@ and starts the installed copy with the exact command Biorouter registered.
 
 Steps: render the sample adapter, `uv lock`, `uv lock --check`, `uv sync --locked`,
 run the adapter's own contract tests (its CI step), build the bundle, start the
-bundle the way Biorouter does (`uv run --directory <dir> <entry_point>`) from a
-fresh extraction, and run the stdio leak battery against that process.
+bundle the way Biorouter does (`uv sync --locked`, then
+`uv run --frozen --directory <dir> <entry_point>`) from a fresh extraction, and run the stdio leak battery against that process.
 """
 
 import json
@@ -67,9 +67,9 @@ class RealUvPath(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def test_1_the_adapters_own_ci_steps_pass(self):
-        tests = run(["uv", "run", "python", "-m", "unittest", "discover", "-s", "tests", "-v"], self.repo, uv_env())
+        tests = run(["uv", "run", "--frozen", "python", "-m", "unittest", "discover", "-s", "tests", "-v"], self.repo, uv_env())
         self.assertIn("OK", tests.stderr)
-        build = run(["uv", "run", "python", "scripts/build_brxt.py"], self.repo, uv_env())
+        build = run(["uv", "run", "--frozen", "python", "scripts/build_brxt.py"], self.repo, uv_env())
         self.assertIn("sampleagent.brxt", build.stdout)
         sums = (self.repo / "dist" / "SHA256SUMS").read_text(encoding="utf-8").split()
         self.assertEqual(sums[1], "sampleagent.brxt")
@@ -77,16 +77,16 @@ class RealUvPath(unittest.TestCase):
     def bundle(self):
         path = self.repo / "dist" / "sampleagent.brxt"
         if not path.is_file():
-            run(["uv", "run", "python", "scripts/build_brxt.py"], self.repo, uv_env())
+            run(["uv", "run", "--frozen", "python", "scripts/build_brxt.py"], self.repo, uv_env())
         return path
 
     def battery(self, install_dir: Path, label: str):
         log = self.tmp / f"{label}.log"
         env = uv_env({**self.values, "SSL_CERT_FILE": str(self.fleet.ca.ca_file), "SAMPLE_LOG_LEVEL": "DEBUG"})
-        found = stdio_probe.probe(["uv", "run", "--directory", str(install_dir), "sampleagent"], env=env, log_file=log)
+        found = stdio_probe.probe(["uv", "run", "--frozen", "--directory", str(install_dir), "sampleagent"], env=env, log_file=log)
         self.assertEqual(found["tools"], ["sample_get", "sample_status", "sample_write"])
         report = leak_suite.run_over_stdio(
-            self.spec_data, self.fleet, "uv", ["run", "--directory", str(install_dir), "sampleagent"],
+            self.spec_data, self.fleet, "uv", ["run", "--frozen", "--directory", str(install_dir), "sampleagent"],
             kit_package="brxt_kit", env=env, values=self.values, log_file=log,
         )
         report.assert_clean()
@@ -100,7 +100,8 @@ class RealUvPath(unittest.TestCase):
         extracted = self.tmp / "extracted"
         with zipfile.ZipFile(self.bundle()) as archive:
             archive.extractall(extracted)
-        run(["uv", "sync"], extracted, uv_env())  # what Biorouter's installer runs
+        # What Biorouter's installer runs for a bundle that ships its uv.lock.
+        run(["uv", "sync", "--locked"], extracted, uv_env())
         self.battery(extracted, "extracted")
 
     @unittest.skipUnless(BIOROUTER, "set BRXT_KIT_BIOROUTER to a biorouter binary")

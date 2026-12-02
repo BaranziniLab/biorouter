@@ -2,8 +2,8 @@
 
 These tests render into temporary folders and write a minimal uv.lock (fastmcp 4
 plus the project at its version) instead of running `uv lock`, so they need no
-network. tests/test_integration.py runs the real `uv lock`, `uv sync` and
-`uv run` path when BRXT_KIT_INTEGRATION=1.
+network. tests/test_integration.py runs the real `uv lock`, `uv sync --locked` and
+`uv run --frozen` path when BRXT_KIT_INTEGRATION=1.
 """
 
 import hashlib
@@ -665,6 +665,31 @@ class GeneratorRules(unittest.TestCase):
                 self.assertTrue(uses, f"{fixture}: {relative}")
                 for line in uses:
                     self.assertRegex(line, pinned, f"{fixture}: {relative}")
+
+    def test_rendered_uv_commands_keep_to_the_lock(self):
+        # OP-P0-11. A sync installs what uv.lock names (`--locked`, which also
+        # refuses a lock that no longer matches pyproject.toml) and a run uses the
+        # lock as it is (`--frozen`), so CI, a release and a developer following
+        # the README never resolve dependencies again by accident. Biorouter does
+        # the same when it installs and starts the bundle. The vendored kit is
+        # left out: it changes only with a kit release.
+        command = re.compile(r"\buv (sync|run)\b[^\n`]*")
+        for fixture in ("sample-adapter.json", "single-adapter.json", "sunset-adapter.json", "tombstone-adapter.json"):
+            spec, files = new_adapter.plan(load_source(fixture))
+            vendored = (f"src/{spec.package}/_kit/", "tests/kit_testing/")
+            checked = 0
+            for relative, text in files.items():
+                if relative.startswith(vendored):
+                    continue
+                for match in command.finditer(text):
+                    checked += 1
+                    line = match.group(0)
+                    if match.group(1) == "sync":
+                        self.assertRegex(line, r"^uv sync --locked\b", f"{fixture}: {relative}: {line}")
+                    else:
+                        self.assertRegex(line, r"^uv run --frozen\b", f"{fixture}: {relative}: {line}")
+            # The workflows and the README each name both commands.
+            self.assertGreaterEqual(checked, 8, fixture)
 
 
 if __name__ == "__main__":

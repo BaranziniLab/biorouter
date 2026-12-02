@@ -149,9 +149,10 @@ Parity target: GUI Knowledge view.
 Parity target: GUI Extensions plus `.brxt` install.
 
 - [verified] `extension list` — configured extensions with enabled/disabled dots.
-- [manual] `extension install <file.brxt> [--env K=V] [--secret K=V] [--no-enable]`
-  — extracts to `~/.config/biorouter/extensions/<name>`, runs **`uv sync`**, registers a
-  stdio extension; missing `uv` → actionable error; missing file → clear error (verified).
+- [manual] `extension install <file.brxt> [--env K=V] [--secret K=V] [--no-enable]`:
+  extracts to `~/.config/biorouter/extensions/<name>`, runs **`uv sync --locked`** (plain
+  `uv sync`, with a printed notice, when the bundle ships no `uv.lock`), registers a
+  stdio extension that starts with `uv run --frozen`; missing `uv` → actionable error; missing file → clear error (verified).
 - [manual] `extension remove <name> [--purge]`.
 - [manual] In a session: `/extension <ENV=v cmd args>`, `/builtin <names>`.
 

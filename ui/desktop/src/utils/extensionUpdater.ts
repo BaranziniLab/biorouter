@@ -35,6 +35,11 @@ interface ExtensionUpdateInfo {
   installed: ExtensionManifest;
   folderName: string;
   installKey: string;
+  /**
+   * OP-P0-11: the daemon says the installed version's Python packages are
+   * pinned by the `uv.lock` its bundle shipped. True when it does not say.
+   */
+  installedPinned: boolean;
 }
 
 export interface ExtensionUpdateEvent {
@@ -43,6 +48,7 @@ export interface ExtensionUpdateEvent {
     | 'update-start'
     | 'update-progress'
     | 'update-done'
+    | 'update-held'
     | 'update-error'
     | 'all-done';
   ext?: string;
@@ -52,6 +58,23 @@ export interface ExtensionUpdateEvent {
   percent?: number;
   error?: string;
   updatedCount?: number;
+  /**
+   * OP-P0-11, on `update-done`: the new bundle shipped no `uv.lock`, so the
+   * daemon resolved its packages during the update. Absent otherwise.
+   */
+  dependenciesUnpinned?: boolean;
+  /**
+   * OP-P0-11, on `all-done`: the display names of the updated extensions whose
+   * new bundles shipped no `uv.lock`. Absent when there were none.
+   */
+  unpinned?: string[];
+  /**
+   * OP-P0-11, on `update-held`: the handle the person's acceptance names
+   * ({@link acceptUnpinnedExtensionUpdate}). The release was not applied
+   * because its bundle ships no `uv.lock` while the installed version's
+   * packages are pinned by the one its author shipped.
+   */
+  heldId?: string;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -175,16 +198,62 @@ function readBundleManifest(checked: CheckedZip): unknown {
 
 // ─── Core update flow ─────────────────────────────────────────────────────────
 
+/** The file that pins a bundle's Python packages (`pinning::LOCK_FILE` in the daemon). */
+const LOCK_FILE = 'uv.lock';
+
+/**
+ * OP-P0-11. Releases held because applying them would resolve the packages of
+ * an install its author pinned, by `heldId`, until a person accepts one or the
+ * app quits. A held release is not refused: it is offered again at the next
+ * check, and the notice dedupes on its own text.
+ */
+const heldUpdates = new Map<string, { hostId: string; info: ExtensionUpdateInfo }>();
+
+function heldIdFor(info: ExtensionUpdateInfo): string {
+  return createHash('sha256').update(refusalKey(info.installKey, info.sha256)).digest('hex');
+}
+
+/** What the daemon says about an update it committed. */
+export interface PackageUpdateResult {
+  /**
+   * OP-P0-11: the new bundle shipped no `uv.lock`, so its packages were
+   * resolved during the update rather than pinned by its author.
+   */
+  dependenciesUnpinned?: boolean;
+}
+
 export interface PackageUpdateHost {
   id: string;
   notify: (event: ExtensionUpdateEvent) => void;
   inventory: () => Promise<
-    Array<{ manifest: ExtensionManifest; folderName: string; hasRenamedSibling: boolean }>
+    Array<{
+      manifest: ExtensionManifest;
+      folderName: string;
+      hasRenamedSibling: boolean;
+      /**
+       * OP-P0-11: the installed version's Python packages are pinned by the
+       * `uv.lock` its bundle shipped. A daemon that does not say is read as
+       * pinned, so an update that would unpin it waits for a person.
+       */
+      dependenciesPinned?: boolean;
+    }>
   >;
   update: (
     bytes: Buffer,
-    input: { folderName: string; installed: ExtensionManifest; version: string; sha256: string }
-  ) => Promise<void>;
+    input: {
+      folderName: string;
+      installed: ExtensionManifest;
+      version: string;
+      sha256: string;
+      /**
+       * OP-P0-11: a person accepted that the new bundle ships no `uv.lock`, so
+       * its packages are resolved during the update. Sent only from
+       * {@link acceptUnpinnedExtensionUpdate}; the daemon refuses such an update
+       * of a pinned install without it.
+       */
+      acceptUnpinned?: true;
+    }
+  ) => Promise<PackageUpdateResult | void>;
 }
 
 interface InstalledExtension {
@@ -193,10 +262,11 @@ interface InstalledExtension {
   installKey: string;
   /** The folder's name under `extensions/`, which can differ from the manifest's name. */
   folderName: string;
+  dependenciesPinned?: boolean;
 }
 
 async function checkExtensionUpdate(
-  { manifest, installKey, folderName, hasRenamedSibling }: InstalledExtension,
+  { manifest, installKey, folderName, hasRenamedSibling, dependenciesPinned }: InstalledExtension,
   registry: unknown
 ): Promise<ExtensionUpdateInfo | null> {
   let decision;
@@ -252,14 +322,30 @@ async function checkExtensionUpdate(
     installed: manifest,
     folderName,
     installKey,
+    installedPinned: dependenciesPinned !== false,
   };
 }
 
+/** Thrown before anything is written when a release must wait for a person (OP-P0-11). */
+class HeldForUnpinning extends Error {}
+
+/**
+ * Apply one update. Returns null when it failed or was held, or what the
+ * daemon said about the committed update.
+ *
+ * OP-P0-11: unless `acceptUnpinned` (a person accepted it), a release whose
+ * bundle ships no `uv.lock` is not applied over an install whose packages are
+ * pinned by the lock its author shipped. It is held, said with `update-held`,
+ * and left for {@link acceptUnpinnedExtensionUpdate}: this updater runs with
+ * nobody present, and resolving packages unreviewed is what the lock prevents.
+ */
 async function applyUpdate(
   info: ExtensionUpdateInfo,
   send: (e: ExtensionUpdateEvent) => void,
-  host: PackageUpdateHost
-): Promise<boolean> {
+  host: PackageUpdateHost,
+  acceptUnpinned = false
+): Promise<{ dependenciesUnpinned: boolean } | null> {
+  let dependenciesUnpinned = false;
   try {
     send({
       type: 'update-start',
@@ -299,19 +385,43 @@ async function applyUpdate(
     const candidate = readBundleManifest(checked);
     const mismatch = checkBundleManifest(info.installed, candidate, info.latestVersion);
     if (mismatch) throw new BundleRefusal(`${mismatch} Nothing was changed.`);
+    // The lock is read off the checked map, as the daemon reads it off the
+    // checked archive.
+    if (!acceptUnpinned && info.installedPinned && !checked.file(LOCK_FILE)) {
+      throw new HeldForUnpinning();
+    }
 
-    await host.update(bytes, {
+    const result = await host.update(bytes, {
       folderName: info.folderName,
       installed: info.installed,
       version: info.latestVersion,
       sha256: info.sha256,
+      ...(acceptUnpinned ? { acceptUnpinned: true as const } : {}),
     });
+    dependenciesUnpinned = result?.dependenciesUnpinned === true;
   } catch (err) {
+    if (err instanceof HeldForUnpinning) {
+      const heldId = heldIdFor(info);
+      heldUpdates.set(heldId, { hostId: host.id, info });
+      log.warn(
+        `[ExtensionUpdater] Not updating ${info.name} to ${info.latestVersion} without a person: ` +
+          `its bundle ships no ${LOCK_FILE}, while the installed version's packages are pinned by the one its author shipped.`
+      );
+      send({
+        type: 'update-held',
+        ext: info.name,
+        displayName: info.displayName,
+        from: info.currentVersion,
+        to: info.latestVersion,
+        heldId,
+      });
+      return null;
+    }
     if (err instanceof BundleRefusal) refusedReleases.add(refusalKey(info.installKey, info.sha256));
     const error = (err as Error).message;
     log.error(`[ExtensionUpdater] Failed to update ${info.name}:`, error);
     send({ type: 'update-error', ext: info.name, error });
-    return false;
+    return null;
   }
 
   send({
@@ -319,9 +429,16 @@ async function applyUpdate(
     ext: info.name,
     displayName: info.displayName,
     to: info.latestVersion,
+    // OP-P0-11: said to the window, not only in the daemon log.
+    ...(dependenciesUnpinned ? { dependenciesUnpinned: true } : {}),
   });
   log.info(`[ExtensionUpdater] Updated ${info.name} → ${info.latestVersion}`);
-  return true;
+  if (dependenciesUnpinned) {
+    log.warn(
+      `[ExtensionUpdater] ${info.name} ${info.latestVersion} ships no uv.lock, so its packages were resolved during the update.`
+    );
+  }
+  return { dependenciesUnpinned };
 }
 
 // ─── Public entry point ───────────────────────────────────────────────────────
@@ -339,7 +456,10 @@ export function runExtensionUpdateCheck(): Promise<void> {
   const key = host.id;
   const underway = checks.get(key);
   if (underway) return underway;
-  const check = checkInstalledExtensionUpdates(host).finally(() => checks.delete(key));
+  const check: Promise<void> = checkInstalledExtensionUpdates(host).finally(() => {
+    // An acceptance that started meanwhile registered itself after this check.
+    if (checks.get(key) === check) checks.delete(key);
+  });
   checks.set(key, check);
   return check;
 }
@@ -358,6 +478,7 @@ async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<
   const send = host.notify;
 
   let updatedCount = 0;
+  const unpinned: string[] = [];
   for (const extension of installed) {
     let updateInfo: ExtensionUpdateInfo | null = null;
     try {
@@ -377,11 +498,61 @@ async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<
       from: updateInfo.currentVersion,
       to: updateInfo.latestVersion,
     });
-    if (await applyUpdate(updateInfo, send, host)) updatedCount++;
+    const applied = await applyUpdate(updateInfo, send, host);
+    if (!applied) continue;
+    updatedCount++;
+    if (applied.dependenciesUnpinned) unpinned.push(updateInfo.displayName || updateInfo.name);
   }
 
-  send({ type: 'all-done', updatedCount });
+  send({ type: 'all-done', updatedCount, ...(unpinned.length > 0 ? { unpinned } : {}) });
   log.info(`[ExtensionUpdater] Done. ${updatedCount} extension(s) updated.`);
+}
+
+/**
+ * OP-P0-11. A person accepted a held release (`update-held`): apply it, its
+ * packages resolved during the update, and report it like any other update.
+ * Sent once per acceptance; the release must still be the one held (the same
+ * bytes, by digest) and the install still the one it was held over, which the
+ * daemon checks again.
+ */
+export async function acceptUnpinnedExtensionUpdate(
+  heldId: string
+): Promise<{ ok: true } | { error: string }> {
+  const held = heldUpdates.get(heldId);
+  if (!held) {
+    return {
+      error:
+        'This update is no longer waiting. Choose Check for Extension Updates to look for it again.',
+    };
+  }
+  const host = selectedHost?.();
+  if (!host) {
+    return { error: 'The extension service is not available in this window.' };
+  }
+  if (host.id !== held.hostId) {
+    return {
+      error:
+        'The window that found this update is not the one in front. Open it and choose Check for Extension Updates.',
+    };
+  }
+  heldUpdates.delete(heldId);
+  const underway = checks.get(host.id);
+  const accepted = (async () => {
+    await underway?.catch(() => undefined);
+    const { info } = held;
+    const applied = await applyUpdate(info, host.notify, host, true);
+    if (!applied) return;
+    host.notify({
+      type: 'all-done',
+      updatedCount: 1,
+      ...(applied.dependenciesUnpinned ? { unpinned: [info.displayName || info.name] } : {}),
+    });
+  })().finally(() => {
+    if (checks.get(host.id) === accepted) checks.delete(host.id);
+  });
+  checks.set(host.id, accepted);
+  await accepted;
+  return { ok: true };
 }
 
 /**

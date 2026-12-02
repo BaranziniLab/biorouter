@@ -2111,8 +2111,8 @@ async fn install_reviewed_on_daemon(
 ) -> anyhow::Result<serde_json::Value> {
     // An HTTP disconnect cannot drop the live package backup while the build is still running.
     tokio::spawn(async move {
-        install_reviewed_with(&staged, options, &headers, |dir| async move {
-            run_uv_sync(&dir, UV_SYNC_TIMEOUT).await
+        install_reviewed_with(&staged, options, &headers, |dir, lock| async move {
+            run_uv_sync(&dir, lock, UV_SYNC_TIMEOUT).await
         })
         .await
     })
@@ -2126,7 +2126,7 @@ async fn install_reviewed_with<F, Fut>(
     build: F,
 ) -> anyhow::Result<serde_json::Value>
 where
-    F: FnOnce(PathBuf) -> Fut,
+    F: FnOnce(PathBuf, biorouter::extension_install::pinning::BundleLock) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
     use biorouter::extension_install::transaction::{
@@ -2189,7 +2189,8 @@ where
         .await;
     match report.state {
         InstallState::Installed | InstallState::Attached => Ok(serde_json::json!({
-            "success": true, "enrolled": true, "enabled": report.enabled, "installDir": path_string(&install_dir_for(name)?), "manifest": manifest
+            "success": true, "enrolled": true, "enabled": report.enabled, "installDir": path_string(&install_dir_for(name)?), "manifest": manifest,
+            "dependenciesUnpinned": report.dependencies_unpinned
         })),
         InstallState::Failed { reason } => anyhow::bail!("{reason}"),
         other => anyhow::bail!("Package enrollment stopped: {other:?}"),
@@ -2278,40 +2279,54 @@ struct BrxtUpdateRequest {
     installed: serde_json::Value,
     sha256: String,
     version: String,
+    /// OP-P0-11: a person accepted that the new bundle ships no `uv.lock`, so
+    /// its packages are resolved during the update. Without it, such an update
+    /// of an install pinned by its author's lock is refused
+    /// (`pinning::UNPINNED_UPDATE_REFUSAL`).
+    #[serde(default)]
+    accept_unpinned: bool,
 }
 
 async fn brxt_installed() -> Response {
-    package_result((|| {
-        let root = extensions_dir();
-        let folders = match std::fs::read_dir(&root) {
-            Ok(dirs) => dirs
-                .filter_map(Result::ok)
-                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-                .collect::<Vec<_>>(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error.into()),
+    package_result(installed_inventory())
+}
+
+/// Every installed extension the desktop updater may update: its folder, its
+/// manifest, whether a renamed sibling is installed, and whether its Python
+/// packages are pinned by the `uv.lock` its bundle shipped (OP-P0-11,
+/// `dependenciesPinned`).
+fn installed_inventory() -> anyhow::Result<serde_json::Value> {
+    let root = extensions_dir();
+    let folders = match std::fs::read_dir(&root) {
+        Ok(dirs) => dirs
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .collect::<Vec<_>>(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let mut installed = Vec::new();
+    for entry in &folders {
+        let Some(folder) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
         };
-        let mut installed = Vec::new();
-        for entry in &folders {
-            let Some(folder) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if folder.starts_with('.') {
-                continue;
-            }
-            let Ok(Some(manifest)) =
-                biorouter::extension_install::brxt::installed_manifest(&entry.path())
-            else {
-                continue;
-            };
-            if !manifest["name"].is_string() || !manifest["version"].is_string() {
-                continue;
-            }
-            installed.push(serde_json::json!({"folderName":folder, "manifest":manifest,
-                "hasRenamedSibling": has_renamed_sibling(&root, &folder)?}));
+        if folder.starts_with('.') {
+            continue;
         }
-        Ok(serde_json::json!({"installed":installed}))
-    })())
+        let Ok(Some(manifest)) =
+            biorouter::extension_install::brxt::installed_manifest(&entry.path())
+        else {
+            continue;
+        };
+        if !manifest["name"].is_string() || !manifest["version"].is_string() {
+            continue;
+        }
+        installed.push(serde_json::json!({"folderName":folder, "manifest":manifest,
+            "hasRenamedSibling": has_renamed_sibling(&root, &folder)?,
+            "dependenciesPinned":
+                biorouter::extension_install::pinning::installed_packages_pinned(&entry.path())}));
+    }
+    Ok(serde_json::json!({"installed":installed}))
 }
 
 fn has_renamed_sibling(root: &Path, folder: &str) -> anyhow::Result<bool> {
@@ -2337,26 +2352,35 @@ async fn brxt_upload_update(form: axum::extract::Multipart) -> Response {
         async {
             let (staged, raw) = read_package_upload(form).await?;
             let request = serde_json::from_value(raw)?;
-            tokio::spawn(async move {
-                update_reviewed_with(&staged, request, |dir| async move {
-                    run_uv_sync(&dir, Duration::from_secs(120)).await
+            let lock = tokio::spawn(async move {
+                update_reviewed_with(&staged, request, |dir, lock| async move {
+                    run_uv_sync(&dir, lock, Duration::from_secs(120)).await
                 })
                 .await
             })
             .await??;
-            Ok(serde_json::json!({"success":true}))
+            Ok(update_succeeded(lock))
         }
         .await,
     )
 }
 
+/// The `upload-update` response for a committed update. `dependenciesUnpinned`
+/// says the new bundle shipped no `uv.lock`, so its packages were resolved
+/// during the update (OP-P0-11); the desktop updater carries it to its notice.
+fn update_succeeded(lock: biorouter::extension_install::pinning::BundleLock) -> serde_json::Value {
+    serde_json::json!({"success": true, "dependenciesUnpinned": lock.is_missing()})
+}
+
+/// Returns whether the bundle shipped its `uv.lock` (OP-P0-11), which decided
+/// how its environment was built.
 async fn update_reviewed_with<F, Fut>(
     file: &Path,
     request: BrxtUpdateRequest,
     build: F,
-) -> anyhow::Result<()>
+) -> anyhow::Result<biorouter::extension_install::pinning::BundleLock>
 where
-    F: FnOnce(PathBuf) -> Fut,
+    F: FnOnce(PathBuf, biorouter::extension_install::pinning::BundleLock) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<()>>,
 {
     use biorouter::extension_install::brxt::{installed_manifest, validate_extension_name};
@@ -2415,8 +2439,23 @@ where
         "The package version differs from the release"
     );
     lease.check()?;
+    // OP-P0-11: read off the checked archive, not the folder, which still
+    // holds the installed version's files (its `uv.lock` among them).
+    let lock = biorouter::extension_install::pinning::BundleLock::of(&archive);
+    // The desktop updater runs with nobody present: it does not turn an install
+    // its author pinned into one resolved during the update unless a person
+    // accepted that. Refused before anything is written.
+    if lock.is_missing()
+        && !request.accept_unpinned
+        && biorouter::extension_install::pinning::installed_packages_pinned(&dir)
+    {
+        anyhow::bail!(
+            "{}",
+            biorouter::extension_install::pinning::UNPINNED_UPDATE_REFUSAL
+        );
+    }
     let undo = archive.install_into(&dir)?;
-    let result = build(dir).await;
+    let result = build(dir.clone(), lock).await;
     if let Err(error) = lease.check() {
         anyhow::bail!(
             "{error}. Earlier package backup: {:?}",
@@ -2428,8 +2467,23 @@ where
             .map_err(|undo| anyhow::anyhow!("{error:#}; {undo:#}"))?;
         return Err(error);
     }
+    // What the next update reads to tell a pinned install from a resolved one.
+    if let Err(error) = biorouter::extension_install::pinning::record_installed_lock(&dir, lock) {
+        let error =
+            anyhow::anyhow!("Could not record whether the bundle shipped its uv.lock: {error}");
+        undo.restore()
+            .map_err(|undo| anyhow::anyhow!("{error:#}; {undo:#}"))?;
+        return Err(error);
+    }
     undo.finish();
-    Ok(())
+    if lock.is_missing() {
+        tracing::warn!(
+            extension = %request.folder_name,
+            "{}",
+            biorouter::extension_install::pinning::UNPINNED_NOTICE
+        );
+    }
+    Ok(lock)
 }
 
 #[derive(Clone, Copy)]
@@ -2687,11 +2741,18 @@ fn stage_brxt_bundle(file_path: &Path, extension_name: &str) -> anyhow::Result<S
     })
 }
 
-async fn run_uv_sync(install_dir: &Path, deadline: Duration) -> anyhow::Result<()> {
+/// `uv sync --locked` from the bundle's own `uv.lock`, or a plain `uv sync`
+/// for a bundle that ships none (OP-P0-11,
+/// `biorouter::extension_install::pinning`).
+async fn run_uv_sync(
+    install_dir: &Path,
+    lock: biorouter::extension_install::pinning::BundleLock,
+    deadline: Duration,
+) -> anyhow::Result<()> {
     let search_path = command_path(home_dir().as_deref());
     let mut command = Command::new(resolve_program("uv", &search_path));
     command
-        .arg("sync")
+        .args(lock.sync_args())
         .current_dir(install_dir)
         .env("PATH", &search_path);
     biorouter_mcp::developer::shell::no_console_window(&mut command);
@@ -4040,7 +4101,11 @@ mod tests {
         );
     }
 
+    // Serial: an install writes the extension configuration, which refuses a
+    // write when another install in this process changed it first, so two
+    // install tests running at once fail one another.
     #[tokio::test]
+    #[serial_test::serial]
     async fn a_late_build_failure_restores_one_package_before_another_install_can_start() {
         use sha2::Digest as _;
         let tmp = TempDir::new().unwrap();
@@ -4082,7 +4147,7 @@ mod tests {
             ]),
         )
         .unwrap();
-        let refusal = install_reviewed_with(&changed, options(), &headers, |_| async {
+        let refusal = install_reviewed_with(&changed, options(), &headers, |_, _| async {
             panic!("A bundle with different bytes reached the build step");
         })
         .await
@@ -4095,7 +4160,7 @@ mod tests {
 
         let (ready, wait_for_build) = tokio::sync::oneshot::channel();
         let (finish, pending) = tokio::sync::oneshot::channel();
-        let first = install_reviewed_with(&bundle, options(), &headers, |dir| async move {
+        let first = install_reviewed_with(&bundle, options(), &headers, |dir, _| async move {
             assert_eq!(fs::read(dir.join("README.md"))?, b"new note");
             ready.send(()).unwrap();
             pending.await?;
@@ -4103,7 +4168,7 @@ mod tests {
         });
         let overlap = async {
             wait_for_build.await.unwrap();
-            let second = install_reviewed_with(&bundle, options(), &headers, |_| async {
+            let second = install_reviewed_with(&bundle, options(), &headers, |_, _| async {
                 panic!("a contending install reached the build")
             })
             .await
@@ -4129,7 +4194,7 @@ mod tests {
             fs::read(install_dir.join("README.md")).unwrap(),
             b"original note"
         );
-        install_reviewed_with(&bundle, options(), &headers, |_| async { Ok(()) })
+        install_reviewed_with(&bundle, options(), &headers, |_, _| async { Ok(()) })
             .await
             .unwrap();
         assert_eq!(
@@ -4147,6 +4212,68 @@ mod tests {
             .unwrap()
         );
         assert!(!install_dir.exists());
+    }
+
+    /// OP-P0-11. The daemon's install reads whether the bundle ships its
+    /// `uv.lock` from the checked archive and hands it to the build, which syncs
+    /// `--locked` from it, and says when the packages were resolved during
+    /// install because the bundle shipped none.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn the_install_builds_from_the_lock_the_bundle_ships() {
+        use biorouter::extension_install::pinning::BundleLock;
+        use sha2::Digest as _;
+        let tmp = TempDir::new().unwrap();
+        let name = "pinning-lock-fixture";
+        let manifest = serde_json::json!({
+            "name": name, "display_name": "Pinning", "description": "A test note", "version": "1.0.0",
+            "entry_point": name, "repository": "https://example.test/pinning", "env_vars": []
+        })
+        .to_string();
+        let headers = axum::http::HeaderMap::new();
+        for (lock, expected) in [
+            (None, BundleLock::Missing),
+            (Some(&b"version = 1\n"[..]), BundleLock::Shipped),
+        ] {
+            let mut entries: Vec<(&str, &[u8])> = vec![
+                ("manifest.json", manifest.as_bytes()),
+                ("README.md", b"note"),
+                ("pyproject.toml", b"[project]\n"),
+                ("src/pinning.py", b"# pinning\n"),
+            ];
+            entries.extend(lock.map(|lock| ("uv.lock", lock)));
+            let reviewed = office_zip(&entries);
+            let bundle = tmp.path().join("pinning.brxt");
+            fs::write(&bundle, &reviewed).unwrap();
+            let options = BrxtInstallOptions {
+                extension_name: name.into(),
+                registry_source: None,
+                values: Default::default(),
+                reviewed_manifest: Some(serde_json::from_str(&manifest).unwrap()),
+                reviewed_sha256: Some(hex::encode(Sha256::digest(&reviewed))),
+            };
+            let seen = std::sync::Mutex::new(None);
+            let installed = install_reviewed_with(&bundle, options, &headers, |_, lock| {
+                *seen.lock().unwrap() = Some(lock);
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+            assert_eq!(*seen.lock().unwrap(), Some(expected));
+            assert_eq!(
+                installed["dependenciesUnpinned"],
+                serde_json::json!(expected.is_missing()),
+                "{installed}"
+            );
+        }
+        let sessions = biorouter::session::SessionManager::new(tmp.path().join("sessions"));
+        assert!(
+            biorouter::extension_install::removal::remove_configured_extension(
+                name, &sessions, true
+            )
+            .await
+            .unwrap()
+        );
     }
 
     #[test]
@@ -4261,8 +4388,9 @@ mod tests {
             installed: installed.clone(),
             version: "1.1.0".into(),
             sha256: hex::encode(Sha256::digest(&bytes)),
+            accept_unpinned: false,
         };
-        let failed = update_reviewed_with(&package, request(), |_| async {
+        let failed = update_reviewed_with(&package, request(), |_, _| async {
             assert!(
                 biorouter::extension_install::transaction::acquire_package_lease(name).is_err()
             );
@@ -4274,18 +4402,234 @@ mod tests {
             fs::read_to_string(dir.join("README.md")).unwrap(),
             "original note"
         );
-        update_reviewed_with(&package, request(), |_| async { Ok(()) })
-            .await
-            .unwrap();
+        // The fixture ships no uv.lock: built with a plain sync, and said.
+        let lock = update_reviewed_with(&package, request(), |_, lock| async move {
+            assert!(lock.is_missing());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(lock.is_missing());
         assert_eq!(
             fs::read_to_string(dir.join("README.md")).unwrap(),
             "updated note"
         );
-        assert!(update_reviewed_with(&package, request(), |_| async {
+        assert!(update_reviewed_with(&package, request(), |_, _| async {
             panic!("stale update ran")
         })
         .await
         .is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// OP-P0-11. The `upload-update` response says whether the new bundle
+    /// shipped its `uv.lock`, so the desktop updater can say so in its notice.
+    /// The answer is read off the new bundle, never the install folder, which
+    /// still holds the installed version's lock while the update runs.
+    #[tokio::test]
+    async fn the_update_response_says_when_the_new_bundle_ships_no_lock() {
+        use biorouter::extension_install::pinning::BundleLock;
+        use sha2::Digest;
+        assert_eq!(
+            update_succeeded(BundleLock::Missing),
+            serde_json::json!({"success": true, "dependenciesUnpinned": true})
+        );
+        assert_eq!(
+            update_succeeded(BundleLock::Shipped),
+            serde_json::json!({"success": true, "dependenciesUnpinned": false})
+        );
+
+        let staging = TempDir::new().unwrap();
+        let name = "fixture-update-lock";
+        let dir = extensions_dir().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = |version: &str| serde_json::json!({"name": name, "entry_point": "notes", "version": version});
+        fs::write(dir.join("manifest.json"), manifest("1.0.0").to_string()).unwrap();
+        // The installed version's lock, which the new bundle does not ship.
+        fs::write(dir.join("uv.lock"), "version = 1\n").unwrap();
+        let mut installed = manifest("1.0.0");
+        for (version, lock, expected) in [
+            ("1.1.0", None, BundleLock::Missing),
+            ("1.2.0", Some(&b"version = 1\n"[..]), BundleLock::Shipped),
+        ] {
+            let candidate = manifest(version).to_string();
+            let mut entries: Vec<(&str, &[u8])> = vec![
+                ("manifest.json", candidate.as_bytes()),
+                ("README.md", b"note"),
+            ];
+            entries.extend(lock.map(|lock| ("uv.lock", lock)));
+            let bytes = office_zip(&entries);
+            let package = staging.path().join(format!("{version}.brxt"));
+            fs::write(&package, &bytes).unwrap();
+            let request = BrxtUpdateRequest {
+                folder_name: name.into(),
+                installed: installed.clone(),
+                version: version.into(),
+                sha256: hex::encode(Sha256::digest(&bytes)),
+                // The installed version is pinned by its lock, so the lockless
+                // step needs a person's acceptance (review round 2).
+                accept_unpinned: lock.is_none(),
+            };
+            let seen = std::sync::Mutex::new(None);
+            let lock = update_reviewed_with(&package, request, |_, lock| {
+                *seen.lock().unwrap() = Some(lock);
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+            assert_eq!(lock, expected, "{version}");
+            assert_eq!(*seen.lock().unwrap(), Some(expected), "{version}");
+            assert_eq!(
+                update_succeeded(lock)["dependenciesUnpinned"],
+                serde_json::json!(expected.is_missing()),
+                "{version}"
+            );
+            installed = manifest(version);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// OP-P0-11, review round 2. The inventory the desktop updater reads says,
+    /// per install, whether its packages are pinned by the lock its bundle
+    /// shipped, so the updater can hold an update that would unpin it.
+    #[test]
+    fn the_inventory_says_which_installs_are_pinned() {
+        use biorouter::extension_install::pinning::{record_installed_lock, BundleLock};
+        let root = extensions_dir();
+        let seed = |folder: &str, lock: bool| {
+            let dir = root.join(folder);
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let manifest = serde_json::json!({"name": folder, "version": "1.0.0"});
+            fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+            if lock {
+                fs::write(dir.join("uv.lock"), "version = 1\n").unwrap();
+            }
+            dir
+        };
+        let pinned = seed("fixture-inventory-pinned", true);
+        let resolved = seed("fixture-inventory-resolved", true);
+        record_installed_lock(&resolved, BundleLock::Missing).unwrap();
+        let lockless = seed("fixture-inventory-lockless", false);
+
+        let inventory = installed_inventory().unwrap();
+        let pinned_of = |folder: &str| {
+            inventory["installed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["folderName"] == folder)
+                .unwrap_or_else(|| panic!("{folder} is not in {inventory}"))["dependenciesPinned"]
+                .clone()
+        };
+        assert_eq!(pinned_of("fixture-inventory-pinned"), true);
+        assert_eq!(pinned_of("fixture-inventory-resolved"), false);
+        assert_eq!(pinned_of("fixture-inventory-lockless"), false);
+        for dir in [pinned, resolved, lockless] {
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// OP-P0-11, review round 2. The desktop's background updater runs with
+    /// nobody present, so an update whose new bundle ships no `uv.lock` is not
+    /// applied over an install whose packages are pinned by the lock its author
+    /// shipped, unless the request says a person accepted packages resolved
+    /// during the update. The refusal changes nothing and never reaches the
+    /// build. Once accepted, the install is unpinned, so its next update without
+    /// a lock needs no new acceptance; a version that ships its lock pins it
+    /// again, and the one after it that drops the lock waits again.
+    #[tokio::test]
+    async fn an_update_that_would_unpin_a_pinned_install_waits_for_a_person() {
+        use sha2::Digest;
+        let staging = TempDir::new().unwrap();
+        let name = "fixture-unpin-update";
+        let dir = extensions_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = |version: &str| serde_json::json!({"name": name, "entry_point": "notes", "version": version});
+        fs::write(dir.join("manifest.json"), manifest("1.0.0").to_string()).unwrap();
+        fs::write(dir.join("README.md"), "note 1.0.0").unwrap();
+        // Installed from a bundle that shipped its lock: the folder holds it and
+        // no record of an unpinned install.
+        fs::write(dir.join("uv.lock"), "version = 1\n").unwrap();
+        // The request is read the way the route reads it, so a request that does
+        // not mention acceptance is the one an older updater sends.
+        let stage = |installed: &str, version: &str, lock: bool, accept: Option<bool>| {
+            let candidate = manifest(version).to_string();
+            let note = format!("note {version}");
+            let mut entries: Vec<(&str, &[u8])> = vec![
+                ("manifest.json", candidate.as_bytes()),
+                ("README.md", note.as_bytes()),
+            ];
+            if lock {
+                entries.push(("uv.lock", b"version = 1\n"));
+            }
+            let bytes = office_zip(&entries);
+            let package = staging.path().join(format!("{version}-{accept:?}.brxt"));
+            fs::write(&package, &bytes).unwrap();
+            let mut request = serde_json::json!({
+                "folderName": name,
+                "installed": manifest(installed),
+                "version": version,
+                "sha256": hex::encode(Sha256::digest(&bytes)),
+            });
+            if let Some(accept) = accept {
+                request["acceptUnpinned"] = accept.into();
+            }
+            let request: BrxtUpdateRequest = serde_json::from_value(request).unwrap();
+            (package, request)
+        };
+        let note = || fs::read_to_string(dir.join("README.md")).unwrap();
+
+        for accept in [None, Some(false)] {
+            let (package, request) = stage("1.0.0", "1.1.0", false, accept);
+            let refusal = update_reviewed_with(&package, request, |_, _| async {
+                panic!("an update that would unpin a pinned install reached the build")
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(refusal.contains("ships no uv.lock"), "{refusal}");
+            assert!(refusal.contains("nothing was changed"), "{refusal}");
+            assert_eq!(note(), "note 1.0.0", "{accept:?}");
+            assert_eq!(
+                biorouter::extension_install::brxt::installed_manifest(&dir).unwrap(),
+                Some(manifest("1.0.0"))
+            );
+            assert!(dir.join("uv.lock").is_file());
+        }
+
+        // A person accepted packages resolved during the update.
+        let (package, request) = stage("1.0.0", "1.1.0", false, Some(true));
+        update_reviewed_with(&package, request, |_, _| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(note(), "note 1.1.0");
+
+        // Already unpinned: the next lockless update needs no new acceptance.
+        let (package, request) = stage("1.1.0", "1.2.0", false, None);
+        update_reviewed_with(&package, request, |_, _| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(note(), "note 1.2.0");
+
+        // A version that ships its lock pins the install again.
+        let (package, request) = stage("1.2.0", "1.3.0", true, None);
+        update_reviewed_with(&package, request, |_, _| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(note(), "note 1.3.0");
+
+        // So the next one that drops the lock waits for a person again.
+        let (package, request) = stage("1.3.0", "1.4.0", false, None);
+        let refusal = update_reviewed_with(&package, request, |_, _| async {
+            panic!("an update that would unpin a re-pinned install reached the build")
+        })
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refusal.contains("ships no uv.lock"), "{refusal}");
+        assert_eq!(note(), "note 1.3.0");
         fs::remove_dir_all(dir).unwrap();
     }
 

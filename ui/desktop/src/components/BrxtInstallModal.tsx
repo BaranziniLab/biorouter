@@ -259,9 +259,12 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
         return;
       }
       await getExtensions(true);
+      // OP-P0-11: a bundle without a uv.lock had its packages resolved during
+      // install rather than pinned by its author, so the notice says so.
+      const installed = result.enabled ? COPY.installedToast : COPY.updatedDisabledToast;
       toastService.success({
         title: manifest.display_name,
-        msg: result.enabled ? COPY.installedToast : COPY.updatedDisabledToast,
+        msg: result.dependenciesUnpinned ? `${installed}. ${COPY.unpinnedNote}` : installed,
       });
       onInstalled();
       onClose();
