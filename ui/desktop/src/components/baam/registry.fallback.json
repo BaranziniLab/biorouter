@@ -1827,7 +1827,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-manuscript-peer-review/manuscript-peer-review.zip",
       "filename": "manuscript-peer-review.zip",
-      "license": "Apache-2.0 AND MIT"
+      "license": "Apache-2.0 AND MIT AND CC0-1.0"
     },
     {
       "id": "microscopy-image-analysis",

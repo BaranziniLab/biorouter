@@ -1,5 +1,5 @@
 {
-  "source_commit": "a935629aa6832c09bb29d27ff8d47140ef574647",
+  "source_commit": "4e34549ad7bba630307b6fa9031be8d5bc914109",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
@@ -47397,7 +47397,7 @@
       ]
     },
     {
-      "summary": "Review someone else's manuscript with an evidence-bounded, constructive referee report, or work on your own: audit it before submission, answer reviewer reports point by point with a commitment ledger, and plan a conference rebuttal. Each mode has its own confidentiality gate.",
+      "summary": "Review someone else's manuscript with an evidence-bounded, constructive referee report, or work on your own: audit it before submission, answer reviewer reports point by point, and plan a conference rebuttal. Each mode has its own confidentiality gate. Opt-in extras, always labelled simulated: a panel of separate review passes with a checked finding contract, a kill-argument stress test, and a re-review of a revision.",
       "keywords": [
         "peer-review",
         "referee-report",
@@ -47409,7 +47409,10 @@
         "reporting-guidelines",
         "pre-submission-audit",
         "conference-rebuttal",
-        "issue-board"
+        "issue-board",
+        "simulated-panel",
+        "kill-argument",
+        "re-review"
       ],
       "invocation": "auto",
       "aliases": [],
@@ -47464,18 +47467,18 @@
       "release": {
         "tag": "skill-manuscript-peer-review",
         "asset": "manuscript-peer-review.zip",
-        "sha256": "3a644d2eb4cb57071f396e3265dca9f2546634ced84aa6c586eaaafa58ea8056"
+        "sha256": "2da22a912dd2fe691b8f7cd1fe3f942b450781ec2052ed00825372af0418e879"
       },
       "id": "manuscript-peer-review",
       "display_name": "Manuscript Peer Review",
       "kind": "skill",
       "category": "core",
       "path": "manuscript-peer-review",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "status": "active",
       "job": "writing.peer-review-and-response",
       "source": {
-        "origin": "third-party",
+        "origin": "adapted",
         "upstreams": [
           {
             "kind": "repository",
@@ -47744,6 +47747,400 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": "2026-12-01"
+          },
+          {
+            "kind": "repository",
+            "repo": "mims-harvard/ToolUniverse",
+            "display": "ToolUniverse",
+            "url": "https://github.com/mims-harvard/ToolUniverse",
+            "path": "skills/tooluniverse-scientific-peer-review",
+            "ref": "23168a5",
+            "commit": "23168a559128900f743be48f4094e4b99596f672",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "The repository's Apache-2.0 LICENSE leaves the appendix template unfilled (Copyright [2025] [ToolUniverse team]) and the repository publishes no NOTICE file.",
+            "credit": "Shanghua Gao and the ToolUniverse team",
+            "people": [
+              "Shanghua Gao",
+              "Marinka Zitnik"
+            ],
+            "people_basis": [
+              {
+                "name": "Shanghua Gao",
+                "basis": "file-author",
+                "commit": "8b81e6a615b3ac768199959034e7b2564ddc2a1c",
+                "file": "skills/tooluniverse-scientific-peer-review/SKILL.md"
+              },
+              {
+                "name": "Marinka Zitnik",
+                "basis": "statement",
+                "statement": "README",
+                "file": "README.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the trust boundary for reviewed text, the rule that missing evidence is not assessable and not a low score, and the split between an observed defect and a possible risk in skills/tooluniverse-scientific-peer-review at 23168a5, rewritten in Biorouter words as references/panel-and-re-review.md; its scoring rubrics and tool routing are not taken",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02",
+            "cite": "Shanghua Gao, Richard Zhu, Pengwei Sui, Zhenglun Kong, Sufian Aldogom, Yepeng Huang, Ayush Noori, Reza Shamji, Krishna Parvataneni, Theodoros Tsiligkaridis and Marinka Zitnik. Democratizing AI scientists using ToolUniverse. arXiv:2509.23426 (2025)."
+          },
+          {
+            "kind": "repository",
+            "repo": "dipakkrishnan/deep-review-skill",
+            "display": "deep-review",
+            "url": "https://github.com/dipakkrishnan/deep-review-skill",
+            "path": "skills/deep-review/references/orchestrator_protocol.md",
+            "ref": "3577f62",
+            "commit": "3577f62652a0f6ad11cc6c4903b31b1eae24c47b",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "The repository's Apache-2.0 LICENSE names no copyright holder; the plugin manifest names the author as Dipak Krishnan.",
+            "credit": "Dipak Krishnan",
+            "people": [
+              "Dipak Krishnan"
+            ],
+            "people_basis": [
+              {
+                "name": "Dipak Krishnan",
+                "basis": "file-author",
+                "commit": "7a29008c7488f2c2fde77f3d950c0c84730aaa37",
+                "file": "skills/deep-review/references/orchestrator_protocol.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the specialist passes with distinct goals, the separate defence pass that sees only the finding and its location, and the rule that a finding survives only if the defence fails, from skills/deep-review/references/orchestrator_protocol.md at 3577f62, rewritten in Biorouter words as references/panel-and-re-review.md; its review memory, interview and PDF scripts are not taken",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "wanshuiyin/Auto-claude-code-research-in-sleep",
+            "display": "ARIS (Auto-claude-code-research-in-sleep)",
+            "url": "https://github.com/wanshuiyin/Auto-claude-code-research-in-sleep",
+            "path": "skills/kill-argument/SKILL.md",
+            "ref": "da5ccc2",
+            "commit": "da5ccc2a6bdf560631c0236c4902797a5a30c37a",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 wanshuiyin",
+            "copyright_note": null,
+            "credit": "wanshuiyin",
+            "people": [
+              "wanshuiyin"
+            ],
+            "people_basis": [
+              {
+                "name": "wanshuiyin",
+                "basis": "file-author",
+                "commit": "8fdc2d589db5a8a0f6731754eeab11b62cc4db68",
+                "file": "skills/kill-argument/SKILL.md",
+                "signed": "wanshuiyin"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the committed rejection memo of about 200 words, its decomposition into atomic points, the separate adjudicator with three labels and the verdict derived from the counts, from skills/kill-argument/SKILL.md at da5ccc2, rewritten in Biorouter words as references/kill-argument.md and references/panel-and-re-review.md; its reviewer-model calls, tool permissions, trace files and rendering steps are not taken",
+            "files": [
+              "references/kill-argument.md",
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "brycewang-stanford/AER-Skills",
+            "display": "AER-Skills",
+            "url": "https://github.com/brycewang-stanford/AER-Skills",
+            "path": "skills/aer-referee-sim/SKILL.md",
+            "ref": "85eae99",
+            "commit": "85eae99fe5935c79c209f597a56c88899082a090",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 Bryce Wang",
+            "copyright_note": null,
+            "credit": "Bryce Wang",
+            "people": [
+              "Bryce Wang"
+            ],
+            "people_basis": [
+              {
+                "name": "Bryce Wang",
+                "basis": "file-author",
+                "commit": "81faf943688a95b49c52a3e9719a5c436a549ff4",
+                "file": "skills/aer-referee-sim/SKILL.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "separate referee passes with different priors and reading orders, drafted independently, and the rule that every major comment is anchored to the text, from skills/aer-referee-sim/SKILL.md at 85eae99, rewritten in Biorouter words as references/panel-and-re-review.md; the economics desk screen, the scoring rubric and the minimum of three major comments are not taken",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "hsantanna88/clo-author",
+            "display": "clo-author",
+            "url": "https://github.com/hsantanna88/clo-author",
+            "path": ".claude/agents/methods-referee.md, .claude/agents/domain-referee.md",
+            "ref": "142c9f7",
+            "commit": "142c9f7d5e7199cd099039aa3c91732bafad8945",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 Hugo Sant'Anna",
+            "copyright_note": "The repository's LICENSE also carries a line for the project it derives from: Portions of this software are derived from claude-code-my-workflow, Copyright (c) 2026 Pedro H. C. Sant'Anna, used under the MIT License.",
+            "credit": "Hugo Sant'Anna and Pedro H. C. Sant'Anna",
+            "people": [
+              "Hugo Sant'Anna",
+              "Pedro H. C. Sant'Anna"
+            ],
+            "people_basis": [
+              {
+                "name": "Hugo Sant'Anna",
+                "basis": "file-author",
+                "commit": "70b5b31c06fe7aaef3aa5df6183070441e3999df",
+                "file": ".claude/agents/methods-referee.md",
+                "signed": "hugosantanna"
+              },
+              {
+                "name": "Hugo Sant'Anna",
+                "basis": "file-author",
+                "commit": "8ac9e0e373dd092bf46c4ad06939b9f5241a312a",
+                "file": ".claude/agents/domain-referee.md",
+                "signed": "hugosantanna"
+              },
+              {
+                "name": "Pedro H. C. Sant'Anna",
+                "basis": "statement",
+                "statement": "licence holder",
+                "file": "LICENSE"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the blind, independent dispatch of a methods referee and a domain referee that never see each other's report, and the rule that a referee is a critic and not a rewriter, from .claude/agents/methods-referee.md and .claude/agents/domain-referee.md at 142c9f7, rewritten in Biorouter words as references/panel-and-re-review.md; its journal profiles, economics paper types and scoring are not taken",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "isitcredible/reviewer2",
+            "display": "reviewer2",
+            "url": "https://github.com/isitcredible/reviewer2",
+            "path": "src/reviewer2/prompts/02c_blue_team.txt, src/reviewer2/prompts/02e_assessment.txt",
+            "ref": "7046817",
+            "commit": "7046817b252bc0566735ada5ce473786baf187e3",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": "Copyright 2026 The Catalogue of Errors Ltd",
+            "copyright_note": "The repository's NOTICE reserves its product name, its web domain and its company name as trademarks and asks derivative works to use a different name; this item uses none of them for any pass.",
+            "credit": "The Catalogue of Errors Ltd and Joseph Francis",
+            "people": [
+              "Joseph Francis"
+            ],
+            "people_basis": [
+              {
+                "name": "Joseph Francis",
+                "basis": "file-author",
+                "commit": "7046817b252bc0566735ada5ce473786baf187e3",
+                "file": "src/reviewer2/prompts/02c_blue_team.txt",
+                "signed": "joefrancis505"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the honest defence pass with its rules (nothing false, a claimed standard must be justified, a claimed conservative choice must be explained) and the sorting of candidate issues into a closed set of types by a separate assessor, from the prompts 02c_blue_team and 02e_assessment at 7046817, rewritten in Biorouter words as references/panel-and-re-review.md; no prompt text is copied and the source's product name is not used for any pass here",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": true,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "yuan1z0825/nature-skills",
+            "display": "Nature Skills",
+            "url": "https://github.com/yuan1z0825/nature-skills",
+            "path": "skills/nature-reviewer",
+            "ref": "96a89bc",
+            "commit": "96a89bc7ef78e3bece9a50bb9ad08ddea4dc0e1e",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "The repository's Apache-2.0 LICENSE names no copyright holder; the repository owner account is yuan1z0825.",
+            "credit": "Yizhe Yuan and the Nature Skills contributors",
+            "people": [
+              "Yizhe Yuan",
+              "Xin-Rui Ma"
+            ],
+            "people_basis": [
+              {
+                "name": "Yizhe Yuan",
+                "basis": "statement",
+                "statement": "README",
+                "file": "README_EN.md"
+              },
+              {
+                "name": "Xin-Rui Ma",
+                "basis": "statement",
+                "statement": "README",
+                "file": "README_EN.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the single frozen review packet, emphasis briefs fixed before any reviewer runs, one separate context per reviewer, reports frozen before comparison, and a synthesis that keeps conflicts visible and counts agreement only afterwards, from skills/nature-reviewer at 96a89bc, rewritten in Biorouter words as references/panel-and-re-review.md; its journal criteria, forensic audit and concern taxonomy are not taken",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "glebis/claude-skills",
+            "display": "glebis/claude-skills",
+            "url": "https://github.com/glebis/claude-skills",
+            "path": "agent-roundtable/SKILL.md",
+            "ref": "6ad4025",
+            "commit": "6ad40256007c8085389440616fb3bfdc63cdbe61",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2025-2026 Gleb Kalinin",
+            "copyright_note": null,
+            "credit": "Gleb Kalinin",
+            "people": [
+              "Gleb Kalinin"
+            ],
+            "people_basis": [
+              {
+                "name": "Gleb Kalinin",
+                "basis": "statement",
+                "statement": "licence holder",
+                "file": "LICENSE"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the protocol text of agent-roundtable/SKILL.md at 6ad4025: a status block per reviewer, the deadlock rule when the same blocking points stand two rounds running, a final objection pass on the synthesis, and the rule that a degraded run is labelled and never reported as full agreement, rewritten in Biorouter words as references/panel-and-re-review.md; its runner, agent adapters and scripts are not taken",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "poldrack/ai-peer-review",
+            "display": "ai-peer-review",
+            "url": "https://github.com/poldrack/ai-peer-review",
+            "path": "src/ai_peer_review/review.py",
+            "ref": "9c474f7",
+            "commit": "9c474f7573d537b4cf65345ffebadcc47c7a3519",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 Russ Poldrack",
+            "copyright_note": null,
+            "credit": "Russ Poldrack",
+            "people": [
+              "Russ Poldrack"
+            ],
+            "people_basis": [
+              {
+                "name": "Russ Poldrack",
+                "basis": "statement",
+                "statement": "licence holder",
+                "file": "LICENSE"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the shape of the meta-review prompt in src/ai_peer_review/review.py at 9c474f7: gather the points several reviews share, keep the points only some reviews raised, and list every major concern any review raised, rewritten in Biorouter words as references/panel-and-re-review.md; its model clients, key handling and command line are not taken",
+            "files": [
+              "references/panel-and-re-review.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "acmsigsoft/EmpiricalStandards",
+            "display": "Empirical Standards for Software Engineering Research",
+            "url": "https://github.com/acmsigsoft/EmpiricalStandards",
+            "path": "docs/standards/GeneralStandard.md, docs/standards/Benchmarking.md",
+            "ref": "a207141",
+            "commit": "a207141a8c909f3e92056b3d86ddde5ac7828d28",
+            "version": null,
+            "licence": "CC0-1.0",
+            "copyright": null,
+            "copyright_note": "The repository releases its text under CC0 1.0 and publishes no copyright line.",
+            "credit": "Paul Ralph and the authors of the ACM SIGSOFT Empirical Standards",
+            "people": [
+              "Paul Ralph"
+            ],
+            "people_basis": [
+              {
+                "name": "Paul Ralph",
+                "basis": "statement",
+                "statement": "CITATION.cff",
+                "file": "CITATION.cff"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the general checks and the benchmark checks of docs/standards/GeneralStandard.md and docs/standards/Benchmarking.md at a207141, restated in Biorouter words as references/software-empirical-standards.md",
+            "files": [
+              "references/software-empirical-standards.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02",
+            "cite": "Paul Ralph and 43 co-authors. Empirical Standards for Software Engineering Research. arXiv:2010.03525 (2020)."
           }
         ],
         "ideas_from": [
@@ -47792,15 +48189,44 @@
             "version_read": "c5cfe029b0453f687e5d81a92c4c36fe720118d0",
             "applies_to": "current",
             "licence_note": "the repository is MIT (Copyright (c) 2026 Boom5426) with an Apache-2.0 part; the three rebuttal-response files carry no licence of their own, so only ideas were used"
+          },
+          {
+            "kind": "repository",
+            "name": "Academic Research Skills (Codex edition)",
+            "url": "https://github.com/Imbad0202/academic-research-skills-codex",
+            "licence": "CC-BY-NC-4.0",
+            "licence_note": "The repository's LICENSE is CC BY-NC 4.0 (Copyright (c) 2026 Cheng-I Wu); its NonCommercial terms do not allow copying into this item, so no text or code is taken.",
+            "credit": "Cheng-I Wu",
+            "people": [
+              "Cheng-I Wu"
+            ],
+            "people_basis": [
+              {
+                "name": "Cheng-I Wu",
+                "basis": "statement",
+                "statement": "licence holder",
+                "file": "LICENSE"
+              }
+            ],
+            "what": "the ideas of committing what addressed means before reading a revision, judging the revision before the response letter and recording each later change of verdict with its basis, separating issues a revision introduced from issues missed earlier, running a devil's advocate lens whose own severity is checked against a source, judging a point on its substance and not its phrasing, and recording what is known about how a panel was run instead of claiming independence, as steps of references/panel-and-re-review.md and references/kill-argument.md written in original wording",
+            "evidence": "0 shared six-word runs between the three new reference files and 5 files of skills/academic-research-suite/ars/academic-paper-reviewer at d300ddc (19,600 words compared), measured on 2026-12-02",
+            "version_read": "d300ddcccb3d0de6ea76c27b41b1c3da775e3d4b",
+            "applies_to": "current"
           }
         ],
         "data_and_services": [],
-        "references": [],
+        "references": [
+          {
+            "name": "On the limits and opportunities of AI reviewers: Reviewing the reviews of Nature-family papers with 45 expert scientists",
+            "cite": "Seungone Kim et al. On the limits and opportunities of AI reviewers: Reviewing the reviews of Nature-family papers with 45 expert scientists. arXiv:2605.20668 (2026).",
+            "url": "https://arxiv.org/abs/2605.20668"
+          }
+        ],
         "refused_sources": [],
-        "changes": "K-Dense-AI/scientific-agent-skills: renamed from peer-review; frontmatter rewritten for Biorouter; a Biorouter section appended. Aperivue/medsci-skills: two reference files copied (the self-review systematic check and the response-letter voice guide); references to medsci-skills commands and scripts not shipped here marked as such. Version 1.0.1 removes the vendor self-citation block that the source skill ended with. Version 1.1.0 adds an author-side mode: written for Biorouter, references/pre-submission-audit.md and references/conference-rebuttal.md, and references/responding-to-reviews.md (adapted from the three response workflows below, rewritten); SKILL.md is split into referee-side and author-side modes, each with its own confidentiality gate. Version 1.1.1 removes validate_claim_evidence.py, audit_citations.py, select_reporting_guidelines.py, reporting_guidelines.json and the two claim and citation templates (the reporting catalog now lives in scientific-manuscript-writing and claim checks in claim-evidence-integrity), and makes the four remaining scripts run as python3 -I by installed path. Edits SKILL.md and references/tool_reference.md, common_issues.md, reporting_standards.md and statistical_reproducibility.md. No new upstream.",
+        "changes": "K-Dense-AI/scientific-agent-skills: renamed from peer-review; frontmatter rewritten for Biorouter; a Biorouter section appended. Aperivue/medsci-skills: two reference files copied (the self-review systematic check and the response-letter voice guide); references to medsci-skills commands and scripts not shipped here marked as such. Version 1.0.1 removes the vendor self-citation block that the source skill ended with. Version 1.1.0 adds an author-side mode: written for Biorouter, references/pre-submission-audit.md and references/conference-rebuttal.md, and references/responding-to-reviews.md (adapted from the three response workflows below, rewritten); SKILL.md is split into referee-side and author-side modes, each with its own confidentiality gate. Version 1.1.1 removes validate_claim_evidence.py, audit_citations.py, select_reporting_guidelines.py, reporting_guidelines.json and the two claim and citation templates (the reporting catalog now lives in scientific-manuscript-writing and claim checks in claim-evidence-integrity), and makes the four remaining scripts run as python3 -I by installed path. Edits SKILL.md and references/tool_reference.md, common_issues.md, reporting_standards.md and statistical_reproducibility.md. No new upstream. Version 1.2.0 adds references/panel-and-re-review.md, references/kill-argument.md and references/software-empirical-standards.md (written for Biorouter from the reviewing workflows below, with no text copied) and scripts/check_finding_anchors.py (written for Biorouter); SKILL.md gains an optional section that routes to them.",
         "maintained_here": false
       },
-      "licence": "Apache-2.0 AND MIT",
+      "licence": "Apache-2.0 AND MIT AND CC0-1.0",
       "history": [
         {
           "version": "1.0.0",
@@ -47821,12 +48247,17 @@
           "version": "1.1.1",
           "date": "2026-12-01",
           "note": "Reads the one reporting-guideline catalog of scientific-manuscript-writing and the one evidence auditor claim-evidence-integrity instead of carrying its own copies; scripts run as python3 -I by installed path"
+        },
+        {
+          "version": "1.2.0",
+          "date": "2026-12-02",
+          "note": "adds an opt-in simulated panel, always labelled simulated and uncalibrated, with a finding contract whose verbatim quote anchors are checked by script, a kill-argument stress test with an independent adjudication and a verdict, a re-review of a revision against the reports that asked for it, and reporting checks for software and benchmark papers; each mode's confidentiality gate stays in front of every pass and no pass leaves the chat's privacy tier"
         }
       ],
       "card": {
         "title": "Manuscript Peer Review",
         "category": "Core",
-        "description": "Review someone else's manuscript with an evidence-bounded, constructive referee report, or work on your own: audit it before submission, answer reviewer reports point by point with a commitment ledger, and plan a conference rebuttal. Each mode has its own confidentiality gate.",
+        "description": "Review someone else's manuscript with an evidence-bounded, constructive referee report, or work on your own: audit it before submission, answer reviewer reports point by point, and plan a conference rebuttal. Each mode has its own confidentiality gate. Opt-in extras, always labelled simulated: a panel of separate review passes with a checked finding contract, a kill-argument stress test, and a re-review of a revision.",
         "tags": [
           "Peer review",
           "Revision",
@@ -47842,8 +48273,8 @@
           "revision",
           "reporting-guidelines"
         ],
-        "data-license": "Apache-2.0 AND MIT",
-        "data-version": "1.1.1",
+        "data-license": "Apache-2.0 AND MIT AND CC0-1.0",
+        "data-version": "1.2.0",
         "data-tags": "manuscript-peer-review peer-review referee-report manuscript-assessment self-review response-to-reviewers rebuttal revision reporting-guidelines",
         "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-manuscript-peer-review/manuscript-peer-review.zip"
       },
