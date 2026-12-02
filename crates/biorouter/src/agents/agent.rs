@@ -3350,15 +3350,15 @@ fn context_overflow_stop(notice: String) -> (Message, (TurnAbortCode, String)) {
 
 /// A user-role row the model sees but the transcript does not show.
 fn model_only_user_text<S: Into<String>>(text: S) -> Message {
-    Message::user().with_text(text).with_visibility(false, true)
+    Message::user()
+        .with_text(text)
+        .agent_only()
+        .with_harness_provenance(ProvenanceKind::HarnessRecovery)
 }
 
 /// [`model_only_user_text`] under a freshly minted message id.
 fn model_only_user_text_with_new_id<S: Into<String>>(text: S) -> Message {
-    Message::user()
-        .with_id(format!("msg_{}", Uuid::new_v4()))
-        .with_text(text)
-        .with_visibility(false, true)
+    model_only_user_text(text).with_id(format!("msg_{}", Uuid::new_v4()))
 }
 
 /// Whether the next completion goes on from the model's own text: the last
@@ -3399,10 +3399,20 @@ mod request_continues_a_reply_tests {
             "<biorouter-loop-guard>Continue the reply</biorouter-loop-guard>",
             TRUNCATION_CONTINUATION_MESSAGE,
         ] {
+            let recovery = model_only_user_text(note);
+            assert_eq!(
+                recovery.metadata.provenance.as_ref().unwrap().kind,
+                ProvenanceKind::HarnessRecovery
+            );
             assert!(request_continues_a_reply(&[
                 asked.clone(),
                 partial.clone(),
-                model_only_user_text(note),
+                recovery,
+            ]));
+            assert!(!request_continues_a_reply(&[
+                asked.clone(),
+                partial.clone(),
+                Message::user().with_text(note),
             ]));
             assert!(request_continues_a_reply(&[
                 asked.clone(),
@@ -3539,7 +3549,10 @@ fn soft_interrupt_message(queued: QueuedInterrupt) -> Message {
     } = queued;
     let body = match &provenance {
         Some(p) => match p.kind {
-            ProvenanceKind::AgentInjection => {
+            ProvenanceKind::AgentInjection
+            | ProvenanceKind::HarnessRecovery
+            | ProvenanceKind::HarnessCompaction
+            | ProvenanceKind::HarnessReplay => {
                 crate::conversation::message::frame_workspace_injection(
                     p.from_session_name.as_deref(),
                     &text,
@@ -3576,7 +3589,7 @@ async fn persist_steering_message(
     session_id: &str,
     text: String,
 ) -> Result<(Message, Option<AgentEvent>)> {
-    let mut steer = Message::user().with_text(text).with_visibility(false, true);
+    let mut steer = model_only_user_text(text);
     session_manager
         .add_message_adopting_uid(session_id, &mut steer)
         .await?;
@@ -3882,12 +3895,9 @@ fn push_staged_batch_rows(
             warnings = loop_warnings.len(),
             "Injecting loop-guard soft warning"
         );
-        messages_to_add.push(
-            Message::user()
-                .with_id(format!("msg_{}", Uuid::new_v4()))
-                .with_text(crate::tool_inspection::frame_loop_warnings(loop_warnings))
-                .with_visibility(false, true),
-        );
+        messages_to_add.push(model_only_user_text_with_new_id(
+            crate::tool_inspection::frame_loop_warnings(loop_warnings),
+        ));
     }
 }
 
@@ -11590,11 +11600,28 @@ impl Agent {
             tool_name: tool_call.name.to_string(),
         };
         // AO-12: a Crew person tool's host learns which tool call it serves.
-        let inner = crate::crew::tool_host::scope_tool_call_id(
+        let mut inner = crate::crew::tool_host::scope_tool_call_id(
             tool_call.name.as_ref(),
             &request_id,
             result.result,
         );
+
+        // The panel receipt gets its reference from the transcript request,
+        // outside the tool's argument and response channels.
+        if matches!(
+            tool_call.name.as_ref(),
+            "workspace__workspace_read_panel" | "workspace_read_panel"
+        ) {
+            inner = Box::new(Box::pin(
+                super::workspace_extension::PANEL_TRANSCRIPT_CALL.scope(
+                    crate::context_mgmt::completion_evidence::SourceCall {
+                        session_id: session.id.clone(),
+                        call_id: request_id.clone(),
+                    },
+                    inner,
+                ),
+            ));
+        }
 
         // BR-58: the returned future is what `select_all` drives concurrently, so
         // this is the choke point that must bound total tool parallelism and
@@ -17905,7 +17932,11 @@ impl Agent {
                         match final_output {
                             None => {
                                 warn!("Final output tool has not been called yet. Continuing agent loop.");
-                                let message = named(Message::user().with_text(FINAL_OUTPUT_CONTINUATION_MESSAGE));
+                                let message = named(
+                                    Message::user()
+                                        .with_text(FINAL_OUTPUT_CONTINUATION_MESSAGE)
+                                        .with_harness_provenance(ProvenanceKind::HarnessRecovery),
+                                );
                                 messages_to_add.push(message.clone());
                                 yield AgentEvent::Message(message);
                             }

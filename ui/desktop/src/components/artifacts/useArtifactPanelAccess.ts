@@ -1,13 +1,14 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { ARTIFACT_PANEL_ATTR } from '../../utils/tabCycle';
 import type { ArtifactSource } from './artifactTypes';
-import { basenameFromPath } from './artifactUtils';
+import { basenameFromPath, isHtmlArtifactPath } from './artifactUtils';
 import {
   registerPanelAccess,
   type PanelAccessor,
   type PanelDescriptor,
   type PanelTextSnapshot,
 } from './panelAccessRegistry';
+import { renderedHtmlFrame, requestRenderedHtml } from './renderedHtmlReview';
 import { createPdfWorker } from '../../utils/pdfCompat';
 import type { LiveBrowserShare } from './WebPagePreview';
 
@@ -37,6 +38,11 @@ function accessIdentity(
   return liveBrowserShare
     ? `${identity}:${liveBrowserShare.viewId}:${liveBrowserShare.state.url}:${liveBrowserShare.state.sourceRevision}`
     : `${identity}:not-shared`;
+}
+
+async function matchesHtmlRevision(path: string, revision: string): Promise<boolean> {
+  const preview = await window.electron?.readArtifactFile(path).catch(() => null);
+  return preview?.kind === 'html' && preview.revision === revision;
 }
 
 async function readPdfText(data: ArrayBuffer, maxChars: number) {
@@ -155,7 +161,10 @@ export function useArtifactPanelAccess({
       };
     };
 
-    const readText = async (maxChars: number): Promise<PanelTextSnapshot | null> => {
+    const readText = async (
+      maxChars: number,
+      rendered?: true
+    ): Promise<PanelTextSnapshot | null> => {
       const limit = Number.isFinite(maxChars)
         ? Math.min(40_000, Math.max(0, Math.floor(maxChars || DEFAULT_TEXT_LIMIT)))
         : DEFAULT_TEXT_LIMIT;
@@ -183,6 +192,41 @@ export function useArtifactPanelAccess({
         text: text.slice(0, limit),
         truncated: text.length > limit,
       });
+
+      if (rendered === true) {
+        if (current.kind !== 'file' || !renderedFileRevision) return null;
+        const panel = panelRootRef.current?.querySelector<HTMLElement>(`[${ARTIFACT_PANEL_ATTR}]`);
+        if (!panel) return null;
+        const { path } = current;
+        const frame = renderedHtmlFrame(panel, path, renderedFileRevision);
+        if (!frame) return null;
+
+        if (
+          !(await matchesHtmlRevision(path, renderedFileRevision)) ||
+          !sourceIsCurrent() ||
+          renderedHtmlFrame(panel, path, renderedFileRevision) !== frame
+        ) {
+          return null;
+        }
+
+        const request = requestRenderedHtml(panel, path, renderedFileRevision, limit);
+        const snapshot = await request?.result;
+        if (!request || !snapshot || !request.isCurrent()) return null;
+        if (
+          !(await matchesHtmlRevision(path, renderedFileRevision)) ||
+          !sourceIsCurrent() ||
+          !request.isCurrent()
+        ) {
+          return null;
+        }
+        return {
+          kind: 'html',
+          title: current.title || basenameFromPath(path),
+          locator: path,
+          sourceRevision: renderedFileRevision,
+          ...snapshot,
+        };
+      }
 
       if (current.kind === 'externalUrl') {
         // A live page's text lives in a different WebContents, so it has to be
@@ -277,8 +321,14 @@ export function useArtifactPanelAccess({
       return null;
     };
 
-    const capture = async () => {
-      const { artifact: current, isOpen: open, liveBrowserShare: liveShare } = stateRef.current;
+    const capture: PanelAccessor['capture'] = async () => {
+      const {
+        artifact: current,
+        isOpen: open,
+        liveBrowserShare: liveShare,
+        fileSourceRevision,
+        generation: sourceGeneration,
+      } = stateRef.current;
       if (!open || !current) return null;
       const sourceIdentity = artifactIdentity(current);
 
@@ -309,6 +359,39 @@ export function useArtifactPanelAccess({
       // `capturePage` is a compositor grab, so it sees straight through.
       const panel = panelRootRef.current?.querySelector<HTMLElement>(`[${ARTIFACT_PANEL_ATTR}]`);
       if (!panel) return null;
+      const displayedFileKind = panel
+        .querySelector<HTMLElement>('[data-preview-layer="current"]')
+        ?.dataset.previewFileKind;
+      const htmlPath =
+        current.kind === 'file' &&
+        (displayedFileKind === 'html' ||
+          (displayedFileKind === undefined && isHtmlArtifactPath(current.path)))
+          ? current.path
+          : null;
+      const htmlFrame =
+        htmlPath && fileSourceRevision
+          ? renderedHtmlFrame(panel, htmlPath, fileSourceRevision)
+          : undefined;
+      const htmlFrameIsCurrent = (path: string, revision: string) =>
+        !!htmlFrame &&
+        panel.isConnected &&
+        stateRef.current.isOpen &&
+        stateRef.current.artifact === current &&
+        stateRef.current.generation === sourceGeneration &&
+        !panel.querySelector('[data-preview-layer="outgoing"]') &&
+        renderedHtmlFrame(panel, path, revision) === htmlFrame;
+
+      if (
+        htmlPath &&
+        (!fileSourceRevision ||
+          !window.electron?.captureRegion ||
+          !htmlFrameIsCurrent(htmlPath, fileSourceRevision) ||
+          !(await matchesHtmlRevision(htmlPath, fileSourceRevision)) ||
+          !htmlFrameIsCurrent(htmlPath, fileSourceRevision))
+      ) {
+        return null;
+      }
+
       const rect = panel.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       // ⚠ Optional on the METHOD, not only the bridge: a `biorouter serve`
@@ -328,6 +411,26 @@ export function useArtifactPanelAccess({
         },
       });
       if (!shot) return null;
+      if (htmlPath && fileSourceRevision) {
+        // captureRegion grabs the window compositor and carries no source revision.
+        // Bracket it with disk reads and host frame checks before labeling the result.
+        const matchesDisk =
+          htmlFrameIsCurrent(htmlPath, fileSourceRevision) &&
+          (await matchesHtmlRevision(htmlPath, fileSourceRevision));
+        const latestRect = panel.getBoundingClientRect();
+        if (
+          !matchesDisk ||
+          !htmlFrameIsCurrent(htmlPath, fileSourceRevision) ||
+          rect.left !== latestRect.left ||
+          rect.top !== latestRect.top ||
+          rect.width !== latestRect.width ||
+          rect.height !== latestRect.height
+        ) {
+          window.electron?.deleteTempFile(shot.path);
+          return null;
+        }
+        return { ...shot, verifiedHtmlRevision: fileSourceRevision };
+      }
       const latest = stateRef.current;
       if (
         !latest.isOpen ||

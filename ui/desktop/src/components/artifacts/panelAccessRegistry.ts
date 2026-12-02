@@ -1,3 +1,5 @@
+import type { RenderedHtmlLayout } from './renderedHtmlReview';
+
 /**
  * How the agent finds out what the user is looking at.
  *
@@ -32,6 +34,7 @@ export type PanelTextSnapshot = {
   locator?: string;
   sourceRevision?: string;
   text: string;
+  layout?: RenderedHtmlLayout;
   /** True when `text` was cut short. */
   truncated: boolean;
 };
@@ -49,7 +52,7 @@ export type PanelAccessor = {
    * both cheaper and more actionable than an image, and a screenshot cannot be
    * acted on. Returns `null` when the content is not textual.
    */
-  readText: (maxChars: number) => Promise<PanelTextSnapshot | null>;
+  readText: (maxChars: number, rendered?: true) => Promise<PanelTextSnapshot | null>;
   /**
    * A PNG of the panel, as a file path.
    *
@@ -57,7 +60,12 @@ export type PanelAccessor = {
    * 128 KiB and hands stored echoes to the model verbatim, so pixels must not
    * travel through it.
    */
-  capture: () => Promise<{ path: string; width: number; height: number } | null>;
+  capture: () => Promise<{
+    path: string;
+    width: number;
+    height: number;
+    verifiedHtmlRevision?: string;
+  } | null>;
 };
 
 const accessors = new Map<string, PanelAccessor>();

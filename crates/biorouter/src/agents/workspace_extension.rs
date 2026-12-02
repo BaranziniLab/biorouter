@@ -7,6 +7,7 @@
 
 use crate::agents::extension::PlatformExtensionContext;
 use crate::agents::mcp_client::{Error, McpClientTrait, McpMeta};
+use crate::context_mgmt::completion_evidence::{self, SourceCall, VerificationReceipt};
 // `EnabledExtensionsState::from_extension_data` is a PROVIDED METHOD of the
 // `ExtensionState` trait (`session/extension_data.rs:66-71`), not an inherent
 // one — the trait must be in scope or the call in `handle_list` is E0599.
@@ -127,9 +128,12 @@ const INSTRUCTIONS: &str = indoc! {r#"
       in the reply instead of watching that completed result again.
     - workspace_read_panel: read what the preview panel shows now: document,
       figure, file or live web page. Use it when the user says "this" or "the
-      page"; text is cheap and you can act on it. Pass capture:true for a
-      screenshot (a PNG path) when you need to judge how it LOOKS, or when the
-      panel is an image with no readable text — you cannot act on a screenshot.
+      page"; pass rendered:true for guest-reported rendered text and layout
+      from the current local HTML preview. Pass capture:true for a PNG screenshot to judge how the panel
+      looks or to review an image with no readable text. When planning visual
+      review of an HTML report, track generation, capture, and review as
+      separate steps. A current capture receipt records that a screenshot was
+      captured for review. Report input lineage only when independently established.
     - subagent: the ONLY way to delegate. A fresh agent with its own context
       window; fan-out means one call per child, with parallel calls when useful.
       It runs in the background, listed in the chat's side panel, where the
@@ -149,6 +153,19 @@ const PANEL_MOIM_MAX_CHARS: usize = 8_000;
 /// revision are short by nature; a locator is a URL, which legitimately is not.
 const PANEL_TITLE_MAX_CHARS: usize = 256;
 const PANEL_LOCATOR_MAX_CHARS: usize = 2_048;
+
+const RENDERED_HTML_OBSERVATION: &str = "rendered_html_guest_observed";
+const HTML_CAPTURE_FOR_REVIEW: &str = "html_screenshot_captured_for_review";
+const HTML_CAPTURE_RECEIPT_NOTE: &str =
+    "The harness captured a screenshot for review at the exact HTML file revision shown. \
+     The receipt contains no visual correctness verdict or raw-data lineage.";
+const RENDERED_HTML_RECEIPT_NOTE: &str =
+    "The harness recorded guest-reported rendered text and layout for the exact file revision shown. \
+     The receipt contains no independent visual QA or input lineage.";
+
+tokio::task_local! {
+    pub(super) static PANEL_TRANSCRIPT_CALL: SourceCall;
+}
 
 /// The frame every page-controlled byte of a panel snapshot sits inside.
 ///
@@ -180,6 +197,101 @@ fn panel_reply_data(reply: &serde_json::Value) -> &serde_json::Value {
         .get("data")
         .filter(|data| data.is_object())
         .unwrap_or(reply)
+}
+
+fn validate_rendered_panel_reply(data: &serde_json::Value) -> Result<(), String> {
+    let revision = data
+        .get("source_revision")
+        .and_then(serde_json::Value::as_str);
+    if data.get("rendered").and_then(serde_json::Value::as_bool) != Some(true)
+        || data
+            .get("content")
+            .and_then(serde_json::Value::as_str)
+            .is_none()
+        || data
+            .get("layout")
+            .and_then(serde_json::Value::as_object)
+            .is_none()
+        || !revision.is_some_and(|value| !value.is_empty())
+        || revision
+            != data
+                .pointer("/panel/sourceRevision")
+                .and_then(serde_json::Value::as_str)
+    {
+        return Err(
+            "the GUI did not return guest-reported rendered text and layout bound to the displayed preview revision".to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// The host checks the file and revision around guest DOM extraction. A receipt
+/// uses that displayed source identity and carries no claims about pixels or
+/// about the inputs that produced a loose file.
+fn html_panel_source(reply: &serde_json::Value) -> Option<(&str, &str)> {
+    let (locator, revision) = file_panel_source(reply)?;
+    let data = panel_reply_data(reply);
+    (data.get("content_kind")?.as_str()? == "html"
+        && data.get("locator")?.as_str()? == locator
+        && data.get("source_revision")?.as_str()? == revision)
+        .then_some((locator, revision))
+}
+
+fn file_panel_source(reply: &serde_json::Value) -> Option<(&str, &str)> {
+    let data = panel_reply_data(reply);
+    if !reply.get("ok").or_else(|| data.get("ok"))?.as_bool()?
+        || data.pointer("/panel/kind")?.as_str()? != "file"
+    {
+        return None;
+    }
+    let locator = data.pointer("/panel/locator")?.as_str()?;
+    let revision = data.pointer("/panel/sourceRevision")?.as_str()?;
+    (Path::new(locator).is_absolute()
+        && locator.len() < PANEL_LOCATOR_MAX_CHARS
+        && !revision.is_empty()
+        && revision.len() < PANEL_TITLE_MAX_CHARS)
+        .then_some((locator, revision))
+}
+
+fn html_capture_source(reply: &serde_json::Value) -> Option<(&str, &str)> {
+    let (locator, revision) = file_panel_source(reply)?;
+    (panel_reply_data(reply)
+        .get("verified_html_revision")?
+        .as_str()?
+        == revision)
+        .then_some((locator, revision))
+}
+
+fn html_receipt_readiness(
+    session: &crate::session::Session,
+    artifact: &str,
+    revision: &str,
+) -> String {
+    let Ok(receipts) = completion_evidence::for_artifact(session, artifact) else {
+        return "HTML preview receipts are unavailable. Visual correctness and raw-data lineage are unverified.".into();
+    };
+    let state = |check: &str| {
+        let mut stale = false;
+        for receipt in receipts
+            .iter()
+            .filter(|receipt| receipt.check == check && receipt.passed)
+        {
+            if receipt.artifact_revision == revision {
+                return "current";
+            }
+            stale = true;
+        }
+        if stale {
+            "stale (a different revision)"
+        } else {
+            "missing"
+        }
+    };
+    format!(
+        "HTML preview receipts for the current file: guest-reported rendered text and layout {}; screenshot captured for review {}. These receipts establish neither visual correctness nor raw-data lineage.",
+        state(RENDERED_HTML_OBSERVATION),
+        state(HTML_CAPTURE_FOR_REVIEW),
+    )
 }
 
 /// Which sentence introduces the frame, given where the content came from.
@@ -1013,6 +1125,10 @@ struct WorkspacePanelParams {
     /// description is the only place the default is stated.
     #[serde(default)]
     capture: bool,
+    /// Read guest-reported rendered text and layout from the current local HTML
+    /// preview. Default false. Use separately from capture.
+    #[serde(default)]
+    rendered: bool,
 }
 
 const PANEL_CAPTURE_MAX_BYTES: u64 = 16 * 1024 * 1024;
@@ -2058,8 +2174,9 @@ impl WorkspaceClient {
         vec![Self::tool(
             "workspace_read_panel",
             "Read or screenshot the preview panel: the rendered document, \
-             figure, file or live web page. By default returns its TEXT — \
-             cheaper, and you can act on it. Pass capture:true for a PNG \
+             figure, file or live web page. By default returns its text. Pass \
+             rendered:true for guest-reported rendered text and layout \
+             from the current local HTML preview. Pass capture:true for a PNG \
              instead, to judge how something LOOKS, or when the panel is an \
              image with no readable text.",
             serde_json::to_value(schema_for!(WorkspacePanelParams)).unwrap(),
@@ -2692,6 +2809,9 @@ impl WorkspaceClient {
         // whose callers have no `capture` field to set. `capture: true` SELECTS
         // the screenshot frame; it does not add an image to the text.
         let capture = args.capture || tool == "workspace_capture_panel";
+        if args.rendered && capture {
+            return Err("use rendered and capture in separate panel reads".to_string());
+        }
         let session_id = args
             .session_id
             .unwrap_or_else(|| caller_session_id.to_string());
@@ -2700,11 +2820,32 @@ impl WorkspaceClient {
         // is on a private session's screen must not itself be the way to see it.
         self.refuse_unless_visible(cap, &session_id).await?;
 
+        let observation_call = if args.rendered || capture {
+            PANEL_TRANSCRIPT_CALL
+                .try_with(|call| call.clone())
+                .ok()
+                .filter(|call| call.session_id == caller_session_id && !call.call_id.is_empty())
+        } else {
+            None
+        };
+        let incarnation = if observation_call.is_some() {
+            self.context
+                .session_manager
+                .session_incarnation(caller_session_id)
+                .await
+                .map_err(|_| "could not verify the observing session")?
+        } else {
+            None
+        };
+
         let mut frame = serde_json::json!({
             "type": "workspace",
             "cmd": if capture { "capture_panel" } else { "read_panel" },
             "session_id": session_id,
         });
+        if args.rendered {
+            frame["rendered"] = serde_json::json!(true);
+        }
         if let Some(max_chars) = args.max_chars {
             frame["max_chars"] = serde_json::json!(max_chars);
         }
@@ -2739,14 +2880,65 @@ impl WorkspaceClient {
             }
         }
 
-        let mut safe_reply = reply;
-        let screenshot_path = take_panel_screenshot_path(&mut safe_reply);
-        let metadata = Content::text(frame_panel_reply(&mut safe_reply));
-        if !capture || screenshot_path.is_none() {
-            return Ok(vec![metadata]);
+        if args.rendered && reply.get("ok").and_then(serde_json::Value::as_bool) != Some(false) {
+            validate_rendered_panel_reply(panel_reply_data(&reply))?;
         }
-        let image = materialize_panel_capture(screenshot_path.as_deref().unwrap_or_default())?;
-        Ok(vec![metadata, image])
+
+        let screenshot_path = take_panel_screenshot_path(&mut reply);
+        let image = if capture {
+            screenshot_path
+                .as_deref()
+                .map(materialize_panel_capture)
+                .transpose()?
+        } else {
+            None
+        };
+        let evidence = if image.is_some() {
+            html_capture_source(&reply)
+                .map(|source| (source, HTML_CAPTURE_FOR_REVIEW, HTML_CAPTURE_RECEIPT_NOTE))
+        } else if args.rendered {
+            html_panel_source(&reply).map(|source| {
+                (
+                    source,
+                    RENDERED_HTML_OBSERVATION,
+                    RENDERED_HTML_RECEIPT_NOTE,
+                )
+            })
+        } else {
+            None
+        };
+
+        let mut receipt_note = None;
+        if let (Some(call), Some(incarnation), Some(((artifact, revision), check, note))) =
+            (observation_call, incarnation, evidence)
+        {
+            if completion_evidence::record(
+                &self.context.session_manager,
+                caller_session_id,
+                incarnation,
+                VerificationReceipt {
+                    artifact_id: artifact.into(),
+                    artifact_revision: revision.into(),
+                    check: check.into(),
+                    passed: true,
+                    source_calls: vec![call],
+                },
+            )
+            .await
+            .map_err(|_| "could not store the HTML preview receipt")?
+            {
+                receipt_note = Some(note);
+            }
+        }
+
+        let mut metadata = frame_panel_reply(&mut reply);
+        if let Some(note) = receipt_note {
+            metadata.push('\n');
+            metadata.push_str(note);
+        }
+        let mut content = vec![Content::text(metadata)];
+        content.extend(image);
+        Ok(content)
     }
 
     async fn handle_open(
@@ -7478,6 +7670,7 @@ impl WorkspaceClient {
             .await
             .ok()?;
 
+        let mut readiness = None;
         if panel_reply_locators(&reply).any(|locator| Path::new(locator).is_absolute()) {
             let session = self
                 .context
@@ -7488,9 +7681,18 @@ impl WorkspaceClient {
             if panel_reply_is_denied(&reply, &session.working_dir) {
                 return None;
             }
+
+            if let Some((artifact, revision)) = html_panel_source(&reply) {
+                readiness = Some(html_receipt_readiness(&session, artifact, revision));
+            }
         }
 
-        panel_moim_from_reply(&reply)
+        let mut moim = panel_moim_from_reply(&reply)?;
+        if let Some(readiness) = readiness {
+            moim.push('\n');
+            moim.push_str(&readiness);
+        }
+        Some(moim)
     }
 }
 
@@ -12175,6 +12377,257 @@ pub(crate) mod tests {
             .await
             .unwrap()
             .id
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn rendered_panel_read_rejects_stale_and_legacy_replies() {
+        let c = client();
+        let session_id = seeded_target(&c, "rendered-panel").await;
+        let data = serde_json::json!({
+            "panel": { "sourceRevision": "42:1" },
+            "content": "Fixture preview text",
+            "layout": {},
+            "source_revision": "42:1",
+            "rendered": true
+        });
+        let mut stale = data.clone();
+        stale["source_revision"] = serde_json::json!("42:2");
+        let mut legacy = data.clone();
+        legacy.as_object_mut().unwrap().remove("rendered");
+        let mut missing_layout = data.clone();
+        missing_layout.as_object_mut().unwrap().remove("layout");
+        let services = FakeServices::with_gui(true)
+            .gui_answers(
+                [data, stale, missing_layout, legacy.clone(), legacy]
+                    .into_iter()
+                    .map(|data| serde_json::json!({ "ok": true, "data": data }))
+                    .collect(),
+            )
+            .install();
+        let cap =
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true);
+        for (rendered, succeeds) in [
+            (true, true),
+            (true, false),
+            (true, false),
+            (true, false),
+            (false, true),
+        ] {
+            let mut arguments = JsonObject::new();
+            if rendered {
+                arguments.insert("rendered".into(), serde_json::json!(true));
+            }
+            let result = c
+                .handle_panel("workspace_read_panel", &session_id, cap, Some(arguments))
+                .await;
+            if succeeds {
+                let content = result.unwrap();
+                assert!(content[0]
+                    .as_text()
+                    .unwrap()
+                    .text
+                    .contains("Fixture preview text"));
+            } else {
+                assert!(result
+                    .unwrap_err()
+                    .contains("guest-reported rendered text and layout"));
+            }
+            let mut expected = serde_json::json!({
+                "type": "workspace", "cmd": "read_panel", "session_id": session_id
+            });
+            if rendered {
+                expected["rendered"] = serde_json::json!(true);
+            }
+            assert_eq!(services.frames.lock().unwrap().last(), Some(&expected));
+        }
+
+        crate::workspace_services::clear_test_override();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn rendered_observation_receipt_uses_scoped_call_and_matches_current_revision() {
+        let c = client();
+        let session_id = seeded_target(&c, "rendered-observation").await;
+        let temp = tempfile::tempdir().unwrap();
+        let artifact = temp.path().join("report.html");
+        std::fs::write(&artifact, "<p>Fixture</p>").unwrap();
+        let artifact = artifact.to_str().unwrap();
+        let panel_reply = |revision: &str| {
+            serde_json::json!({
+                "ok": true,
+                "data": {
+                    "panel": { "kind": "file", "locator": artifact, "sourceRevision": revision },
+                    "content": "Fixture",
+                    "content_kind": "html",
+                    "locator": artifact,
+                    "source_revision": revision,
+                }
+            })
+        };
+        let mut rendered = panel_reply("42:1");
+        rendered["data"]["rendered"] = serde_json::json!(true);
+        rendered["data"]["layout"] = serde_json::json!({});
+        let mut stale_render = rendered.clone();
+        stale_render["data"]["source_revision"] = serde_json::json!("42:2");
+        let _services = FakeServices::with_gui(true)
+            .gui_answers(vec![
+                rendered.clone(),
+                stale_render,
+                rendered,
+                panel_reply("42:1"),
+                panel_reply("42:2"),
+            ])
+            .install();
+        let cap =
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true);
+        let arguments = || {
+            JsonObject::from_iter([
+                ("rendered".into(), serde_json::json!(true)),
+                ("source_call_id".into(), serde_json::json!("agent-claimed")),
+            ])
+        };
+        let read = || c.handle_panel("workspace_read_panel", &session_id, cap, Some(arguments()));
+        let call = SourceCall {
+            session_id: session_id.clone(),
+            call_id: "transcript-call".into(),
+        };
+        assert!(!read().await.unwrap()[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains(RENDERED_HTML_RECEIPT_NOTE));
+        assert!(PANEL_TRANSCRIPT_CALL
+            .scope(call.clone(), read())
+            .await
+            .is_err());
+        let result = PANEL_TRANSCRIPT_CALL
+            .scope(call.clone(), read())
+            .await
+            .unwrap();
+        assert!(result[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains(RENDERED_HTML_RECEIPT_NOTE));
+
+        let manager = &c.context.session_manager;
+        let session = manager.get_session(&session_id, false).await.unwrap();
+        assert_eq!(
+            completion_evidence::for_revision(&session, artifact, "42:1").unwrap(),
+            vec![VerificationReceipt {
+                artifact_id: artifact.into(),
+                artifact_revision: "42:1".into(),
+                check: RENDERED_HTML_OBSERVATION.into(),
+                passed: true,
+                source_calls: vec![call],
+            }]
+        );
+        assert!(
+            completion_evidence::for_revision(&session, artifact, "42:2")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(c
+            .panel_moim(&session_id)
+            .await
+            .unwrap()
+            .contains("guest-reported rendered text and layout current; screenshot captured for review missing"));
+        assert!(c
+            .panel_moim(&session_id)
+            .await
+            .unwrap()
+            .contains("guest-reported rendered text and layout stale"));
+        crate::workspace_services::clear_test_override();
+    }
+
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn html_capture_receipt_requires_matching_host_marker_and_materialized_png() {
+        let c = client();
+        let session_id = seeded_target(&c, "html-capture").await;
+        let artifact_dir = tempfile::tempdir().unwrap();
+        let artifact = artifact_dir.path().join("report.html");
+        let root = panel_capture_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let png = || root.join(format!("html-fixture-{}.png", uuid::Uuid::new_v4()));
+        let unmarked = png();
+        let mismatched = png();
+        let unavailable = png();
+        let verified = png();
+        for path in [&unmarked, &mismatched, &verified] {
+            std::fs::write(path, [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]).unwrap();
+        }
+        let reply = |path: &Path, marker: Option<&str>| {
+            serde_json::json!({
+                "ok": true,
+                "data": {
+                    "panel": { "kind": "file", "locator": artifact, "sourceRevision": "42:1" },
+                    "screenshot_path": path,
+                    "verified_html_revision": marker,
+                }
+            })
+        };
+        let _services = FakeServices::with_gui(true)
+            .gui_answers(vec![
+                reply(&unmarked, None),
+                reply(&mismatched, Some("42:2")),
+                reply(&unavailable, Some("42:1")),
+                reply(&verified, Some("42:1")),
+            ])
+            .install();
+        let cap =
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true);
+        for (index, expected_receipt) in [(0, false), (1, false), (2, false), (3, true)] {
+            let call = SourceCall {
+                session_id: session_id.clone(),
+                call_id: format!("call-{index}"),
+            };
+            let capture = c.handle_panel(
+                "workspace_read_panel",
+                &session_id,
+                cap,
+                Some(JsonObject::from_iter([("capture".into(), json!(true))])),
+            );
+            let result = PANEL_TRANSCRIPT_CALL.scope(call, capture).await;
+            if index == 2 {
+                assert!(result.is_err());
+            } else {
+                let result = result.unwrap();
+                assert!(matches!(&result[1].raw, rmcp::model::RawContent::Image(_)));
+                assert_eq!(
+                    result[0]
+                        .as_text()
+                        .unwrap()
+                        .text
+                        .contains(HTML_CAPTURE_RECEIPT_NOTE),
+                    expected_receipt
+                );
+            }
+        }
+
+        let session = c
+            .context
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        let receipts =
+            completion_evidence::for_revision(&session, artifact.to_str().unwrap(), "42:1")
+                .unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].check, HTML_CAPTURE_FOR_REVIEW);
+        assert_eq!(receipts[0].source_calls[0].call_id, "call-3");
+        assert!(
+            html_receipt_readiness(&session, artifact.to_str().unwrap(), "42:1")
+                .contains("screenshot captured for review current")
+        );
+        assert!(
+            html_receipt_readiness(&session, artifact.to_str().unwrap(), "42:2")
+                .contains("screenshot captured for review stale")
+        );
+        crate::workspace_services::clear_test_override();
     }
 
     #[tokio::test]
