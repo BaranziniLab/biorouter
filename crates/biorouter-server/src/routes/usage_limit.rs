@@ -190,7 +190,7 @@ pub struct SetSessionUsageLimitRequest {
     pub max_usd: Option<f64>,
 }
 
-fn plain(status: StatusCode, message: impl Into<String>) -> Response {
+pub(super) fn plain(status: StatusCode, message: impl Into<String>) -> Response {
     (status, message.into()).into_response()
 }
 
@@ -249,7 +249,7 @@ fn override_wire(value: ChatLimitOverride) -> ChatUsageLimitOverride {
 /// The id's shape, then the reach gate (its refusal word for word), then
 /// whether the chat exists, in that order, as `routes::decisions` does: only an
 /// admitted caller learns that a chat is absent.
-async fn reach_chat(
+pub(super) async fn reach_chat(
     state: &AppState,
     session_id: &str,
     headers: &HeaderMap,
@@ -661,6 +661,61 @@ mod tests {
             request(UsageLimitMode::Inherit, None, Some(1.0)),
         ] {
             assert!(requested_override(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn compaction_preference_requires_user_proof_and_the_issued_chat_identity() {
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        let chat = seed(&state, SessionClassification::Public).await;
+        let uri = format!("/sessions/{}/compaction", chat.id);
+        let (status, body) = send(state.clone(), "GET", &uri, None, &[PROOF]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let reading = json_of(&body);
+        assert!(reading["threshold"].is_null());
+        let incarnation = reading["incarnation"].as_str().unwrap();
+        let identity = (
+            super::super::session_reach::SESSION_INCARNATION_HEADER,
+            incarnation,
+        );
+        let stale = (incarnation.parse::<i64>().unwrap() ^ 1).to_string();
+        let old_identity = (identity.0, stale.as_str());
+
+        for (headers, expected) in [
+            (&[identity][..], StatusCode::FORBIDDEN),
+            (&[PROOF][..], StatusCode::BAD_REQUEST),
+            (&[PROOF, old_identity][..], StatusCode::NOT_FOUND),
+        ] {
+            let (status, body) = send(
+                state.clone(),
+                "PUT",
+                &uri,
+                Some(json!({"threshold": 0.6})),
+                headers,
+            )
+            .await;
+            assert_eq!(status, expected, "{body}");
+        }
+
+        for threshold in [json!(0.6), json!(0), Value::Null] {
+            let (status, body) = send(
+                state.clone(),
+                "PUT",
+                &uri,
+                Some(json!({"threshold": threshold.clone()})),
+                &[PROOF, identity],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let (status, body) = send(state.clone(), "GET", &uri, None, &[PROOF]).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(
+                json_of(&body)["threshold"].as_f64(),
+                threshold.as_f64(),
+                "{body}"
+            );
         }
     }
 

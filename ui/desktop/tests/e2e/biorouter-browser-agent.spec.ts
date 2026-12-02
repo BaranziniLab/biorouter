@@ -548,3 +548,139 @@ test('page text that tries to give orders is read as text, and nothing acts on i
   const tabs = await agent('tabs', { action: 'list' });
   for (const tab of tabs.data?.tabs ?? []) expect(tab.url).not.toContain('exfiltrate');
 });
+
+test('returns a queued snapshot by its own same-tab deadline', async () => {
+  test.setTimeout(25_000);
+  const session = 'chat-agent-deadline';
+  const selected = await call<Result>(
+    'agent',
+    session,
+    'open',
+    { url: site.url('publicA', '/article') },
+    { grant: 'act', deadlineMs: 4_000 }
+  );
+  expect(selected.ok, selected.detail).toBe(true);
+  expect(selected.data?.tab).toBeTruthy();
+
+  const timed = (
+    op: string,
+    args: Record<string, unknown>,
+    grant: 'act' | 'observe',
+    deadlineMs: number
+  ) =>
+    app.evaluate(
+      async (_electron, request) => {
+        const fixture = (
+          globalThis as unknown as {
+            __biorouterBrowserTest: {
+              agent(
+                sessionId: string,
+                op: string,
+                args: Record<string, unknown>,
+                options: { grant: 'act' | 'observe'; deadlineMs: number }
+              ): Promise<Result>;
+            };
+          }
+        ).__biorouterBrowserTest;
+        const startedMs = performance.now();
+        const result = await fixture.agent(request.session, request.op, request.args, {
+          grant: request.grant,
+          deadlineMs: request.deadlineMs,
+        });
+        return {
+          startedMs,
+          deadlineAtMs: startedMs + request.deadlineMs,
+          settledMs: performance.now(),
+          result,
+        };
+      },
+      { session, op, args, grant, deadlineMs }
+    );
+
+  const activity = () =>
+    call<Array<{ payload: { sessionId: string; active: boolean } }>>(
+      'sent',
+      'biorouter-browser:activity'
+    ).then((events) => events.filter(({ payload }) => payload.sessionId === session));
+  const beforeActivity = (await activity()).length;
+
+  const slowPath = '/agent/slow';
+  const observedRequests = () => site.log.filter(({ path }) => path === slowPath).length;
+  const beforeOpen = observedRequests();
+  const opening = timed('open', { url: site.url('publicA', slowPath) }, 'act', 12_000);
+  void opening.catch(() => {});
+  let snapshot: ReturnType<typeof timed> | undefined;
+  try {
+    await expect.poll(observedRequests, { timeout: 4_000 }).toBeGreaterThan(beforeOpen);
+    snapshot = timed('snapshot', {}, 'observe', 1_000);
+    const [a, b] = await Promise.all([opening, snapshot]);
+    const snapshotElapsedMs = b.settledMs - b.startedMs;
+    const newActivity = (await activity())
+      .slice(beforeActivity)
+      .map(({ payload }) => payload.active);
+    await test.info().attach('same-tab-deadline', {
+      contentType: 'application/json',
+      body: JSON.stringify({
+        selectedTab: selected.data?.tab,
+        open: a,
+        snapshot: b,
+        snapshotElapsedMs,
+        newActivity,
+      }),
+    });
+
+    expect(a.result.ok, a.result.detail).toBe(true);
+    expect(a.result.data?.tab).toBe(selected.data?.tab);
+    expect(a.result.data?.load).toBe('loaded');
+    expect(b.startedMs).toBeGreaterThanOrEqual(a.startedMs);
+    expect(
+      b.deadlineAtMs,
+      'the snapshot deadline must occur while the open is pending'
+    ).toBeLessThan(a.settledMs);
+    expect(b.result.data?.tab).toBe(selected.data?.tab);
+    expect(b.result.ok).toBe(false);
+    expect(b.result.detail).toMatch(/timed out/i);
+    expect(snapshotElapsedMs, 'snapshot result latency, with a 1,000 ms deadline').toBeLessThan(
+      2_750
+    );
+    expect(newActivity).toEqual([true, false]);
+
+    const followUp = await timed('snapshot', {}, 'observe', 4_000);
+    expect(followUp.result.ok, followUp.result.detail).toBe(true);
+    expect(followUp.result.data?.tab).toBe(selected.data?.tab);
+    expect(followUp.result.data?.title).toBe('Agent slow');
+  } finally {
+    await Promise.allSettled(snapshot ? [opening, snapshot] : [opening]);
+  }
+});
+
+test('canceling a queued snapshot leaves the active same-tab navigation alone', async () => {
+  test.setTimeout(25_000);
+  const session = 'chat-agent-queued-cancel';
+  const op = (name: string, args: Record<string, unknown> = {}, requestId?: string) =>
+    call<Result>('agent', session, name, args, { requestId, deadlineMs: 12_000 });
+  const selected = await op('open', { url: site.url('publicA', '/article') });
+  expect(selected.ok, selected.detail).toBe(true);
+  const slowPath = '/agent/slow';
+  const requestCount = () => site.log.filter(({ path }) => path === slowPath).length;
+  const beforeOpen = requestCount();
+  const opening = op('open', { url: site.url('publicA', slowPath) });
+  void opening.catch(() => {});
+  let snapshot: Promise<Result> | undefined;
+  try {
+    await expect.poll(requestCount, { timeout: 4_000 }).toBeGreaterThan(beforeOpen);
+    const requestId = 'queued-cancel-snapshot';
+    snapshot = op('snapshot', {}, requestId);
+    void snapshot.catch(() => {});
+    await expect.poll(() => call<boolean>('agentCancel', requestId), { timeout: 2_000 }).toBe(true);
+    const [loaded, canceled] = await Promise.all([opening, snapshot]);
+    expect(canceled.ok).toBe(false);
+    expect(canceled.detail).toBe('The operation was canceled.');
+    expect(canceled.data?.tab).toBe(selected.data?.tab);
+    expect(loaded.ok, loaded.detail).toBe(true);
+    expect(loaded.data?.tab).toBe(selected.data?.tab);
+    expect(loaded.data?.title).toBe('Agent slow');
+  } finally {
+    await Promise.allSettled(snapshot ? [opening, snapshot] : [opening]);
+  }
+});

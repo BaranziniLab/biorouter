@@ -10,6 +10,16 @@ import {
   STOP_BACKLOG_SLACK_MS,
   type CaptureOptions,
 } from './capture';
+import {
+  attachDictationComposer,
+  cancelDictation,
+  getDictationSnapshot,
+  isDictationRunning,
+  resetDictationSessionForTests,
+  startDictation,
+  stopDictation,
+} from './dictationSession';
+import { Deferred, FakeStream } from './dictationTestKit';
 
 /**
  * jsdom has no Web Audio and no media devices, so these fakes record what
@@ -73,6 +83,7 @@ let contexts: FakeAudioContext[] = [];
 let nodes: FakeWorkletNode[] = [];
 let failSourceAtRate: number | null = null;
 let failAddModule = false;
+let addModuleGate: Promise<void> | null = null;
 let nativeRate = 48000;
 /** Electron lets a context start without a gesture; a browser starts it suspended. */
 let startsRunning = false;
@@ -88,6 +99,7 @@ class FakeAudioContext {
     addModule: vi.fn(async (url: string) => {
       log.push(`addModule ${url.split('?')[0].split('/').pop()}`);
       if (failAddModule) throw new DOMException('blocked', 'AbortError');
+      if (addModuleGate) await addModuleGate;
     }),
   };
   constructor(options?: ContextOptions) {
@@ -171,6 +183,7 @@ beforeEach(() => {
   nodes = [];
   failSourceAtRate = null;
   failAddModule = false;
+  addModuleGate = null;
   nativeRate = 48000;
   startsRunning = false;
   Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
@@ -202,7 +215,109 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 };
 
+describe('stalled worklet capture lifetime', () => {
+  it.each([
+    ['Cancel', cancelDictation],
+    ['Stop', stopDictation],
+  ] as const)('%s releases an acquired track before a stalled module resolves', async (_, end) => {
+    vi.useFakeTimers();
+    const module = new Deferred<void>();
+    addModuleGate = module.promise;
+    const media = new FakeMediaStream();
+    const [track] = media.tracks;
+    getUserMedia.mockResolvedValueOnce(media);
+    const field = document.createElement('textarea');
+    document.body.appendChild(field);
+    const fakeStream = new FakeStream({
+      target_kind: 'chat',
+      sample_rate: 16000,
+      format: 's16le',
+    });
+    const onInserted = vi.fn();
+    resetDictationSessionForTests({
+      createStream: () => fakeStream,
+      prewarmCapture: vi.fn(),
+      statusSnapshot: () => ({ load: 'loaded', status: null, micStatus: 'granted' }),
+      phase: () => ({ phase: 'idle' }),
+      insertIntoDraft: vi.fn(),
+    });
+    const detach = attachDictationComposer({
+      key: 'tab:fixture',
+      field: () => field,
+      setByState: vi.fn(),
+      storesDraft: true,
+      onInserted,
+    });
+    const settled = vi.fn();
+    void startDictation({ key: 'tab:fixture', target: { target_kind: 'chat' } }).then(settled, settled);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getUserMedia).toHaveBeenCalledOnce();
+      expect(contexts).toHaveLength(1);
+      expect(contexts[0].audioWorklet.addModule).toHaveBeenCalledOnce();
+      expect(track.readyState).toBe('live');
+      expect(getDictationSnapshot().activity).toBe('arming');
+      expect(settled).not.toHaveBeenCalled();
+
+      end('tab:fixture');
+      await vi.advanceTimersByTimeAsync(0);
+      const releasedOnCancel = track.readyState === 'ended';
+      const heartbeat = vi.fn();
+      setTimeout(heartbeat, 1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(heartbeat).toHaveBeenCalledOnce();
+      const whileBlocked = {
+        busy: isDictationRunning(),
+        activity: getDictationSnapshot().activity,
+        track: track.readyState,
+      };
+
+      module.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(track.readyState).toBe('ended');
+      expect(contexts[0].state).toBe('closed');
+      expect(nodes.every((node) => node.port.onmessage === null)).toBe(true);
+      expect(fakeStream.finishCalls).toBe(0);
+      expect(onInserted).not.toHaveBeenCalled();
+      expect(isDictationRunning()).toBe(false);
+      expect(['idle', 'error']).toContain(getDictationSnapshot().activity);
+
+      if (end === cancelDictation) expect(releasedOnCancel).toBe(true);
+      expect(whileBlocked).toEqual({
+        busy: false,
+        activity: expect.stringMatching(/^(idle|error)$/),
+        track: 'ended',
+      });
+    } finally {
+      cancelDictation('tab:fixture');
+      module.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      detach();
+      field.remove();
+      resetDictationSessionForTests();
+    }
+  });
+});
+
 describe('startCapture', () => {
+  it('closes the pending context and stops a device returned after cancellation', async () => {
+    document.documentElement.dataset.biorouterSurface = 'headless';
+    const request = new Deferred<FakeMediaStream>();
+    const media = new FakeMediaStream();
+    getUserMedia.mockReturnValueOnce(request.promise);
+    const owner = new AbortController();
+    const started = startCapture(options({ signal: owner.signal }).options);
+    const aborted = expect(started).rejects.toMatchObject({ name: 'AbortError' });
+
+    owner.abort();
+    expect(contexts[0].state).toBe('closed');
+    request.resolve(media);
+    await aborted;
+    expect(media.tracks[0].readyState).toBe('ended');
+    expect(nodes).toHaveLength(0);
+  });
+
+
   it('asks for the device inside the call, and on the desktop starts the 16 kHz context once the stream is here', async () => {
     const { options: opts } = options({ noiseSuppression: true, deviceId: 'dev-1' });
     const pending = startCapture(opts);
@@ -728,6 +843,167 @@ function contextsAddModule(load: () => Promise<void>): void {
 }
 
 describe('the MediaRecorder fallback', () => {
+  it.each(['cancel', 'timeout'] as const)(
+    'releases a recorder still waiting for its start event on %s',
+    async (ending) => {
+      vi.useFakeTimers();
+      failAddModule = true;
+      const recorders: DelayedRecorder[] = [];
+      class DelayedRecorder extends EventTarget {
+        state: 'inactive' | 'recording' = 'inactive';
+        mimeType = 'audio/webm';
+
+        constructor() {
+          super();
+          recorders.push(this);
+        }
+
+        start() {
+          this.state = 'recording';
+        }
+
+        stop() {
+          this.state = 'inactive';
+        }
+      }
+      vi.stubGlobal('MediaRecorder', DelayedRecorder);
+      const media = new FakeMediaStream();
+      getUserMedia.mockResolvedValueOnce(media);
+      const owner = new AbortController();
+      const { options: opts, onLive, chunks } = options({ signal: owner.signal });
+      const started = startCapture(opts);
+      const outcomes = vi.fn();
+      void started.then(outcomes, outcomes);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(recorders).toHaveLength(1);
+      const [recorder] = recorders;
+      expect(recorder.state).toBe('recording');
+      expect(media.tracks[0].readyState).toBe('live');
+      expect(outcomes).not.toHaveBeenCalled();
+
+      if (ending === 'cancel') owner.abort();
+      await vi.advanceTimersByTimeAsync(ending === 'cancel' ? 0 : 5_000);
+      expect(outcomes).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ name: ending === 'cancel' ? 'AbortError' : 'TimeoutError' })
+      );
+      expect(recorder.state).toBe('inactive');
+      expect(media.tracks[0].readyState).toBe('ended');
+
+      recorder.dispatchEvent(new Event('start'));
+      recorder.dispatchEvent(new Event('error'));
+      owner.abort();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(outcomes).toHaveBeenCalledOnce();
+      expect(onLive).not.toHaveBeenCalled();
+      expect(chunks).toHaveLength(0);
+      expect(media.tracks[0].readyState).toBe('ended');
+    }
+  );
+
+
+  it.each(['while recording', 'while waiting for stop'] as const)(
+    'ends capture on a runtime recorder error %s',
+    async (phase) => {
+      failAddModule = true;
+      const recorders: ErroringRecorder[] = [];
+      class ErroringRecorder extends EventTarget {
+        state: 'inactive' | 'recording' = 'inactive';
+        mimeType = 'audio/webm';
+
+        constructor() {
+          super();
+          recorders.push(this);
+        }
+
+        start() {
+          this.state = 'recording';
+          queueMicrotask(() => this.dispatchEvent(new Event('start')));
+        }
+
+        stop() {
+          this.state = 'inactive';
+        }
+      }
+      vi.stubGlobal('MediaRecorder', ErroringRecorder);
+      const media = new FakeMediaStream();
+      getUserMedia.mockResolvedValueOnce(media);
+      const { options: opts, onLive, chunks } = options();
+      const capture = await startCapture(opts);
+      expect(capture.mode).toBe('recorder');
+      expect(onLive).toHaveBeenCalledOnce();
+
+      const [recorder] = recorders;
+      const stopped = vi.fn();
+      if (phase === 'while waiting for stop') void capture.stop().then(stopped, stopped);
+      const error = new Error('recorder failed after start');
+      recorder.dispatchEvent(Object.assign(new Event('error'), { error }));
+      await expect(capture.ended).resolves.toBe('track-ended');
+      if (phase === 'while recording') void capture.stop().then(stopped, stopped);
+      await flush();
+      expect(stopped).toHaveBeenCalledExactlyOnceWith(error);
+      expect(media.tracks[0].readyState).toBe('ended');
+
+      const data = Object.assign(new Event('dataavailable'), { data: new Blob(['late samples']) });
+      recorder.dispatchEvent(data);
+      recorder.dispatchEvent(new Event('stop'));
+      recorder.dispatchEvent(new Event('error'));
+      await flush();
+      expect(chunks).toHaveLength(0);
+      expect(stopped).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('releases the track when the recorder throws synchronously on Stop', async () => {
+    failAddModule = true;
+    const error = new Error('recorder refused Stop');
+    const stopRecorder = vi.fn(() => {
+      throw error;
+    });
+    const recorders: ThrowingRecorder[] = [];
+    class ThrowingRecorder extends EventTarget {
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+
+      constructor() {
+        super();
+        recorders.push(this);
+      }
+
+      start() {
+        this.state = 'recording';
+        queueMicrotask(() => this.dispatchEvent(new Event('start')));
+      }
+
+      stop = stopRecorder;
+    }
+    vi.stubGlobal('MediaRecorder', ThrowingRecorder);
+    const media = new FakeMediaStream();
+    getUserMedia.mockResolvedValueOnce(media);
+    const { options: opts, onLive, chunks } = options();
+    const capture = await startCapture(opts);
+    expect(capture.mode).toBe('recorder');
+    expect(onLive).toHaveBeenCalledOnce();
+    expect(media.tracks[0].readyState).toBe('live');
+
+    const ended = vi.fn();
+    void capture.ended.then(ended);
+    const stopping = capture.stop();
+    await expect(stopping).rejects.toBe(error);
+    expect(media.tracks[0].readyState).toBe('ended');
+    expect(ended).toHaveBeenCalledExactlyOnceWith('track-ended');
+
+    const [recorder] = recorders;
+    recorder.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob(['late']) }));
+    recorder.dispatchEvent(new Event('stop'));
+    recorder.dispatchEvent(new Event('error'));
+    capture.cancel();
+    expect(capture.stop()).toBe(stopping);
+    expect(stopRecorder).toHaveBeenCalledOnce();
+    expect(ended).toHaveBeenCalledOnce();
+    expect(chunks).toHaveLength(0);
+  });
+
   it('records when the worklet cannot load, then delivers 16 kHz chunks on stop', async () => {
     failAddModule = true;
     // jsdom's Blob has no arrayBuffer(); the browser's does.
@@ -776,7 +1052,7 @@ describe('the MediaRecorder fallback', () => {
     const { options: opts, chunks, onLive } = options();
     const capture = await startCapture(opts);
     expect(capture.mode).toBe('recorder');
-    expect(onLive).toHaveBeenCalled();
+    expect(onLive).toHaveBeenCalledOnce();
     expect(contexts[0].state).toBe('closed');
     await capture.stop();
     expect(chunks.map((c) => c.pcm.length)).toEqual([1600, 1600, 800]);

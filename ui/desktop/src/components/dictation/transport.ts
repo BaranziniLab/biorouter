@@ -794,7 +794,7 @@ class Stream implements DictationStream {
   }
 
   /**
-   * Run one request with its own deadline, aborted by a cancel too. With
+   * Settle on the deadline or cancellation even if the request ignores abort. With
    * `notice`, a request still unanswered after 1.5 s turns MSG-WAIT on until it
    * settles.
    */
@@ -803,38 +803,49 @@ class Stream implements DictationStream {
     timeoutMs: number,
     notice = true
   ): Promise<T> {
-    const controller = new AbortController();
-    const onCancel = () => controller.abort();
-    this.abort.signal.addEventListener('abort', onCancel, { once: true });
-    let timedOut = false;
-    let noticed = false;
-    const deadline = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
-    const waitTimer = notice
-      ? setTimeout(() => {
-          noticed = true;
-          this.setWaiting(true);
-        }, WAIT_NOTICE_MS)
-      : null;
-    const settle = () => {
-      clearTimeout(deadline);
-      if (waitTimer) clearTimeout(waitTimer);
-      if (noticed) this.setWaiting(false);
-      this.abort.signal.removeEventListener('abort', onCancel);
-    };
-    return send(controller.signal).then(
-      (value) => {
-        settle();
-        if (timedOut) throw new RequestTimeout();
-        return value;
-      },
-      (error: unknown) => {
-        settle();
-        throw timedOut ? new RequestTimeout() : error;
+    return new Promise<T>((resolve, reject) => {
+      const owner = this.abort.signal;
+      if (owner.aborted) {
+        reject(CANCELLED());
+        return;
       }
-    );
+      const controller = new AbortController();
+      let noticed = false;
+      let settled = false;
+      const settle = () => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(deadline);
+        if (waitTimer !== null) clearTimeout(waitTimer);
+        owner.removeEventListener('abort', onCancel);
+        if (noticed) this.setWaiting(false);
+        return true;
+      };
+      const fail = (error: unknown) => {
+        if (settle()) reject(error);
+      };
+      const stop = (error: Error) => {
+        fail(error);
+        controller.abort();
+      };
+      const onCancel = () => stop(CANCELLED());
+      const deadline = setTimeout(() => stop(new RequestTimeout()), timeoutMs);
+      const waitTimer = notice
+        ? setTimeout(() => {
+            noticed = true;
+            this.setWaiting(true);
+          }, WAIT_NOTICE_MS)
+        : null;
+      owner.addEventListener('abort', onCancel, { once: true });
+
+      try {
+        void send(controller.signal).then((value) => {
+          if (settle()) resolve(value);
+        }, fail);
+      } catch (error) {
+        fail(error);
+      }
+    });
   }
 
   private sleep(ms: number): Promise<void> {

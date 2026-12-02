@@ -492,6 +492,9 @@ impl AgentManager {
     /// can follow a stop on the same id must not reuse the cached handle (or the
     /// pin needs an identity finer than the pointer).
     pub async fn remove_session(&self, session_id: &str) -> Result<()> {
+        if let Some(agent) = self.peek_agent(session_id).await {
+            agent.revoke_session_approvals(session_id);
+        }
         let was_pinned = self.pinned.write().await.remove(session_id).is_some();
         let mut sessions = self.sessions.write().await;
         // "Not found" must mean NEITHER half knew the session. A registered

@@ -148,6 +148,13 @@ const STUBS: Record<string, string> = {
     export const revokeFolderAccess = async () => ({ data: { revoked: true } });
     export const updateWorkingDir = async () => ({ data: {} });
     export const getSessionUsage = async () => ({ data: undefined });
+    const compactionReading = {
+      threshold: null, defaultThreshold: 0.8, maxTokens: null, incarnation: '111', editable: true,
+    };
+    export const getSessionCompaction = async () => ({ data: compactionReading });
+    export const putSessionCompaction = async ({ body }) => ({
+      data: { ...compactionReading, threshold: body.threshold },
+    });
     export const getPricing = async () => ({ data: undefined });
   `,
   toasts: 'export const toastError = () => {};',

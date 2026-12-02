@@ -16,6 +16,7 @@ import { classifyExtension } from './settings/extensions/extensionPrivacy';
 import { installedExtensionName, sameExtension } from '../utils/extensionRenames';
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
+import { CreditLine } from './baam/CreditTip';
 import {
   marketplacePhase,
   primaryInstallAction,
@@ -259,9 +260,12 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
         return;
       }
       await getExtensions(true);
+      // OP-P0-11: a bundle without a uv.lock had its packages resolved during
+      // install rather than pinned by its author, so the notice says so.
+      const installed = result.enabled ? COPY.installedToast : COPY.updatedDisabledToast;
       toastService.success({
         title: manifest.display_name,
-        msg: result.enabled ? COPY.installedToast : COPY.updatedDisabledToast,
+        msg: result.dependenciesUnpinned ? `${installed}. ${COPY.unpinnedNote}` : installed,
       });
       onInstalled();
       onClose();
@@ -593,6 +597,10 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
       footer={footer}
       bodyClassName="flex flex-col gap-4 py-4"
     >
+      {installOrigin.kind === 'marketplace' && (
+        <CreditLine credit={installOrigin.credit} name={installOrigin.entry.name} />
+      )}
+
       {step === 'select' && isMarketplace && (
         /* Issue #116. The marketplace route renders NO local-file controls: no
            drop zone, no file input, no way to pick a file. The user chose this

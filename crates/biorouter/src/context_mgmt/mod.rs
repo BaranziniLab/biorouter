@@ -22,30 +22,62 @@ pub use pins::{
 
 pub const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.8;
 
-/// Auto-compaction also fires once the context passes this many tokens,
-/// whatever the window. The trigger is `min(threshold x window, ceiling)`.
-///
-/// A fraction alone scales with the window: on a 1,050,000-token model 0.8
-/// meant 840k, so a long chat never compacted and every request re-sent
-/// hundreds of thousands of tokens (and, past 272k input tokens, paid the
-/// long-context price for the whole request on models that bill one). 200k
-/// leaves the fraction in charge on windows up to 250k and caps the rest.
-/// `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` overrides it; `0` removes the ceiling.
-pub const DEFAULT_AUTO_COMPACT_MAX_TOKENS: usize = 200_000;
-
-/// Config key for [`DEFAULT_AUTO_COMPACT_MAX_TOKENS`].
+pub const AUTO_COMPACT_THRESHOLD_KEY: &str = "BIOROUTER_AUTO_COMPACT_THRESHOLD";
 pub const AUTO_COMPACT_MAX_TOKENS_KEY: &str = "BIOROUTER_AUTO_COMPACT_MAX_TOKENS";
+const AUTO_COMPACT_STATE_KEY: &str = "auto_compact_threshold";
+const AUTO_COMPACT_STATE_VERSION: &str = "1";
 
-/// The configured token ceiling for auto-compaction, `None` when it is off
-/// (`0`).
-pub fn auto_compact_max_tokens() -> Option<usize> {
-    let ceiling = Config::global()
-        .get_param::<usize>(AUTO_COMPACT_MAX_TOKENS_KEY)
-        .unwrap_or(DEFAULT_AUTO_COMPACT_MAX_TOKENS);
-    (ceiling > 0).then_some(ceiling)
+pub fn default_auto_compact_threshold() -> f64 {
+    let threshold = Config::global()
+        .get_param::<f64>(AUTO_COMPACT_THRESHOLD_KEY)
+        .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
+    if threshold > 0.0 && threshold < 1.0 {
+        threshold
+    } else {
+        0.0
+    }
 }
 
-/// The token count above which auto-compaction fires: `threshold x
+pub fn chat_auto_compact_threshold(session: &crate::session::Session) -> Option<f64> {
+    session
+        .extension_data
+        .get_extension_state(AUTO_COMPACT_STATE_KEY, AUTO_COMPACT_STATE_VERSION)?
+        .as_f64()
+        .filter(|threshold| (0.0..1.0).contains(threshold))
+}
+
+pub fn session_auto_compact_threshold(session: &crate::session::Session) -> f64 {
+    chat_auto_compact_threshold(session).unwrap_or_else(default_auto_compact_threshold)
+}
+
+pub async fn set_chat_auto_compact_threshold(
+    manager: &crate::session::SessionManager,
+    session_id: &str,
+    incarnation: i64,
+    threshold: Option<f64>,
+) -> Result<bool> {
+    anyhow::ensure!(
+        threshold.is_none_or(|value| (0.0..1.0).contains(&value)),
+        "The auto-compaction threshold must be from 0 up to, but below, 1."
+    );
+    let value = serde_json::to_value(threshold)?;
+    Ok(manager
+        .update_extension_data_for_incarnation(session_id, incarnation, move |data| {
+            data.set_extension_state(AUTO_COMPACT_STATE_KEY, AUTO_COMPACT_STATE_VERSION, value);
+            Ok(())
+        })
+        .await?
+        .is_some())
+}
+
+pub fn auto_compact_max_tokens() -> Option<usize> {
+    Config::global()
+        .get_param::<usize>(AUTO_COMPACT_MAX_TOKENS_KEY)
+        .ok()
+        .filter(|ceiling| *ceiling > 0)
+}
+
+/// The first token count at which auto-compaction fires: `threshold x
 /// context_limit`, lowered to `ceiling` when one is set. `None` when the
 /// fraction disables auto-compaction (`<= 0` or `>= 1`); the ceiling never
 /// turns it back on.
@@ -54,10 +86,11 @@ pub fn auto_compact_trigger_tokens(
     threshold: f64,
     ceiling: Option<usize>,
 ) -> Option<usize> {
-    if threshold <= 0.0 || threshold >= 1.0 {
+    if !(threshold > 0.0 && threshold < 1.0) || context_limit == 0 {
         return None;
     }
-    let by_fraction = (context_limit as f64 * threshold) as usize;
+    let fractional_tokens = context_limit as f64 * threshold;
+    let by_fraction = (fractional_tokens - fractional_tokens * f64::EPSILON).ceil() as usize;
     Some(match ceiling {
         Some(ceiling) => by_fraction.min(ceiling),
         None => by_fraction,
@@ -67,15 +100,15 @@ pub fn auto_compact_trigger_tokens(
 /// The inline notice shown when auto-compaction starts, naming whichever bound
 /// fired: the share of the window, or the token ceiling.
 pub fn auto_compact_notice(context_limit: usize, threshold: f64, ceiling: Option<usize>) -> String {
-    let by_fraction = (context_limit as f64 * threshold) as usize;
+    let by_fraction = auto_compact_trigger_tokens(context_limit, threshold, None).unwrap_or(0);
     match ceiling {
         Some(ceiling) if ceiling < by_fraction => format!(
-            "Exceeded the auto-compact limit of {} tokens. Performing auto-compaction...",
+            "Reached the auto-compact limit of {} tokens. Performing auto-compaction...",
             group_thousands(ceiling)
         ),
         _ => format!(
-            "Exceeded auto-compact threshold of {}%. Performing auto-compaction...",
-            (threshold * 100.0) as u32
+            "Reached the auto-compact threshold of {}%. Performing auto-compaction...",
+            (threshold * 10_000.0).round() / 100.0
         ),
     }
 }
@@ -1062,12 +1095,7 @@ pub async fn check_if_compaction_needed(
     // and compaction would fire long before the model's context was large.
     let agent_view = elision::agent_view_for_session(conversation, session);
     let messages = agent_view.as_ref().unwrap_or(conversation).messages();
-    let config = Config::global();
-    let threshold = threshold_override.unwrap_or_else(|| {
-        config
-            .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-            .unwrap_or(DEFAULT_COMPACTION_THRESHOLD)
-    });
+    let threshold = threshold_override.unwrap_or_else(|| session_auto_compact_threshold(session));
 
     let context_limit = provider.get_model_config().context_limit();
 
@@ -1121,9 +1149,9 @@ pub async fn check_if_compaction_needed(
                 let estimate = ((estimate_request_tokens(messages, &system_prompt, &tools) as f64)
                     * calibration)
                     .ceil() as usize;
-                if estimate <= threshold_tokens {
+                if estimate < threshold_tokens {
                     debug!(
-                        "Compaction check short-circuited: byte estimate {} <= threshold {} ({} tokens limit)",
+                        "Compaction check short-circuited: byte estimate {} < threshold {} ({} tokens limit)",
                         estimate, threshold_tokens, context_limit
                     );
                     return Ok(false);
@@ -1162,7 +1190,7 @@ pub async fn check_if_compaction_needed(
 
     // Auto-compact-disabled thresholds already returned above. Compared in
     // tokens, so the ceiling counts as well as the fraction.
-    let mut needs_compaction = current_tokens > threshold_tokens;
+    let mut needs_compaction = current_tokens >= threshold_tokens;
 
     // Compaction shrinks the CONVERSATION; the system prompt and tool schemas
     // are rebuilt in full for every request. If they ALONE are over the
@@ -1273,7 +1301,7 @@ pub async fn run_eager_compaction(
     provider: Arc<dyn Provider>,
     session_manager: Arc<crate::session::SessionManager>,
     session_config: crate::agents::types::SessionConfig,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(&str, &[Tool])>,
     can_read_saved_output: bool,
     on_before_compact: impl FnOnce(),
@@ -1293,7 +1321,7 @@ pub async fn run_eager_compaction(
     if !check_if_compaction_needed(
         provider.as_ref(),
         &conversation,
-        Some(threshold),
+        threshold,
         &session,
         fixed_prompt,
     )
@@ -3243,7 +3271,6 @@ mod tests {
 
     #[test]
     fn the_compaction_trigger_is_the_lower_of_the_fraction_and_the_ceiling() {
-        assert_eq!(DEFAULT_AUTO_COMPACT_MAX_TOKENS, 200_000);
         // A 1.05M window: 0.8 alone would wait for 840k tokens.
         assert_eq!(
             auto_compact_trigger_tokens(1_050_000, 0.8, Some(200_000)),
@@ -3253,11 +3280,16 @@ mod tests {
             auto_compact_trigger_tokens(1_050_000, 0.8, None),
             Some(840_000)
         );
-        // A 128k window is untouched by the default ceiling.
+        // A 128k window is untouched by a 200k ceiling.
         assert_eq!(
             auto_compact_trigger_tokens(128_000, 0.8, Some(200_000)),
             Some(102_400)
         );
+        assert_eq!(
+            auto_compact_trigger_tokens(200_000, 0.8, None),
+            Some(160_000)
+        );
+        assert_eq!(auto_compact_trigger_tokens(100, 0.07, None), Some(7));
         // The ceiling never re-enables a disabled fraction.
         assert_eq!(
             auto_compact_trigger_tokens(1_050_000, 0.0, Some(200_000)),
@@ -3273,52 +3305,41 @@ mod tests {
     fn the_compaction_notice_names_the_bound_that_fired() {
         assert_eq!(
             auto_compact_notice(1_050_000, 0.8, Some(200_000)),
-            "Exceeded the auto-compact limit of 200,000 tokens. Performing auto-compaction..."
+            "Reached the auto-compact limit of 200,000 tokens. Performing auto-compaction..."
         );
         assert_eq!(
             auto_compact_notice(128_000, 0.8, Some(200_000)),
-            "Exceeded auto-compact threshold of 80%. Performing auto-compaction..."
+            "Reached the auto-compact threshold of 80%. Performing auto-compaction..."
         );
         assert_eq!(
             auto_compact_notice(1_050_000, 0.8, None),
-            "Exceeded auto-compact threshold of 80%. Performing auto-compaction..."
+            "Reached the auto-compact threshold of 80%. Performing auto-compaction..."
         );
         assert_eq!(group_thousands(1_234_567), "1,234,567");
         assert_eq!(group_thousands(999), "999");
     }
 
-    /// The check itself applies the ceiling: on a 1.05M window a 250k-token
-    /// chat compacts, a 150k one does not.
     #[tokio::test]
-    async fn a_very_large_window_compacts_at_the_token_ceiling() {
+    async fn default_compaction_waits_for_eighty_percent_of_a_million_token_window() {
         let provider =
-            MockProvider::new(Message::assistant().with_text("<mock summary>"), 1_050_000);
+            MockProvider::new(Message::assistant().with_text("<mock summary>"), 1_000_000);
         let conversation = Conversation::new_unvalidated(vec![
             Message::user().with_text("analyse the cohort"),
             Message::assistant().with_text("done"),
         ]);
-        let session_at = |tokens: i32| crate::session::Session {
-            total_tokens: Some(tokens),
-            ..Default::default()
-        };
-        assert!(check_if_compaction_needed(
-            &provider,
-            &conversation,
-            Some(0.8),
-            &session_at(250_000),
-            None
-        )
-        .await
-        .unwrap());
-        assert!(!check_if_compaction_needed(
-            &provider,
-            &conversation,
-            Some(0.8),
-            &session_at(150_000),
-            None
-        )
-        .await
-        .unwrap());
+        for (tokens, expected) in [(799_999, false), (800_000, true)] {
+            let session = crate::session::Session {
+                total_tokens: Some(tokens),
+                ..Default::default()
+            };
+            assert_eq!(
+                check_if_compaction_needed(&provider, &conversation, None, &session, None)
+                    .await
+                    .unwrap(),
+                expected,
+                "{tokens} tokens"
+            );
+        }
     }
 
     /// BR-14: the summary lands as a `Role::User` message. This is load-bearing —
@@ -3404,6 +3425,72 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn saved_chat_compaction_threshold_overrides_default_and_is_incarnation_bound() {
+        let messages = vec![
+            Message::user().with_text("Question"),
+            Message::assistant().with_text("Answer"),
+        ];
+        let (_temp, manager, id) = eager_test_session(messages, 90).await;
+        let incarnation = manager.session_incarnation(&id).await.unwrap().unwrap();
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(chat_auto_compact_threshold(&session), None);
+        assert_eq!(
+            session_auto_compact_threshold(&session),
+            default_auto_compact_threshold()
+        );
+
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.0))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !set_chat_auto_compact_threshold(&manager, &id, incarnation ^ 1, Some(0.6))
+                .await
+                .unwrap()
+        );
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(session_auto_compact_threshold(&session), 0.0);
+
+        let provider = Arc::new(MockProvider::new(
+            Message::assistant().with_text("<mock summary>"),
+            100,
+        ));
+        let outcome = run_eager_compaction(
+            provider,
+            Arc::clone(&manager),
+            eager_session_config(&id),
+            None,
+            None,
+            false,
+            || panic!("a disabled chat must not fire PreCompact"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, EagerCompactionOutcome::NotNeeded);
+
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.6))
+                .await
+                .unwrap()
+        );
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(session_auto_compact_threshold(&session), 0.6);
+
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, None)
+                .await
+                .unwrap()
+        );
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(chat_auto_compact_threshold(&session), None);
+        assert_eq!(
+            session_auto_compact_threshold(&session),
+            default_auto_compact_threshold()
+        );
+    }
+
     /// A multi-turn history that ends over budget is compacted and swapped in by
     /// the background routine, off the reply() critical path.
     #[tokio::test]
@@ -3428,7 +3515,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || before_compact.store(true, std::sync::atomic::Ordering::SeqCst),
@@ -3480,7 +3567,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3521,7 +3608,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3652,7 +3739,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3710,7 +3797,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3758,7 +3845,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || before_compact.store(true, std::sync::atomic::Ordering::SeqCst),
@@ -3812,7 +3899,7 @@ mod tests {
             Arc::clone(&provider),
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             Some((system.as_str(), tools.as_slice())),
             false,
             || before_compact.store(true, std::sync::atomic::Ordering::SeqCst),
@@ -3838,7 +3925,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -4199,7 +4286,7 @@ mod pin_tests {
             provider,
             std::sync::Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -4564,7 +4651,7 @@ mod saved_output_tests {
                 provider,
                 Arc::clone(&sm),
                 super::tests::eager_session_config(&session.id),
-                0.8,
+                Some(0.8),
                 None,
                 can_read,
                 || {},

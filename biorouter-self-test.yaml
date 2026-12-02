@@ -15,6 +15,7 @@ activities:
   - Validate native Biorouter Copilot, per-chat consent, isolation, and fixture-scoped desktop interaction
   - Validate Auto Visualiser and JavaScript-executed artifact handoff
   - Verify session-anchored file links and live updates without losing preview edits
+  - Check automatic compaction defaults and per-chat overrides in a disposable desktop profile
   - Exercise paper previews, syntax highlighting, and responsive panel motion
   - Build, lint, and execute an Apps SDK v2 reference app
   - Create and orchestrate subagents for meta-testing
@@ -182,6 +183,7 @@ instructions: |
   - Submit `/extend Biorouter Copilot` and verify guidance names `/ext:BiorouterCopilot` without model execution or a permission grant.
   - Verify `/effort` and a harmless configured workflow in the desktop, TUI, and classic CLI. A missing workflow must report its problem instead of falling through to the model.
   - In a new desktop chat, verify `/diverge` is not suggested; typing it must preserve the draft and explain that an existing conversation is required.
+  - In an isolated desktop profile with a synthetic model context, verify one context-card marker at 80% by default. Change the threshold in one disposable chat, switch to another chat to verify it still inherits the default, then return to the first chat and choose Use Settings default. Restore any default changed for the fixture.
 
   {% endif %}
 

@@ -50,6 +50,9 @@ vi.mock('../api', () => ({
 }));
 
 import ChatInput from './ChatInput';
+import DependencySetupModal from './DependencySetupModal';
+import type { DependencyEvent } from '../utils/dependencyChecker';
+import { STARTUP_DEPENDENCY_CHECK_DELAY_MS } from '../utils/startupSchedule';
 import { ChatState } from '../types/chatState';
 import { COMPOSER_COPY } from './composer/copy';
 import type { CaptureOptions } from './dictation/capture';
@@ -121,27 +124,33 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => {});
 };
 
-function renderComposer(overrides: Partial<React.ComponentProps<typeof ChatInput>> = {}) {
+function renderComposer(
+  overrides: Partial<React.ComponentProps<typeof ChatInput>> = {},
+  showDependencySetup = false
+) {
   const handleSubmit = vi.fn(async () => true);
   const result = render(
-    <ChatInput
-      sessionId="chat-1"
-      sessionIncarnation="-73"
-      handleSubmit={handleSubmit}
-      chatState={ChatState.Idle}
-      onStop={vi.fn()}
-      initialValue=""
-      setView={vi.fn()}
-      totalTokens={0}
-      accumulatedInputTokens={0}
-      accumulatedOutputTokens={0}
-      droppedFiles={[]}
-      onFilesProcessed={vi.fn()}
-      messagesLength={1}
-      toolCount={0}
-      onWorkingDirChange={vi.fn()}
-      {...overrides}
-    />
+    <>
+      <ChatInput
+        sessionId="chat-1"
+        sessionIncarnation="-73"
+        handleSubmit={handleSubmit}
+        chatState={ChatState.Idle}
+        onStop={vi.fn()}
+        initialValue=""
+        setView={vi.fn()}
+        totalTokens={0}
+        accumulatedInputTokens={0}
+        accumulatedOutputTokens={0}
+        droppedFiles={[]}
+        onFilesProcessed={vi.fn()}
+        messagesLength={1}
+        toolCount={0}
+        onWorkingDirChange={vi.fn()}
+        {...overrides}
+      />
+      {showDependencySetup && <DependencySetupModal />}
+    </>
   );
   return { handleSubmit, unmount: result.unmount };
 }
@@ -168,6 +177,86 @@ describe('mounting', () => {
     act(() => field().focus());
     await settle();
     expect(reads).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the startup prompt while dictating', () => {
+  it('keeps the Stop button available and shows the latest prompt once dictation finishes', async () => {
+    let emit = (_payload: DependencyEvent) => {};
+    let resolveCli = (_status: unknown) => {};
+    Object.assign(window.electron, {
+      on: (channel: string, callback: (_event: unknown, payload: DependencyEvent) => void) => {
+        if (channel === 'dependency-event') emit = (payload) => callback({}, payload);
+        return () => {};
+      },
+      cliStatus: () =>
+        new Promise((resolve) => {
+          resolveCli = resolve;
+        }),
+    });
+    const checkResults = (name: string): DependencyEvent => ({
+      type: 'check-results',
+      deps: [
+        {
+          name,
+          displayName: name,
+          installed: false,
+          version: null,
+          installCmd: '',
+          requiresSudo: false,
+          downloadUrl: '',
+        },
+      ],
+    });
+
+    renderComposer({}, true);
+    act(() => {
+      emit(checkResults('Before capture'));
+      fireEvent.pointerDown(mic(), { button: 0 });
+    });
+    await settle();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    act(() => captures[0].live());
+    act(() => captures[0].speak(1));
+    expect(mic()).toHaveAttribute('data-dictation-phase', 'recording');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      setTimeout(() => emit(checkResults('Earlier tool')), STARTUP_DEPENDENCY_CHECK_DELAY_MS);
+      setTimeout(() => {
+        emit(checkResults('Latest tool'));
+        resolveCli({
+          bundled: '/fixture/biorouter',
+          onPath: false,
+          pathLocation: null,
+          bundledVersion: '1.94.6',
+          pathVersion: null,
+          needsUpdate: false,
+          brokenOnPath: false,
+        });
+      }, STARTUP_DEPENDENCY_CHECK_DELAY_MS + 1);
+      await act(async () => vi.advanceTimersByTimeAsync(STARTUP_DEPENDENCY_CHECK_DELAY_MS + 1));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mic()).toBeVisible();
+    expect(mic()).toBeEnabled();
+
+    fireEvent.pointerDown(mic(), { button: 0 });
+    expect(getDictationSnapshot().activity).toBe('transcribing');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await act(async () => streams[0].finishDeferred.resolve(transcript('EPAS1')));
+    await settle();
+    expect(getDictationSnapshot().activity).toBe('idle');
+    expect(field().value).toBe('EPAS1');
+    const dialog = screen.getByRole('dialog', { name: 'Install missing dependencies' });
+    expect(within(dialog).getByText('Latest tool')).toBeInTheDocument();
+    expect(within(dialog).getByText('Biorouter CLI')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Earlier tool')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
+    await settle();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 

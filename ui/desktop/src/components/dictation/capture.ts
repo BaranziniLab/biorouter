@@ -62,6 +62,8 @@ export const PCM_CAPTURE_PROCESSOR = 'biorouter-pcm-capture';
  * this also bounds.
  */
 const FLUSH_TIMEOUT_MS = 250;
+/** Allow cold audio setup without holding an acquired microphone indefinitely. */
+const CAPTURE_SETUP_TIMEOUT_MS = 3_000;
 /**
  * At a stop, audio the worklet posted before the stop that this thread has not
  * received yet is waited for only when there is more of it than this, two
@@ -87,6 +89,8 @@ export interface CaptureLevel {
 }
 
 export interface CaptureOptions {
+  /** Cancel setup before a Capture object exists to release the acquired device. */
+  signal?: AbortSignal;
   /** The device the person chose in Settings; a stale id falls back by label, then default. */
   deviceId?: string;
   /** That device's label when it was chosen, for the fallback. */
@@ -137,7 +141,7 @@ export interface Capture {
   readonly lastChunkDelivered: boolean;
   /** Ends the tracks and closes the context; no further chunk is delivered. */
   cancel(): void;
-  /** `'track-ended'` when the device went away (a headset unplugged) before a stop or cancel. */
+  /** `'track-ended'` when the device or recorder ended unexpectedly. */
   readonly ended: Promise<'stopped' | 'track-ended'>;
   /** Settles once the context is closed. */
   readonly closed: Promise<void>;
@@ -336,18 +340,21 @@ async function openStream(options: CaptureOptions): Promise<MediaStream> {
   } catch (error) {
     if (!options.deviceId || errorName(error) !== 'OverconstrainedError') throw error;
   }
+  options.signal?.throwIfAborted();
   if (options.deviceLabel) {
     try {
       const match = (await devices.enumerateDevices()).find(
         (device) => device.kind === 'audioinput' && device.label === options.deviceLabel
       );
       if (match && match.deviceId !== options.deviceId) {
+        options.signal?.throwIfAborted();
         return await devices.getUserMedia(audioConstraints(options, match.deviceId));
       }
     } catch (error) {
       if (errorName(error) !== 'OverconstrainedError') throw error;
     }
   }
+  options.signal?.throwIfAborted();
   return devices.getUserMedia(audioConstraints(options));
 }
 
@@ -377,6 +384,7 @@ function closeContext(context: AudioContext | null): Promise<void> {
 export function startCapture(options: CaptureOptions): Promise<Capture> {
   const t0 = now();
   if (!captureSupported()) return Promise.reject(new InsecureContextError());
+  if (options.signal?.aborted) return Promise.reject(options.signal.reason);
 
   // Steps 1 to 3 of the capture sequence: the device first, before any await;
   // then the context prepared before the press, or a new one. Where a context
@@ -406,6 +414,31 @@ function resume(context: AudioContext): void {
   }
 }
 
+async function waitForWorklet(
+  module: Promise<boolean>,
+  deadline: number,
+  signal?: AbortSignal
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    const loaded = await new Promise<boolean>((resolve, reject) => {
+      onAbort = () => reject(signal?.reason);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      timer = setTimeout(() => {
+        reject(new DOMException('Audio worklet setup timed out', 'TimeoutError'));
+      }, Math.max(0, deadline - now()));
+      void module.then(resolve, reject);
+    });
+    signal?.throwIfAborted();
+    return loaded;
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
+  }
+}
+
 async function assemble(
   options: CaptureOptions,
   t0: number,
@@ -414,87 +447,88 @@ async function assemble(
   startAfterStream: boolean
 ): Promise<Capture> {
   const timings: CaptureTimings = {};
-  let stream: MediaStream;
+  const { signal } = options;
+  let stream: MediaStream | undefined;
+  let context = first?.context ?? null;
+  // A prewarmed context may already exist while the browser still owns the device request.
+  const closePendingContext = () => {
+    void closeContext(context);
+    context = null;
+  };
+  signal?.addEventListener('abort', closePendingContext, { once: true });
   try {
     stream = await streamPromise;
-  } catch (error) {
-    void closeContext(first?.context ?? null);
-    throw error;
-  }
-  timings.streamMs = now() - t0;
+    signal?.throwIfAborted();
+    timings.streamMs = now() - t0;
+    const deadline = now() + CAPTURE_SETUP_TIMEOUT_MS;
 
-  let audio = first;
-  if (startAfterStream) {
-    audio ??= makeContext();
-    if (audio) resume(audio.context);
-  }
-  let context = audio?.context ?? null;
-  let loaded = audio ? await audio.module : false;
-  timings.moduleMs = now() - t0;
-  if (!context || !loaded) {
-    void closeContext(context);
-    return startRecorder(stream, options, timings, t0);
-  }
-
-  let source: MediaStreamAudioSourceNode;
-  try {
-    source = context.createMediaStreamSource(stream);
-  } catch (error) {
-    void closeContext(context);
-    if (errorName(error) !== 'NotSupportedError') {
-      stopTracks(stream);
-      throw error;
+    let audio = first;
+    if (startAfterStream) {
+      audio ??= makeContext();
+      if (audio) resume(audio.context);
     }
-    // Firefox before 148: connect at the device's own rate instead.
+    context = audio?.context ?? null;
+    const loaded = audio ? await waitForWorklet(audio.module, deadline, signal) : false;
+    signal?.throwIfAborted();
+    timings.moduleMs = now() - t0;
+    if (!context || !loaded) {
+      closePendingContext();
+      return startRecorder(stream, options, timings, t0, deadline);
+    }
+
+    let source: MediaStreamAudioSourceNode;
     try {
+      source = context.createMediaStreamSource(stream);
+    } catch (error) {
+      if (errorName(error) !== 'NotSupportedError') throw error;
+      closePendingContext();
+      // Firefox before 148: connect at the device's own rate instead.
       context = new AudioContext({ latencyHint: 'interactive' });
-      // Not awaited: this runs after the gesture, and a resume that never
-      // settles must not hold the capture; audio flows once it runs.
-      void context.resume().catch(() => undefined);
-      loaded = await context.audioWorklet.addModule(workletUrl).then(
+      resume(context);
+      const module = context.audioWorklet.addModule(workletUrl).then(
         () => true,
         () => false
       );
-      if (!loaded) {
-        void closeContext(context);
-        return startRecorder(stream, options, timings, t0);
+      const loadedAtDeviceRate = await waitForWorklet(module, deadline, signal);
+      signal?.throwIfAborted();
+      if (!loadedAtDeviceRate) {
+        closePendingContext();
+        return startRecorder(stream, options, timings, t0, deadline);
       }
       source = context.createMediaStreamSource(stream);
-    } catch (retryError) {
-      void closeContext(context);
-      stopTracks(stream);
-      throw retryError;
     }
-  }
 
-  let node: AudioWorkletNode | null = null;
-  try {
-    node = new AudioWorkletNode(context, PCM_CAPTURE_PROCESSOR, {
-      channelCount: 1,
-      channelCountMode: 'explicit',
-      processorOptions: { chunkFrames: Math.round(context.sampleRate * CAPTURE_CHUNK_SECONDS) },
-    });
-    const capture = new WorkletCapture(context, stream, source, node, options, timings, t0);
-    // Never connected to the destination: an unconnected worklet node is still
-    // processed (measured), and nothing is played back.
-    source.connect(node);
-    timings.connectedMs = now() - t0;
-    return capture;
-  } catch {
-    // The module loaded but the node cannot run (an `InvalidStateError` when
-    // the processor is not registered, for one): the worklet is as unusable as
-    // one that never loaded, so this records the same way. `startRecorder` ends
-    // the tracks itself if it cannot record either, so no exit leaves the
-    // microphone on.
+    let node: AudioWorkletNode | null = null;
     try {
-      source.disconnect();
-      node?.disconnect();
+      node = new AudioWorkletNode(context, PCM_CAPTURE_PROCESSOR, {
+        channelCount: 1,
+        channelCountMode: 'explicit',
+        processorOptions: { chunkFrames: Math.round(context.sampleRate * CAPTURE_CHUNK_SECONDS) },
+      });
+      const capture = new WorkletCapture(context, stream, source, node, options, timings, t0);
+      // Never connected to the destination: an unconnected worklet node is still
+      // processed (measured), and nothing is played back.
+      source.connect(node);
+      timings.connectedMs = now() - t0;
+      return capture;
     } catch {
-      // Nothing was connected.
+      // If the loaded module cannot run, record the same way as when loading fails.
+      try {
+        source.disconnect();
+        node?.disconnect();
+      } catch {
+        // Nothing was connected.
+      }
+      if (node) node.port.onmessage = null;
+      closePendingContext();
+      return startRecorder(stream, options, timings, t0, deadline);
     }
-    if (node) node.port.onmessage = null;
-    void closeContext(context);
-    return startRecorder(stream, options, timings, t0);
+  } catch (error) {
+    if (stream) stopTracks(stream);
+    closePendingContext();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', closePendingContext);
   }
 }
 
@@ -726,7 +760,8 @@ function startRecorder(
   stream: MediaStream,
   options: CaptureOptions,
   timings: CaptureTimings,
-  t0: number
+  t0: number,
+  deadline: number
 ): Promise<Capture> {
   if (typeof MediaRecorder === 'undefined') {
     stopTracks(stream);
@@ -741,26 +776,47 @@ function startRecorder(
       reject(error);
       return;
     }
-    const capture = new RecorderCapture(recorder, stream, options, timings, t0);
-    recorder.addEventListener(
-      'start',
-      () => {
-        timings.connectedMs = now() - t0;
-        timings.liveMs = timings.connectedMs;
-        options.onLive?.();
-        resolve(capture);
-      },
-      { once: true }
-    );
-    recorder.addEventListener(
-      'error',
-      (event) => {
-        stopTracks(stream);
-        reject((event as Event & { error?: unknown }).error ?? new Error('MediaRecorder failed'));
-      },
-      { once: true }
-    );
-    recorder.start();
+
+    const { signal } = options;
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      recorder.removeEventListener('start', onStart);
+      recorder.removeEventListener('error', onError);
+    };
+    const fail = (error: unknown) => {
+      cleanup();
+      try {
+        if (recorder.state !== 'inactive') recorder.stop();
+      } catch {
+        // Releasing the track cannot depend on the recorder accepting Stop.
+      }
+      stopTracks(stream);
+      reject(error);
+    };
+    const onAbort = () => fail(signal?.reason);
+    const onError = (event: Event) =>
+      fail((event as Event & { error?: unknown }).error ?? new Error('MediaRecorder failed'));
+    const onStart = () => {
+      cleanup();
+      timings.connectedMs = now() - t0;
+      timings.liveMs = timings.connectedMs;
+      const capture = new RecorderCapture(recorder, stream, options, timings, t0);
+      options.onLive?.();
+      resolve(capture);
+    };
+    const timer = setTimeout(() => {
+      fail(new DOMException('MediaRecorder setup timed out', 'TimeoutError'));
+    }, Math.max(0, deadline - now()));
+    signal?.addEventListener('abort', onAbort, { once: true });
+    recorder.addEventListener('start', onStart);
+    recorder.addEventListener('error', onError);
+    try {
+      signal?.throwIfAborted();
+      recorder.start();
+    } catch (error) {
+      fail(error);
+    }
   });
 }
 
@@ -772,6 +828,8 @@ class RecorderCapture implements Capture {
   private readonly ending: Ending;
   private readonly parts: Blob[] = [];
   private stopping: Promise<void> | null = null;
+  private rejectPendingStop: ((error: unknown) => void) | null = null;
+  private recorderFailure: { error: unknown } | null = null;
   private cancelled = false;
   lastChunkDelivered = false;
 
@@ -784,17 +842,59 @@ class RecorderCapture implements Capture {
   ) {
     this.ending = new Ending(stream);
     this.ended = this.ending.promise;
-    recorder.addEventListener('dataavailable', (event) => {
-      if (event.data && event.data.size > 0) this.parts.push(event.data);
-    });
+    recorder.addEventListener('error', this.onRecorderError, { once: true });
+    recorder.addEventListener('dataavailable', this.onDataAvailable);
+  }
+
+  private readonly onDataAvailable = (event: BlobEvent): void => {
+    if (event.data && event.data.size > 0) this.parts.push(event.data);
+  };
+
+  private readonly onRecorderError = (event: Event): void => {
+    const error = (event as Event & { error?: unknown }).error ?? new Error('MediaRecorder failed');
+    this.failRecorder(error);
+    this.stopRecorder();
+  };
+
+  private failRecorder(error: unknown): void {
+    this.recorderFailure = { error };
+    this.ending.resolve('track-ended');
+    this.rejectPendingStop?.(error);
+    this.discardRecording();
+    stopTracks(this.stream);
   }
 
   stop(): Promise<void> {
     if (this.stopping) return this.stopping;
-    this.stopping = new Promise<void>((resolve) => {
-      if (this.recorder.state === 'inactive') return resolve();
-      this.recorder.addEventListener('stop', () => resolve(), { once: true });
-      this.recorder.stop();
+    if (this.recorderFailure) {
+      this.stopping = Promise.reject(this.recorderFailure.error);
+      return this.stopping;
+    }
+    this.stopping = new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        this.rejectPendingStop = null;
+        this.recorder.removeEventListener('stop', onStop);
+      };
+      const onStop = () => {
+        cleanup();
+        this.detachRecorderListeners();
+        resolve();
+      };
+      if (this.recorder.state === 'inactive') {
+        onStop();
+        return;
+      }
+      this.rejectPendingStop = (error) => {
+        cleanup();
+        reject(error);
+      };
+      this.recorder.addEventListener('stop', onStop);
+      try {
+        this.recorder.stop();
+      } catch (error) {
+        // The recorder already refused Stop. Release the device directly.
+        this.failRecorder(error);
+      }
     })
       .then(() => {
         this.ending.resolve('stopped');
@@ -807,16 +907,31 @@ class RecorderCapture implements Capture {
     return this.stopping;
   }
 
+  private detachRecorderListeners(): void {
+    this.recorder.removeEventListener('error', this.onRecorderError);
+    this.recorder.removeEventListener('dataavailable', this.onDataAvailable);
+  }
+
   cancel(): void {
+    if (this.cancelled) return;
+    this.discardRecording();
+    this.ending.resolve('stopped');
+    this.stopRecorder();
+    stopTracks(this.stream);
+  }
+
+  private discardRecording(): void {
     this.cancelled = true;
     this.parts.length = 0;
-    this.ending.resolve('stopped');
+    this.detachRecorderListeners();
+  }
+
+  private stopRecorder(): void {
     try {
       if (this.recorder.state !== 'inactive') this.recorder.stop();
     } catch {
       // Already stopped.
     }
-    stopTracks(this.stream);
   }
 
   private async decodeAndDeliver(): Promise<void> {

@@ -431,8 +431,12 @@ impl DecisionAuthority {
         Self(Authority::Proven, None)
     }
 
-    fn may_grant_proof_backed(self, request: &UserActionRequest) -> bool {
+    pub(crate) fn is_proven_person(self) -> bool {
         matches!(self.0, Authority::Proven | Authority::LocalHuman)
+    }
+
+    fn may_grant_proof_backed(self, request: &UserActionRequest) -> bool {
+        self.is_proven_person()
             || (self.0 == Authority::FolderAccess
                 && matches!(request, UserActionRequest::FolderAccess(_)))
     }

@@ -210,7 +210,7 @@ node --test landing/scripts/check-catalog.test.mjs
 node --test landing/scripts/credits.test.mjs
 node --test landing/scripts/build-registry.test.mjs
 node --test landing/scripts/baam-credits.browser.test.mjs
-(cd scripts/brxt-adapter-kit && uv run python -m unittest discover -s tests)
+(cd scripts/brxt-adapter-kit && uv run --frozen python -m unittest discover -s tests)
 ```
 
 The kit's tests include PV17 and the credit line parity with `landing/credits.json`. The browser test needs `ui/desktop/node_modules` (`cd ui/desktop && npm ci`) and Playwright's Chromium. In biorouter-skills:
@@ -247,6 +247,7 @@ The app shows the same card line, word for word, on every row it draws for a BAA
 | Surface | What it shows | Code |
 | --- | --- | --- |
 | Browse skills and Browse extensions | An InfoTip on the name's line, after the meta: the line and the curator line. In Browse skills a press anywhere else on the row toggles its checkbox | `components/baam/MarketplaceDialog.tsx` |
+| Browse extensions: the install dialog Add opens | The line at the top of the dialog, the curator in an InfoTip beside it, from the download through configuration; a line that loads late appears in place. A file added from disk shows none | `components/BrxtInstallModal.tsx`, `components/baam/BrowseExtensionsModal.tsx` |
 | Settings, Skills: a skill row | An InfoTip after the name; "Show provenance" in its menu when the folder holds a `PROVENANCE.md`, which opens it in the side panel | `components/skills/SkillItem.tsx`, `SkillsView.tsx` |
 | Settings, Skills: a package row | An InfoTip after the name, as on a skill row, with the row closed or open; "Show provenance" in its menu for the package's `PROVENANCE.md` | `components/skills/SkillsView.tsx` |
 | Settings, Extensions: a row | An InfoTip after the badges: the line and the curator line | `components/settings/extensions/subcomponents/ExtensionItem.tsx` |

@@ -80,6 +80,7 @@ pub use schedule_tool::describe_cron;
 // permission decision it would face as a direct call.
 pub(crate) mod script_call_gate;
 mod session_blob_tool;
+mod session_confirmation;
 // The session-row write for `enabled_extensions.v0`, plus the classifier that
 // says which catalog tools require it. `pub` because `agents::agent` is
 // `pub(crate)` and `biorouter-server`'s `/agent/call_tool` needs both.

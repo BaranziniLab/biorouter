@@ -277,8 +277,10 @@ export const CONTEXT_CARD_COPY = {
   /** The marker's `aria-valuetext` while the saved threshold turns automatic compaction off. */
   thresholdOff: 'Automatic compaction off',
   /** The note under the bar; `pct` is what Biorouter compacts at, which the marker may not reach. */
-  autoCompactNote: (pct: number) =>
-    `Biorouter compacts this chat automatically at ${pct}% used. Drag the marker to change it.`,
+  autoCompactNote: (pct: number, editable = true) =>
+    `Biorouter compacts this chat automatically at ${pct}% used.${
+      editable ? ' Drag the marker to change it.' : ''
+    }`,
   /**
    * The note while the saved threshold is 0 or 1 or outside them, which the daemon reads as off
    * (`check_if_compaction_needed`). Moving the marker saves a share inside them.

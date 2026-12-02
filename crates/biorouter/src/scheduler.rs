@@ -4416,23 +4416,138 @@ mod tests {
             drop(run);
         }
 
-        // Poll the FILE, not memory: `record_run_completion` writes memory first,
-        // so a cleared on-disk copy proves both halves ran.
-        let mut cleared = false;
-        for _ in 0..100 {
-            sleep(Duration::from_millis(50)).await;
-            if !jobs_on_disk(&storage_path)[0].currently_running {
-                cleared = true;
+        // Wait for the completion's LAST step, then read both copies.
+        // `record_run_completion` writes the file first, and only after that write
+        // has returned does it take the `jobs` lock to clear the flag and retire the
+        // cancel token together (pinned by
+        // `a_cleared_file_does_not_mean_this_process_has_freed_the_job`). This wait
+        // used to poll the file and then read memory, on the belief that memory was
+        // written first. On Windows CI (2026-11-13 and 2026-11-29) the file read
+        // landed between the two writes, and the in-memory assertion below failed.
+        // `runs_here` is the scheduler's own test for a run in flight in this
+        // process (the flag or the token), so once it is false the completion has
+        // finished, file and memory both.
+        let mut finished = false;
+        for _ in 0..500 {
+            sleep(Duration::from_millis(20)).await;
+            let jobs = scheduler.jobs.lock().await;
+            let (_, job) = jobs.get("dropped-run").expect("the job is registered");
+            if !runs_here(&scheduler.running_tasks, job) {
+                finished = true;
                 break;
             }
         }
         assert!(
-            cleared,
+            finished,
             "a dropped run-now left the job marked running forever, bricking the schedule"
+        );
+        assert!(
+            !jobs_on_disk(&storage_path)[0].currently_running,
+            "the file must be cleared too, or another process reading it sees a run in flight"
         );
         assert!(
             !scheduler.list_scheduled_jobs().await[0].currently_running,
             "the in-memory copy must be cleared too, or this process keeps skipping the job"
+        );
+    }
+
+    /// Why a test that waits for a run to finish must wait for its in-memory clear,
+    /// not for the file: `record_run_completion` writes the file first, and frees
+    /// the job in this process (flag and cancel token, under the `jobs` lock) only
+    /// once that write has returned. Between the two, the file reads cleared while
+    /// this process still holds the run.
+    /// `a_dropped_run_now_future_still_clears_the_running_flag` read memory in
+    /// that gap on Windows CI twice in November 2026.
+    ///
+    /// Deterministic: the completion is polled by hand rather than spawned, and
+    /// the schedule file's lock is held across its first poll, so that poll is
+    /// sure to park inside the write instead of racing a fast disk to the end.
+    /// Fails an implementation that frees the job before its file write, which
+    /// is the order `a_finishing_run_cannot_take_the_next_runs_token` forbids.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_cleared_file_does_not_mean_this_process_has_freed_the_job() {
+        let temp_dir = tempdir().unwrap();
+        let storage_path = temp_dir.path().join("schedule.json");
+        let scheduler = Scheduler::new(
+            storage_path.clone(),
+            Arc::new(SessionManager::new(temp_dir.path().to_path_buf())),
+        )
+        .await
+        .unwrap();
+        scheduler
+            .add_scheduled_job(
+                dormant_job("ordered", &temp_dir.path().join("gone.yaml")),
+                false,
+            )
+            .await
+            .unwrap();
+
+        // A run in flight, as `run_now` leaves one: the flag and the token in
+        // memory, the start in the file.
+        let token = CancellationToken::new();
+        assert!(matches!(
+            claim_run_slot(
+                &scheduler.jobs,
+                &scheduler.running_tasks,
+                "ordered",
+                &token,
+                Utc::now()
+            )
+            .await,
+            RunSlot::Claimed(_)
+        ));
+        let started = scheduler.jobs.lock().await["ordered"].1.clone();
+        persist_run_start(&storage_path, &started, false)
+            .await
+            .unwrap();
+        assert!(jobs_on_disk(&storage_path)[0].currently_running);
+        // Asked without awaiting, so the answer is about this exact moment.
+        let in_flight = || {
+            let jobs = scheduler
+                .jobs
+                .try_lock()
+                .expect("the completion holds no lock between its polls");
+            runs_here(&scheduler.running_tasks, &jobs["ordered"].1)
+        };
+
+        let finished: Result<String> = Ok("ordered-session".to_string());
+        let mut completion = Box::pin(record_run_completion(
+            &storage_path,
+            &scheduler.jobs,
+            &scheduler.running_tasks,
+            "ordered",
+            &finished,
+            false,
+        ));
+        let held = ScheduleFileLock::acquire(&storage_path).unwrap();
+        assert!(
+            futures::poll!(completion.as_mut()).is_pending(),
+            "the completion parks inside its file write"
+        );
+        assert!(in_flight(), "nothing is freed before the file write");
+        drop(held);
+
+        // The write finishes on the blocking pool whether or not the completion
+        // is polled again; the in-memory half waits for that next poll. Read
+        // under the file's lock, so a read never meets the write half done.
+        let mut written = false;
+        for _ in 0..500 {
+            if !read_jobs(&storage_path).await.unwrap()[0].currently_running {
+                written = true;
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        assert!(written, "the completion's file write never landed");
+        assert!(
+            in_flight(),
+            "the file reads cleared while this process still holds the run"
+        );
+
+        assert!(completion.await, "the job is still in the file");
+        assert!(
+            !in_flight(),
+            "the finished completion freed the job here as well"
         );
     }
 

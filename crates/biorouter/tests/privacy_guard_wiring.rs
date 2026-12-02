@@ -383,6 +383,12 @@ const REGISTRY: &[Guard] = &[
                   targets require the user-action proof",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(2, 0, 2),
+                kind: SiteKind::Guard,
+                what: "Check reach before looking up the chat identity and again before the bound snapshot.",
+            },
             // ⚠ The `refs` on these four rows are the MODULE qualifier: the gate
             // is called as `session_reach::session_reach(…)`, which is one
             // reference to the module and one call to the function on the same
@@ -409,15 +415,14 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/action_required.rs",
-                counts: c(2, 2, 0),
+                counts: c(3, 3, 0),
                 kind: SiteKind::Guard,
-                what: "the typed folder-decision branch of `POST /action-required/tool-confirmation`, \
-                       before resolving the named chat's pending request, and `POST \
-                       /action-required/crew-step` (`dismiss_crew_step`), before the registry is \
-                       read, so a 404 for a private chat's Crew step card cannot tell a caller \
-                       out of reach that the chat exists. The count went 1 -> 2 because the \
-                       dismiss route is new, not because a guarded route grew a second gate. \
-                       Each call also names the module once, which is the second ref",
+                what: "three direct reach checks: the folder decision in \
+                       `POST /action-required/tool-confirmation` before resolving the pending \
+                       request, the non-folder `allow_session` decision in the same route before \
+                       looking up the named chat's live agent, and `POST /action-required/crew-step` \
+                       before reading the registry so an out-of-reach caller cannot learn whether \
+                       the chat exists from a missing card. Each call also names the module once",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/folder_access.rs",
@@ -743,6 +748,12 @@ const REGISTRY: &[Guard] = &[
         status: Status::Wired,
         sites: &[
             Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "Require the issued identity before saving a per-chat compaction threshold.",
+            },
+            Site {
                 file: SESSION_REACH,
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
@@ -800,6 +811,12 @@ const REGISTRY: &[Guard] = &[
         decides: "Apply singular session reach to the tier in a bound snapshot.",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Check the chat tier inside the identity-bound snapshot.",
+            },
             Site {
                 file: "crates/biorouter-server/src/routes/dictionary.rs",
                 counts: c(2, 0, 0),
@@ -885,6 +902,12 @@ const REGISTRY: &[Guard] = &[
                   operator's tier for a request carrying the served document's cookie",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/compaction.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "Resolve the caller for the identity-bound compaction preference read.",
+            },
             Site {
                 file: "crates/biorouter-server/src/routes/apps.rs",
                 counts: c(1, 0, 0),
