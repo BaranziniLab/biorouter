@@ -70,11 +70,9 @@ impl TransferSink {
         unreachable!()
     }
 
-    pub(in crate::agents::code_execution_extension) fn phase(&self) -> TransferPhase {
-        #[cfg(any(unix, windows))]
-        return self.inner.checkpoint.phase;
-        #[cfg(not(any(unix, windows)))]
-        unreachable!()
+    #[cfg(all(test, unix))]
+    fn phase(&self) -> TransferPhase {
+        self.inner.checkpoint.phase
     }
 
     pub(in crate::agents::code_execution_extension) fn cursor(&self) -> Option<&Value> {
@@ -812,6 +810,7 @@ mod unix {
 mod tests {
     use std::fs::{self, OpenOptions};
     use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
 
     use sha2::{Digest, Sha256};
 
@@ -931,11 +930,14 @@ mod tests {
 
         assert!(tombstone.abandon().unwrap());
         fs::write(&checkpoint_path, tombstone.encode().unwrap()).unwrap();
-        fs::write(
-            data_path.with_file_name("checkpoint.next"),
-            b"interrupted scratch",
-        )
-        .unwrap();
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(data_path.with_file_name("checkpoint.next"))
+            .unwrap()
+            .write_all(b"interrupted scratch")
+            .unwrap();
         TransferSink::cleanup_after_durable_abort(&root, &binding, approved).unwrap();
         TransferSink::cleanup_after_durable_abort(&root, &binding, approved).unwrap();
         assert!(!data_path.exists());
