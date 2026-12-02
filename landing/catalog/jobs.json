@@ -563,9 +563,9 @@
     },
     {
       "job": "clinical.free-text-deidentification",
-      "why": "remove identifiers from clinical free text without the agent reading it, keeping an optional private key to restore them",
-      "owner": "clinical-text-deidentification",
-      "planned": "held off the app marketplace after its security review (landing/catalog/app-holds.json)"
+      "why": "protect identifying information in clinical notes, reports and transcripts",
+      "owner": null,
+      "planned": "Clinical Text De-identification was retired. Use your institution's approved process for clinical free text."
     },
     {
       "job": "git.sensitive-data-hygiene",
