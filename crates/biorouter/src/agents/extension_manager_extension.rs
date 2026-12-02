@@ -831,6 +831,19 @@ fn validated_marketplace_package_at(
         });
     }
 
+    if let Some(rename) =
+        crate::config::extension_renames::rename_touching(&descriptor.extension_name)
+            .filter(|rename| !rename.previous_ids.is_empty())
+    {
+        let config_keys: Vec<_> = configured.iter().map(|entry| entry.config.key()).collect();
+        if rename.has_multiple_ids(&config_keys) {
+            return Err(ExtensionManagerToolError::OperationFailed {
+                message: "Multiple extension configurations match the selected marketplace package"
+                    .to_owned(),
+            });
+        }
+    }
+
     let source = url::Url::parse(&provenance.source_url).map_err(|_| {
         ExtensionManagerToolError::OperationFailed {
             message: "Marketplace install provenance has an invalid source URL".to_owned(),
@@ -1747,12 +1760,14 @@ pub(crate) fn removal_install_dir(
         let Some(rename) = crate::config::extension_renames::rename_of(config_key) else {
             return false;
         };
-        if folder_key != rename.to
+        let same_family_folder = folder_key == rename.to
+            || (!rename.previous_ids.is_empty() && rename.contains(folder_key));
+        if !same_family_folder
             || configured.iter().any(|entry| {
                 if entry.config == *config {
                     return false;
                 }
-                if entry.config.key() == rename.from || entry.config.key() == rename.to {
+                if rename.contains(&entry.config.key()) {
                     return true;
                 }
                 crate::extension_install::removal::references_package(&entry.config, candidate)

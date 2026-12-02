@@ -71,9 +71,37 @@ pub struct ExtensionRename {
     pub from: String,
     /// The id it has now.
     pub to: String,
+    /// Additional historical ids of this same extension.
+    #[serde(default)]
+    pub previous_ids: Vec<String>,
     /// Why, for a person reading the file. Not read by code.
     #[serde(default)]
     pub note: Option<String>,
+}
+
+impl ExtensionRename {
+    fn old_ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.from.as_str()).chain(self.previous_ids.iter().map(String::as_str))
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.to.as_str()).chain(self.old_ids())
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.ids().any(|id| id == key)
+    }
+
+    pub fn has_multiple_ids(&self, keys: &[String]) -> bool {
+        if !self.previous_ids.is_empty() {
+            return keys.iter().filter(|key| self.contains(key)).take(2).count() == 2;
+        }
+        self.ids()
+            .filter(|id| keys.iter().any(|key| key.as_str() == *id))
+            .take(2)
+            .count()
+            == 2
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,30 +135,17 @@ fn is_stable_key(name: &str) -> bool {
 }
 
 fn validate(renames: &[ExtensionRename]) -> Result<(), String> {
-    for (index, rename) in renames.iter().enumerate() {
-        for name in [&rename.from, &rename.to] {
-            if !is_stable_key(name) {
-                return Err(format!("`{name}` is not a stable extension key"));
+    let mut seen = std::collections::HashSet::new();
+    for rename in renames {
+        for id in rename.ids() {
+            if !is_stable_key(id) {
+                return Err(format!("`{id}` is not a stable extension key"));
             }
-        }
-        if rename.from == rename.to {
-            return Err(format!("`{}` is renamed to itself", rename.from));
-        }
-        for other in renames.iter().skip(index + 1) {
-            if other.from == rename.from {
-                return Err(format!("`{}` is renamed twice", rename.from));
+            if !seen.insert(id) {
+                return Err(format!(
+                    "`{id}` appears more than once in the extension rename table"
+                ));
             }
-            if other.to == rename.to {
-                return Err(format!("two extensions are renamed to `{}`", rename.to));
-            }
-        }
-        // No chains: a current id is never also an old id. A chain would make
-        // "the current name" depend on how many times a lookup is applied.
-        if renames.iter().any(|other| other.from == rename.to) {
-            return Err(format!(
-                "`{}` is both a current id and an old one; rename `{}` straight to the newest id",
-                rename.to, rename.from
-            ));
         }
     }
     Ok(())
@@ -151,7 +166,9 @@ pub fn renames() -> &'static [ExtensionRename] {
 
 /// The rename whose old id is `key`, if `key` is an old id.
 pub fn rename_of(key: &str) -> Option<&'static ExtensionRename> {
-    renames().iter().find(|rename| rename.from == key)
+    renames()
+        .iter()
+        .find(|rename| rename.old_ids().any(|id| id == key))
 }
 
 /// The id an extension known as `key` has now: `to` for an old id, `key`
@@ -171,7 +188,7 @@ pub fn current_key(key: &str) -> &str {
 /// `held` holds keys in the form `key` is in.
 pub fn current_key_beside<'a>(key: &'a str, held: &[String]) -> &'a str {
     match rename_touching(key) {
-        Some(rename) if held.contains(&rename.from) && held.contains(&rename.to) => key,
+        Some(rename) if rename.has_multiple_ids(held) => key,
         _ => current_key(key),
     }
 }
@@ -182,7 +199,7 @@ pub fn current_key_beside<'a>(key: &'a str, held: &[String]) -> &'a str {
 /// extension map's projection, which reads this module.
 pub fn both_ids_configured(rename: &ExtensionRename) -> bool {
     let keys = configured_keys();
-    keys.contains(&rename.from) && keys.contains(&rename.to)
+    rename.has_multiple_ids(&keys)
 }
 
 /// Every rename whose two ids are both configured ([`both_ids_configured`]).
@@ -190,7 +207,7 @@ pub fn renames_configured_twice() -> Vec<&'static ExtensionRename> {
     let keys = configured_keys();
     renames()
         .iter()
-        .filter(|rename| keys.contains(&rename.from) && keys.contains(&rename.to))
+        .filter(|rename| rename.has_multiple_ids(&keys))
         .collect()
 }
 
@@ -200,13 +217,19 @@ pub fn renames_configured_twice() -> Vec<&'static ExtensionRename> {
 /// roster holds both ids (on its load results, and at the start of a command
 /// line session).
 pub fn both_ids_configured_notice(rename: &ExtensionRename) -> String {
+    if rename.previous_ids.is_empty() {
+        return format!(
+            "'{from}' and '{to}' are both configured: one extension installed twice, under its old \
+             id and its new one. Remove one to finish the rename. Until then each loads under its \
+             own id and keeps its own tool names, and a deny or an ask written for either one's \
+             tools applies to both.",
+            from = rename.from,
+            to = rename.to,
+        );
+    }
+    let ids = rename.ids().collect::<Vec<_>>().join(", ");
     format!(
-        "'{from}' and '{to}' are both configured: one extension installed twice, under its old \
-         id and its new one. Remove one to finish the rename. Until then each loads under its \
-         own id and keeps its own tool names, and a deny or an ask written for either one's \
-         tools applies to both.",
-        from = rename.from,
-        to = rename.to,
+        "Multiple installations are configured for {ids}. Each keeps its own tool names and approvals. A deny or ask applies to all spellings. Remove unwanted installations to finish the rename."
     )
 }
 
@@ -215,7 +238,11 @@ pub fn both_ids_configured_notice(rename: &ExtensionRename) -> String {
 /// remove. Positive decisions stay with the exact installation selected in
 /// this roster, while restrictions apply across the historical spellings.
 pub fn both_ids_in_list_notice(rename: &ExtensionRename) -> String {
-    format!("This chat or workflow lists both '{}' and '{}'. Each installation keeps its own tool names and approvals. A restriction for either spelling applies to both. Remove the unwanted entry from this chat or workflow to finish the rename.", rename.from, rename.to)
+    if rename.previous_ids.is_empty() {
+        return format!("This chat or workflow lists both '{}' and '{}'. Each installation keeps its own tool names and approvals. A restriction for either spelling applies to both. Remove the unwanted entry from this chat or workflow to finish the rename.", rename.from, rename.to);
+    }
+    let ids = rename.ids().collect::<Vec<_>>().join(", ");
+    format!("This chat or workflow lists multiple installations for {ids}. Each keeps its own tool names and approvals. A restriction applies to all spellings. Remove unwanted entries to finish the rename.")
 }
 
 /// The person's notice for every rename whose two ids `configs` holds (a
@@ -235,10 +262,11 @@ pub fn held_notices(configs: &[ExtensionConfig]) -> Vec<(usize, String)> {
     let keys: Vec<String> = configs.iter().map(ExtensionConfig::key).collect();
     renames()
         .iter()
-        .filter(|rename| keys.contains(&rename.to))
+        .filter(|rename| rename.has_multiple_ids(&keys))
         .filter_map(|rename| {
             keys.iter()
-                .position(|key| *key == rename.from)
+                .position(|key| rename.old_ids().any(|id| id == key))
+                .or_else(|| keys.iter().position(|key| key == &rename.to))
                 .map(|index| {
                     let notice = if both_ids_configured(rename) {
                         both_ids_configured_notice(rename)
@@ -288,18 +316,18 @@ pub fn old_keys(key: &str) -> impl Iterator<Item = &'static str> + '_ {
     renames()
         .iter()
         .filter(move |rename| rename.to == key)
-        .map(|rename| rename.from.as_str())
+        .flat_map(ExtensionRename::old_ids)
 }
 
 /// Every id the extension known as `key` has had: its current id first, then
 /// its old ids. One element for an extension that was never renamed.
 pub fn all_keys(key: &str) -> Vec<&str> {
     let current = current_key(key);
-    let mut keys = vec![current];
-    for old in old_keys(current) {
-        keys.push(old);
-    }
-    keys
+    std::iter::once(current).chain(old_keys(current)).collect()
+}
+
+pub(crate) fn family_keys(key: &str) -> Vec<&str> {
+    rename_touching(key).map_or_else(|| vec![key], |rename| rename.ids().collect())
 }
 
 /// The prefix and the rest of a prefixed tool name, split at the FIRST `__`.
@@ -343,9 +371,28 @@ pub fn tool_name_aliases(name: &str) -> Vec<Cow<'_, str>> {
     let proven = APPROVAL_IDENTITIES
         .try_with(|ids| ids.contains(&rename.to.as_str()))
         .unwrap_or(false);
+    if !rename.previous_ids.is_empty() {
+        if id != rename.to {
+            return vec![Cow::Borrowed(name)];
+        }
+        let durable_key = crate::config::Config::global()
+            .get_persisted_param("extensions")
+            .ok()
+            .and_then(|rows| single_persisted_installation(rename, &rows))
+            .map(|known| known.key());
+        return durable_key
+            .filter(|key| {
+                APPROVAL_IDENTITIES
+                    .try_with(|ids| ids.contains(&key.as_str()))
+                    .unwrap_or(false)
+            })
+            .map(|key| Cow::Owned(format!("{key}__{tool}")))
+            .into_iter()
+            .collect();
+    }
     if let Some(survivor) = crate::extension_rename::surviving_id(rename) {
         let stored = raw_configured_keys().unwrap_or_default();
-        if !(stored.contains(&rename.from) && stored.contains(&rename.to)) {
+        if !rename.has_multiple_ids(&stored) {
             if id == survivor {
                 return vec![Cow::Borrowed(name)];
             }
@@ -385,17 +432,39 @@ pub(crate) fn approval_identities(
     else {
         return Vec::new();
     };
-    renames()
-        .iter()
-        .filter_map(|rename| {
-            let configured: serde_yaml::Mapping = crate::config::Config::global()
-                .get_persisted_param("extensions")
-                .ok()?;
-            let known = single_persisted_installation(rename, &configured)?;
-            roster_proves_installation(rename, &saved.extensions, live, &known)
-                .then_some(rename.to.as_str())
+    let Ok(configured) =
+        crate::config::Config::global().get_persisted_param::<serde_yaml::Mapping>("extensions")
+    else {
+        return Vec::new();
+    };
+    let mut identities = Vec::new();
+    for rename in renames() {
+        let Some(known) = single_persisted_installation(rename, &configured) else {
+            continue;
+        };
+        if roster_proves_installation(rename, &saved.extensions, live, &known) {
+            if rename.previous_ids.is_empty() {
+                identities.push(rename.to.as_str());
+            } else {
+                let durable = known.key();
+                identities.extend(rename.ids().filter(|id| *id == durable));
+            }
+        }
+    }
+    identities
+}
+
+pub(crate) fn current_family_proof(current: &str) -> Option<bool> {
+    APPROVAL_IDENTITIES
+        .try_with(|ids| {
+            rename_touching(current)
+                .filter(|rename| !rename.previous_ids.is_empty())
+                .map_or_else(
+                    || ids.contains(&current),
+                    |rename| rename.ids().any(|id| ids.contains(&id)),
+                )
         })
-        .collect()
+        .ok()
 }
 
 pub(crate) fn single_persisted_installation(
@@ -404,7 +473,7 @@ pub(crate) fn single_persisted_installation(
 ) -> Option<ExtensionConfig> {
     let is_family = |name: &str| {
         let key = crate::config::extensions::name_to_key(name);
-        key == rename.from || key == rename.to
+        rename.contains(&key)
     };
     let mut result = None;
     for (key, raw) in rows {
@@ -443,7 +512,7 @@ fn single_install<'a>(
 ) -> Option<&'a ExtensionConfig> {
     let mut candidates = configs.iter().filter(|entry| {
         let key = entry.key();
-        key == rename.to || key == rename.from
+        rename.contains(&key)
     });
     let one = candidates.next()?;
     candidates.next().is_none().then_some(one)
@@ -485,7 +554,7 @@ pub fn tool_name_spellings(name: &str) -> Vec<Cow<'_, str>> {
     let mut spellings = vec![Cow::Borrowed(name)];
     if let Some((prefix, rest)) = split_tool_name(name) {
         if let Some(rename) = rename_touching(prefix) {
-            for id in [&rename.to, &rename.from] {
+            for id in rename.ids() {
                 if id != prefix {
                     spellings.push(Cow::Owned(format!("{id}__{rest}")));
                 }
@@ -530,10 +599,10 @@ pub fn project_config_in(mut config: ExtensionConfig, root: &Path) -> ExtensionC
     let Some(rename) = rename_touching(&key) else {
         return config;
     };
-    let rename_name = key == rename.from;
+    let rename_name = key != rename.to;
     let old_dir = root.join(&rename.from);
     let new_dir = root.join(&rename.to).display().to_string();
-    let moved = folder_moved(root, rename);
+    let moved = rename.previous_ids.is_empty() && folder_moved(root, rename);
     match &mut config {
         ExtensionConfig::Builtin { .. } | ExtensionConfig::Platform { .. } => {}
         ExtensionConfig::Stdio { name, args, .. } => {
@@ -603,7 +672,7 @@ pub fn project_configs_in(configs: Vec<ExtensionConfig>, root: &Path) -> Vec<Ext
     configs
         .into_iter()
         .map(|config| match rename_touching(&config.key()) {
-            Some(rename) if keys.contains(&rename.from) && keys.contains(&rename.to) => config,
+            Some(rename) if rename.has_multiple_ids(&keys) => config,
             _ => project_config_in(config, root),
         })
         .collect()
@@ -616,10 +685,7 @@ pub fn project_configs(configs: Vec<ExtensionConfig>) -> Vec<ExtensionConfig> {
     configs
         .into_iter()
         .map(|config| match rename_touching(&config.key()) {
-            Some(rename)
-                if both_ids_configured(rename)
-                    || (keys.contains(&rename.from) && keys.contains(&rename.to)) =>
-            {
+            Some(rename) if both_ids_configured(rename) || (rename.has_multiple_ids(&keys)) => {
                 config
             }
             _ => project_declared_config(config),
@@ -846,6 +912,7 @@ mod tests {
     fn permanent_gptr_rename() -> ExtensionRename {
         ExtensionRename {
             from: "gptragent".into(),
+            previous_ids: Vec::new(),
             to: "gptr".into(),
             note: Some(
                 "gptr Agent's extension id, renamed with the owner's approval on 2026-11-28. \
@@ -858,8 +925,8 @@ mod tests {
     #[test]
     fn every_name_survives_both_key_reductions() {
         for rename in renames() {
-            for name in [&rename.from, &rename.to] {
-                assert_eq!(&name_to_key(name), name);
+            for name in rename.ids() {
+                assert_eq!(name_to_key(name), name);
                 assert!(is_stable_key(name), "{name}");
             }
         }
@@ -875,6 +942,8 @@ mod tests {
             r#"{"version":1,"renames":[{"from":"a","to":"b"},{"from":"b","to":"c"}]}"#,
             r#"{"version":1,"renames":[{"from":"Gptr Agent","to":"gptr"}]}"#,
             r#"{"version":1,"renames":[{"from":"a","to":"b","extra":1}]}"#,
+            r#"{"version":1,"renames":[{"from":"a","to":"b","previous_ids":["c","a"]}]}"#,
+            r#"{"version":1,"renames":[{"from":"a","to":"b","previous_ids":["c"]},{"from":"c","to":"d"}]}"#,
         ];
         for text in bad {
             assert!(parse(text).is_err(), "{text}");
@@ -889,6 +958,47 @@ mod tests {
         assert_eq!(all_keys("gptragent"), vec!["gptr", "gptragent"]);
         assert_eq!(all_keys("gptr"), vec!["gptr", "gptragent"]);
         assert_eq!(all_keys("developer"), vec!["developer"]);
+    }
+
+    #[test]
+    fn chemoinformatics_projects_each_historical_id_without_moving_its_path() {
+        let root = tempfile::tempdir().unwrap();
+        let old = stdio(
+            "chemoinformaticsagent",
+            &root.path().join("chemoinformatics"),
+            "notes",
+        );
+        let intermediate = stdio(
+            "chemoinformatics",
+            &root.path().join("chemoinformatics"),
+            "notes",
+        );
+        let current = stdio(
+            "chemoinformatics-tools",
+            &root.path().join("chemoinformatics-tools"),
+            "notes",
+        );
+        for one in [&old, &intermediate] {
+            let projected = project_configs_in(vec![one.clone()], root.path());
+            assert_eq!(projected[0].key(), "chemoinformatics-tools");
+            assert_eq!(args_of(&projected[0]), args_of(one));
+        }
+        for pair in [
+            vec![old.clone(), intermediate.clone()],
+            vec![current.clone(), intermediate.clone()],
+            vec![current, old],
+        ] {
+            assert_eq!(project_configs_in(pair.clone(), root.path()), pair);
+            assert_eq!(held_notices(&pair).len(), 1);
+        }
+        assert_eq!(
+            tool_name_spellings("chemoinformatics-tools__notes"),
+            [
+                "chemoinformatics-tools__notes",
+                "chemoinformaticsagent__notes",
+                "chemoinformatics__notes",
+            ],
+        );
     }
 
     #[test]

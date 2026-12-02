@@ -288,6 +288,21 @@ for (const [name, rule, args = []] of REJECTED) {
   });
 }
 
+test('a private rename family includes both historical spellings', () => {
+  const out = outPath();
+  const rust = rustPath();
+  const renames = join(scratch, `renames-${tmpSeq++}.json`);
+  writeFileSync(renames, JSON.stringify({ version: 1, renames: [
+    { from: 'olderfixture', to: 'privatefixtureagent', previous_ids: ['priorfixture'] },
+  ] }));
+  const r = run({ input: fixture('happy'), out, args: ['--renames', renames, '--emit-rust', rust] });
+  assert.equal(r.code, 0, r.both);
+  const compiled = readFileSync(rust, 'utf8');
+  for (const id of ['privatefixtureagent', 'olderfixture', 'priorfixture']) {
+    assert.ok(compiled.includes(`"${id}"`), id);
+  }
+});
+
 test('the happy fixture parses, so the refusals above are not "zero cards"', () => {
   const out = outPath();
   const r = run({ input: fixture('happy'), out });

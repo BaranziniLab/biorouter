@@ -38,6 +38,10 @@ const REGISTRY: RegistrySnapshot = RegistrySnapshot {
     affiliations: super::registry_private::EXTENSION_AFFILIATIONS,
 };
 
+pub(crate) fn is_registry_private(id: &str) -> bool {
+    REGISTRY.private.contains(&id) || super::registry_live::resolve(&[id.to_owned()]).is_some()
+}
+
 /// What the registry says about one installed extension: its tier, and — DR-26's
 /// third axis — whose agreements its data is under.
 ///
@@ -413,35 +417,24 @@ mod tests {
     /// and from the new one, because those are the shapes the stores hold
     /// between the rename and the start migration.
     #[test]
-    fn every_rename_keeps_its_tier_and_affiliation_under_both_names() {
+    fn every_rename_keeps_its_tier_and_affiliation_under_all_names() {
         let renames = crate::config::extension_renames::renames();
         assert!(
             !renames.is_empty(),
             "the rename map is empty, so this test asserts nothing"
         );
         for rename in renames {
-            let from = resolve_extension(&rename.from, None);
-            let to = resolve_extension(&rename.to, None);
-            assert_eq!(
-                from, to,
-                "`{}` and `{}` are one extension and must classify alike",
-                rename.from, rename.to
-            );
-            for dir_name in [&rename.from, &rename.to] {
-                let dir =
-                    format!("/home/researcher/.config/biorouter/extensions/rename-i1-{dir_name}");
-                for (key, name) in [
-                    (&rename.from, &rename.from),
-                    (&rename.to, &rename.to),
-                    (&rename.to, &rename.from),
-                    (&rename.from, &rename.to),
-                ] {
+            let expected = resolve_extension(&rename.to, None);
+            for key in rename.ids() {
+                assert_eq!(resolve_extension(key, None), expected, "{key}");
+                for name in rename.ids() {
+                    let dir =
+                        format!("/home/researcher/.config/biorouter/extensions/rename-i1-{name}");
                     let config = uv_config(name, &dir);
                     assert_eq!(
                         resolve_extension(key, Some(&config)),
-                        from,
-                        "key `{key}` with a config named `{name}` must classify like `{}`",
-                        rename.from
+                        expected,
+                        "key `{key}` with a config named `{name}`"
                     );
                 }
             }

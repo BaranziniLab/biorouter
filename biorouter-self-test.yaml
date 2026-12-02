@@ -574,6 +574,8 @@ prompt: |
      Mark visual assertions NOT OBSERVABLE if running headless.
   6. Verify private extensions remain absent from a public provider's tool catalog. Do not alter
      the user's normal profile, credentials, or installed packages for these tests.
+  7. Verify the marketplace lists ChemoinformaticsAgent as `chemoinformatics-tools` and the
+     separate skill as `chemoinformatics`. Use the catalog metadata only.
   
   Log results to: {{ workspace_dir }}/phase2_extensions.md
   {% endif %}
