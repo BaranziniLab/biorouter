@@ -1106,7 +1106,7 @@
       "manifest_name": "biorouter-codegraph",
       "repository": "Broccolito/biorouter-codegraph",
       "group": "tools",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "codegraphagent"
@@ -1156,9 +1156,9 @@
       },
       "licence": "Apache-2.0 AND MIT",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "codegraphagent.brxt",
-        "sha256": "113b476b559e4550e4ea7a21176ff76e6e366997ada7a30914410c054f0caf7d"
+        "sha256": "4dc0ed632f0f9efa0e877245db7a72a347fe8d6068d82794077dc3b3da7eb36c"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1185,6 +1185,13 @@
           "version": "0.2.1",
           "date": "2026-12-01",
           "note": "Provenance and credits: README section, NOTICE with component credits, CodeGraph MIT licence text shipped in the bundle (licenses/CodeGraph/LICENSE), manifest credits block and display name CodeGraph for Biorouter. No code, tool, id or engine change (CodeGraph 1.6.4).",
+          "origin": "in-house",
+          "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README and manifest name the canonical repository. Bundled executable modules, engine surface and credited notices are unchanged.",
           "origin": "in-house",
           "licence": "Apache-2.0 AND MIT"
         }

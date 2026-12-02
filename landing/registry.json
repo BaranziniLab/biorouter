@@ -88,7 +88,7 @@
       "id": "biorouter-codegraph",
       "name": "CodeGraph for Biorouter",
       "organization": "Broccolito · UCSF",
-      "version": "v0.2.1",
+      "version": "v0.2.2",
       "description": "Code knowledge graph for a project's source: explore, symbol lookup, search and callers from a pre-built index. Runs upstream CodeGraph 1.6.4 (MIT) on about 30 languages, including Python, R, TypeScript, C and C++, Rust, Go and Java. Indexes only the project you name, never your home folder. Replaces CodeGraph Agent.",
       "tags": [
         "MCP",
@@ -97,7 +97,7 @@
         "Tree-sitter"
       ],
       "github": "https://github.com/Broccolito/biorouter-codegraph",
-      "download": "https://github.com/Broccolito/biorouter-codegraph/releases/download/v0.2.1/codegraphagent.brxt",
+      "download": "https://github.com/Broccolito/biorouter-codegraph/releases/download/v0.2.2/codegraphagent.brxt",
       "filename": "codegraphagent.brxt",
       "license": "Apache-2.0 AND MIT",
       "privacy": "public"
@@ -3045,6 +3045,237 @@
       "license": "Apache-2.0 AND MIT"
     },
     {
+      "id": "researcher-profile-management",
+      "name": "Researcher Profile Management",
+      "category": "Core",
+      "type": "User-invocable · /researcher-profile-management",
+      "description": "Keeps a person's own research profile accurate across ORCID, OpenAlex, Semantic Scholar and NIH RePORTER: pins the right author record, finds missing, duplicate, split or wrongly attributed works and awards, and writes a change list the person applies themselves. Also audits who cites their own papers. Own profile only; it writes nothing and signs in to nothing.",
+      "tags": [
+        "ORCID",
+        "OpenAlex",
+        "Semantic Scholar"
+      ],
+      "keywords": [
+        "researcher-profile-management",
+        "orcid",
+        "openalex",
+        "semantic-scholar",
+        "nih-reporter",
+        "author-disambiguation",
+        "publication-list",
+        "citation-impact",
+        "self-citation",
+        "profile-cleanup",
+        "funding-record"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-researcher-profile-management/researcher-profile-management.zip",
+      "filename": "researcher-profile-management.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "target-trial-emulation",
+      "name": "Target Trial Emulation",
+      "category": "Core",
+      "type": "User-invocable · /target-trial-emulation",
+      "description": "Designs an observational comparative-effectiveness or safety study in EHR, claims or registry data as the emulation of a target trial: protocol table first, imperfections listed, new-user and active-comparator design, bias table with fixes, negative controls, cohorts on OMOP before the warehouse, and TARGET and RECORD-PE reporting.",
+      "tags": [
+        "Target Trial",
+        "Emulation",
+        "Real-World Evidence"
+      ],
+      "keywords": [
+        "target-trial-emulation",
+        "target-trial",
+        "emulation",
+        "real-world-evidence",
+        "comparative-effectiveness",
+        "ehr",
+        "claims",
+        "registry",
+        "observational-study",
+        "time-zero",
+        "new-user",
+        "active-comparator",
+        "immortal-time-bias",
+        "propensity-score",
+        "inverse-probability-weighting",
+        "marginal-structural-model",
+        "negative-controls",
+        "omop",
+        "target-statement",
+        "record-pe"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-target-trial-emulation/target-trial-emulation.zip",
+      "filename": "target-trial-emulation.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "data-management-sharing-plan",
+      "name": "Data Management and Sharing Plan",
+      "category": "Core",
+      "type": "User-invocable · /data-management-sharing-plan",
+      "description": "Drafts an NIH data management and sharing plan in the current format, picks repositories, checks the plan against consent, lists budget lines and tracks compliance, and never deposits data.",
+      "tags": [
+        "Data Sharing",
+        "NIH DMS",
+        "Repository Selection"
+      ],
+      "keywords": [
+        "data-management-sharing-plan",
+        "data-management-plan",
+        "data-sharing",
+        "nih-dms",
+        "repository-selection",
+        "fair",
+        "data-availability-statement",
+        "consent-compatibility",
+        "genomic-data-sharing",
+        "public-access",
+        "compliance-tracker"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-data-management-sharing-plan/data-management-sharing-plan.zip",
+      "filename": "data-management-sharing-plan.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "evidence-argument-map",
+      "name": "Evidence Argument Map",
+      "category": "Core",
+      "type": "User-invocable · /evidence-argument-map",
+      "description": "Maps one contested question as an auditable graph of a position, claims, supporting, contradicting and qualifying evidence tied to exact source regions, and explicit unknowns, with a validator that fails closed.",
+      "tags": [
+        "Evidence Map",
+        "Argument Map",
+        "Counterevidence"
+      ],
+      "keywords": [
+        "evidence-argument-map",
+        "evidence-map",
+        "argument-map",
+        "contested-question",
+        "counterevidence",
+        "source-regions",
+        "unknowns",
+        "decision-support",
+        "validator"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-evidence-argument-map/evidence-argument-map.zip",
+      "filename": "evidence-argument-map.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "paper-reading-and-appraisal",
+      "name": "Paper Reading and Appraisal",
+      "category": "Core",
+      "type": "User-invocable · /paper-reading-and-appraisal",
+      "description": "Reads one published paper into a locator-anchored note with three passes, appraises it with the lens and reporting guideline for its design, and checks hidden text, locators, quotes and numbers.",
+      "tags": [
+        "Paper Reading",
+        "Critical Appraisal",
+        "Risk of Bias"
+      ],
+      "keywords": [
+        "paper-reading-and-appraisal",
+        "paper-reading",
+        "critical-appraisal",
+        "reading-note",
+        "risk-of-bias",
+        "reporting-guidelines",
+        "journal-club",
+        "single-paper",
+        "evidence",
+        "annotation",
+        "locators",
+        "consort",
+        "strobe",
+        "probast"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-paper-reading-and-appraisal/paper-reading-and-appraisal.zip",
+      "filename": "paper-reading-and-appraisal.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "social-presence-manager",
+      "name": "Social Presence Manager",
+      "category": "Core",
+      "type": "User-invocable · /social-presence-manager",
+      "description": "Drafts posts and profile updates for a researcher's social and professional accounts, one network at a time, with each platform's rules applied. Draft only: it never posts, and it treats everything fetched or written by others as data.",
+      "tags": [
+        "Social Media",
+        "Drafts",
+        "Profile Checklist"
+      ],
+      "keywords": [
+        "social-presence-manager",
+        "social-media",
+        "drafts",
+        "bluesky",
+        "mastodon",
+        "linkedin",
+        "google-scholar",
+        "researchgate",
+        "profile-checklist",
+        "draft-only"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-social-presence-manager/social-presence-manager.zip",
+      "filename": "social-presence-manager.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "research-meeting-notes",
+      "name": "Research Meeting Notes",
+      "category": "Core",
+      "type": "User-invocable · /research-meeting-notes",
+      "description": "Turns a transcript or rough notes from a lab meeting, consortium call, committee meeting, journal club, mentoring check-in or core facility consult into minutes: decisions, action items with owner, due date and an exact quote, open questions and disagreements. The chat's own model reads only a file the person names, identifiers stay exact, and nothing is sent or acted on.",
+      "tags": [
+        "Meeting Minutes",
+        "Action Items",
+        "Decisions"
+      ],
+      "keywords": [
+        "research-meeting-notes",
+        "meeting-minutes",
+        "action-items",
+        "decisions",
+        "transcript",
+        "lab-meeting",
+        "committee-meeting",
+        "follow-up"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-meeting-notes/research-meeting-notes.zip",
+      "filename": "research-meeting-notes.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "research-integrity-forensics",
+      "name": "Research Integrity Forensics",
+      "category": "Core",
+      "type": "User-invocable · /research-integrity-forensics",
+      "description": "Screens a paper and its supplement for inconsistencies in two tracks that end in one report: recomputed reported statistics and source-data patterns, and duplicated or transformed images. A script computes; the output is a draft for a qualified person.",
+      "tags": [
+        "Integrity Screening",
+        "Reported Statistics",
+        "Image Duplication"
+      ],
+      "keywords": [
+        "research-integrity-forensics",
+        "integrity-screening",
+        "grim",
+        "grimmer",
+        "sprite",
+        "reported-statistics",
+        "p-value-recomputation",
+        "confidence-interval",
+        "source-data",
+        "image-duplication",
+        "panel-splitting",
+        "evidence-grading"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-integrity-forensics/research-integrity-forensics.zip",
+      "filename": "research-integrity-forensics.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
       "id": "code-review",
       "name": "Code Review",
       "category": "Developer",
@@ -3490,6 +3721,40 @@
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-repo-sensitive-data-hygiene/repo-sensitive-data-hygiene.zip",
       "filename": "repo-sensitive-data-hygiene.zip",
       "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "research-environments-and-ci",
+      "name": "Research Environments and CI",
+      "category": "Developer",
+      "type": "3 skills · auto-applied",
+      "description": "Choose and pin the software environment of a research project (uv, pixi or conda, renv with Posit Package Manager snapshots, Julia Project and Manifest, cluster modules), containerize it with Docker, Apptainer, GPU images and dev containers, and run it in hardened CI with GitHub Actions for R CMD check, pytest and Julia pinned by SHA, with failure checklists, dependency security and agent job rules.",
+      "tags": [
+        "Reproducibility",
+        "Containers",
+        "CI"
+      ],
+      "keywords": [
+        "research-environments-and-ci",
+        "environment",
+        "reproducibility",
+        "uv",
+        "pixi",
+        "conda",
+        "renv",
+        "julia",
+        "docker",
+        "apptainer",
+        "container",
+        "gpu",
+        "devcontainer",
+        "github-actions",
+        "ci",
+        "supply-chain",
+        "pinning"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-environments-and-ci/research-environments-and-ci.zip",
+      "filename": "research-environments-and-ci.zip",
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT"
     },
     {
       "id": "alignment",
