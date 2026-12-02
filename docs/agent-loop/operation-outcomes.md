@@ -39,6 +39,35 @@ The failure census reports failed tool calls and failed operations separately. I
 
 Code Execution records an operation envelope on the corresponding `biorouter/tool-calls` telemetry record. A script can inspect or handle a failed status lookup as an ordinary returned value. BioRouter does not invent an exception or mark the outer script failed merely because it observed a failed operation. The census and nested UI still show the operation failure and its original extension. Only a result from the built-in `code_execution__execute_code`, `code_execution__wait_for` or `code_execution__watch_job` dispatch (or their resolved bare names) can supply this nested telemetry (each status check `wait_for` makes, and the first check `watch_job` makes, is a record); another extension cannot attribute a failure to a different extension. The loop guard tracks the outer dispatch identity so repeated wrappers cannot bypass its stop. The outer result does not claim to be that operation when a script has transformed or handled the value.
 
+## Paged exports for extension authors and users
+
+For a large export, an extension can provide a read-only page tool whose MCP result has `structuredContent` in the `rows.v1` shape below. Mark the tool read-only in its annotations and advertise a `cursor` property with JSON Schema type `string` in its input schema. The first call omits `cursor`; subsequent calls supply the previous `next_cursor`. Other arguments must stay fixed. Calls are subject to the current permissions and supplier checks.
+
+```json
+{
+  "format": "rows.v1",
+  "columns": ["item", "count"],
+  "rows": [["invented sample", "3"]],
+  "snapshot": "sample-snapshot-1",
+  "next_cursor": null,
+  "completed": true
+}
+```
+
+All six fields are required, with no extra fields: `format` is the string `rows.v1`; `columns` is an ordered array of unique, nonempty strings; `rows` is an array of arrays of strings, each matching the column count; `snapshot` is a nonempty string that stays the same across pages; `next_cursor` is a string or null; and `completed` is a boolean. An unfinished page has `completed: false` and a nonempty, advancing cursor; a completed page has `completed: true` and a null cursor. The declared columns must match every page. The host rejects repeated cursors, inconsistent snapshots, invalid pages and transfers exceeding its limits.
+
+Start with `code_execution__start_transfer`, supplying `idempotency_key` (string), `tool` (qualified `extension__tool` name), `arguments` (object without `cursor`), `columns` (string array), `expected_rows` (nonnegative integer), `destination` (new workspace CSV filename), and `deadline_seconds` (integer from 1 to 3600). The start returns an operation ID. Use `code_execution__transfer_status` with `{"operation_id":"..."}` to read progress and the final receipt; use `code_execution__cancel_transfer` with that same selector to request cancellation. A transfer already published keeps its receipt.
+
+For a long operation, register `code_execution__watch_job` against the status tool and its operation ID, then let the chat continue. An eligible saved watch can be restored after a daemon restart, subject to revalidation of the chat, supplier and permissions; its continuation reports the observed outcome. Cancelling or expiring the watch stops observation, not the job. A watch deadline is separate from the transfer's job deadline: an expired watch does not prove the job timed out or failed.
+
+After interruption or a **retryable** failure, explicitly repeat the identical start request with the same idempotency key in the same chat and incarnation; it identifies the same operation and can resume its saved progress. Do not automatically retry. Changed requests, lost authorization or invalid saved state can be refused. On Windows, supported recovery uses a local NTFS workspace and staging on that volume; it covers daemon restart while Windows remains running, not a guarantee after power loss.
+
+Before publication the host checks the page schema, snapshot, cursor progress, budgets and exact expected row count, and verifies the approved workspace and staged data. It publishes the completed CSV and returns a receipt with operation ID, path, row count, SHA-256 and source tool. Check the receipt and file when the result matters. Page values and continuation cursors are handled by the transfer rather than put into the chat; the receipt is a compact summary, not the exported rows. Avoid placing sensitive values in the start arguments or chat yourself.
+
+## Reviewing a local HTML preview
+
+For the current local HTML preview, `workspace_read_panel` with `rendered: true` records guest-reported text and layout for the exact file revision. That page-controlled content is untrusted. Separately, `capture: true` captures a PNG for review at the exact revision; a capture receipt establishes that capture occurred, not that the display is correct or that input lineage was independently verified. Review the image separately and repeat the observation or capture if the file revision changes.
+
 ## Related documentation
 
 - [Waiting on jobs](waiting-on-jobs.md)
