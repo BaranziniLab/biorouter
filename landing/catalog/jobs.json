@@ -551,7 +551,7 @@
       "job": "clinical.free-text-deidentification",
       "why": "remove identifiers from clinical free text without the agent reading it, keeping an optional private key to restore them",
       "owner": "clinical-text-deidentification",
-      "planned": null
+      "planned": "held off the app marketplace after its security review (landing/catalog/app-holds.json)"
     },
     {
       "job": "git.sensitive-data-hygiene",

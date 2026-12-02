@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "description": "Skills the app marketplace holds back although biorouter-skills still lists them. See landing/scripts/lib/app-holds.mjs.",
+  "held": [
+    {
+      "id": "clinical-text-deidentification",
+      "reason": "Failed its independent security review (owner decision OD-06): 4 high and 5 medium findings, and a re-review of the fix found more leaks in new classes. It stays unlisted until the owner sets a bar for it.",
+      "review": "w31-security-review, 2026-12-02"
+    }
+  ]
+}
