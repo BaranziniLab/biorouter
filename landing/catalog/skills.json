@@ -1,5 +1,5 @@
 {
-  "source_commit": "4e34549ad7bba630307b6fa9031be8d5bc914109",
+  "source_commit": "b3b38f1f1ed3e86d4b1224c8ce0a9ddaa87f06de",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
@@ -6802,7 +6802,7 @@
       "kind": "skill",
       "category": "core",
       "path": "geospatial-science",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "status": "active",
       "aliases": [],
       "job": "geospatial.vector-and-raster-analysis",
@@ -7010,7 +7010,7 @@
       "release": {
         "tag": "skill-geospatial-science",
         "asset": "geospatial-science.zip",
-        "sha256": "142d195935cecf281344007267f4d24c2f4e58daddcd738c9b4cffede4c64989"
+        "sha256": "5e6a1fd387f05cdb0220e9f1a3f720e1ab4c38aade0428806bf588a8000ba4ba"
       },
       "components": null,
       "history": [
@@ -7027,6 +7027,11 @@
           "version": "1.1.1",
           "date": "2026-12-01",
           "note": "the source-change note in 2 reference guides no longer names the vendor promotional citation section that was already removed"
+        },
+        {
+          "version": "1.1.2",
+          "date": "2026-12-02",
+          "note": "adds generated provenance and credits for the GeoPandas and GeoMaster guides"
         }
       ],
       "work_package": "WP-16a",
