@@ -524,7 +524,10 @@ pub(super) fn fixture_descriptor() -> MarketplaceExtensionDescriptor {
         filename: "retry-fixture.brxt".into(),
         license: "Apache-2.0".into(),
         privacy: crate::privacy::ProviderTier::Public,
-        affiliation: crate::privacy::ExtensionAffiliation::Any,
+        // Any institution, by its default: this module only carries a registry
+        // entry's affiliation and never names or compares one
+        // (`tests/privacy_capability.rs` keeps that list of files short).
+        affiliation: Default::default(),
     }
 }
 
