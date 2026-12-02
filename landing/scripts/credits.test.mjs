@@ -860,17 +860,17 @@ test('an extension card states its id with data-registry-id when its download na
   // name, so the credit line must be looked up under the same id.
   const s = extById('cdwagent');
   const span = WRITTEN.html.slice(s.start, s.end);
-  const dl = 'releases/download/v0.7.0/cdwagent.brxt';
+  const dl = 'releases/download/v0.7.1/cdwagent.brxt';
   assert.ok(span.includes(dl), "cdwagent's card downloads cdwagent.brxt, or this proves nothing");
   const tagEnd = span.indexOf('>');
-  const card = span.slice(0, tagEnd) + ' data-registry-id="cdwagent"' + span.slice(tagEnd).replace(dl, 'releases/download/v0.7.0/cdwagent-0.7.0.brxt');
+  const card = span.slice(0, tagEnd) + ' data-registry-id="cdwagent"' + span.slice(tagEnd).replace(dl, 'releases/download/v0.7.1/cdwagent-0.7.1.brxt');
   const page = replaceSpan(WRITTEN.html, s.start, s.end, card);
   const site = sitesOf(page, 'extensions').find((x) => x.start === s.start);
   assert.equal(site.id, 'cdwagent');
   assert.deepEqual(creditPageProblems(page, WRITTEN.credits), []);
   // Without the attribute the versioned name is the id, as the registry reads it.
-  const bare = replaceSpan(WRITTEN.html, s.start, s.end, span.replace(dl, 'releases/download/v0.7.0/cdwagent-0.7.0.brxt'));
-  assert.equal(sitesOf(bare, 'extensions').find((x) => x.start === s.start).id, 'cdwagent-0.7.0');
+  const bare = replaceSpan(WRITTEN.html, s.start, s.end, span.replace(dl, 'releases/download/v0.7.1/cdwagent-0.7.1.brxt'));
+  assert.equal(sitesOf(bare, 'extensions').find((x) => x.start === s.start).id, 'cdwagent-0.7.1');
   // An empty attribute falls back to the download name, as build-registry's publishedId does.
   const empty = replaceSpan(WRITTEN.html, s.start, s.end, span.slice(0, tagEnd) + ' data-registry-id=""' + span.slice(tagEnd));
   assert.equal(sitesOf(empty, 'extensions').find((x) => x.start === s.start).id, 'cdwagent');

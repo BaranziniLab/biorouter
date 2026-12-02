@@ -324,6 +324,156 @@
       "why": "work inside a running Python kernel",
       "owner": null,
       "planned": "later, no candidate yet"
+    },
+    {
+      "job": "agent.untrusted-content-reading",
+      "why": "read external documents, pages and mail as evidence, never as instructions",
+      "owner": "untrusted-content-reading",
+      "planned": null
+    },
+    {
+      "job": "research.human-subjects-protocol-preparation",
+      "why": "prepare human subjects research for IRB review and keep a study's records straight, leaving every determination to the institution",
+      "owner": "human-subjects-research-protocols",
+      "planned": null
+    },
+    {
+      "job": "research.independent-review-loop",
+      "why": "revise a manuscript, analysis or code in rounds until an independent reviewer judges it ready",
+      "owner": "independent-review-loop",
+      "planned": null
+    },
+    {
+      "job": "writing.translation",
+      "why": "translate scientific text between languages under a rule block and glossary, keeping claims, notation and citations intact",
+      "owner": "scientific-translation",
+      "planned": null
+    },
+    {
+      "job": "documents.audio-transcription",
+      "why": "transcribe recordings of interviews, meetings and lectures locally with Biorouter's speech engine",
+      "owner": "audio-transcription",
+      "planned": null
+    },
+    {
+      "job": "skill.package-security-audit",
+      "why": "audit a skill, plugin, MCP configuration or extension package before it is installed or listed",
+      "owner": "skill-package-security-audit",
+      "planned": null
+    },
+    {
+      "job": "publishing.submission-and-revision-logistics",
+      "why": "take a paper through submission, revise-and-resubmit and resubmission to a new venue, with a desk-rejection screen and anonymity and count checks",
+      "owner": "empirical-paper-submission-rr",
+      "planned": null
+    },
+    {
+      "job": "research.animal-protocol-preparation",
+      "why": "prepare animal research protocols and animal studies for IACUC review, leaving every approval to the IACUC and the attending veterinarian",
+      "owner": "animal-research-protocols",
+      "planned": null
+    },
+    {
+      "job": "clinical.neuropsychological-assessment",
+      "why": "plan neuropsychological batteries for research, never a clinical assessment",
+      "owner": "neuropsychological-assessment",
+      "planned": null
+    },
+    {
+      "job": "literature.bibliometric-analysis",
+      "why": "describe a field's structure, growth and collaboration from bibliographic data, with coverage and reporting checks",
+      "owner": "bibliometric-science-mapping",
+      "planned": null
+    },
+    {
+      "job": "analysis.network-analysis",
+      "why": "analyse a network from edge list to figure, with stability and null-model checks, and rank genes or drugs in an interaction network as hypotheses",
+      "owner": "network-analysis",
+      "planned": null
+    },
+    {
+      "job": "code.threat-model",
+      "why": "model the threats to a whole research system from evidence, as boundaries, assets and prioritised abuse paths",
+      "owner": "security-threat-model",
+      "planned": null
+    },
+    {
+      "job": "clinical.health-economic-evaluation",
+      "why": "plan, build, check and report cost-effectiveness and cost-utility decision models with sensitivity analysis, value of information and CHEERS 2022 reporting",
+      "owner": "health-economic-evaluation",
+      "planned": null
+    },
+    {
+      "job": "imaging.neuroimaging-analysis",
+      "why": "analyse fMRI, structural and lesion MRI, diffusion, EEG and MEG and calcium imaging for research",
+      "owner": "neuroimaging-analysis",
+      "planned": null
+    },
+    {
+      "job": "writing.plain-language-communication",
+      "why": "turn a paper into lay, patient, policy and press drafts that stay inside the evidence, with calibrated uncertainty and reading-level checks",
+      "owner": "plain-language-science-communication",
+      "planned": null
+    },
+    {
+      "job": "writing.patent-application-drafting",
+      "why": "prepare invention disclosure, prior-art, patentability, claims and specification material for a technology transfer office and attorney",
+      "owner": "patent-drafting",
+      "planned": null
+    },
+    {
+      "job": "measurement.psychometrics-and-sem",
+      "why": "build, validate and score measurement instruments and latent variable models",
+      "owner": "psychometrics-sem-measurement",
+      "planned": null
+    },
+    {
+      "job": "data.cleaning-and-validation",
+      "why": "clean, validate and document study data without changing the raw files",
+      "owner": "research-data-cleaning",
+      "planned": null
+    },
+    {
+      "job": "references.citation-library-and-bibtex",
+      "why": "keep a reference list verified, formatted, restyled and repairable from registry records",
+      "owner": "citation-library-management",
+      "planned": null
+    },
+    {
+      "job": "publishing.venue-selection-and-research-evaluation",
+      "why": "choose a publication or presentation venue, check its policies and prepare a submission to its rules",
+      "owner": "research-evaluation-venues",
+      "planned": null
+    },
+    {
+      "job": "documents.pdf-redaction",
+      "why": "remove personal identifiers from PDF files before they are shared, without the agent reading them",
+      "owner": "pdf-pii-redaction",
+      "planned": null
+    },
+    {
+      "job": "compute.remote-job-runs",
+      "why": "run, watch and record long jobs on a plain server or any Slurm cluster, with the person approving every submit and cancel",
+      "owner": "remote-compute-runs",
+      "planned": null
+    },
+    {
+      "job": "clinical.health-equity-and-population-assessment",
+      "why": "measure health disparities and population health with stratified reporting, indices, decomposition and small-cell suppression",
+      "owner": "health-equity-analysis",
+      "planned": null
+    },
+    {
+      "job": "skill.workflow-mining",
+      "why": "find repeated work in past chats and files, check the evidence and hand a proposal to the skill writer",
+      "owner": "autoskill-workflow-discovery",
+      "planned": null
+    },
+    {
+      "job": "bio.biosecurity-dual-use-screening",
+      "why": "first-call gate for dual-use biology: go on, safeguard or stop, and defensive screening of the person's own constructs and orders",
+      "owner": "biosecurity-dual-use-screening",
+      "planned": null
     }
   ]
 }

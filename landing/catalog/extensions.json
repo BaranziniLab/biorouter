@@ -19,9 +19,9 @@
       "id": "cdwagent",
       "display_name": "CDWAgent",
       "manifest_name": "cdwagent",
-      "repository": "BaranziniLab/CDWAgent",
+      "repository": "BaranziniLab/UCSF-CDW",
       "group": "ucsf",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "status": "active",
       "aliases": [
         "cdw"
@@ -111,9 +111,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.7.0",
+        "tag": "v0.7.1",
         "asset": "cdwagent.brxt",
-        "sha256": "38ff9d90c0bc8c03c83320decd4e999344b46066dae04271a72280f7350f4e7e"
+        "sha256": "fce386909ccf66245ba30131521e1b718924255814018d46162837a2ef003bf1"
       },
       "privacy": "private",
       "affiliation": [
@@ -141,6 +141,13 @@
           "note": "detached query jobs with wait, read and capacity tools; 28 tools",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.7.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section, NOTICE with dependency credits and data dictionary provenance, README licence line corrected to Apache-2.0. No code, tool, id or privacy change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -160,9 +167,9 @@
       "id": "ucsfomopagent",
       "display_name": "UCSFOMOPAgent",
       "manifest_name": "ucsfomopagent",
-      "repository": "BaranziniLab/UCSFOMOPAgent",
+      "repository": "BaranziniLab/UCSF-OMOP",
       "group": "ucsf",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "status": "active",
       "aliases": [
         "ucsfomop"
@@ -208,9 +215,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.4.0",
+        "tag": "v0.4.1",
         "asset": "ucsfomopagent.brxt",
-        "sha256": "e02cbd4d8743e3b8f8260e2b820f4c6c4e0c16f77e3dd36a06aaaa487cc4b17a"
+        "sha256": "c2109782a7f010180731f4080b2c88c2cb2bf074b740ce5303d09e1fa7e8eb71"
       },
       "privacy": "private",
       "affiliation": [
@@ -242,6 +249,13 @@
           "version": "0.4.0",
           "date": "2026-11-22",
           "note": "query jobs, sampled lab discovery, staged extraction, omop-phenotype-query skill",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.4.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section, NOTICE with dependency credits, Apache-2.0 licence statement, credits key in the manifest. No code, tool, id or privacy change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -357,9 +371,9 @@
       "id": "spokeagent",
       "display_name": "SPOKEAgent",
       "manifest_name": "spokeagent",
-      "repository": "BaranziniLab/SPOKEAgent",
+      "repository": "BaranziniLab/SPOKE-Brxt",
       "group": "tools",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "status": "active",
       "aliases": [
         "spoke"
@@ -404,9 +418,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.0",
+        "tag": "v0.5.1",
         "asset": "spokeagent.brxt",
-        "sha256": "79df4b6cb047150b1d987568283e39b0e62f61dbd3e9bc279637fe3b08ab341a"
+        "sha256": "ba215145544f895b73b4102a46b635398d0bd7ef1424ed762706f102f00c7e91"
       },
       "privacy": "public",
       "affiliation": null,
@@ -438,6 +452,13 @@
           "note": "query jobs, label validation, shared resolver budgets; 8 tools",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section, NOTICE with component credits, manifest credits block. No code, tool, id or entry point change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -462,9 +483,9 @@
       "id": "codegraphagent",
       "display_name": "CodeGraph Agent",
       "manifest_name": "codegraphagent",
-      "repository": "Broccolito/CodeGraphAgent",
+      "repository": "Broccolito/Biorouter-CodeGraph",
       "group": "tools",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "biorouter-codegraph"
@@ -513,11 +534,11 @@
         "changes": "Packaging only: the lab wrote the extension (launcher, policy and packaging) around the program.",
         "built_with": null
       },
-      "licence": "Apache-2.0",
+      "licence": "Apache-2.0 AND MIT",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "codegraphagent.brxt",
-        "sha256": "ca4d59c3eb3411eeb083a6b5ce55a5a868c0ec80c265707b01d57d0e62cb2139"
+        "sha256": "113b476b559e4550e4ea7a21176ff76e6e366997ada7a30914410c054f0caf7d"
       },
       "privacy": "public",
       "affiliation": null,
@@ -539,6 +560,13 @@
           "note": "runs upstream CodeGraph 1.6.4; telemetry off; never indexes $HOME",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section, NOTICE with component credits, CodeGraph MIT licence text shipped in the bundle (licenses/CodeGraph/LICENSE), manifest credits block and display name CodeGraph for Biorouter. No code, tool, id or engine change (CodeGraph 1.6.4).",
+          "origin": "in-house",
+          "licence": "Apache-2.0 AND MIT"
         }
       ],
       "contributors": [
@@ -555,7 +583,7 @@
       "manifest_name": "bioroffice",
       "repository": "BaranziniLab/BiorOffice",
       "group": "tools",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "status": "active",
       "aliases": [],
       "job": "office.cli-document-editing",
@@ -605,9 +633,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v1.1.2",
+        "tag": "v1.1.3",
         "asset": "bioroffice.brxt",
-        "sha256": "c5922e45c0abdaf2cb21fe9cae4af92fdbaff07f090717671c89ca11c03a759d"
+        "sha256": "fa688f7f5e551272fe89f511b14322502547dfbf2c9d47f7a1f9c8e188b3ec05"
       },
       "privacy": "public",
       "affiliation": null,
@@ -661,6 +689,13 @@
           "note": "Two security patches, same OfficeCLI 1.0.163 binary and notices. 1.1.1 runs the engine as a child and removes OfficeCLI's install, update and download instructions from what the engine returns to the agent (load_skill word-form had handed it OfficeCLI's installer), and refuses OfficeCLI's install, mcp and skills install commands when a command starts with them. 1.1.2 refuses them in every spelling the engine's parser accepts (leading options such as --json, help, response files, the engine's name in any case or as a path)",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.1.3",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section, NOTICE listing OfficeCLI 1.0.163 with its copyright, licence and credit and the .NET runtime and dependency versions with the licences that apply, manifest credits block. OfficeCLI, its pinned binaries and the launcher are unchanged. The release now publishes the tracked, reviewed bundle.",
+          "origin": "third-party",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -675,9 +710,9 @@
       "id": "benchlingagent",
       "display_name": "BenchlingAgent",
       "manifest_name": "benchlingagent",
-      "repository": "BaranziniLab/BenchlingAgent",
+      "repository": "BaranziniLab/Benchling-Brxt",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "benchling"
@@ -825,9 +860,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "benchlingagent.brxt",
-        "sha256": "a16ed0100fd5bbd7fa067c59dd8443d52830150abc26b49282ebbbe585f2277f"
+        "sha256": "fe4166e5ec0c48828b4d571ba138225380af676c4a6580b73feeb46ea37c4097"
       },
       "privacy": "public",
       "affiliation": null,
@@ -898,6 +933,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section, NOTICE with component credits (FastMCP, HTTPX, Pydantic, MCP Python SDK), manifest credits block and Benchling service terms disclosure, rendered with the BRXT adapter kit 1.1.0. The README and skill tables now list the read routes adapter.json already declared. No tool, id or behaviour change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -912,9 +954,9 @@
       "id": "dnanexusagent",
       "display_name": "DNAnexusAgent",
       "manifest_name": "dnanexusagent",
-      "repository": "BaranziniLab/DNAnexusAgent",
+      "repository": "BaranziniLab/DNAnexus-Brxt",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "dnanexus"
@@ -1062,9 +1104,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "dnanexusagent.brxt",
-        "sha256": "557a1209dfdd2120c96eabb441ec5c12d5e09b766e1ab8b8e50e6c71a1da6c23"
+        "sha256": "3ef62988500ce9d0f659cb6fcd78f49f882c4dfd38ef255b49fcdac5b62fcd80"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1121,6 +1163,13 @@
           "version": "0.2.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -1445,9 +1494,9 @@
       "id": "protocolsioagent",
       "display_name": "ProtocolsIOAgent",
       "manifest_name": "protocolsioagent",
-      "repository": "BaranziniLab/ProtocolsIOAgent",
+      "repository": "BaranziniLab/ProtocolsIO-Brxt",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "protocolsio"
@@ -1595,9 +1644,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "protocolsioagent.brxt",
-        "sha256": "0401425e41af847ad13e087798014811985944a1a16a7698e812f2d864926bd3"
+        "sha256": "4c8fad2ecc14ba3b107d3b520bba012783abd648bfa7292210923ca75f622eb3"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1657,6 +1706,13 @@
           "version": "0.2.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -2021,9 +2077,9 @@
       "id": "literatureagent",
       "display_name": "LiteratureAgent",
       "manifest_name": "literatureagent",
-      "repository": "BaranziniLab/LiteratureAgent",
+      "repository": "BaranziniLab/Literature",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "structuredpapersearchagent",
@@ -2203,9 +2259,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "literatureagent.brxt",
-        "sha256": "377c0e3c79bccc7bc11869deae5054c869b5a1da6489aa1a99d02acc3849175a"
+        "sha256": "bcedecde9bf26296185781ee85b11574665e0f3720f51a8b34aa2fc2dfcc4128"
       },
       "privacy": "public",
       "affiliation": null,
@@ -2250,6 +2306,13 @@
           "version": "0.2.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section, NOTICE with component credits, manifest credits block and display name Literature Search, on BRXT adapter kit 1.1.0. No tool, id or behaviour change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -2741,9 +2804,9 @@
       "id": "chemoinformaticsagent",
       "display_name": "ChemoinformaticsAgent",
       "manifest_name": "chemoinformaticsagent",
-      "repository": "BaranziniLab/ChemoinformaticsAgent",
+      "repository": "BaranziniLab/Chemoinformatics",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "chemoinformatics"
@@ -2907,9 +2970,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "chemoinformaticsagent.brxt",
-        "sha256": "1510a37116f2d879a21ed2acfe9b42db5e14540af44e4e1b0c61ccf1bf1b2d9f"
+        "sha256": "fc5c3f543e601747457a742d885df0a7501b2e9ea9dbeab2cbff93ea2c787168"
       },
       "privacy": "public",
       "affiliation": null,
@@ -2948,6 +3011,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Adds the provenance and credits record (FastMCP, RDKit, PubChem and ChEMBL terms, dependency credits, lab copyright line) and rebuilds on the BRXT adapter kit 1.1.0. No tool changes.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -2962,9 +3032,9 @@
       "id": "proteinstructureagent",
       "display_name": "ProteinStructureAgent",
       "manifest_name": "proteinstructureagent",
-      "repository": "BaranziniLab/ProteinStructureAgent",
+      "repository": "BaranziniLab/ProteinStructure",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "proteinstructure"
@@ -3123,9 +3193,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "proteinstructureagent.brxt",
-        "sha256": "9e1c0a0046e76d0b6e5c2f14ac7008d10d5ad18ec3ac2720579801078da0f1e8"
+        "sha256": "641555935ed9499f51f04f4d7800860c6144e8199698d70233c4e0757417683c"
       },
       "privacy": "public",
       "affiliation": null,
@@ -3178,6 +3248,13 @@
           "version": "0.2.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "Provenance and credits: README section, NOTICE with component credits (FastMCP, HTTPX, Pydantic, MCP Python SDK), manifest credits block and display name Protein Structures; data terms and citations for RCSB PDB, AlphaFold DB and UniProt in the README. Kit 1.1.0 render. No code, tool, id or engine change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -5129,9 +5206,9 @@
       "id": "scientificwebresearchagent",
       "display_name": "ScientificWebResearchAgent",
       "manifest_name": "scientificwebresearchagent",
-      "repository": "BaranziniLab/ScientificWebResearchAgent",
+      "repository": "BaranziniLab/ScientificWebResearch",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "scientificwebresearch"
@@ -5272,9 +5349,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "scientificwebresearchagent.brxt",
-        "sha256": "3bbeca93720c03e53cba837f99036d186e1c8e468d75003ca5c8a077970c54ce"
+        "sha256": "e17a65a483e488aa9e8d4f7955cbee081e814a133f3480a0d667fdb97f213bb8"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5313,6 +5390,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Adds the provenance and credits record (Exa Labs, Inc. and Tavily service terms, dependency credits, lab copyright line) and rebuilds on the BRXT adapter kit 1.1.0. No tool changes.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -5327,9 +5411,9 @@
       "id": "tamarindbioagent",
       "display_name": "TamarindBioAgent",
       "manifest_name": "tamarindbioagent",
-      "repository": "BaranziniLab/TamarindBioAgent",
+      "repository": "BaranziniLab/TamarindBio-Brxt",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "tamarindbio"
@@ -5477,9 +5561,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "tamarindbioagent.brxt",
-        "sha256": "9c98683d1158eb256e05f34855ca09172ce31275cd852b18623d3efc0ecdd281"
+        "sha256": "f74395e1d47f6e2a63d4d4320ff7783a49de3d21c9b96bf7acb000fcb3ec7059"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5522,6 +5606,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -5536,9 +5627,9 @@
       "id": "rowanmolecularmodelingagent",
       "display_name": "RowanMolecularModelingAgent",
       "manifest_name": "rowanmolecularmodelingagent",
-      "repository": "BaranziniLab/RowanMolecularModelingAgent",
+      "repository": "BaranziniLab/RowanMolecularModeling-Brxt",
       "group": "adapters",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "status": "active",
       "aliases": [
         "rowanmolecularmodeling"
@@ -5755,9 +5846,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.0",
+        "tag": "v0.3.1",
         "asset": "rowanmolecularmodelingagent.brxt",
-        "sha256": "e803e65c1d88449402b2cbefbd3e6f725816df9e703acdc37211eeb53ced49d3"
+        "sha256": "d28c109d8bcb86b25b2bcf749cc65fd4f2f0850100e358faa62d44a05d750450"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5798,6 +5889,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -5812,9 +5910,9 @@
       "id": "unifiedpublicdatabaselookupagent",
       "display_name": "Public Bio Databases",
       "manifest_name": "unifiedpublicdatabaselookupagent",
-      "repository": "BaranziniLab/UnifiedPublicDatabaseLookupAgent",
+      "repository": "BaranziniLab/PublicBioDatabases",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "ncbiagent",
@@ -5986,9 +6084,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "unifiedpublicdatabaselookupagent.brxt",
-        "sha256": "891a4bc7a711e42a9ee5d96cb9e37e014a54b04f04ccde62153896497f36e456"
+        "sha256": "69afc30f6b6367e242ef2ae91ecc42ca79f08c9eea2026986b623a4a28090572"
       },
       "privacy": "public",
       "affiliation": null,
@@ -6020,6 +6118,13 @@
           "version": "0.2.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -6333,9 +6438,9 @@
       "id": "biomcpagent",
       "display_name": "BioMCPAgent",
       "manifest_name": "biomcpagent",
-      "repository": "BaranziniLab/BioMCPAgent",
+      "repository": "BaranziniLab/Biorouter-BioMCP",
       "group": "adapters",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "status": "active",
       "aliases": [
         "clinicalvariantagent",
@@ -6503,6 +6608,13 @@
           "note": "first release: launcher for biomcp-cli 0.9.3; replaces ClinicalVariantAgent",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.1.1",
+          "date": "2026-12-01",
+          "note": "Provenance and credits: README section with sources, data and services and references, NOTICE with component credits, manifest credits block. No code, tool, id or engine change (BioMCP 0.9.3).",
+          "origin": "third-party",
+          "licence": "Apache-2.0"
         }
       ],
       "summary": "Entity-centred biomedical search with BioMCP 0.9.3 (MIT): genes, variants, drugs, diseases and trials across PubMed, Europe PMC, PubTator, ClinVar, MyVariant, MyGene, ClinicalTrials.gov, OncoKB, OpenFDA, Reactome and cBioPortal. Each data source's own terms apply, and some restrict commercial or clinical use. Replaces ClinicalVariantAgent. 7 tools.",
@@ -6513,9 +6625,9 @@
         "Genes"
       ],
       "release": {
-        "tag": "v0.1.0",
+        "tag": "v0.1.1",
         "asset": "biomcpagent.brxt",
-        "sha256": "f5a76823b9bdebc3b8608a10234a0b495e0518bd07e41497deb4f60e7c3a75ec"
+        "sha256": "beb6ad8a519a5f47522657c39f69bf3629d42c4e70942183585f6648762918c5"
       },
       "contributors": [
         {
