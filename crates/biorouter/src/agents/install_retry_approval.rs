@@ -935,6 +935,24 @@ mod tests {
         assert!(actions.is_pending(parked.id()));
         assert!(!approvals.has_grant_for_call(&session, &call(true)));
 
+        // Another attempt at the same install ended the pin (it succeeded)
+        // while this card waited: the offer grants nothing.
+        let cancellation = CancellationToken::new();
+        let (token, parked) = pinned_offer(&approvals, &actions, &session, &scope, &cancellation);
+        let (_, other_attempt) = approvals.plan(&session, scope.clone());
+        approvals.settle(
+            &other_attempt,
+            &report(InstallState::Installed, Some(FIRST)),
+            false,
+        );
+        assert_eq!(
+            approvals.approve_offer(&actions, &session, &token, proven),
+            Some(ConfirmationOutcome::Unknown)
+        );
+        assert!(actions.is_pending(parked.id()));
+        assert!(!approvals.has_grant_for_call(&session, &call(true)));
+        approvals.forget_offer(&token);
+
         // The card's own Allow once answered it: the offer is gone with it.
         let cancellation = CancellationToken::new();
         let (token, parked) = pinned_offer(&approvals, &actions, &session, &scope, &cancellation);
