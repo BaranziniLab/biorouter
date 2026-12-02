@@ -466,7 +466,7 @@
       "id": "literature",
       "name": "Literature Search",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Search and read scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, bioRxiv and medRxiv, and Unpaywall for citation checks and evidence review. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Replaces LiteratureAgent. Tools: literature_status, literature_get.",
       "tags": [
         "MCP",
@@ -476,7 +476,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-literature",
-      "download": "https://github.com/BaranziniLab/biorouter-literature/releases/download/v0.2.2/literatureagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-literature/releases/download/v0.2.3/literatureagent.brxt",
       "filename": "literatureagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
