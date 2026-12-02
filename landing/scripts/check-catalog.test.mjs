@@ -83,6 +83,55 @@ test('every superseded or retired row is in the Moved and retired list once', ()
   assert.equal(moved.length, inactive.length);
 });
 
+const fixtureRemoteEntry = () => ({
+  host: 'tools.example.invalid',
+  path: '/mcp',
+  available_tools: {
+    read_sample: {
+      description: 'Read a fictional sample record.',
+      risk: 'low',
+      schema_sha256: 'a'.repeat(64),
+    },
+  },
+});
+
+test('offline remote entry metadata has a closed, complete shape', () => {
+  const catalogs = clone(CATALOGS);
+  const row = catalogs.extensions.items.find((item) => item.status === 'retired');
+  row.remote_entry = fixtureRemoteEntry();
+  assert.equal(fails(check({ catalogs }), 'remote-entry'), false);
+
+  const incomplete = [
+    [(entry) => delete entry.host, 'host'],
+    [(entry) => { entry.host = 'https://tools.example.invalid'; }, 'host'],
+    [(entry) => delete entry.path, 'path'],
+    [(entry) => { entry.path = '//mcp'; }, 'path'],
+    [(entry) => { entry.available_tools = {}; }, 'available_tools'],
+    [(entry) => { entry.available_tools.read_sample.description = ' '; }, 'available_tools.read_sample.description'],
+    [(entry) => { entry.available_tools.read_sample.risk = 'unreviewed'; }, 'available_tools.read_sample.risk'],
+    [(entry) => { entry.available_tools.read_sample.schema_sha256 = 'abc'; }, 'available_tools.read_sample.schema_sha256'],
+    [(entry) => { entry.available_tools.read_sample.extra = true; }, 'available_tools.read_sample.extra'],
+  ];
+  for (const [change, field] of incomplete) {
+    row.remote_entry = fixtureRemoteEntry();
+    change(row.remote_entry);
+    assert.ok(failsAt(check({ catalogs }), 'remote-entry', `${row.id}:${field}`), field);
+  }
+});
+
+test('a complete remote declaration cannot be listed by the catalog or registry', () => {
+  const catalogs = clone(CATALOGS);
+  const active = catalogs.extensions.items.find((item) => item.status === 'active');
+  active.remote_entry = fixtureRemoteEntry();
+  assert.ok(failsAt(check({ catalogs }), 'remote-entry', `${active.id}:listing`));
+
+  const retired = catalogs.extensions.items.find((item) => item.status === 'retired');
+  retired.remote_entry = fixtureRemoteEntry();
+  const registry = clone(REGISTRY);
+  registry.extensions.push({ ...registry.extensions[0], id: retired.id });
+  assert.ok(failsAt(check({ catalogs, registry }), 'remote-entry', `${retired.id}:listing`));
+});
+
 // ---- Calibration of D3 against the baseline (plan 1.4) ---------------------
 // The baseline is BAAM before the refresh, as WP-02 recorded it. At the frozen
 // threshold the screen must flag the known extension look-alike pairs, and a
