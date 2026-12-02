@@ -6275,7 +6275,7 @@
       "manifest_name": "lamindb",
       "repository": "BaranziniLab/biorouter-lamindb",
       "group": "adapters",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "status": "active",
       "aliases": [
         "lamindbagent",
@@ -6469,9 +6469,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.0",
+        "tag": "v0.3.1",
         "asset": "lamindbagent.brxt",
-        "sha256": "3c8e08bb2a6da7f906966843678cf4c4b45f810ef34ac90a0305419f04663c08"
+        "sha256": "0616db2509e4829ca9115d24a388e68c9c4d184c66635d32091caa05d004730e"
       },
       "privacy": "public",
       "affiliation": null,
@@ -6515,6 +6515,13 @@
           "version": "0.3.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.1",
+          "date": "2026-12-02",
+          "note": "Bundle uses the canonical repository URL and the README uses the approved LaminDB wording. Tool identity, dependencies and credits are unchanged.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }

@@ -257,7 +257,7 @@
       "id": "lamindb",
       "name": "LaminDB",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.0",
+      "version": "v0.3.1",
       "description": "Search, filter and describe a LaminDB instance's artifacts, collections, runs, features and labels, with their lineage, through the lamindb 2.12.2 library. Read only: nothing is saved, deleted or moved. Your LaminDB key goes only to Lamin. 6 tools. Replaces LaminDBAgent.",
       "tags": [
         "MCP",
@@ -267,7 +267,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-lamindb",
-      "download": "https://github.com/BaranziniLab/biorouter-lamindb/releases/download/v0.3.0/lamindbagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-lamindb/releases/download/v0.3.1/lamindbagent.brxt",
       "filename": "lamindbagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
