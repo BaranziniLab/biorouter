@@ -4446,6 +4446,111 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// OP-P0-11, review round 2. The desktop's background updater runs with
+    /// nobody present, so an update whose new bundle ships no `uv.lock` is not
+    /// applied over an install whose packages are pinned by the lock its author
+    /// shipped, unless the request says a person accepted packages resolved
+    /// during the update. The refusal changes nothing and never reaches the
+    /// build. Once accepted, the install is unpinned, so its next update without
+    /// a lock needs no new acceptance; a version that ships its lock pins it
+    /// again, and the one after it that drops the lock waits again.
+    #[tokio::test]
+    async fn an_update_that_would_unpin_a_pinned_install_waits_for_a_person() {
+        use sha2::Digest;
+        let staging = TempDir::new().unwrap();
+        let name = "fixture-unpin-update";
+        let dir = extensions_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = |version: &str| {
+            serde_json::json!({"name": name, "entry_point": "notes", "version": version})
+        };
+        fs::write(dir.join("manifest.json"), manifest("1.0.0").to_string()).unwrap();
+        fs::write(dir.join("README.md"), "note 1.0.0").unwrap();
+        // Installed from a bundle that shipped its lock: the folder holds it and
+        // no record of an unpinned install.
+        fs::write(dir.join("uv.lock"), "version = 1\n").unwrap();
+        // The request is read the way the route reads it, so a request that does
+        // not mention acceptance is the one an older updater sends.
+        let stage = |installed: &str, version: &str, lock: bool, accept: Option<bool>| {
+            let candidate = manifest(version).to_string();
+            let note = format!("note {version}");
+            let mut entries: Vec<(&str, &[u8])> = vec![
+                ("manifest.json", candidate.as_bytes()),
+                ("README.md", note.as_bytes()),
+            ];
+            if lock {
+                entries.push(("uv.lock", b"version = 1\n"));
+            }
+            let bytes = office_zip(&entries);
+            let package = staging.path().join(format!("{version}-{accept:?}.brxt"));
+            fs::write(&package, &bytes).unwrap();
+            let mut request = serde_json::json!({
+                "folderName": name,
+                "installed": manifest(installed),
+                "version": version,
+                "sha256": hex::encode(Sha256::digest(&bytes)),
+            });
+            if let Some(accept) = accept {
+                request["acceptUnpinned"] = accept.into();
+            }
+            let request: BrxtUpdateRequest = serde_json::from_value(request).unwrap();
+            (package, request)
+        };
+        let note = || fs::read_to_string(dir.join("README.md")).unwrap();
+
+        for accept in [None, Some(false)] {
+            let (package, request) = stage("1.0.0", "1.1.0", false, accept);
+            let refusal = update_reviewed_with(&package, request, |_, _| async {
+                panic!("an update that would unpin a pinned install reached the build")
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(refusal.contains("ships no uv.lock"), "{refusal}");
+            assert!(refusal.contains("nothing was changed"), "{refusal}");
+            assert_eq!(note(), "note 1.0.0", "{accept:?}");
+            assert_eq!(
+                biorouter::extension_install::brxt::installed_manifest(&dir).unwrap(),
+                Some(manifest("1.0.0"))
+            );
+            assert!(dir.join("uv.lock").is_file());
+        }
+
+        // A person accepted packages resolved during the update.
+        let (package, request) = stage("1.0.0", "1.1.0", false, Some(true));
+        update_reviewed_with(&package, request, |_, _| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(note(), "note 1.1.0");
+
+        // Already unpinned: the next lockless update needs no new acceptance.
+        let (package, request) = stage("1.1.0", "1.2.0", false, None);
+        update_reviewed_with(&package, request, |_, _| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(note(), "note 1.2.0");
+
+        // A version that ships its lock pins the install again.
+        let (package, request) = stage("1.2.0", "1.3.0", true, None);
+        update_reviewed_with(&package, request, |_, _| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(note(), "note 1.3.0");
+
+        // So the next one that drops the lock waits for a person again.
+        let (package, request) = stage("1.3.0", "1.4.0", false, None);
+        let refusal = update_reviewed_with(&package, request, |_, _| async {
+            panic!("an update that would unpin a re-pinned install reached the build")
+        })
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refusal.contains("ships no uv.lock"), "{refusal}");
+        assert_eq!(note(), "note 1.3.0");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The install validates from the map it writes, and refuses a bundle
     /// whose manifest names another extension than the request installs (a
     /// bundle swapped between the validate and the install request). An
