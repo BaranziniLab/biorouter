@@ -294,6 +294,54 @@ pub struct XlsxToolParams {
     pub value: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentAccess {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum DocumentTool {
+    Docx,
+    Pdf,
+    Xlsx,
+}
+
+impl DocumentTool {
+    pub fn from_prefixed_name(name: &str) -> Option<Self> {
+        match name {
+            "webdocuments__docx_tool" => Some(Self::Docx),
+            "webdocuments__pdf_tool" => Some(Self::Pdf),
+            "webdocuments__xlsx_tool" => Some(Self::Xlsx),
+            _ => None,
+        }
+    }
+
+    pub fn access(self, arguments: Option<&rmcp::model::JsonObject>) -> Option<DocumentAccess> {
+        use DocumentAccess::{Read, Write};
+
+        let operation = arguments?.get("operation")?;
+        match self {
+            Self::Docx => match DocxOperation::deserialize(operation).ok()? {
+                DocxOperation::ExtractText => Some(Read),
+                DocxOperation::UpdateDoc => Some(Write),
+            },
+            Self::Pdf => match PdfOperation::deserialize(operation).ok()? {
+                PdfOperation::ExtractText => Some(Read),
+                PdfOperation::ExtractImages => Some(Write),
+            },
+            Self::Xlsx => match XlsxOperation::deserialize(operation).ok()? {
+                XlsxOperation::ListWorksheets
+                | XlsxOperation::GetColumns
+                | XlsxOperation::GetRange
+                | XlsxOperation::FindText
+                | XlsxOperation::GetCell => Some(Read),
+                XlsxOperation::UpdateCell | XlsxOperation::Save => Some(Write),
+            },
+        }
+    }
+}
+
 /// Web & Documents MCP Server using official RMCP SDK
 #[derive(Clone)]
 pub struct WebDocumentsServer {

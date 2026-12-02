@@ -37,6 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
 use rmcp::model::{JsonObject, Tool};
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -245,6 +246,10 @@ impl ToolClamp {
                         view_only.insert(name.to_string());
                         continue;
                     }
+                    // Document readers need folder admission before this preset can offer them.
+                    if DocumentTool::from_prefixed_name(name).is_some() {
+                        continue;
+                    }
                     if crate::permission::tool_risk::grade_tool(tool)
                         == crate::permission::tool_risk::ToolRisk::Low
                     {
@@ -307,6 +312,14 @@ impl ToolClamp {
                  preset, which fixed its tools when it started, and none can be added. Do not \
                  retry; do the task with the tools you have, or say in your final message what \
                  you could not do."
+            ));
+        }
+        if self.preset == SpawnPreset::ReadOnly
+            && DocumentTool::from_prefixed_name(name)
+                .is_some_and(|tool| tool.access(arguments) != Some(DocumentAccess::Read))
+        {
+            return Some(format!(
+                "This subagent was started with the {preset} preset, so `{name}` may only run read operations."
             ));
         }
         if self.view_only.contains(name) {

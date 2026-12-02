@@ -582,7 +582,7 @@ impl ScriptCallGate {
             // user could only answer once per call, which was measured in the
             // running app. The transcript's step row already shows the script.
             prompt: crate::tool_inspection::approval_prompt_for_request(&pending.id, inspections),
-            risk: Some(risks.risk_for(&name)),
+            risk: Some(risks.risk_for_call(&name, Some(&arguments))),
             preview: ToolPreview::for_tool_call(&name, &arguments),
             // The same answer a direct call's card takes: any surface of this
             // session may give it. Nothing about a script's call makes it an

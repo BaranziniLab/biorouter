@@ -14,6 +14,8 @@ use crate::permission::tool_risk::{SmartApproveConfig, ToolRisk, ToolRiskRegistr
 use crate::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
 use anyhow::Result;
 use async_trait::async_trait;
+use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
+use rmcp::model::JsonObject;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -541,6 +543,7 @@ impl PermissionInspector {
                 working_dir,
                 risks,
             );
+            let verdict = document_verdict(verdict, &tool_call.name, tool_call.arguments.as_ref());
             match always_confirm(verdict, session, &tool_call.name) {
                 Verdict::Decided(action, reason) => results.push(InspectionResult {
                     tool_request_id: request.id.clone(),
@@ -587,6 +590,35 @@ impl PermissionInspector {
 /// What a person sees on the approval card for a tool the chat always confirms.
 pub const APP_ALWAYS_CONFIRM_REASON: &str =
     "This app asks for your approval each time it uses this tool.";
+
+fn document_verdict(verdict: Verdict, name: &str, arguments: Option<&JsonObject>) -> Verdict {
+    let Some(tool) = DocumentTool::from_prefixed_name(name) else {
+        return verdict;
+    };
+    if matches!(verdict, Verdict::Decided(InspectionAction::Deny, _)) {
+        return verdict;
+    }
+    match tool.access(arguments) {
+        Some(DocumentAccess::Read) => verdict,
+        Some(DocumentAccess::Write) => {
+            if matches!(
+                verdict,
+                Verdict::Decided(InspectionAction::RequireApproval(Some(_)), _)
+            ) {
+                return verdict;
+            }
+            let reason = "This document operation writes files and requires approval.";
+            Verdict::Decided(
+                InspectionAction::RequireApproval(Some(reason.to_string())),
+                reason.to_string(),
+            )
+        }
+        None => Verdict::Decided(
+            InspectionAction::Deny,
+            "The document tool requires a valid operation.".to_string(),
+        ),
+    }
+}
 
 /// rq2-193/198/211: the chat's always-confirm set (an application's
 /// `guardrails.needs_approval`, [`crate::config::permission::set_session_always_confirm`])
@@ -759,6 +791,113 @@ mod app_always_confirm_tests {
             .unwrap();
         assert_eq!(results.len(), 1, "{tool} in {mode:?}: {results:?}");
         results[0].action.clone()
+    }
+
+    #[tokio::test]
+    async fn document_approvals_distinguish_reads_writes_and_invalid_operations() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut inspector = inspector(dir.path());
+        inspector.smart = SmartApproveConfig {
+            confirm_unknown: false,
+            judge_unknown: true,
+            ..SmartApproveConfig::default()
+        };
+        let session = crate::session::Session::default();
+        let risks = ToolRiskRegistry::new();
+        for (name, operation, access) in [
+            (
+                "webdocuments__docx_tool",
+                "extract_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__docx_tool",
+                "update_doc",
+                Some(DocumentAccess::Write),
+            ),
+            (
+                "webdocuments__pdf_tool",
+                "extract_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__pdf_tool",
+                "extract_images",
+                Some(DocumentAccess::Write),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "list_worksheets",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_columns",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_range",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "find_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_cell",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "update_cell",
+                Some(DocumentAccess::Write),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "save",
+                Some(DocumentAccess::Write),
+            ),
+            ("webdocuments__xlsx_tool", "unsupported", None),
+        ] {
+            let mut call = request(name);
+            let arguments = rmcp::object!({"path": "fixture", "operation": operation});
+            call.tool_call.as_mut().unwrap().arguments = Some(arguments.clone());
+            let tool = DocumentTool::from_prefixed_name(name).unwrap();
+            assert_eq!(tool.access(Some(&arguments)), access);
+            if access == Some(DocumentAccess::Write) {
+                inspector
+                    .permission_manager
+                    .update_user_permission(name, PermissionLevel::AlwaysAllow);
+                assert_eq!(risks.risk_for_call(name, Some(&arguments)), ToolRisk::High);
+            }
+            for mode in [
+                BioRouterMode::Auto,
+                BioRouterMode::Approve,
+                BioRouterMode::SmartApprove,
+            ] {
+                let results = inspector
+                    .inspect_graded(&[call.clone()], mode, &session, &risks)
+                    .await
+                    .unwrap();
+                let action = &results[0].action;
+                match (access, mode) {
+                    (None, _) => assert_eq!(*action, InspectionAction::Deny),
+                    (Some(DocumentAccess::Read), BioRouterMode::Approve) => {
+                        assert!(matches!(action, InspectionAction::RequireApproval(_)));
+                    }
+                    (Some(DocumentAccess::Read), _) => assert_eq!(*action, InspectionAction::Allow),
+                    (Some(DocumentAccess::Write), _) => {
+                        assert!(
+                            matches!(action, InspectionAction::RequireApproval(_)),
+                            "{operation} in {mode:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// rq2-193/198/211: an app's `guardrails.needs_approval` is a promise that
