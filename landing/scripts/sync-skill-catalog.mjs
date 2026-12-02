@@ -35,7 +35,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { readHeldIds, withoutHeld } from './lib/app-holds.mjs';
+import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
 import { fileURLToPath } from 'node:url';
 
 const USAGE =
@@ -94,6 +94,10 @@ if (catalog?.format !== FORMAT) {
   die(1, `catalog.json at ${commit} says "format": ${JSON.stringify(catalog?.format)}; this mirror takes "format": ${FORMAT} only, and nothing was written`);
 }
 const held = readHeldIds(join(landing, 'catalog'));
+const unmatched = heldIdsMissingUpstream(text, held);
+if (unmatched.length) {
+  die(1, `landing/catalog/app-holds.json holds ${unmatched.join(', ')}, which catalog.json at ${commit} does not list; correct the id or delete the hold, and nothing was written`);
+}
 const kept = withoutHeld(text, held);
 const out = `{\n  "source_commit": "${commit}",\n${kept.slice(2)}`;
 JSON.parse(out);
