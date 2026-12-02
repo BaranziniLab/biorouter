@@ -428,9 +428,9 @@ impl InstallRetryApprovals {
         }
         // The pin must still stand: success, a changed archive or a revocation
         // since the card was drawn has ended it.
-        if !state
+        if state
             .pin(session, &scope)
-            .is_some_and(|pin| pin.sha256 == sha256)
+            .is_none_or(|pin| pin.sha256 != sha256)
         {
             return Some(ConfirmationOutcome::Unknown);
         }
