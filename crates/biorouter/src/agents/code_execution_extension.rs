@@ -3887,15 +3887,7 @@ impl CodeExecutionClient {
                             user,
                             todo_tasks,
                             OperationOutcome::from_call(&result),
-                            result
-                                .meta
-                                .as_ref()
-                                .and_then(|meta| {
-                                    meta.0
-                                        .get(super::extension_manager::FILE_PREVIEW_SOURCE_META_KEY)
-                                })
-                                .and_then(serde_json::Value::as_str)
-                                == Some("writer"),
+                            Self::has_builtin_file_writer_provenance(&result),
                         ),
                         reading,
                     )
@@ -3930,6 +3922,18 @@ impl CodeExecutionClient {
                 StatusReading::default(),
             ),
         }
+    }
+
+    fn has_builtin_file_writer_provenance(result: &CallToolResult) -> bool {
+        result
+            .meta
+            .as_ref()
+            .and_then(|meta| {
+                meta.0
+                    .get(super::extension_manager::FILE_PREVIEW_SOURCE_META_KEY)
+            })
+            .and_then(serde_json::Value::as_str)
+            == Some("writer")
     }
 
     /// The refusals this door owes because **no [`ToolInspector`] reaches it**.
