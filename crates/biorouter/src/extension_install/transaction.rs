@@ -540,16 +540,7 @@ impl ExtensionInstallTransaction {
         let lock = bundle.lock();
         build(install_dir.clone(), lock).await?;
         self.verify_package_lease()?;
-        // What a later background update reads to tell a pinned install from
-        // one whose packages were resolved (`pinning::installed_packages_pinned`).
-        // A failure rolls the folder back with the rest of the install.
-        record_installed_lock(&install_dir, lock).map_err(|error| {
-            anyhow::anyhow!("Could not record whether the bundle shipped its uv.lock: {error}")
-        })?;
-        self.bundle_lock = Some(lock);
-        if lock.is_missing() {
-            warn!(extension = %manifest.name, "{UNPINNED_NOTICE}");
-        }
+        self.keep_bundle_lock(&install_dir, lock, &manifest.name)?;
 
         // ── credentials ───────────────────────────────────────────────────
         let mut values = previous
@@ -688,6 +679,27 @@ impl ExtensionInstallTransaction {
             self.undo.previous_install = Some(backup);
         }
         bundle.extract_to(ctx.install_dir)
+    }
+
+    /// Records whether the bundle shipped its `uv.lock` and keeps it for the
+    /// report (OP-P0-11).
+    fn keep_bundle_lock(
+        &mut self,
+        install_dir: &Path,
+        lock: BundleLock,
+        extension: &str,
+    ) -> anyhow::Result<()> {
+        // What a later background update reads to tell a pinned install from
+        // one whose packages were resolved (`pinning::installed_packages_pinned`).
+        // A failure rolls the folder back with the rest of the install.
+        record_installed_lock(install_dir, lock).map_err(|error| {
+            anyhow::anyhow!("Could not record whether the bundle shipped its uv.lock: {error}")
+        })?;
+        self.bundle_lock = Some(lock);
+        if lock.is_missing() {
+            warn!(extension = %extension, "{UNPINNED_NOTICE}");
+        }
+        Ok(())
     }
 
     fn verify_package_lease(&self) -> anyhow::Result<()> {
