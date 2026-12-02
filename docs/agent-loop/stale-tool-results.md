@@ -39,7 +39,7 @@ Simulated on the motivating chat's sizes (no content was read; 3.5 characters a 
 | Compaction at 200k tokens alone | down 64.7% | down 59.8% | down 64.3% |
 | Both | down 63.0% | down 57.4% | down 62.7% |
 
-The 200k compaction ceiling removes most of the same bytes, so with the ceiling in place elision adds no further token saving on this chat. What it adds is that nothing is lost: an elided result is one file read away, while a summary is not, and the chat needed two compactions instead of three. It saves the most where compaction fires late or never, such as a chat on a large window with the ceiling turned off.
+Compaction at 200k tokens removes most of the same bytes, so with a 200,000-token ceiling set (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`) elision adds no further token saving on this chat. What it adds is that nothing is lost: an elided result is one file read away, while a summary is not, and the chat needed two compactions instead of three. It saves the most where compaction fires late or never, such as a chat on a large window with no ceiling, which is the default.
 
 ## Compacting a long reply
 
@@ -55,7 +55,7 @@ A summary cannot carry the full text of a file listing the person asked to see, 
 
 The check measures what the model is sent, elided results included, so elision delays compaction rather than triggering it.
 
-The context card under the composer draws a tick where compaction will really happen. On a window over 250,000 tokens that is the ceiling, not the marker's share, and the card says so.
+The context card under the composer draws a tick where compaction will really happen. When a token ceiling is set and sits below the threshold's share of the window, the tick is at the ceiling, not the marker's share, and the card says so.
 
 ## The saved files
 
