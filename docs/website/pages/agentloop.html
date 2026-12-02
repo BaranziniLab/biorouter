@@ -46,7 +46,7 @@
 <ul>
   <li><strong>Large results.</strong> A tool result over 10,000 tokens (<code class="code-token">BIOROUTER_LARGE_RESPONSE_TOKENS</code>) is saved in full to a file under <code>.biorouter/tool-output/</code> in the working folder. The chat keeps a preview of about 2,000 tokens and the file's path, and the agent reads the file for the rest.</li>
   <li><strong>Older results.</strong> Older tool results leave the model's copy of the chat in batches, before compaction is needed. Your history keeps them in full.</li>
-  <li><strong>Compaction.</strong> The chat is compacted when it passes the lower of 80% of the model's context window (<code class="code-token">BIOROUTER_AUTO_COMPACT_THRESHOLD</code>) and 200,000 tokens (<code class="code-token">BIOROUTER_AUTO_COMPACT_MAX_TOKENS</code>). The limit is checked before every request of a long reply, so one turn with many tool calls cannot grow far past it.</li>
+  <li><strong>Compaction.</strong> The chat is compacted when it reaches its threshold, 80% of the model's context window by default (<code class="code-token">BIOROUTER_AUTO_COMPACT_THRESHOLD</code>). Change the default in <strong>Settings → Chat → Contexts</strong>, or one chat's threshold from its context card. There is no token ceiling unless you set <code class="code-token">BIOROUTER_AUTO_COMPACT_MAX_TOKENS</code> to a positive count; the chat then compacts at the lower of the two. The trigger is checked before every request of a long reply, so one turn with many tool calls cannot grow far past it.</li>
   <li><strong>Waiting on a job.</strong> For a long external job, the agent can call <code>watch_job</code>, which ends the turn and resumes the chat once when the job finishes, instead of making a model request for every check.</li>
 </ul>
 
