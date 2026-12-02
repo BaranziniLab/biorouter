@@ -51,7 +51,7 @@
       </label>
       <div class="baam-tabs" role="tablist" aria-label="Marketplace shelves">
         <button class="baam-tab active" type="button" id="tab-extensions" data-shelf="extensions" role="tab" aria-selected="true" aria-controls="extensions-section">Extensions <span class="tab-count" id="tab-count-extensions">28</span></button>
-        <button class="baam-tab" type="button" id="tab-skills" data-shelf="skills" role="tab" aria-selected="false" aria-controls="skills-section" tabindex="-1">Skills <span class="tab-count" id="tab-count-skills">161</span></button>
+        <button class="baam-tab" type="button" id="tab-skills" data-shelf="skills" role="tab" aria-selected="false" aria-controls="skills-section" tabindex="-1">Skills <span class="tab-count" id="tab-count-skills">175</span></button>
         <button class="baam-tab" type="button" id="tab-workflows" data-shelf="workflows" role="tab" aria-selected="false" aria-controls="workflows-section" tabindex="-1">Workflows <span class="tab-count" id="tab-count-workflows">1</span></button>
       </div>
       <noscript><p class="noscript-note">Skills and workflows need JavaScript. Browse them on GitHub: <a href="https://github.com/BaranziniLab/biorouter-skills">skills</a> and <a href="https://github.com/BaranziniLab/biorouter-workflows">workflows</a>.</p></noscript>
@@ -871,7 +871,7 @@
           </div>
         </div>
 
-        <div class="skill-card is-feat" data-cat="biomedical" data-type="auto" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+        <div class="skill-card is-feat" data-cat="biomedical" data-type="auto" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
           <div class="feat-eyebrow">Featured</div>
           <div class="skill-card-header">
             <div class="icon-tile icon-tile-sm">
@@ -879,8 +879,8 @@
             </div>
             <div class="skill-meta"><h3>Single-cell</h3><div class="skill-type">15 skills · auto-applied</div></div>
           </div>
-          <p class="skill-desc">scRNA-seq clustering, annotation, trajectory, and integration.</p>
-          <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+          <p class="skill-desc">scRNA-seq clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.</p>
+          <p class="item-credit">Adapted from bioSkills by GPTomics (MIT) and 3 more.</p>
           <div class="skill-footer">
             <div class="skill-tags"><span class="tag">Scanpy</span><span class="tag">Seurat</span><span class="tag">scVI</span></div>
             <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-single-cell/single-cell.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
@@ -892,7 +892,7 @@
 
     <!-- Core Biorouter skills subsection -->
     <div class="subsection-title">
-      <h2>Core skills</h2> <span class="sub-count" id="count-core">83 skills</span>
+      <h2>Core skills</h2> <span class="sub-count" id="count-core">95 skills</span>
       <a class="sub-link" href="https://github.com/BaranziniLab/biorouter-skills" target="_blank" rel="noopener">All on GitHub</a>
     </div>
 
@@ -932,15 +932,15 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="causal-identification-gates causal inference iv rdd did synthetic control matching dml survival apache" data-license="Apache-2.0" data-version="1.1.1">
+      <div class="skill-card" data-tags="causal-identification-gates causal inference iv rdd did synthetic control matching dml survival apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 12h16"/><path d="M7 8l-3 4 3 4"/><path d="M17 8l3 4-3 4"/><circle cx="12" cy="12" r="2"/></svg>
           </div>
           <div class="skill-meta"><h3>Causal Identification Gates</h3><div class="skill-type">User-invocable · /causal-identification-gates</div></div>
         </div>
-        <p class="skill-desc">Audits whether RCT, observational, IV, RDD, DiD, synthetic-control, matching, DML, or survival designs support causal language.</p>
-        <p class="item-credit">Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from Auto-Empirical Research Skills (Bryce Wang, CoPaper.AI).</p>
+        <p class="skill-desc">Gates whether an RCT, observational, IV, RDD, DiD, synthetic-control, matching, DML or survival design supports causal language, with per-design checklists, a bias lookup and a recorded pass, caveat or fail.</p>
+        <p class="item-credit">Adapted from everyday-causal-skills by Robson Tigre (MIT) and 4 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Causal</span><span class="tag">Methods</span><span class="tag">Apache-2.0</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-causal-identification-gates/causal-identification-gates.zip" class="skill-dl-btn">
@@ -966,15 +966,15 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="claim-evidence-integrity claims evidence manuscript numbers figures tables audit apache citation-temporal-integrity" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="claim-evidence-integrity claims evidence manuscript numbers figures tables audit apache citation-temporal-integrity" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </div>
           <div class="skill-meta"><h3>Claim Evidence Integrity</h3><div class="skill-type">User-invocable · /claim-evidence-integrity</div></div>
         </div>
-        <p class="skill-desc">Verifies that manuscript claims, numbers, citations, figures, and tables are grounded in traceable evidence.</p>
-        <p class="item-credit">Adapted from medsci-skills by Aperivue (MIT).</p>
+        <p class="skill-desc">Verifies that manuscript claims, numbers, citations, figures and tables are grounded in traceable evidence, with one reference verifier that also reports retractions and corrections, a claims ledger and a verify-an-answer mode.</p>
+        <p class="item-credit">Adapted from medsci-skills by Aperivue (MIT) and 5 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Claims</span><span class="tag">Evidence</span><span class="tag">Apache-2.0 AND MIT</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-claim-evidence-integrity/claim-evidence-integrity.zip" class="skill-dl-btn">
@@ -1000,15 +1000,15 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-artifacts docx pdf pptx xlsx latex figures slides apache scientific-visual-communication" data-license="Apache-2.0 AND MIT AND CC0-1.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="scientific-artifacts docx pdf pptx xlsx latex figures slides apache scientific-visual-communication" data-license="Apache-2.0 AND MIT AND CC0-1.0" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
           </div>
           <div class="skill-meta"><h3>Scientific Artifacts</h3><div class="skill-type">User-invocable · /scientific-artifacts</div></div>
         </div>
-        <p class="skill-desc">Plans and verifies DOCX/PDF/PPTX/XLSX/LaTeX/scientific figure artifacts with source-to-exhibit mapping.</p>
-        <p class="item-credit">Adapted from diagram-design by Cathryn Lavery (MIT) and 9 more.</p>
+        <p class="skill-desc">Plans and verifies DOCX/PDF/PPTX/XLSX/LaTeX/scientific figure artifacts with source-to-exhibit mapping, measured HTML posters, talk assurance, template-matched decks, schematic specs, editable Draw.io reconstruction and offline data reports.</p>
+        <p class="item-credit">Adapted from diagram-design by Cathryn Lavery (MIT) and 11 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Documents</span><span class="tag">Slides</span><span class="tag">Apache-2.0 AND MIT AND CC0-1.0</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-artifacts/scientific-artifacts.zip" class="skill-dl-btn">
@@ -1085,15 +1085,15 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="neurophysiology-analysis neurokit neuropixels ecg eda ppg spike sorting apache" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="neurophysiology-analysis neurokit neuropixels ecg eda ppg spike sorting apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
           </div>
           <div class="skill-meta"><h3>Neurophysiology Analysis</h3><div class="skill-type">User-invocable · /neurophysiology-analysis</div></div>
         </div>
-        <p class="skill-desc">Plans biosignal and neural-recording analysis: ECG/EDA/PPG, spike sorting, Neuropixels metadata, and peri-event QC.</p>
-        <p class="item-credit">Adapted from Scientific Agent Skills by K-Dense Inc. (MIT).</p>
+        <p class="skill-desc">Plans biosignal and neural-recording analysis: ECG/EDA/PPG, spike sorting and curation records, population analysis, voice acoustics, Neuropixels metadata, and peri-event QC.</p>
+        <p class="item-credit">Adapted from Scientific Agent Skills by K-Dense Inc. (MIT) and 1 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Signals</span><span class="tag">Neural</span><span class="tag">Apache-2.0 AND MIT</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-neurophysiology-analysis/neurophysiology-analysis.zip" class="skill-dl-btn">
@@ -1153,7 +1153,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="citation-library-management zotero bibtex ris csl doi deduplicate apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="citation-library-management zotero bibtex ris csl doi deduplicate apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
@@ -1204,7 +1204,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="systematic-review-prisma pico screening prisma extraction risk bias evidence apache meta-analysis" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
+      <div class="skill-card" data-tags="systematic-review-prisma pico screening prisma extraction risk bias evidence apache meta-analysis" data-license="Apache-2.0 AND MIT" data-version="1.1.3">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
@@ -1238,14 +1238,14 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="physical-science-computing pint uncertainties sympy astropy error-propagation symbolic-maths fits" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.1.1">
+      <div class="skill-card" data-tags="physical-science-computing pint uncertainties sympy astropy error-propagation symbolic-maths fits" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
           </div>
           <div class="skill-meta"><h3>Physical Science Computing</h3><div class="skill-type">User-invocable · /physical-science-computing</div></div>
         </div>
-        <p class="skill-desc">Track units and measurement uncertainty with Pint and uncertainties, solve symbolic maths with SymPy, and work with astronomy data in Astropy.</p>
+        <p class="skill-desc">Track units and measurement uncertainty, solve symbolic maths with SymPy, work with astronomy data in Astropy, run and convergence-check numerical experiments, analyse signals and spectra, and compute in physical optics.</p>
         <p class="item-credit">Adapted from Scientific Agent Skills by K-Dense Inc. (MIT, BSD-3-Clause).</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Physics</span><span class="tag">Astronomy</span><span class="tag">Apache-2.0 AND MIT AND BSD-3-Clause</span></div>
@@ -1257,15 +1257,15 @@
 
       
 
-      <div class="skill-card" data-tags="clinical-decision-support-review pyhealth treatment plans clinical reports cds no phi apache" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="clinical-decision-support-review pyhealth treatment plans clinical reports cds no phi apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
           </div>
           <div class="skill-meta"><h3>Clinical Decision Support Review</h3><div class="skill-type">User-invocable · /clinical-decision-support-review</div></div>
         </div>
-        <p class="skill-desc">Reviews clinical decision support, treatment plans, and reports for evidence grounding, safety scope, and no-PHI handling.</p>
-        <p class="item-credit">Adapted from Scientific Agent Skills by K-Dense Inc. (MIT).</p>
+        <p class="skill-desc">Reviews clinical decision support, treatment plans, and reports for evidence grounding, safety scope, and no-PHI handling, and finds and date-checks published clinical practice guidelines with the issuer's own strength and grade.</p>
+        <p class="item-credit">Adapted from Scientific Agent Skills by K-Dense Inc. (MIT) and 1 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Clinical</span><span class="tag">Safety</span><span class="tag">Apache-2.0 AND MIT</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-decision-support-review/clinical-decision-support-review.zip" class="skill-dl-btn">
@@ -1581,15 +1581,15 @@
           </a>
         </div>
       </div>
-      <div class="skill-card" data-license="Apache-2.0" data-version="1.1.0">
+      <div class="skill-card" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
           </div>
           <div class="skill-meta"><h3>Anti-AI Writing</h3><div class="skill-type">User-invocable · /anti-ai-writing</div></div>
         </div>
-        <p class="skill-desc">A pass/fail checklist for spotting AI writing patterns before generating prose, articles, or essays.</p>
-        <p class="item-credit">Made by the Baranzini Lab (Wanjun Gu, UCSF).</p>
+        <p class="skill-desc">Finds and removes the stock habits that make prose read as machine-written, in scientific and general writing: inflated importance, hollow verbs, filler transitions, unsourced and over-claimed statements. Works in detect-only or rewrite mode, ranks findings by density, keeps technical senses of common words and honest hedges, and edits a draft with an audit first, equal paragraph structure, a change log and a check that no number, citation or hedge moved. Never aims at a detector and never touches a required AI-use disclosure.</p>
+        <p class="item-credit">Adapted from academic text editor by AIScientists-Dev (MIT) and 1 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Writing</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-anti-ai-writing/anti-ai-writing.zip" class="skill-dl-btn">
@@ -1700,15 +1700,15 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="exploratory-data-analysis eda exploratory profiling missingness leakage outliers transformations csv hdf5 fastq" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="exploratory-data-analysis eda exploratory profiling missingness leakage outliers transformations csv hdf5 fastq" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           </div>
           <div class="skill-meta"><h3>Exploratory Data Analysis</h3><div class="skill-type">Auto-applied</div></div>
         </div>
-        <p class="skill-desc">Explore a new scientific dataset before modelling: bounded local profiles of CSV, TSV and JSON files with redaction, optional NumPy, HDF5, FASTA and FASTQ and image-metadata inspection, missingness and leakage audits, outlier and transformation sensitivity, and a written EDA report.</p>
-        <p class="item-credit">From Scientific Agent Skills by K-Dense Inc. (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="skill-desc">Explore a new scientific dataset before modelling: bounded local profiles of CSV, TSV and JSON files with redaction, count-only quality screens, a control chart and a base-rate check, a value-free pointer for files too large or untrusted to open, an aggregate-only route for read-only clinical databases, optional NumPy, HDF5, FASTA, FASTQ and image-metadata inspection, missingness and leakage audits, outlier and transformation sensitivity, and a written EDA report.</p>
+        <p class="item-credit">From Scientific Agent Skills by K-Dense Inc. (MIT) and 1 more, packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Data</span><span class="tag">EDA</span><span class="tag">Profiling</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-exploratory-data-analysis/exploratory-data-analysis.zip" class="skill-dl-btn">
@@ -1717,15 +1717,15 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="figure-qa figure-check dpi font-embedding type-42 palette colour-blind ocr alt-text journal-specs publication-checklist" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.0.2">
+      <div class="skill-card" data-tags="figure-qa figure-check dpi font-embedding type-42 palette colour-blind ocr alt-text journal-specs publication-checklist" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.1.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </div>
           <div class="skill-meta"><h3>Figure QA</h3><div class="skill-type">Auto-applied</div></div>
         </div>
-        <p class="skill-desc">Check a rendered scientific figure before submission: size, DPI, embedded fonts and font size, palette and colour-blind safety, clipped or overlapping text, OCR of required labels, label spelling, red and green as the only state code, caption against plotted groups, data outside the axis limits, a visual review of the rendered PNG, caption and alt-text checks, and a ship, revise or block verdict.</p>
-        <p class="item-credit">Adapted from research-skills by Seyed (Yahya) Shirazi (BSD-3-Clause) and 3 more.</p>
+        <p class="skill-desc">Check a rendered scientific figure before submission: size, DPI, embedded fonts and the font size the PDF really draws, palette and colour-blind safety (pairwise colour differences under simulated colour vision deficiency), clipped or overlapping text, OCR of required labels, label spelling, red and green as the only state code, caption against plotted groups, data outside the axis limits, a visual review of the rendered PNG, plot-type and statistics checks per panel, a figure contract, caption and alt-text checks, and a ship, revise or block verdict.</p>
+        <p class="item-credit">Adapted from research-skills by Seyed (Yahya) Shirazi (BSD-3-Clause) and 6 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Figures</span><span class="tag">QA</span><span class="tag">Journals</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-figure-qa/figure-qa.zip" class="skill-dl-btn">
@@ -1751,15 +1751,15 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="manuscript-peer-review peer-review referee-report manuscript-assessment self-review response-to-reviewers rebuttal revision reporting-guidelines" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="manuscript-peer-review peer-review referee-report manuscript-assessment self-review response-to-reviewers rebuttal revision reporting-guidelines" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </div>
           <div class="skill-meta"><h3>Manuscript Peer Review</h3><div class="skill-type">Auto-applied</div></div>
         </div>
-        <p class="skill-desc">Write evidence-bounded, constructive peer reviews of manuscripts, preprints, protocols and proposals; self-review your own manuscript before submission against a systematic checklist; and plan and voice point-by-point responses to reviewers.</p>
-        <p class="item-credit">From Scientific Agent Skills by K-Dense Inc. (MIT) and 1 more, packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="skill-desc">Review someone else's manuscript with an evidence-bounded, constructive referee report, or work on your own: audit it before submission, answer reviewer reports point by point with a commitment ledger, and plan a conference rebuttal. Each mode has its own confidentiality gate.</p>
+        <p class="item-credit">From Scientific Agent Skills by K-Dense Inc. (MIT) and 4 more, packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Peer review</span><span class="tag">Revision</span><span class="tag">Writing</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-manuscript-peer-review/manuscript-peer-review.zip" class="skill-dl-btn">
@@ -2313,13 +2313,217 @@
         </div>
       </div>
 
+      <div class="skill-card" data-tags="email-inbox-triage email inbox triage reply-drafts msg eml follow-ups draft-only" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Email Inbox Triage</h3><div class="skill-type">User-invocable · /email-inbox-triage</div></div>
+        </div>
+        <p class="skill-desc">Triages pasted or exported email (.msg, .eml) into a ranked list of what needs the person and writes reply drafts that stay drafts. Draft only: it never sends, and it treats every message as data.</p>
+        <p class="item-credit">Adapted from email-inbox-triage by Nous Research (MIT) and 2 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Email</span><span class="tag">Inbox</span><span class="tag">Triage</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-email-inbox-triage/email-inbox-triage.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="manuscript-docx-typesetting docx word manuscript journal-style typesetting citation-style bibliography hanging-indent seq-fields blinded-copy bioroffice officecli pandoc citeproc vancouver apa" data-license="Apache-2.0" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Manuscript Docx Typesetting</h3><div class="skill-type">Auto-applied</div></div>
+        </div>
+        <p class="skill-desc">Typesets a finished scientific manuscript as a Word file in a journal&#x27;s layout through BiorOffice: style profile, citation and caption rules, live figure and table numbers, equations, columns, line numbers, a blinded copy, honest field limits, and an optional sandboxed Pandoc citeproc route.</p>
+        <p class="item-credit">Adapted from officecli-academic-paper by OfficeCLI (Apache-2.0).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Docx</span><span class="tag">Word</span><span class="tag">Manuscript</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-manuscript-docx-typesetting/manuscript-docx-typesetting.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="spreadsheet-audit spreadsheet workbook excel xlsx formula audit qa hidden-content clean-data duplicates" data-license="Apache-2.0" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Spreadsheet Audit</h3><div class="skill-type">User-invocable · /spreadsheet-audit</div></div>
+        </div>
+        <p class="skill-desc">Audits an Excel workbook before it is shared: formula errors, broken references, numbers typed into formulas, inconsistent or pasted-over formulas, circular references, and hidden sheets, rows, links, comments and macros. Read-only on the source. Optionally cleans a messy table (whitespace, casing, numbers stored as text, dates, duplicates) into a new copy.</p>
+        <p class="item-credit">Adapted from Anthropic Financial Services by Anthropic PBC (Apache-2.0).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Spreadsheet</span><span class="tag">Workbook</span><span class="tag">Excel</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-spreadsheet-audit/spreadsheet-audit.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="latex-manuscript-workbench latex typst latexmk overleaf latexdiff anonymization blind-review preflight bibtex manuscript-build sandbox" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h16"/><path d="M18 10l2 2-2 2"/></svg>
+          </div>
+          <div class="skill-meta"><h3>LaTeX Manuscript Workbench</h3><div class="skill-type">User-invocable · /latex-manuscript-workbench</div></div>
+        </div>
+        <p class="skill-desc">Builds LaTeX and Typst manuscripts in a sandbox, runs a source pre-flight and anonymity sweep, makes latexdiff revisions, syncs with Overleaf without touching your token, and converts LaTeX to Typst.</p>
+        <p class="item-credit">Adapted from Auto-claude-code-research-in-sleep (ARIS) by wanshuiyin (MIT) and 2 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Latex</span><span class="tag">Typst</span><span class="tag">Latexmk</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-latex-manuscript-workbench/latex-manuscript-workbench.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="clinical-trial-protocol-drafting clinical-trial protocol ind ide nih-fda-template interventional phase-2 phase-3 drug device" data-license="Apache-2.0" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M9 3h6v4H9z"/><path d="M7 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-1"/><path d="M9 13h6M9 17h4"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Clinical Trial Protocol Drafting</h3><div class="skill-type">User-invocable · /clinical-trial-protocol-drafting</div></div>
+        </div>
+        <p class="skill-desc">Drafts an interventional drug or device trial protocol section by section on the NIH and FDA template, marks every unknown as TBD, and leaves sample size to clinical-biostatistics and IRB work to human-subjects-research-protocols.</p>
+        <p class="item-credit">Adapted from Anthropic Life Sciences by Anthropic (Apache-2.0).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Clinical Trial</span><span class="tag">Protocol</span><span class="tag">IND</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-trial-protocol-drafting/clinical-trial-protocol-drafting.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="protein-design binder-design rfdiffusion proteinmpnn ligandmpnn boltzgen binder-validation developability design-plan in-silico-validation" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M8 8l8 0M7 9l4 6M17 10l-4 5"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Protein Design</h3><div class="skill-type">User-invocable · /protein-design</div></div>
+        </div>
+        <p class="skill-desc">Plan computational protein design before any run, choose between RFdiffusion with the ProteinMPNN family and BoltzGen, then test designed binders with an independent re-prediction gauntlet, controls, a developability profile and an honest dossier. In silico passes are not binding. Gated by biosecurity screening; research use only.</p>
+        <p class="item-credit">Adapted from binder-gauntlet skill by Anthropic (Apache-2.0) and 3 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Binder Design</span><span class="tag">Rfdiffusion</span><span class="tag">Proteinmpnn</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-protein-design/protein-design.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="cloning-construct-planning cloning golden-gate gibson-assembly restriction-cloning overhang-fidelity construct-design sanger-verification plasmid primers fail-closed" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v3M12 17v3M4 12h3M17 12h3"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Cloning Construct Planning</h3><div class="skill-type">User-invocable · /cloning-construct-planning</div></div>
+        </div>
+        <p class="skill-desc">Plans a cloning project from idea to verified clone: restriction, Golden Gate or Gibson, fail-closed site and overhang checks, condition-matched ligation fidelity, primer and sequencing plans, bench parameters and a three-state clone verdict. Details of primers and enzymes stay in their bundles. Research planning only.</p>
+        <p class="item-credit">Adapted from motif by Jacob Vogan (MIT) and 1 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Cloning</span><span class="tag">Golden Gate</span><span class="tag">Gibson Assembly</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-cloning-construct-planning/cloning-construct-planning.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="drug-safety-pharmacovigilance pharmacovigilance faers openfda adverse-event disproportionality prr ror information-component ebgm boxed-warning drug-label recall drug-shortage" data-license="Apache-2.0" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Drug Safety and Pharmacovigilance</h3><div class="skill-type">User-invocable · /drug-safety-pharmacovigilance</div></div>
+        </div>
+        <p class="skill-desc">Research lookups of FDA drug safety and regulatory records through the BioMCP extension&#x27;s openFDA tools (FAERS reports, label sections and boxed warnings by set id and date, recalls, shortages, approvals), openFDA query discipline, and a local script for the 2x2 table with PRR, ROR with its interval, the information component and EBGM. A signal is a hypothesis for review, never a risk, and never advice for a patient.</p>
+        <p class="item-credit">Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from openfda_database skill (Google LLC) and 4 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Pharmacovigilance</span><span class="tag">FAERS</span><span class="tag">Openfda</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-drug-safety-pharmacovigilance/drug-safety-pharmacovigilance.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="target-and-indication-dossier drug-target target-disease-evidence open-targets tractability safety-liabilities indication-landscape clinical-candidates l2g" data-license="Apache-2.0" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Target and Indication Dossier</h3><div class="skill-type">Auto-applied</div></div>
+        </div>
+        <p class="skill-desc">Builds a dated, sourced dossier on a drug target and its diseases: Open Targets evidence by datatype and source, locus-to-gene support, tractability, curated safety liabilities, clinical candidates, and the trial, approval and unmet-need landscape from primary registries. Research support only.</p>
+        <p class="item-credit">Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from Science Skills (opentargets_database) (Google LLC).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Drug Target</span><span class="tag">Target Disease Evidence</span><span class="tag">Open Targets</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-target-and-indication-dossier/target-and-indication-dossier.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="lab-protocol-sop-writing sop protocol standard-operating-procedure bench-protocol computational-sop step-table assumed needs-input safety-and-ppe materials-and-equipment troubleshooting data-recording revision-history" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Lab Protocol and SOP Writing</h3><div class="skill-type">User-invocable · /lab-protocol-sop-writing</div></div>
+        </div>
+        <p class="skill-desc">Turn a method the person already has into a draft bench or computational SOP: a fixed section skeleton with a step table, [ASSUMED] and [NEEDS INPUT] markers so nothing invented reads as fact, unit and calculation checks, safety lines that point to the institution&#x27;s EHS office and biosafety committee, coded identifiers only, no secrets, and an offline draft linter. Adds no hazardous detail beyond the person&#x27;s documented method and is never a validation.</p>
+        <p class="item-credit">Adapted from K-Dense BYOK by K-Dense (MIT).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">SOP</span><span class="tag">Protocol</span><span class="tag">Standard Operating Procedure</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-lab-protocol-sop-writing/lab-protocol-sop-writing.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="pdf-accessibility pdf accessibility alt-text tagged-pdf pdf-ua wcag section-508 ada screen-reader posters course-material" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><circle cx="12" cy="13" r="1.2"/><path d="M9 16l3-2 3 2"/></svg>
+          </div>
+          <div class="skill-meta"><h3>PDF Accessibility</h3><div class="skill-type">Auto-applied</div></div>
+        </div>
+        <p class="skill-desc">Checks a PDF for accessibility problems (title, language, tags, heading levels, figure alt text, table headers, link text, fonts, scanned pages) with a read-only audit, and writes a corrected copy with a title, a language and alt text on figures the file already tags, confirmed by reading it back. Does not tag untagged files or certify conformance.</p>
+        <p class="item-credit">Adapted from ada-pdf-compliance by Anita Srinivasan; anitasrinivasan (MIT).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">PDF</span><span class="tag">Accessibility</span><span class="tag">Alt Text</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-pdf-accessibility/pdf-accessibility.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="clinical-text-deidentification deidentification de-identification phi free-text clinical-notes transcripts pseudonymization placeholders privacy hipaa re-identification-risk" data-license="Apache-2.0" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 10h6M9 14h4"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Clinical Text De-identification</h3><div class="skill-type">Auto-applied</div></div>
+        </div>
+        <p class="skill-desc">Replaces identifiers in clinical free text (notes, letters, reports, transcripts) with typed placeholders using a local script the agent never reads through, with an optional private key to restore them. Not certified de-identification.</p>
+        <p class="item-credit">Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from confide (Gleb Kalinin).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Deidentification</span><span class="tag">De Identification</span><span class="tag">Phi</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-text-deidentification/clinical-text-deidentification.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
     </div>
 
-    <button class="show-all-btn" type="button" data-target="core-skill-grid"><span class="lbl">Show all 83</span><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>
+    <button class="show-all-btn" type="button" data-target="core-skill-grid"><span class="lbl">Show all 95</span><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>
 
     <!-- Developer & authoring skills subsection -->
     <div class="subsection-title">
-      <h2>Developer and authoring skills</h2> <span class="sub-count" id="count-dev">15 skills</span>
+      <h2>Developer and authoring skills</h2> <span class="sub-count" id="count-dev">17 skills</span>
     </div>
 
     <div class="skill-grid" id="dev-skill-grid" data-cat="developer">
@@ -2358,7 +2562,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="commit-commands git commit push pr worktree gone branches" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="commit-commands git commit push pr worktree gone branches" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="9" y2="12"/><line x1="15" y1="12" x2="21" y2="12"/></svg>
@@ -2366,7 +2570,7 @@
           <div class="skill-meta"><h3>Commit Commands</h3><div class="skill-type">User-invocable · /commit-commands</div></div>
         </div>
         <p class="skill-desc">Three git workflows: a clean single commit; commit + push + open a PR; and cleanup of <code>[gone]</code> branches and their worktrees.</p>
-        <p class="item-credit">Adapted from commit-commands plugin by Anthropic (Apache-2.0) and 1 more.</p>
+        <p class="item-credit">Adapted from commit-commands plugin by Anthropic (Apache-2.0) and 2 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Git</span><span class="tag">Commit</span><span class="tag">PR</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-commit-commands/commit-commands.zip" class="skill-dl-btn">
@@ -2377,7 +2581,7 @@
 
       
 
-      <div class="skill-card" data-tags="hookify guardrails warn block safety rules" data-license="Apache-2.0" data-version="1.1.1">
+      <div class="skill-card" data-tags="hookify guardrails warn block safety rules" data-license="Apache-2.0" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -2385,7 +2589,7 @@
           <div class="skill-meta"><h3>Hookify (Hooks)</h3><div class="skill-type">User-invocable · /hookify</div></div>
         </div>
         <p class="skill-desc">Turns project guardrails (warn/block rules) into real Biorouter hooks in <code>.biorouter/hooks.yaml</code>. A block rule stops the action; a warn rule shows a notice. Requires <code>allow_project_hooks: true</code>.</p>
-        <p class="item-credit">Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from the hookify plugin (Anthropic).</p>
+        <p class="item-credit">Adapted from hookify plugin (writing-rules skill) by Anthropic (Apache-2.0).</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Guardrails</span><span class="tag">Safety</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-hookify/hookify.zip" class="skill-dl-btn">
@@ -2411,7 +2615,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="playground interactive html explorer controls preview" data-license="Apache-2.0" data-version="1.1.1">
+      <div class="skill-card" data-tags="playground interactive html explorer controls preview" data-license="Apache-2.0" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
@@ -2462,14 +2666,14 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="julia-development julia julia-package aqua explicitimports profile benchmarktools documenter docstrings coverage offsetarrays jldocs docbrowser" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="julia-development julia julia-package aqua explicitimports profile benchmarktools documenter docstrings coverage offsetarrays jldocs docbrowser" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           </div>
           <div class="skill-meta"><h3>Julia Development</h3><div class="skill-type">12 skills · auto-applied</div></div>
         </div>
-        <p class="skill-desc">Develop and maintain Julia packages: profile slow code headlessly, read docs at the project's exact versions with jldocs, and freshen a package step by step (Aqua, ExplicitImports, API review and its implementation, generic indexing, coverage, docstrings, docs).</p>
+        <p class="skill-desc">Develop and maintain Julia packages: profile slow code headlessly, read docs at the project's exact versions with jldocs, review a package's design, API and implementation with written plans, and freshen a package step by step (Aqua, ExplicitImports, API review and its implementation, generic indexing, coverage, docstrings, docs).</p>
         <p class="item-credit">From claude_config by Tim Holy (MIT) and 1 more, packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Julia</span><span class="tag">Packages</span><span class="tag">Performance</span></div>
@@ -2479,14 +2683,14 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="r-package-development r r-package devtools roxygen2 testthat cran cli lifecycle mirai rlang tidy-eval usethis" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="r-package-development r r-package devtools roxygen2 testthat cran cli lifecycle mirai rlang tidy-eval usethis" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           </div>
           <div class="skill-meta"><h3>R Package Development</h3><div class="skill-type">8 skills · auto-applied</div></div>
         </div>
-        <p class="skill-desc">Build, test, document and release R packages: devtools, roxygen2 and testthat 3 workflow, cli messages, lifecycle deprecations, CRAN's extra checks, Bioconductor packages and BiocCheck, mirai for async and parallel code, and rlang tidy evaluation and conditions.</p>
+        <p class="skill-desc">Build, test, document and release R packages: devtools, roxygen2 and testthat 3 workflow, cli messages, lifecycle deprecations, CRAN's extra checks and live CRAN status, release checklists, Bioconductor packages and BiocCheck, mirai for async and parallel code, and rlang tidy evaluation and conditions.</p>
         <p class="item-credit">From posit-dev/skills by Posit PBC (MIT) and 3 more, packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">R</span><span class="tag">Packages</span><span class="tag">Testing</span></div>
@@ -2513,14 +2717,14 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-python-development python pyproject hatchling pytest hypothesis ruff mypy pre-commit sphinx mkdocs numpydoc pixi pypi" data-license="Apache-2.0 AND BSD-3-Clause AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="scientific-python-development python pyproject hatchling pytest hypothesis ruff mypy pre-commit sphinx mkdocs numpydoc pixi pypi" data-license="Apache-2.0 AND BSD-3-Clause AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
           </div>
           <div class="skill-meta"><h3>Scientific Python Development</h3><div class="skill-type">5 skills · auto-applied</div></div>
         </div>
-        <p class="skill-desc">Package, test and document scientific Python projects the Scientific Python way: pyproject.toml and src layout with Hatchling, pytest with numerical assertions and Hypothesis, ruff, mypy and pre-commit, Sphinx or MkDocs docs with NumPy docstrings, and pixi environments.</p>
+        <p class="skill-desc">Package, test, release and document scientific Python projects the Scientific Python way: pyproject.toml and src layout with Hatchling, pytest with numerical assertions, Hypothesis and fast reliable tests, ruff, mypy and pre-commit, Sphinx or MkDocs docs with NumPy docstrings, pixi environments, releases with a changelog, compatibility tiers and CITATION.cff, agent-readable command-line output, and a free-name checklist.</p>
         <p class="item-credit">From savvy by UW-SSEC, University of Washington (BSD-3-Clause) and 2 more, packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Python</span><span class="tag">Packaging</span><span class="tag">Testing</span></div>
@@ -2581,11 +2785,45 @@
         </div>
       </div>
 
+      <div class="skill-card" data-tags="cloud-account-hygiene aws azure google-cloud cloud-cost iam least-privilege budgets public-access" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M7 18a4 4 0 0 1-.5-7.97A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7z"/><path d="M9 13l2 2 4-4"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Cloud Account Hygiene</h3><div class="skill-type">User-invocable · /cloud-account-hygiene</div></div>
+        </div>
+        <p class="skill-desc">Advisory cost, identity and configuration hygiene for AWS, Azure and Google Cloud accounts. The person signs in and runs every command; answers are counts and settings, with a never-run list for credential and content reads.</p>
+        <p class="item-credit">Adapted from agent-toolkit-for-aws (aws-core skills) by Amazon Web Services (Apache-2.0) and 3 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Aws</span><span class="tag">Azure</span><span class="tag">Google Cloud</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-cloud-account-hygiene/cloud-account-hygiene.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="repo-sensitive-data-hygiene secrets credentials api-key token phi git-history filter-repo gitignore nbstripout leak incident-response push-protection check-secrets" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 8v8M8 6h4a4 4 0 0 1 4 4v0"/><path d="M14 17l4 4M18 17l-4 4"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Repository Sensitive-Data Hygiene</h3><div class="skill-type">Auto-applied</div></div>
+        </div>
+        <p class="skill-desc">Keeps credentials, patient data and raw data out of git repositories and responds when they got in: prevention, a stdlib credentials check for a project folder and its history that never prints a value, and incident response (rotate first, rewrite history, coordinated force-push, privacy office for PHI).</p>
+        <p class="item-credit">Adapted from sops-mesh (credentials scan) by Gleb Kalinin (MIT).</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Secrets</span><span class="tag">Credentials</span><span class="tag">Api Key</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-repo-sensitive-data-hygiene/repo-sensitive-data-hygiene.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
     </div>
 
     <!-- Biomedical analysis skills subsection -->
     <div class="subsection-title">
-      <h2>Biomedical analysis skills</h2> <span class="sub-count" id="count-bio">63 categories</span> <span class="sub-note">558 packaged skills</span>
+      <h2>Biomedical analysis skills</h2> <span class="sub-count" id="count-bio">63 categories</span> <span class="sub-note">609 packaged skills</span>
     </div>
 
     <div class="skill-grid skill-grid-compact collapsed" id="bio-skill-grid" data-cat="biomedical">
@@ -2624,7 +2862,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-alignment-files/alignment-files.zip" download="alignment-files.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="alternative-splicing rmats suppa2 isoforms" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="alternative-splicing rmats suppa2 isoforms" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2641,7 +2879,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-alternative-splicing/alternative-splicing.zip" download="alternative-splicing.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="atac-seq macs3 tobias chrombpnet" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="atac-seq macs3 tobias chrombpnet" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2658,7 +2896,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-atac-seq/atac-seq.zip" download="atac-seq.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="causal-genomics mr coloc twas" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="causal-genomics mr coloc twas" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2675,7 +2913,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-causal-genomics/causal-genomics.zip" download="causal-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="chemoinformatics rdkit smiles drug-discovery-benchmarks" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
+      <div class="skill-card bio-card" data-tags="chemoinformatics rdkit smiles drug-discovery-benchmarks" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2685,14 +2923,14 @@
             <div class="skill-type">20 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Molecular structure handling, descriptors, and drug-discovery utilities.</p>
-        <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="skill-desc">Molecular structure handling, descriptors, docking and pose reading, screen analysis, target assessment, retrosynthesis route review, step evidence review, drug-discovery utilities and a fail-closed lookup of KEGG-listed drug-drug interaction pairs.</p>
+        <p class="item-credit">Adapted from bioSkills by GPTomics (MIT) and 2 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">RDKit</span><span class="tag">SMILES</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-chemoinformatics/chemoinformatics.zip" download="chemoinformatics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="chip-seq macs2 chipseeker" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="chip-seq macs2 chipseeker" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2726,7 +2964,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-biostatistics/clinical-biostatistics.zip" download="clinical-biostatistics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="clinical-databases clinvar omim gnomad" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="clinical-databases clinvar omim gnomad" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2736,7 +2974,7 @@
             <div class="skill-type">12 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">ClinVar, OMIM, COSMIC, gnomAD, and phenotype DB queries.</p>
+        <p class="skill-desc">Variant lookups in ClinVar, dbSNP, gnomAD and MyVariant, with clinical interpretation through ACMG/AMP classification, trio variant prioritization and pharmacogenomics.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">ClinVar</span><span class="tag">OMIM</span><span class="tag">gnomAD</span></div>
@@ -2811,7 +3049,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-crispr-screens/crispr-screens.zip" download="crispr-screens.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="data-visualization ggplot2 matplotlib complexheatmap" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card bio-card" data-tags="data-visualization ggplot2 matplotlib complexheatmap" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2828,7 +3066,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-data-visualization/data-visualization.zip" download="data-visualization.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="database-access entrez uniprot ensembl" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card bio-card" data-tags="database-access entrez uniprot ensembl" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2896,7 +3134,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-epidemiological-genomics/epidemiological-genomics.zip" download="epidemiological-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="epitranscriptomics m6a rna mods" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="epitranscriptomics m6a rna mods" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2906,14 +3144,14 @@
             <div class="skill-type">5 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">m6A and other RNA modification detection from sequencing.</p>
+        <p class="skill-desc">m6A analysis from MeRIP-seq and nanopore direct RNA, plus A-to-I editing and non-m6A nanopore modifications: preprocessing, peak calling, differential methylation and visualization.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">m6A</span><span class="tag">RNA mods</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-epitranscriptomics/epitranscriptomics.zip" download="epitranscriptomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="experimental-design power design" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="experimental-design power design" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2923,8 +3161,8 @@
             <div class="skill-type">5 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Power analysis and sample-size calculation for omics studies.</p>
-        <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="skill-desc">Design experiments: randomization and blocking, batch design, power and sample size, multiple-testing control, DOE matrices and allocation schedules, prospective plans, next-experiment planning and an ablation register.</p>
+        <p class="item-credit">Adapted from bioSkills by GPTomics (MIT) and 2 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">power</span><span class="tag">design</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-experimental-design/experimental-design.zip" download="experimental-design.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
@@ -2981,7 +3219,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-gene-regulatory-networks/gene-regulatory-networks.zip" download="gene-regulatory-networks.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="genome-annotation augustus interproscan" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card bio-card" data-tags="genome-annotation augustus interproscan" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -2991,14 +3229,14 @@
             <div class="skill-type">7 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Gene prediction, repeat masking, and functional annotation.</p>
+        <p class="skill-desc">Gene prediction, repeat masking, functional annotation, biosynthetic gene clusters and anti-phage defence systems.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">AUGUSTUS</span><span class="tag">InterProScan</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-genome-annotation/genome-annotation.zip" download="genome-annotation.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="genome-assembly flye hifiasm quast" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card bio-card" data-tags="genome-assembly flye hifiasm quast" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3008,7 +3246,7 @@
             <div class="skill-type">9 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">De novo assembly, polishing, and assembly QC.</p>
+        <p class="skill-desc">De novo assembly of nuclear and organelle genomes, polishing, and assembly QC.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Flye</span><span class="tag">hifiasm</span><span class="tag">QUAST</span></div>
@@ -3066,7 +3304,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-hi-c-analysis/hi-c-analysis.zip" download="hi-c-analysis.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="imaging-mass-cytometry imc steinbock" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="imaging-mass-cytometry imc steinbock" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3076,14 +3314,14 @@
             <div class="skill-type">7 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Single-cell spatial proteomics from IMC and MIBI data.</p>
+        <p class="skill-desc">Multiplexed tissue imaging with antibody panels (IMC, MIBI, CODEX and CyCIF): preprocessing, segmentation, phenotyping, spatial analysis and patient-level tests.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">IMC</span><span class="tag">Steinbock</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-imaging-mass-cytometry/imaging-mass-cytometry.zip" download="imaging-mass-cytometry.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="immunoinformatics netmhc hla" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="immunoinformatics netmhc hla" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3093,7 +3331,7 @@
             <div class="skill-type">6 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">MHC binding, neoantigen prediction, and HLA typing.</p>
+        <p class="skill-desc">MHC class I and II binding, neoantigen prediction, epitope scoring and HLA typing from sequencing data.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">NetMHC</span><span class="tag">HLA</span></div>
@@ -3151,7 +3389,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-machine-learning/machine-learning.zip" download="machine-learning.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="metabolomics xcms metaboanalyst" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="metabolomics xcms metaboanalyst" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3161,14 +3399,14 @@
             <div class="skill-type">9 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Mass-spec metabolite identification, alignment, and quantification.</p>
-        <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="skill-desc">Mass-spec and NMR metabolomics: metabolite identification, alignment and quantification, 1D NMR processing and steady-state 13C flux inference.</p>
+        <p class="item-credit">From bioSkills by GPTomics (MIT) and 2 more, packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">XCMS</span><span class="tag">MetaboAnalyst</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-metabolomics/metabolomics.zip" download="metabolomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="metagenomics kraken2 metaphlan" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="metagenomics kraken2 metaphlan" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3178,7 +3416,7 @@
             <div class="skill-type">8 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Shotgun microbial profiling, assembly, and binning.</p>
+        <p class="skill-desc">Shotgun metagenome profiling and interpretation: host depletion, taxonomic and functional profiling, abundance, resistome and strain tracking, viral contigs, research-only clinical pathogen review and typing from metagenomes. Assembly and binning live in genome-assembly.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Kraken2</span><span class="tag">MetaPhlAn</span></div>
@@ -3202,7 +3440,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-methylation-analysis/methylation-analysis.zip" download="methylation-analysis.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="microbiome qiime2 dada2" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="microbiome qiime2 dada2" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3236,7 +3474,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-multi-omics-integration/multi-omics-integration.zip" download="multi-omics-integration.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="pathway-analysis clusterprofiler gsea" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="pathway-analysis clusterprofiler gsea" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3270,7 +3508,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-phasing-imputation/phasing-imputation.zip" download="phasing-imputation.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="phylogenetics iq-tree beast" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card bio-card" data-tags="phylogenetics iq-tree beast" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3280,14 +3518,14 @@
             <div class="skill-type">8 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Tree construction with IQ-TREE, RAxML, BEAST, and ancestral state.</p>
+        <p class="skill-desc">Tree input and output, distance and maximum-likelihood trees, Bayesian inference, divergence dating and species trees with IQ-TREE, RAxML-NG, MrBayes, BEAST2 and ASTRAL. Ancestral state reconstruction lives in comparative-genomics.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">IQ-TREE</span><span class="tag">BEAST</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-phylogenetics/phylogenetics.zip" download="phylogenetics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="population-genetics plink gwas" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="population-genetics plink gwas" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3297,14 +3535,14 @@
             <div class="skill-type">7 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">GWAS, population structure, LD, and selection scans.</p>
+        <p class="skill-desc">GWAS, population structure, LD, selection scans, a variant PheWAS across biobanks, sequence-level diversity and neutrality statistics, and a research-only reporting gate for polygenic scores.</p>
         <p class="item-credit">Adapted from bioSkills by GPTomics (MIT) and 1 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">PLINK</span><span class="tag">GWAS</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-population-genetics/population-genetics.zip" download="population-genetics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="primer-design primer3 qpcr" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card bio-card" data-tags="primer-design primer3 qpcr" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3321,7 +3559,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-primer-design/primer-design.zip" download="primer-design.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="proteomics maxquant fragpipe" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="proteomics maxquant fragpipe" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3474,7 +3712,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-sequence-manipulation/sequence-manipulation.zip" download="sequence-manipulation.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3484,8 +3722,8 @@
             <div class="skill-type">15 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">scRNA-seq clustering, annotation, trajectory, and integration.</p>
-        <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="skill-desc">scRNA-seq clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.</p>
+        <p class="item-credit">Adapted from bioSkills by GPTomics (MIT) and 3 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Scanpy</span><span class="tag">Seurat</span><span class="tag">scVI</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-single-cell/single-cell.zip" download="single-cell.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
@@ -3508,7 +3746,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-small-rna-seq/small-rna-seq.zip" download="small-rna-seq.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="spatial-transcriptomics visium squidpy" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="spatial-transcriptomics visium squidpy" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3518,14 +3756,14 @@
             <div class="skill-type">12 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Visium, Slide-seq, and high-resolution tissue expression.</p>
-        <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="skill-desc">Visium, Slide-seq, and high-resolution tissue expression, plus targeted panel design and held-out validation of reference mapping.</p>
+        <p class="item-credit">Adapted from bioSkills by GPTomics (MIT) and 1 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Visium</span><span class="tag">Squidpy</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-spatial-transcriptomics/spatial-transcriptomics.zip" download="spatial-transcriptomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="structural-biology alphafold pymol" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="structural-biology alphafold pymol" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3536,7 +3774,7 @@
           </div>
         </div>
         <p class="skill-desc">PDB parsing, AlphaFold, ESMFold, and structure analysis.</p>
-        <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="item-credit">Adapted from bioSkills by GPTomics (MIT) and 3 more.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">AlphaFold</span><span class="tag">PyMOL</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-structural-biology/structural-biology.zip" download="structural-biology.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
@@ -3576,7 +3814,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-tcr-bcr-analysis/tcr-bcr-analysis.zip" download="tcr-bcr-analysis.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="temporal-genomics metacycle jtk_cycle" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="temporal-genomics metacycle jtk_cycle" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3593,7 +3831,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-temporal-genomics/temporal-genomics.zip" download="temporal-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="variant-calling gatk deepvariant manta" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="variant-calling gatk deepvariant manta" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3610,7 +3848,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-variant-calling/variant-calling.zip" download="variant-calling.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="workflow-management snakemake nextflow" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card bio-card" data-tags="workflow-management snakemake nextflow" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3621,13 +3859,13 @@
           </div>
         </div>
         <p class="skill-desc">Snakemake, Nextflow, CWL, WDL pipeline scaffolding.</p>
-        <p class="item-credit">From bioSkills by GPTomics (MIT) and 1 more, packaged for Biorouter by the Baranzini Lab.</p>
+        <p class="item-credit">From bioSkills by GPTomics (MIT) and 3 more, packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Snakemake</span><span class="tag">Nextflow</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-workflow-management/workflow-management.zip" download="workflow-management.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="workflows pipelines end-to-end" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="workflows pipelines end-to-end" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 4c4 4 12 4 16 0M4 8c4 4 12 4 16 0M4 12c4 4 12 4 16 0M4 16c4 4 12 4 16 0M4 20c4 4 12 4 16 0"/></svg>
@@ -3637,7 +3875,7 @@
             <div class="skill-type">41 skills · auto-applied</div>
           </div>
         </div>
-        <p class="skill-desc">Ready-to-run analysis pipelines combining multiple skills.</p>
+        <p class="skill-desc">Orchestration guides that chain several topic bundles into one analysis: genome annotation and assembly, regulatory networks, GWAS, multiome, neoantigens, somatic variants and time courses.</p>
         <p class="item-credit">From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.</p>
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Pipelines</span><span class="tag">End-to-end</span></div>

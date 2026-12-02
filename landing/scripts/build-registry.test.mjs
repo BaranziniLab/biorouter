@@ -1075,8 +1075,8 @@ test('a featured card that reworded its grid twin is refused, naming the field',
   const r = checkWithFeatured((original) =>
     mutateFeatured(
       original,
-      'scRNA-seq clustering, annotation, trajectory, and integration.',
-      'scRNA-seq analysis — QC, clustering, annotation, trajectory, and integration.'
+      'scRNA-seq clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.',
+      'scRNA-seq analysis — QC, clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.'
     )
   );
   assert.equal(r.code, 1, `a reworded featured card must be refused\n${r.both}`);

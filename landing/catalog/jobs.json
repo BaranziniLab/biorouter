@@ -474,6 +474,90 @@
       "why": "first-call gate for dual-use biology: go on, safeguard or stop, and defensive screening of the person's own constructs and orders",
       "owner": "biosecurity-dual-use-screening",
       "planned": null
+    },
+    {
+      "job": "office.email-inbox-triage",
+      "why": "triage mail the person provides and draft replies for them to send, never sending",
+      "owner": "email-inbox-triage",
+      "planned": null
+    },
+    {
+      "job": "devops.cloud-account-hygiene",
+      "why": "review a personal, lab or institutional cloud account for cost, identity and configuration problems from counts and settings, without signing in for the person or changing the account",
+      "owner": "cloud-account-hygiene",
+      "planned": null
+    },
+    {
+      "job": "office.manuscript-typesetting",
+      "why": "typeset a finished manuscript as a journal-styled Word file through BiorOffice",
+      "owner": "manuscript-docx-typesetting",
+      "planned": null
+    },
+    {
+      "job": "office.spreadsheet-qa",
+      "why": "audit a workbook for formula errors, hardcodes, broken links and hidden content before it is shared, and clean a messy table into a new copy",
+      "owner": "spreadsheet-audit",
+      "planned": null
+    },
+    {
+      "job": "writing.latex-typst-build-and-collaboration",
+      "why": "build, check, anonymize, revise and move a LaTeX or Typst manuscript source, and sync it with a collaborator, without changing its claims",
+      "owner": "latex-manuscript-workbench",
+      "planned": null
+    },
+    {
+      "job": "clinical.trial-protocol-drafting",
+      "why": "draft an interventional drug or device trial protocol on the NIH and FDA template while leaving sample size, IRB work and every clinical or regulatory decision to the people and skills that own them",
+      "owner": "clinical-trial-protocol-drafting",
+      "planned": null
+    },
+    {
+      "job": "bio.protein-design-and-binder-validation",
+      "why": "plan-first computational protein design and an independent validation gauntlet for designed binders; in silico passes are not binding",
+      "owner": "protein-design",
+      "planned": null
+    },
+    {
+      "job": "lab.cloning-construct-design",
+      "why": "plan a cloning project, from method choice through fail-closed design checks to verification of the clone",
+      "owner": "cloning-construct-planning",
+      "planned": null
+    },
+    {
+      "job": "clinical.drug-safety-and-regulatory-data",
+      "why": "look up FDA drug safety and regulatory records and screen spontaneous reports for research",
+      "owner": "drug-safety-pharmacovigilance",
+      "planned": null
+    },
+    {
+      "job": "bio.target-and-indication-dossier",
+      "why": "assemble dated target-disease evidence, tractability, safety and indication landscape for a drug target",
+      "owner": "target-and-indication-dossier",
+      "planned": null
+    },
+    {
+      "job": "lab.protocol-sop-writing",
+      "why": "turn a method into a draft bench or computational SOP with markers for anything not supplied",
+      "owner": "lab-protocol-sop-writing",
+      "planned": null
+    },
+    {
+      "job": "documents.pdf-accessibility-remediation",
+      "why": "check and remediate PDF accessibility (tags, reading order, alt text) for posters, papers and course material",
+      "owner": "pdf-accessibility",
+      "planned": null
+    },
+    {
+      "job": "clinical.free-text-deidentification",
+      "why": "remove identifiers from clinical free text without the agent reading it, keeping an optional private key to restore them",
+      "owner": "clinical-text-deidentification",
+      "planned": null
+    },
+    {
+      "job": "git.sensitive-data-hygiene",
+      "why": "keep credentials, patient data and raw data out of git repositories, check a project and its history for credentials, and respond when something was committed or pushed",
+      "owner": "repo-sensitive-data-hygiene",
+      "planned": null
     }
   ]
 }

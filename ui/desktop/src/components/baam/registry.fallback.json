@@ -599,7 +599,7 @@
       "name": "Causal Identification Gates",
       "category": "Core",
       "type": "User-invocable · /causal-identification-gates",
-      "description": "Audits whether RCT, observational, IV, RDD, DiD, synthetic-control, matching, DML, or survival designs support causal language.",
+      "description": "Gates whether an RCT, observational, IV, RDD, DiD, synthetic-control, matching, DML or survival design supports causal language, with per-design checklists, a bias lookup and a recorded pass, caveat or fail.",
       "tags": [
         "Causal",
         "Methods",
@@ -621,7 +621,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-causal-identification-gates/causal-identification-gates.zip",
       "filename": "causal-identification-gates.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "replication-package-audit",
@@ -655,7 +655,7 @@
       "name": "Claim Evidence Integrity",
       "category": "Core",
       "type": "User-invocable · /claim-evidence-integrity",
-      "description": "Verifies that manuscript claims, numbers, citations, figures, and tables are grounded in traceable evidence.",
+      "description": "Verifies that manuscript claims, numbers, citations, figures and tables are grounded in traceable evidence, with one reference verifier that also reports retractions and corrections, a claims ledger and a verify-an-answer mode.",
       "tags": [
         "Claims",
         "Evidence",
@@ -709,7 +709,7 @@
       "name": "Scientific Artifacts",
       "category": "Core",
       "type": "User-invocable · /scientific-artifacts",
-      "description": "Plans and verifies DOCX/PDF/PPTX/XLSX/LaTeX/scientific figure artifacts with source-to-exhibit mapping.",
+      "description": "Plans and verifies DOCX/PDF/PPTX/XLSX/LaTeX/scientific figure artifacts with source-to-exhibit mapping, measured HTML posters, talk assurance, template-matched decks, schematic specs, editable Draw.io reconstruction and offline data reports.",
       "tags": [
         "Documents",
         "Slides",
@@ -840,7 +840,7 @@
       "name": "Neurophysiology Analysis",
       "category": "Core",
       "type": "User-invocable · /neurophysiology-analysis",
-      "description": "Plans biosignal and neural-recording analysis: ECG/EDA/PPG, spike sorting, Neuropixels metadata, and peri-event QC.",
+      "description": "Plans biosignal and neural-recording analysis: ECG/EDA/PPG, spike sorting and curation records, population analysis, voice acoustics, Neuropixels metadata, and peri-event QC.",
       "tags": [
         "Signals",
         "Neural",
@@ -1073,7 +1073,7 @@
       "name": "Physical Science Computing",
       "category": "Core",
       "type": "User-invocable · /physical-science-computing",
-      "description": "Track units and measurement uncertainty with Pint and uncertainties, solve symbolic maths with SymPy, and work with astronomy data in Astropy.",
+      "description": "Track units and measurement uncertainty, solve symbolic maths with SymPy, work with astronomy data in Astropy, run and convergence-check numerical experiments, analyse signals and spectra, and compute in physical optics.",
       "tags": [
         "Physics",
         "Astronomy",
@@ -1098,7 +1098,7 @@
       "name": "Clinical Decision Support Review",
       "category": "Core",
       "type": "User-invocable · /clinical-decision-support-review",
-      "description": "Reviews clinical decision support, treatment plans, and reports for evidence grounding, safety scope, and no-PHI handling.",
+      "description": "Reviews clinical decision support, treatment plans, and reports for evidence grounding, safety scope, and no-PHI handling, and finds and date-checks published clinical practice guidelines with the issuer's own strength and grade.",
       "tags": [
         "Clinical",
         "Safety",
@@ -1599,14 +1599,14 @@
       "name": "Anti-AI Writing",
       "category": "Core",
       "type": "User-invocable · /anti-ai-writing",
-      "description": "A pass/fail checklist for spotting AI writing patterns before generating prose, articles, or essays.",
+      "description": "Finds and removes the stock habits that make prose read as machine-written, in scientific and general writing: inflated importance, hollow verbs, filler transitions, unsourced and over-claimed statements. Works in detect-only or rewrite mode, ranks findings by density, keeps technical senses of common words and honest hedges, and edits a draft with an audit first, equal paragraph structure, a change log and a check that no number, citation or hedge moved. Never aims at a detector and never touches a required AI-use disclosure.",
       "tags": [
         "Writing"
       ],
       "keywords": [],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-anti-ai-writing/anti-ai-writing.zip",
       "filename": "anti-ai-writing.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "ggplot-visualization",
@@ -1725,7 +1725,7 @@
       "name": "Exploratory Data Analysis",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Explore a new scientific dataset before modelling: bounded local profiles of CSV, TSV and JSON files with redaction, optional NumPy, HDF5, FASTA and FASTQ and image-metadata inspection, missingness and leakage audits, outlier and transformation sensitivity, and a written EDA report.",
+      "description": "Explore a new scientific dataset before modelling: bounded local profiles of CSV, TSV and JSON files with redaction, count-only quality screens, a control chart and a base-rate check, a value-free pointer for files too large or untrusted to open, an aggregate-only route for read-only clinical databases, optional NumPy, HDF5, FASTA, FASTQ and image-metadata inspection, missingness and leakage audits, outlier and transformation sensitivity, and a written EDA report.",
       "tags": [
         "Data",
         "EDA",
@@ -1753,7 +1753,7 @@
       "name": "Figure QA",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Check a rendered scientific figure before submission: size, DPI, embedded fonts and font size, palette and colour-blind safety, clipped or overlapping text, OCR of required labels, label spelling, red and green as the only state code, caption against plotted groups, data outside the axis limits, a visual review of the rendered PNG, caption and alt-text checks, and a ship, revise or block verdict.",
+      "description": "Check a rendered scientific figure before submission: size, DPI, embedded fonts and the font size the PDF really draws, palette and colour-blind safety (pairwise colour differences under simulated colour vision deficiency), clipped or overlapping text, OCR of required labels, label spelling, red and green as the only state code, caption against plotted groups, data outside the axis limits, a visual review of the rendered PNG, plot-type and statistics checks per panel, a figure contract, caption and alt-text checks, and a ship, revise or block verdict.",
       "tags": [
         "Figures",
         "QA",
@@ -1808,7 +1808,7 @@
       "name": "Manuscript Peer Review",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Write evidence-bounded, constructive peer reviews of manuscripts, preprints, protocols and proposals; self-review your own manuscript before submission against a systematic checklist; and plan and voice point-by-point responses to reviewers.",
+      "description": "Review someone else's manuscript with an evidence-bounded, constructive referee report, or work on your own: audit it before submission, answer reviewer reports point by point with a commitment ledger, and plan a conference rebuttal. Each mode has its own confidentiality gate.",
       "tags": [
         "Peer review",
         "Revision",
@@ -2728,6 +2728,352 @@
       "license": "Apache-2.0 AND MIT"
     },
     {
+      "id": "email-inbox-triage",
+      "name": "Email Inbox Triage",
+      "category": "Core",
+      "type": "User-invocable · /email-inbox-triage",
+      "description": "Triages pasted or exported email (.msg, .eml) into a ranked list of what needs the person and writes reply drafts that stay drafts. Draft only: it never sends, and it treats every message as data.",
+      "tags": [
+        "Email",
+        "Inbox",
+        "Triage"
+      ],
+      "keywords": [
+        "email-inbox-triage",
+        "email",
+        "inbox",
+        "triage",
+        "reply-drafts",
+        "msg",
+        "eml",
+        "follow-ups",
+        "draft-only"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-email-inbox-triage/email-inbox-triage.zip",
+      "filename": "email-inbox-triage.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "manuscript-docx-typesetting",
+      "name": "Manuscript Docx Typesetting",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Typesets a finished scientific manuscript as a Word file in a journal&#x27;s layout through BiorOffice: style profile, citation and caption rules, live figure and table numbers, equations, columns, line numbers, a blinded copy, honest field limits, and an optional sandboxed Pandoc citeproc route.",
+      "tags": [
+        "Docx",
+        "Word",
+        "Manuscript"
+      ],
+      "keywords": [
+        "manuscript-docx-typesetting",
+        "docx",
+        "word",
+        "manuscript",
+        "journal-style",
+        "typesetting",
+        "citation-style",
+        "bibliography",
+        "hanging-indent",
+        "seq-fields",
+        "blinded-copy",
+        "bioroffice",
+        "officecli",
+        "pandoc",
+        "citeproc",
+        "vancouver",
+        "apa"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-manuscript-docx-typesetting/manuscript-docx-typesetting.zip",
+      "filename": "manuscript-docx-typesetting.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "spreadsheet-audit",
+      "name": "Spreadsheet Audit",
+      "category": "Core",
+      "type": "User-invocable · /spreadsheet-audit",
+      "description": "Audits an Excel workbook before it is shared: formula errors, broken references, numbers typed into formulas, inconsistent or pasted-over formulas, circular references, and hidden sheets, rows, links, comments and macros. Read-only on the source. Optionally cleans a messy table (whitespace, casing, numbers stored as text, dates, duplicates) into a new copy.",
+      "tags": [
+        "Spreadsheet",
+        "Workbook",
+        "Excel"
+      ],
+      "keywords": [
+        "spreadsheet-audit",
+        "spreadsheet",
+        "workbook",
+        "excel",
+        "xlsx",
+        "formula",
+        "audit",
+        "qa",
+        "hidden-content",
+        "clean-data",
+        "duplicates"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-spreadsheet-audit/spreadsheet-audit.zip",
+      "filename": "spreadsheet-audit.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "latex-manuscript-workbench",
+      "name": "LaTeX Manuscript Workbench",
+      "category": "Core",
+      "type": "User-invocable · /latex-manuscript-workbench",
+      "description": "Builds LaTeX and Typst manuscripts in a sandbox, runs a source pre-flight and anonymity sweep, makes latexdiff revisions, syncs with Overleaf without touching your token, and converts LaTeX to Typst.",
+      "tags": [
+        "Latex",
+        "Typst",
+        "Latexmk"
+      ],
+      "keywords": [
+        "latex-manuscript-workbench",
+        "latex",
+        "typst",
+        "latexmk",
+        "overleaf",
+        "latexdiff",
+        "anonymization",
+        "blind-review",
+        "preflight",
+        "bibtex",
+        "manuscript-build",
+        "sandbox"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-latex-manuscript-workbench/latex-manuscript-workbench.zip",
+      "filename": "latex-manuscript-workbench.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "clinical-trial-protocol-drafting",
+      "name": "Clinical Trial Protocol Drafting",
+      "category": "Core",
+      "type": "User-invocable · /clinical-trial-protocol-drafting",
+      "description": "Drafts an interventional drug or device trial protocol section by section on the NIH and FDA template, marks every unknown as TBD, and leaves sample size to clinical-biostatistics and IRB work to human-subjects-research-protocols.",
+      "tags": [
+        "Clinical Trial",
+        "Protocol",
+        "IND"
+      ],
+      "keywords": [
+        "clinical-trial-protocol-drafting",
+        "clinical-trial",
+        "protocol",
+        "ind",
+        "ide",
+        "nih-fda-template",
+        "interventional",
+        "phase-2",
+        "phase-3",
+        "drug",
+        "device"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-trial-protocol-drafting/clinical-trial-protocol-drafting.zip",
+      "filename": "clinical-trial-protocol-drafting.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "protein-design",
+      "name": "Protein Design",
+      "category": "Core",
+      "type": "User-invocable · /protein-design",
+      "description": "Plan computational protein design before any run, choose between RFdiffusion with the ProteinMPNN family and BoltzGen, then test designed binders with an independent re-prediction gauntlet, controls, a developability profile and an honest dossier. In silico passes are not binding. Gated by biosecurity screening; research use only.",
+      "tags": [
+        "Binder Design",
+        "Rfdiffusion",
+        "Proteinmpnn"
+      ],
+      "keywords": [
+        "protein-design",
+        "binder-design",
+        "rfdiffusion",
+        "proteinmpnn",
+        "ligandmpnn",
+        "boltzgen",
+        "binder-validation",
+        "developability",
+        "design-plan",
+        "in-silico-validation"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-protein-design/protein-design.zip",
+      "filename": "protein-design.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "cloning-construct-planning",
+      "name": "Cloning Construct Planning",
+      "category": "Core",
+      "type": "User-invocable · /cloning-construct-planning",
+      "description": "Plans a cloning project from idea to verified clone: restriction, Golden Gate or Gibson, fail-closed site and overhang checks, condition-matched ligation fidelity, primer and sequencing plans, bench parameters and a three-state clone verdict. Details of primers and enzymes stay in their bundles. Research planning only.",
+      "tags": [
+        "Cloning",
+        "Golden Gate",
+        "Gibson Assembly"
+      ],
+      "keywords": [
+        "cloning-construct-planning",
+        "cloning",
+        "golden-gate",
+        "gibson-assembly",
+        "restriction-cloning",
+        "overhang-fidelity",
+        "construct-design",
+        "sanger-verification",
+        "plasmid",
+        "primers",
+        "fail-closed"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-cloning-construct-planning/cloning-construct-planning.zip",
+      "filename": "cloning-construct-planning.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "drug-safety-pharmacovigilance",
+      "name": "Drug Safety and Pharmacovigilance",
+      "category": "Core",
+      "type": "User-invocable · /drug-safety-pharmacovigilance",
+      "description": "Research lookups of FDA drug safety and regulatory records through the BioMCP extension&#x27;s openFDA tools (FAERS reports, label sections and boxed warnings by set id and date, recalls, shortages, approvals), openFDA query discipline, and a local script for the 2x2 table with PRR, ROR with its interval, the information component and EBGM. A signal is a hypothesis for review, never a risk, and never advice for a patient.",
+      "tags": [
+        "Pharmacovigilance",
+        "FAERS",
+        "Openfda"
+      ],
+      "keywords": [
+        "drug-safety-pharmacovigilance",
+        "pharmacovigilance",
+        "faers",
+        "openfda",
+        "adverse-event",
+        "disproportionality",
+        "prr",
+        "ror",
+        "information-component",
+        "ebgm",
+        "boxed-warning",
+        "drug-label",
+        "recall",
+        "drug-shortage"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-drug-safety-pharmacovigilance/drug-safety-pharmacovigilance.zip",
+      "filename": "drug-safety-pharmacovigilance.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "target-and-indication-dossier",
+      "name": "Target and Indication Dossier",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Builds a dated, sourced dossier on a drug target and its diseases: Open Targets evidence by datatype and source, locus-to-gene support, tractability, curated safety liabilities, clinical candidates, and the trial, approval and unmet-need landscape from primary registries. Research support only.",
+      "tags": [
+        "Drug Target",
+        "Target Disease Evidence",
+        "Open Targets"
+      ],
+      "keywords": [
+        "target-and-indication-dossier",
+        "drug-target",
+        "target-disease-evidence",
+        "open-targets",
+        "tractability",
+        "safety-liabilities",
+        "indication-landscape",
+        "clinical-candidates",
+        "l2g"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-target-and-indication-dossier/target-and-indication-dossier.zip",
+      "filename": "target-and-indication-dossier.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "lab-protocol-sop-writing",
+      "name": "Lab Protocol and SOP Writing",
+      "category": "Core",
+      "type": "User-invocable · /lab-protocol-sop-writing",
+      "description": "Turn a method the person already has into a draft bench or computational SOP: a fixed section skeleton with a step table, [ASSUMED] and [NEEDS INPUT] markers so nothing invented reads as fact, unit and calculation checks, safety lines that point to the institution&#x27;s EHS office and biosafety committee, coded identifiers only, no secrets, and an offline draft linter. Adds no hazardous detail beyond the person&#x27;s documented method and is never a validation.",
+      "tags": [
+        "SOP",
+        "Protocol",
+        "Standard Operating Procedure"
+      ],
+      "keywords": [
+        "lab-protocol-sop-writing",
+        "sop",
+        "protocol",
+        "standard-operating-procedure",
+        "bench-protocol",
+        "computational-sop",
+        "step-table",
+        "assumed",
+        "needs-input",
+        "safety-and-ppe",
+        "materials-and-equipment",
+        "troubleshooting",
+        "data-recording",
+        "revision-history"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-lab-protocol-sop-writing/lab-protocol-sop-writing.zip",
+      "filename": "lab-protocol-sop-writing.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "pdf-accessibility",
+      "name": "PDF Accessibility",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Checks a PDF for accessibility problems (title, language, tags, heading levels, figure alt text, table headers, link text, fonts, scanned pages) with a read-only audit, and writes a corrected copy with a title, a language and alt text on figures the file already tags, confirmed by reading it back. Does not tag untagged files or certify conformance.",
+      "tags": [
+        "PDF",
+        "Accessibility",
+        "Alt Text"
+      ],
+      "keywords": [
+        "pdf-accessibility",
+        "pdf",
+        "accessibility",
+        "alt-text",
+        "tagged-pdf",
+        "pdf-ua",
+        "wcag",
+        "section-508",
+        "ada",
+        "screen-reader",
+        "posters",
+        "course-material"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-pdf-accessibility/pdf-accessibility.zip",
+      "filename": "pdf-accessibility.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "clinical-text-deidentification",
+      "name": "Clinical Text De-identification",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Replaces identifiers in clinical free text (notes, letters, reports, transcripts) with typed placeholders using a local script the agent never reads through, with an optional private key to restore them. Not certified de-identification.",
+      "tags": [
+        "Deidentification",
+        "De Identification",
+        "Phi"
+      ],
+      "keywords": [
+        "clinical-text-deidentification",
+        "deidentification",
+        "de-identification",
+        "phi",
+        "free-text",
+        "clinical-notes",
+        "transcripts",
+        "pseudonymization",
+        "placeholders",
+        "privacy",
+        "hipaa",
+        "re-identification-risk"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-text-deidentification/clinical-text-deidentification.zip",
+      "filename": "clinical-text-deidentification.zip",
+      "license": "Apache-2.0"
+    },
+    {
       "id": "code-review",
       "name": "Code Review",
       "category": "Developer",
@@ -2921,7 +3267,7 @@
       "name": "Julia Development",
       "category": "Developer",
       "type": "12 skills · auto-applied",
-      "description": "Develop and maintain Julia packages: profile slow code headlessly, read docs at the project's exact versions with jldocs, and freshen a package step by step (Aqua, ExplicitImports, API review and its implementation, generic indexing, coverage, docstrings, docs).",
+      "description": "Develop and maintain Julia packages: profile slow code headlessly, read docs at the project's exact versions with jldocs, review a package's design, API and implementation with written plans, and freshen a package step by step (Aqua, ExplicitImports, API review and its implementation, generic indexing, coverage, docstrings, docs).",
       "tags": [
         "Julia",
         "Packages",
@@ -2951,7 +3297,7 @@
       "name": "R Package Development",
       "category": "Developer",
       "type": "8 skills · auto-applied",
-      "description": "Build, test, document and release R packages: devtools, roxygen2 and testthat 3 workflow, cli messages, lifecycle deprecations, CRAN's extra checks, Bioconductor packages and BiocCheck, mirai for async and parallel code, and rlang tidy evaluation and conditions.",
+      "description": "Build, test, document and release R packages: devtools, roxygen2 and testthat 3 workflow, cli messages, lifecycle deprecations, CRAN's extra checks and live CRAN status, release checklists, Bioconductor packages and BiocCheck, mirai for async and parallel code, and rlang tidy evaluation and conditions.",
       "tags": [
         "R",
         "Packages",
@@ -3007,7 +3353,7 @@
       "name": "Scientific Python Development",
       "category": "Developer",
       "type": "5 skills · auto-applied",
-      "description": "Package, test and document scientific Python projects the Scientific Python way: pyproject.toml and src layout with Hatchling, pytest with numerical assertions and Hypothesis, ruff, mypy and pre-commit, Sphinx or MkDocs docs with NumPy docstrings, and pixi environments.",
+      "description": "Package, test, release and document scientific Python projects the Scientific Python way: pyproject.toml and src layout with Hatchling, pytest with numerical assertions, Hypothesis and fast reliable tests, ruff, mypy and pre-commit, Sphinx or MkDocs docs with NumPy docstrings, pixi environments, releases with a changelog, compatibility tiers and CITATION.cff, agent-readable command-line output, and a free-name checklist.",
       "tags": [
         "Python",
         "Packaging",
@@ -3116,6 +3462,63 @@
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-security-threat-model/security-threat-model.zip",
       "filename": "security-threat-model.zip",
       "license": "Apache-2.0"
+    },
+    {
+      "id": "cloud-account-hygiene",
+      "name": "Cloud Account Hygiene",
+      "category": "Developer",
+      "type": "User-invocable · /cloud-account-hygiene",
+      "description": "Advisory cost, identity and configuration hygiene for AWS, Azure and Google Cloud accounts. The person signs in and runs every command; answers are counts and settings, with a never-run list for credential and content reads.",
+      "tags": [
+        "Aws",
+        "Azure",
+        "Google Cloud"
+      ],
+      "keywords": [
+        "cloud-account-hygiene",
+        "aws",
+        "azure",
+        "google-cloud",
+        "cloud-cost",
+        "iam",
+        "least-privilege",
+        "budgets",
+        "public-access"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-cloud-account-hygiene/cloud-account-hygiene.zip",
+      "filename": "cloud-account-hygiene.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "repo-sensitive-data-hygiene",
+      "name": "Repository Sensitive-Data Hygiene",
+      "category": "Developer",
+      "type": "Auto-applied",
+      "description": "Keeps credentials, patient data and raw data out of git repositories and responds when they got in: prevention, a stdlib credentials check for a project folder and its history that never prints a value, and incident response (rotate first, rewrite history, coordinated force-push, privacy office for PHI).",
+      "tags": [
+        "Secrets",
+        "Credentials",
+        "Api Key"
+      ],
+      "keywords": [
+        "repo-sensitive-data-hygiene",
+        "secrets",
+        "credentials",
+        "api-key",
+        "token",
+        "phi",
+        "git-history",
+        "filter-repo",
+        "gitignore",
+        "nbstripout",
+        "leak",
+        "incident-response",
+        "push-protection",
+        "check-secrets"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-repo-sensitive-data-hygiene/repo-sensitive-data-hygiene.zip",
+      "filename": "repo-sensitive-data-hygiene.zip",
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "alignment",
@@ -3227,7 +3630,7 @@
       "name": "Chemoinformatics",
       "category": "Biomedical",
       "type": "20 skills · auto-applied",
-      "description": "Molecular structure handling, descriptors, and drug-discovery utilities.",
+      "description": "Molecular structure handling, descriptors, docking and pose reading, screen analysis, target assessment, retrosynthesis route review, step evidence review, drug-discovery utilities and a fail-closed lookup of KEGG-listed drug-drug interaction pairs.",
       "tags": [
         "RDKit",
         "SMILES"
@@ -3287,7 +3690,7 @@
       "name": "Clinical Databases",
       "category": "Biomedical",
       "type": "12 skills · auto-applied",
-      "description": "ClinVar, OMIM, COSMIC, gnomAD, and phenotype DB queries.",
+      "description": "Variant lookups in ClinVar, dbSNP, gnomAD and MyVariant, with clinical interpretation through ACMG/AMP classification, trio variant prioritization and pharmacogenomics.",
       "tags": [
         "ClinVar",
         "OMIM",
@@ -3486,7 +3889,7 @@
       "name": "Epitranscriptomics",
       "category": "Biomedical",
       "type": "5 skills · auto-applied",
-      "description": "m6A and other RNA modification detection from sequencing.",
+      "description": "m6A analysis from MeRIP-seq and nanopore direct RNA, plus A-to-I editing and non-m6A nanopore modifications: preprocessing, peak calling, differential methylation and visualization.",
       "tags": [
         "m6A",
         "RNA mods"
@@ -3506,7 +3909,7 @@
       "name": "Experimental Design",
       "category": "Biomedical",
       "type": "5 skills · auto-applied",
-      "description": "Power analysis and sample-size calculation for omics studies.",
+      "description": "Design experiments: randomization and blocking, batch design, power and sample size, multiple-testing control, DOE matrices and allocation schedules, prospective plans, next-experiment planning and an ablation register.",
       "tags": [
         "power",
         "design"
@@ -3582,7 +3985,7 @@
       "name": "Genome Annotation",
       "category": "Biomedical",
       "type": "7 skills · auto-applied",
-      "description": "Gene prediction, repeat masking, and functional annotation.",
+      "description": "Gene prediction, repeat masking, functional annotation, biosynthetic gene clusters and anti-phage defence systems.",
       "tags": [
         "AUGUSTUS",
         "InterProScan"
@@ -3601,7 +4004,7 @@
       "name": "Genome Assembly",
       "category": "Biomedical",
       "type": "9 skills · auto-applied",
-      "description": "De novo assembly, polishing, and assembly QC.",
+      "description": "De novo assembly of nuclear and organelle genomes, polishing, and assembly QC.",
       "tags": [
         "Flye",
         "hifiasm",
@@ -3679,7 +4082,7 @@
       "name": "Imaging Mass Cytometry",
       "category": "Biomedical",
       "type": "7 skills · auto-applied",
-      "description": "Single-cell spatial proteomics from IMC and MIBI data.",
+      "description": "Multiplexed tissue imaging with antibody panels (IMC, MIBI, CODEX and CyCIF): preprocessing, segmentation, phenotyping, spatial analysis and patient-level tests.",
       "tags": [
         "IMC",
         "Steinbock"
@@ -3698,7 +4101,7 @@
       "name": "Immunoinformatics",
       "category": "Biomedical",
       "type": "6 skills · auto-applied",
-      "description": "MHC binding, neoantigen prediction, and HLA typing.",
+      "description": "MHC class I and II binding, neoantigen prediction, epitope scoring and HLA typing from sequencing data.",
       "tags": [
         "NetMHC",
         "HLA"
@@ -3776,7 +4179,7 @@
       "name": "Metabolomics",
       "category": "Biomedical",
       "type": "9 skills · auto-applied",
-      "description": "Mass-spec metabolite identification, alignment, and quantification.",
+      "description": "Mass-spec and NMR metabolomics: metabolite identification, alignment and quantification, 1D NMR processing and steady-state 13C flux inference.",
       "tags": [
         "XCMS",
         "MetaboAnalyst"
@@ -3795,7 +4198,7 @@
       "name": "Metagenomics",
       "category": "Biomedical",
       "type": "8 skills · auto-applied",
-      "description": "Shotgun microbial profiling, assembly, and binning.",
+      "description": "Shotgun metagenome profiling and interpretation: host depletion, taxonomic and functional profiling, abundance, resistome and strain tracking, viral contigs, research-only clinical pathogen review and typing from metagenomes. Assembly and binning live in genome-assembly.",
       "tags": [
         "Kraken2",
         "MetaPhlAn"
@@ -3909,7 +4312,7 @@
       "name": "Phylogenetics",
       "category": "Biomedical",
       "type": "8 skills · auto-applied",
-      "description": "Tree construction with IQ-TREE, RAxML, BEAST, and ancestral state.",
+      "description": "Tree input and output, distance and maximum-likelihood trees, Bayesian inference, divergence dating and species trees with IQ-TREE, RAxML-NG, MrBayes, BEAST2 and ASTRAL. Ancestral state reconstruction lives in comparative-genomics.",
       "tags": [
         "IQ-TREE",
         "BEAST"
@@ -3928,7 +4331,7 @@
       "name": "Population Genetics",
       "category": "Biomedical",
       "type": "7 skills · auto-applied",
-      "description": "GWAS, population structure, LD, and selection scans.",
+      "description": "GWAS, population structure, LD, selection scans, a variant PheWAS across biobanks, sequence-level diversity and neutrality statistics, and a research-only reporting gate for polygenic scores.",
       "tags": [
         "PLINK",
         "GWAS"
@@ -4139,7 +4542,7 @@
       "name": "Single-cell",
       "category": "Biomedical",
       "type": "15 skills · auto-applied",
-      "description": "scRNA-seq clustering, annotation, trajectory, and integration.",
+      "description": "scRNA-seq clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.",
       "tags": [
         "Scanpy",
         "Seurat",
@@ -4179,7 +4582,7 @@
       "name": "Spatial Transcriptomics",
       "category": "Biomedical",
       "type": "12 skills · auto-applied",
-      "description": "Visium, Slide-seq, and high-resolution tissue expression.",
+      "description": "Visium, Slide-seq, and high-resolution tissue expression, plus targeted panel design and held-out validation of reference mapping.",
       "tags": [
         "Visium",
         "Squidpy"
@@ -4315,7 +4718,7 @@
       "name": "Analysis Pipelines",
       "category": "Biomedical",
       "type": "41 skills · auto-applied",
-      "description": "Ready-to-run analysis pipelines combining multiple skills.",
+      "description": "Orchestration guides that chain several topic bundles into one analysis: genome annotation and assembly, regulatory networks, GWAS, multiome, neoantigens, somatic variants and time courses.",
       "tags": [
         "Pipelines",
         "End-to-end"
