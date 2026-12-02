@@ -77,6 +77,22 @@ export function parseFileLink(value: string): FileLinkLocation | null {
   return { path };
 }
 
+/** A resource names one local file, with no navigation or URL normalization. */
+export function parseLocalFileResourceUri(uri: string): string | null {
+  const rawPath = /^file:\/\/(?:localhost)?(\/[^?#\\]+)$/i.exec(uri)?.[1];
+  if (!rawPath || rawPath.startsWith('//') || hasControlCharacter(uri)) return null;
+  try {
+    if (new URL(uri).pathname !== rawPath || /%(?:2f|5c)/i.test(rawPath)) return null;
+    decodeURIComponent(rawPath);
+  } catch {
+    return null;
+  }
+  const parsed = parseFileLink(uri);
+  return parsed && parsed.line === undefined && isAbsoluteFilePath(parsed.path)
+    ? parsed.path
+    : null;
+}
+
 /** Resolve filesystem text, not URL syntax. Absolute identities are untouched. */
 export function resolveLocalFilePath(path: string, workingDir?: string): string | null {
   if (!path || hasControlCharacter(path)) return null;
