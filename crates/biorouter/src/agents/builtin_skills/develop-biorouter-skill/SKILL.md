@@ -67,7 +67,8 @@ expensive thing on demand:
    lean, because it competes with the live conversation for context.
 3. **Supporting files (loaded as needed).** Files next to `SKILL.md` are listed
    when the skill loads; the agent reads or executes them only when required, so
-   they cost nothing until used.
+   they cost nothing until used. When checking a package, consult
+   [.biorouter-shipped/supporting-files.md](.biorouter-shipped/supporting-files.md).
 
 **Implication:** put the trigger logic in the `description`, the core procedure
 in the body, and bulky reference material / large examples / scripts in

@@ -211,6 +211,15 @@ metadata.curated_by), in the words the BAAM page uses; the others are
 in-house, "Made by the Baranzini Lab (Wanjun Gu, UCSF).".
 
 
+Supporting files checklist, in develop-biorouter-skill
+------------------------------------------------------
+  Origin:    Biorouter source, builtin_skills/develop-biorouter-skill/
+             references/supporting-files.md
+  Author:    Made by the Baranzini Lab (Wanjun Gu, UCSF).
+  Curation:  Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.
+  Copyright: Baranzini Lab, University of California, San Francisco
+  Licence:   Apache License 2.0 (LICENSE)
+
 skill-creator, in develop-biorouter-skill
 -----------------------------------------
   Used for:  the evaluation loop and the description optimization in the

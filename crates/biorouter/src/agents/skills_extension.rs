@@ -21,6 +21,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+#[path = "builtin_skills/assets.rs"]
+mod builtin_skill_assets;
+
 pub static EXTENSION_NAME: &str = "skills";
 
 /// One sentence per callable Skills operation, keyed by its tool name.
@@ -702,6 +705,7 @@ pub async fn workflow_skill_instructions(
         let skill = skills
             .get(name)
             .ok_or_else(|| missing_workflow_skill(name))?;
+        SkillsClient::verified_shipped_assets(skill)?;
 
         if !rendered.is_empty() {
             rendered.push_str("\n\n");
@@ -1301,6 +1305,8 @@ impl SkillsClient {
             }
         }
 
+        builtin_skill_assets::seed(skills_dir);
+
         if wrote || migrated {
             // ⚠ Not left to the mtime check. Creating `<bundle>/<child>/` bumps
             // the BUNDLE's mtime, not the root's, and mtime has one-second
@@ -1350,8 +1356,22 @@ impl SkillsClient {
                 // Both copies present, which only a hand-assembled tree
                 // produces. The bundled one wins; take anything the flat one
                 // has that it lacks before dropping the duplicate.
-                Self::rescue_supporting_files(&flat, &target);
-                match std::fs::remove_dir_all(&flat) {
+                if let Err(error) = Self::rescue_supporting_files(&flat, &target) {
+                    tracing::warn!(
+                        "failed to move supporting files from {}: {error}",
+                        flat.display()
+                    );
+                    continue;
+                }
+                let remove_duplicate = || -> std::io::Result<()> {
+                    match std::fs::remove_file(flat.join("SKILL.md")) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                    std::fs::remove_dir(&flat)
+                };
+                match remove_duplicate() {
                     Ok(()) => {
                         tracing::info!("removed duplicate skill at {}", flat.display());
                         moved = true;
@@ -1378,31 +1398,23 @@ impl SkillsClient {
         moved
     }
 
-    /// Move every file beside a `SKILL.md` from `from` into `to`, skipping any
-    /// the destination already has. Best-effort: a file that cannot be moved is
-    /// logged and left where it is, so the caller's `remove_dir_all` is the
-    /// only thing that can lose it — which is why the caller only reaches this
-    /// on the branch where a bundled copy already exists.
-    fn rescue_supporting_files(from: &Path, to: &Path) {
-        let Ok(entries) = std::fs::read_dir(from) else {
-            return;
-        };
-        for entry in entries.flatten() {
+    /// Only remove the duplicate after every supporting file has moved.
+    fn rescue_supporting_files(from: &Path, to: &Path) -> Result<()> {
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
             let name = entry.file_name();
             if name == "SKILL.md" {
                 continue;
             }
             let destination = to.join(&name);
-            if destination.exists() {
-                continue;
+            match std::fs::symlink_metadata(&destination) {
+                Ok(_) => anyhow::bail!("{} already exists", destination.display()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
             }
-            if let Err(e) = std::fs::rename(entry.path(), &destination) {
-                tracing::warn!(
-                    "failed to carry {} into the knowledge bundle: {e}",
-                    entry.path().display()
-                );
-            }
+            std::fs::rename(entry.path(), destination)?;
         }
+        Ok(())
     }
 
     /// Every directory skills are discovered under, in override order (later
@@ -1519,6 +1531,28 @@ impl SkillsClient {
             }),
             _ => Err(anyhow::anyhow!("Invalid frontmatter format")),
         }
+    }
+
+    fn verified_shipped_assets(skill: &Skill) -> Result<Option<Vec<PathBuf>>> {
+        if skill.source_root != skills_root(&Paths::config_dir()) {
+            return Ok(None);
+        }
+        builtin_skill_assets::verify(
+            &skill.source_root,
+            &skill.directory,
+            skill.bundle_name.as_deref(),
+            &skill.metadata.name,
+        )
+    }
+
+    fn checked_supporting_files(skill: &Skill) -> Result<Vec<PathBuf>> {
+        let mut files = skill.supporting_files.clone();
+        if let Some(verified) = Self::verified_shipped_assets(skill)? {
+            let managed_dir = skill.directory.join(builtin_skill_assets::DIRECTORY);
+            files.retain(|path| !path.starts_with(&managed_dir));
+            files.extend(verified);
+        }
+        Ok(files)
     }
 
     fn find_supporting_files(directory: &Path, skill_file: &Path) -> Result<Vec<PathBuf>> {
@@ -2664,13 +2698,16 @@ impl SkillsClient {
             ));
         }
 
-        if !skill.supporting_files.is_empty() {
+        let supporting_files = Self::checked_supporting_files(skill).map_err(|error| {
+            format!("Could not verify supporting files for '{skill_name}': {error}")
+        })?;
+        if !supporting_files.is_empty() {
             response.push_str(&format!(
                 "## Supporting Files\n\nSkill directory: {}\n\n",
                 skill.directory.display()
             ));
             response.push_str("The following supporting files are available:\n");
-            for file in &skill.supporting_files {
+            for file in &supporting_files {
                 if let Ok(relative) = file.strip_prefix(&skill.directory) {
                     response.push_str(&format!("- {}\n", relative.display()));
                 }
@@ -6513,6 +6550,31 @@ Working dir biorouter content
             .1;
         assert_eq!(fs::read_to_string(moved.join("SKILL.md")).unwrap(), shipped);
         assert!(!flat.exists());
+    }
+
+    #[test]
+    fn duplicate_knowledge_migration_preserves_conflicting_user_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let skills_dir = temp_dir.path().join("skills");
+        let flat = skills_dir.join("knowledge-lint");
+        let bundled = knowledge_bundle_dir(&skills_dir).join("knowledge-lint");
+        fs::create_dir_all(&flat).unwrap();
+        fs::create_dir_all(&bundled).unwrap();
+        fs::write(flat.join("SKILL.md"), "old").unwrap();
+        fs::write(flat.join("reference.md"), "flat notes").unwrap();
+        fs::write(bundled.join("reference.md"), "bundled notes").unwrap();
+
+        SkillsClient::ensure_builtin_skills(&skills_dir);
+
+        assert_eq!(fs::read_to_string(flat.join("SKILL.md")).unwrap(), "old");
+        assert_eq!(
+            fs::read_to_string(flat.join("reference.md")).unwrap(),
+            "flat notes"
+        );
+        assert_eq!(
+            fs::read_to_string(bundled.join("reference.md")).unwrap(),
+            "bundled notes"
+        );
     }
 
     #[test]
