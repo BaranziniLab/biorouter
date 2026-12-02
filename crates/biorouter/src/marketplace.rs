@@ -224,6 +224,19 @@ impl MarketplaceCatalog {
         Ok(entry)
     }
 
+    pub(crate) fn matches_extension_receipt(&self, recorded: &str, registry_id: &str) -> bool {
+        use crate::config::extension_renames::old_keys;
+        use crate::privacy::provenance::registry_id_matches;
+
+        // An exact row takes precedence over a rename or a legacy version suffix.
+        if self.extensions.contains_key(recorded) {
+            return recorded == registry_id;
+        }
+        registry_id_matches(recorded, registry_id)
+            || old_keys(registry_id)
+                .any(|old| !self.extensions.contains_key(old) && registry_id_matches(recorded, old))
+    }
+
     pub fn resolve_skill_for_install(
         &self,
         id: &str,
@@ -853,6 +866,26 @@ mod tests {
         let skill = catalog.resolve_skill_for_install("fixture-skill").unwrap();
         assert_eq!(skill.registry_id, "fixture-skill");
         assert!(skill.download_url.path().ends_with("fixture-skill.zip"));
+    }
+
+    #[test]
+    fn retired_receipts_match_the_current_row_unless_the_catalog_lists_them_separately() {
+        let mut catalog = MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).unwrap();
+        assert!(catalog.matches_extension_receipt("spokeagent", "spoke"));
+        assert!(catalog.matches_extension_receipt("spokeagent-0.4.1", "spoke"));
+        assert!(!catalog.matches_extension_receipt("spokeagent-nightly", "spoke"));
+
+        let mut old = catalog.extensions["spoke"].clone();
+        old.registry_id = "spokeagent".to_owned();
+        old.privacy = ProviderTier::Private;
+        catalog.extensions.insert(old.registry_id.clone(), old);
+
+        assert!(catalog
+            .resolve_extension_for_install("spokeagent", ProviderTier::Public)
+            .is_err());
+        assert!(!catalog.matches_extension_receipt("spokeagent", "spoke"));
+        assert!(!catalog.matches_extension_receipt("spokeagent-0.4.1", "spoke"));
+        assert!(catalog.matches_extension_receipt("spokeagent-0.4.1", "spokeagent"));
     }
 
     #[test]

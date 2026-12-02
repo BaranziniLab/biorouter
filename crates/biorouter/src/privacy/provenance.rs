@@ -334,7 +334,13 @@ pub fn registry_ids_for(keys: &[String], referenced_paths: &[String]) -> Vec<Str
 pub fn marketplace_installs_for_registry_id(
     registry_id: &str,
 ) -> Vec<MarketplaceInstallProvenance> {
-    marketplace_installs_in_store(&cached_store_at(&provenance_path()), registry_id)
+    marketplace_installs_matching(|recorded| registry_id_matches(recorded, registry_id))
+}
+
+pub(crate) fn marketplace_installs_matching(
+    matches_registry_id: impl Fn(&str) -> bool,
+) -> Vec<MarketplaceInstallProvenance> {
+    marketplace_installs_in_store(&cached_store_at(&provenance_path()), matches_registry_id)
 }
 
 /// Does a RECORDED registry id name the same entry as `wanted`?
@@ -368,13 +374,13 @@ pub fn registry_id_matches(recorded: &str, wanted: &str) -> bool {
 
 fn marketplace_installs_in_store(
     store: &Store,
-    registry_id: &str,
+    matches_registry_id: impl Fn(&str) -> bool,
 ) -> Vec<MarketplaceInstallProvenance> {
     let mut installs = store
         .extensions
         .iter()
         .filter_map(|(config_key, record)| {
-            if !registry_id_matches(&record.registry_id, registry_id) {
+            if !matches_registry_id(&record.registry_id) {
                 return None;
             }
             Some(MarketplaceInstallProvenance {
@@ -1162,7 +1168,10 @@ mod tests {
         );
 
         assert_eq!(
-            marketplace_installs_in_store(&store, "fixture-agent"),
+            marketplace_installs_in_store(&store, |recorded| registry_id_matches(
+                recorded,
+                "fixture-agent"
+            )),
             vec![MarketplaceInstallProvenance {
                 config_key: "complete".to_owned(),
                 install_id: None,
@@ -1171,7 +1180,13 @@ mod tests {
                 source_url: "https://github.com/example/fixture-agent.brxt".to_owned(),
             }]
         );
-        assert!(marketplace_installs_in_store(&store, "FIXTURE-AGENT").is_empty());
+        assert!(
+            marketplace_installs_in_store(&store, |recorded| registry_id_matches(
+                recorded,
+                "FIXTURE-AGENT"
+            ))
+            .is_empty()
+        );
     }
 
     #[test]
@@ -1202,9 +1217,11 @@ mod tests {
         assert!(!remove_marketplace_install_provenance_at(&path, &expected).unwrap());
         assert!(read_store_at(&path).extensions.contains_key("fixture"));
 
-        let current = marketplace_installs_in_store(&read_store_at(&path), "fixture-agent")
-            .pop()
-            .unwrap();
+        let current = marketplace_installs_in_store(&read_store_at(&path), |recorded| {
+            registry_id_matches(recorded, "fixture-agent")
+        })
+        .pop()
+        .unwrap();
         assert!(remove_marketplace_install_provenance_at(&path, &current).unwrap());
         assert!(read_store_at(&path).extensions.is_empty());
     }
@@ -1595,10 +1612,12 @@ mod tests {
         record_at(&path, "alpha", marketplace_record(3)).unwrap();
         record_at(&path, "gamma", marketplace_record(4)).unwrap();
 
-        let victim = marketplace_installs_in_store(&read_store_at(&path), "fixture-agent")
-            .into_iter()
-            .find(|install| install.config_key == "gamma")
-            .expect("the gamma install");
+        let victim = marketplace_installs_in_store(&read_store_at(&path), |recorded| {
+            registry_id_matches(recorded, "fixture-agent")
+        })
+        .into_iter()
+        .find(|install| install.config_key == "gamma")
+        .expect("the gamma install");
         assert!(remove_marketplace_install_provenance_at(&path, &victim).unwrap());
 
         let before = read_store_at(&path);
@@ -1634,9 +1653,11 @@ mod tests {
         let path = dir.path().join(PROVENANCE_FILE);
 
         record_at(&path, "fixture", marketplace_record(1)).unwrap();
-        let install = marketplace_installs_in_store(&read_store_at(&path), "fixture-agent")
-            .pop()
-            .expect("the install");
+        let install = marketplace_installs_in_store(&read_store_at(&path), |recorded| {
+            registry_id_matches(recorded, "fixture-agent")
+        })
+        .pop()
+        .expect("the install");
         assert!(remove_marketplace_install_provenance_at(&path, &install).unwrap());
         assert!(!read_store_at(&path).extensions.contains_key("fixture"));
 
@@ -1688,7 +1709,11 @@ mod tests {
         .unwrap();
         let stored = read_store_at(&path).extensions["fixture"].clone();
         assert!(
-            marketplace_installs_in_store(&read_store_at(&path), "fixture-agent").is_empty(),
+            marketplace_installs_in_store(&read_store_at(&path), |recorded| registry_id_matches(
+                recorded,
+                "fixture-agent"
+            ))
+            .is_empty(),
             "the narrower tombstone must be unable to name this record, or the fixture \
              is not the case under test"
         );
@@ -1762,9 +1787,11 @@ mod tests {
             )
             .unwrap();
         }
-        let victim = marketplace_installs_in_store(&read_store_at(&path), "fixture-agent")
-            .pop()
-            .expect("an install to delete");
+        let victim = marketplace_installs_in_store(&read_store_at(&path), |recorded| {
+            registry_id_matches(recorded, "fixture-agent")
+        })
+        .pop()
+        .expect("an install to delete");
         assert!(remove_marketplace_install_provenance_at(&path, &victim).unwrap());
 
         let before = mutation_files(&path).len();
