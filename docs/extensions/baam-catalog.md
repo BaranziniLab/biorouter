@@ -77,6 +77,10 @@ The shared rules are in `landing/scripts/lib/catalog-rules.mjs`, a verbatim copy
 
 The Frontend workflow and `just check-registry` run the check and its tests, and `node --test landing/scripts/credits.test.mjs`, which also holds the committed page to what `write-credits.mjs` writes; the landing deploy runs them with `--remote` before it publishes. The Frontend workflow, `just check-shelf` and the landing deploy also run `node --test landing/scripts/baam-credits.browser.test.mjs`, which reads every card's credit line, the curator lines and an opened Provenance and credits row in Chromium.
 
+## Offline remote-entry metadata
+
+An inactive extension row can carry a `remote_entry` declaration for review. Give it a bare lowercase DNS hostname in `host`, an absolute canonical `path`, and a nonempty `available_tools` object keyed by exact tool names. Each tool needs a Biorouter-authored `description`, a `risk` of `low`, `medium` or `high`, and a lowercase `schema_sha256` digest. The checker validates these fields offline. Active rows and registry entries with a remote declaration fail the catalog check until reviewed remote dispatch is available.
+
 ## Common changes
 
 ### Release a new version of an extension

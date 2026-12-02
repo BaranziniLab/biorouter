@@ -132,6 +132,13 @@ test('a complete remote declaration cannot be listed by the catalog or registry'
   assert.ok(failsAt(check({ catalogs, registry }), 'remote-entry', `${retired.id}:listing`));
 });
 
+test('registry output cannot contain remote entry metadata', () => {
+  const registry = clone(REGISTRY);
+  const [row] = registry.extensions;
+  row.remote_entry = fixtureRemoteEntry();
+  assert.ok(failsAt(check({ registry }), 'remote-entry', `${row.id}:registry`));
+});
+
 // ---- Calibration of D3 against the baseline (plan 1.4) ---------------------
 // The baseline is BAAM before the refresh, as WP-02 recorded it. At the frozen
 // threshold the screen must flag the known extension look-alike pairs, and a
