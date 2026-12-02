@@ -9,8 +9,8 @@
 # What is signed and notarized on macOS is the APP: the pipeline signs, notarizes
 # and staples Biorouter.app and the app zip, and the dmg that carries the app is a
 # plain disk image. The dmg container itself is neither code-signed nor notarized,
-# and no phase here or in forge.config.ts does either (measured on v1.94.6 and
-# v1.94.7). Gatekeeper checks the app after it is dragged out of the dmg.
+# and no phase here or in forge.config.ts does either (measured on v1.94.7 only).
+# Gatekeeper checks the app after it is dragged out of the dmg.
 #
 #   scripts/release.sh <command> <version>
 #

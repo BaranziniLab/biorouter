@@ -32,6 +32,7 @@ import {
   ruleExtensionCredits,
   ruleExtensionRepos,
   skillCardVersions,
+  withoutRedirectSentences,
 } from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
 import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
@@ -126,6 +127,43 @@ test('mutant caught: an alias that repeats another item\'s name (D2)', () => {
   const c = clone(CATALOGS);
   ext(c, 'primekg').aliases.push('SPOKEAgent');
   assert.ok(fails(check({ catalogs: c }), 'D2', 'name:spoke'));
+});
+
+test('D2 mutant: a third extension taking a superseded row\'s folded name is not covered by the successor', () => {
+  // cdwagent and cdw already share the folded name "cdw" and are excused as a
+  // renamed pair; a third owner must still fail.
+  const c = clone(CATALOGS);
+  ext(c, 'primekg').aliases.push('CDWAgent');
+  assert.ok(fails(check({ catalogs: c }), 'D2', 'name:cdw'));
+});
+
+test('D2 mutant: a superseded row whose successor is not among the owners is not excused', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'cdwagent').status = 'superseded_by:ucsfomop';
+  assert.ok(fails(check({ catalogs: c }), 'D2', 'name:cdw'));
+});
+
+test('D2 mutant: an alias another extension already holds still fails when a superseded row is one owner', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'cdw').aliases.push('SPOKE');
+  assert.ok(fails(check({ catalogs: c }), 'D2', 'name:spoke'));
+});
+
+test('D2: the committed renamed pairs raise no D2 finding', () => {
+  assert.equal(check().errors.filter((e) => e.rule === 'D2').length, 0);
+});
+
+test('D3 reads no "Replaces" sentence, including one whose name holds a dot', () => {
+  assert.equal(withoutRedirectSentences('Reads papers. Replaces LiteratureAgent. Fast.'), 'Reads papers. Fast.');
+  assert.equal(withoutRedirectSentences('Runs methods. Replaces protocols.io Agent. Fast.'), 'Runs methods. Fast.');
+  assert.equal(withoutRedirectSentences('Replaces A. Replaces B.'), '');
+  assert.equal(withoutRedirectSentences('No redirect here.'), 'No redirect here.');
+});
+
+test('D3 mutant: a "Replaces" sentence does not hide a real look-alike text', () => {
+  const rows = extensionRuleItems({ items: [{ id: 'x', display_name: 'X', status: 'active', job: 'j', summary: 'Searches papers. Replaces Old.' }] });
+  assert.ok(!rows[0].text.join(' ').includes('Replaces'));
+  assert.ok(rows[0].text.join(' ').includes('Searches papers'));
 });
 
 test('mutant caught: a retired extension that no longer passes its name on (D2)', () => {
