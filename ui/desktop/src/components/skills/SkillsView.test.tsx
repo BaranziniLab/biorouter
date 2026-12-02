@@ -1032,7 +1032,13 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
       skills: [
         skill('single-cell-clustering', { bundle: 'single-cell', slug: 'single-cell/clustering' }),
       ],
-      bundles: [bundle('single-cell', ['single-cell-clustering'])],
+      bundles: [
+        bundle('single-cell', ['single-cell-clustering'], {
+          credit: FROM,
+          curatedBy: CURATED,
+          origin: 'third-party',
+        }),
+      ],
     });
     render(<SkillsView />);
     const tip = await screen.findByRole('button', { name: tipName('single-cell') });

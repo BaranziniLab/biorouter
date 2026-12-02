@@ -58,6 +58,7 @@
 // its generated section. A run with neither flag makes no request. No
 // dependencies.
 
+import { readHeldIds, withoutHeld } from './lib/app-holds.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -731,8 +732,8 @@ export function mirroredBytes(skillsJsonText) {
   return skillsJsonText.replace(/^ {2}"source_commit": "[0-9a-f]{40}",\n/m, '');
 }
 
-function compareMirror(label, upstream, local) {
-  if (upstream === mirroredBytes(local)) return [];
+function compareMirror(label, upstream, local, held = []) {
+  if (withoutHeld(upstream, held) === mirroredBytes(local)) return [];
   return [failure('mirror', label, `landing/catalog/skills.json differs from ${label}; run landing/scripts/sync-skill-catalog.mjs`)];
 }
 
@@ -1109,7 +1110,7 @@ async function main(argv) {
     if (!existsSync(join(repo, '.git'))) throw new Error(`${repo} is not a git checkout`);
     const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER });
     const upstream = git('show', `${commit}:catalog.json`);
-    res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText));
+    res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, readHeldIds(dir)));
     let upstreamRules = null;
     try {
       upstreamRules = execFileSync('git', ['-C', repo, 'show', `${commit}:${SKILLS_RULES_PATH}`], {
@@ -1126,7 +1127,7 @@ async function main(argv) {
     const url = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/catalog.json`;
     const resp = await fetch(url);
     if (!resp.ok) res.errors.push(failure('mirror', 'remote', `could not fetch ${url}: HTTP ${resp.status}`));
-    else res.errors.push(...compareMirror(url, await resp.text(), skillsText));
+    else res.errors.push(...compareMirror(url, await resp.text(), skillsText, readHeldIds(dir)));
     const rulesUrl = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/${SKILLS_RULES_PATH}`;
     const rulesResp = await fetch(rulesUrl);
     if (!rulesResp.ok) res.errors.push(failure('mirror', 'rules', `could not fetch ${rulesUrl}: HTTP ${rulesResp.status}`));
