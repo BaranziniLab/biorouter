@@ -110,6 +110,7 @@ describe('BrxtInstallModal — issue #56 §13.5', () => {
         origin={{
           kind: 'marketplace',
           registrySource: { registryId: 'ucsfomopagent-1.0.0' },
+          credit: null,
           entry: { name: 'UCSF OMOP', privacyTier: 'private' },
           downloading: true,
           onRetry: () => {},
@@ -165,6 +166,7 @@ describe('BrxtInstallModal — the local-file route (issue #116)', () => {
 
     expect(await screen.findByText(COPY.detectedFromBundle)).toBeInTheDocument();
     expect(screen.getByText(COPY.addTitle)).toBeInTheDocument();
+    expect(document.querySelector('[data-credit-line]')).toBeNull();
     expect(screen.getByText(COPY.dropZoneAnother)).toBeInTheDocument();
     // The button's name contains the line on screen, whichever line that is (label in name).
     const zone = screen.getByRole('button', { name: COPY.dropZoneAnotherName });
@@ -539,6 +541,7 @@ describe('BrxtInstallModal — the dialog', () => {
       origin: {
         kind: 'marketplace',
         registrySource: { registryId: 'cdwagent' },
+        credit: null,
         entry: { name: 'CDWAgent', organization: 'BaranziniLab · UCSF', privacyTier: 'private' },
         downloading: false,
         onRetry: () => {},
@@ -561,6 +564,7 @@ describe('BrxtInstallModal — the dialog', () => {
         origin={{
           kind: 'marketplace',
           registrySource: { registryId: 'playwright-agent' },
+          credit: null,
           entry: { name: 'Playwright Agent' },
           downloading: true,
           onRetry: () => {},
@@ -645,6 +649,7 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
             registryId: 'gptragent',
             sourceUrl: 'https://example.test/gptragent.brxt',
           },
+          credit: null,
           entry: { name: 'gptr Agent', privacyTier: 'private' },
           downloading: false,
           onRetry: () => {},
@@ -726,6 +731,7 @@ it('shows a mismatched marketplace identity before configuration or installation
         origin={{
           kind: 'marketplace',
           registrySource: { registryId: 'fixture-notes', expectedExtension: 'fixture-notes' },
+          credit: null,
           entry: { name: 'Notes' },
           downloading: false,
           onRetry: () => {},

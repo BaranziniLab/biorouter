@@ -4132,6 +4132,42 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   padding-left: 0;
 }
 
+/* THE DRAWER TAKES THE SAME RESERVE (#575). Under 930px a `biorouter serve` browser swaps the
+   sidebar for a drawer, a sheet portalled over the page, so no collapsed sidebar sits beside the
+   inset and the rule above never matched there: the floating titlebar controls sat over the
+   band's title and count. `SidebarProvider` marks its wrapper with `data-sidebar-drawer` from the
+   same `isMobile` that picks the drawer, and the band takes the reserve there too, as the chat
+   tab strip already does (`ChatGroupsShell` reserves for `isMobile`).
+
+   A drawer is a phone's or a tablet's width, and the reserve leaves a 360px window 260px of band,
+   where Extensions and Workflows already ran past the right edge. So in the drawer the controls
+   give way after the title: the filter field narrows to 56px (its glyph and a few letters), and
+   the title keeps room for its help glyph (the 24px hit box less its -1px and -5px margins, plus
+   the 4px gap: 22px), so the glyph never paints over the count. Measured from 360px to the widest
+   drawer by `Layout/drawerBand.browser.test.tsx`. */
+[data-slot='sidebar-wrapper'][data-sidebar-drawer]
+  .biorouter-page-header[data-band]
+  .biorouter-page-header-bar {
+  margin-left: var(--biorouter-titlebar-control-reserve, 172px);
+  padding-left: 0;
+}
+
+[data-slot='sidebar-wrapper'][data-sidebar-drawer]
+  .biorouter-page-header-title:has(> .br-info-tip) {
+  min-width: 22px;
+}
+
+[data-slot='sidebar-wrapper'][data-sidebar-drawer] .biorouter-page-header-actions {
+  flex-shrink: 1;
+}
+
+[data-slot='sidebar-wrapper'][data-sidebar-drawer]
+  .biorouter-page-header-actions
+  > .br-filter-input {
+  flex: 0 1 auto;
+  min-width: 56px;
+}
+
 .biorouter-page-header-bar
   :is(
     button,

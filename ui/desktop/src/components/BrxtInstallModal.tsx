@@ -16,6 +16,7 @@ import { classifyExtension } from './settings/extensions/extensionPrivacy';
 import { installedExtensionName, sameExtension } from '../utils/extensionRenames';
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
+import { CreditLine } from './baam/CreditTip';
 import {
   marketplacePhase,
   primaryInstallAction,
@@ -596,6 +597,10 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
       footer={footer}
       bodyClassName="flex flex-col gap-4 py-4"
     >
+      {installOrigin.kind === 'marketplace' && (
+        <CreditLine credit={installOrigin.credit} name={installOrigin.entry.name} />
+      )}
+
       {step === 'select' && isMarketplace && (
         /* Issue #116. The marketplace route renders NO local-file controls: no
            drop zone, no file input, no way to pick a file. The user chose this
