@@ -906,7 +906,7 @@ biorouter run --provider versa_azure -t "Summarize ./notes.md"</code></pre>
         <li>Llama Server and Ollama, running on this computer</li>
         <li>Decision models running on this computer, such as <code>tev1:0.8b</code> in Ollama</li>
         <li>Versa API Azure and Versa API Bedrock, hosted by UCSF</li>
-        <li>CDWAgent and UCSFOMOPAgent, marked “UCSF data” in BAAM</li>
+        <li>UCSF Clinical Data Warehouse and UCSF OMOP, marked “UCSF data” in BAAM</li>
         <li>Chats that ran on a private model or read private data (see <a href="#privacy-becomes">How a chat becomes private</a>), and every knowledge base a private chat wrote to</li>
       </ul>
     </div>
@@ -931,7 +931,7 @@ biorouter run --provider versa_azure -t "Summarize ./notes.md"</code></pre>
 <p>A chat becomes private the first time either of these happens:</p>
 <ol class="steps">
   <li><strong>A turn runs on a private model</strong> You send a message while Llama Server, Ollama or a Versa model is selected.</li>
-  <li><strong>A private data extension answers</strong> CDWAgent or UCSFOMOPAgent returns a result to one of the chat's tool calls.</li>
+  <li><strong>A private data extension answers</strong> UCSF Clinical Data Warehouse or UCSF OMOP returns a result to one of the chat's tool calls.</li>
 </ol>
 <p>It then stays private. The mark survives restarts and travels with the chat into diverged chats, imports, scheduled runs and subagents. Only you can remove it; see <a href="#privacy-make-public">Make a chat public</a>.</p>
 <p><strong>Decision models count too.</strong> A chat is as private as its least private model. When you choose a public decision model, such as joey-1 on Baseten, for a Versa chat before its first message, Biorouter asks you to confirm: “This chat will be public: joey-1 runs on Baseten.” Once you do, the chat is public: Versa still answers, but the chat cannot use private extensions, private knowledge bases or private chats. A Versa chat whose only decision model runs on this computer, such as <code>tev1:0.8b</code>, stays private, and a public chat that uses one stays public. A chat that is already private, or already has messages on a private model, is refused public decision models and nothing is saved: make it public from History first (see <a href="#privacy-make-public">Make a chat public</a>), or start a new chat. Removing a chat's last public decision model makes it private at its next message. An agent cannot change a chat's tier this way. <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/agent-loop/decision-models.md#privacy">Decision models</a> has every case.</p>
@@ -975,7 +975,7 @@ biorouter run --provider versa_azure -t "Summarize ./notes.md"</code></pre>
   <thead><tr><th>Model</th><th>Affiliation</th><th>May use</th></tr></thead>
   <tbody>
     <tr><td>Llama Server, Ollama on this computer (chat and decision models)</td><td>Local</td><td>Every private extension. Nothing leaves the computer, so no agreement is needed.</td></tr>
-    <tr><td>Versa API Azure, Versa API Bedrock</td><td>UCSF</td><td>Private extensions that allow UCSF, which today are CDWAgent and UCSFOMOPAgent.</td></tr>
+    <tr><td>Versa API Azure, Versa API Bedrock</td><td>UCSF</td><td>Private extensions that allow UCSF, which today are UCSF Clinical Data Warehouse and UCSF OMOP.</td></tr>
     <tr><td>Public models, including Baseten's decision models</td><td>None</td><td>No private extension.</td></tr>
   </tbody>
 </table></div>
@@ -1251,16 +1251,16 @@ biorouter session \
 
 <h2>Extension agents in the marketplace</h2>
 <p>BAAM lists extensions for biomedical data, lab systems, literature and everyday research tools. Each installs as a <code>.brxt</code> bundle, and seven of them are below.</p>
-<p>The Privacy column is the extension's tier, the same one BAAM shows on its card. An extension is private only when BAAM lists it as private; today that is CDWAgent, UCSFOMOPAgent and gptr Agent. The first time one answers in a chat, the chat becomes private and stays private, and a chat on a public model cannot use its tools. The tier comes from the BAAM registry, not from the extension, so an extension cannot choose its own tier. See <a href="#privacy">Private and public</a>.</p>
+<p>The Privacy column is the extension's tier, the same one BAAM shows on its card. An extension is private only when BAAM lists it as private; today that is UCSF Clinical Data Warehouse, UCSF OMOP and gptr. The first time one answers in a chat, the chat becomes private and stays private, and a chat on a public model cannot use its tools. The tier comes from the BAAM registry, not from the extension, so an extension cannot choose its own tier. See <a href="#privacy">Private and public</a>.</p>
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Agent</th><th>Privacy</th><th>What it connects</th><th>Credentials</th></tr></thead>
   <tbody>
-    <tr><td><strong>UCSFOMOPAgent</strong></td><td>Private</td><td>The UCSF OMOP deidentified clinical database, queried in plain language. It cannot change the data.</td><td>UCSF credentials.</td></tr>
-    <tr><td><strong>CDWAgent</strong></td><td>Private</td><td>The UCSF Clinical Data Warehouse: cohorts, labs, imaging and clinical notes. It cannot change the data.</td><td>Your UCSF network login, <code>CAMPUS\username</code>.</td></tr>
-    <tr><td><strong>gptr Agent</strong></td><td>Private</td><td>The R session you already have open, through the gptr package: inspect, analyse, plot and fix objects in memory without reloading data.</td><td>None. Needs R with gptr 1.0 or later (plan mode needs 1.2 or later).</td></tr>
-    <tr><td><strong>SPOKEAgent</strong></td><td>Public</td><td>The SPOKE biomedical knowledge graph of genes, proteins, drugs, diseases and pathways, queried with Cypher.</td><td>A SPOKE passcode, from the UCSF wiki credentials page.</td></tr>
-    <tr><td><strong>PlaywrightAgent</strong></td><td>Public</td><td>A web browser the agent drives to open, read and fill in pages.</td><td>None. Needs Node.js.</td></tr>
-    <tr><td><strong>CodeGraphAgent</strong></td><td>Public</td><td>An index of a codebase in about 30 languages, including Python and R, that finds a symbol, who calls it and what a change would touch.</td><td>None.</td></tr>
+    <tr><td><strong>UCSF OMOP</strong></td><td>Private</td><td>The UCSF OMOP deidentified clinical database, queried in plain language. It cannot change the data.</td><td>UCSF credentials.</td></tr>
+    <tr><td><strong>UCSF Clinical Data Warehouse</strong></td><td>Private</td><td>The UCSF Clinical Data Warehouse: cohorts, labs, imaging and clinical notes. It cannot change the data.</td><td>Your UCSF network login, <code>CAMPUS\username</code>.</td></tr>
+    <tr><td><strong>gptr</strong></td><td>Private</td><td>The R session you already have open, through the gptr package: inspect, analyse, plot and fix objects in memory without reloading data.</td><td>None. Needs R with gptr 1.0 or later (plan mode needs 1.2 or later).</td></tr>
+    <tr><td><strong>SPOKE Knowledge Graph</strong></td><td>Public</td><td>The SPOKE biomedical knowledge graph of genes, proteins, drugs, diseases and pathways, queried with Cypher.</td><td>A SPOKE passcode, from the UCSF wiki credentials page.</td></tr>
+    <tr><td><strong>Playwright for Biorouter</strong></td><td>Public</td><td>A web browser the agent drives to open, read and fill in pages.</td><td>None. Needs Node.js.</td></tr>
+    <tr><td><strong>CodeGraph for Biorouter</strong></td><td>Public</td><td>An index of a codebase in about 30 languages, including Python and R, that finds a symbol, who calls it and what a change would touch.</td><td>None.</td></tr>
     <tr><td><strong>BiorOffice</strong></td><td>Public</td><td>Word, Excel and PowerPoint files, created and edited from a chat, with four office skills.</td><td>None. Microsoft Office is not needed.</td></tr>
   </tbody>
 </table></div>

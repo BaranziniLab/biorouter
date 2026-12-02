@@ -50,17 +50,17 @@ const SECTION = 'Extension agents in the marketplace';
 // complains and the page quietly documents five agents. Extra rows are fine and
 // need no edit here; **removing** one has to be deliberate enough to say so.
 const DOCUMENTED_AGENTS = [
-  'SPOKEAgent',
-  'UCSFOMOPAgent',
-  'CDWAgent',
-  'PlaywrightAgent',
-  'CodeGraphAgent',
+  'SPOKE Knowledge Graph',
+  'UCSF OMOP',
+  'UCSF Clinical Data Warehouse',
+  'Playwright for Biorouter',
+  'CodeGraph for Biorouter',
   'BiorOffice',
 ];
 
 // Mirrors `nameToKey` in check-consistency.mjs and `name_to_key` in
 // crates/biorouter/src/privacy/extensions.rs, so a docs row spelled
-// "PlaywrightAgent" still joins to the registry's "Playwright Agent".
+// "Playwright for Biorouter" still joins to the registry's "Playwright for Biorouter".
 const nameToKey = (value) => value.replace(/\s+/g, '').toLowerCase();
 
 // Markup a browser never renders must never satisfy a check about what the page

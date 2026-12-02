@@ -184,7 +184,7 @@
     {
       "job": "r.live-session",
       "why": "work inside the R session a person already has open",
-      "owner": "gptragent",
+      "owner": "gptr",
       "planned": null
     },
     {

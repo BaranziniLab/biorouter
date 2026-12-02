@@ -15,8 +15,8 @@
 //
 //   * `filterExtensions` matching the privacy facet on a SUBSTRING of the card's
 //     prose instead of `dataset.privacy`. The card text now contains the badge
-//     word "Private", so the naive "does the Private chip show exactly cdwagent
-//     and ucsfomopagent" assertion passes either way. Planting the word on a
+//     word "Private", so the naive "does the Private chip show exactly cdw
+//     and ucsfomop" assertion passes either way. Planting the word on a
 //     public card is what separates them.
 //   * `trimTagRows` hiding more than overflowed. "No chip is clipped" is
 //     trivially satisfiable by hiding every chip, so the trim is asserted as a
@@ -146,7 +146,7 @@ if (!existsSync(PLAYWRIGHT)) {
   test('the privacy facet filters the shelf down to the three private extensions', async () => {
     const page = await shelfPage();
     await page.click(PRIVATE);
-    assert.deepEqual(await shownCards(page), ['cdwagent', 'gptragent', 'ucsfomopagent']);
+    assert.deepEqual(await shownCards(page), ['cdw', 'gptr', 'ucsfomop']);
     await page.close();
   });
 
@@ -171,7 +171,7 @@ if (!existsSync(PLAYWRIGHT)) {
       false,
       `"${planted}" is public and answered the Private chip on a substring of its prose`
     );
-    assert.deepEqual(shown, ['cdwagent', 'gptragent', 'ucsfomopagent']);
+    assert.deepEqual(shown, ['cdw', 'gptr', 'ucsfomop']);
     await page.close();
   });
 
@@ -185,9 +185,9 @@ if (!existsSync(PLAYWRIGHT)) {
 
     await page.click(PUBLIC);
     const pub = await shownCards(page);
-    assert.equal(pub.includes('cdwagent'), false, 'a private extension answered the Public chip');
-    assert.equal(pub.includes('ucsfomopagent'), false);
-    assert.equal(pub.includes('gptragent'), false);
+    assert.equal(pub.includes('cdw'), false, 'a private extension answered the Public chip');
+    assert.equal(pub.includes('ucsfomop'), false);
+    assert.equal(pub.includes('gptr'), false);
     assert.equal(pub.length, all.length - 3, 'Public must be exactly everything that is not private');
 
     // Both selected is a union inside one facet, not an impossible AND.
@@ -199,7 +199,7 @@ if (!existsSync(PLAYWRIGHT)) {
   test('a card with three real tags still shows all three', async () => {
     const page = await shelfPage();
     const chips = await page.$$eval(
-      '.ext-card[data-extension-name="cdwagent"] .ext-tags > span',
+      '.ext-card[data-extension-name="cdw"] .ext-tags > span',
       (els) =>
         els
           .filter((e) => e.getBoundingClientRect().width > 0)
@@ -395,7 +395,7 @@ if (!existsSync(PLAYWRIGHT)) {
 
     // …and the two UCSF connectors really do carry it, so the assertions above
     // are not vacuously true of a shelf that renders no affiliation anywhere.
-    const cdw = page.locator('#ext-featured .ext-card[data-extension-name="cdwagent"]');
+    const cdw = page.locator('#ext-featured .ext-card[data-extension-name="cdw"]');
     assert.equal(await cdw.getAttribute('data-affiliation'), 'ucsf');
     assert.equal(
       await cdw.locator('.ext-tags > span[data-affiliation-badge="ucsf"]').textContent(),
@@ -479,7 +479,7 @@ if (!existsSync(PLAYWRIGHT)) {
   for (const [what, mutate] of UNRENDERABLE_AFFILIATIONS) {
     test(`a registry with ${what} keeps the static fallback`, async () => {
       const page = await shelfWithRegistry((r) => {
-        mutate(r.extensions.find((e) => e.extension_name === 'cdwagent'), r);
+        mutate(r.extensions.find((e) => e.extension_name === 'cdw'), r);
       });
       assert.equal(
         await renderedFromRegistry(page),
@@ -626,7 +626,7 @@ if (!existsSync(PLAYWRIGHT)) {
     // only of a whole-phrase matcher: it is that **the licence explains none of
     // it**. Whatever survives must be exactly what the digits alone find.
     //
-    // Measured 2026-09-12: one card, `ucsfomopagent`, whose description reads
+    // Measured 2026-09-12: one card, `ucsfomop`, whose description reads
     // "v0.2.0 adds built-in OMOP/SQL-Server context". `catalog_search.rs` and
     // the desktop port answer this query with the same one entry, which is the
     // parity this shelf is held to.
@@ -639,7 +639,7 @@ if (!existsSync(PLAYWRIGHT)) {
     // And nothing else moved: a real tag, a name, a data source, and browsing.
     assert.deepEqual(await search(page, ''), all);
     assert.ok((await search(page, 'MCP')).length >= 10, 'a real tag must still match');
-    assert.deepEqual(await search(page, 'spokeagent'), ['spokeagent']);
+    assert.deepEqual(await search(page, 'spoke'), ['spoke']);
     assert.ok((await search(page, 'imaging')).length >= 2, '`imaging` is a capability, not a licence');
     await page.close();
   });

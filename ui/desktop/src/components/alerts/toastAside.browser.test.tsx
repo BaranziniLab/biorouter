@@ -45,7 +45,7 @@ import { recordExtensionLoadResults } from '../../utils/extensionLoadFailures';
 import { TOAST_SURFACE_CLASS_NAME } from './NotificationSurface';
 import { watchToastClearance } from './toastClearance';
 
-recordExtensionLoadResults([{ name: 'cdwagent', success: false, error: ${JSON.stringify(ERROR)} }]);
+recordExtensionLoadResults([{ name: 'bioroffice', success: false, error: ${JSON.stringify(ERROR)} }]);
 
 function Harness() {
   React.useEffect(() => watchToastClearance(), []);
@@ -90,7 +90,7 @@ w.__toast = () =>
     <GroupedExtensionLoadingToast
       extensions={[
         { name: 'crew', status: 'success' },
-        { name: 'cdwagent', status: 'error', error: 'invalid config' },
+        { name: 'bioroffice', status: 'error', error: 'invalid config' },
       ]}
       totalCount={2}
       isComplete

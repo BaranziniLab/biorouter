@@ -60,7 +60,7 @@ One capability is worth knowing about before you use it: **workspace control shi
 
 The [BAAM marketplace](https://biorouter.ucsf.edu/baam) offers AI agents, extensions, and skills for literature review, genomics, single-cell analysis, statistics, and clinical research. Connect tools through the Model Context Protocol (MCP), or add your lab's own workflows and instructions.
 
-Work with papers, genes, diseases, drugs, cohorts, and experimental data in the same conversation. Connectors such as SPOKEAgent, UCSF OMOP Agent, and CDWAgent bring knowledge graphs and institutional electronic health records into your research, subject to the access each service requires.
+Work with papers, genes, diseases, drugs, cohorts, and experimental data in the same conversation. Connectors such as SPOKE Knowledge Graph, UCSF OMOP, and UCSF Clinical Data Warehouse bring knowledge graphs and institutional electronic health records into your research, subject to the access each service requires.
 
 [Browse the marketplace](https://biorouter.ucsf.edu/baam) · [Extensions and skills](docs/extensions/extensions-and-skills-guide.md)
 
@@ -70,7 +70,7 @@ Work with papers, genes, diseases, drugs, cohorts, and experimental data in the 
 |---|---|
 | **Build a research knowledge base** | Ingest papers and documents into linked Markdown pages with source references and version history. Choose BioOKF, the Biomedical Open Knowledge Format, for structured biomedical knowledge. |
 | **Explore clinical data** | Query authorized UCSF OMOP and Clinical Data Warehouse sources and build cohorts through their agents. |
-| **Connect biological evidence** | Use SPOKEAgent to explore relationships among genes, diseases, drugs, and pathways. |
+| **Connect biological evidence** | Use SPOKE Knowledge Graph to explore relationships among genes, diseases, drugs, and pathways. |
 | **Analyze and visualize** | Write and run R or Python, fit machine-learning models, and create figures and interactive dashboards. |
 | **Work with desktop software** | Biorouter Copilot can inspect and operate applications on the backend computer, with your approval for each request. |
 | **Build and reuse tools** | Create small research applications with Application Drafter, run parallel chats, and save or schedule recurring tasks as workflows. |

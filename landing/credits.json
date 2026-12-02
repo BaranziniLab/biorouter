@@ -6,6 +6,79 @@
   "skills_commit": "325fcb9a66ce6423216927aeace2abae1d3919ee",
   "extensions": {
     "cdwagent": {
+      "status": "superseded_by:cdw",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "dataset",
+          "name": "UCSF Epic Caboodle CDW, de-identified (database CDW_NEW, schema deid_uf)",
+          "url": "https://data.ucsf.edu/research/ucsf-data",
+          "terms": "UCSF Information Commons self-serve de-identified data: for UCSF researchers once access is granted (a ServiceNow request); no IRB approval needed for the de-identified assets (UCSF Clinical Data page, data.ucsf.edu, read 2026-11-27)",
+          "credit": "University of California, San Francisco (UCSF Health DEID Clinical Data Warehouse)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "dataset",
+          "name": "cTAKES note concepts (note_concepts, note_concepts_sdoh)",
+          "url": "https://data.ucsf.edu/research/ucsf-data",
+          "terms": "UCSF Information Commons self-serve de-identified data: for UCSF researchers once access is granted (a ServiceNow request); no IRB approval needed for the de-identified assets (UCSF Clinical Data page, data.ucsf.edu, read 2026-11-27)",
+          "credit": "University of California, San Francisco (UCSF DEID Notes extracts, concepts from Apache cTAKES)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "dataset",
+          "name": "Clinical note text and metadata (note_text, note_metadata)",
+          "url": "https://data.ucsf.edu/research/ucsf-data",
+          "terms": "UCSF Information Commons self-serve de-identified data: for UCSF researchers once access is granted (a ServiceNow request); no IRB approval needed for the de-identified assets (UCSF Clinical Data page, data.ucsf.edu, read 2026-11-27)",
+          "credit": "University of California, San Francisco (UCSF DEID Notes)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "dataset",
+          "name": "The UCSF OMOP_DEID person table, used only to match a patient across the two databases",
+          "url": "https://data.ucsf.edu/research/ucsf-data",
+          "terms": "UCSF Information Commons self-serve de-identified data: for UCSF researchers once access is granted (a ServiceNow request); no IRB approval needed for the de-identified assets (UCSF Clinical Data page, data.ucsf.edu, read 2026-11-27)",
+          "credit": "University of California, San Francisco (UCSF DEID OMOP)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "dataset",
+          "name": "Data dictionary of 139 tables and about 5,000 columns (src/cdwagent/data/schema_reference.json)",
+          "url": "https://data.ucsf.edu/research/ucsf-data",
+          "terms": "Permitted: Wanjun Gu (Baranzini Lab, UCSF) confirmed on 2026-11-27 that UCSF and Epic permit publishing this data dictionary, derived from UCSF's Epic Caboodle data dictionary, in the public extension; the Caboodle dictionary it is derived from (.xlsx) stays under institutional control and is not in the repository, as CDWAgent's README says (recorded 2026-11-27)",
+          "credit": "University of California, San Francisco: derived from its Epic Caboodle data dictionary (Caboodle is Epic Systems Corporation's data warehouse)",
+          "cite": null,
+          "how": "derived and bundled: the README says the JSON is derived from the institution's Epic Caboodle data dictionary (.xlsx), which stays under institutional control and is not in the repository"
+        }
+      ],
+      "people": [
+        {
+          "name": "Gianmarco Bellucci",
+          "affiliation": null,
+          "role": "author"
+        },
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "cdw",
+      "licence_files": "https://github.com/BaranziniLab/UCSF-CDW/blob/v0.7.1/NOTICE",
+      "record": null
+    },
+    "cdw": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -79,6 +152,52 @@
       "record": null
     },
     "ucsfomopagent": {
+      "status": "superseded_by:ucsfomop",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "dataset",
+          "name": "UCSF OMOP_DEID (OMOP CDM v5.4 on Microsoft SQL Server, schema omop)",
+          "url": "https://data.ucsf.edu/research/ucsf-data",
+          "terms": "UCSF Information Commons self-serve de-identified data: for UCSF researchers once access is granted (a ServiceNow request); no IRB approval needed for the de-identified assets (UCSF Clinical Data page, data.ucsf.edu, read 2026-11-27)",
+          "credit": "University of California, San Francisco (UCSF DEID OMOP)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "dataset",
+          "name": "OMOP standard vocabularies (the concept tables)",
+          "url": "https://athena.ohdsi.org",
+          "terms": "OHDSI Standardized Vocabularies content is Apache-2.0, except a few commercial source vocabularies (for example CPT4) that need EULA documentation or proof of a licence through Athena (HL7 Terminology page for OMOP, https://terminology.hl7.org/6.5.0/CodeSystem-OMOP.html, read 2026-11-27)",
+          "credit": "OHDSI (Observational Health Data Sciences and Informatics)",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        },
+        {
+          "name": "Gianmarco Bellucci",
+          "affiliation": null,
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "ucsfomop",
+      "licence_files": "https://github.com/BaranziniLab/UCSF-OMOP/blob/v0.4.1/NOTICE",
+      "record": null
+    },
+    "ucsfomop": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -125,6 +244,43 @@
       "record": null
     },
     "playwrightagent": {
+      "status": "superseded_by:biorouter-playwright",
+      "origin": "third-party",
+      "line": "Runs Playwright MCP 0.0.86 by Microsoft Corporation (Apache-2.0); extension by the Baranzini Lab.",
+      "summary": "The program below does the work; the Baranzini Lab wrote the extension around it.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "Playwright MCP",
+          "url": "https://github.com/microsoft/playwright-mcp",
+          "pin": "version 0.0.86",
+          "licence": "Apache-2.0",
+          "credit": "Microsoft Corporation",
+          "people": [],
+          "use": [
+            "launched"
+          ],
+          "what": "@playwright/mcp 0.0.86 from npm, launched with npx; not bundled",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "biorouter-playwright",
+      "licence_files": "https://github.com/BaranziniLab/Biorouter-Playwright/blob/v0.2.0/NOTICE",
+      "record": null
+    },
+    "biorouter-playwright": {
       "status": "active",
       "origin": "third-party",
       "line": "Runs Playwright MCP 0.0.86 by Microsoft Corporation (Apache-2.0); extension by the Baranzini Lab.",
@@ -158,10 +314,61 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/PlaywrightAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/Biorouter-Playwright/blob/v0.2.0/NOTICE",
       "record": null
     },
     "spokeagent": {
+      "status": "superseded_by:spoke",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "dataset",
+          "name": "SPOKE knowledge graph (Neo4j, about 43 million nodes)",
+          "url": "https://spoke.rbvi.ucsf.edu",
+          "terms": "the lab's own graph; reached with a passcode from UCSF (SPOKEAgent's BAAM details and README); the sources it integrates keep their own terms",
+          "credit": "Baranzini Lab, UCSF",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "dataset",
+          "name": "Identifiers it resolves: DOID, Entrez, Ensembl, DrugBank, UMLS CUI, UBERON and GO",
+          "url": "https://spoke.rbvi.ucsf.edu",
+          "terms": "each identifier system keeps its own terms; DrugBank and UMLS are licence-restricted (custom DrugBank terms of use and licensing; terms: https://trust.drugbank.com/drugbank-trust-center/drugbank-terms-of-service (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27); custom UMLS Metathesaurus license and terminology-specific appendices; terms: https://www.nlm.nih.gov/databases/umls.html (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27))",
+          "credit": "the source vocabularies and databases SPOKE integrates",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        },
+        {
+          "name": "Gianmarco Bellucci",
+          "affiliation": null,
+          "role": "author"
+        },
+        {
+          "name": "Ilan Ladabaum",
+          "affiliation": null,
+          "role": "editor"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "spoke",
+      "licence_files": "https://github.com/BaranziniLab/SPOKE-Brxt/blob/v0.5.1/NOTICE",
+      "record": null
+    },
+    "spoke": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -213,6 +420,56 @@
       "record": null
     },
     "codegraphagent": {
+      "status": "superseded_by:biorouter-codegraph",
+      "origin": "third-party",
+      "line": "Runs CodeGraph 1.6.4 by Colby Mchenry (MIT); extension by the Baranzini Lab.",
+      "summary": "The program below does the work; the Baranzini Lab wrote the extension around it.",
+      "licence": "Apache-2.0 AND MIT",
+      "sources": [
+        {
+          "name": "CodeGraph",
+          "url": "https://github.com/colbymchenry/codegraph",
+          "pin": "version 1.6.4",
+          "licence": "MIT",
+          "credit": "Colby Mchenry",
+          "people": [],
+          "use": [
+            "launched"
+          ],
+          "what": "upstream release archives, downloaded at first use and checked against SHA256SUMS; not bundled",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "version",
+          "version": "0.1.0",
+          "origin": "adapted",
+          "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "kind": "version",
+          "version": "0.2.1",
+          "origin": "in-house",
+          "licence": "Apache-2.0 AND MIT"
+        }
+      ],
+      "moved_to": "biorouter-codegraph",
+      "licence_files": "https://github.com/Broccolito/Biorouter-CodeGraph/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "biorouter-codegraph": {
       "status": "active",
       "origin": "third-party",
       "line": "Runs CodeGraph 1.6.4 by Colby Mchenry (MIT); extension by the Baranzini Lab.",
@@ -300,6 +557,105 @@
       "record": null
     },
     "benchlingagent": {
+      "status": "superseded_by:benchling",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Benchling REST API v2 on your tenant",
+          "url": "https://www.benchling.com",
+          "terms": "Used with the person's own Benchling account and credentials, so the terms Benchling sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Benchling",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its benchling-integration skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "benchling",
+      "licence_files": "https://github.com/BaranziniLab/Benchling-Brxt/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "benchling": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -399,6 +755,105 @@
       "record": null
     },
     "dnanexusagent": {
+      "status": "superseded_by:dnanexus",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "DNAnexus platform API (api.dnanexus.com)",
+          "url": "https://api.dnanexus.com",
+          "terms": "Used with the person's own DNAnexus account and credentials, so the terms DNAnexus sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "DNAnexus",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its dnanexus-integration skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "dnanexus",
+      "licence_files": "https://github.com/BaranziniLab/DNAnexus-Brxt/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "dnanexus": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -624,6 +1079,105 @@
       "record": null
     },
     "protocolsioagent": {
+      "status": "superseded_by:protocolsio",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Protocols.io API v3",
+          "url": "https://www.protocols.io",
+          "terms": "Used with the person's own Protocols.io account and credentials, so the terms protocols.io sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "protocols.io",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its protocolsio-integration skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "protocolsio",
+      "licence_files": "https://github.com/BaranziniLab/ProtocolsIO-Brxt/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "protocolsio": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -807,6 +1361,67 @@
       "record": null
     },
     "idcagent": {
+      "status": "superseded_by:idc",
+      "origin": "third-party",
+      "line": "Bridges to IDC MCP server by Imaging Data Commons; extension by the Baranzini Lab.",
+      "summary": "The service below, run by its publisher, does the work; the Baranzini Lab wrote the extension that forwards calls to it.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "IDC MCP server",
+          "url": "https://github.com/ImagingDataCommons/IDC-REST-MCP",
+          "pin": "version 3.0.0b7",
+          "licence": "Apache-2.0",
+          "credit": "Imaging Data Commons",
+          "people": [
+            "Andrey Fedorov",
+            "Steve Pieper"
+          ],
+          "use": [
+            "text",
+            "hosted"
+          ],
+          "what": "src/idcagent/tools_snapshot.json copies the tool definitions and instructions that the hosted server (api.imaging.datacommons.cancer.gov/mcp) publishes, reviewed against API 3.0.0b7; every call is forwarded to that server, which Imaging Data Commons runs",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "NCI Imaging Data Commons REST API (api.imaging.datacommons.cancer.gov)",
+          "url": "https://api.imaging.datacommons.cancer.gov",
+          "terms": "each collection carries its own data licence, which get_licenses reports (IDCAgent's NOTICE); IDC asks users of its data to cite the per-dataset citations and the IDC paper (IDC-REST-MCP's README at 3.0.0b7)",
+          "credit": "National Cancer Institute Imaging Data Commons",
+          "cite": "Fedorov et al., the IDC paper, doi:10.1148/rg.230180 (as IDC-REST-MCP's README asks), with the per-dataset citations get_citations returns",
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its imaging-data-commons skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "idc",
+      "licence_files": "https://github.com/BaranziniLab/Imaging-Data-Commons-Brxt/blob/v0.2.0/NOTICE",
+      "record": null
+    },
+    "idc": {
       "status": "active",
       "origin": "third-party",
       "line": "Bridges to IDC MCP server by Imaging Data Commons; extension by the Baranzini Lab.",
@@ -864,10 +1479,144 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/IDCAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/Imaging-Data-Commons-Brxt/blob/v0.2.0/NOTICE",
       "record": null
     },
     "literatureagent": {
+      "status": "superseded_by:literature",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "PubMed, through NCBI E-utilities",
+          "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+          "terms": "NLM does not claim the copyright on the abstracts in PubMed, though journal publishers or authors may, and NCBI places no restrictions on the molecular data it holds, though submitters may claim rights in theirs; scripts are to send E-utilities requests to eutils.ncbi.nlm.nih.gov, make no more than 3 requests a second, pass the tool and email parameters, run any series of more than 100 requests at weekends or between 9 pm and 5 am Eastern Time on weekdays, and make NCBI's disclaimer and copyright notice evident to their users (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27)",
+          "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "OpenAlex API",
+          "url": "https://openalex.org",
+          "terms": "OpenAlex releases every record under CC0, in the public domain; a free account's API key gets $1 of API usage a day and calls without a key get $0.10 a day, and the API takes up to 10 requests a second without a key and 30 with a free key (OpenAlex's help pages https://help.openalex.org/access/pricing.md, https://help.openalex.org/access/example-costs.md and https://help.openalex.org/api/authentication.md, read 2026-11-28)",
+          "credit": "OurResearch",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "Crossref REST API",
+          "url": "https://www.crossref.org",
+          "terms": "No sign-up is needed, almost none of the metadata is subject to copyright and it may be used for any purpose, though some abstracts may be under their publishers' or authors' copyright; the polite pool asks for a mailto address (Crossref REST API page, https://www.crossref.org/documentation/retrieve-metadata/rest-api/, read 2026-11-27)",
+          "credit": "Crossref",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "Semantic Scholar Graph API v1",
+          "url": "https://www.semanticscholar.org",
+          "terms": "The Allen Institute for Artificial Intelligence (AI2) grants a limited, non-exclusive, terminable licence to use the API to reach and display the data Semantic Scholar serves, which stay under the licences that come with them (such as CC BY-NC or ODC-BY) and, for third-party content, its owners' terms; users may not redistribute or sublicense the API or exceed or get around its rate limits, are to credit Semantic Scholar in material that draws on it, and are to cite The Semantic Scholar Open Data Platform in scientific publications whose results used it (Semantic Scholar API License Agreement, last updated May 17, 2023, https://www.semanticscholar.org/product/api/license, read 2026-11-28)",
+          "credit": "Allen Institute for AI",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "bioRxiv and medRxiv API (api.biorxiv.org)",
+          "url": "https://api.biorxiv.org",
+          "terms": "The API page states no terms of use; the metadata it returns for each preprint includes its license (https://api.biorxiv.org/, read 2026-11-28)",
+          "credit": "Cold Spring Harbor Laboratory",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "Unpaywall API v2",
+          "url": "https://unpaywall.org",
+          "terms": "Unpaywall runs on the OpenAlex database and gives the same data in its own record format; its REST API looks up one DOI a call, with an email address in the request, and its data feed is for subscribers (OpenAlex's help page https://help.openalex.org/access/unpaywall.md, read 2026-11-28); OpenAlex releases every record of that data under CC0 (https://help.openalex.org/access/pricing.md)",
+          "credit": "OurResearch",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "literature",
+      "licence_files": "https://github.com/BaranziniLab/Literature/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "literature": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -1002,7 +1751,7 @@
       "record": null
     },
     "ncbiagent": {
-      "status": "superseded_by:unifiedpublicdatabaselookupagent",
+      "status": "superseded_by:publicbiodatabases",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
       "summary": "Original work of the Baranzini Lab.",
@@ -1038,7 +1787,7 @@
       ],
       "written_for_biorouter": [],
       "earlier": [],
-      "moved_to": "unifiedpublicdatabaselookupagent",
+      "moved_to": "publicbiodatabases",
       "licence_files": "https://github.com/BaranziniLab/NCBIAgent/blob/v0.2.0/NOTICE",
       "record": null
     },
@@ -1119,7 +1868,7 @@
       "record": null
     },
     "clinicalvariantagent": {
-      "status": "superseded_by:biomcpagent",
+      "status": "superseded_by:biorouter-biomcp",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
       "summary": "Original work of the Baranzini Lab.",
@@ -1164,7 +1913,7 @@
       ],
       "written_for_biorouter": [],
       "earlier": [],
-      "moved_to": "biomcpagent",
+      "moved_to": "biorouter-biomcp",
       "licence_files": "https://github.com/BaranziniLab/ClinicalVariantAgent/blob/v0.2.0/NOTICE",
       "record": null
     },
@@ -1325,6 +2074,122 @@
       "record": null
     },
     "proteinstructureagent": {
+      "status": "superseded_by:proteinstructure",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "RCSB PDB Data API (data.rcsb.org/rest/v1)",
+          "url": "https://data.rcsb.org/rest/v1",
+          "terms": "PDB archive data is CC0 1.0; terms: https://www.rcsb.org/pages/usage-policy (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "RCSB Protein Data Bank",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "RCSB Search API (search.rcsb.org/rcsbsearch/v2)",
+          "url": "https://search.rcsb.org/rcsbsearch/v2",
+          "terms": "PDB archive data is CC0 1.0; terms: https://www.rcsb.org/pages/usage-policy (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "RCSB Protein Data Bank",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "AlphaFold DB API (alphafold.ebi.ac.uk/api)",
+          "url": "https://alphafold.ebi.ac.uk/api",
+          "terms": "AlphaFold DB structural predictions are published for broad open use; terms: https://alphafold.ebi.ac.uk/faq (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "EMBL-EBI and Google DeepMind",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "UniProt REST (rest.uniprot.org)",
+          "url": "https://rest.uniprot.org",
+          "terms": "CC BY 4.0; terms: https://www.uniprot.org/help/license (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "UniProt Consortium",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "proteinstructure",
+      "licence_files": "https://github.com/BaranziniLab/ProteinStructure/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "proteinstructure": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -1441,7 +2306,7 @@
       "record": null
     },
     "singlecellomicsagent": {
-      "status": "superseded_by:cellxgenecensusagent",
+      "status": "superseded_by:cellxgenecensus",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
       "summary": "Original work of the Baranzini Lab.",
@@ -1468,11 +2333,133 @@
       ],
       "written_for_biorouter": [],
       "earlier": [],
-      "moved_to": "cellxgenecensusagent",
+      "moved_to": "cellxgenecensus",
       "licence_files": "https://github.com/BaranziniLab/SingleCellOmicsAgent/blob/v0.2.0/NOTICE",
       "record": null
     },
     "opentronsagent": {
+      "status": "superseded_by:opentrons",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "opentrons",
+          "url": "https://github.com/Opentrons/opentrons",
+          "pin": "version 10.1.0",
+          "licence": "Apache-2.0",
+          "credit": "Opentrons Labworks, Inc.",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency, with opentrons-shared-data 10.1.0; its jsonschema pin is overridden to >=4.20,<5",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.4",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Opentrons shared data on GitHub (raw.githubusercontent.com/Opentrons/opentrons)",
+          "url": "https://raw.githubusercontent.com/Opentrons/opentrons",
+          "terms": "The files are the Opentrons/opentrons repository's, licensed Apache-2.0 (GitHub's licence API, read 2026-11-27), served under GitHub's Terms of Service",
+          "credit": "Opentrons Labworks, Inc. (served from GitHub)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "GitHub contents API for the Opentrons repository (api.github.com)",
+          "url": "https://api.github.com",
+          "terms": "GitHub's Terms of Service, section H (API Terms), with the GitHub Privacy Statement: no abusive or excessively frequent requests, no sharing tokens to exceed rate limits, no downloading data for spam (https://docs.github.com/en/site-policy/github-terms/github-terms-of-service, read 2026-11-27)",
+          "credit": "GitHub",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its opentrons-integration skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "opentrons",
+      "licence_files": "https://github.com/BaranziniLab/Opentrons-Brxt/blob/v0.3.0/NOTICE",
+      "record": null
+    },
+    "opentrons": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -1591,7 +2578,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/OpentronsAgent/blob/v0.3.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/Opentrons-Brxt/blob/v0.3.0/NOTICE",
       "record": null
     },
     "ginkgocloudlabagent": {
@@ -1637,6 +2624,133 @@
       "record": null
     },
     "lamindbagent": {
+      "status": "superseded_by:lamindb",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "lamindb",
+          "url": "https://github.com/laminlabs/lamindb",
+          "pin": "version 2.12.2",
+          "licence": "Apache-2.0",
+          "credit": "Lamin Labs",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency, with lamindb-core and lamindb-setup",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "lamindb-setup",
+          "url": "https://github.com/laminlabs/lamindb-setup",
+          "pin": "version 1.28.0",
+          "licence": "Apache-2.0",
+          "credit": "Lamin Labs",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the tools connect to the LaminDB instance and read its settings with lamindb_setup, which lamindb installs",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.4",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "LaminHub (lamin.ai)",
+          "url": "https://lamin.ai",
+          "terms": "Used with the person's own LaminHub account and credentials, so the terms Lamin Labs sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Lamin Labs",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its lamindb skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "lamindb",
+      "licence_files": "https://github.com/BaranziniLab/LaminDB-Brxt/blob/v0.3.0/NOTICE",
+      "record": null
+    },
+    "lamindb": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -1760,10 +2874,137 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/LaminDBAgent/blob/v0.3.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/LaminDB-Brxt/blob/v0.3.0/NOTICE",
       "record": null
     },
     "cellxgenecensusagent": {
+      "status": "superseded_by:cellxgenecensus",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "cellxgene-census",
+          "url": "https://github.com/chanzuckerberg/cellxgene-census",
+          "pin": "version 1.18.0",
+          "licence": "MIT",
+          "credit": "Chan Zuckerberg Initiative",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "tiledbsoma",
+          "url": "https://github.com/single-cell-data/TileDB-SOMA",
+          "pin": null,
+          "licence": "MIT",
+          "credit": "The Chan Zuckerberg Initiative Foundation and TileDB, Inc.",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency of cellxgene-census",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.4",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "CELLxGENE API (api.cellxgene.cziscience.com)",
+          "url": "https://api.cellxgene.cziscience.com",
+          "terms": "CC BY 4.0, cite the datasets used (CellxGeneCensusAgent's NOTICE)",
+          "credit": "Chan Zuckerberg Initiative (CZ CELLxGENE Discover)",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its cellxgene-census skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "cellxgenecensus",
+      "licence_files": "https://github.com/BaranziniLab/CellxGeneCensus-Brxt/blob/v0.2.0/NOTICE",
+      "record": null
+    },
+    "cellxgenecensus": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -1887,7 +3128,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/CellxGeneCensusAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/CellxGeneCensus-Brxt/blob/v0.2.0/NOTICE",
       "record": null
     },
     "depmapagent": {
@@ -1933,6 +3174,114 @@
       "record": null
     },
     "primekgagent": {
+      "status": "superseded_by:primekg",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.4",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "dataset",
+          "name": "PrimeKG 2.1 on Harvard Dataverse (doi:10.7910/DVN/IXA7BM): nodes.csv and edges.csv, downloaded from dataverse.harvard.edu/api/access/datafile (files 6180617 and 6180616)",
+          "url": "https://dataverse.harvard.edu/dataset.xhtml?persistentId=doi:10.7910/DVN/IXA7BM",
+          "terms": "CC0 1.0, as Harvard Dataverse reports the dataset's licence (doi:10.7910/DVN/IXA7BM, version 2.1; its native API, read 2026-11-27). A download is under Harvard Dataverse's General Terms of Use (the installation's own copy, read through https://dataverse.harvard.edu/api/info/applicationTermsOfUse, Dataverse 6.12.1, 2026-11-27): a downloader is a registered user or agrees to the Guest Terms of Use, follows the dataset's licence and the Community Norms, accepts that each download is recorded (account or temporary guest identification) and shown to the depositor, and does not download where the law forbids it; the Dataverse Community Norms (https://dataverse.org/best-practices/dataverse-community-norms, read 2026-11-27), which say they are not a binding agreement, ask work that uses the data to give the data citation Harvard Dataverse generates, and ask a third-party API application to have its users read and agree to both terms of use, post them where users can find them and state that it is not affiliated with Harvard Dataverse; the Harvard Dataverse API Terms of Use, which the General Terms of Use apply to any API use, were not read (support.dataverse.harvard.edu refused a generic client (HTTP 403) and the address the Community Norms give answers HTTP 404)",
+          "credit": "Payal Chandak, Kexin Huang and Marinka Zitnik",
+          "cite": "Chandak P, Huang K, Zitnik M. Building a knowledge graph to enable precision medicine. Scientific Data 10, 67 (2023). https://doi.org/10.1038/s41597-023-01960-3; data citation: Chandak, Payal, 2022, \"PrimeKG\", https://doi.org/10.7910/DVN/IXA7BM, Harvard Dataverse, V2",
+          "how": "downloaded once on request by primekg_download (394 MB, each file checked against its pinned size, MD5 and SHA-256), indexed and queried on this computer, not bundled (primekg_data.py and primekg_fetch.py at v0.2.0, 9c56c15)"
+        },
+        {
+          "kind": "service",
+          "name": "Harvard Dataverse API (PrimeKG dataset metadata)",
+          "url": "https://dataverse.harvard.edu/api",
+          "terms": "Not read: the Harvard Dataverse API Terms of Use (support.dataverse.harvard.edu refused a generic client (HTTP 403) and the address the Community Norms give answers HTTP 404). Read: Harvard Dataverse's General Terms of Use (the installation's own copy, read through https://dataverse.harvard.edu/api/info/applicationTermsOfUse, Dataverse 6.12.1, 2026-11-27), which make any API use subject to those API terms and ask every user to follow the Community Norms; the Dataverse Community Norms (https://dataverse.org/best-practices/dataverse-community-norms, read 2026-11-27), which say they are not a binding agreement, ask work that uses the data to give the data citation Harvard Dataverse generates, and ask a third-party API application to have its users read and agree to both terms of use, post them where users can find them and state that it is not affiliated with Harvard Dataverse",
+          "credit": "Harvard Dataverse",
+          "cite": null,
+          "how": "read at run time through primekg_get (GET), a target of the adapter.json at v0.2.0 (9c56c15)"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its primekg skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "primekg",
+      "licence_files": "https://github.com/BaranziniLab/PrimeKG-Brxt/blob/v0.2.0/NOTICE",
+      "record": null
+    },
+    "primekg": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2037,10 +3386,109 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/PrimeKGAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/PrimeKG-Brxt/blob/v0.2.0/NOTICE",
       "record": null
     },
     "zoteroagent": {
+      "status": "superseded_by:zotero",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Zotero Web API (api.zotero.org)",
+          "url": "https://api.zotero.org",
+          "terms": "Used with the person's own Zotero account and credentials, so the terms Corporation for Digital Scholarship sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Corporation for Digital Scholarship",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its pyzotero skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "zotero",
+      "licence_files": "https://github.com/BaranziniLab/Zotero-Brxt/blob/v0.2.0/NOTICE",
+      "record": null
+    },
+    "zotero": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2136,10 +3584,72 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/ZoteroAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/Zotero-Brxt/blob/v0.2.0/NOTICE",
       "record": null
     },
     "markitdownagent": {
+      "status": "superseded_by:biorouter-markitdown",
+      "origin": "third-party",
+      "line": "Runs MarkItDown 0.1.9 by Microsoft Corporation (MIT); extension by the Baranzini Lab.",
+      "summary": "The program below does the work; the Baranzini Lab wrote the extension around it.",
+      "licence": "Apache-2.0 AND MIT",
+      "sources": [
+        {
+          "name": "MarkItDown",
+          "url": "https://github.com/microsoft/markitdown",
+          "pin": "version 0.1.9",
+          "licence": "MIT",
+          "credit": "Microsoft Corporation",
+          "people": [],
+          "use": [
+            "dependency",
+            "launched"
+          ],
+          "what": "Python dependency, installed when the extension first starts, with only the extras docx, outlook, pdf, pptx, xls, xlsx and youtube-transcription; the extension runs it to convert each file",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "markitdown-mcp",
+          "url": "https://github.com/microsoft/markitdown",
+          "pin": "version 0.0.1a8",
+          "licence": "MIT",
+          "credit": "Microsoft Corporation",
+          "people": [],
+          "use": [
+            "text"
+          ],
+          "what": "convert_to_markdown ports its error messages",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its markitdown skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "biorouter-markitdown",
+      "licence_files": "https://github.com/BaranziniLab/Biorouter-MarkItDown/blob/v0.3.1/NOTICE",
+      "record": null
+    },
+    "biorouter-markitdown": {
       "status": "active",
       "origin": "third-party",
       "line": "Runs MarkItDown 0.1.9 by Microsoft Corporation (MIT); extension by the Baranzini Lab.",
@@ -2198,10 +3708,109 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/MarkItDownAgent/blob/v0.3.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/Biorouter-MarkItDown/blob/v0.3.1/NOTICE",
       "record": null
     },
     "adaptyvbiofoundryagent": {
+      "status": "superseded_by:adaptyvbiofoundry",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Adaptyv Bio API (api.adaptyvbio.com)",
+          "url": "https://api.adaptyvbio.com",
+          "terms": "Used with the person's own Adaptyv account and credentials, so the terms Adaptyv Bio sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Adaptyv Bio",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its adaptyv skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "adaptyvbiofoundry",
+      "licence_files": "https://github.com/BaranziniLab/AdaptyvBioFoundry-Brxt/blob/v0.2.0/NOTICE",
+      "record": null
+    },
+    "adaptyvbiofoundry": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2297,11 +3906,11 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/AdaptyvBioFoundryAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/AdaptyvBioFoundry-Brxt/blob/v0.2.0/NOTICE",
       "record": null
     },
     "structuredpapersearchagent": {
-      "status": "superseded_by:literatureagent",
+      "status": "superseded_by:literature",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
       "summary": "Original work of the Baranzini Lab.",
@@ -2364,11 +3973,109 @@
       ],
       "written_for_biorouter": [],
       "earlier": [],
-      "moved_to": "literatureagent",
+      "moved_to": "literature",
       "licence_files": "https://github.com/BaranziniLab/StructuredPaperSearchAgent/blob/v0.2.0/NOTICE",
       "record": null
     },
     "scientificwebresearchagent": {
+      "status": "superseded_by:scientificwebresearch",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Exa API (api.exa.ai)",
+          "url": "https://api.exa.ai",
+          "terms": "Used with the person's own Exa account and credentials, so the terms Exa Labs sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Exa Labs",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "Tavily API (api.tavily.com)",
+          "url": "https://api.tavily.com",
+          "terms": "Used with the person's own Tavily account and credentials, so the terms Tavily sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Tavily",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "scientificwebresearch",
+      "licence_files": "https://github.com/BaranziniLab/ScientificWebResearch/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "scientificwebresearch": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2467,6 +4174,105 @@
       "record": null
     },
     "tamarindbioagent": {
+      "status": "superseded_by:tamarindbio",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Tamarind Bio API (api.tamarind.bio)",
+          "url": "https://api.tamarind.bio",
+          "terms": "Used with the person's own Tamarind account and credentials, so the terms Tamarind Bio sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Tamarind Bio",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its tamarind skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "tamarindbio",
+      "licence_files": "https://github.com/BaranziniLab/TamarindBio-Brxt/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "tamarindbio": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2566,6 +4372,147 @@
       "record": null
     },
     "rowanmolecularmodelingagent": {
+      "status": "superseded_by:rowanmolecularmodeling",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "rowan-python",
+          "url": "https://github.com/rowansci/rowan-python",
+          "pin": "version 3.3.4",
+          "licence": "MIT",
+          "credit": "Rowan Scientific Corporation",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "stjames",
+          "url": "https://github.com/rowansci/stjames-public",
+          "pin": null,
+          "licence": "MIT",
+          "credit": "Rowan Scientific Corporation",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency of rowan-python",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "RDKit",
+          "url": "https://github.com/rdkit/rdkit",
+          "pin": "version 2026.09.2",
+          "licence": "BSD-3-Clause",
+          "credit": "Rational Discovery LLC, Greg Landrum, and Julie Penzotti and others",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency (2025.09.3 on Intel Macs)",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.4",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "Rowan API (api.rowansci.com), through rowan-python",
+          "url": "https://api.rowansci.com",
+          "terms": "Used with the person's own Rowan account and credentials, so the terms Rowan Scientific Corporation sets for that account apply (recorded 2026-11-27; those terms were not read)",
+          "credit": "Rowan Scientific Corporation",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [
+        {
+          "kind": "idea",
+          "name": "Scientific Agent Skills",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "credit": "K-Dense Inc.",
+          "people": [],
+          "what": "the choice of service for version 0.1.0 followed K-Dense's skill list one for one (its rowan skill)",
+          "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026). doi:10.48550/arXiv.2609.00065"
+        }
+      ],
+      "moved_to": "rowanmolecularmodeling",
+      "licence_files": "https://github.com/BaranziniLab/RowanMolecularModeling-Brxt/blob/v0.3.1/NOTICE",
+      "record": null
+    },
+    "rowanmolecularmodeling": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2707,6 +4654,131 @@
       "record": null
     },
     "unifiedpublicdatabaselookupagent": {
+      "status": "superseded_by:publicbiodatabases",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.3",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "NCBI E-utilities (Gene, Protein, Nucleotide, ClinVar, dbSNP, PubMed)",
+          "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+          "terms": "NLM does not claim the copyright on the abstracts in PubMed, though journal publishers or authors may, and NCBI places no restrictions on the molecular data it holds, though submitters may claim rights in theirs; scripts are to send E-utilities requests to eutils.ncbi.nlm.nih.gov, make no more than 3 requests a second, pass the tool and email parameters, run any series of more than 100 requests at weekends or between 9 pm and 5 am Eastern Time on weekdays, and make NCBI's disclaimer and copyright notice evident to their users (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27)",
+          "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time through publicdb_get (GET), a target of the adapter.json at v0.2.0 (7614afd)"
+        },
+        {
+          "kind": "service",
+          "name": "NCBI BLAST URL API",
+          "url": "https://blast.ncbi.nlm.nih.gov/blast",
+          "terms": "BLAST is public domain software, and NCBI places no restrictions on the molecular data it holds, though submitters may claim rights in theirs; the shared BLAST servers ask API users to call at most once every 10 seconds, poll one search at most once a minute, send the email and tool parameters, and run more than 50 searches at night or at weekends (BLAST developer page, https://blast.ncbi.nlm.nih.gov/doc/blast-help/developerinfo.html, and the NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27)",
+          "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time through publicdb_get (GET), a target of the adapter.json at v0.2.0 (7614afd)"
+        },
+        {
+          "kind": "service",
+          "name": "UniProt REST API",
+          "url": "https://rest.uniprot.org",
+          "terms": "CC BY 4.0; terms: https://www.uniprot.org/help/license (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "UniProt Consortium",
+          "cite": null,
+          "how": "read at run time through publicdb_get (GET), a target of the adapter.json at v0.2.0 (7614afd)"
+        },
+        {
+          "kind": "service",
+          "name": "Ensembl REST API",
+          "url": "https://rest.ensembl.org",
+          "terms": "Ensembl imposes no restrictions on access to or use of its data and software; some included data and software may carry third-party constraints, which users must establish and follow (Ensembl disclaimer, https://www.ensembl.org/info/about/legal/disclaimer.html, read 2026-11-27)",
+          "credit": "EMBL-EBI (Ensembl)",
+          "cite": null,
+          "how": "read at run time through publicdb_get (GET, and POST on the routes it declares as reads), a target of the adapter.json at v0.2.0 (7614afd)"
+        },
+        {
+          "kind": "service",
+          "name": "ClinPGx (formerly PharmGKB)",
+          "url": "https://api.clinpgx.org/v1",
+          "terms": "PharmGKB's own domain now redirects to ClinPGx and the former terms pages are gone; the successor data-usage policy (read from the live page's JS bundle) states ClinPGx data is CC BY-SA 4.0. Verified 2026-09-28 against the same page CPIC was, since both routes lead to one policy; terms: https://www.clinpgx.org/page/dataUsagePolicy (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-28)",
+          "credit": "ClinPGx (formerly PharmGKB)",
+          "cite": null,
+          "how": "read at run time through publicdb_get (GET), a target of the adapter.json at v0.2.0 (7614afd)"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "publicbiodatabases",
+      "licence_files": "https://github.com/BaranziniLab/PublicBioDatabases/blob/v0.2.1/NOTICE",
+      "record": null
+    },
+    "publicbiodatabases": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2832,6 +4904,43 @@
       "record": null
     },
     "gptragent": {
+      "status": "superseded_by:gptr",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "gptr",
+          "url": "https://github.com/Broccolito/gptr",
+          "pin": "version >=1.0",
+          "licence": "Apache-2.0",
+          "credit": "Baranzini Lab (Wanjun Gu, UCSF)",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "the person's own gptr R package, reached over its MCP endpoint; not bundled",
+          "owner": "lab",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "gptr",
+      "licence_files": "https://github.com/Broccolito/gptr/blob/v1.3.1/mcp-bridge/NOTICE",
+      "record": null
+    },
+    "gptr": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
@@ -2869,6 +4978,79 @@
       "record": null
     },
     "opencomputeruseagent": {
+      "status": "superseded_by:biorouter-open-computer-use",
+      "origin": "adapted",
+      "line": "Adapted from Open Computer Use by Leo (MIT) and 2 more.",
+      "summary": "Includes text or code from the sources below, changed for Biorouter. Their licences and copyright lines ship with it.",
+      "licence": "Apache-2.0 AND MIT",
+      "sources": [
+        {
+          "name": "Open Computer Use",
+          "url": "https://github.com/iFurySt/open-computer-use",
+          "pin": "version 1.1.5",
+          "licence": "MIT",
+          "credit": "Leo",
+          "people": [],
+          "use": [
+            "bundled-modified"
+          ],
+          "what": "pristine source vendored at commit 8ec5cdbc with 14 local patches (patch revision ocua-3), built for five targets",
+          "owner": "external",
+          "via": [
+            "trycua/cua",
+            "asmvik/yabai"
+          ]
+        },
+        {
+          "name": "Cua Driver",
+          "url": "https://github.com/trycua/cua",
+          "pin": "commit b8a0f32",
+          "licence": "MIT",
+          "credit": "Cua AI, Inc.",
+          "people": [
+            "ddupont",
+            "cua",
+            "Francesco Bonacci",
+            "hippoley"
+          ],
+          "use": [
+            "bundled-modified"
+          ],
+          "what": "code inside Open Computer Use (the macOS SkyLight event bridge and target-only activation record)",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "yabai",
+          "url": "https://github.com/asmvik/yabai",
+          "pin": "commit dd84572",
+          "licence": "MIT",
+          "credit": "Åsmund Vikane",
+          "people": [],
+          "use": [
+            "bundled-modified"
+          ],
+          "what": "code inside Open Computer Use (the macOS focus-without-raise and make-key-window event records)",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "biorouter-open-computer-use",
+      "licence_files": "https://github.com/BaranziniLab/Biorouter-Open-Computer-Use/blob/v0.1.2/NOTICE",
+      "record": null
+    },
+    "biorouter-open-computer-use": {
       "status": "active",
       "origin": "adapted",
       "line": "Adapted from Open Computer Use by Leo (MIT) and 2 more.",
@@ -2938,10 +5120,148 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/OpenComputerUseAgent/blob/v0.1.2/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/Biorouter-Open-Computer-Use/blob/v0.1.2/NOTICE",
       "record": null
     },
     "biomcpagent": {
+      "status": "superseded_by:biorouter-biomcp",
+      "origin": "third-party",
+      "line": "Runs BioMCP 0.9.3 by Ian Maurer (MIT); extension by the Baranzini Lab.",
+      "summary": "The program below does the work; the Baranzini Lab wrote the extension around it.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "BioMCP",
+          "url": "https://github.com/genomoncology/biomcp",
+          "pin": "version 0.9.3",
+          "licence": "MIT",
+          "credit": "Ian Maurer",
+          "people": [],
+          "use": [
+            "dependency",
+            "launched"
+          ],
+          "what": "biomcp-cli wheel installed from PyPI, pinned by SHA-256, and launched by the extension; not bundled",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "PubMed",
+          "url": "https://pubmed.ncbi.nlm.nih.gov",
+          "terms": "NLM public-domain search and metadata service; terms: https://www.ncbi.nlm.nih.gov/books/NBK25501/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-04-10)",
+          "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "Europe PMC",
+          "url": "https://europepmc.org",
+          "terms": "open literature metadata service; article and full-text licenses vary by record; terms: https://europepmc.org/RestfulWebService (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "EMBL-EBI (Europe PMC)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "PubTator",
+          "url": "https://www.ncbi.nlm.nih.gov/research/pubtator3",
+          "terms": "NCBI/NLM public-domain annotation service; terms: https://www.ncbi.nlm.nih.gov/research/pubtator3/api (as BioMCP 0.9.3's source inventory records it, reviewed 2026-10-16)",
+          "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "ClinVar",
+          "url": "https://www.ncbi.nlm.nih.gov/clinvar",
+          "terms": "NCBI public-domain submission archive; terms: https://www.ncbi.nlm.nih.gov/clinvar/docs/maintenance_use/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "MyVariant.info",
+          "url": "https://myvariant.info",
+          "terms": "BioThings aggregation service; indirect providers retain their own terms; terms: https://docs.myvariant.info/en/latest/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "Scripps Research (Su and Wu labs)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "MyGene.info",
+          "url": "https://mygene.info",
+          "terms": "BioThings aggregation service; source-specific terms remain attached to underlying records; terms: https://docs.mygene.info/en/latest/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "Scripps Research (Su and Wu labs)",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "ClinicalTrials.gov",
+          "url": "https://clinicaltrials.gov",
+          "terms": "U.S. government public information service; terms: https://clinicaltrials.gov/data-api/about-api (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "OncoKB",
+          "url": "https://www.oncokb.org",
+          "terms": "custom provider terms; academic research access is no-fee but licensed, commercial/clinical use requires a paid license; terms: https://faq.oncokb.org/licensing (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "Memorial Sloan Kettering Cancer Center",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "OpenFDA",
+          "url": "https://open.fda.gov",
+          "terms": "FDA-origin public data and API terms; terms: https://open.fda.gov/apis/authentication/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-04-18)",
+          "credit": "US Food and Drug Administration",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "Reactome",
+          "url": "https://reactome.org",
+          "terms": "Reactome pathway content is CC BY 4.0, with some data exports additionally placed under CC0; terms: https://reactome.org/license (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "Reactome",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "cBioPortal",
+          "url": "https://www.cbioportal.org",
+          "terms": "public API with study-specific downstream terms; terms: https://www.cbioportal.org/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "cBioPortal for Cancer Genomics",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "biorouter-biomcp",
+      "licence_files": "https://github.com/BaranziniLab/Biorouter-BioMCP/blob/v0.1.1/NOTICE",
+      "record": null
+    },
+    "biorouter-biomcp": {
       "status": "active",
       "origin": "third-party",
       "line": "Runs BioMCP 0.9.3 by Ian Maurer (MIT); extension by the Baranzini Lab.",

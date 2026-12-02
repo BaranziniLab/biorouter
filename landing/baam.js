@@ -200,8 +200,8 @@
   /* ─────────────────────────────────────────────────────────────
      Extensions: rendered client-side from registry.json
      ───────────────────────────────────────────────────────────── */
-  const FEATURED_EXT_IDS = ['cdwagent', 'ucsfomopagent', 'spokeagent'];
-  // Registry ids can carry a version suffix (e.g. "spokeagent-0.4.1"), so match on the base slug.
+  const FEATURED_EXT_IDS = ['cdw', 'ucsfomop', 'spoke'];
+  // Registry ids can carry a version suffix (e.g. "spoke-0.5.1"), so match on the base slug.
   const featIndex = id => {
     id = (id || '').toLowerCase();
     for (let i = 0; i < FEATURED_EXT_IDS.length; i++) {

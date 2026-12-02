@@ -8,6 +8,7 @@ import { nameToKey } from '../settings/extensions/utils';
 import { rememberPrivateExtensionKeys } from './privateSet';
 import fallback from './registry.fallback.json';
 import { classifyExtension } from '../settings/extensions/extensionPrivacy';
+import { allExtensionKeys } from '../../utils/extensionRenames';
 import {
   EXTENSION_NOISE,
   namesOnlyTheLicense,
@@ -340,14 +341,18 @@ export function marketplaceEntryFor(
   registry: BaamRegistry,
   name: string
 ): RegistryExtension | null {
-  const key = nameToKey(name);
+  // Every id the extension has had, its current one first. A copy installed under a legacy id
+  // (`cdwagent`) finds the row the marketplace now publishes under the current one (`cdw`), and
+  // the reverse, so a rename never leaves an installed extension without its catalogue line.
+  const keys = new Set(allExtensionKeys(name));
+  const matches = (key: string | null) => key !== null && keys.has(key);
   return (
     (registry.extensions ?? []).find(
       (e) =>
         isEntry(e) &&
-        (privacyKeyOf(e) === key ||
-          nameToKey(e.id ?? '') === key ||
-          nameToKey(e.name ?? '') === key)
+        (matches(privacyKeyOf(e)) ||
+          matches(nameToKey(e.id ?? '')) ||
+          matches(nameToKey(e.name ?? '')))
     ) ?? null
   );
 }

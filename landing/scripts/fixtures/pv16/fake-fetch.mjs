@@ -15,7 +15,7 @@
 // It must not import check-catalog.mjs: that module runs its CLI when
 // process.argv[1] names it, which it already does while a preload runs.
 
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,7 +30,14 @@ globalThis.fetch = async (input) => {
   if (mode === 'mirror') {
     if (/^https:\/\/raw\.githubusercontent\.com\/BaranziniLab\/biorouter-skills\/[0-9a-f]{40}\/catalog\.json$/.test(url)) {
       const text = readFileSync(join(LANDING, 'catalog', 'skills.json'), 'utf8');
-      return new Response(text.replace(/^ {2}"source_commit": "[0-9a-f]{40}",\n/m, ''), { status: 200 });
+      const mirrored = text.replace(/^ {2}"source_commit": "[0-9a-f]{40}",\n/m, '');
+      // Upstream still lists every held skill; the local mirror leaves them out.
+      const holds = join(LANDING, 'catalog', 'app-holds.json');
+      const held = existsSync(holds) ? JSON.parse(readFileSync(holds, 'utf8')).held.map((h) => h.id) : [];
+      if (held.length === 0) return new Response(mirrored, { status: 200 });
+      const doc = JSON.parse(mirrored);
+      for (const id of held) doc.items.push({ id });
+      return new Response(`${JSON.stringify(doc, null, 2)}\n`, { status: 200 });
     }
     if (/^https:\/\/raw\.githubusercontent\.com\/BaranziniLab\/biorouter-skills\/[0-9a-f]{40}\/scripts\/lib\/catalog-rules\.mjs$/.test(url)) {
       return new Response(readFileSync(join(LANDING, 'scripts', 'lib', 'catalog-rules.mjs'), 'utf8'), { status: 200 });

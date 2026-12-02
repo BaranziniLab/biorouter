@@ -55,7 +55,7 @@ vi.mock('../ConfigContext', () => ({
       {
         type: 'stdio',
         name: 'ucsfomopagent',
-        display_name: 'UCSFOMOPAgent',
+        display_name: 'UCSF OMOP',
         description: 'UCSF OMOP clinical database',
         cmd: 'uv',
         args: [],
@@ -141,9 +141,9 @@ describe('BottomMenuExtensionSelection — the pairing, not the extension', () =
     await openMenu();
 
     expect(screen.getAllByRole('option')).toHaveLength(2);
-    expect(screen.getByText('UCSFOMOPAgent')).toBeInTheDocument();
+    expect(screen.getByText('UCSF OMOP')).toBeInTheDocument();
 
-    const item = screen.getByText('UCSFOMOPAgent').closest('[role="option"]')!;
+    const item = screen.getByText('UCSF OMOP').closest('[role="option"]')!;
     // The rows render before the bound model's tier arrives (`useBoundProviderTier`
     // resolves it from `getProviders` after mount, and `undefined` judges nothing),
     // so the refusal is waited for, not read at once: on a loaded CI runner the
@@ -171,7 +171,7 @@ describe('BottomMenuExtensionSelection — the pairing, not the extension', () =
     render(<BottomMenuExtensionSelection sessionId="s1" privacyTier="private" />);
     await openMenu();
 
-    const item = screen.getByText('UCSFOMOPAgent').closest('[role="option"]')!;
+    const item = screen.getByText('UCSF OMOP').closest('[role="option"]')!;
     expect(item).not.toHaveAttribute('aria-disabled', 'true');
     expect(item).not.toHaveTextContent(/public model/i);
   });
@@ -197,7 +197,7 @@ describe('BottomMenuExtensionSelection — the pairing, not the extension', () =
     render(<BottomMenuExtensionSelection sessionId="s1" privacyTier="public" />);
     await openMenu();
 
-    const item = screen.getByText('UCSFOMOPAgent').closest('[role="option"]')!;
+    const item = screen.getByText('UCSF OMOP').closest('[role="option"]')!;
     expect(item).not.toHaveAttribute('aria-disabled', 'true');
     expect(item).not.toHaveTextContent(/public model/i);
   });
@@ -211,7 +211,7 @@ describe('BottomMenuExtensionSelection — the pairing, not the extension', () =
     render(<BottomMenuExtensionSelection sessionId="s1" privacyTier="public" />);
     await openMenu();
 
-    const item = screen.getByText('UCSFOMOPAgent').closest('[role="option"]')!;
+    const item = screen.getByText('UCSF OMOP').closest('[role="option"]')!;
     expect(item).not.toHaveAttribute('aria-disabled', 'true');
   });
 
@@ -222,7 +222,7 @@ describe('BottomMenuExtensionSelection — the pairing, not the extension', () =
     render(<BottomMenuExtensionSelection sessionId="s1" privacyTier="public" />);
     await openMenu();
 
-    const item = screen.getByText('UCSFOMOPAgent').closest('[role="option"]')!;
+    const item = screen.getByText('UCSF OMOP').closest('[role="option"]')!;
     expect(item).not.toHaveAttribute('aria-disabled', 'true');
   });
 });

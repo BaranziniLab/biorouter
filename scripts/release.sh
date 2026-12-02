@@ -6,6 +6,12 @@
 # notarized, multi-platform release reproducibly. Each phase is a separate
 # subcommand so a workflow can run/verify them independently and resume.
 #
+# What is signed and notarized on macOS is the APP: the pipeline signs, notarizes
+# and staples Biorouter.app and the app zip, and the dmg that carries the app is a
+# plain disk image. The dmg container itself is neither code-signed nor notarized,
+# and no phase here or in forge.config.ts does either (measured on v1.94.7 only).
+# Gatekeeper checks the app after it is dragged out of the dmg.
+#
 #   scripts/release.sh <command> <version>
 #
 # Commands:
@@ -17,8 +23,8 @@
 #                     adopt-ci for Linux and Windows packages from the same SHA.
 #   linux-backend <ver>
 #                     Rebuild just the linux x86_64 backend from scratch.
-#   mac-arm64 <ver>   Package + sign + NOTARIZE the Apple Silicon .dmg.
-#   mac-intel <ver>   Package + sign + NOTARIZE the Intel .dmg.
+#   mac-arm64 <ver>   Package the Apple Silicon .dmg, with its app signed + NOTARIZED.
+#   mac-intel <ver>   Package the Intel .dmg, with its app signed + NOTARIZED.
 #   adopt-ci <ver>    Take the 4 Linux + 2 Windows assets from the successful
 #                     linux-gui-packages.yml / windows-gui-packages.yml runs
 #                     at this release's source commit.
@@ -28,7 +34,7 @@
 #   cli-linux <ver>   Build the CLI-only .deb + .rpm locally (retired; adopt-ci).
 #   mac-manifest <ver>
 #                     Generate latest-mac.yml for electron-updater.
-#   verify <ver>      Verify all release artifacts (arch, notarization, dmg format).
+#   verify <ver>      Verify all release artifacts (arch, app notarization and stapling, dmg format).
 #   draft <ver>       Create a draft GitHub release with assets + notes.
 #   publish <ver>     Publish a verified draft after native Windows smoke passes.
 #   landing <ver>     Point the landing site at a PUBLISHED release.
@@ -555,13 +561,13 @@ stage_crew_broker() { # <version> <dest dir>
   log "staged the linux Crew broker ($want) at ${dest#"$ROOT"/}"
 }
 
-# ── mac packaging (sign + notarize, Node 24 via hermit) ───────────────────────
+# ── mac packaging (the app inside each dmg is signed + notarized; Node 24 via hermit) ──
 cmd_mac-arm64() {
   local v="$1"; assert_release_source "$v"; activate_hermit; load_apple_creds; ensure_mac_dmg_deps
   ls /Volumes/Biorouter* >/dev/null 2>&1 && { umount /Volumes/Biorouter* 2>/dev/null || true; }
   python3 "$ROOT/scripts/computer-use-runtime.py" verify darwin-arm64 --require-signed
   stage_bin "$ROOT/target/release" "$v"
-  log "building + notarizing macOS arm64 dmg"
+  log "building macOS arm64 dmg (its app is signed and notarized, the dmg container is not)"
   ( cd "$DESK" && APPLE_ID="$APPLE_ID" APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD" \
       BIOROUTER_REQUIRE_CREW_BROKER=1 npm run bundle:default )
   # ⚠ Assert, do not announce. `bundle:default` used to end in `|| echo …`, which
@@ -581,7 +587,7 @@ cmd_mac-intel() {
   ls /Volumes/Biorouter* >/dev/null 2>&1 && { umount /Volumes/Biorouter* 2>/dev/null || true; }
   python3 "$ROOT/scripts/computer-use-runtime.py" verify darwin-x64 --require-signed
   stage_bin "$ROOT/target/x86_64-apple-darwin/release" "$v"
-  log "building + notarizing macOS Intel dmg"
+  log "building macOS Intel dmg (its app is signed and notarized, the dmg container is not)"
   ( cd "$DESK" && APPLE_ID="$APPLE_ID" APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD" \
       BIOROUTER_REQUIRE_CREW_BROKER=1 npm run bundle:intel )
   local dmg="$DESK/out/make/Biorouter-$v-x64.dmg"
