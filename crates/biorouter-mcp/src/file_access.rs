@@ -1,13 +1,17 @@
-//! Shared file-target planning and capability-bound developer file access.
+//! Shared file-target planning and capability-bound file access.
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use biorouter_sandbox::bounded_fs::{authorized_path, AccessMode, BoundedFs, BoundedPath};
-use rmcp::model::{ErrorCode, ErrorData, Meta};
+use rmcp::model::{ErrorCode, ErrorData, JsonObject, Meta};
 
 use crate::developer::shell::expand_path;
 use crate::secret_guard::SecretGuard;
+use crate::webdocuments::{
+    DocumentAccess, DocumentTool, DocxOperation, DocxToolParams, DocxUpdateMode, PdfToolParams,
+    XlsxToolParams,
+};
 
 #[derive(Clone, Debug)]
 pub struct FileAccessRequest {
@@ -48,6 +52,12 @@ pub fn file_access_plan(
     args: &serde_json::Value,
     cwd: &Path,
 ) -> Result<Option<FileAccessPlan>> {
+    if let Some(tool) = DocumentTool::from_prefixed_name(tool_name) {
+        let arguments = args
+            .as_object()
+            .ok_or_else(|| anyhow!("Expected a document request object"))?;
+        return plan_document_file_access(tool, arguments, cwd).map(Some);
+    }
     let name = tool_name.rsplit("__").next().unwrap_or(tool_name);
     if matches!(name, "analyze" | "image_processor") {
         let raw = args
@@ -115,6 +125,65 @@ pub fn file_access_plan(
             recursive: false,
         }],
     }))
+}
+
+fn plan_document_file_access(
+    tool: DocumentTool,
+    arguments: &JsonObject,
+    cwd: &Path,
+) -> Result<FileAccessPlan> {
+    let access = tool
+        .access(Some(arguments))
+        .ok_or_else(|| anyhow!("The document tool requires a valid operation"))?;
+    let arguments = serde_json::Value::Object(arguments.clone());
+    let (path, image) = match tool {
+        DocumentTool::Docx => {
+            let params: DocxToolParams = serde_json::from_value(arguments)?;
+            let image = match (params.operation, params.params) {
+                (DocxOperation::UpdateDoc, Some(options))
+                    if matches!(options.mode, DocxUpdateMode::AddImage) =>
+                {
+                    Some(
+                        options
+                            .image_path
+                            .ok_or_else(|| anyhow!("Missing image path for add_image"))?,
+                    )
+                }
+                _ => None,
+            };
+            (params.path, image)
+        }
+        DocumentTool::Pdf => (
+            serde_json::from_value::<PdfToolParams>(arguments)?.path,
+            None,
+        ),
+        DocumentTool::Xlsx => (
+            serde_json::from_value::<XlsxToolParams>(arguments)?.path,
+            None,
+        ),
+    };
+
+    // PDF image extraction writes to the tool's own cache. Its user-selected
+    // PDF is still read-only and does not confer a write grant to its folder.
+    let primary_access = match (tool, access) {
+        (DocumentTool::Pdf, _) | (_, DocumentAccess::Read) => AccessMode::Read,
+        (_, DocumentAccess::Write) => AccessMode::Write,
+    };
+    let request = |path: &str, access| -> Result<FileAccessRequest> {
+        if path.is_empty() {
+            bail!("Missing document file path");
+        }
+        Ok(FileAccessRequest {
+            path: absolute_file_path(path, cwd)?,
+            access,
+            recursive: false,
+        })
+    };
+    let mut requests = vec![request(&path, primary_access)?];
+    if let Some(image) = image {
+        requests.push(request(&image, AccessMode::Read)?);
+    }
+    Ok(FileAccessPlan { requests })
 }
 
 pub fn preflight_file_access(plan: &FileAccessPlan, cwd: &Path) -> Result<()> {
@@ -396,6 +465,117 @@ mod tests {
             assert_eq!(plan.requests[0].recursive, recursive);
             assert_eq!(plan.requests[0].access, AccessMode::Read);
         }
+    }
+
+    #[test]
+    fn document_plans_request_only_the_paths_and_modes_the_operation_uses() {
+        let workspace = tempfile::tempdir().unwrap();
+        for (tool, operation, path, access) in [
+            (
+                "webdocuments__docx_tool",
+                "extract_text",
+                "report.docx",
+                AccessMode::Read,
+            ),
+            (
+                "webdocuments__docx_tool",
+                "update_doc",
+                "new.docx",
+                AccessMode::Write,
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_cell",
+                "data.xlsx",
+                AccessMode::Read,
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "update_cell",
+                "data.xlsx",
+                AccessMode::Write,
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "save",
+                "data.xlsx",
+                AccessMode::Write,
+            ),
+            (
+                "webdocuments__pdf_tool",
+                "extract_text",
+                "report.pdf",
+                AccessMode::Read,
+            ),
+            (
+                "webdocuments__pdf_tool",
+                "extract_images",
+                "report.pdf",
+                AccessMode::Read,
+            ),
+        ] {
+            let arguments = serde_json::json!({"operation": operation, "path": path});
+            let plan = file_access_plan(tool, &arguments, workspace.path())
+                .unwrap()
+                .unwrap();
+            let [request] = plan.requests.as_slice() else {
+                panic!("expected one target for {tool} {operation}");
+            };
+            assert_eq!(request.path, workspace.path().join(path));
+            assert_eq!(request.access, access);
+            assert!(!request.recursive);
+        }
+    }
+
+    #[test]
+    fn docx_add_image_plans_a_distinct_read_target() {
+        let workspace = tempfile::tempdir().unwrap();
+        let reference = tempfile::tempdir().unwrap();
+        let image = reference.path().join("figure.png");
+        let mut arguments = serde_json::json!({
+            "path": "drafts/../report.docx",
+            "operation": "update_doc",
+            "content": "",
+            "params": {"mode": "add_image", "image_path": image}
+        });
+        let tool = "webdocuments__docx_tool";
+        let plan = file_access_plan(tool, &arguments, workspace.path())
+            .unwrap()
+            .unwrap();
+        let [report, figure] = plan.requests.as_slice() else {
+            panic!("expected the document and the separately authorized image");
+        };
+        assert_eq!(report.path, workspace.path().join("report.docx"));
+        assert_eq!(report.access, AccessMode::Write);
+        assert_eq!(figure.path, image);
+        assert_eq!(figure.access, AccessMode::Read);
+        assert!(!report.recursive && !figure.recursive);
+
+        arguments["params"]["mode"] = serde_json::json!("append");
+        let plan = file_access_plan(tool, &arguments, workspace.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(plan.requests.len(), 1, "append does not use an image");
+    }
+
+    #[test]
+    fn malformed_document_requests_do_not_produce_a_folder_plan() {
+        let workspace = tempfile::tempdir().unwrap();
+        let tool = "webdocuments__docx_tool";
+        for arguments in [
+            serde_json::json!({"path": "report.docx"}),
+            serde_json::json!({"path": "report.docx", "operation": "unsupported"}),
+            serde_json::json!({"path": "", "operation": "extract_text"}),
+            serde_json::json!({"path": "report.docx", "operation": "update_doc",
+                "content": "", "params": {"mode": "add_image"}}),
+        ] {
+            assert!(file_access_plan(tool, &arguments, workspace.path()).is_err());
+        }
+        assert!(
+            file_access_plan("docx_tool", &serde_json::json!({}), workspace.path())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[cfg(unix)]
