@@ -526,7 +526,10 @@ export async function acceptUnpinnedExtensionUpdate(
     };
   }
   const host = selectedHost?.();
-  if (!host || host.id !== held.hostId) {
+  if (!host) {
+    return { error: 'The extension service is not available in this window.' };
+  }
+  if (host.id !== held.hostId) {
     return {
       error:
         'The window that found this update is not the one in front. Open it and choose Check for Extension Updates.',

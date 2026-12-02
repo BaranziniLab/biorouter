@@ -4101,7 +4101,11 @@ mod tests {
         );
     }
 
+    // Serial: an install writes the extension configuration, which refuses a
+    // write when another install in this process changed it first, so two
+    // install tests running at once fail one another.
     #[tokio::test]
+    #[serial_test::serial]
     async fn a_late_build_failure_restores_one_package_before_another_install_can_start() {
         use sha2::Digest as _;
         let tmp = TempDir::new().unwrap();
@@ -4215,6 +4219,7 @@ mod tests {
     /// `--locked` from it, and says when the packages were resolved during
     /// install because the bundle shipped none.
     #[tokio::test]
+    #[serial_test::serial]
     async fn the_install_builds_from_the_lock_the_bundle_ships() {
         use biorouter::extension_install::pinning::BundleLock;
         use sha2::Digest as _;
