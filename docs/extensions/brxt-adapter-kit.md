@@ -128,7 +128,7 @@ A short example:
     "name": "dnanexusagent",
     "display_name": "DNAnexusAgent",
     "description": "Read DNAnexus projects and data objects, and make writes Biorouter asks you to approve.",
-    "repository": "https://github.com/BaranziniLab/DNAnexusAgent",
+    "repository": "https://github.com/BaranziniLab/biorouter-dnanexus",
     "env_vars": [
       {"key": "DNANEXUS_API_TOKEN", "required": true, "auto_propagate": false, "secret": true, "description": "DNAnexus API token"}
     ]
