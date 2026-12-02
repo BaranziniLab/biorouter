@@ -25,6 +25,21 @@ describe('package operations use the selected window daemon', () => {
     expect(install).not.toContain('installCheckedZip');
   });
 
+  /**
+   * OP-P0-11. The daemon's update response says when the new bundle shipped no
+   * `uv.lock`. The updater's host must hand that back rather than discard it,
+   * or the update notice cannot say it.
+   */
+  it('hands the update response’s lock-file signal back to the updater', () => {
+    const start = MAIN_TS.indexOf('async update(bytes, input)');
+    expect(start, 'the extension update host was not found').toBeGreaterThan(-1);
+    const update = MAIN_TS.slice(start, start + 800);
+    expect(update).toMatch(
+      /const (\w+) = await postPackageBytes\(\s*client,\s*'\/headless\/brxt\/upload-update',/
+    );
+    expect(update).toMatch(/dependenciesUnpinned: (\w+)\.dependenciesUnpinned === true/);
+  });
+
   it('sends removal with the same window daemon’s user action proof', () => {
     const uninstall = handlerBody('brxt:uninstall');
     expect(uninstall).toContain('biorouterdClients.get(owner.id)');

@@ -278,54 +278,164 @@ mod tests {
         assert!(refusal.contains(&dir.display().to_string()), "{refusal}");
     }
 
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// `path` written relative to the test's working directory, by climbing to
+    /// the filesystem root and down again.
+    #[cfg(unix)]
+    fn relative_to_cwd(path: &Path) -> String {
+        let cwd = std::env::current_dir().unwrap();
+        let mut relative = PathBuf::new();
+        for _ in cwd.components().skip(1) {
+            relative.push("..");
+        }
+        relative
+            .join(path.strip_prefix("/").unwrap())
+            .display()
+            .to_string()
+    }
+
+    /// Starts of an installed folder in every spelling other than the one the
+    /// installer writes. Each one is held to the folder's lock exactly like the
+    /// installer's own (review of OP-P0-11: the gate used to recognise only
+    /// the exact four-argument form and start everything else as written).
+    fn other_spellings(dir: &Path) -> Vec<Vec<String>> {
+        let text = dir.display().to_string();
+        let mut spellings = vec![
+            strings(&["run", "--directory", &format!("{text}/."), "demo"]),
+            strings(&["run", "--directory", &format!("{text}/"), "demo"]),
+            strings(&["run", "--directory", &format!("{text}/../demo"), "demo"]),
+            strings(&["run", &format!("--directory={text}"), "demo"]),
+            strings(&["run", "--project", &text, "demo"]),
+            strings(&["run", "--directory", &text, "demo", "--port", "0"]),
+            strings(&["run", "--directory", &text, "--", "demo"]),
+        ];
+        #[cfg(unix)]
+        spellings.push(strings(&[
+            "run",
+            "--directory",
+            &relative_to_cwd(dir),
+            "demo",
+        ]));
+        spellings
+    }
+
     #[test]
-    fn a_uv_project_outside_the_extensions_root_starts_as_written() {
-        let (temp, root, _dir) = installed(false);
-        // Configured by hand: no lock, outside the root, so it is the
-        // person's project and is started exactly as they wrote it.
-        let own = temp.path().join("my-server");
-        std::fs::create_dir_all(&own).unwrap();
-        let args = bundle_args(&own, "server.py");
+    fn every_spelling_of_an_installed_folder_starts_frozen() {
+        let (_temp, root, dir) = installed(true);
+        for args in other_spellings(&dir) {
+            let mut expected = args.clone();
+            expected.insert(1, "--frozen".to_owned());
+            assert_eq!(
+                launch_args_under("uv", &args, &root).as_ref(),
+                Ok(&expected),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_spelling_of_an_installed_folder_without_a_lock_is_refused() {
+        let (_temp, root, dir) = installed(false);
+        for args in other_spellings(&dir) {
+            let refusal = launch_args_under("uv", &args, &root).unwrap_err();
+            assert!(refusal.contains("has no uv.lock"), "{args:?}: {refusal}");
+            assert!(refusal.contains("Update or reinstall"), "{args:?}: {refusal}");
+        }
+    }
+
+    #[test]
+    fn an_already_frozen_start_keeps_its_one_flag() {
+        // uv refuses `--frozen` given twice, so it is not added again.
+        let (_temp, root, dir) = installed(true);
+        let args = strings(&["run", "--frozen", "--directory", &dir.display().to_string(), "demo"]);
         assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args);
 
-        // A folder nested deeper under the root is not an install folder.
-        let nested = root.join("demo").join("inner");
+        let (_temp, root, dir) = installed(false);
+        let args = strings(&["run", "--frozen", "--directory", &dir.display().to_string(), "demo"]);
+        let refusal = launch_args_under("uv", &args, &root).unwrap_err();
+        assert!(refusal.contains("has no uv.lock"), "{refusal}");
+    }
+
+    #[test]
+    fn a_folder_inside_an_install_folder_is_held_to_its_lock() {
+        let (_temp, root, dir) = installed(true);
+        let nested = dir.join("inner");
         std::fs::create_dir_all(&nested).unwrap();
         let args = bundle_args(&nested, "x");
-        assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args);
+        assert_eq!(launch_args_under("uv", &args, &root).unwrap()[1], "--frozen");
+
+        std::fs::remove_file(dir.join(LOCK_FILE)).unwrap();
+        let refusal = launch_args_under("uv", &args, &root).unwrap_err();
+        assert!(refusal.contains("has no uv.lock"), "{refusal}");
+        // The lock that is missing is the install folder's.
+        assert!(refusal.ends_with(&dir.display().to_string()), "{refusal}");
+    }
+
+    /// A start that names an installed folder in a shape Biorouter cannot hold
+    /// to the lock is refused rather than started as written, lock or no lock.
+    #[test]
+    fn a_start_naming_an_installed_folder_in_another_shape_is_refused() {
+        let (_temp, root, dir) = installed(true);
+        let text = dir.display().to_string();
+        for (cmd, args) in [
+            // A uv option before `run`.
+            ("uv", strings(&["--directory", &text, "run", "demo"])),
+            // Options that resolve packages at start, or that uv refuses
+            // beside `--frozen`.
+            ("uv", strings(&["run", "--with", "requests", "--directory", &text, "demo"])),
+            ("uv", strings(&["run", "--upgrade", "--directory", &text, "demo"])),
+            ("uv", strings(&["run", "--locked", "--directory", &text, "demo"])),
+            // No entry point.
+            ("uv", strings(&["run", "--directory", &text])),
+            // The project named twice.
+            ("uv", strings(&["run", "--directory", &text, "--project", &text, "demo"])),
+            // `uvx` installs what it runs from the package index.
+            ("uvx", strings(&["--directory", &text, "demo"])),
+            ("UVX.EXE", strings(&["--directory", &text, "demo"])),
+        ] {
+            let refusal = launch_args_under(cmd, &args, &root).unwrap_err();
+            assert!(
+                refusal.contains("not the command Biorouter writes"),
+                "{cmd} {args:?}: {refusal}"
+            );
+            assert!(refusal.contains(&text), "{cmd} {args:?}: {refusal}");
+        }
+    }
+
+    #[test]
+    fn a_uv_project_outside_the_extensions_root_starts_as_written() {
+        let (temp, root, dir) = installed(false);
+        // Configured by hand: no lock, outside the root, so it is the
+        // person's project and is started exactly as they wrote it, whatever
+        // uv options it uses.
+        let own = temp.path().join("my-server");
+        std::fs::create_dir_all(&own).unwrap();
+        let own = own.display().to_string();
+        for args in [
+            bundle_args(Path::new(&own), "server.py"),
+            strings(&["run", "--with", "requests", "--directory", &own, "server"]),
+            strings(&["--directory", &own, "run", "server"]),
+            // The entry point's own arguments are its business.
+            strings(&["run", "--directory", &own, "server", "--directory", &dir.display().to_string()]),
+            // No folder at all.
+            strings(&["run", "server.py"]),
+        ] {
+            assert_eq!(launch_args_under("uv", &args, &root).unwrap(), args, "{args:?}");
+        }
     }
 
     #[test]
     fn other_start_commands_are_left_alone() {
-        let (_temp, root, dir) = installed(false);
+        let (temp, root, dir) = installed(false);
         let dir = dir.display().to_string();
+        let own = temp.path().display().to_string();
         for (cmd, args) in [
-            ("npx", vec!["-y".to_owned(), "server".to_owned()]),
-            ("uvx", vec!["--directory".to_owned(), dir.clone()]),
-            // Already written another way: not the installer's shape.
-            (
-                "uv",
-                vec![
-                    "run".to_owned(),
-                    "--frozen".to_owned(),
-                    "--directory".to_owned(),
-                    dir.clone(),
-                    "demo".to_owned(),
-                ],
-            ),
-            (
-                "uv",
-                vec!["run".to_owned(), "--directory".to_owned(), dir.clone()],
-            ),
-            (
-                "python",
-                vec![
-                    "run".to_owned(),
-                    "--directory".to_owned(),
-                    dir.clone(),
-                    "demo".to_owned(),
-                ],
-            ),
+            ("npx", strings(&["-y", "server"])),
+            ("uvx", strings(&["--directory", &own, "server"])),
+            ("python", strings(&["run", "--directory", &dir, "demo"])),
         ] {
             assert_eq!(launch_args_under(cmd, &args, &root).unwrap(), args, "{cmd}");
         }

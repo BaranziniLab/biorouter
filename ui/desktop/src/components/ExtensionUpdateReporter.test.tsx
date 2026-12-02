@@ -79,6 +79,38 @@ describe('ExtensionUpdateReporter', () => {
     expect(success.mock.calls[1][0].msg).toContain('3 extensions updated');
   });
 
+  /**
+   * OP-P0-11. An update whose new bundle shipped no `uv.lock` had its packages
+   * resolved during the update. That is said in the one update notice, never
+   * left to the daemon log.
+   */
+  it('names an updated extension whose packages were resolved during the update', () => {
+    render(<ExtensionUpdateReporter />);
+    emit({ type: 'all-done', updatedCount: 2, unpinned: ['BiorOffice'] });
+
+    expect(success).toHaveBeenCalledTimes(1);
+    const { msg } = success.mock.calls[0][0];
+    expect(msg).toContain('2 extensions updated');
+    expect(msg).toContain('BiorOffice had no lock file');
+    expect(msg).toContain('resolved during the update');
+  });
+
+  it('names every such extension once', () => {
+    render(<ExtensionUpdateReporter />);
+    emit({ type: 'all-done', updatedCount: 3, unpinned: ['BiorOffice', 'SPOKE'] });
+
+    const { msg } = success.mock.calls[0][0];
+    expect(msg).toContain('BiorOffice and SPOKE had no lock files');
+    expect(msg).toContain('their packages were resolved during the update');
+  });
+
+  it('adds nothing when every updated bundle shipped its lock file', () => {
+    render(<ExtensionUpdateReporter />);
+    emit({ type: 'all-done', updatedCount: 1 });
+
+    expect(success.mock.calls[0][0].msg).toBe('1 extension updated to the latest version.');
+  });
+
   it('ignores the progress chatter', () => {
     render(<ExtensionUpdateReporter />);
     emit({ type: 'update-found', ext: 'x' });

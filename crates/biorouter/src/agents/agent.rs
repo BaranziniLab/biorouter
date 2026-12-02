@@ -28718,6 +28718,87 @@ mod tests {
         assert_eq!(notice_of("gptr"), None);
     }
 
+    /// OP-P0-11. An enabled extension whose install folder holds no `uv.lock`
+    /// is refused when a chat loads it, and the refusal reaches the person: its
+    /// load result carries the whole sentence (the desktop shows a failed load
+    /// result in its notice and on the Extensions page, the CLI prints it), and
+    /// the chat's other extensions still load. Nothing is spawned for it.
+    #[tokio::test]
+    async fn a_session_load_reports_an_unpinned_install_folder_and_loads_the_rest() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let name = format!("oppinningload{}", uuid::Uuid::new_v4().simple());
+        let dir = crate::extension_install::brxt::extensions_root().join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        let state = crate::session::EnabledExtensionsState::new(vec![
+            crate::agents::extension::ExtensionConfig::Stdio {
+                name: name.clone(),
+                description: "installed bundle".to_string(),
+                cmd: "uv".to_string(),
+                args: vec![
+                    "run".to_string(),
+                    "--directory".to_string(),
+                    dir.display().to_string(),
+                    name.clone(),
+                ],
+                envs: crate::agents::extension::Envs::default(),
+                env_keys: vec![],
+                timeout: Some(30),
+                bundled: None,
+                available_tools: vec![],
+            },
+            crate::agents::extension::ExtensionConfig::Platform {
+                name: "workspace".into(),
+                description: "Workspace Control".into(),
+                bundled: Some(true),
+                available_tools: vec![],
+            },
+        ]);
+        let mut session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        state
+            .to_extension_data(&mut session.extension_data)
+            .unwrap();
+
+        let agent = std::sync::Arc::new(agent);
+        let results = agent.load_extensions_from_session(&session).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let refused = results
+            .iter()
+            .find(|result| result.name == name)
+            .unwrap_or_else(|| panic!("no result for {name}: {results:?}"));
+        assert!(!refused.success, "{results:?}");
+        let error = refused.error.as_deref().unwrap_or_default();
+        assert!(error.contains("has no uv.lock"), "{error}");
+        assert!(error.contains("Update or reinstall"), "{error}");
+        assert!(error.contains(&dir.display().to_string()), "{error}");
+
+        let workspace = results
+            .iter()
+            .find(|result| result.name == "workspace")
+            .unwrap_or_else(|| panic!("no result for workspace: {results:?}"));
+        assert!(workspace.success, "{results:?}");
+        let tools: Vec<String> = agent
+            .list_tools(&session_id, None)
+            .await
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        assert!(
+            tools.iter().any(|tool| tool.starts_with("workspace__")),
+            "the other extension did not load: {tools:?}"
+        );
+        assert!(
+            !tools.iter().any(|tool| tool.starts_with(&format!("{name}__"))),
+            "{tools:?}"
+        );
+    }
+
     /// The auto-injection must never reach the SESSION ROW. `persist_extension_state`
     /// snapshots every loaded extension, so without the exclusion this test's
     /// second half fails and Settings shows Workspace Control enabled on a

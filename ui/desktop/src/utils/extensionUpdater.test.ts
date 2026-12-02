@@ -132,7 +132,10 @@ const IS_WINDOWS = process.platform === 'win32';
  * before any test could move it — so a static import here would let the broken
  * implementation pass the redirect tests by accident.
  */
-async function loadUpdater() {
+async function loadUpdater(
+  /** What the fixture daemon answers to an update it committed (OP-P0-11). */
+  updateResult?: { dependenciesUnpinned?: boolean }
+) {
   vi.resetModules();
   const updater = await import('./extensionUpdater');
   const { biorouterExtensionsDir } = await import('./biorouterPaths');
@@ -192,6 +195,7 @@ async function loadUpdater() {
       } finally {
         await fs.rm(backup, { recursive: true, force: true });
       }
+      return updateResult;
     },
   }));
   return { ...updater, biorouterExtensionsDir };
@@ -406,6 +410,43 @@ describe('extension update commit reporting and rollback', () => {
     expect(runProbe).not.toHaveBeenCalled();
     expect(await packageBytes(pkg.dir)).toEqual(before);
     expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 0 });
+  });
+
+  /**
+   * OP-P0-11. The daemon builds an update whose new bundle ships no `uv.lock` by
+   * resolving its packages during the update, and says so in its response. The
+   * updater carries that to the window, so the update notice can say it too.
+   */
+  it('carries an update whose new bundle shipped no lock file to the report', async () => {
+    const pkg = await installedPackage('op-unpinned-update');
+    releases([pkg]);
+    vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+    const { runExtensionUpdateCheck } = await loadUpdater({ dependenciesUnpinned: true });
+
+    await runExtensionUpdateCheck();
+
+    expect(sentEvents).toContainEqual(
+      expect.objectContaining({ type: 'update-done', ext: pkg.name, dependenciesUnpinned: true })
+    );
+    expect(sentEvents[sentEvents.length - 1]).toEqual({
+      type: 'all-done',
+      updatedCount: 1,
+      unpinned: [pkg.manifest.display_name],
+    });
+  });
+
+  it('says nothing about lock files when the new bundle shipped one', async () => {
+    const pkg = await installedPackage('op-pinned-update');
+    releases([pkg]);
+    vi.mocked(runProbe).mockResolvedValue(successfulProbe);
+    const { runExtensionUpdateCheck } = await loadUpdater({ dependenciesUnpinned: false });
+
+    await runExtensionUpdateCheck();
+
+    const done = sentEvents.find((event) => event.type === 'update-done');
+    expect(done).toBeDefined();
+    expect(done).not.toHaveProperty('dependenciesUnpinned');
+    expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 1 });
   });
 
   it('counts only the committed package in a mixed success and failure check', async () => {
