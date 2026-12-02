@@ -504,7 +504,7 @@
       "id": "zotero",
       "name": "Zotero Library",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
+      "version": "v0.2.1",
       "description": "Read Zotero libraries, collections, items and tags through the Zotero web API, and add items or collections with approval. Your key goes only to api.zotero.org. Replaces ZoteroAgent. Tools: zotero_status, zotero_get, zotero_write.",
       "tags": [
         "MCP",
@@ -514,7 +514,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-zotero",
-      "download": "https://github.com/BaranziniLab/biorouter-zotero/releases/download/v0.2.0/zoteroagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-zotero/releases/download/v0.2.1/zoteroagent.brxt",
       "filename": "zoteroagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
