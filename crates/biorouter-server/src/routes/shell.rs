@@ -2279,40 +2279,54 @@ struct BrxtUpdateRequest {
     installed: serde_json::Value,
     sha256: String,
     version: String,
+    /// OP-P0-11: a person accepted that the new bundle ships no `uv.lock`, so
+    /// its packages are resolved during the update. Without it, such an update
+    /// of an install pinned by its author's lock is refused
+    /// (`pinning::UNPINNED_UPDATE_REFUSAL`).
+    #[serde(default)]
+    accept_unpinned: bool,
 }
 
 async fn brxt_installed() -> Response {
-    package_result((|| {
-        let root = extensions_dir();
-        let folders = match std::fs::read_dir(&root) {
-            Ok(dirs) => dirs
-                .filter_map(Result::ok)
-                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-                .collect::<Vec<_>>(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error.into()),
+    package_result(installed_inventory())
+}
+
+/// Every installed extension the desktop updater may update: its folder, its
+/// manifest, whether a renamed sibling is installed, and whether its Python
+/// packages are pinned by the `uv.lock` its bundle shipped (OP-P0-11,
+/// `dependenciesPinned`).
+fn installed_inventory() -> anyhow::Result<serde_json::Value> {
+    let root = extensions_dir();
+    let folders = match std::fs::read_dir(&root) {
+        Ok(dirs) => dirs
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .collect::<Vec<_>>(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let mut installed = Vec::new();
+    for entry in &folders {
+        let Some(folder) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
         };
-        let mut installed = Vec::new();
-        for entry in &folders {
-            let Some(folder) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if folder.starts_with('.') {
-                continue;
-            }
-            let Ok(Some(manifest)) =
-                biorouter::extension_install::brxt::installed_manifest(&entry.path())
-            else {
-                continue;
-            };
-            if !manifest["name"].is_string() || !manifest["version"].is_string() {
-                continue;
-            }
-            installed.push(serde_json::json!({"folderName":folder, "manifest":manifest,
-                "hasRenamedSibling": has_renamed_sibling(&root, &folder)?}));
+        if folder.starts_with('.') {
+            continue;
         }
-        Ok(serde_json::json!({"installed":installed}))
-    })())
+        let Ok(Some(manifest)) =
+            biorouter::extension_install::brxt::installed_manifest(&entry.path())
+        else {
+            continue;
+        };
+        if !manifest["name"].is_string() || !manifest["version"].is_string() {
+            continue;
+        }
+        installed.push(serde_json::json!({"folderName":folder, "manifest":manifest,
+            "hasRenamedSibling": has_renamed_sibling(&root, &folder)?,
+            "dependenciesPinned":
+                biorouter::extension_install::pinning::installed_packages_pinned(&entry.path())}));
+    }
+    Ok(serde_json::json!({"installed":installed}))
 }
 
 fn has_renamed_sibling(root: &Path, folder: &str) -> anyhow::Result<bool> {
@@ -2428,8 +2442,20 @@ where
     // OP-P0-11: read off the checked archive, not the folder, which still
     // holds the installed version's files (its `uv.lock` among them).
     let lock = biorouter::extension_install::pinning::BundleLock::of(&archive);
+    // The desktop updater runs with nobody present: it does not turn an install
+    // its author pinned into one resolved during the update unless a person
+    // accepted that. Refused before anything is written.
+    if lock.is_missing()
+        && !request.accept_unpinned
+        && biorouter::extension_install::pinning::installed_packages_pinned(&dir)
+    {
+        anyhow::bail!(
+            "{}",
+            biorouter::extension_install::pinning::UNPINNED_UPDATE_REFUSAL
+        );
+    }
     let undo = archive.install_into(&dir)?;
-    let result = build(dir, lock).await;
+    let result = build(dir.clone(), lock).await;
     if let Err(error) = lease.check() {
         anyhow::bail!(
             "{error}. Earlier package backup: {:?}",
@@ -2437,6 +2463,14 @@ where
         );
     }
     if let Err(error) = result {
+        undo.restore()
+            .map_err(|undo| anyhow::anyhow!("{error:#}; {undo:#}"))?;
+        return Err(error);
+    }
+    // What the next update reads to tell a pinned install from a resolved one.
+    if let Err(error) = biorouter::extension_install::pinning::record_installed_lock(&dir, lock) {
+        let error =
+            anyhow::anyhow!("Could not record whether the bundle shipped its uv.lock: {error}");
         undo.restore()
             .map_err(|undo| anyhow::anyhow!("{error:#}; {undo:#}"))?;
         return Err(error);
@@ -4349,6 +4383,7 @@ mod tests {
             installed: installed.clone(),
             version: "1.1.0".into(),
             sha256: hex::encode(Sha256::digest(&bytes)),
+            accept_unpinned: false,
         };
         let failed = update_reviewed_with(&package, request(), |_, _| async {
             assert!(
@@ -4426,6 +4461,9 @@ mod tests {
                 installed: installed.clone(),
                 version: version.into(),
                 sha256: hex::encode(Sha256::digest(&bytes)),
+                // The installed version is pinned by its lock, so the lockless
+                // step needs a person's acceptance (review round 2).
+                accept_unpinned: lock.is_none(),
             };
             let seen = std::sync::Mutex::new(None);
             let lock = update_reviewed_with(&package, request, |_, lock| {
@@ -4446,6 +4484,47 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// OP-P0-11, review round 2. The inventory the desktop updater reads says,
+    /// per install, whether its packages are pinned by the lock its bundle
+    /// shipped, so the updater can hold an update that would unpin it.
+    #[test]
+    fn the_inventory_says_which_installs_are_pinned() {
+        use biorouter::extension_install::pinning::{record_installed_lock, BundleLock};
+        let root = extensions_dir();
+        let seed = |folder: &str, lock: bool| {
+            let dir = root.join(folder);
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            let manifest = serde_json::json!({"name": folder, "version": "1.0.0"});
+            fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+            if lock {
+                fs::write(dir.join("uv.lock"), "version = 1\n").unwrap();
+            }
+            dir
+        };
+        let pinned = seed("fixture-inventory-pinned", true);
+        let resolved = seed("fixture-inventory-resolved", true);
+        record_installed_lock(&resolved, BundleLock::Missing).unwrap();
+        let lockless = seed("fixture-inventory-lockless", false);
+
+        let inventory = installed_inventory().unwrap();
+        let pinned_of = |folder: &str| {
+            inventory["installed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["folderName"] == folder)
+                .unwrap_or_else(|| panic!("{folder} is not in {inventory}"))["dependenciesPinned"]
+                .clone()
+        };
+        assert_eq!(pinned_of("fixture-inventory-pinned"), true);
+        assert_eq!(pinned_of("fixture-inventory-resolved"), false);
+        assert_eq!(pinned_of("fixture-inventory-lockless"), false);
+        for dir in [pinned, resolved, lockless] {
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     /// OP-P0-11, review round 2. The desktop's background updater runs with
     /// nobody present, so an update whose new bundle ships no `uv.lock` is not
     /// applied over an install whose packages are pinned by the lock its author
@@ -4462,9 +4541,7 @@ mod tests {
         let dir = extensions_dir().join(name);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let manifest = |version: &str| {
-            serde_json::json!({"name": name, "entry_point": "notes", "version": version})
-        };
+        let manifest = |version: &str| serde_json::json!({"name": name, "entry_point": "notes", "version": version});
         fs::write(dir.join("manifest.json"), manifest("1.0.0").to_string()).unwrap();
         fs::write(dir.join("README.md"), "note 1.0.0").unwrap();
         // Installed from a bundle that shipped its lock: the folder holds it and

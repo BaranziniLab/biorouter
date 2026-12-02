@@ -207,6 +207,7 @@ import {
   SPAWN_ENV,
 } from './utils/dependencyChecker';
 import {
+  acceptUnpinnedExtensionUpdate,
   runExtensionUpdateCheck,
   setExtensionUpdateHost,
   type PackageUpdateHost,
@@ -1593,6 +1594,7 @@ setExtensionUpdateHost(() => {
       return data.installed;
     },
     async update(bytes, input) {
+      // `input` carries `acceptUnpinned` only when a person accepted a held update (OP-P0-11).
       const result = await postPackageBytes(client, '/headless/brxt/upload-update', bytes, input, {
         'X-User-Action': proof,
       });
@@ -1601,6 +1603,13 @@ setExtensionUpdateHost(() => {
       return { dependenciesUnpinned: result.dependenciesUnpinned === true };
     },
   };
+});
+
+// OP-P0-11: the person's answer to a held update notice. The updater keeps what it held; the
+// renderer names it and nothing else.
+ipcMain.handle('extension-update:accept-unpinned', async (_event, heldId: unknown) => {
+  if (typeof heldId !== 'string') return { error: 'No held update was named.' };
+  return acceptUnpinnedExtensionUpdate(heldId);
 });
 
 /**

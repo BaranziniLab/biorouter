@@ -13,7 +13,7 @@
  * failed update the same "Debug with Biorouter" way out that a failed install has.
  */
 import { useEffect } from 'react';
-import { toastError, toastService } from '../toasts';
+import { toastError, toastService, toastWarning } from '../toasts';
 
 /**
  * OP-P0-11: the sentence an update notice adds for the updated extensions whose
@@ -36,6 +36,27 @@ export default function ExtensionUpdateReporter() {
     // `window.electron` in a test — would otherwise take the whole app down over
     // a notification nobody asked for.
     const dispose = window.electron?.onExtensionUpdateEvent?.((event) => {
+      // OP-P0-11: the updater held a release that would resolve the packages
+      // of an install its author pinned. Only the person's answer sends it.
+      if (event.type === 'update-held' && event.heldId) {
+        const name = event.displayName || event.ext || 'An extension';
+        const heldId = event.heldId;
+        toastWarning({
+          title: `${name}${event.to ? ` ${event.to}` : ''} was not updated`,
+          msg: 'This version has no lock file, so updating would resolve its packages instead of installing the versions its author pinned.',
+          action: {
+            label: 'Update anyway',
+            onClick: async () => {
+              const answer = await window.electron?.acceptUnpinnedExtensionUpdate?.(heldId);
+              if (answer && 'error' in answer) {
+                toastError({ title: `Could not update ${name}`, msg: answer.error });
+              }
+            },
+          },
+        });
+        return;
+      }
+
       if (event.type === 'update-error') {
         toastError({
           title: `Could not update ${event.displayName || event.ext || 'an extension'}`,

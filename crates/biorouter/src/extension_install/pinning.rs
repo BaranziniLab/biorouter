@@ -40,6 +40,22 @@
 //! the installer) is refused at start with [`missing_lock_message`]: starting it
 //! would mean resolving packages while starting, which is the one thing a start
 //! must not do, and the message says how to pin them again.
+//!
+//! # An update that would unpin a pinned install
+//!
+//! Every install and update records whether the bundle it built shipped its
+//! lock ([`record_installed_lock`]): a bundle without one leaves
+//! [`UNPINNED_RECORD`] in the install folder, beside the `uv.lock` Biorouter's
+//! own sync wrote, and a bundle with one removes it. An install folder that
+//! holds a `uv.lock` and no record is pinned by its author
+//! ([`installed_packages_pinned`]); one made before the record existed counts
+//! as pinned too, so the first update that would unpin it asks.
+//!
+//! The desktop's background updater runs with nobody present, so it holds a
+//! release whose bundle ships no lock over a pinned install until a person
+//! accepts it, and the daemon's update route refuses one without that
+//! acceptance ([`UNPINNED_UPDATE_REFUSAL`]). An install a person starts is not
+//! held: they are present, and the result says the packages were resolved.
 
 use std::path::{Path, PathBuf};
 
@@ -94,6 +110,58 @@ pub const UNPINNED_NOTICE: &str =
     "This bundle ships no uv.lock, so its Python packages were resolved during \
      install from the version ranges in its pyproject.toml, not pinned by its \
      author. The lock written during install now pins them for every start.";
+
+/// The record an install leaves in the install folder when the bundle it built
+/// shipped no [`LOCK_FILE`]: the `uv.lock` beside it was written by Biorouter's
+/// own `uv sync`, so it pins what was resolved, not what the author chose.
+pub const UNPINNED_RECORD: &str = ".biorouter-unpinned";
+
+/// Record in `install_dir` whether the bundle just built there shipped its
+/// [`LOCK_FILE`]: [`UNPINNED_RECORD`] when it did not, none when it did. Every
+/// install and update calls it after the environment is built and before the
+/// install is kept, so a failure puts the folder back with the rest of it.
+///
+/// Whatever is already at that path (left by the bundle or by hand) is removed
+/// first and never written through, so the record is always this install's.
+pub fn record_installed_lock(install_dir: &Path, lock: BundleLock) -> std::io::Result<()> {
+    use std::io::Write;
+    let record = install_dir.join(UNPINNED_RECORD);
+    match std::fs::symlink_metadata(&record) {
+        Ok(found) if found.is_dir() => std::fs::remove_dir_all(&record)?,
+        // A file, or a link (to a folder, on Windows, takes `remove_dir`).
+        Ok(_) => std::fs::remove_file(&record).or_else(|_| std::fs::remove_dir(&record))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    if lock.is_missing() {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&record)?
+            .write_all(format!("{UNPINNED_NOTICE}\n").as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Whether the extension installed in `install_dir` has its Python packages
+/// pinned by the `uv.lock` its bundle shipped: the folder holds a
+/// [`LOCK_FILE`] and no [`UNPINNED_RECORD`]. An install made before the record
+/// existed has none and counts as pinned, as does a record that cannot be
+/// read, so the first update that would unpin it waits for a person rather
+/// than assuming. A folder with no `uv.lock` is not pinned: it cannot start
+/// until an update or a reinstall writes one.
+pub fn installed_packages_pinned(install_dir: &Path) -> bool {
+    install_dir.join(LOCK_FILE).is_file()
+        && std::fs::symlink_metadata(install_dir.join(UNPINNED_RECORD)).is_err()
+}
+
+/// Why an update whose bundle ships no `uv.lock` was not applied over an
+/// install pinned by the lock its author shipped, when nobody accepted it.
+pub const UNPINNED_UPDATE_REFUSAL: &str =
+    "The update was not applied and nothing was changed. The new version ships no \
+     uv.lock, while the installed version's Python packages are pinned by the uv.lock \
+     its author shipped, so applying it would resolve them during the update. Choose \
+     Update anyway in Biorouter's update notice to accept that.";
 
 /// Why an installed extension whose folder holds no `uv.lock` is not started.
 pub fn missing_lock_message(install_dir: &str) -> String {
@@ -384,6 +452,77 @@ mod tests {
         assert!(BundleLock::Missing.is_missing());
         assert!(UNPINNED_NOTICE.contains("uv.lock"));
         assert!(UNPINNED_NOTICE.contains("resolved during install"));
+    }
+
+    /// OP-P0-11, review round 2. Every install and update records whether its
+    /// bundle shipped the lock, which is what tells a pinned install from one
+    /// whose packages were resolved.
+    #[test]
+    fn an_install_records_whether_its_bundle_shipped_the_lock() {
+        let (_temp, _root, dir) = installed(true);
+        assert!(installed_packages_pinned(&dir), "a lock and no record");
+
+        record_installed_lock(&dir, BundleLock::Missing).unwrap();
+        assert!(!installed_packages_pinned(&dir));
+        assert_eq!(
+            std::fs::read_to_string(dir.join(UNPINNED_RECORD)).unwrap(),
+            format!("{UNPINNED_NOTICE}\n")
+        );
+        // A second update without a lock keeps one record.
+        record_installed_lock(&dir, BundleLock::Missing).unwrap();
+        assert!(!installed_packages_pinned(&dir));
+
+        record_installed_lock(&dir, BundleLock::Shipped).unwrap();
+        assert!(installed_packages_pinned(&dir));
+        assert!(std::fs::symlink_metadata(dir.join(UNPINNED_RECORD)).is_err());
+        // Nothing to remove is not an error.
+        record_installed_lock(&dir, BundleLock::Shipped).unwrap();
+        assert!(installed_packages_pinned(&dir));
+    }
+
+    #[test]
+    fn a_folder_without_a_lock_is_not_pinned() {
+        let (_temp, _root, dir) = installed(false);
+        assert!(!installed_packages_pinned(&dir));
+        record_installed_lock(&dir, BundleLock::Shipped).unwrap();
+        assert!(!installed_packages_pinned(&dir));
+    }
+
+    /// What a bundle ships at the record's name is never taken for the record.
+    #[test]
+    fn a_record_the_bundle_shipped_is_replaced_by_this_installs() {
+        let (_temp, _root, dir) = installed(true);
+        std::fs::create_dir_all(dir.join(UNPINNED_RECORD).join("inner")).unwrap();
+        record_installed_lock(&dir, BundleLock::Shipped).unwrap();
+        assert!(installed_packages_pinned(&dir));
+
+        std::fs::write(dir.join(UNPINNED_RECORD), "the bundle's own").unwrap();
+        record_installed_lock(&dir, BundleLock::Missing).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join(UNPINNED_RECORD)).unwrap(),
+            format!("{UNPINNED_NOTICE}\n")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_is_never_written_through_a_link() {
+        let (temp, _root, dir) = installed(true);
+        let outside = temp.path().join("outside.txt");
+        std::fs::write(&outside, "outside").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join(UNPINNED_RECORD)).unwrap();
+        record_installed_lock(&dir, BundleLock::Missing).unwrap();
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside");
+        let record = std::fs::symlink_metadata(dir.join(UNPINNED_RECORD)).unwrap();
+        assert!(record.is_file());
+        assert!(!installed_packages_pinned(&dir));
+    }
+
+    #[test]
+    fn the_held_update_refusal_says_nothing_changed_and_why() {
+        assert!(UNPINNED_UPDATE_REFUSAL.contains("nothing was changed"));
+        assert!(UNPINNED_UPDATE_REFUSAL.contains("ships no uv.lock"));
+        assert!(UNPINNED_UPDATE_REFUSAL.contains("Update anyway"));
     }
 
     #[test]

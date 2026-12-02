@@ -896,6 +896,13 @@ type ElectronAPI = {
   onExtensionUpdateEvent: (
     callback: (event: import('./utils/extensionUpdater').ExtensionUpdateEvent) => void
   ) => () => void;
+  /**
+   * OP-P0-11: the person accepted a held update (`update-held`) whose bundle
+   * ships no `uv.lock`, so its packages are resolved during the update. Answers
+   * once the update finished or failed, which the update events report; an
+   * error here means it could not be sent at all.
+   */
+  acceptUnpinnedExtensionUpdate: (heldId: string) => Promise<{ ok: true } | { error: string }>;
 
   // ── Tab tear-off and merge (docs/design/astryx-adoption/tab-tear-off-and-merge.md)
   //
@@ -1442,6 +1449,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('extension-update-event', listener);
     return () => ipcRenderer.removeListener('extension-update-event', listener);
   },
+  acceptUnpinnedExtensionUpdate: (heldId) =>
+    ipcRenderer.invoke('extension-update:accept-unpinned', heldId),
 
   // Tab tear-off and merge. Append-only, and deliberately thin: every one of
   // these is a pass-through, because the geometry lives in `windowDrag.ts`

@@ -51,7 +51,7 @@ use super::brxt::{
 };
 use super::claim::{self, ClaimSource, InstallClaim};
 use super::credentials::{request_credentials, CredentialSpec, DEFAULT_CREDENTIAL_TTL};
-use super::pinning::{BundleLock, UNPINNED_NOTICE};
+use super::pinning::{record_installed_lock, BundleLock, UNPINNED_NOTICE};
 
 /// Where the bundle comes from.
 #[derive(Debug, Clone)]
@@ -540,6 +540,12 @@ impl ExtensionInstallTransaction {
         let lock = bundle.lock();
         build(install_dir.clone(), lock).await?;
         self.verify_package_lease()?;
+        // What a later background update reads to tell a pinned install from
+        // one whose packages were resolved (`pinning::installed_packages_pinned`).
+        // A failure rolls the folder back with the rest of the install.
+        record_installed_lock(&install_dir, lock).map_err(|error| {
+            anyhow::anyhow!("Could not record whether the bundle shipped its uv.lock: {error}")
+        })?;
         self.bundle_lock = Some(lock);
         if lock.is_missing() {
             warn!(extension = %manifest.name, "{UNPINNED_NOTICE}");
