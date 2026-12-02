@@ -2,7 +2,7 @@
 
 Biorouter releases are cut locally with [`scripts/release.sh`](scripts/release.sh), not by a
 GitHub Action. The script encodes the whole pipeline — version bump → compile all four backends →
-sign and notarize both macOS dmgs → package Windows and Linux → verify → draft the GitHub release —
+sign and notarize the app inside both macOS dmgs (the dmg containers are not signed or notarized) → package Windows and Linux → verify → draft the GitHub release —
 so a human or an agent can reproduce a release exactly. Publication is deliberately left as a
 separate, gated step.
 
