@@ -156,12 +156,14 @@ test('D2: the committed renamed pairs raise no D2 finding', () => {
 test('D3 reads no "Replaces" sentence, including one whose name holds a dot', () => {
   assert.equal(withoutRedirectSentences('Reads papers. Replaces LiteratureAgent. Fast.'), 'Reads papers. Fast.');
   assert.equal(withoutRedirectSentences('Runs methods. Replaces protocols.io Agent. Fast.'), 'Runs methods. Fast.');
-  assert.equal(withoutRedirectSentences('Replaces A. Replaces B.'), '');
+  assert.equal(withoutRedirectSentences('Replaces AAgent. Replaces BAgent.'), '');
   assert.equal(withoutRedirectSentences('No redirect here.'), 'No redirect here.');
+  assert.equal(withoutRedirectSentences('Replaces manual pipetting scripts. Fast.'), 'Replaces manual pipetting scripts. Fast.');
+  assert.equal(withoutRedirectSentences('Runs jobs. Replaces St. Jude Agent. Fast.'), 'Runs jobs. Fast.');
 });
 
 test('D3 mutant: a "Replaces" sentence does not hide a real look-alike text', () => {
-  const rows = extensionRuleItems({ items: [{ id: 'x', display_name: 'X', status: 'active', job: 'j', summary: 'Searches papers. Replaces Old.' }] });
+  const rows = extensionRuleItems({ items: [{ id: 'x', display_name: 'X', status: 'active', job: 'j', summary: 'Searches papers. Replaces OldAgent.' }] });
   assert.ok(!rows[0].text.join(' ').includes('Replaces'));
   assert.ok(rows[0].text.join(' ').includes('Searches papers'));
 });

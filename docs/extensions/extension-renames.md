@@ -95,7 +95,7 @@ From R, the updater (`ui/desktop/src/utils/extensionUpdater.ts`, which asks `ext
 
 **Whose word the digest is.** The digest comes from GitHub's release API for the same repository the bundle is downloaded from, so it proves the download is the file GitHub published, and nothing more: a party who can change the release can change the asset and its digest together. What decides which release is installed is the registry row (for a listed extension) or the manifest's repository (for any other), and the manifest checks above. The catalog's own reviewed `release.sha256` is not served to clients, because `registry.json` v2 cannot carry it; a registry v3 read only by new clients could carry it and make the catalog the trust root.
 
-**Which release an install follows.** Since 2026-11-28 BAAM's `gptragent` row points at gptr's own releases (Broccolito/gptr, v1.3.1, asset `gptragent.brxt`), so an install of the archived GptrAgent 0.1.2 (repository Broccolito/GptrAgent) and an install of gptr 1.3.x (repository Broccolito/gptr) both follow that row: the first updates to 1.3.1, and the second is up to date until the row moves. Before R the updater took `releases/latest` of each install's own repository, so a 0.1.2 install never left the archived repository. Moving the row is an ordinary catalog release (see [Release a new version of an extension](baam-catalog.md#release-a-new-version-of-an-extension)).
+**Which release an install follows.** Since 2026-11-28 BAAM's gptr release is gptr's own (Broccolito/gptr, v1.3.1, asset `gptragent.brxt`), carried now by the `gptr` row (the `gptragent` row is superseded by it), so an install of the archived GptrAgent 0.1.2 (repository Broccolito/GptrAgent) and an install of gptr 1.3.x (repository Broccolito/gptr) both follow that row: the first updates to 1.3.1, and the second is up to date until the row moves. Before R the updater took `releases/latest` of each install's own repository, so a 0.1.2 install never left the archived repository. Moving the row is an ordinary catalog release (see [Release a new version of an extension](baam-catalog.md#release-a-new-version-of-an-extension)).
 
 ## Why registry v2 cannot carry a minimum app version
 
@@ -117,25 +117,15 @@ gptr was switched with the rest, on its legacy bundle. The repository variable `
 
 ## The gptr turn-on pull request
 
-What R ships in the catalog is groundwork: the `gptragent` row in `landing/catalog/extensions.json` records `"renamed_locally_to": "gptr"` and `"gptr"` in its aliases, and `check-catalog.mjs` holds the two to the map. `registry.json`, its desktop fallback and `landing/baam.html` do not change, and there is no `gptr` row: the catalog's one-name rule (D2) reads `gptragent`, "gptr Agent" and `gptr` as one name, so a `gptr` row cannot stand beside an active `gptragent` row, and a catalog status has no "pending" state.
+Part of the turn-on is done. The catalog has an active `gptr` row (repository `Broccolito/gptr`, alias `gptragent`, version 1.3.1) and the `gptragent` row is `superseded_by:gptr`, keeping `renamed_locally_to` and its `gptr` alias. `landing/baam.html` has a `gptr` card that says "Replaces GptrAgent". `registry.json` and its desktop fallback publish `id: "gptr"` and `extension_name: "gptr"`. The row still downloads the legacy `gptragent.brxt` from `v1.3.1`, because no `gptr`-named bundle has been released.
 
-A later pull request turns BAAM to `gptr`. Its preconditions, all four:
+What remains, in one later pull request:
 
-1. R has shipped.
-2. The gptr session has published `bridge-vX.Y.Z` on Broccolito/gptr, a prerelease that is never latest, holding `gptr.brxt`, `gptr-X.Y.Z.brxt` and `SHA256SUMS`, and has sent the tag and the SHA-256 of `gptr.brxt` (its line in `SHA256SUMS`, equal to the asset's GitHub digest).
-3. The owner judges clients older than R rare.
-4. The entry point prerequisite below has landed in a released Biorouter.
+1. gptr has published `bridge-vX.Y.Z` on Broccolito/gptr, a prerelease that is never latest, holding `gptr.brxt`, `gptr-X.Y.Z.brxt` and `SHA256SUMS`, and has sent the tag and the SHA-256 of `gptr.brxt` (its line in `SHA256SUMS`, equal to the asset's GitHub digest).
+2. The owner judges clients older than 1.94.7 rare.
+3. The entry point prerequisite below has landed in a released Biorouter.
 
-It changes, in one pull request:
-
-| File | Change |
-| --- | --- |
-| `landing/catalog/extensions.json` | A new active row `gptr`: `manifest_name: "gptr"`, repository `Broccolito/gptr`, `aliases: ["gptragent"]`, version X.Y.Z with a history entry, `release: {tag: "bridge-vX.Y.Z", asset: "gptr.brxt", sha256: "<the sent sha256>"}`, and the job `r.live-session` and the bundled skill `gptr-live-r` moved from `gptragent`. The check's tag rule wants `vX.Y.Z`, so the row states why its tag differs in `release.legacy_tag`, or the same pull request teaches the check a named exception. The `gptragent` row becomes `superseded_by:gptr` and keeps `renamed_locally_to` and its `gptr` alias (the rename rule holds a superseded row too); its display name becomes `GptrAgent`, its repository's name, so that the new card can say "Replaces GptrAgent" as D4 requires when both rows are otherwise "gptr Agent". |
-| `landing/baam.html` | The card's `data-extension-name="gptr"`, the `bridge-vX.Y.Z` download link and version, "Replaces GptrAgent" in its description, and one Moved and retired line for `gptragent`. |
-| `landing/catalog/jobs.json` | The owner of `r.live-session` becomes `gptr`. |
-| `landing/baam-details.js` | The `gptragent` key becomes `gptr`, with the `gptr__` tool names. |
-| `landing/scripts/baam-privacy-facet.test.mjs` | The private cards it expects become `cdwagent`, `gptr`, `ucsfomopagent`. |
-| Generated: `landing/registry.json`, `ui/desktop/src/components/baam/registry.fallback.json`, `crates/biorouter/src/privacy/registry_private.rs` | Run `node landing/scripts/build-registry.mjs`. The registry then holds `id: "gptr"` and `extension_name: "gptr"`. The private set and `EXPECTED_PRIVATE_EXTENSIONS` do not change: the generator now emits `gptragent` as the rename partner of the private `gptr` card. |
+Then the pull request moves the `gptr` row's `release` to `{tag: "bridge-vX.Y.Z", asset: "gptr.brxt", sha256: "<the sent sha256>"}` with a history entry (the check's tag rule wants `vX.Y.Z`, so the row states why its tag differs in `release.legacy_tag`, or the same pull request teaches the check a named exception), points the card's download link and version at it, and runs `node landing/scripts/build-registry.mjs` to regenerate `landing/registry.json`, `ui/desktop/src/components/baam/registry.fallback.json` and `crates/biorouter/src/privacy/registry_private.rs`. The private set and `EXPECTED_PRIVATE_EXTENSIONS` do not change.
 
 The entry point prerequisite: an install migrated by R still runs the `gptragent`-named bundle it was installed from, whose entry point is `gptragent`, and the updater refuses a bundle that changes the entry point (rule 5), so it would refuse `gptr.brxt`. One of two changes has to land in a Biorouter release before the turn-on: either the `gptr`-named bundle keeps a `gptragent` script and the updater accepts a bundle that still provides the installed entry point as a script, or the daemon rewrites the config's entry point when an update changes it. Until one lands, migrated installs keep updating only from `gptragent`-named releases.
 

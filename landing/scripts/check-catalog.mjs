@@ -273,7 +273,7 @@ export function skillRuleItems(catalog) {
 }
 
 /** The "Replaces <name>." sentences of a card description (rule D4's wording). */
-export const withoutRedirectSentences = (text) => String(text).replace(/\s*Replaces .+?\.(?=\s|$)/g, '');
+export const withoutRedirectSentences = (text) => String(text).replace(/\s*Replaces (?:\S+ )*?\S*Agent\.(?=\s|$)/g, '');
 
 export function extensionRuleItems(catalog) {
   const items = [];
