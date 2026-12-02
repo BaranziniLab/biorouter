@@ -196,9 +196,13 @@ class BuildRules(Rendered):
         (self.root / "src" / "sampleagent" / "linked.py").symlink_to(self.root / "src" / "sampleagent" / "cli.py")
         self.assertRefused("symbolic link")
 
-    def make_previous(self, *, skills=("sample-tools",), version="0.1.0", repository=None, name="sampleagent"):
+    def make_previous(
+        self, *, skills=("sample-tools",), version="0.1.0", repository=None, name="sampleagent", omit_version=False,
+    ):
         path = self.tmp / "previous.brxt"
-        manifest = {"name": name, "version": version, "repository": repository or self.manifest["repository"]}
+        manifest = {"name": name, "repository": repository or self.manifest["repository"]}
+        if not omit_version:
+            manifest["version"] = version
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("manifest.json", json.dumps(manifest))
             for skill in skills:
@@ -215,12 +219,16 @@ class BuildRules(Rendered):
         self.assertRefused("repository changed", self.make_previous(repository="https://github.com/Someone/Else"))
         self.assertRefused("name changed", self.make_previous(name="otheragent"))
 
-    def test_approved_repository_rename_only_applies_to_its_patch_release(self):
+    def render_zotero_rename(self, version):
         old = "https://github.com/BaranziniLab/ZoteroAgent"
         new = "https://github.com/BaranziniLab/biorouter-zotero"
         self.source["manifest"].update(name="zoteroagent", repository=new)
-        self.source["version"] = "0.2.1"
+        self.source["version"] = version
         self.render()
+        return old, new
+
+    def test_approved_repository_rename_only_applies_to_its_patch_release(self):
+        old, new = self.render_zotero_rename("0.2.1")
 
         self.check(self.make_previous(name="zoteroagent", repository=old, version="0.2.0"))
         self.check(self.make_previous(name="zoteroagent", repository=new, version="0.2.0"))
@@ -232,7 +240,7 @@ class BuildRules(Rendered):
                     self.make_previous(name="zoteroagent", repository=repository, version="0.2.0"),
                 )
 
-        for version in ("0.1.9", "0.2.0-rc1", "invalid"):
+        for version in ("0.1.9", "1.2.0", "0.2.0-rc1", "invalid"):
             with self.subTest(version=version):
                 self.assertRefused(
                     "requires a patch release",
@@ -260,6 +268,26 @@ class BuildRules(Rendered):
         self.assertRefused(
             "repository changed", self.make_previous(name="zoteroagent", repository=new, version="0.2.0"),
         )
+
+    def test_approved_repository_rename_requires_an_explicit_previous_version_at_zero(self):
+        old, _ = self.render_zotero_rename("0.0.1")
+
+        previous = {"name": "zoteroagent", "repository": old}
+        self.check(self.make_previous(**previous, version="0.0.0"))
+        self.assertRefused("requires a patch release", self.make_previous(**previous, omit_version=True))
+        for version in (None, 0, ["0.0.0"]):
+            with self.subTest(version=version):
+                self.assertRefused("requires a patch release", self.make_previous(**previous, version=version))
+
+    def test_approved_repository_rename_cannot_stay_at_or_move_back_to_zero(self):
+        old, _ = self.render_zotero_rename("0.0.0")
+
+        for version in ("0.0.0", "0.0.1"):
+            with self.subTest(version=version):
+                self.assertRefused(
+                    "does not move forward",
+                    self.make_previous(name="zoteroagent", repository=old, version=version),
+                )
 
     def test_version_moves_forward(self):
         self.assertRefused("does not move forward", self.make_previous(version="0.2.0"))
