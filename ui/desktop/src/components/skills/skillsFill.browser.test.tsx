@@ -14,6 +14,9 @@
  *
  * Each assertion was proved by removing the rule it guards (the commit message says which).
  */
+// CSSTransition is read only inside callbacks Chromium runs; the `globals` package lists no such
+// browser global yet, so ESLint is told about it here.
+/* global CSSTransition */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
