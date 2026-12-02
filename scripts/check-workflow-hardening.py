@@ -5,12 +5,14 @@ Usage:
   python3 -I scripts/check-workflow-hardening.py            check the tracked tree
   python3 -I scripts/check-workflow-hardening.py --self-test
 
-This repository's default workflow token is write on every scope. A workflow with no
-`permissions:` block hands that token to every job it runs, pull requests from branches
-of this repository included, and an action named by a tag or a branch runs whatever the
-tag or branch points at on the day the job starts. Both were true here until J-F11
-(B3 defect 18): four workflows had no block, and every action was named by a moving
-ref. The rules, each checked by line so no YAML library is needed:
+A workflow with no `permissions:` block hands the repository's default workflow token
+to every job it runs, pull requests from branches of this repository included, and an
+action named by a tag or a branch runs whatever the tag or branch points at on the day
+the job starts. Both were true here until J-F11 (B3 defect 18): four workflows had no
+block while the default token was write on every scope, and every action was named by
+a moving ref. The default has been read since 2026-11-30, but it is a repository setting
+that can change, so these rules hold the tree to least privilege on their own. They
+are each checked by line so no YAML library is needed:
 
 1. Every workflow under .github/workflows has a top-level `permissions:` block.
 2. That top-level block grants no write scope. A job that writes (a release, Pages, a
@@ -81,7 +83,7 @@ def check_permissions(rel: str, lines: list[str], out: list[str]) -> None:
             start = number
             break
     if start is None:
-        out.append(f"{rel}: no top-level permissions block; its jobs get the repository's default token, which is write")
+        out.append(f"{rel}: no top-level permissions block; its jobs get whatever the repository's default token setting grants")
     else:
         inline = _strip_comment(lines[start].split(":", 1)[1])
         grants: list[tuple[int, str, str]] = []
