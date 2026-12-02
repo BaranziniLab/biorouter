@@ -1,6 +1,4 @@
-use super::account_claims::{
-    AccountAffiliationRules, AccountClaimKind, ValidatedAccountClaim,
-};
+use super::account_claims::{AccountAffiliationRules, AccountClaimKind, ValidatedAccountClaim};
 
 const ISSUER: &str = "https://issuer.example.test";
 const OTHER_ISSUER: &str = "https://other.example.test";
@@ -23,10 +21,25 @@ fn all_claim_kinds_can_restrict_but_cannot_allow() {
     use AccountClaimKind::*;
     for (kind, key, pattern, value) in [
         (EntraTenant, "entra_tenant", "tenant-a", "tenant-a"),
-        (WorkspaceDomain, "workspace_domain", "lab.example.test", "lab.example.test"),
+        (
+            WorkspaceDomain,
+            "workspace_domain",
+            "lab.example.test",
+            "lab.example.test",
+        ),
         (BoxEnterprise, "box_enterprise", "box-a", "box-a"),
-        (AwsOrganization, "aws_organization", "o-example", "o-example"),
-        (ImapHostSuffix, "imap_host_suffix", "mail.example.test", "inbox.MAIL.example.test"),
+        (
+            AwsOrganization,
+            "aws_organization",
+            "o-example",
+            "o-example",
+        ),
+        (
+            ImapHostSuffix,
+            "imap_host_suffix",
+            "mail.example.test",
+            "inbox.MAIL.example.test",
+        ),
     ] {
         let rules = rules(vec![row(key, pattern, "invented-lab")]);
         let claim = ValidatedAccountClaim::from_verified_source(kind, ISSUER, value);
@@ -60,12 +73,16 @@ fn imap_suffix_requires_a_dns_label_boundary_and_all_matching_rules() {
     let claim = |host| {
         ValidatedAccountClaim::from_verified_source(AccountClaimKind::ImapHostSuffix, ISSUER, host)
     };
-    assert!(!rules.permits(true, &claim("inbox.mail.example.test"), |institution| {
-        institution == "invented-university"
-    }));
-    assert!(rules.permits(true, &claim("inbox.notmail.example.test"), |institution| {
-        institution == "invented-university"
-    }));
+    assert!(
+        !rules.permits(true, &claim("inbox.mail.example.test"), |institution| {
+            institution == "invented-university"
+        })
+    );
+    assert!(
+        rules.permits(true, &claim("inbox.notmail.example.test"), |institution| {
+            institution == "invented-university"
+        })
+    );
     assert!(!rules.permits(true, &claim("mail.example.test"), |_| false));
 }
 
@@ -84,9 +101,12 @@ fn rejects_malformed_rules_as_a_whole() {
         row("workspace_domain", "*.example.test", "invented-lab"),
         row("imap_host_suffix", "https://example.test", "invented-lab"),
     ] {
-        assert!(serde_json::from_value::<AccountAffiliationRules>(
-            serde_json::json!([row("entra_tenant", "tenant-b", "invented-lab"), malformed])
-        )
-        .is_err());
+        assert!(
+            serde_json::from_value::<AccountAffiliationRules>(serde_json::json!([
+                row("entra_tenant", "tenant-b", "invented-lab"),
+                malformed
+            ]))
+            .is_err()
+        );
     }
 }
