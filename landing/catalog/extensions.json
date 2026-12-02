@@ -8183,7 +8183,7 @@
       "manifest_name": "biorouter-markitdown",
       "repository": "BaranziniLab/biorouter-markitdown",
       "group": "adapters",
-      "version": "0.3.1",
+      "version": "0.3.3",
       "status": "active",
       "aliases": [
         "markitdownagent",
@@ -8275,9 +8275,9 @@
       },
       "licence": "Apache-2.0 AND MIT",
       "release": {
-        "tag": "v0.3.1",
+        "tag": "v0.3.3",
         "asset": "markitdownagent.brxt",
-        "sha256": "30ac691850169c6697fbf7bed199e4e227f88dd26a6e0eebffa3b7d404f8d00e"
+        "sha256": "612c18d60db933f38fbe1ef979de6d00747f8fd5bddd4f85cdc1f085f271682f"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8314,6 +8314,13 @@
           "version": "0.3.1",
           "date": "2026-11-28",
           "note": "0.3.0: MarkItDown is installed with only the extras for its documented formats in place of [all], so speech transcription (which sent audio to Google) and the Azure cloud converters are not installed and audio gives its metadata only; PyMuPDF is not a dependency; NOTICE carries Microsoft's MIT text for the error messages copied from markitdown-mcp, so the licence is Apache-2.0 AND MIT. 0.3.1: credits lesyk for MarkItDown's PDF converter work beside Adam Fourney; the build backend is pinned (hatchling 1.33.0); THIRD-PARTY-NOTICES.md lists every package uv.lock installs, on every platform",
+          "origin": "third-party",
+          "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "version": "0.3.3",
+          "date": "2026-12-02",
+          "note": "Update bundled repository and project wording. Preserve the existing extension ID, upstream credit, legacy filenames and earlier v0.3.2 tag.",
           "origin": "third-party",
           "licence": "Apache-2.0 AND MIT"
         }
