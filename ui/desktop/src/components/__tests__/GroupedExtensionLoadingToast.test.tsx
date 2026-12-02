@@ -119,12 +119,14 @@ describe('GroupedExtensionLoadingToast', () => {
       />
     );
 
-    expect(screen.getByText('Failed: CDWAgent · Built-in: Biorouter Copilot')).toBeInTheDocument();
+    expect(
+      screen.getByText('Failed: UCSF Clinical Data Warehouse · Built-in: Biorouter Copilot')
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Cdwagent|Computercontroller/)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'View details' }));
 
-    expect(screen.getByRole('dialog')).toHaveTextContent('CDWAgent');
+    expect(screen.getByRole('dialog')).toHaveTextContent('UCSF Clinical Data Warehouse');
     expect(screen.queryByText('Cdwagent')).not.toBeInTheDocument();
   });
 

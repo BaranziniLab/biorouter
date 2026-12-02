@@ -550,7 +550,7 @@ if (!existsSync(PLAYWRIGHT)) {
     assert.ok(lab.length >= 20, `the lab by its own name: ${lab.length} of ${total}`);
     const ucsf = await search(page, 'UCSF', EXTS);
     assert.ok(ucsf.length >= 5 && ucsf.length < total, `UCSF: ${ucsf.length} of ${total}`);
-    assert.deepEqual(await search(page, 'SPOKEAgent', EXTS), ['spokeagent']);
+    assert.deepEqual(await search(page, 'SPOKEAgent', EXTS), ['spoke']);
     await page.close();
   });
 

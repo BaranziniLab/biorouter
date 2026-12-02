@@ -198,8 +198,8 @@ describe('SkillsView', () => {
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
     expect(headings).toEqual([
       `${SKILLS_COPY.groups.extension('BiorOffice')} 1`,
-      `${SKILLS_COPY.groups.extension('CDWAgent')} 1`,
-      `${SKILLS_COPY.groups.extension('CodeGraph Agent')} 1`,
+      `${SKILLS_COPY.groups.extension('CodeGraph for Biorouter')} 1`,
+      `${SKILLS_COPY.groups.extension('UCSF Clinical Data Warehouse')} 1`,
     ]);
     // The heading's text is its accessible name, so none of the raw keys is what a reader hears.
     expect(screen.queryByText(/From (cdwagent|codegraphagent|bioroffice)\b/)).toBeNull();

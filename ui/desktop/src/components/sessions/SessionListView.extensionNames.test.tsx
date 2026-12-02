@@ -3,7 +3,7 @@
  *
  * A History row's extension cell lists the chat's extensions. It read the config KEY and title-cased
  * it, so the row said "Computercontroller, Cdwagent" for what the catalogue, the composer and the
- * Extensions page call "Biorouter Copilot" and "CDWAgent". The row now asks the one resolver,
+ * Extensions page call "Biorouter Copilot" and "UCSF Clinical Data Warehouse". The row now asks the one resolver,
  * `extensionDisplayName`, and hands it the session's config ENTRY, so an installed extension
  * (`type: 'stdio'`) is never renamed as a bundled capability that happens to share its key.
  */
@@ -78,7 +78,7 @@ describe('a History row names its extensions as the catalogue does (V3-R2-6)', (
       { type: 'builtin', name: 'computercontroller' },
       { type: 'stdio', name: 'cdwagent' },
     ]);
-    expect(cell).toMatch(/Biorouter Copilot, CDWAgent/);
+    expect(cell).toMatch(/Biorouter Copilot, UCSF Clinical Data Warehouse/);
     expect(cell).not.toMatch(/Computercontroller|Cdwagent/);
   });
 

@@ -170,7 +170,7 @@ just generate-openapi   # Regenerate OpenAPI spec from server routes
 **Automated path (preferred): `scripts/release.sh` and the `release` workflow.**
 The pipeline — version bump → compile all 4 backends → sign + **notarize** the
 app inside both macOS dmgs (the dmg containers themselves are neither signed nor
-notarized, measured on v1.94.6 and v1.94.7) → package Windows zip + Linux deb/rpm + CLI-only deb/rpm →
+notarized, measured on v1.94.7) → package Windows zip + Linux deb/rpm + CLI-only deb/rpm →
 verify → **draft** the GitHub release — is encoded in
 [`scripts/release.sh`](scripts/release.sh). Note where it stops: `all` ends at a
 *draft*, not a published release, because publication is gated on a native
