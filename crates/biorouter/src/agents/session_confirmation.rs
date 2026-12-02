@@ -705,6 +705,217 @@ mod tests {
         assert!(!approvals.has_grant_for_call(&key, &fixture_call()));
     }
 
+    /// The ordinary tool card for an install is skipped only for the call a
+    /// standing retry grant names, in the same chat incarnation, on a live
+    /// turn of a person's own chat, while the trusted bundled extension
+    /// manager serves the tool. Everything else asks as before.
+    #[tokio::test]
+    async fn the_ordinary_install_card_is_skipped_only_for_a_granted_call() {
+        use super::super::extension_manager::resolve_bundled_extension;
+        use super::super::extension_manager_extension::InstallExtensionParams;
+        use super::super::install_retry_approval::{fixture_call, fixture_scope, InstallRetryCall};
+        use crate::agents::agent::AgentConfig;
+        use crate::config::{permission::PermissionManager, BioRouterMode};
+        use crate::extension_install::{InstallReport, InstallState};
+        use crate::pending_user_action::{
+            DecisionAuthority, PendingUserActions, ToolApprovalRequest, UserActionRequest,
+        };
+        use crate::session::SessionManager;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let agent = Arc::new(Agent::with_config(
+            AgentConfig::new(
+                sessions.clone(),
+                Arc::new(PermissionManager::new(dir.path().join("permissions"))),
+                None,
+                BioRouterMode::Approve,
+            )
+            .with_project_hooks(false),
+        ));
+        let chat = sessions
+            .create_session(
+                dir.path().into(),
+                "Install reuse fixture chat".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let key = agent.session_key(&chat.id).await.unwrap();
+
+        // A standing grant for the fixture install, made through the door.
+        let approvals = agent.extension_manager.install_retry_approvals();
+        let scope = fixture_scope(dir.path());
+        let (_, first) = approvals.plan(&key, scope.clone());
+        approvals.settle(
+            &first,
+            &InstallReport {
+                install_id: "install-fixture".into(),
+                state: InstallState::Failed {
+                    reason: "inert failure".into(),
+                },
+                extension_name: None,
+                display_name: None,
+                configured_keys: Vec::new(),
+                skills: Vec::new(),
+                enabled: false,
+                operator_pinned_off: false,
+                archive_sha256: Some("ef".repeat(32)),
+            },
+            false,
+        );
+        let (_, ticket) = approvals.plan(&key, scope);
+        let token = Uuid::new_v4();
+        assert!(approvals.offer(token, &ticket, &CancellationToken::new()));
+        let _parked = PendingUserActions::global().park_offering_session_approval(
+            &chat.id,
+            UserActionRequest::ToolApproval(ToolApprovalRequest {
+                tool_name: "install_extension".into(),
+                arguments: JsonObject::new(),
+                prompt: None,
+                risk: None,
+                preview: None,
+                requires_user_proof: true,
+            }),
+            &token.to_string(),
+        );
+        assert_eq!(
+            agent
+                .approve_tool_for_session(
+                    &chat.id,
+                    &token.to_string(),
+                    PrincipalType::Tool,
+                    DecisionAuthority::for_test_proven()
+                )
+                .await,
+            ConfirmationOutcome::Delivered
+        );
+
+        let live = CancellationToken::new();
+        let reused = |session: Session,
+                      incarnation: Option<i64>,
+                      call: InstallRetryCall,
+                      cancellation: Option<CancellationToken>| {
+            let agent = agent.clone();
+            async move {
+                matches!(
+                    agent
+                        .reuse_install_retry_approval(
+                            &session,
+                            incarnation,
+                            &call,
+                            cancellation.as_ref()
+                        )
+                        .await,
+                    SessionApproval::Reused
+                )
+            }
+        };
+
+        // Not while the trusted extension manager is absent.
+        assert!(
+            !reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+        agent
+            .add_extension(
+                resolve_bundled_extension("extensionmanager")
+                    .unwrap()
+                    .into_config("Extension Manager".into()),
+            )
+            .await
+            .unwrap();
+        assert!(
+            reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+
+        // Not for the other operation, another incarnation, a stopped turn or
+        // no turn at all.
+        let other_operation = InstallRetryCall::of(&InstallExtensionParams {
+            registry_id: "retry-fixture".into(),
+            enable: false,
+        });
+        assert!(
+            !reused(
+                chat.clone(),
+                Some(key.incarnation),
+                other_operation,
+                Some(live.clone())
+            )
+            .await
+        );
+        assert!(
+            !reused(
+                chat.clone(),
+                Some(key.incarnation + 1),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+        assert!(!reused(chat.clone(), None, fixture_call(), Some(live.clone())).await);
+        let stopped = CancellationToken::new();
+        stopped.cancel();
+        assert!(
+            !reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(stopped)
+            )
+            .await
+        );
+        assert!(!reused(chat.clone(), Some(key.incarnation), fixture_call(), None).await);
+
+        // Not in a chat that may not hold chat-scoped approvals.
+        let mut subagent = chat.clone();
+        subagent.session_type = SessionType::SubAgent;
+        assert!(
+            !reused(
+                subagent,
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+        let mut child = chat.clone();
+        child.parent_session_id = Some("parent-fixture".into());
+        assert!(
+            !reused(
+                child,
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+
+        // Stop revokes it.
+        agent.revoke_session_approvals(&chat.id);
+        assert!(
+            !reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live)
+            )
+            .await
+        );
+    }
+
     #[test]
     fn grants_match_exact_skill_search_session_and_incarnation_until_revoked() {
         let exact = SkillSearch::exact(

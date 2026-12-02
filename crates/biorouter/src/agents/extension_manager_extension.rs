@@ -7611,3 +7611,618 @@ mod proof_gated_roster_tests {
         assert_eq!(offered.len(), names(false).len() + 3);
     }
 }
+
+/// The #594 follow-up's security wiring inside the extension: `approve_install`,
+/// `InstallRetry::pinned_archive` and `InstallRetry::settle`, on a real agent
+/// whose extension manager client is built the way the agent builds it (its
+/// context names the agent's own extension manager, which Stop, deletion and
+/// the agent's removal revoke).
+///
+/// Only the download is left out: a marketplace install fetches over HTTPS. The
+/// bytes come from `run_reviewed_file` instead, through the same transaction
+/// `marketplace_install_transaction` builds for the install, so the pin it
+/// carries is the one under test. Every chat and registry entry is the test's
+/// own, so nothing here shares state with another test.
+#[cfg(test)]
+mod install_retry_wiring_tests {
+    use super::*;
+    use crate::agents::install_retry_approval::fixture_descriptor;
+    use crate::agents::{Agent, AgentConfig, ConfirmationOutcome};
+    use crate::config::{permission::PermissionManager, BioRouterMode};
+    use crate::conversation::message::{ActionRequired, ActionRequiredData, MessageContent};
+    use crate::extension_install::transaction::{archive_sha256, ARCHIVE_CHANGED_REFUSAL};
+    use crate::extension_install::{InstallReport, InstallState};
+    use crate::marketplace::MarketplaceExtensionDescriptor;
+    use crate::pending_user_action::{
+        DecisionAuthority, PendingUserActions, ResolveOutcome, UserActionOutcome,
+    };
+    use crate::permission::permission_confirmation::PrincipalType;
+    use crate::session::{SessionManager, SessionType};
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const FIRST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    /// One agent over a session store, with the extension manager's client as
+    /// the agent builds it.
+    struct Daemon {
+        agent: Arc<Agent>,
+        client: ExtensionManagerClient,
+    }
+
+    fn daemon(sessions: &Arc<SessionManager>, dir: &Path) -> Daemon {
+        let agent = Arc::new(Agent::with_config(
+            AgentConfig::new(
+                sessions.clone(),
+                Arc::new(PermissionManager::new(dir.join("permissions"))),
+                None,
+                BioRouterMode::Approve,
+            )
+            .with_project_hooks(false),
+        ));
+        let client = ExtensionManagerClient::new(PlatformExtensionContext {
+            extension_manager: Some(Arc::downgrade(&agent.extension_manager)),
+            session_manager: sessions.clone(),
+        })
+        .expect("the extension manager client builds");
+        Daemon { agent, client }
+    }
+
+    async fn new_chat(sessions: &SessionManager, dir: &Path, kind: SessionType) -> String {
+        sessions
+            .create_session(dir.into(), "Install retry wiring".into(), kind)
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// A registry entry of the test's own, so no other test's install is the
+    /// local installation it binds.
+    fn registry_entry(tag: &str) -> MarketplaceExtensionDescriptor {
+        let name = format!("retry-wiring-{tag}-{}", uuid::Uuid::new_v4().simple());
+        let mut entry = fixture_descriptor();
+        entry.registry_id = name.clone();
+        entry.extension_name = name.clone();
+        entry.filename = format!("{name}.brxt");
+        entry.download_url = url::Url::parse(&format!(
+            "https://example.invalid/releases/download/v1.0.0/{name}.brxt"
+        ))
+        .unwrap();
+        entry
+    }
+
+    fn params(entry: &MarketplaceExtensionDescriptor, attach: bool) -> InstallExtensionParams {
+        InstallExtensionParams {
+            registry_id: entry.registry_id.clone(),
+            enable: attach,
+        }
+    }
+
+    fn report(state: InstallState, archive: Option<&str>) -> InstallReport {
+        InstallReport {
+            install_id: "retry-wiring".into(),
+            state,
+            extension_name: None,
+            display_name: None,
+            configured_keys: Vec::new(),
+            skills: Vec::new(),
+            enabled: false,
+            operator_pinned_off: false,
+            archive_sha256: archive.map(str::to_owned),
+        }
+    }
+
+    fn failed(archive: &str) -> InstallReport {
+        report(
+            InstallState::Failed {
+                reason: "inert failure".into(),
+            },
+            Some(archive),
+        )
+    }
+
+    /// An install card as its chat shows it.
+    #[derive(Debug)]
+    struct Card {
+        id: String,
+        offer: Option<String>,
+        prompt: Option<String>,
+        pinned: Option<String>,
+    }
+
+    impl Card {
+        /// The ordinary descriptor card: a question, no digest, no offer.
+        fn assert_ordinary(&self) {
+            assert!(self.prompt.is_some(), "{self:?}");
+            assert_eq!(self.pinned, None, "{self:?}");
+            assert_eq!(self.offer, None, "{self:?}");
+        }
+    }
+
+    fn install_card(session_id: &str) -> Option<Card> {
+        PendingUserActions::global()
+            .pending_cards_for_session(session_id)
+            .iter()
+            .flat_map(|message| &message.content)
+            .find_map(|content| match content {
+                MessageContent::ActionRequired(ActionRequired {
+                    data:
+                        ActionRequiredData::ToolConfirmation {
+                            id,
+                            tool_name,
+                            arguments,
+                            prompt,
+                            session_approval_token,
+                            ..
+                        },
+                }) if tool_name == INSTALL_EXTENSION_TOOL_NAME => Some(Card {
+                    id: id.clone(),
+                    offer: session_approval_token.clone(),
+                    prompt: prompt.clone(),
+                    pinned: arguments
+                        .get("archiveSha256")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                }),
+                _ => None,
+            })
+    }
+
+    /// The install card an attempt parks in `session_id`, once it is there.
+    async fn parked_card(session_id: &str) -> Card {
+        let card = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Some(card) = install_card(session_id) {
+                    return card;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the install must park its approval card");
+        assert!(PendingUserActions::global().requires_user_proof_in_session(session_id, &card.id));
+        card
+    }
+
+    /// How the person answers the card.
+    #[derive(Clone, Copy)]
+    enum Answer {
+        /// "Allow once", through the proof gate.
+        Once,
+        /// "Allow for this session", through the agent's own door.
+        ForThisSession,
+    }
+
+    /// One `approve_install` whose card the person answers: the card they saw,
+    /// and the attempt's hold on the chat's pins.
+    async fn ask(
+        daemon: &Daemon,
+        session_id: &str,
+        entry: &MarketplaceExtensionDescriptor,
+        attach: bool,
+        answer: Answer,
+    ) -> (Card, Option<InstallRetry>) {
+        let cancel = CancellationToken::new();
+        let params = params(entry, attach);
+        let (approved, card) = tokio::join!(
+            daemon
+                .client
+                .approve_install(entry, &params, session_id, &cancel),
+            async {
+                let card = parked_card(session_id).await;
+                let proven = DecisionAuthority::for_test_proven();
+                match answer {
+                    Answer::Once => assert_eq!(
+                        PendingUserActions::global().resolve_in_session(
+                            session_id,
+                            &card.id,
+                            UserActionOutcome::Approved {
+                                permission: crate::permission::Permission::AllowOnce,
+                            },
+                            proven,
+                        ),
+                        ResolveOutcome::Delivered
+                    ),
+                    Answer::ForThisSession => {
+                        let token = card.offer.clone().expect("this card offers the grant");
+                        assert_eq!(
+                            daemon
+                                .agent
+                                .approve_tool_for_session(
+                                    session_id,
+                                    &token,
+                                    PrincipalType::Tool,
+                                    proven
+                                )
+                                .await,
+                            ConfirmationOutcome::Delivered
+                        );
+                    }
+                }
+                card
+            }
+        );
+        let retry = approved.expect("an answered card lets the attempt proceed");
+        (card, retry)
+    }
+
+    /// An attempt the chat's grant covers: it proceeds with no card at all.
+    async fn granted(
+        daemon: &Daemon,
+        session_id: &str,
+        entry: &MarketplaceExtensionDescriptor,
+    ) -> InstallRetry {
+        let cancel = CancellationToken::new();
+        let params = params(entry, true);
+        let retry = tokio::time::timeout(
+            Duration::from_secs(10),
+            daemon
+                .client
+                .approve_install(entry, &params, session_id, &cancel),
+        )
+        .await
+        .expect("a granted retry shows no card")
+        .expect("a granted retry proceeds")
+        .expect("a person's own chat holds its retry");
+        assert!(install_card(session_id).is_none());
+        assert_eq!(retry.ticket.pinned(), Some(FIRST));
+        retry
+    }
+
+    /// Bring `entry`'s install to a standing grant: a first attempt read FIRST
+    /// and failed, the person allowed retries of it on the pinned card, and
+    /// that retry failed again on the same bytes.
+    async fn grant(daemon: &Daemon, session_id: &str, entry: &MarketplaceExtensionDescriptor) {
+        let (card, retry) = ask(daemon, session_id, entry, true, Answer::Once).await;
+        card.assert_ordinary();
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+        let (card, retry) = ask(daemon, session_id, entry, true, Answer::ForThisSession).await;
+        assert_eq!(card.pinned.as_deref(), Some(FIRST));
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+        granted(daemon, session_id, entry).await;
+    }
+
+    /// `approve_install`: the first attempt and any unrelated install get the
+    /// ordinary card; a retry of a pinned archive gets a proof-backed card
+    /// showing the digest and offering the grant; a granted retry gets none,
+    /// and is still held to the pinned bytes. The grant reaches no other
+    /// operation, registry entry or chat, and never a stopped turn.
+    #[tokio::test]
+    async fn approve_install_offers_on_a_pinned_retry_and_skips_only_a_granted_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let other_chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let entry = registry_entry("ask");
+        let sibling = registry_entry("sibling");
+
+        // The first attempt: the ordinary card, and nothing pinned yet.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        card.assert_ordinary();
+        let retry = retry.expect("a person's own chat holds its attempt");
+        assert_eq!(retry.ticket.pinned(), None);
+        assert_eq!(
+            InstallRetry::pinned_archive(Some(&retry), &entry).unwrap(),
+            None
+        );
+        // It read FIRST and failed: that archive is pinned to this install.
+        InstallRetry::settle(Some(&retry), &failed(FIRST), false);
+
+        // An unrelated install still gets the ordinary card: the other
+        // operation, and another registry entry.
+        for (unrelated, attach) in [(&entry, false), (&sibling, true)] {
+            let (card, retry) = ask(&daemon, &chat, unrelated, attach, Answer::Once).await;
+            card.assert_ordinary();
+            assert_eq!(retry.expect("held").ticket.pinned(), None);
+        }
+
+        // The retry: a proof-backed card with no prompt, showing the pinned
+        // digest and offering retries for this chat.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::ForThisSession).await;
+        assert_eq!(card.pinned.as_deref(), Some(FIRST));
+        assert!(card.offer.is_some());
+        assert_eq!(card.prompt, None);
+        let retry = retry.expect("held");
+        assert_eq!(retry.ticket.pinned(), Some(FIRST));
+        assert_eq!(
+            InstallRetry::pinned_archive(Some(&retry), &entry)
+                .unwrap()
+                .as_deref(),
+            Some(FIRST)
+        );
+
+        // Granted: no card, and still only the pinned bytes.
+        let retry = granted(&daemon, &chat, &entry).await;
+        assert_eq!(
+            InstallRetry::pinned_archive(Some(&retry), &entry)
+                .unwrap()
+                .as_deref(),
+            Some(FIRST)
+        );
+
+        // The grant covers nothing else: the other operation, another entry,
+        // and another chat of the same agent each get the ordinary card.
+        for (session, unrelated, attach) in [
+            (&chat, &entry, false),
+            (&chat, &sibling, true),
+            (&other_chat, &entry, true),
+        ] {
+            let (card, retry) = ask(&daemon, session, unrelated, attach, Answer::Once).await;
+            card.assert_ordinary();
+            assert_eq!(retry.expect("held").ticket.pinned(), None);
+        }
+
+        // A stopped turn does not proceed on the grant.
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(daemon
+            .client
+            .approve_install(&entry, &params(&entry, true), &chat, &cancel)
+            .await
+            .is_err());
+        assert!(install_card(&chat).is_none());
+    }
+
+    /// A chat that may not hold chat-scoped approvals (a subagent's) asks on
+    /// the ordinary card every time and never pins an archive.
+    #[tokio::test]
+    async fn a_subagent_chat_never_pins_an_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::SubAgent).await;
+        let entry = registry_entry("subagent");
+        for _ in 0..2 {
+            let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+            card.assert_ordinary();
+            assert!(retry.is_none(), "a subagent's chat held an install retry");
+            InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+        }
+    }
+
+    /// What the install runs after its card, apart from the download: the
+    /// pin, the transaction the extension builds for it, then the settle.
+    async fn attempt(
+        retry: Option<&InstallRetry>,
+        entry: &MarketplaceExtensionDescriptor,
+        archive: &Path,
+    ) -> InstallReport {
+        let pinned = InstallRetry::pinned_archive(retry, entry).expect("the binding stands");
+        let built = Arc::new(AtomicBool::new(false));
+        let saw_build = built.clone();
+        let report = marketplace_install_transaction(entry, true, pinned)
+            .run_reviewed_file(archive.to_path_buf(), move |_| async move {
+                saw_build.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .await;
+        InstallRetry::settle(retry, &report, false);
+        assert!(!built.load(Ordering::SeqCst), "an inert archive was built");
+        report
+    }
+
+    fn refused_as_changed(report: &InstallReport) -> bool {
+        matches!(&report.state, InstallState::Failed { reason } if reason == ARCHIVE_CHANGED_REFUSAL)
+    }
+
+    /// A pinned retry installs only the bytes the first approved attempt read:
+    /// other bytes are refused before anything is written, and the pin and the
+    /// grant end. A binding that moved between the card and the install stops
+    /// the attempt before the transaction.
+    #[tokio::test]
+    async fn a_pinned_retry_installs_only_its_bytes_and_fails_closed_on_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let entry = registry_entry("bytes");
+        let approved = dir.path().join("approved.brxt");
+        std::fs::write(&approved, b"inert archive the person approved").unwrap();
+        let replaced = dir.path().join("replaced.brxt");
+        std::fs::write(&replaced, b"inert archive served in its place").unwrap();
+        let approved_sha = archive_sha256(&approved).unwrap();
+        let replaced_sha = archive_sha256(&replaced).unwrap();
+        let package = crate::extension_install::brxt::extensions_root().join(&entry.extension_name);
+
+        // The first attempt reads the approved archive (not a bundle, so it
+        // fails) and pins it.
+        let (_, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        let report = attempt(retry.as_ref(), &entry, &approved).await;
+        assert_eq!(
+            report.archive_sha256.as_deref(),
+            Some(approved_sha.as_str())
+        );
+        assert!(!refused_as_changed(&report), "{report:?}");
+
+        // The retry card shows that digest. The person allows retries; the
+        // retry reads the same bytes and fails as before, which keeps both.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::ForThisSession).await;
+        assert_eq!(card.pinned.as_deref(), Some(approved_sha.as_str()));
+        let report = attempt(retry.as_ref(), &entry, &approved).await;
+        assert!(!refused_as_changed(&report), "{report:?}");
+        let cancel = CancellationToken::new();
+        let retry = tokio::time::timeout(
+            Duration::from_secs(10),
+            daemon
+                .client
+                .approve_install(&entry, &params(&entry, true), &chat, &cancel),
+        )
+        .await
+        .expect("a granted retry shows no card")
+        .expect("a granted retry proceeds");
+        assert!(install_card(&chat).is_none());
+
+        // Under the grant, other bytes are refused before anything is written.
+        let report = attempt(retry.as_ref(), &entry, &replaced).await;
+        assert!(refused_as_changed(&report), "{report:?}");
+        assert_eq!(
+            report.archive_sha256.as_deref(),
+            Some(replaced_sha.as_str())
+        );
+        assert!(!package.exists());
+
+        // The changed archive ended the pin and the grant: the next attempt
+        // asks afresh on the ordinary card.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        card.assert_ordinary();
+        let report = attempt(retry.as_ref(), &entry, &approved).await;
+        assert!(!refused_as_changed(&report), "{report:?}");
+
+        // Pinned again. Between the card and the install, another install of
+        // this extension was recorded, or the registry entry moved: the binding
+        // the person saw is gone, so the attempt stops before the transaction.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        assert_eq!(card.pinned.as_deref(), Some(approved_sha.as_str()));
+        let retry = retry.expect("held");
+        let record = crate::privacy::provenance::ExtensionProvenance {
+            install_id: Some(uuid::Uuid::new_v4().to_string()),
+            registry_id: entry.registry_id.clone(),
+            install_dir: Some(package.display().to_string()),
+            source_url: Some(entry.download_url.to_string()),
+            bundle_sha256: None,
+            recorded_at: None,
+        };
+        crate::privacy::provenance::record(&entry.extension_name, record.clone()).unwrap();
+        let moved = InstallRetry::pinned_archive(Some(&retry), &entry);
+        assert!(
+            crate::privacy::provenance::remove_extension_provenance_if_matches(
+                &crate::config::extensions::name_to_key(&entry.extension_name),
+                &record,
+            )
+            .unwrap()
+        );
+        let Err(ExtensionManagerToolError::OperationFailed { message }) = moved else {
+            panic!("a pinned retry ran on a changed installation: {moved:?}")
+        };
+        assert_eq!(message, PINNED_INSTALL_CHANGED);
+        let mut newer = entry.clone();
+        newer.version = "v1.0.1".into();
+        let Err(ExtensionManagerToolError::OperationFailed { message }) =
+            InstallRetry::pinned_archive(Some(&retry), &newer)
+        else {
+            panic!("a pinned retry ran on a changed registry entry")
+        };
+        assert_eq!(message, PINNED_INSTALL_CHANGED);
+        assert_eq!(
+            InstallRetry::pinned_archive(Some(&retry), &entry)
+                .unwrap()
+                .as_deref(),
+            Some(approved_sha.as_str())
+        );
+    }
+
+    /// The grant ends with success, with Stop (`/agent/cancel` and
+    /// `DELETE /sessions/{id}` both call `revoke_session_approvals`), and with
+    /// the chat's deletion even when no agent was there to revoke it. A retry
+    /// that failed again on the same bytes keeps it.
+    #[tokio::test]
+    async fn the_retry_grant_ends_with_success_stop_and_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let asks_afresh = |entry: MarketplaceExtensionDescriptor| {
+            let daemon = &daemon;
+            let chat = chat.clone();
+            async move {
+                let (card, retry) = ask(daemon, &chat, &entry, true, Answer::Once).await;
+                card.assert_ordinary();
+                assert_eq!(retry.expect("held").ticket.pinned(), None);
+            }
+        };
+
+        // Failing again on the same bytes keeps the grant.
+        let entry = registry_entry("again");
+        grant(&daemon, &chat, &entry).await;
+        let retry = granted(&daemon, &chat, &entry).await;
+        InstallRetry::settle(Some(&retry), &failed(FIRST), false);
+        granted(&daemon, &chat, &entry).await;
+
+        // Success ends it, attached or installed.
+        for state in [InstallState::Attached, InstallState::Installed] {
+            let entry = registry_entry("success");
+            grant(&daemon, &chat, &entry).await;
+            let retry = granted(&daemon, &chat, &entry).await;
+            InstallRetry::settle(Some(&retry), &report(state, Some(FIRST)), false);
+            asks_afresh(entry).await;
+        }
+
+        // Stop during a granted attempt: the attempt cannot pin again on its
+        // way out, whether or not its turn reads as cancelled by then.
+        for cancelled in [false, true] {
+            let entry = registry_entry("stop");
+            grant(&daemon, &chat, &entry).await;
+            let retry = granted(&daemon, &chat, &entry).await;
+            daemon.agent.revoke_session_approvals(&chat);
+            InstallRetry::settle(Some(&retry), &failed(FIRST), cancelled);
+            asks_afresh(entry).await;
+        }
+
+        // A turn stopped after its card was answered never pins.
+        let entry = registry_entry("cancelled");
+        let (_, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), true);
+        asks_afresh(entry).await;
+
+        // Stop while the pinned card waits: its offer is gone with the grant,
+        // so "Allow for this session" on it grants nothing.
+        let entry = registry_entry("waiting");
+        let (_, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+        let cancel = CancellationToken::new();
+        let asked = params(&entry, true);
+        let (stopped, ()) = tokio::join!(
+            daemon
+                .client
+                .approve_install(&entry, &asked, &chat, &cancel),
+            async {
+                let card = parked_card(&chat).await;
+                let token = card.offer.expect("the pinned card offers the grant");
+                daemon.agent.revoke_session_approvals(&chat);
+                assert_ne!(
+                    daemon
+                        .agent
+                        .approve_tool_for_session(
+                            &chat,
+                            &token,
+                            PrincipalType::Tool,
+                            DecisionAuthority::for_test_proven()
+                        )
+                        .await,
+                    ConfirmationOutcome::Delivered
+                );
+                cancel.cancel();
+            }
+        );
+        assert!(stopped.is_err());
+        asks_afresh(entry).await;
+
+        // Deleted with no agent there to revoke it, and the chat id handed
+        // out again: the new chat is another incarnation and holds nothing.
+        let entry = registry_entry("deleted");
+        grant(&daemon, &chat, &entry).await;
+        sessions.delete_session(&chat).await.unwrap();
+        sessions.forget_minted_session_ids_for_test().await.unwrap();
+        let reissued = new_chat(&sessions, dir.path(), SessionType::User).await;
+        assert_eq!(reissued, chat, "the fixture must reuse the chat id");
+        asks_afresh(entry).await;
+    }
+
+    /// A restarted agent for the same chat starts with no pin and no grant:
+    /// they live in the agent's own memory, never in the permission store.
+    #[tokio::test]
+    async fn a_restarted_agent_holds_no_retry_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let before = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let entry = registry_entry("restart");
+        grant(&before, &chat, &entry).await;
+
+        let after = daemon(&sessions, dir.path());
+        let (card, retry) = ask(&after, &chat, &entry, true, Answer::Once).await;
+        card.assert_ordinary();
+        assert_eq!(retry.expect("held").ticket.pinned(), None);
+    }
+}
