@@ -701,9 +701,17 @@ async fn preflight_marketplace_deletions(
     let mut plans = Vec::with_capacity(registry_ids.len());
     for registry_id in registry_ids {
         let descriptor = resolve_marketplace_extension(&loaded.catalog, registry_id, caller)?;
-        let package = validated_marketplace_package(
+        let matches_registry_id = |recorded: &str| {
+            loaded
+                .catalog
+                .matches_extension_receipt(recorded, &descriptor.registry_id)
+        };
+        let package = validated_marketplace_package_at(
             &descriptor,
-            crate::privacy::provenance::marketplace_installs_for_registry_id(registry_id),
+            crate::privacy::provenance::marketplace_installs_matching(matches_registry_id),
+            matches_registry_id,
+            crate::extension_install::brxt::extensions_root(),
+            get_all_extensions(),
         )?;
         plans.push(ValidatedMarketplaceDeletion {
             descriptor,
@@ -785,21 +793,10 @@ fn marketplace_batch_delete_approval_request(
     )
 }
 
-fn validated_marketplace_package(
-    descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
-    candidates: Vec<crate::privacy::provenance::MarketplaceInstallProvenance>,
-) -> Result<ValidatedPackageInstall, ExtensionManagerToolError> {
-    validated_marketplace_package_at(
-        descriptor,
-        candidates,
-        crate::extension_install::brxt::extensions_root(),
-        get_all_extensions(),
-    )
-}
-
 fn validated_marketplace_package_at(
     descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
     candidates: Vec<crate::privacy::provenance::MarketplaceInstallProvenance>,
+    matches_registry_id: impl Fn(&str) -> bool,
     root: PathBuf,
     configured: Vec<ExtensionEntry>,
 ) -> Result<ValidatedPackageInstall, ExtensionManagerToolError> {
@@ -817,14 +814,7 @@ fn validated_marketplace_package_at(
             },
         });
     };
-    // Same predicate the lookup used, so the two cannot disagree about whether a
-    // record belongs to this entry — a legacy versioned id would otherwise pass
-    // the lookup and then fail here, which reads as tampering rather than as a
-    // renamed id.
-    if !crate::privacy::provenance::registry_id_matches(
-        &provenance.registry_id,
-        &descriptor.registry_id,
-    ) {
+    if !matches_registry_id(&provenance.registry_id) {
         return Err(ExtensionManagerToolError::OperationFailed {
             message: "Marketplace provenance no longer matches the selected registry entry"
                 .to_owned(),
@@ -4349,7 +4339,7 @@ mod tests {
         let result = run_approved_delete(
             Arc::new(client),
             session_id,
-            serde_json::json!({ "registry_id": fixture.registry_id.clone() }),
+            serde_json::json!({ "registry_id": "biorouter-playwright" }),
         )
         .await;
 
@@ -4361,6 +4351,28 @@ mod tests {
         assert!(get_extension_entry_by_name(&fixture.extension_name).is_none());
         fixture.assert_provenance_removed();
         assert!(!manager.is_extension_enabled(&fixture.config_key).await);
+    }
+
+    #[tokio::test]
+    async fn marketplace_deletion_refuses_installs_under_both_registry_ids() {
+        let _path_root = pinned_path_root();
+        let old = install_deletion_fixture("playwrightagent", "RetiredId").await;
+        let current = install_deletion_fixture("biorouter-playwright", "CurrentId").await;
+
+        for registry_id in [&old.registry_id, &current.registry_id] {
+            let error = preflight_marketplace_deletions(
+                std::slice::from_ref(registry_id),
+                ProviderTier::Public,
+            )
+            .await
+            .unwrap_err();
+            assert!(error.to_string().contains("ambiguous deletion"), "{error}");
+        }
+
+        for fixture in [&old, &current] {
+            assert!(fixture.install_dir.is_dir());
+            fixture.assert_provenance_present();
+        }
     }
 
     #[tokio::test]
@@ -5442,6 +5454,7 @@ mod tests {
         let validated = validated_marketplace_package_at(
             &descriptor,
             vec![provenance.clone()],
+            |recorded| recorded == descriptor.registry_id,
             root.clone(),
             vec![package_entry("ManagerPublicFixture", &install_dir)],
         )
@@ -5513,6 +5526,7 @@ mod tests {
         let ambiguous = validated_marketplace_package_at(
             &descriptor,
             vec![provenance.clone(), provenance],
+            |recorded| recorded == descriptor.registry_id,
             root,
             vec![package_entry("ManagerPublicFixture", &install_dir)],
         )
@@ -5537,6 +5551,7 @@ mod tests {
                 "other-package",
                 &outside,
             )],
+            |recorded| recorded == descriptor.registry_id,
             root,
             vec![package_entry("other-package", &outside)],
         )
@@ -5921,6 +5936,7 @@ mod tests {
         let validated = validated_marketplace_package_at(
             &descriptor,
             vec![provenance.clone()],
+            |recorded| recorded == descriptor.registry_id,
             root.clone(),
             vec![unmoved.clone()],
         )
@@ -5934,6 +5950,7 @@ mod tests {
         let validated = validated_marketplace_package_at(
             &descriptor,
             vec![provenance],
+            |recorded| recorded == descriptor.registry_id,
             root,
             vec![elsewhere, old.clone()],
         )
