@@ -3,7 +3,7 @@
   "source": "https://biorouter.ucsf.edu/baam",
   "curated_by": "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.",
   "made_by_lab": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
-  "skills_commit": "5399ce70377678dc5be2ec96ae307f064fe86cb9",
+  "skills_commit": "93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4",
   "extensions": {
     "cdwagent": {
       "status": "superseded_by:cdw",
@@ -5278,7 +5278,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-open-computer-use/blob/v0.1.2/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-open-computer-use/blob/v0.1.3/NOTICE",
       "record": null
     },
     "biomcpagent": {
@@ -5683,8 +5683,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-research/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-research/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "empirical-research-router": {
       "status": "active",
@@ -5749,8 +5749,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/empirical-research-router/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/empirical-research-router/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "causal-identification-gates": {
       "status": "active",
@@ -5884,8 +5884,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/causal-identification-gates/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/causal-identification-gates/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "replication-package-audit": {
       "status": "active",
@@ -6247,8 +6247,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/replication-package-audit/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/replication-package-audit/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "claim-evidence-integrity": {
       "status": "active",
@@ -6528,8 +6528,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/claim-evidence-integrity/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/claim-evidence-integrity/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "citation-temporal-integrity": {
       "status": "superseded_by:claim-evidence-integrity",
@@ -6574,8 +6574,8 @@
         }
       ],
       "moved_to": "claim-evidence-integrity",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "empirical-benchmark-harness": {
       "status": "active",
@@ -6632,8 +6632,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/empirical-benchmark-harness/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/empirical-benchmark-harness/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-artifacts": {
       "status": "active",
@@ -7044,8 +7044,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-artifacts/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-artifacts/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "open-science-review": {
       "status": "superseded_by:replication-package-audit",
@@ -7090,8 +7090,8 @@
         }
       ],
       "moved_to": "replication-package-audit",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-data-engineering": {
       "status": "active",
@@ -7234,8 +7234,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-data-engineering/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-data-engineering/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "statistical-modeling-bayes": {
       "status": "active",
@@ -7457,8 +7457,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/statistical-modeling-bayes/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/statistical-modeling-bayes/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-machine-learning": {
       "status": "active",
@@ -7650,8 +7650,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-machine-learning/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-machine-learning/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "geospatial-science": {
       "status": "active",
@@ -7716,8 +7716,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/geospatial-science/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/geospatial-science/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "neurophysiology-analysis": {
       "status": "active",
@@ -7829,8 +7829,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/neurophysiology-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/neurophysiology-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "quantum-scientific-computing": {
       "status": "active",
@@ -7934,8 +7934,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/quantum-scientific-computing/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/quantum-scientific-computing/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "materials-informatics": {
       "status": "active",
@@ -8000,8 +8000,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/materials-informatics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/materials-informatics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "biomedical-imaging-pathology": {
       "status": "active",
@@ -8107,8 +8107,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/biomedical-imaging-pathology/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/biomedical-imaging-pathology/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "citation-library-management": {
       "status": "active",
@@ -8242,8 +8242,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/citation-library-management/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/citation-library-management/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "laboratory-automation-planning": {
       "status": "active",
@@ -8308,8 +8308,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/laboratory-automation-planning/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/laboratory-automation-planning/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "econometrics-toolkit": {
       "status": "active",
@@ -8430,8 +8430,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/econometrics-toolkit/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/econometrics-toolkit/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "systematic-review-prisma": {
       "status": "active",
@@ -8637,8 +8637,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/systematic-review-prisma/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/systematic-review-prisma/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "taste-skill": {
       "status": "superseded_by:frontend-design",
@@ -8666,8 +8666,8 @@
         }
       ],
       "moved_to": "frontend-design",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "simulation-optimization": {
       "status": "active",
@@ -8762,8 +8762,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/simulation-optimization/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/simulation-optimization/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "physical-science-computing": {
       "status": "active",
@@ -8886,8 +8886,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/physical-science-computing/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/physical-science-computing/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "metabolic-modeling-cobrapy": {
       "status": "superseded_by:systems-biology",
@@ -8932,8 +8932,8 @@
         }
       ],
       "moved_to": "systems-biology",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "drug-discovery-benchmarks": {
       "status": "superseded_by:chemoinformatics",
@@ -8978,8 +8978,8 @@
         }
       ],
       "moved_to": "chemoinformatics",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "clinical-decision-support-review": {
       "status": "active",
@@ -9083,8 +9083,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/clinical-decision-support-review/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/clinical-decision-support-review/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-visual-communication": {
       "status": "superseded_by:scientific-artifacts",
@@ -9129,8 +9129,8 @@
         }
       ],
       "moved_to": "scientific-artifacts",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "grant-funding-strategy": {
       "status": "active",
@@ -9301,8 +9301,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/grant-funding-strategy/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/grant-funding-strategy/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "regulatory-quality-systems": {
       "status": "active",
@@ -9367,8 +9367,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/regulatory-quality-systems/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/regulatory-quality-systems/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "gpu-compute-optimization": {
       "status": "active",
@@ -9410,8 +9410,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/gpu-compute-optimization/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/gpu-compute-optimization/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "research-evaluation-venues": {
       "status": "active",
@@ -9519,8 +9519,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/research-evaluation-venues/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/research-evaluation-venues/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "qualitative-thematic-analysis": {
       "status": "active",
@@ -9593,8 +9593,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/qualitative-thematic-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/qualitative-thematic-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "financial-accounting-econometrics": {
       "status": "superseded_by:econometrics-toolkit",
@@ -9639,8 +9639,8 @@
         }
       ],
       "moved_to": "econometrics-toolkit",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "stata-research-workbench": {
       "status": "superseded_by:econometrics-toolkit",
@@ -9677,8 +9677,8 @@
         }
       ],
       "moved_to": "econometrics-toolkit",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "survey-weights-complex-samples": {
       "status": "active",
@@ -9709,8 +9709,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "psychometrics-sem-measurement": {
       "status": "active",
@@ -9817,8 +9817,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/psychometrics-sem-measurement/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/psychometrics-sem-measurement/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "social-science-text-as-data": {
       "status": "active",
@@ -9864,8 +9864,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/social-science-text-as-data/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/social-science-text-as-data/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "econ-finance-data-sources": {
       "status": "superseded_by:econometrics-toolkit",
@@ -9902,8 +9902,8 @@
         }
       ],
       "moved_to": "econometrics-toolkit",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "empirical-paper-submission-rr": {
       "status": "active",
@@ -9997,8 +9997,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/empirical-paper-submission-rr/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/empirical-paper-submission-rr/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "structural-economics-theory": {
       "status": "retired",
@@ -10041,8 +10041,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "causal-heterogeneity-policy-learning": {
       "status": "active",
@@ -10100,8 +10100,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/causal-heterogeneity-policy-learning/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/causal-heterogeneity-policy-learning/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "autoskill-workflow-discovery": {
       "status": "active",
@@ -10194,8 +10194,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/autoskill-workflow-discovery/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/autoskill-workflow-discovery/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "arbor-optimization": {
       "status": "active",
@@ -10305,8 +10305,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/arbor-optimization/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/arbor-optimization/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "hugging-science-resource-discovery": {
       "status": "active",
@@ -10368,8 +10368,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "molecular-dynamics": {
       "status": "active",
@@ -10413,8 +10413,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/molecular-dynamics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/molecular-dynamics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "general-time-series-forecasting": {
       "status": "active",
@@ -10478,8 +10478,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/general-time-series-forecasting/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/general-time-series-forecasting/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "bids-neuroimaging": {
       "status": "active",
@@ -10522,8 +10522,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bids-neuroimaging/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bids-neuroimaging/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "clinical-ai-modeling": {
       "status": "active",
@@ -10596,8 +10596,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/clinical-ai-modeling/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/clinical-ai-modeling/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "computational-fluid-dynamics": {
       "status": "active",
@@ -10661,8 +10661,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/computational-fluid-dynamics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/computational-fluid-dynamics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "anti-ai-writing": {
       "status": "active",
@@ -10773,8 +10773,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/anti-ai-writing/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/anti-ai-writing/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "ggplot-visualization": {
       "status": "active",
@@ -10840,8 +10840,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/ggplot-visualization/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/ggplot-visualization/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "r-scripting": {
       "status": "active",
@@ -10893,8 +10893,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "python-scripting": {
       "status": "active",
@@ -10926,8 +10926,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "ralph": {
       "status": "active",
@@ -11000,8 +11000,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/ralph/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/ralph/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "superpowers": {
       "status": "active",
@@ -11146,8 +11146,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/superpowers/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/superpowers/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "ucsf-hpc": {
       "status": "active",
@@ -11192,8 +11192,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "code-review": {
       "status": "active",
@@ -11356,8 +11356,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/code-review/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/code-review/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "skill-package-security-audit": {
       "status": "active",
@@ -11452,8 +11452,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/skill-package-security-audit/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/skill-package-security-audit/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "code-simplifier": {
       "status": "active",
@@ -11501,8 +11501,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/code-simplifier/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/code-simplifier/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "commit-commands": {
       "status": "active",
@@ -11583,8 +11583,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/commit-commands/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/commit-commands/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "skill-creator": {
       "status": "superseded_by:builtin:develop-biorouter-skill",
@@ -11636,8 +11636,8 @@
         }
       ],
       "moved_to": "builtin:develop-biorouter-skill",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "develop-biorouter-extension": {
       "status": "retired",
@@ -11658,8 +11658,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "builtin:develop-biorouter-extension",
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "hookify": {
       "status": "active",
@@ -11720,8 +11720,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/hookify/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/hookify/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "code-modernization": {
       "status": "active",
@@ -11806,8 +11806,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/code-modernization/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/code-modernization/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "playground": {
       "status": "active",
@@ -11845,8 +11845,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/playground/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/playground/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "frontend-design": {
       "status": "active",
@@ -11900,8 +11900,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/frontend-design/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/frontend-design/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "alignment": {
       "status": "active",
@@ -11940,8 +11940,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/alignment/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/alignment/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "alignment-files": {
       "status": "active",
@@ -11980,8 +11980,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/alignment-files/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/alignment-files/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "alternative-splicing": {
       "status": "active",
@@ -12037,8 +12037,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/alternative-splicing/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/alternative-splicing/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "atac-seq": {
       "status": "active",
@@ -12094,8 +12094,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/atac-seq/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/atac-seq/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "causal-genomics": {
       "status": "active",
@@ -12154,8 +12154,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/causal-genomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/causal-genomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "chemoinformatics": {
       "status": "active",
@@ -12339,8 +12339,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/chemoinformatics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/chemoinformatics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "chip-seq": {
       "status": "active",
@@ -12430,8 +12430,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/chip-seq/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/chip-seq/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "clinical-biostatistics": {
       "status": "active",
@@ -12550,8 +12550,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/clinical-biostatistics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/clinical-biostatistics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "clinical-databases": {
       "status": "active",
@@ -12590,8 +12590,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/clinical-databases/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/clinical-databases/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "clip-seq": {
       "status": "active",
@@ -12647,8 +12647,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/clip-seq/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/clip-seq/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "comparative-genomics": {
       "status": "active",
@@ -12687,8 +12687,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/comparative-genomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/comparative-genomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "copy-number": {
       "status": "active",
@@ -12744,8 +12744,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/copy-number/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/copy-number/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "crispr-screens": {
       "status": "active",
@@ -12801,8 +12801,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/crispr-screens/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/crispr-screens/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "data-visualization": {
       "status": "active",
@@ -12842,8 +12842,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/data-visualization/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/data-visualization/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "database-access": {
       "status": "active",
@@ -13066,8 +13066,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/database-access/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/database-access/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "differential-expression": {
       "status": "active",
@@ -13139,8 +13139,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/differential-expression/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/differential-expression/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "ecological-genomics": {
       "status": "active",
@@ -13196,8 +13196,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/ecological-genomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/ecological-genomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "epidemiological-genomics": {
       "status": "active",
@@ -13253,8 +13253,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/epidemiological-genomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/epidemiological-genomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "epitranscriptomics": {
       "status": "active",
@@ -13329,8 +13329,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/epitranscriptomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/epitranscriptomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "experimental-design": {
       "status": "active",
@@ -13411,8 +13411,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/experimental-design/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/experimental-design/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "expression-matrix": {
       "status": "active",
@@ -13487,8 +13487,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/expression-matrix/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/expression-matrix/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "flow-cytometry": {
       "status": "active",
@@ -13544,8 +13544,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/flow-cytometry/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/flow-cytometry/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "gene-regulatory-networks": {
       "status": "active",
@@ -13584,8 +13584,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/gene-regulatory-networks/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/gene-regulatory-networks/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "genome-annotation": {
       "status": "active",
@@ -13626,8 +13626,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/genome-annotation/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/genome-annotation/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "genome-assembly": {
       "status": "active",
@@ -13668,8 +13668,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/genome-assembly/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/genome-assembly/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "genome-engineering": {
       "status": "active",
@@ -13742,8 +13742,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/genome-engineering/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/genome-engineering/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "genome-intervals": {
       "status": "active",
@@ -13782,8 +13782,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/genome-intervals/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/genome-intervals/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "hi-c-analysis": {
       "status": "active",
@@ -13839,8 +13839,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/hi-c-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/hi-c-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "imaging-mass-cytometry": {
       "status": "active",
@@ -13913,8 +13913,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/imaging-mass-cytometry/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/imaging-mass-cytometry/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "immunoinformatics": {
       "status": "active",
@@ -13972,8 +13972,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/immunoinformatics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/immunoinformatics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "liquid-biopsy": {
       "status": "active",
@@ -14029,8 +14029,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/liquid-biopsy/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/liquid-biopsy/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "long-read-sequencing": {
       "status": "active",
@@ -14086,8 +14086,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/long-read-sequencing/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/long-read-sequencing/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "machine-learning": {
       "status": "active",
@@ -14143,8 +14143,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/machine-learning/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/machine-learning/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "metabolomics": {
       "status": "active",
@@ -14262,8 +14262,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/metabolomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/metabolomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "metagenomics": {
       "status": "active",
@@ -14323,8 +14323,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/metagenomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/metagenomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "methylation-analysis": {
       "status": "active",
@@ -14380,8 +14380,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/methylation-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/methylation-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "microbiome": {
       "status": "active",
@@ -14439,8 +14439,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/microbiome/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/microbiome/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "multi-omics-integration": {
       "status": "active",
@@ -14496,8 +14496,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/multi-omics-integration/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/multi-omics-integration/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "pathway-analysis": {
       "status": "active",
@@ -14577,8 +14577,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/pathway-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/pathway-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "phasing-imputation": {
       "status": "active",
@@ -14617,8 +14617,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/phasing-imputation/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/phasing-imputation/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "phylogenetics": {
       "status": "active",
@@ -14659,8 +14659,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/phylogenetics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/phylogenetics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "population-genetics": {
       "status": "active",
@@ -14787,8 +14787,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/population-genetics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/population-genetics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "primer-design": {
       "status": "active",
@@ -14830,8 +14830,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/primer-design/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/primer-design/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "proteomics": {
       "status": "active",
@@ -14889,8 +14889,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/proteomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/proteomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "read-alignment": {
       "status": "active",
@@ -14929,8 +14929,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/read-alignment/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/read-alignment/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "read-qc": {
       "status": "active",
@@ -14969,8 +14969,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/read-qc/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/read-qc/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "reporting": {
       "status": "active",
@@ -15079,8 +15079,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/reporting/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/reporting/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "restriction-analysis": {
       "status": "active",
@@ -15119,8 +15119,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/restriction-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/restriction-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "ribo-seq": {
       "status": "active",
@@ -15176,8 +15176,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/ribo-seq/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/ribo-seq/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "rna-quantification": {
       "status": "active",
@@ -15216,8 +15216,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/rna-quantification/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/rna-quantification/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "rna-structure": {
       "status": "active",
@@ -15256,8 +15256,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/rna-structure/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/rna-structure/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "sequence-io": {
       "status": "active",
@@ -15297,8 +15297,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/sequence-io/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/sequence-io/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "sequence-manipulation": {
       "status": "active",
@@ -15337,8 +15337,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/sequence-manipulation/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/sequence-manipulation/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "single-cell": {
       "status": "active",
@@ -15475,8 +15475,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/single-cell/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/single-cell/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "small-rna-seq": {
       "status": "active",
@@ -15532,8 +15532,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/small-rna-seq/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/small-rna-seq/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "spatial-transcriptomics": {
       "status": "active",
@@ -15609,8 +15609,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/spatial-transcriptomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/spatial-transcriptomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "structural-biology": {
       "status": "active",
@@ -15700,8 +15700,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/structural-biology/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/structural-biology/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "systems-biology": {
       "status": "active",
@@ -15757,8 +15757,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/systems-biology/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/systems-biology/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "tcr-bcr-analysis": {
       "status": "active",
@@ -15831,8 +15831,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/tcr-bcr-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/tcr-bcr-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "temporal-genomics": {
       "status": "active",
@@ -15871,8 +15871,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/temporal-genomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/temporal-genomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "variant-calling": {
       "status": "active",
@@ -15942,8 +15942,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/variant-calling/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/variant-calling/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "workflow-management": {
       "status": "active",
@@ -16039,8 +16039,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/workflow-management/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/workflow-management/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "workflows": {
       "status": "active",
@@ -16079,8 +16079,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/workflows/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/workflows/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "exploratory-data-analysis": {
       "status": "active",
@@ -16160,8 +16160,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/exploratory-data-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/exploratory-data-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "figure-qa": {
       "status": "active",
@@ -16339,8 +16339,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/figure-qa/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/figure-qa/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "high-performance-r": {
       "status": "active",
@@ -16376,8 +16376,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "interactive-dashboards": {
       "status": "active",
@@ -16469,8 +16469,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/interactive-dashboards/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/interactive-dashboards/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "julia-development": {
       "status": "active",
@@ -16535,8 +16535,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/julia-development/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/julia-development/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "manuscript-peer-review": {
       "status": "active",
@@ -16842,8 +16842,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/manuscript-peer-review/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/manuscript-peer-review/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "microscopy-image-analysis": {
       "status": "active",
@@ -16907,8 +16907,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/microscopy-image-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/microscopy-image-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "python-visualization": {
       "status": "active",
@@ -17059,8 +17059,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/python-visualization/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/python-visualization/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "r-package-development": {
       "status": "active",
@@ -17154,8 +17154,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/r-package-development/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/r-package-development/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "research-code-hardening": {
       "status": "active",
@@ -17294,8 +17294,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/research-code-hardening/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/research-code-hardening/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "science-superpowers": {
       "status": "active",
@@ -17442,8 +17442,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/science-superpowers/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/science-superpowers/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-manuscript-writing": {
       "status": "active",
@@ -17578,8 +17578,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-manuscript-writing/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-manuscript-writing/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-problem-selection": {
       "status": "active",
@@ -17736,8 +17736,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-problem-selection/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-problem-selection/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-prose-review": {
       "status": "active",
@@ -17862,8 +17862,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-prose-review/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-prose-review/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-python-development": {
       "status": "active",
@@ -17953,8 +17953,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/scientific-python-development/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/scientific-python-development/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "phi-deidentification": {
       "status": "active",
@@ -17998,8 +17998,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/phi-deidentification/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/phi-deidentification/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "untrusted-content-reading": {
       "status": "active",
@@ -18047,8 +18047,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "human-subjects-research-protocols": {
       "status": "active",
@@ -18130,8 +18130,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/human-subjects-research-protocols/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/human-subjects-research-protocols/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "pharmacometrics-pkpd": {
       "status": "active",
@@ -18186,8 +18186,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/pharmacometrics-pkpd/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/pharmacometrics-pkpd/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "independent-review-loop": {
       "status": "active",
@@ -18263,8 +18263,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/independent-review-loop/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/independent-review-loop/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "robustness-and-sensitivity-analysis": {
       "status": "active",
@@ -18375,8 +18375,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/robustness-and-sensitivity-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/robustness-and-sensitivity-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "scientific-translation": {
       "status": "active",
@@ -18414,8 +18414,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "audio-transcription": {
       "status": "active",
@@ -18447,8 +18447,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "bench-assay-analysis": {
       "status": "active",
@@ -18495,8 +18495,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bench-assay-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bench-assay-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "animal-research-protocols": {
       "status": "active",
@@ -18517,8 +18517,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "neuropsychological-assessment": {
       "status": "active",
@@ -18557,8 +18557,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/neuropsychological-assessment/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/neuropsychological-assessment/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "high-performance-python": {
       "status": "active",
@@ -18579,8 +18579,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "bibliometric-science-mapping": {
       "status": "active",
@@ -18644,8 +18644,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bibliometric-science-mapping/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bibliometric-science-mapping/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "network-analysis": {
       "status": "active",
@@ -18688,8 +18688,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/network-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/network-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "security-threat-model": {
       "status": "active",
@@ -18727,8 +18727,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/security-threat-model/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/security-threat-model/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "ml-experiment-campaign": {
       "status": "active",
@@ -18825,8 +18825,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/ml-experiment-campaign/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/ml-experiment-campaign/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "mechanistic-dynamic-modeling": {
       "status": "active",
@@ -18886,8 +18886,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/mechanistic-dynamic-modeling/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/mechanistic-dynamic-modeling/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "health-economic-evaluation": {
       "status": "active",
@@ -18921,8 +18921,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "neuroimaging-analysis": {
       "status": "active",
@@ -18962,8 +18962,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/neuroimaging-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/neuroimaging-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "plain-language-science-communication": {
       "status": "active",
@@ -19032,8 +19032,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/plain-language-science-communication/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/plain-language-science-communication/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "patent-drafting": {
       "status": "active",
@@ -19124,8 +19124,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/patent-drafting/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/patent-drafting/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "mathematical-derivation-and-proof": {
       "status": "active",
@@ -19249,8 +19249,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/mathematical-derivation-and-proof/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/mathematical-derivation-and-proof/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "cancer-genomics": {
       "status": "active",
@@ -19327,8 +19327,8 @@
       ],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/bio-skills/cancer-genomics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/bio-skills/cancer-genomics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "research-data-cleaning": {
       "status": "active",
@@ -19444,8 +19444,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/research-data-cleaning/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/research-data-cleaning/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "pdf-pii-redaction": {
       "status": "active",
@@ -19497,8 +19497,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/pdf-pii-redaction/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/pdf-pii-redaction/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "remote-compute-runs": {
       "status": "active",
@@ -19579,8 +19579,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/remote-compute-runs/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/remote-compute-runs/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "health-equity-analysis": {
       "status": "active",
@@ -19621,8 +19621,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/health-equity-analysis/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/health-equity-analysis/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "biosecurity-dual-use-screening": {
       "status": "active",
@@ -19660,8 +19660,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "email-inbox-triage": {
       "status": "active",
@@ -19755,8 +19755,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/email-inbox-triage/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/email-inbox-triage/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "cloud-account-hygiene": {
       "status": "active",
@@ -19878,8 +19878,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/cloud-account-hygiene/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/cloud-account-hygiene/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "manuscript-docx-typesetting": {
       "status": "active",
@@ -19920,8 +19920,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/manuscript-docx-typesetting/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/manuscript-docx-typesetting/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "spreadsheet-audit": {
       "status": "active",
@@ -19959,8 +19959,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/spreadsheet-audit/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/spreadsheet-audit/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "latex-manuscript-workbench": {
       "status": "active",
@@ -20055,8 +20055,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/latex-manuscript-workbench/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/latex-manuscript-workbench/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "clinical-trial-protocol-drafting": {
       "status": "active",
@@ -20106,8 +20106,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/clinical-trial-protocol-drafting/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/clinical-trial-protocol-drafting/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "protein-design": {
       "status": "active",
@@ -20205,8 +20205,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/protein-design/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/protein-design/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "cloning-construct-planning": {
       "status": "active",
@@ -20258,8 +20258,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/cloning-construct-planning/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/cloning-construct-planning/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "drug-safety-pharmacovigilance": {
       "status": "active",
@@ -20343,8 +20343,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "target-and-indication-dossier": {
       "status": "active",
@@ -20441,8 +20441,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "lab-protocol-sop-writing": {
       "status": "active",
@@ -20492,8 +20492,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/lab-protocol-sop-writing/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/lab-protocol-sop-writing/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "pdf-accessibility": {
       "status": "active",
@@ -20533,8 +20533,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/pdf-accessibility/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/pdf-accessibility/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "clinical-text-deidentification": {
       "status": "retired",
@@ -20573,8 +20573,8 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/LICENSE",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/LICENSE",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "repo-sensitive-data-hygiene": {
       "status": "active",
@@ -20613,8 +20613,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/repo-sensitive-data-hygiene/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/repo-sensitive-data-hygiene/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "researcher-profile-management": {
       "status": "active",
@@ -20702,8 +20702,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/researcher-profile-management/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/researcher-profile-management/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "target-trial-emulation": {
       "status": "active",
@@ -20739,8 +20739,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/target-trial-emulation/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/target-trial-emulation/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "data-management-sharing-plan": {
       "status": "active",
@@ -20817,8 +20817,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/data-management-sharing-plan/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/data-management-sharing-plan/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "research-environments-and-ci": {
       "status": "active",
@@ -20922,8 +20922,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/research-environments-and-ci/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/research-environments-and-ci/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "evidence-argument-map": {
       "status": "active",
@@ -20980,8 +20980,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/evidence-argument-map/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/evidence-argument-map/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "paper-reading-and-appraisal": {
       "status": "active",
@@ -21137,8 +21137,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/paper-reading-and-appraisal/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/paper-reading-and-appraisal/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "social-presence-manager": {
       "status": "active",
@@ -21203,8 +21203,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/social-presence-manager/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/social-presence-manager/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "research-meeting-notes": {
       "status": "active",
@@ -21242,8 +21242,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/research-meeting-notes/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/research-meeting-notes/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     },
     "research-integrity-forensics": {
       "status": "active",
@@ -21323,8 +21323,8 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/research-integrity-forensics/LICENSE-UPSTREAM",
-      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/5399ce70377678dc5be2ec96ae307f064fe86cb9/README.md#provenance-and-credits"
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/research-integrity-forensics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
     }
   }
 }

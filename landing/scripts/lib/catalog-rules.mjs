@@ -228,6 +228,23 @@ export function ruleD2(items, builtins = {}) {
       return check(a, b) || check(b, a);
     })();
     if (aliasException) continue;
+    // A reserved redirect ID can coexist with one other owner only through the successor.
+    if (ownerItems.length === 3 && !builtinOwners.length) {
+      const successor = ownerItems.find((item) => item.catalog === 'extensions' &&
+        item.kind === 'extension' && isActive(item));
+      const legacy = ownerItems.find((item) => item.catalog === 'extensions' &&
+        item.kind === 'extension' && !isActive(item));
+      if (successor && legacy && legacy.status === `superseded_by:${successor.id}` &&
+          successor.aliases?.includes(legacy.id)) {
+        const other = ownerItems.find((item) => item !== successor && item !== legacy);
+        const bundled = other.catalog === 'extensions' && other.kind === 'bundled-skill' &&
+          other.parent === successor.ref;
+        const independent = other.catalog === 'skills' &&
+          (other.kind === 'skill' || other.kind === 'bundle') && other.parent == null &&
+          isActive(other) && other.id !== successor.id && hasBoundary(successor, other);
+        if (bundled || independent) continue;
+      }
+    }
     // A retired or superseded row keeps its id reserved; that id may equal a
     // built-in (the reason develop-biorouter-extension was retired).
     if (ownerItems.length === 1 && !isActive(ownerItems[0]) && builtinOwners.length) continue;

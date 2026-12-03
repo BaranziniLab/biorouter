@@ -11526,7 +11526,7 @@
       "manifest_name": "biorouter-open-computer-use",
       "repository": "BaranziniLab/biorouter-open-computer-use",
       "group": "tools",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "status": "active",
       "aliases": [
         "opencomputeruseagent"
@@ -11679,6 +11679,13 @@
           "note": "a click on the permission window's app tile shows the app in Finder instead of being read as a drag",
           "origin": "adapted",
           "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "version": "0.1.3",
+          "date": "2026-12-03",
+          "note": "published verified bundles with a reproducible build of the five platform payloads",
+          "origin": "adapted",
+          "licence": "Apache-2.0 AND MIT"
         }
       ],
       "summary": "A fallback for desktop control where the built-in Biorouter Copilot does not work, for example Linux with at-spi2-core older than 2.52 (Ubuntu 22.04, Debian 12, Rocky 9) or an app whose controls Copilot cannot read. Try Copilot first. Built on Open Computer Use 1.1.5 (MIT); asks once per chat before it acts. macOS 14 or later, Windows x64, and Linux on X11. 12 tools. Needs Biorouter 1.94.6 or later. Replaces Open Computer Use Agent.",
@@ -11689,9 +11696,9 @@
         "Linux"
       ],
       "release": {
-        "tag": "v0.1.2",
+        "tag": "v0.1.3",
         "asset": "opencomputeruseagent.brxt",
-        "sha256": "86daa0c2f5d543f059f2a68e8336981d7fcf6da9a57ee8e19b44c77357a36662"
+        "sha256": "e0837b136f9feba893349e7527b6ac44083331f77be634493e9a529410f3bfa3"
       },
       "contributors": [
         {
