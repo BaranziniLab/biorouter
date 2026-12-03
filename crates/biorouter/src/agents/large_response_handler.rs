@@ -849,11 +849,6 @@ mod tests {
             "clinical notes",
             "metadata columns only",
             "never as a call on its own",
-            "code_execution__wait_for",
-            "shell_status` with `timeout_secs`",
-            "workspace_watch",
-            "`sleep()`",
-            "every 30 seconds",
         ] {
             assert!(tool_use.contains(phrase), "Tool Use is missing {phrase:?}");
         }

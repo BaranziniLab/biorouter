@@ -6,7 +6,8 @@
   status update and end the turn once the watch is registered so they can continue with independent work.
 {% if code_execution_watch_job_available %}
 - Call `code_execution__watch_job` with the status tool and arguments for the job ID. Use a terminal condition
-  that covers both success and unsuccessful endings.
+  that covers both success and unsuccessful endings. After registration, end the turn yourself.
+  Biorouter can continue the chat after a terminal notice on a best-effort basis.
 {% if code_execute_available %}
   For calls through `execute_code`, you can submit and register with `watch_job(...)` in the same script,
   then return the watch ID and end the turn when a watch is registered.
@@ -19,11 +20,20 @@
 - Use a bounded blocking wait only when the job is explicitly expected to finish shortly and the next step
   depends on its result.
 {% if code_execution_wait_for_available %}
-  In that case, call `code_execution__wait_for` once with a short timeout.
+  In that case, call `code_execution__wait_for` once with a short timeout. Status checks default to every 30 seconds.
 {% if code_execute_available %}
   Inside `execute_code`, use a short `wait_for(...)` for the same purpose.
 {% endif %}
 {% endif %}
+{% if code_execute_available %}
+- In an `execute_code` script, use `sleep()` for up to 280 seconds per call. Sleep and in-script waits share
+  a total budget of 600 seconds per script.
+{% endif %}
+{% for capability in capabilities %}
+{% if capability.name|lower == 'workspace' and not capability.withheld_note and 'workspace_watch' in capability.directly_callable_tools %}
+- Use `workspace_watch` to wait for other conversations when you need their results.
+{% endif %}
+{% endfor %}
 {% if developer_shell_status_available %}
   For a background shell job, `shell_status` with `timeout_secs` can perform that bounded wait.
 {% endif %}
