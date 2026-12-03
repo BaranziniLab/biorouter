@@ -1195,4 +1195,40 @@ mod unix {
         );
         assert!(!selected.join("new").exists());
     }
+
+    /// J-P02: a cache Biorouter owns is opened as an anchored root. Links
+    /// above its last component resolve, as `open` resolves them, but a link
+    /// planted at the cache's own name, or at a private subdirectory inside
+    /// it, is refused rather than followed, so no write lands outside.
+    #[test]
+    fn an_anchored_root_refuses_a_link_at_its_last_component_and_follows_links_above_it() {
+        let fixture = root();
+        let base = fixture.path().canonicalize().unwrap();
+        let outside = base.join("outside");
+        fs::create_dir_all(base.join("real/cache")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, base.join("linked-cache")).unwrap();
+        symlink(base.join("real"), base.join("alias")).unwrap();
+
+        assert!(BoundedFs::open_anchored(base.join("linked-cache")).is_err());
+        assert_eq!(
+            BoundedFs::open(base.join("linked-cache")).unwrap().root(),
+            outside,
+            "open still follows the link, which is why the cache needs its own anchor"
+        );
+
+        let cache = BoundedFs::open_anchored(base.join("alias/cache")).unwrap();
+        assert_eq!(cache.root(), base.join("real/cache"));
+        write(&cache, "kept.bin", b"synthetic");
+        assert_eq!(
+            fs::read(base.join("real/cache/kept.bin")).unwrap(),
+            b"synthetic"
+        );
+
+        symlink(&outside, base.join("real/cache/pdf_images")).unwrap();
+        assert!(cache.create_private_subdirectory("pdf_images").is_err());
+        assert!(BoundedFs::open_anchored(base.join("real/..")).is_err());
+        assert!(BoundedFs::open_anchored(base.join("missing")).is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
 }

@@ -451,6 +451,129 @@ mod tests {
         }
     }
 
+    /// Write a one-page PDF whose single image is named `name` in the page's
+    /// resources. The name is the document's own choice.
+    fn pdf_with_an_image_named(name: &[u8], path: &Path) {
+        use lopdf::{dictionary, Dictionary, Stream};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let image_id = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => 1,
+                "Height" => 1,
+                "ColorSpace" => "DeviceGray",
+                "BitsPerComponent" => 8,
+            },
+            vec![0x7f],
+        ));
+        let mut xobjects = Dictionary::new();
+        xobjects.set(name.to_vec(), Object::Reference(image_id));
+        let resources_id = doc.add_object(dictionary! { "XObject" => xobjects });
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        doc.save(path).unwrap();
+    }
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A document names its own images, and a name can say `../`. The file
+    /// written for it is one plain name inside the image folder, and nothing
+    /// lands beside the cache.
+    #[tokio::test]
+    async fn an_image_name_from_the_document_stays_inside_the_image_folder() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"../escaped", &pdf);
+        let cache = root.join("cache");
+
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
+
+        let text = result.expect("the image is saved")[0]
+            .as_text()
+            .unwrap()
+            .text
+            .clone();
+        assert!(text.contains("Saved image to:"), "{text}");
+        let written = names_in(&cache.join("pdf_images"));
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert!(written[0].starts_with("page1_obj"), "{written:?}");
+        assert!(
+            !written[0].contains(['/', '\\']) && !written[0].contains(".."),
+            "{written:?}"
+        );
+        assert_eq!(names_in(&root), ["cache", "figure.pdf"]);
+        assert_eq!(names_in(&cache), ["pdf_images"]);
+    }
+
+    /// A link planted where the image folder goes is refused, not followed:
+    /// nothing is written where it points.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_image_folder_is_refused() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = root.join("cache");
+        let outside = root.join("outside");
+        fs::create_dir(&cache).unwrap();
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, cache.join("pdf_images")).unwrap();
+
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
+
+        assert!(result.is_err(), "{result:?}");
+        assert!(names_in(&outside).is_empty());
+    }
+
+    /// A link planted as the cache folder itself is refused too, so the image
+    /// folder is never created where it points.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_cache_folder_is_refused() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"Im0", &pdf);
+        let outside = root.join("outside");
+        fs::create_dir(&outside).unwrap();
+        let cache = root.join("cache");
+        std::os::unix::fs::symlink(&outside, &cache).unwrap();
+
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
+
+        assert!(result.is_err(), "{result:?}");
+        assert!(names_in(&outside).is_empty());
+    }
+
     #[tokio::test]
     async fn test_pdf_invalid_path() {
         let cache_dir = tempfile::tempdir().unwrap().keep();

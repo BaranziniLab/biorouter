@@ -1202,6 +1202,20 @@ mod tests {
         meta
     }
 
+    /// P3: the one sentence every document call on the standalone server gets.
+    const STANDALONE_REFUSAL: &str = "Document files are opened only through Biorouter's folder access, and this standalone server has none.";
+
+    fn assert_standalone_refusal(result: Result<CallToolResult, ErrorData>, call: &str) {
+        let error = result.expect_err(call);
+        assert_eq!(error.message, STANDALONE_REFUSAL, "{call}");
+    }
+
+    fn standalone_with_cache(cache: &std::path::Path) -> WebDocumentsServer {
+        let mut server = WebDocumentsServer::new();
+        server.cache_dir = cache.to_path_buf();
+        server
+    }
+
     #[tokio::test]
     async fn builtin_text_extraction_requires_live_exact_read_authority() {
         use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
@@ -1313,10 +1327,12 @@ mod tests {
         }
 
         client.cancel().await.unwrap();
-        assert_standalone_text_extraction(docx, pdf).await;
+        assert_standalone_document_reads_are_refused(docx, pdf).await;
     }
 
-    async fn assert_standalone_text_extraction(docx: PathBuf, pdf: PathBuf) {
+    /// P3: the same files the brokered server just read, refused by the
+    /// standalone server `biorouter mcp webdocuments` serves.
+    async fn assert_standalone_document_reads_are_refused(docx: PathBuf, pdf: PathBuf) {
         let standalone = WebDocumentsServer::new();
         let docx = standalone
             .docx_tool(Parameters(DocxToolParams {
@@ -1325,17 +1341,253 @@ mod tests {
                 content: None,
                 params: None,
             }))
-            .await
-            .unwrap();
-        assert!(text_of(&docx).contains("Report"));
+            .await;
+        assert_standalone_refusal(docx, "docx extract_text");
         let pdf = standalone
             .pdf_tool(Parameters(PdfToolParams {
                 path: pdf.to_string_lossy().into_owned(),
                 operation: PdfOperation::ExtractText,
             }))
+            .await;
+        assert_standalone_refusal(pdf, "pdf extract_text");
+    }
+
+    /// P3: `biorouter mcp webdocuments` serves this server with no folder
+    /// access, so it opens no Word document: reads and writes are refused with
+    /// one sentence, the existing file is left as it was, and nothing is
+    /// created.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_every_docx_operation() {
+        let folder = tempfile::tempdir().unwrap();
+        let existing = folder.path().join("report.docx");
+        let file = fs::File::create(&existing).unwrap();
+        docx_rs::Docx::new()
+            .add_paragraph(
+                docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text("Report")),
+            )
+            .build()
+            .pack(file)
+            .unwrap();
+        let before = fs::read(&existing).unwrap();
+        let created = folder.path().join("created.docx");
+        let server = standalone_with_cache(&folder.path().join("cache"));
+        for (path, operation, content) in [
+            (&existing, DocxOperation::ExtractText, None),
+            (&existing, DocxOperation::UpdateDoc, Some("Appended")),
+            (&created, DocxOperation::UpdateDoc, Some("New")),
+        ] {
+            let call = format!("{operation:?} {}", path.display());
+            let result = server
+                .docx_tool(Parameters(DocxToolParams {
+                    path: path.to_string_lossy().into_owned(),
+                    operation,
+                    content: content.map(str::to_owned),
+                    params: None,
+                }))
+                .await;
+            assert_standalone_refusal(result, &call);
+        }
+        assert_eq!(fs::read(&existing).unwrap(), before);
+        assert!(!created.exists());
+    }
+
+    /// P3: text and image extraction are both refused on the standalone
+    /// server, and image extraction writes nothing into its cache.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_every_pdf_operation() {
+        let folder = tempfile::tempdir().unwrap();
+        let pdf = folder.path().join("figures.pdf");
+        fs::write(&pdf, include_bytes!("tests/data/test_image.pdf")).unwrap();
+        let cache = folder.path().join("cache");
+        let server = standalone_with_cache(&cache);
+        for operation in [PdfOperation::ExtractText, PdfOperation::ExtractImages] {
+            let call = format!("{operation:?}");
+            let result = server
+                .pdf_tool(Parameters(PdfToolParams {
+                    path: pdf.to_string_lossy().into_owned(),
+                    operation,
+                }))
+                .await;
+            assert_standalone_refusal(result, &call);
+        }
+        assert!(!cache.join("pdf_images").exists());
+    }
+
+    /// P3: all seven workbook operations are refused on the standalone
+    /// server, and the two that write leave the workbook's bytes alone.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_every_xlsx_operation() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("report.xlsx");
+        let mut workbook = umya_spreadsheet::new_file();
+        workbook
+            .get_sheet_by_name_mut("Sheet1")
+            .unwrap()
+            .get_cell_mut("A1")
+            .set_value("Project");
+        umya_spreadsheet::writer::xlsx::write(&workbook, &path).unwrap();
+        let before = fs::read(&path).unwrap();
+        let server = standalone_with_cache(&folder.path().join("cache"));
+        for operation in [
+            "list_worksheets",
+            "get_columns",
+            "get_range",
+            "find_text",
+            "get_cell",
+            "update_cell",
+            "save",
+        ] {
+            let arguments = serde_json::json!({
+                "path": path, "operation": operation, "worksheet": "Sheet1",
+                "range": "A1:A1", "search_text": "Project", "row": 1, "col": 1,
+                "value": "Changed",
+            });
+            let result = server
+                .xlsx_tool(Parameters(serde_json::from_value(arguments).unwrap()))
+                .await;
+            assert_standalone_refusal(result, operation);
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    /// P3: the standalone server ignores the folder keys a client sends. A
+    /// live exact read token minted for this very file opens nothing there,
+    /// because that server has no folder access to check it against.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_documents_even_with_read_metadata() {
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::ServiceExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let pdf = directory.join("report.pdf");
+        fs::write(&pdf, include_bytes!("tests/data/test.pdf")).unwrap();
+        let grant = RootGrant::new(
+            Arc::new(BoundedFs::open(&directory).unwrap()),
+            AccessMode::Read,
+        );
+        let authority = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        crate::spawn_and_serve(
+            "webdocuments",
+            WebDocumentsServer::new(),
+            (server_read, server_write),
+        );
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        let error = client
+            .send_request(extract_text_request(
+                "pdf_tool",
+                &pdf,
+                Some(read_metadata("request", authority.token())),
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("this standalone server has none"),
+            "{error}"
+        );
+        client.cancel().await.unwrap();
+    }
+
+    /// This release brokers reads only. A read admission's token never
+    /// authorizes a write: the bound handle refuses to write, the token names
+    /// no writable path, and an XLSX write sent with it goes to the path the
+    /// call names, exactly as on main, never through the token's retained
+    /// handle. Closing that raw write path needs a held write route.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_read_admission_never_authorizes_a_write() {
+        use biorouter_sandbox::bounded_fs::{authorized_exact_read, authorized_path};
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::{model::ServerResult, ServiceExt};
+
+        fn workbook(path: &std::path::Path, value: &str) -> Vec<u8> {
+            let mut workbook = umya_spreadsheet::new_file();
+            workbook
+                .get_sheet_by_name_mut("Sheet1")
+                .unwrap()
+                .get_cell_mut("A1")
+                .set_value(value);
+            umya_spreadsheet::writer::xlsx::write(&workbook, path).unwrap();
+            fs::read(path).unwrap()
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let folder = directory.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("report.xlsx");
+        let original = workbook(&path, "Original");
+        let scope = DocumentTool::Xlsx.prefixed_name();
+        let grant = RootGrant::new(
+            Arc::new(BoundedFs::open(&directory).unwrap()),
+            AccessMode::Read,
+        );
+        let authority =
+            DispatchAuthority::register_exact_read("chat", "request", scope, &grant, &path)
+                .unwrap();
+        let token = authority.token();
+
+        let read = authorized_exact_read(token, "chat", "request", scope).unwrap();
+        assert!(read.atomic_write(b"replaced").is_err());
+        assert!(authorized_path(token, "chat", "request", &path, AccessMode::Write).is_err());
+        assert!(authorized_path(token, "chat", "request", &path, AccessMode::Read).is_err());
+
+        // Move the approved file's folder aside and put another workbook where it was.
+        let retained = directory.join("retained");
+        fs::rename(&folder, &retained).unwrap();
+        fs::create_dir(&folder).unwrap();
+        let replacement = workbook(&path, "Replacement");
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        (crate::BUILTIN_EXTENSIONS["webdocuments"].spawn_server)(server_read, server_write, None);
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        let meta = read_metadata("request", token);
+
+        let cell = client
+            .send_request(document_read_request(
+                "xlsx_tool",
+                serde_json::json!({"path": path, "operation": "get_cell", "row": 1, "col": 1}),
+                Some(meta.clone()),
+            ))
             .await
             .unwrap();
-        assert!(text_of(&pdf).contains("This is a test PDF"));
+        let ServerResult::CallToolResult(cell) = cell else {
+            panic!("expected an XLSX tool result");
+        };
+        assert!(text_of(&cell).contains("Original"), "{}", text_of(&cell));
+
+        let write = client
+            .send_request(document_read_request(
+                "xlsx_tool",
+                serde_json::json!({
+                    "path": path, "operation": "update_cell", "worksheet": "Sheet1",
+                    "row": 1, "col": 1, "value": "Changed",
+                }),
+                Some(meta),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(write, ServerResult::CallToolResult(_)));
+        assert_eq!(fs::read(retained.join("report.xlsx")).unwrap(), original);
+        assert_ne!(
+            fs::read(&path).unwrap(),
+            replacement,
+            "the write went to the path it named, as before"
+        );
+        client.cancel().await.unwrap();
     }
 
     #[tokio::test]
@@ -1405,12 +1657,11 @@ mod tests {
             let ServerResult::CallToolResult(result) = result else {
                 panic!("expected an XLSX tool result for {operation}");
             };
+            assert!(text_of(&result).contains(expected), "{operation}");
             let standalone_result = standalone
                 .xlsx_tool(Parameters(serde_json::from_value(arguments).unwrap()))
-                .await
-                .unwrap();
-            assert_eq!(text_of(&result), text_of(&standalone_result), "{operation}");
-            assert!(text_of(&result).contains(expected), "{operation}");
+                .await;
+            assert_standalone_refusal(standalone_result, operation);
         }
 
         grant.revoke();

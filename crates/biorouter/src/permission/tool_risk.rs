@@ -398,6 +398,161 @@ mod tests {
         assert_eq!(ToolRisk::parse_threshold("Low"), ToolRisk::Low);
     }
 
+    const DOCUMENT_TOOLS: [&str; 3] = [
+        "webdocuments__docx_tool",
+        "webdocuments__pdf_tool",
+        "webdocuments__xlsx_tool",
+    ];
+
+    /// J-P02: a document read keeps its tool's own grade, and every other
+    /// document operation grades as a write, even where the tool claims to be
+    /// read-only. Ten operations, all of the three tools' read and write
+    /// operations, plus ones this build does not know.
+    #[test]
+    fn document_reads_keep_their_grade_and_every_other_operation_is_a_write() {
+        let registry = ToolRiskRegistry::new();
+        let claims_read_only: Vec<Tool> = DOCUMENT_TOOLS
+            .iter()
+            .map(|name| tool(name, Some(annot(Some(true), Some(false)))))
+            .collect();
+        registry.refresh_from_tools(&claims_read_only);
+        for (name, operation, access) in [
+            (
+                "webdocuments__docx_tool",
+                "extract_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__docx_tool",
+                "update_doc",
+                Some(DocumentAccess::Write),
+            ),
+            ("webdocuments__docx_tool", "render", None),
+            (
+                "webdocuments__pdf_tool",
+                "extract_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__pdf_tool",
+                "extract_images",
+                Some(DocumentAccess::Write),
+            ),
+            ("webdocuments__pdf_tool", "EXTRACT_TEXT", None),
+            (
+                "webdocuments__xlsx_tool",
+                "list_worksheets",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_columns",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_range",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "find_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_cell",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "update_cell",
+                Some(DocumentAccess::Write),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "save",
+                Some(DocumentAccess::Write),
+            ),
+            ("webdocuments__xlsx_tool", "delete_sheet", None),
+        ] {
+            let arguments = object!({"path": "fixture", "operation": operation});
+            let document = DocumentTool::from_prefixed_name(name).unwrap();
+            assert_eq!(
+                document.access(Some(&arguments)),
+                access,
+                "{name} {operation}"
+            );
+            let expected = if access == Some(DocumentAccess::Read) {
+                ToolRisk::Low
+            } else {
+                ToolRisk::High
+            };
+            assert_eq!(
+                registry.risk_for_call(name, Some(&arguments)),
+                expected,
+                "{name} {operation}"
+            );
+        }
+        for name in DOCUMENT_TOOLS {
+            assert_eq!(registry.risk_for_call(name, None), ToolRisk::High, "{name}");
+            for arguments in [object!({"path": "fixture"}), object!({"operation": 7})] {
+                assert_eq!(
+                    registry.risk_for_call(name, Some(&arguments)),
+                    ToolRisk::High,
+                    "{name} {arguments:?}"
+                );
+            }
+        }
+    }
+
+    /// The grade is never lowered by name: `risk_for_call` sees only a tool
+    /// name, and a configured extension can reuse the `webdocuments` key. The
+    /// bundled tools publish no annotation, so their reads stay `Unknown` and
+    /// a read from a tool that says it is destructive stays `High`. An unknown
+    /// operation is `High`, never `Unknown`, so a person who opted out of
+    /// confirming ungraded tools still confirms it.
+    #[test]
+    fn a_document_operation_is_never_graded_lower_than_its_tool_and_unknown_is_a_write() {
+        let registry = ToolRiskRegistry::new();
+        registry.refresh_from_tools(&[
+            tool("webdocuments__pdf_tool", None),
+            tool(
+                "webdocuments__docx_tool",
+                Some(annot(Some(false), Some(true))),
+            ),
+        ]);
+        let read = object!({"path": "fixture", "operation": "extract_text"});
+        assert_eq!(
+            registry.risk_for_call("webdocuments__pdf_tool", Some(&read)),
+            ToolRisk::Unknown
+        );
+        assert_eq!(
+            registry.risk_for_call("webdocuments__docx_tool", Some(&read)),
+            ToolRisk::High
+        );
+        // A tool the registry never saw reads as unseen, not as a read.
+        assert_eq!(
+            registry.risk_for_call(
+                "webdocuments__xlsx_tool",
+                Some(&object!({"operation": "get_cell"}))
+            ),
+            ToolRisk::Unknown
+        );
+
+        let opted_out = SmartApproveConfig {
+            confirm_unknown: false,
+            ..SmartApproveConfig::default()
+        };
+        let unknown = object!({"path": "fixture", "operation": "render"});
+        assert!(opted_out.requires_confirmation(
+            registry.risk_for_call("webdocuments__pdf_tool", Some(&unknown))
+        ));
+        assert!(
+            opted_out.requires_confirmation(registry.risk_for_call("webdocuments__pdf_tool", None))
+        );
+    }
+
     #[test]
     fn unknown_sorts_above_every_graded_risk() {
         assert!(ToolRisk::Low < ToolRisk::Medium);
