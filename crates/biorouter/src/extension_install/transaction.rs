@@ -315,7 +315,7 @@ pub fn acquire_package_lease(name: &str) -> anyhow::Result<PackageLease> {
     use std::io::Write;
     let key = name_to_key(name);
     let mut ids = match crate::config::extension_renames::rename_touching(&key) {
-        Some(rename) => vec![rename.from.as_str(), rename.to.as_str()],
+        Some(rename) => rename.ids().collect(),
         None => vec![key.as_str()],
     };
     ids.sort_unstable();
@@ -516,7 +516,7 @@ impl ExtensionInstallTransaction {
 
         // ── extract + build ───────────────────────────────────────────────
         let root = extensions_root();
-        let install_dir = root.join(&manifest.name);
+        let install_dir = family_install_dir(&root, &manifest.name)?;
         // Belt and braces beside `BrxtBundle::open`'s name validation, and the
         // same shape `install_brxt_bundle` uses in the daemon. The BUNDLE names
         // this directory and `rollback` deletes it, so a name that escapes the
@@ -610,14 +610,10 @@ impl ExtensionInstallTransaction {
         // left an already-enabled extension alone must still not pull it into
         // *this* chat when the caller did not ask for it, or the guard refused.
         let attach_now = enable && requested;
+        self.record_marketplace_provenance(&key, &install_dir)?;
         // Silent, then announced below with the bundle's skills folded in —
         // `set_extension` cannot see those, and two events for one install
         // would leave the second as the only complete one.
-        if let InstallSource::Marketplace { registry_id, url } = &self.source {
-            let previous = crate::privacy::provenance::extension_provenance_for_key(&key);
-            let receipt = record_provenance(&manifest.name, registry_id, url, &install_dir)?;
-            self.undo.provenance = Some((key.clone(), receipt, previous));
-        }
         set_extension_silent(ExtensionEntry {
             enabled: enable,
             config: config.clone(),
@@ -641,6 +637,36 @@ impl ExtensionInstallTransaction {
             &skills,
             &env_keys,
         ))
+    }
+
+    fn record_marketplace_provenance(
+        &mut self,
+        key: &str,
+        install_dir: &Path,
+    ) -> anyhow::Result<()> {
+        if let InstallSource::Marketplace { registry_id, url } = &self.source {
+            let receipt_key = install_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map_or_else(|| key.to_owned(), name_to_key);
+            let previous = crate::privacy::provenance::extension_provenance_for_key(&receipt_key);
+            if crate::config::extension_renames::rename_touching(key)
+                .is_some_and(|rename| !rename.previous_ids.is_empty())
+                && previous.as_ref().is_some_and(|receipt| {
+                    crate::privacy::extensions::is_registry_private(&name_to_key(
+                        &receipt.registry_id,
+                    ))
+                })
+                && !crate::privacy::extensions::is_registry_private(&name_to_key(registry_id))
+            {
+                anyhow::bail!(
+                    "The marketplace identity would lower the installed package's privacy tier"
+                );
+            }
+            let receipt = record_provenance(&receipt_key, registry_id, url, install_dir)?;
+            self.undo.provenance = Some((receipt_key, receipt, previous));
+        }
+        Ok(())
     }
 
     fn lease_package_and_check_identity(
@@ -1349,6 +1375,107 @@ struct ExistingPackage {
     config: ExtensionConfig,
 }
 
+fn family_install_dir(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    use crate::config::{extension_renames, Config, ConfigError};
+    let key = name_to_key(name);
+    let Some(rename) =
+        extension_renames::rename_touching(&key).filter(|rename| !rename.previous_ids.is_empty())
+    else {
+        return Ok(root.join(name));
+    };
+
+    let rows = match Config::global().get_persisted_param::<serde_yaml::Mapping>("extensions") {
+        Ok(rows) => rows,
+        Err(ConfigError::NotFound(_)) => serde_yaml::Mapping::new(),
+        Err(error) => return Err(error.into()),
+    };
+    family_install_dir_in(root, name, rename, &rows)
+}
+
+fn family_install_dir_in(
+    root: &Path,
+    name: &str,
+    rename: &crate::config::extension_renames::ExtensionRename,
+    rows: &serde_yaml::Mapping,
+) -> anyhow::Result<PathBuf> {
+    use crate::config::extension_renames;
+    let has_family_row = rows.iter().any(|(key, row)| {
+        [
+            key.as_str(),
+            row.get("name").and_then(serde_yaml::Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|name| rename.contains(&name_to_key(name)))
+    });
+    let mut selected = root.join(name);
+    if !has_family_row {
+        match std::fs::symlink_metadata(&selected) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => {
+                anyhow::bail!("An unconfigured package directory already exists for this extension")
+            }
+        }
+    }
+    if has_family_row {
+        let config = extension_renames::single_persisted_installation(rename, rows)
+            .ok_or_else(|| anyhow::anyhow!("The extension has ambiguous stored configurations"))?;
+        let ExtensionConfig::Stdio { cmd, args, .. } = &config else {
+            anyhow::bail!("The extension is configured without a managed package");
+        };
+        let [run, flag, directory, entry_point] = args.as_slice() else {
+            anyhow::bail!("The extension is configured without a managed package");
+        };
+        let directory = Path::new(directory);
+        anyhow::ensure!(
+            cmd == "uv"
+                && run == "run"
+                && flag == "--directory"
+                && directory.parent() == Some(root)
+                && directory
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| rename.contains(name))
+                && std::fs::symlink_metadata(directory).is_ok_and(|entry| entry.is_dir()),
+            "The extension is configured without a managed package"
+        );
+        let installed = super::brxt::installed_manifest(directory)?
+            .ok_or_else(|| anyhow::anyhow!("The managed package has no installed manifest"))?;
+        anyhow::ensure!(
+            installed["name"]
+                .as_str()
+                .is_some_and(|id| rename.contains(&name_to_key(id)))
+                && installed["entry_point"].as_str() == Some(entry_point.as_str()),
+            "The managed package does not match its extension configuration"
+        );
+        let canonical = directory.canonicalize()?;
+        anyhow::ensure!(
+            !rows
+                .values()
+                .filter_map(|row| {
+                    serde_yaml::from_value::<crate::config::ExtensionEntry>(row.clone()).ok()
+                })
+                .any(|entry| entry.config != config
+                    && super::removal::references_package(&entry.config, &canonical)),
+            "Another extension configuration uses this package directory"
+        );
+        selected = directory.to_path_buf();
+    }
+    for id in rename.ids() {
+        let candidate = root.join(id);
+        if candidate == selected {
+            continue;
+        }
+        match std::fs::symlink_metadata(candidate) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => anyhow::bail!("Another package directory exists for this extension"),
+        }
+    }
+    Ok(selected)
+}
+
 fn existing_package(
     manifest: &BrxtManifest,
     install_dir: &Path,
@@ -1853,6 +1980,48 @@ mod tests {
     /// `gptragent.brxt` installs as `gptr`: its tools are `gptr__*` from the
     /// first start. The entry point names a script inside the bundle, so it is
     /// the bundle's own and never renamed.
+    #[test]
+    fn a_family_package_upgrade_selects_only_the_one_configured_package() {
+        let root = tempfile::tempdir().unwrap();
+        let rename = crate::config::extension_renames::rename_of("chemoinformatics").unwrap();
+        let current = "chemoinformatics-tools";
+        let mut rows = serde_yaml::Mapping::new();
+        assert_eq!(
+            family_install_dir_in(root.path(), current, rename, &rows).unwrap(),
+            root.path().join(current)
+        );
+
+        let legacy_folder = root.path().join("chemoinformatics");
+        std::fs::create_dir(&legacy_folder).unwrap();
+        std::fs::write(
+            legacy_folder.join("manifest.json"),
+            br#"{"name":"chemoinformaticsagent","entry_point":"fixture.py"}"#,
+        )
+        .unwrap();
+        assert!(family_install_dir_in(root.path(), current, rename, &rows).is_err());
+
+        let row = |id| {
+            serde_yaml::to_value(serde_json::json!({
+                "enabled": false,
+                "type": "stdio",
+                "name": id,
+                "cmd": "uv",
+                "args": ["run", "--directory", legacy_folder, "fixture.py"]
+            }))
+            .unwrap()
+        };
+        rows.insert("older-key".into(), row("chemoinformaticsagent"));
+        assert_eq!(
+            family_install_dir_in(root.path(), current, rename, &rows).unwrap(),
+            legacy_folder
+        );
+        rows.insert("second-key".into(), row("chemoinformatics"));
+        assert!(family_install_dir_in(root.path(), current, rename, &rows).is_err());
+        rows.remove("second-key");
+        std::fs::create_dir(root.path().join(current)).unwrap();
+        assert!(family_install_dir_in(root.path(), current, rename, &rows).is_err());
+    }
+
     #[test]
     fn a_renamed_id_installs_under_its_current_name_with_its_own_entry_point() {
         for bundled in ["gptragent", "GptrAgent", "gptr"] {

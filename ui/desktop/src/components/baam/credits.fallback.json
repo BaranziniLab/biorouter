@@ -2008,6 +2008,118 @@
       "record": null
     },
     "chemoinformaticsagent": {
+      "status": "superseded_by:chemoinformatics-tools",
+      "origin": "in-house",
+      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
+      "summary": "Original work of the Baranzini Lab.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "RDKit",
+          "url": "https://github.com/rdkit/rdkit",
+          "pin": "version 2026.09.2",
+          "licence": "BSD-3-Clause",
+          "credit": "Rational Discovery LLC, Greg Landrum, and Julie Penzotti and others",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "FastMCP",
+          "url": "https://github.com/PrefectHQ/fastmcp",
+          "pin": "version 4.2.4",
+          "licence": "Apache-2.0",
+          "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP server framework the adapter runs on",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "HTTPX",
+          "url": "https://github.com/encode/httpx",
+          "pin": "version 0.28.1",
+          "licence": "BSD-3-Clause",
+          "credit": "Encode OSS Ltd",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "Pydantic",
+          "url": "https://github.com/pydantic/pydantic",
+          "pin": "version 2.13.4",
+          "licence": "MIT",
+          "credit": "Pydantic Services Inc. and individual contributors",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the schemas of the tools' arguments",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "MCP Python SDK",
+          "url": "https://github.com/modelcontextprotocol/python-sdk",
+          "pin": "version 2.3.0",
+          "licence": "MIT",
+          "credit": "Anthropic, PBC",
+          "people": [],
+          "use": [
+            "dependency"
+          ],
+          "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "PubChem PUG REST (pubchem.ncbi.nlm.nih.gov/rest/pug)",
+          "url": "https://pubchem.ncbi.nlm.nih.gov/rest/pug",
+          "terms": "NCBI names PubChem among its resources that hold material contributed or licensed by others and possibly under copyright, whose holders' terms apply to reproduction, redistribution and commercial use; NCBI itself places no restrictions on the molecular data it holds (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27). PubChem's own usage policy page renders only in a browser and was not read",
+          "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+          "cite": null,
+          "how": "read at run time"
+        },
+        {
+          "kind": "service",
+          "name": "ChEMBL API (www.ebi.ac.uk/chembl/api/data)",
+          "url": "https://www.ebi.ac.uk/chembl/api/data",
+          "terms": "ChEMBL data is provided under Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0); attribution is required and share-alike applies to adaptations (2026-09-27 pass added the ShareAlike obligation the earlier summary omitted); terms: https://www.ebi.ac.uk/chembl/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+          "credit": "EMBL-EBI",
+          "cite": null,
+          "how": "read at run time"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": "chemoinformatics-tools",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-chemoinformatics/blob/v0.2.2/NOTICE",
+      "record": null
+    },
+    "chemoinformatics-tools": {
       "status": "active",
       "origin": "in-house",
       "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",

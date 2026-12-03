@@ -23,6 +23,7 @@ export interface ExtensionRename {
   readonly from: string;
   /** The id it has now. */
   readonly to: string;
+  readonly previous_ids?: readonly string[];
 }
 
 export const EXTENSION_RENAMES: readonly ExtensionRename[] = [
@@ -36,7 +37,11 @@ export const EXTENSION_RENAMES: readonly ExtensionRename[] = [
   { from: 'protocolsioagent', to: 'protocolsio' },
   { from: 'idcagent', to: 'idc' },
   { from: 'literatureagent', to: 'literature' },
-  { from: 'chemoinformaticsagent', to: 'chemoinformatics' },
+  {
+    from: 'chemoinformaticsagent',
+    to: 'chemoinformatics-tools',
+    previous_ids: ['chemoinformatics'],
+  },
   { from: 'proteinstructureagent', to: 'proteinstructure' },
   { from: 'opentronsagent', to: 'opentrons' },
   { from: 'lamindbagent', to: 'lamindb' },
@@ -62,22 +67,23 @@ function toKey(name: string): string {
 /** The id an extension known as `name` has now: `gptragent` -> `gptr`. */
 export function currentExtensionKey(name: string): string {
   const key = toKey(name);
-  return EXTENSION_RENAMES.find((rename) => rename.from === key)?.to ?? key;
+  return (
+    EXTENSION_RENAMES.find(({ from, previous_ids }) => from === key || previous_ids?.includes(key))
+      ?.to ?? key
+  );
 }
 
 /** Every id the extension known as `name` has had, its current id first. */
 export function allExtensionKeys(name: string): string[] {
   const current = currentExtensionKey(name);
-  return [
-    current,
-    ...EXTENSION_RENAMES.filter((rename) => rename.to === current).map((rename) => rename.from),
-  ];
+  const rename = EXTENSION_RENAMES.find(({ to }) => to === current);
+  return rename ? [current, rename.from, ...(rename.previous_ids ?? [])] : [current];
 }
 
 /** True when `name` is an id that was renamed away (`gptragent`). */
 export function isRenamedAway(name: string): boolean {
   const key = toKey(name);
-  return EXTENSION_RENAMES.some((rename) => rename.from === key);
+  return currentExtensionKey(key) !== key;
 }
 
 /**

@@ -4663,14 +4663,243 @@
       "repository": "BaranziniLab/biorouter-chemoinformatics",
       "group": "adapters",
       "version": "0.2.2",
-      "status": "active",
+      "status": "superseded_by:chemoinformatics-tools",
       "aliases": [
-        "chemoinformatics"
+        "chemoinformatics-tools"
       ],
-      "renamed_locally_to": "chemoinformatics",
+      "renamed_locally_to": "chemoinformatics-tools",
       "job": "chemistry.cheminformatics-toolkit",
       "role": "data-access",
       "summary": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools.",
+      "keywords": [
+        "MCP",
+        "RDKit",
+        "ChEMBL",
+        "Molecules",
+        "Apache-2.0"
+      ],
+      "source": {
+        "origin": "in-house",
+        "upstreams": [
+          {
+            "kind": "package",
+            "repo": "rdkit/rdkit",
+            "display": "RDKit",
+            "url": "https://github.com/rdkit/rdkit",
+            "path": null,
+            "commit": null,
+            "version": "2026.09.2",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright (c) 2006-2015, Rational Discovery LLC, Greg Landrum, and Julie Penzotti and others",
+            "copyright_note": "credit is the holder its license.txt names; RDKit publishes no shorter form such as 'Greg Landrum and contributors'; licence read at Release_2026_09_2",
+            "credit": "Rational Discovery LLC, Greg Landrum, and Julie Penzotti and others",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.4",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE (the wheel's, read at 4.2.3 and 4.2.4, the same text) is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.13.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.13.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
+        "ideas_from": [],
+        "data_and_services": [
+          {
+            "kind": "service",
+            "name": "PubChem PUG REST (pubchem.ncbi.nlm.nih.gov/rest/pug)",
+            "url": "https://pubchem.ncbi.nlm.nih.gov/rest/pug",
+            "terms": "NCBI names PubChem among its resources that hold material contributed or licensed by others and possibly under copyright, whose holders' terms apply to reproduction, redistribution and commercial use; NCBI itself places no restrictions on the molecular data it holds (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27). PubChem's own usage policy page renders only in a browser and was not read",
+            "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "service",
+            "name": "ChEMBL API (www.ebi.ac.uk/chembl/api/data)",
+            "url": "https://www.ebi.ac.uk/chembl/api/data",
+            "terms": "ChEMBL data is provided under Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0); attribution is required and share-alike applies to adaptations (2026-09-27 pass added the ShareAlike obligation the earlier summary omitted); terms: https://www.ebi.ac.uk/chembl/ (as BioMCP 0.9.3's source inventory records it, reviewed 2026-09-27)",
+            "credit": "EMBL-EBI",
+            "cite": null,
+            "how": "read at run time"
+          }
+        ],
+        "references": [],
+        "refused_sources": [],
+        "changes": null,
+        "built_with": "brxt-adapter-kit 1.0.1",
+        "content_moved_to": "chemoinformatics-tools"
+      },
+      "licence": "Apache-2.0",
+      "release": {
+        "tag": "v0.2.2",
+        "asset": "chemoinformaticsagent.brxt",
+        "sha256": "9ebe763889e8bff4a166aeedd4bcb2aca739a883ffabfb80c12397436af86b12"
+      },
+      "privacy": "public",
+      "affiliation": null,
+      "bundled_skills": [],
+      "overlaps_builtin": [],
+      "distinct_from": [
+        {
+          "id": "chemoinformatics",
+          "boundary": "the chemoinformatics skill bundle holds the methods; ChemoinformaticsAgent runs RDKit and ChEMBL tools for them"
+        }
+      ],
+      "history": [
+        {
+          "version": "0.1.0",
+          "date": null,
+          "note": "BAAM version before the November 2026 refresh",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-22",
+          "note": "RDKit typed tools; sole owner of PubChem and ChEMBL",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.0",
+          "date": "2026-11-29",
+          "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-01",
+          "note": "Adds the provenance and credits record (FastMCP, RDKit, PubChem and ChEMBL terms, dependency credits, lab copyright line) and rebuilds on the BRXT adapter kit 1.1.0. No tool changes.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-chemoinformatics and the README opens with the display name Chemoinformatics and the line A Biorouter extension for RDKit, PubChem and ChEMBL. Code, tools, id and display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        }
+      ],
+      "contributors": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "author"
+        }
+      ]
+    },
+    {
+      "id": "chemoinformatics-tools",
+      "display_name": "ChemoinformaticsAgent",
+      "manifest_name": "chemoinformatics-tools",
+      "repository": "BaranziniLab/biorouter-chemoinformatics",
+      "group": "adapters",
+      "version": "0.2.2",
+      "status": "active",
+      "aliases": [
+        "chemoinformaticsagent"
+      ],
+      "job": "chemistry.cheminformatics-toolkit",
+      "role": "data-access",
+      "summary": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools. Replaces ChemoinformaticsAgent.",
       "keywords": [
         "MCP",
         "RDKit",

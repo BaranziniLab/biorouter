@@ -68,6 +68,7 @@ import {
   DEFAULT_GENERIC_WORDS,
   DEFAULT_SIMILARITY_THRESHOLD,
   applyBaseline,
+  hasBoundary,
   methodSkillWarnings,
   normalizeName,
   ruleD1,
@@ -143,7 +144,11 @@ export function loadRenames(repo = REPO_ROOT) {
     if (typeof r?.from !== 'string' || typeof r?.to !== 'string' || !r.from || !r.to) {
       throw new Error(`${RENAMES_FILE}: rename ${i} needs a "from" and a "to"`);
     }
-    return { from: r.from, to: r.to };
+    const { from, to, previous_ids: previousIds = [] } = r;
+    if (!Array.isArray(previousIds) || previousIds.some((id) => typeof id !== 'string' || !id)) {
+      throw new Error(`${RENAMES_FILE}: rename ${i} needs an array of historical IDs`);
+    }
+    return { from, to, ...(previousIds.length ? { previous_ids: previousIds } : {}) };
   });
 }
 
@@ -462,7 +467,7 @@ export function renameFailures(extRows, renames) {
   const keysOf = (row) => [...new Set([extensionKey(row.id), extensionKey(row.manifest_name)].filter(Boolean))];
   for (const row of extRows) {
     const keys = keysOf(row);
-    const mine = renames.filter((r) => keys.includes(r.from));
+    const mine = renames.filter((r) => [r.from, ...(r.previous_ids ?? [])].some((id) => keys.includes(id)));
     if (mine.length > 1) {
       f('ambiguous', row, `the rename map renames both ${mine.map((r) => r.from).join(' and ')}, which name this one row`);
       continue;
@@ -477,7 +482,7 @@ export function renameFailures(extRows, renames) {
         f('alias', row, `${RENAMES_FILE} renames ${rename.from} to ${rename.to}, but "${rename.to}" is not in the row's aliases`);
       }
     }
-    if (claimed !== undefined && !renames.some((r) => keys.includes(r.from) && r.to === claimed)) {
+    if (claimed !== undefined && !renames.some((r) => [r.from, ...(r.previous_ids ?? [])].some((id) => keys.includes(id)) && r.to === claimed)) {
       f('unmapped', row, `renamed_locally_to is ${JSON.stringify(claimed)}, but ${RENAMES_FILE} holds no rename of ${keys.join(' or ')} to it; add the rename there first`);
     }
   }
@@ -695,7 +700,8 @@ export function checkCatalogs({
   // bundled adaptyv-biofoundry). D2's own exceptions each take exactly two
   // owners, so a third, the superseded row, failed them. It is covered when
   // its successor is among the owners; what is left must then be one owner,
-  // or an extension and a skill it bundles.
+  // an extension and a skill it bundles, or a skill and extension with distinct
+  // IDs and a written boundary.
   function coveredByTheirSuccessor(owners, rowOfRef) {
     const succ = (ref) => {
       const [kind, id] = ref.split(':');
@@ -711,7 +717,12 @@ export function checkCatalogs({
     if (!covered.length) return false;
     const rest = owners.filter((o) => !covered.includes(o));
     if (rest.length <= 1) return true;
-    if (rest.length === 2) return parentOf(rest[0]) === rest[1] || parentOf(rest[1]) === rest[0];
+    if (rest.length === 2) {
+      if (parentOf(rest[0]) === rest[1] || parentOf(rest[1]) === rest[0]) return true;
+      const [a, b] = rest.map(rowOfRef);
+      return a?.status === 'active' && b?.status === 'active' &&
+        rest[0].split(':')[0] !== rest[1].split(':')[0] && a.id !== b.id && hasBoundary(a, b);
+    }
     return false;
   }
   raw.push(

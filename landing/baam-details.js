@@ -178,7 +178,7 @@ window.BAAM_DETAILS = {
       'ClinGen Gene-Disease Validity, through the hosted service'
     ]
   },
-  chemoinformaticsagent: {
+  "chemoinformatics-tools": {
     domain: 'Chemistry & structure',
     what: 'Computes molecular descriptors, fingerprint similarity, substructure matches and standardised structures on this computer with RDKit (BSD-3-Clause), and looks compounds up in PubChem and ChEMBL. It is the one BAAM extension that owns PubChem and ChEMBL. It runs no local commands.',
     asks: [

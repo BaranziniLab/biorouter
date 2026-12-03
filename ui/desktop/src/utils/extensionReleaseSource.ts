@@ -31,7 +31,7 @@
  */
 
 import { compareVersions } from 'compare-versions';
-import { allExtensionKeys, currentExtensionKey, isRenamedAway } from './extensionRenames';
+import { allExtensionKeys, currentExtensionKey } from './extensionRenames';
 
 export const GITHUB_API_REPOS = 'https://api.github.com/repos';
 
@@ -252,10 +252,10 @@ export async function chooseExtensionRelease(options: {
 }): Promise<ReleaseDecision> {
   const { folderName, manifest, registry, fetchJson } = options;
 
-  if (isRenamedAway(folderName) && options.hasRenamedSibling) {
+  if (options.hasRenamedSibling) {
     return {
       kind: 'skip',
-      reason: `${folderName} was renamed to ${currentExtensionKey(folderName)}; Biorouter moves it before it is updated`,
+      reason: `Multiple packages use the ${currentExtensionKey(folderName)} extension ID`,
     };
   }
 

@@ -2544,14 +2544,10 @@ impl ExtensionManager {
         extensions: &HashMap<String, Extension>,
     ) -> RenamePlacement {
         let given_key = given.key();
-        let other = if given_key == rename.from {
-            &rename.to
-        } else {
-            &rename.from
-        };
-        let chat_holds_other = extensions
-            .values()
-            .any(|extension| declared_key(extension) == *other);
+        let chat_holds_other = extensions.values().any(|extension| {
+            let key = declared_key(extension);
+            key != given_key && rename.contains(&key)
+        });
         if config_held || chat_holds_other {
             return RenamePlacement {
                 config: given.clone(),
@@ -2919,7 +2915,7 @@ impl ExtensionManager {
             .map(declared_key)
             .chain(std::iter::once(incoming.key()))
             .collect();
-        if !(keys.contains(&rename.from) && keys.contains(&rename.to)) {
+        if !rename.has_multiple_ids(&keys) {
             return;
         }
         let first = self
@@ -4734,10 +4730,15 @@ impl ExtensionManager {
                         &extension.config,
                     )
                 })
-                && crate::config::extension_renames::APPROVAL_IDENTITIES
-                    .try_with(|ids| ids.contains(&current_prefix))
+                && crate::config::extension_renames::current_family_proof(current_prefix)
                     .unwrap_or(true)
-                && !extensions.contains_key(old_prefix)
+                && crate::config::extension_renames::rename_touching(current_prefix).is_some_and(
+                    |rename| {
+                        !extensions
+                            .keys()
+                            .any(|id| id != current_prefix && rename.contains(id))
+                    },
+                )
             {
                 return crate::config::extension_renames::current_tool_name(tool_name).into_owned();
             }

@@ -2331,16 +2331,17 @@ fn installed_inventory() -> anyhow::Result<serde_json::Value> {
 
 fn has_renamed_sibling(root: &Path, folder: &str) -> anyhow::Result<bool> {
     let key = biorouter::config::extensions::name_to_key(folder);
-    let Some(rename) = biorouter::config::extension_renames::rename_of(&key) else {
+    let Some(rename) = biorouter::config::extension_renames::rename_touching(&key) else {
         return Ok(false);
     };
+    if rename.previous_ids.is_empty() && key == rename.to {
+        return Ok(false);
+    }
     for child in std::fs::read_dir(root)? {
         let child = child?;
-        if child
-            .file_name()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&rename.to)
-        {
+        let child_name = child.file_name();
+        let sibling = biorouter::config::extensions::name_to_key(&child_name.to_string_lossy());
+        if sibling != key && rename.contains(&sibling) {
             return Ok(true);
         }
     }
