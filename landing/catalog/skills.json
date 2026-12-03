@@ -1,5 +1,5 @@
 {
-  "source_commit": "b3b38f1f1ed3e86d4b1224c8ce0a9ddaa87f06de",
+  "source_commit": "e63cd468a32799416a60518fb4771b4fa28d9b0e",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
@@ -2056,7 +2056,7 @@
       "kind": "skill",
       "category": "core",
       "path": "claim-evidence-integrity",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "status": "active",
       "aliases": [
         "citation-temporal-integrity",
@@ -2745,7 +2745,7 @@
       "release": {
         "tag": "skill-claim-evidence-integrity",
         "asset": "claim-evidence-integrity.zip",
-        "sha256": "f8aa6182c8a3f455693e5ab5f523dbbdda4e7ebe00b0a753ea1c46bb425833b1"
+        "sha256": "31c511e810c29d3b1a4a89c2aacb22f5d3b37fc50d27ee7fa60bb2277c706ffa"
       },
       "components": null,
       "history": [
@@ -2782,6 +2782,11 @@
           "version": "1.3.0",
           "date": "2026-12-02",
           "note": "Adds a pre-check that traces numbers to raw outputs with key binding and root confinement, guides on evaluation types, claim strength and caption fidelity, a Figures block, graded support checkers and a document audit judge tested on planted defects, with a routing table in SKILL.md"
+        },
+        {
+          "version": "1.3.1",
+          "date": "2026-12-02",
+          "note": "Clarifies that the cohort data and table-generation script in the Figures example belong to the project."
         }
       ],
       "contributors": [
@@ -3033,7 +3038,7 @@
       "kind": "skill",
       "category": "core",
       "path": "scientific-artifacts",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "status": "active",
       "aliases": [
         "scientific-visual-communication",
@@ -4755,7 +4760,7 @@
       "release": {
         "tag": "skill-scientific-artifacts",
         "asset": "scientific-artifacts.zip",
-        "sha256": "c2fed21f45a461aad86c821e8690bd703499fd1402e59fe03e91363e95750093"
+        "sha256": "838fbc28eabfc5b5755005c6fc54e89806af02c56d0d1f33b1380f45e36674d9"
       },
       "components": null,
       "history": [
@@ -4787,6 +4792,11 @@
           "version": "1.3.0",
           "date": "2026-12-01",
           "note": "adds a schematic specification guide with four compiled TikZ skeletons, editable Draw.io reconstruction from a diagram image, a standalone offline data report built from validated JSON, and notes on planning a paper's figures and on keeping a conversion from changing content"
+        },
+        {
+          "version": "1.3.1",
+          "date": "2026-12-02",
+          "note": "Links the guide to bundled scripts and a slide reference at their actual component paths."
         }
       ],
       "contributors": [
@@ -9491,14 +9501,14 @@
       "kind": "skill",
       "category": "core",
       "path": "systematic-review-prisma",
-      "version": "1.1.3",
+      "version": "1.2.0",
       "status": "active",
       "aliases": [
         "meta-analysis",
         "Systematic Review and PRISMA"
       ],
       "job": "evidence.systematic-review-and-meta-analysis",
-      "summary": "Runs systematic-review workflows: PICO, search strings, screening logs, PRISMA flow, extraction, risk of bias, and synthesis.",
+      "summary": "Runs systematic, scoping, rapid, umbrella and qualitative reviews: PICO, search strings, AI-assisted screening under a human-resolves-every-conflict rule, PRISMA flow checks, extraction, risk of bias, synthesis and AI-use disclosure.",
       "keywords": [
         "systematic-review",
         "pico",
@@ -9508,7 +9518,15 @@
         "data-extraction",
         "risk-of-bias",
         "synthesis",
-        "evidence"
+        "evidence",
+        "ai-assisted-screening",
+        "scoping-review",
+        "qualitative-synthesis",
+        "cerqual",
+        "rapid-review",
+        "ai-use-reporting",
+        "meta-research",
+        "evidence-map"
       ],
       "invocation": "user",
       "distinct_from": [
@@ -9756,9 +9774,237 @@
             "upstream_notice": false,
             "owner": "external",
             "taken": "2026-11-22"
+          },
+          {
+            "kind": "repository",
+            "repo": "pinjun99/systematic-review-skills",
+            "display": "Systematic Review Skills",
+            "url": "https://github.com/pinjun99/systematic-review-skills",
+            "path": "SKILL.md and references/contracts.md of the coordinator, the title-abstract and full-text screening, synthesis-planning, reporting-package and independent-quality-control skills, and shared/prisma_flow.py (flow identities only)",
+            "ref": "e7587d3a",
+            "commit": "e7587d3a0fde50046f7ab509c446fee951ea2804",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": "Copyright 2026 Ooi Pin Jun",
+            "copyright_note": "the repository NOTICE names Systematic Review Skills and the holder and is carried verbatim in LICENSE-UPSTREAM",
+            "credit": "Ooi Pin Jun (pinjun99)",
+            "people": [
+              "Ooi Pin Jun",
+              "Oikantik Basu"
+            ],
+            "people_basis": [
+              {
+                "name": "Ooi Pin Jun",
+                "basis": "statement",
+                "statement": "CITATION.cff",
+                "file": "CITATION.cff"
+              },
+              {
+                "name": "Oikantik Basu",
+                "basis": "file-author",
+                "commit": "52f2f5ef4f",
+                "file": ".agents/shared/prisma_flow.py"
+              }
+            ],
+            "use": [
+              "text",
+              "code"
+            ],
+            "what": "the milestone, state and evidence-tier structure, the batching and identifier rules for screening, the routing rules and the five flow identities, read as data at the pin and rewritten in Biorouter's words in references/process-contracts.md and references/ai-assisted-screening.md, with scripts/prisma_flow_check.py written fresh: it takes counts only, opens no path named in its input, and refuses an output path outside the working folder, through a symlink, or over an existing file. The approval ledger, the file-digest check and the runtime approvals are rejected",
+            "files": [
+              "references/process-contracts.md",
+              "references/ai-assisted-screening.md",
+              "scripts/prisma_flow_check.py"
+            ],
+            "via": null,
+            "upstream_notice": true,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "kthorn/research-superpower",
+            "display": "Research Superpowers",
+            "url": "https://github.com/kthorn/research-superpower",
+            "path": "skills/research/building-screening-rubrics/SKILL.md",
+            "ref": "2affbfea",
+            "commit": "2affbfea08b584465207680b906e208de52c4669",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2025 Research Superpowers Contributors",
+            "copyright_note": null,
+            "credit": "Kurt Thorn (kthorn)",
+            "people": [
+              "Kurt Thorn"
+            ],
+            "people_basis": [
+              {
+                "name": "Kurt Thorn",
+                "basis": "file-author",
+                "commit": "bfd221b718",
+                "file": "skills/research/building-screening-rubrics/SKILL.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the test-set method for a screening rubric (person judgments first, accuracy against them, versioned rubric, cached abstracts, rescoring on change), read as data at the pin and rewritten in references/ai-assisted-screening.md; its scoring code and examples are not taken",
+            "files": [
+              "references/ai-assisted-screening.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "wentorai/research-plugins",
+            "display": "Wentor research plugins",
+            "url": "https://github.com/wentorai/research-plugins",
+            "path": "skills/research/deep-research/scoping-review-guide/SKILL.md, skills/research/deep-research/meta-synthesis-guide/SKILL.md",
+            "ref": "bf44b3cd",
+            "commit": "bf44b3cd617fa94c8a1b254c5d1987142ca3d631",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 Wentor AI",
+            "copyright_note": "the licence holder is Wentor AI; the commit author of the files taken is the account SylvanL, whose published name is not given",
+            "credit": "Wentor AI (wentorai)",
+            "people": [
+              "SylvanL"
+            ],
+            "people_basis": [
+              {
+                "name": "SylvanL",
+                "basis": "file-author",
+                "commit": "a80d05859b",
+                "file": "skills/research/deep-research/scoping-review-guide/SKILL.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the scoping-review stages and PCC question, and the meta-ethnography, thematic-synthesis and line-of-argument types, read as data at the pin and rewritten in references/scoping-and-other-reviews.md and references/qualitative-evidence-synthesis.md; the CERQual step, the umbrella-review overlap rule and the rapid-review rules are Biorouter's own; no code is taken",
+            "files": [
+              "references/scoping-and-other-reviews.md",
+              "references/qualitative-evidence-synthesis.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "glebis/claude-skills",
+            "display": "claude-skills (doctorg)",
+            "url": "https://github.com/glebis/claude-skills",
+            "path": "doctorg/SKILL.md, doctorg/instructions.md, doctorg/references/sources.md",
+            "ref": "6ad40256",
+            "commit": "6ad40256007c8085389440616fb3bfdc63cdbe61",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2025-2026 Gleb Kalinin",
+            "copyright_note": null,
+            "credit": "Gleb Kalinin",
+            "people": [
+              "Gleb Kalinin"
+            ],
+            "people_basis": [
+              {
+                "name": "Gleb Kalinin",
+                "basis": "statement",
+                "statement": "licence holder",
+                "file": "LICENSE"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "the source-tier idea, the required sub-searches (reviews, risks, retractions and criticism, a contrarian view), the red flags and the search log, read as data at the pin and rewritten in references/rapid-evidence-brief.md with a Biorouter brief rating that does not use GRADE terms; its Apple Health and personal-context path is rejected and not taken",
+            "files": [
+              "references/rapid-evidence-brief.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
           }
         ],
-        "ideas_from": [],
+        "ideas_from": [
+          {
+            "kind": "repository",
+            "name": "Diverga (i2 screening assistant)",
+            "url": "https://github.com/HosungYou/Diverga",
+            "cite": "Diverga (i2 screening assistant).",
+            "licence": "MIT",
+            "credit": "Hosung You",
+            "what": "the idea of grounding each screening decision in the record's own text",
+            "evidence": "i2 read as data at 2d3013f01c2df5b968dcfea89abbec25d2c8d9d9 on 2026-12-02; no text or code taken; its prerequisite checkpoints and provider cost table are not used",
+            "version_read": null,
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "p-hacking-skills",
+            "url": "https://github.com/brycewang-stanford/p-hacking-skills",
+            "cite": "p-hacking-skills.",
+            "licence": "MIT",
+            "credit": "Bryce Wang",
+            "what": "the idea of keeping a ledger of every analysis tried and never reporting the best alone, in references/meta-research.md",
+            "evidence": "docs/concepts.md read as data at 73b6fe6e5559df93ca6ed7a8c1fcf2ccf934bd03 on 2026-12-02; no text or code taken; eval/prompts/ excluded",
+            "version_read": null,
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "slr-prisma",
+            "url": "https://github.com/keemanxp/slr-prisma",
+            "cite": "slr-prisma.",
+            "licence": "MIT (skill text); PRISMA 2020 content CC BY 4.0, Page et al. 2021",
+            "credit": "Chuah Kee Man",
+            "what": "the idea of a map from PRISMA items to manuscript parts, in references/prisma-2020-manuscript-map.md",
+            "evidence": "named in the plan; not read for this version; the map is written from the published statement in original wording; no text taken",
+            "version_read": null,
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "academic-research-skills (sr-screener)",
+            "url": "https://github.com/Imbad0202/academic-research-skills",
+            "cite": "academic-research-skills (sr-screener).",
+            "licence": "CC BY-NC 4.0",
+            "credit": "Cheng-I Wu",
+            "what": "the ideas of a pilot gate, seed studies, joint-exclusion rechecks and an exact-N return contract",
+            "evidence": "named in the plan; not read for this version; ideas only because the licence is non-commercial; no text or code taken",
+            "version_read": null,
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "figures4papers",
+            "url": "https://github.com/ChenLiu-1996/figures4papers",
+            "cite": "figures4papers.",
+            "licence": "CC BY-NC 4.0",
+            "credit": "ChenLiu-1996",
+            "what": "the ideas of a field-growth figure and an evidence map in references/evidence-map-figures.md",
+            "evidence": "named in the plan; not read for this version; ideas only because the licence is non-commercial; no text or code taken",
+            "version_read": null,
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "medical-research-skills",
+            "url": "https://github.com/aipoch/medical-research-skills",
+            "cite": "medical-research-skills.",
+            "licence": "MIT",
+            "credit": "AIpoch",
+            "what": "the idea of routing by design and keeping instrument text out of a skill",
+            "evidence": "named as an unread lead; not read for this version; no text taken; instrument text under non-derivative terms is never reproduced",
+            "version_read": null,
+            "applies_to": "current"
+          }
+        ],
         "data_and_services": [],
         "references": [
           {
@@ -9769,7 +10015,7 @@
           }
         ],
         "refused_sources": [],
-        "changes": "The initial Biorouter adaptation wrote SKILL.md, edited references/literature-review.md, references/meta-analysis-bayesian.md, references/meta-analysis-pipeline.md and 2 more files, and renamed 5 files. It retained 7311 of 7351 upstream lines unchanged, changed 40 and added 179 lines for Biorouter. This release updates the guidance for recording screening and full-text retrieval, reconciling PRISMA 2020 flow counts and finding the available figure workflow. Version 1.1.2 rewords the source-change note at the top of 1 reference guide; no upstream text changes. Version 1.1.3 retires references/literature-review/scripts/verify_citations.py (a one-release stub prints the replacement and exits 2) and points the integrity step and the literature-review guides at claim-evidence-integrity's verify_refs.py.",
+        "changes": "The initial Biorouter adaptation wrote SKILL.md, edited references/literature-review.md, references/meta-analysis-bayesian.md, references/meta-analysis-pipeline.md and 2 more files, and renamed 5 files. It retained 7311 of 7351 upstream lines unchanged, changed 40 and added 179 lines for Biorouter. This release updates the guidance for recording screening and full-text retrieval, reconciling PRISMA 2020 flow counts and finding the available figure workflow. Version 1.1.2 rewords the source-change note at the top of 1 reference guide; no upstream text changes. Version 1.1.3 retires references/literature-review/scripts/verify_citations.py (a one-release stub prints the replacement and exits 2) and points the integrity step and the literature-review guides at claim-evidence-integrity's verify_refs.py. Version 1.2.0 adds references/ai-assisted-screening.md, process-contracts.md, scoping-and-other-reviews.md, qualitative-evidence-synthesis.md, continuous-outcomes.md, prisma-2020-manuscript-map.md, ai-use-reporting.md, meta-research.md, evidence-map-figures.md and rapid-evidence-brief.md, all in original wording, and stdlib scripts screening_audit.py, screening_agreement.py, prisma_flow_check.py, continuous_outcomes.py and meta_research_screen.py with tests. references/untrusted-content.md is the same file claim-evidence-integrity ships, byte for byte. SKILL.md now says an AI model may be the second reviewer and never the sole excluder, with a human resolving every conflict and a scripted random check of AI exclusions. No upstream text changes in the earlier guides.",
         "maintained_here": false
       },
       "licence": "Apache-2.0 AND MIT",
@@ -9777,7 +10023,7 @@
       "release": {
         "tag": "skill-systematic-review-prisma",
         "asset": "systematic-review-prisma.zip",
-        "sha256": "cca3112dc65cf63701466415367cdcf722f30b995c24c5d8b10b277b714a942c"
+        "sha256": "96747f818f3245849987aee7c1873ee6c82955597d9dab3a69e98cace0b41ab8"
       },
       "components": null,
       "history": [
@@ -9804,6 +10050,11 @@
           "version": "1.1.3",
           "date": "2026-12-01",
           "note": "The reference integrity step points to claim-evidence-integrity's verify_refs.py; the literature-review verify_citations.py is a one-release stub that prints the replacement"
+        },
+        {
+          "version": "1.2.0",
+          "date": "2026-12-02",
+          "note": "AI may be the second reviewer and never the sole excluder; pilot gate on sensitivity, agreement statistics, a seeded sample of AI exclusions and an audit script; scoping, rapid, umbrella and qualitative syntheses; a PRISMA 2020 manuscript map and a flow arithmetic check; continuous-outcome recovery; AI-use disclosure; meta-research screens; evidence-map rules; a rapid evidence brief that is not GRADE; the shared untrusted-content rule"
         }
       ],
       "work_package": "WP-16b",
@@ -19063,7 +19314,7 @@
       "kind": "skill",
       "category": "developer",
       "path": "commit-commands",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "status": "active",
       "aliases": [],
       "job": "git.commit-push-pr",
@@ -19241,7 +19492,7 @@
       "release": {
         "tag": "skill-commit-commands",
         "asset": "commit-commands.zip",
-        "sha256": "2d3398e92f8735d1def0446866dd2d4f122e2361fa64ca7b81cbfc2e7dec0b1f"
+        "sha256": "fadf2f9e4219d3670e2b8d1b7ef2f24034038d5c6abcc062d1ed099fe9495eb5"
       },
       "components": null,
       "history": [
@@ -19263,6 +19514,11 @@
           "version": "1.3.0",
           "date": "2026-12-01",
           "note": "Adds a pre-commit screen that stops on data and archive files, large files, raw-data folders, notebooks with outputs, credential-named files and credentials-check hits; branch cleanup fetches and prunes first; adds a workflow for addressing pull request review threads."
+        },
+        {
+          "version": "1.3.1",
+          "date": "2026-12-02",
+          "note": "Clarifies where to find the local exclude file."
         }
       ],
       "contributors": [
@@ -47210,14 +47466,14 @@
       "release": {
         "tag": "skill-julia-development",
         "asset": "julia-development.zip",
-        "sha256": "0f5c5d3f69958589581b6b9a76c3b5d0eb025774c84079228e1f92462f03718a"
+        "sha256": "986fab2d38f568e9c3afbf01ce95ec1cd4d38ee458b8f89674ef4b4b61faeacc"
       },
       "id": "julia-development",
       "display_name": "Julia Development",
       "kind": "bundle",
       "category": "developer",
       "path": "julia-development",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "status": "active",
       "job": "julia.development",
       "source": {
@@ -47361,6 +47617,11 @@
           "version": "1.1.1",
           "date": "2026-12-02",
           "note": "Adds PROVENANCE.md and the credit lines in every SKILL.md; the license line of ten components that carry only MIT upstream text now says MIT."
+        },
+        {
+          "version": "1.1.2",
+          "date": "2026-12-02",
+          "note": "Links the package design review guide to the bundled plan schema."
         }
       ],
       "card": {
@@ -49253,14 +49514,14 @@
       "release": {
         "tag": "skill-r-package-development",
         "asset": "r-package-development.zip",
-        "sha256": "2094a2d149e4856992e71d44632d0753e968efc4696aa1e602e529b5afcbf934"
+        "sha256": "44f4339b01d4c7cdec983f1b812d94b9da7b37bf7ceb22546f474528c2d6cbc1"
       },
       "id": "r-package-development",
       "display_name": "R Package Development",
       "kind": "bundle",
       "category": "developer",
       "path": "r-package-development",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "status": "active",
       "job": "r.package-development",
       "source": {
@@ -49502,6 +49763,11 @@
           "version": "1.2.0",
           "date": "2026-12-01",
           "note": "Adds r-cran-status (live CRAN submission, check and win-builder status) and r-release-checklist (a release checklist and GitHub issue with the person's approval)."
+        },
+        {
+          "version": "1.2.1",
+          "date": "2026-12-02",
+          "note": "Links the R package workflow to the bundled release-file checker."
         }
       ],
       "card": {
@@ -52359,14 +52625,14 @@
       "release": {
         "tag": "skill-scientific-python-development",
         "asset": "scientific-python-development.zip",
-        "sha256": "826a2fae907d6289601d3a4a7861545f7db32d2fe1420e82d743a8a2021c1831"
+        "sha256": "f48a732a4651d3e44bb249bc92e577be60863dc27632535d76fd678c6a1936a0"
       },
       "id": "scientific-python-development",
       "display_name": "Scientific Python Development",
       "kind": "bundle",
       "category": "developer",
       "path": "scientific-python-development",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "status": "active",
       "job": "python.packaging-testing-docs",
       "source": {
@@ -52689,6 +52955,11 @@
           "version": "1.2.0",
           "date": "2026-12-01",
           "note": "Adds an optional note for a repository's first public release: who may see it, the license, citation, data availability and an honest AI-assistance record."
+        },
+        {
+          "version": "1.2.1",
+          "date": "2026-12-02",
+          "note": "Links to the bundled publishing workflow and identifies the app-specific release script as external to the skill."
         }
       ],
       "card": {
@@ -59471,7 +59742,7 @@
       "kind": "skill",
       "category": "core",
       "path": "spreadsheet-audit",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "active",
       "aliases": [],
       "job": "office.spreadsheet-qa",
@@ -59566,7 +59837,7 @@
       "release": {
         "tag": "skill-spreadsheet-audit",
         "asset": "spreadsheet-audit.zip",
-        "sha256": "0d8caf02dfd2d96872cff5300e1a76a1552ff5cbbd8f3ea27ab0b2c761a82145"
+        "sha256": "96a74a64f25372a5bfb507213a4ac3d9c0a1d3accae10d56d3a712600995afa3"
       },
       "components": null,
       "history": [
@@ -59574,6 +59845,11 @@
           "version": "1.0.0",
           "date": null,
           "note": "first release"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-12-02",
+          "note": "Uses explicit Unicode escapes for invisible characters in test fixtures."
         }
       ],
       "contributors": [
@@ -61174,7 +61450,7 @@
       "kind": "skill",
       "category": "core",
       "path": "pdf-accessibility",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "active",
       "aliases": [],
       "job": "documents.pdf-accessibility-remediation",
@@ -61294,7 +61570,7 @@
       "release": {
         "tag": "skill-pdf-accessibility",
         "asset": "pdf-accessibility.zip",
-        "sha256": "ecc1622c54e2f37781d611558fc3b67c0be2b0ada2cc0306c7da09bb5a89cc8b"
+        "sha256": "ecfe606d2edc3b5461c78e98aa8ef8b90e5da33a483fa7d86506cba92d2dac7e"
       },
       "components": null,
       "history": [
@@ -61302,6 +61578,11 @@
           "version": "1.0.0",
           "date": null,
           "note": "initial Biorouter skill: read-only PDF accessibility audit and a confirmed-fix script on a hash-locked pypdf, with routes for untagged and scanned files"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-12-02",
+          "note": "Uses explicit Unicode escapes for invisible characters in fix text."
         }
       ],
       "contributors": [
@@ -62461,14 +62742,14 @@
       "release": {
         "tag": "skill-research-environments-and-ci",
         "asset": "research-environments-and-ci.zip",
-        "sha256": "719f270a61da58769b220069a12298d57f71d8739f85c9bd46f8d847cb1e329b"
+        "sha256": "703ae60976dc927d7228b49eb7aaa36221882a4c81c583bc3758df70313fe071"
       },
       "id": "research-environments-and-ci",
       "display_name": "Research Environments and CI",
       "kind": "bundle",
       "category": "developer",
       "path": "research-environments-and-ci",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "active",
       "job": "devops.containers-and-ci",
       "source": {
@@ -62827,6 +63108,11 @@
           "version": "1.0.0",
           "date": null,
           "note": "first release"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-12-02",
+          "note": "Links the cluster guide to the bundled reference."
         }
       ],
       "contributors": [
@@ -62988,7 +63274,7 @@
       "kind": "skill",
       "category": "core",
       "path": "paper-reading-and-appraisal",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "status": "active",
       "aliases": [],
       "job": "literature.single-paper-appraisal",
@@ -63036,7 +63322,7 @@
       "release": {
         "tag": "skill-paper-reading-and-appraisal",
         "asset": "paper-reading-and-appraisal.zip",
-        "sha256": "48bdb4922aee0cde6288678716531a2901c9bb6331781ec977aef8d39bb69af2"
+        "sha256": "3140a09e3934049d90445e35433e7ed5b89867511ddb0e3e37beb40df05f7aec"
       },
       "components": null,
       "source": {
@@ -63420,6 +63706,11 @@
           "version": "1.0.0",
           "date": null,
           "note": "initial release: locator-anchored reading note, design-keyed appraisal, annotation plan and journal-club mode, with a source scan, a note audit and a numeric check"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-12-02",
+          "note": "Uses explicit Unicode escapes for invisible characters in the source scanner and its tests."
         }
       ],
       "contributors": [
