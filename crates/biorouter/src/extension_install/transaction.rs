@@ -470,6 +470,14 @@ impl ExtensionInstallTransaction {
         mut policy: CredentialPolicy,
         cancel: Option<&CancellationToken>,
     ) -> InstallReport {
+        #[cfg(test)]
+        if let Some(bundles) = local_bundles::current() {
+            return self
+                .run_with_source(None, &mut policy, cancel, move |_, lock| async move {
+                    local_bundles::build(&bundles, lock)
+                })
+                .await;
+        }
         self.run_with_source(None, &mut policy, cancel, |dir, lock| async move {
             run_uv_sync(&dir, lock)
         })
@@ -522,7 +530,7 @@ impl ExtensionInstallTransaction {
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         let interactive = reviewed.is_some();
-        if !interactive && !uv_available() {
+        if !interactive && !can_build() {
             anyhow::bail!("{}", uv_missing_message());
         }
         let (bundle_path, _temp) = match (&self.source, reviewed) {
@@ -686,6 +694,8 @@ impl ExtensionInstallTransaction {
     /// or a file exists.
     fn read_archive(&mut self, path: &Path) -> anyhow::Result<()> {
         let digest = archive_sha256(path)?;
+        #[cfg(test)]
+        local_bundles::digest_taken(path);
         self.archive_sha256 = Some(digest.clone());
         match &self.expected_archive_sha256 {
             Some(expected) if !expected.eq_ignore_ascii_case(&digest) => {
@@ -1684,11 +1694,26 @@ fn record_provenance(
     Ok(provenance)
 }
 
+/// Whether this machine can build a bundle's environment: `uv` is on it, or,
+/// in a unit test, the scope's stand-in build runs instead
+/// ([`local_bundles`]).
+fn can_build() -> bool {
+    #[cfg(test)]
+    if local_bundles::current().is_some() {
+        return true;
+    }
+    uv_available()
+}
+
 /// A downloaded bundle, and the temp dir that owns it.
 async fn download_bundle(url: &str) -> anyhow::Result<(PathBuf, tempfile::TempDir)> {
     let parsed = url::Url::parse(url).map_err(|_| anyhow::anyhow!("Not a valid URL: {url}"))?;
     if parsed.scheme() != "https" {
         anyhow::bail!("Refusing to download an extension over {}", parsed.scheme());
+    }
+    #[cfg(test)]
+    if let Some(bundles) = local_bundles::current() {
+        return local_bundles::download(&bundles, url);
     }
     let response = reqwest::get(url)
         .await
@@ -1727,6 +1752,169 @@ pub async fn write_bounded_response(
     }
     file.flush().await?;
     Ok(())
+}
+
+/// What a unit test puts in place of the two steps it cannot take: the
+/// download over HTTPS and `uv sync`.
+///
+/// Held in a task-local, so only a run awaited inside [`LocalBundles::scope`]
+/// sees it, and every other run in the test binary downloads and builds as it
+/// does in production. A URL the scope does not serve fails the download; it
+/// never reaches the network.
+#[cfg(test)]
+pub(crate) mod local_bundles {
+    use std::collections::HashMap;
+    use std::io::Write as _;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+    use super::BundleLock;
+
+    /// Why a stand-in build failed, as the install's report says.
+    pub(crate) const BUILD_FAILED: &str = "The stand-in build failed, as the test asked.";
+
+    type AfterDigest = Arc<dyn Fn(&Path) + Send + Sync>;
+
+    #[derive(Default)]
+    struct Served {
+        files: HashMap<String, PathBuf>,
+        downloads: Vec<String>,
+        builds: usize,
+        failing_builds: usize,
+        after_digest: Option<AfterDigest>,
+    }
+
+    /// Local files served for bundle URLs, and a build that runs nothing.
+    #[derive(Clone, Default)]
+    pub(crate) struct LocalBundles(Arc<Mutex<Served>>);
+
+    tokio::task_local! {
+        static BUNDLES: LocalBundles;
+    }
+
+    impl LocalBundles {
+        fn served(&self) -> MutexGuard<'_, Served> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// Serve the bytes of `file` at `url`, read when a run downloads it.
+        pub(crate) fn serve(&self, url: &str, file: &Path) {
+            self.served()
+                .files
+                .insert(url.to_owned(), file.to_path_buf());
+        }
+
+        /// Fail the next `count` builds.
+        pub(crate) fn fail_builds(&self, count: usize) {
+            self.served().failing_builds = count;
+        }
+
+        /// Call `hook` with the archive's path right after its digest is taken.
+        pub(crate) fn after_digest(&self, hook: impl Fn(&Path) + Send + Sync + 'static) {
+            self.served().after_digest = Some(Arc::new(hook));
+        }
+
+        /// The URLs downloaded so far, in order.
+        pub(crate) fn downloads(&self) -> Vec<String> {
+            self.served().downloads.clone()
+        }
+
+        /// How many builds ran, failed ones included.
+        pub(crate) fn builds(&self) -> usize {
+            self.served().builds
+        }
+
+        /// Run `future` with these stand-ins.
+        pub(crate) async fn scope<F: std::future::Future>(&self, future: F) -> F::Output {
+            BUNDLES.scope(self.clone(), future).await
+        }
+    }
+
+    pub(super) fn current() -> Option<LocalBundles> {
+        BUNDLES.try_with(LocalBundles::clone).ok()
+    }
+
+    /// The file served at `url`, copied into a new folder as a download is.
+    pub(super) fn download(
+        bundles: &LocalBundles,
+        url: &str,
+    ) -> anyhow::Result<(PathBuf, tempfile::TempDir)> {
+        let file = {
+            let mut served = bundles.served();
+            served.downloads.push(url.to_owned());
+            served.files.get(url).cloned()
+        };
+        let Some(file) = file else {
+            anyhow::bail!("Could not download the bundle: this test serves nothing at {url}");
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bundle.brxt");
+        std::fs::copy(&file, &path)?;
+        Ok((path, dir))
+    }
+
+    pub(super) fn build(bundles: &LocalBundles, _lock: BundleLock) -> anyhow::Result<()> {
+        let mut served = bundles.served();
+        served.builds += 1;
+        if served.failing_builds > 0 {
+            served.failing_builds -= 1;
+            anyhow::bail!("{BUILD_FAILED}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn digest_taken(path: &Path) {
+        let Some(bundles) = current() else {
+            return;
+        };
+        let hook = bundles.served().after_digest.clone();
+        if let Some(hook) = hook {
+            hook(path);
+        }
+    }
+
+    /// A valid `.brxt` for extension `name` at `path`, shipping its `uv.lock`,
+    /// whose `src/marker.txt` holds `marker`, so a test can tell which bytes
+    /// were installed.
+    pub(crate) fn write_bundle(path: &Path, name: &str, marker: &str) {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::FileOptions::default();
+        let manifest = serde_json::json!({
+            "name": name,
+            "display_name": "Fixture",
+            "description": "a fixture bundle",
+            "version": "0.0.1",
+            "entry_point": "main.py",
+            "repository": "https://example.test/fixture",
+            "env_vars": [],
+        });
+        for (entry, body) in [
+            ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
+            ("README.md", b"# Fixture\n".to_vec()),
+            (
+                "pyproject.toml",
+                b"[project]\nname = \"fixture\"\n".to_vec(),
+            ),
+            ("uv.lock", b"version = 1\n".to_vec()),
+            ("src/main.py", b"pass\n".to_vec()),
+            ("src/marker.txt", marker.as_bytes().to_vec()),
+        ] {
+            zip.start_file(entry, options).unwrap();
+            zip.write_all(&body).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// The `src/marker.txt` of the package installed for `name`.
+    pub(crate) fn installed_marker(name: &str) -> String {
+        std::fs::read_to_string(
+            super::family_install_dir(&super::extensions_root(), name)
+                .unwrap()
+                .join("src")
+                .join("marker.txt"),
+        )
+        .unwrap()
+    }
 }
 
 #[cfg(test)]

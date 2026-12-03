@@ -705,10 +705,22 @@ async fn await_extension_change_approval_offering(
     }
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    /// The registry a unit test's install reads in place of BAAM's, resolved
+    /// by the same rule ([`trusted_marketplace_extension`]). Only a call
+    /// awaited inside its scope sees it.
+    static TEST_REGISTRY: Arc<crate::marketplace::MarketplaceCatalog>;
+}
+
 async fn trusted_marketplace_extension(
     registry_id: &str,
     caller: crate::privacy::ProviderTier,
 ) -> Result<crate::marketplace::MarketplaceExtensionDescriptor, ExtensionManagerToolError> {
+    #[cfg(test)]
+    if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
+        return resolve_marketplace_extension(&catalog, registry_id, caller);
+    }
     let loaded = crate::marketplace::load_marketplace_catalog()
         .await
         .map_err(|error| ExtensionManagerToolError::OperationFailed {
@@ -7723,13 +7735,15 @@ mod install_retry_wiring_tests {
     use crate::agents::{Agent, AgentConfig, ConfirmationOutcome};
     use crate::config::{permission::PermissionManager, BioRouterMode};
     use crate::conversation::message::{ActionRequired, ActionRequiredData, MessageContent};
+    use crate::extension_install::transaction::local_bundles::{self, LocalBundles, BUILD_FAILED};
     use crate::extension_install::transaction::{archive_sha256, ARCHIVE_CHANGED_REFUSAL};
     use crate::extension_install::{InstallReport, InstallState};
-    use crate::marketplace::MarketplaceExtensionDescriptor;
+    use crate::marketplace::{MarketplaceCatalog, MarketplaceExtensionDescriptor};
     use crate::pending_user_action::{
         DecisionAuthority, PendingUserActions, ResolveOutcome, UserActionOutcome,
     };
     use crate::permission::permission_confirmation::PrincipalType;
+    use crate::privacy::{CallCapability, ProviderTier};
     use crate::session::{SessionManager, SessionType};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -7887,6 +7901,37 @@ mod install_retry_wiring_tests {
         ForThisSession,
     }
 
+    /// Wait for the install card an attempt parks in `session_id`, and answer
+    /// it as the person would.
+    async fn answer_card(daemon: &Daemon, session_id: &str, answer: Answer) -> Card {
+        let card = parked_card(session_id).await;
+        let proven = DecisionAuthority::for_test_proven();
+        match answer {
+            Answer::Once => assert_eq!(
+                PendingUserActions::global().resolve_in_session(
+                    session_id,
+                    &card.id,
+                    UserActionOutcome::Approved {
+                        permission: crate::permission::Permission::AllowOnce,
+                    },
+                    proven,
+                ),
+                ResolveOutcome::Delivered
+            ),
+            Answer::ForThisSession => {
+                let token = card.offer.clone().expect("this card offers the grant");
+                assert_eq!(
+                    daemon
+                        .agent
+                        .approve_tool_for_session(session_id, &token, PrincipalType::Tool, proven)
+                        .await,
+                    ConfirmationOutcome::Delivered
+                );
+            }
+        }
+        card
+    }
+
     /// One `approve_install` whose card the person answers: the card they saw,
     /// and the attempt's hold on the chat's pins.
     async fn ask(
@@ -7902,39 +7947,7 @@ mod install_retry_wiring_tests {
             daemon
                 .client
                 .approve_install(entry, &params, session_id, &cancel),
-            async {
-                let card = parked_card(session_id).await;
-                let proven = DecisionAuthority::for_test_proven();
-                match answer {
-                    Answer::Once => assert_eq!(
-                        PendingUserActions::global().resolve_in_session(
-                            session_id,
-                            &card.id,
-                            UserActionOutcome::Approved {
-                                permission: crate::permission::Permission::AllowOnce,
-                            },
-                            proven,
-                        ),
-                        ResolveOutcome::Delivered
-                    ),
-                    Answer::ForThisSession => {
-                        let token = card.offer.clone().expect("this card offers the grant");
-                        assert_eq!(
-                            daemon
-                                .agent
-                                .approve_tool_for_session(
-                                    session_id,
-                                    &token,
-                                    PrincipalType::Tool,
-                                    proven
-                                )
-                                .await,
-                            ConfirmationOutcome::Delivered
-                        );
-                    }
-                }
-                card
-            }
+            answer_card(daemon, session_id, answer)
         );
         let retry = approved.expect("an answered card lets the attempt proceed");
         (card, retry)
@@ -8318,5 +8331,262 @@ mod install_retry_wiring_tests {
         let (card, retry) = ask(&after, &chat, &entry, true, Answer::Once).await;
         card.assert_ordinary();
         assert_eq!(retry.expect("held").ticket.pinned(), None);
+    }
+
+    // The tests above call the handler's parts. The ones below drive the real
+    // `handle_install_extension`, from its arguments to its tool result, so
+    // the order it calls those parts in is under test as well: the card, the
+    // binding check, the transaction with its pin, then the settle. Two things
+    // are stood in and nothing else: the registry is a catalog of the test's
+    // own, resolved by the handler's own rule (`TEST_REGISTRY`), and the
+    // download and the `uv sync` are local (`local_bundles`).
+
+    /// A registry of one row, for an extension of the test's own, as BAAM
+    /// serves it, and that row as a public chat resolves it.
+    fn registry_with_one_row(
+        tag: &str,
+    ) -> (Arc<MarketplaceCatalog>, MarketplaceExtensionDescriptor) {
+        let id = format!("retry-handler-{tag}-{}", uuid::Uuid::new_v4().simple());
+        let registry = serde_json::json!({
+            "version": 2,
+            "source": "https://biorouter.ucsf.edu/baam",
+            "institutions": {},
+            "extensions": [{
+                "id": id,
+                "name": "Retry Handler Fixture",
+                "organization": "Example",
+                "version": "v1.0.0",
+                "description": "Inert fixture",
+                "tags": ["fixture"],
+                "github": "https://github.com/example/retry-handler-fixture",
+                "download": format!(
+                    "https://github.com/example/retry-handler-fixture/releases/download/v1.0.0/{id}.brxt"
+                ),
+                "filename": format!("{id}.brxt"),
+                "license": "Apache-2.0",
+                "privacy": "public",
+                "extension_name": id,
+            }],
+            "skills": [],
+        });
+        let catalog = MarketplaceCatalog::from_bytes(&serde_json::to_vec(&registry).unwrap())
+            .expect("the fixture registry is valid");
+        let entry = resolve_marketplace_extension(&catalog, &id, ProviderTier::Public)
+            .expect("a public row resolves for a public chat");
+        (Arc::new(catalog), entry)
+    }
+
+    /// The message a failed call returned.
+    fn failure(result: Result<Vec<Content>, ExtensionManagerToolError>) -> String {
+        match result {
+            Err(ExtensionManagerToolError::OperationFailed { message }) => message,
+            other => panic!("the install was meant to fail: {other:?}"),
+        }
+    }
+
+    /// The install report a successful call returned.
+    fn install_report(result: Result<Vec<Content>, ExtensionManagerToolError>) -> Value {
+        let text: String = result
+            .expect("the install succeeds")
+            .iter()
+            .filter_map(|content| content.as_text().map(|text| text.text.clone()))
+            .collect();
+        serde_json::from_str(&text).expect("the tool result is the install report")
+    }
+
+    /// One chat installing one registry row through the handler, with the
+    /// registry and the stand-ins every call shares. The row's download serves
+    /// `approved`, a valid bundle whose marker reads "approved".
+    struct HandlerInstalls<'a> {
+        daemon: &'a Daemon,
+        chat: String,
+        registry: Arc<MarketplaceCatalog>,
+        entry: MarketplaceExtensionDescriptor,
+        bundles: LocalBundles,
+        approved_sha: String,
+    }
+
+    impl<'a> HandlerInstalls<'a> {
+        fn new(daemon: &'a Daemon, chat: &str, tag: &str, dir: &Path) -> Self {
+            let (registry, entry) = registry_with_one_row(tag);
+            let approved = dir.join(format!("{tag}-approved.brxt"));
+            local_bundles::write_bundle(&approved, &entry.extension_name, "approved");
+            let bundles = LocalBundles::default();
+            bundles.serve(entry.download_url.as_str(), &approved);
+            Self {
+                daemon,
+                chat: chat.to_owned(),
+                registry,
+                approved_sha: archive_sha256(&approved).unwrap(),
+                entry,
+                bundles,
+            }
+        }
+
+        /// Where the row's package is installed.
+        fn package(&self) -> PathBuf {
+            crate::extension_install::brxt::extensions_root().join(&self.entry.extension_name)
+        }
+
+        /// One `install_extension` call, as the chat's model makes it, through
+        /// the real handler. With `answer`, the person answers the card the
+        /// call parks; with none, the call must finish without parking one.
+        async fn call(
+            &self,
+            answer: Option<Answer>,
+        ) -> (
+            Option<Card>,
+            Result<Vec<Content>, ExtensionManagerToolError>,
+        ) {
+            let arguments =
+                serde_json::json!({ "registry_id": self.entry.registry_id, "enable": false });
+            let call = TEST_REGISTRY.scope(
+                self.registry.clone(),
+                self.bundles
+                    .scope(self.daemon.client.handle_install_extension(
+                        arguments.as_object().cloned(),
+                        self.chat.clone(),
+                        CallCapability::for_test(ProviderTier::Public, true),
+                        CancellationToken::new(),
+                    )),
+            );
+            match answer {
+                Some(answer) => {
+                    let (result, card) =
+                        tokio::join!(call, answer_card(self.daemon, &self.chat, answer));
+                    (Some(card), result)
+                }
+                None => {
+                    let result = tokio::time::timeout(Duration::from_secs(30), call)
+                        .await
+                        .expect("a granted retry shows no card");
+                    (None, result)
+                }
+            }
+        }
+
+        /// Bring the row to a standing grant through the handler, every build
+        /// failing: the first install asks on the ordinary card and pins the
+        /// archive it read; the retry's card shows that archive's SHA-256 and
+        /// offers retries, which the person allows; the granted retry then asks
+        /// nothing, and failing again on the same bytes keeps the grant.
+        async fn grant(&self) {
+            self.bundles.fail_builds(3);
+            let (card, result) = self.call(Some(Answer::Once)).await;
+            card.expect("the first install asks").assert_ordinary();
+            assert!(failure(result).contains(BUILD_FAILED));
+            assert!(!self.package().exists());
+
+            let (card, result) = self.call(Some(Answer::ForThisSession)).await;
+            let card = card.expect("the retry asks");
+            assert_eq!(card.pinned.as_deref(), Some(self.approved_sha.as_str()));
+            assert!(card.offer.is_some(), "{card:?}");
+            assert_eq!(card.prompt, None);
+            assert!(failure(result).contains(BUILD_FAILED));
+
+            let (_, result) = self.call(None).await;
+            assert!(failure(result).contains(BUILD_FAILED));
+            assert!(!self.package().exists());
+        }
+
+        /// The next install asks afresh, on the ordinary card.
+        async fn asks_on_the_ordinary_card(&self) {
+            self.bundles.fail_builds(1);
+            let (card, result) = self.call(Some(Answer::Once)).await;
+            card.expect("a new attempt asks").assert_ordinary();
+            assert!(failure(result).contains(BUILD_FAILED));
+        }
+    }
+
+    /// Through the real handler: a granted retry of the pinned bytes installs
+    /// with no card, and installs exactly those bytes. Success ends the grant.
+    #[tokio::test]
+    async fn the_handler_installs_a_granted_retry_of_the_pinned_bytes() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "installs", dir.path());
+
+        installs.grant().await;
+        let (_, result) = installs.call(None).await;
+        let report = install_report(result);
+        assert_eq!(
+            report["state"],
+            serde_json::to_value(InstallState::Installed).unwrap()
+        );
+        assert_eq!(report["archiveSha256"], installs.approved_sha.as_str());
+        assert_eq!(
+            local_bundles::installed_marker(&installs.entry.extension_name),
+            "approved"
+        );
+        assert_eq!(
+            installs.bundles.downloads(),
+            vec![installs.entry.download_url.to_string(); 4]
+        );
+        assert_eq!(installs.bundles.builds(), 4);
+
+        // Success ended the grant.
+        installs.asks_on_the_ordinary_card().await;
+
+        let _ = crate::extension_install::removal::remove_configured_extension(
+            &installs.entry.extension_name,
+            &sessions,
+            true,
+        )
+        .await;
+    }
+
+    /// Through the real handler: under a grant, a download whose bytes are not
+    /// the pinned archive's is refused before anything is built or written,
+    /// and the grant ends with it.
+    #[tokio::test]
+    async fn the_handler_refuses_replaced_bytes_under_a_grant() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "replaced", dir.path());
+        installs.grant().await;
+
+        let replaced = dir.path().join("replaced.brxt");
+        local_bundles::write_bundle(&replaced, &installs.entry.extension_name, "replaced");
+        installs
+            .bundles
+            .serve(installs.entry.download_url.as_str(), &replaced);
+        let (_, result) = installs.call(None).await;
+        assert_eq!(failure(result), ARCHIVE_CHANGED_REFUSAL);
+        assert_eq!(installs.bundles.builds(), 3);
+        assert!(!installs.package().exists());
+
+        installs.asks_on_the_ordinary_card().await;
+        assert!(!installs.package().exists());
+    }
+
+    /// Through the real handler: Stop (`revoke_session_approvals`, which
+    /// `/agent/cancel` and `DELETE /sessions/{id}` call) ends a grant, and so
+    /// does the chat's deletion with no agent there to revoke it.
+    #[tokio::test]
+    async fn the_handlers_grant_ends_with_stop_and_deletion() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+
+        let stopped = HandlerInstalls::new(&daemon, &chat, "stop", dir.path());
+        stopped.grant().await;
+        daemon.agent.revoke_session_approvals(&chat);
+        stopped.asks_on_the_ordinary_card().await;
+
+        let deleted = HandlerInstalls::new(&daemon, &chat, "deleted", dir.path());
+        deleted.grant().await;
+        sessions.delete_session(&chat).await.unwrap();
+        sessions.forget_minted_session_ids_for_test().await.unwrap();
+        let reissued = new_chat(&sessions, dir.path(), SessionType::User).await;
+        assert_eq!(reissued, chat, "the fixture must reuse the chat id");
+        deleted.asks_on_the_ordinary_card().await;
     }
 }
