@@ -8,13 +8,13 @@
 
 Every model request sends the whole conversation again. Late in a long chat that is hundreds of thousands of input tokens per request. A model that checks a job by ending its turn, reading one status line and asking again pays that price for every check. In one measured session, 118 of 575 requests were such checks (a script that slept, made one status call and returned to the model), about a quarter of all input tokens. Some were 6 to 10 seconds apart, because the connector suggested polling every 5 seconds while the job was queued.
 
-The fix is to let the host do the waiting. A status check the host makes costs no model tokens. Only the final answer goes back to the model.
+The fix is to let the host do the waiting. A status check the host makes costs no model tokens. A bounded wait returns one report to the calling model or script. A detached watch can trigger a model continuation after its terminal notice.
 
 ## Which wait to use
 
 | The job takes | Use | Model requests while it runs |
 |---|---|---|
-| Seconds to a few minutes, and the next step needs the result | `wait_for()` inside the script that started the job, or `code_execution__wait_for` | None until the job ends; one more per 10 minutes of waiting |
+| Seconds to a few minutes, and the next step needs the result | `wait_for()` inside the script that started the job, or `code_execution__wait_for` | None between checks. Each wait returns when its condition is met, it fails, or its window expires |
 | Longer than a few minutes, or an unknown time | `code_execution__watch_job`, then end the turn | None during polling. The terminal notice may be followed by a continuation |
 | A loop the script controls (several jobs, a custom condition) | `sleep()` and a status call inside one script | None, for up to 600 seconds per script |
 
@@ -22,7 +22,7 @@ A request made to check a job is the expensive way, whatever the interval: it re
 
 ## `code_execution__wait_for`
 
-The agent calls this once after starting a job. Biorouter calls the named status tool on an interval, sleeps between checks without involving the model, and returns one short result.
+Start the job with its provider tool and keep the returned handle. Pass the handle as required by the provider's status tool. Biorouter calls the named status tool on an interval, sleeps between checks without involving the model, and returns one short result.
 
 | Argument | Meaning |
 |---|---|
@@ -34,11 +34,13 @@ The agent calls this once after starting a job. Biorouter calls the named status
 
 A result reads as an active job when it carries an `io.biorouter/operation` envelope (see [Operation outcomes](operation-outcomes.md)) whose status is `queued` or `running`, or a `status`, `state` or `phase` field (on the result or on an object directly inside it) such as `queued`, `running`, `executing` or `streaming`. Words such as `completed`, `failed`, `cancelled` and `timed_out` read as finished. The Developer capability's `shell_status` header is read too. With `"changed"`, fields that move with the clock (`elapsed_seconds`, `heartbeat_age`, `eta_seconds`, poll hints and similar) are ignored, so a job that only reports a newer heartbeat has not changed.
 
-The result names how the wait ended, how many checks it made and how long it took, followed by the last status result. A result longer than 8 KB keeps its first 2 KB and its last 6 KB, since the end of a job's output is where it says how it went. The ends are:
+The structured result reports the wait's stop reason in `state` and the provider outcome in `job_state` (`active`, `completed`, `failed`, `cancelled`, `timed_out` or `unknown`). Read separate provider results only after the wait reports `results_ready: true`, which requires confirmed completion and a satisfied wait condition. A validated v1 operation with status `failed` and an explicit `timeout` error kind or code reports `job_state: "timed_out"`. A successful status call can report job failure.
 
-- **No longer active**, **changed** or **matched**: the job is done or the condition was met.
+The top-level result includes the check count, elapsed seconds and the last status payload. When that payload exceeds 8 KB, `last_result` is null and `last_result_truncated` is true. `last_result_preview` keeps roughly the first 2 KB and last 6 KB. The stop reasons are:
+
+- **No longer active**, **changed** or **matched**: the observation stopped under the requested condition. A change, pointer match or loss of a recognizable active state can occur without confirmed completion.
 - **Not a job**: the first result named no job state. The agent is told to use `"changed"` or a pointer instead.
-- **Timed out**: the job is still running. The agent calls `wait_for` again, which costs one model request per wait instead of one per check, or sets a watch with `watch_job` and ends its turn. When the chat already has a watch on the same tool and arguments, the result names that watch and tells the agent to end its turn instead of offering a second watch (a script's `wait_for()` gets its `watch_id`).
+- **Timed out**: the wait window expired. The provider job may still be running. For a job last observed active, the agent can wait again or use `watch_job`. If a matching watch already exists, the report can include its `watch_id`.
 - **Failed**: a status call failed. The result is an error naming the check and the tool's error.
 - **Cancelled**: Stop was pressed. The wait ends at once, during a check or a sleep.
 
@@ -61,9 +63,9 @@ Call the watch from a person's chat after starting a job, then end the turn. Dur
 | `note` | Up to 500 characters shown with the terminal notice. |
 | `cancel` | A watch ID or `all` for the current chat. This cancels observation and leaves the underlying job running. |
 
-The daemon restores a durable watch using its original watch ID, job reference, deadline and session incarnation. A repeated registration of the same tool and reference returns the existing ID. The daemon rechecks the current capability, catalogue, permission policy, endpoint or install provenance, and tool schema before sending the stored reference. A missing or changed source ends the durable watch. Configurations with embedded authentication material and sources without a verifiable identity use process-local observation. A call that needs human approval or a matching tool hook cannot run in the background. Cold recovery uses the recorded provider and the matching extension in the saved roster. HTTP and the built-in transfer status can be loaded cold. A watcher for a local process or frontend extension waits for that extension to become available in the interactive chat, within the original deadline. Recovering a transfer watch does not start or resume the transfer itself.
+The daemon restores a durable watch using its original watch ID, job reference, deadline and session incarnation. A repeated registration of the same tool and reference returns the existing ID. The daemon rechecks the current capability, catalogue, permission policy, endpoint or install provenance, and tool schema before sending the stored reference. A missing or changed source ends the durable watch. Configurations with embedded authentication material and sources without a verifiable identity use process-local observation. A call that needs human approval or a matching tool hook cannot run in the background. Cold recovery uses the recorded provider and the matching extension in the saved roster. Eligible credential-free HTTPS sources and the built-in transfer status can be loaded cold. Local process and frontend sources use process-local observation. Recovering a transfer watch does not start or resume the transfer itself.
 
-The chat shows a queued notice, progress and a bounded terminal outcome. Progress and terminal notices are user-only and use stable message IDs. If delivery is interrupted, the daemon can replay the pending notice under its original ID so it appears once in chat history. A matching JSON value is shown as bounded data. Three consecutive check failures end the observation. The registered watch remains separate from the underlying job and its receipts.
+The chat shows a queued notice, progress and a bounded terminal outcome. Progress and terminal notices are user-only and use stable message IDs. If delivery is interrupted, the daemon can replay the pending notice under its original ID so it appears once in chat history. A matching JSON value is shown as bounded data. Three consecutive check failures end the observation. The registered watch observes the provider job. A pointer match, changed status or generic finished outcome can require further confirmation of provider success before reading results. Any result or receipt read uses the provider’s own tool.
 
 **Model continuation is best effort.** Once the terminal notice is durably visible, Biorouter can steer a running turn or start an idle turn. It retries a few times when a turn is closing. The continuation carries the watch ID, outcome, transcript notice ID, and sanitized bounded match data and note in an untrusted frame. Usage limits, authorization, a closing turn or a daemon interruption can leave the chat idle with the terminal notice available. Recovery replays the notice when needed. It never replays a model continuation or an underlying tool action.
 
@@ -77,21 +79,26 @@ The app or daemon is required for `watch_job`. A standalone CLI session can use 
 
 Two functions are available inside `execute_code`:
 
-- `wait_for({ tool, arguments, until, timeout_seconds, min_interval_seconds })` does the same wait from a script and returns `{ state, checks, elapsed_seconds, last_result }`, plus `earlier_output` when the status tool hands out output once. `state` is `finished`, `changed`, `matched`, `not_a_job` or `timed_out`. A failed check throws, like any failed tool call. `tool` must be one of the script's importable tools.
+- `wait_for({ tool, arguments, until, timeout_seconds, min_interval_seconds })` does the same wait from a script and returns `{ state, job_state, results_ready, checks, elapsed_seconds, last_result }`. It can also return the matched `value`, `earlier_output` for a tool that hands out output once, or `watch_id` on timeout. The script receives the full accepted `last_result` without the top-level preview. `state` is `finished`, `changed`, `matched`, `not_a_job` or `timed_out`. A failed check throws with a `wait_report` property whose `state` is `check_failed`. `tool` must be one of the script's importable tools.
 - `sleep(seconds)` pauses the script without spending tokens. One call may sleep at most 280 seconds.
 
 A script may spend at most 600 seconds in `sleep()` and `wait_for()` together. Past that, `sleep()` throws and says to record what the script has and continue with `code_execution__wait_for` or a new script. The `execute_code` description points longer jobs at `code_execution__watch_job`. Stop ends a sleeping or waiting script at once. While it sleeps or waits, a script hands back the tool-dispatch slot its `execute_code` call holds (the daemon runs at most eight tool calls at once, across every chat), so sleeping scripts never hold up other tool calls; it takes the slot back before it carries on.
 
 ```javascript
-import { submit_job, job_status } from "module_name";
+import { submit_job } from "module_name";
 const job = submit_job({ query: "..." });
 const done = wait_for({ tool: "module_name__job_status", arguments: { job_id: job.job_id } });
-record_result({ state: done.state, status: done.last_result });
+if (done.results_ready) {
+  record_result({ job_state: done.job_state, status: done.last_result });
+} else {
+  record_result({ state: done.state, job_state: done.job_state });
+}
 ```
 
 A background shell job is the exception to `job.job_id`: `shell({ command, background: true })` answers with text ("Started background job job-1. ..."), so the script takes the id from that text and waits on `developer__shell_status` with `{ job_id: "job-1" }`. The `execute_code` description says so, because a model that copied the object form passed an undefined id and got `not_a_job` (live check, 2026-11-12).
 
 ```javascript
+import { job_status } from "module_name";
 let status = job_status({ job_id: id });
 while (status.status === "running" || status.status === "queued") {
   sleep(30);
@@ -100,7 +107,7 @@ while (status.status === "running" || status.status === "queued") {
 record_result(status);
 ```
 
-The `execute_code` and `wait_for` tool descriptions say this plainly: every model request re-reads the whole conversation, so the agent waits inside one script or with `wait_for`, and never returns to the model just to check on a job.
+Use the host for repeated status checks. A bounded wait returns one report, and a detached watch polls after the turn ends. Its terminal notice can trigger a best-effort model continuation to handle the observed outcome.
 
 ## Pacing repeated status checks
 
