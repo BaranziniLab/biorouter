@@ -1,6 +1,52 @@
+use biorouter_sandbox::{AccessMode, BoundedFs};
 use lopdf::{content::Content as PdfContent, Document, Object};
 use rmcp::model::{Content, ErrorCode, ErrorData};
 use std::{fs, path::Path};
+
+/// The folder inside the cache that extracted images are saved to.
+const PDF_IMAGE_DIRECTORY: &str = "pdf_images";
+
+/// The longest part of an image file name a document may choose.
+const MAX_IMAGE_LABEL_CHARS: usize = 64;
+
+/// The image folder, held as a bounded directory anchored at the cache.
+///
+/// J-P02: the cache folder is opened without following a link at its own
+/// name, and the image folder is created and opened inside it the same way,
+/// so a link planted at either one is refused rather than followed, and every
+/// image is written through the folder's handle.
+fn image_cache(cache_dir: &Path) -> Result<BoundedFs, ErrorData> {
+    let failed = |e: std::io::Error| {
+        ErrorData::new(
+            ErrorCode::INTERNAL_ERROR,
+            format!("Failed to create image cache directory: {}", e),
+            None,
+        )
+    };
+    fs::create_dir_all(cache_dir).map_err(failed)?;
+    BoundedFs::open_anchored(cache_dir)
+        .and_then(|cache| cache.create_private_subdirectory(PDF_IMAGE_DIRECTORY))
+        .map_err(failed)
+}
+
+/// The file an image is saved as. The document names its own images, so only
+/// letters, digits, `-` and `_` of that name are kept: the result is one
+/// plain file name, never a path.
+fn image_file_name(page: u32, object: u32, name: &[u8], extension: &str) -> String {
+    let label: String = String::from_utf8_lossy(name)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(MAX_IMAGE_LABEL_CHARS)
+        .collect();
+    let label = if label.is_empty() { "image" } else { &label };
+    format!("page{page}_obj{object}_{label}{extension}")
+}
 
 /// Async wrapper: PDF parsing (lopdf load + full content-stream decode +
 /// image writes) is entirely synchronous CPU/IO work, so run it on a blocking
@@ -47,14 +93,7 @@ fn pdf_tool_blocking(
         "extract_text" => extract_text(&doc),
 
         "extract_images" => {
-            let cache_dir = cache_dir.join("pdf_images");
-            fs::create_dir_all(&cache_dir).map_err(|e| {
-                ErrorData::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    format!("Failed to create image cache directory: {}", e),
-                    None,
-                )
-            })?;
+            let images_dir = image_cache(cache_dir)?;
 
             let mut images = Vec::new();
             let mut image_count = 0;
@@ -235,21 +274,25 @@ fn pdf_tool_blocking(
 
                                     // Get the image data
                                     if let Ok(data) = stream.get_plain_content() {
-                                        let image_path = cache_dir.join(format!(
-                                            "page{}_obj{}_{}{}",
+                                        let file_name = image_file_name(
                                             page_num,
                                             xobject_id.0,
-                                            String::from_utf8_lossy(name),
-                                            extension
-                                        ));
-
-                                        fs::write(&image_path, &data).map_err(|e| {
-                                            ErrorData::new(
-                                                ErrorCode::INTERNAL_ERROR,
-                                                format!("Failed to write image: {}", e),
-                                                None,
-                                            )
-                                        })?;
+                                            name,
+                                            extension,
+                                        );
+                                        let image = images_dir
+                                            .bind(&file_name, AccessMode::Write)
+                                            .and_then(|image| {
+                                                image.atomic_write(&data).map(|()| image)
+                                            })
+                                            .map_err(|e| {
+                                                ErrorData::new(
+                                                    ErrorCode::INTERNAL_ERROR,
+                                                    format!("Failed to write image: {}", e),
+                                                    None,
+                                                )
+                                            })?;
+                                        let image_path = image.absolute_path();
 
                                         images.push(format!(
                                             "Saved image to: {} ({}x{}, {} bits per component)",
