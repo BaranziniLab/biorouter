@@ -2378,6 +2378,25 @@ impl ExtensionManager {
         }
     }
 
+    pub(crate) async fn pin_transfer_workspace(
+        &self,
+        session: &str,
+        workspace: &Path,
+    ) -> Option<biorouter_sandbox::bounded_fs::RootIdentity> {
+        let binding = self.working_dir.lock().await;
+        if binding.directory != workspace {
+            return None;
+        }
+        let filesystem = binding.filesystem.as_ref()?;
+        let identity = filesystem.identity();
+        crate::folder_access::FolderAccessManager::global().pin_workspace_handle(
+            session,
+            workspace,
+            Arc::clone(filesystem),
+        );
+        Some(identity)
+    }
+
     /// Resolve the working directory for an extension.
     /// Uses the session's trusted binding, initially the process directory and
     /// updated by `set_working_dir` before loading the session's extensions.

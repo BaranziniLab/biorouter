@@ -1206,17 +1206,49 @@ struct DiskAuthority {
 }
 
 impl DiskAuthority {
+    async fn admit_worker_workspace(
+        manager: &crate::agents::extension_manager::ExtensionManager,
+        binding: &TransferBinding,
+        incarnation: i64,
+        stop: &CancellationToken,
+    ) -> Result<(Self, biorouter_sandbox::bounded_fs::RootIdentity), Failure> {
+        let sessions = &manager.get_context().session_manager;
+        let workspace = bound_workspace(sessions, &binding.owner, incarnation).await?;
+        if stop.is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        let retained = manager
+            .pin_transfer_workspace(&binding.owner, &workspace)
+            .await
+            .ok_or(Failure::Admission)?;
+        let disk = Self::admit_workspace(sessions, binding, stop, workspace).await?;
+        let identity = disk.verify(&binding.owner)?;
+        if identity != retained {
+            return Err(Failure::Admission);
+        }
+        Ok((disk, identity))
+    }
+
     async fn admit(
         sessions: &crate::session::SessionManager,
         binding: &TransferBinding,
         stop: &CancellationToken,
     ) -> Result<Self, Failure> {
-        use biorouter_sandbox::AccessMode;
         let incarnation = binding
             .session_incarnation
             .parse::<i64>()
             .map_err(|_| Failure::Admission)?;
         let workspace = bound_workspace(sessions, &binding.owner, incarnation).await?;
+        Self::admit_workspace(sessions, binding, stop, workspace).await
+    }
+
+    async fn admit_workspace(
+        sessions: &crate::session::SessionManager,
+        binding: &TransferBinding,
+        stop: &CancellationToken,
+        workspace: std::path::PathBuf,
+    ) -> Result<Self, Failure> {
+        use biorouter_sandbox::AccessMode;
         let stage = workspace.join(format!(".biorouter-transfer-{}", binding.operation_id));
         let targets = vec![
             workspace.join(&binding.filename),
@@ -1349,8 +1381,14 @@ async fn run_transfer(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(spec.deadline_seconds);
     let control = TransferControl { stop, deadline };
     let run = async {
-        let disk = DiskAuthority::admit(sessions, binding, stop).await?;
-        let identity = disk.verify(&binding.owner)?;
+        caller.check_binding().await?;
+        let (disk, identity) = DiskAuthority::admit_worker_workspace(
+            &caller.manager,
+            binding,
+            caller.incarnation,
+            stop,
+        )
+        .await?;
         let root = (identity.device, identity.file, identity.created_nanos);
         if record.workspace_root.is_some_and(|old| old != root) {
             return Err(Failure::Admission);
@@ -1524,7 +1562,7 @@ mod tests {
         let workspace = tmp.path().join("workspace");
         std::fs::create_dir(&workspace).unwrap();
         let workspace = workspace.canonicalize().unwrap();
-        let sessions = SessionManager::new_ephemeral(tmp.path().join("database"));
+        let sessions = Arc::new(SessionManager::new_ephemeral(tmp.path().join("database")));
         let session = sessions
             .create_session(
                 workspace.clone(),
@@ -1538,15 +1576,23 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        crate::folder_access::FolderAccessManager::global()
-            .pin_workspace(&session.id, &workspace)
-            .unwrap();
+        let manager = crate::agents::extension_manager::ExtensionManager::new(
+            Arc::new(tokio::sync::Mutex::new(None)),
+            Arc::clone(&sessions),
+        );
         let spec = fixture();
         let binding = binding(&session.id, incarnation, &spec).unwrap();
         let stop = CancellationToken::new();
-        let disk = DiskAuthority::admit(&sessions, &binding, &stop)
-            .await
-            .unwrap();
+        manager.set_working_dir(tmp.path().to_owned()).await;
+        assert!(matches!(
+            DiskAuthority::admit_worker_workspace(&manager, &binding, incarnation, &stop).await,
+            Err(Failure::Admission)
+        ));
+        manager.set_working_dir(workspace.clone()).await;
+        let (disk, _) =
+            DiskAuthority::admit_worker_workspace(&manager, &binding, incarnation, &stop)
+                .await
+                .unwrap();
         let mut sink = sink::TransferSink::open_verified(
             &workspace,
             binding.clone(),
