@@ -705,7 +705,6 @@ pub async fn workflow_skill_instructions(
         let skill = skills
             .get(name)
             .ok_or_else(|| missing_workflow_skill(name))?;
-        SkillsClient::verified_shipped_assets(skill)?;
 
         if !rendered.is_empty() {
             rendered.push_str("\n\n");
@@ -1053,6 +1052,7 @@ pub struct SkillMetadata {
 #[derive(Debug, Clone)]
 pub struct Skill {
     pub metadata: SkillMetadata,
+    /// Parsed instructions, including the embedded references of an exact shipped copy.
     pub body: String,
     pub directory: PathBuf,
     pub supporting_files: Vec<PathBuf>,
@@ -1247,17 +1247,16 @@ impl SkillsClient {
                     Some(bundle) => root.join(bundle).join(name),
                     None => root.join(name),
                 };
-                skills.insert(
-                    metadata.name.clone(),
-                    Skill {
-                        metadata,
-                        body,
-                        directory,
-                        supporting_files: Vec::new(),
-                        bundle_name: bundle.map(str::to_string),
-                        source_root: root.clone(),
-                    },
-                );
+                let mut skill = Skill {
+                    metadata,
+                    body,
+                    directory,
+                    supporting_files: Vec::new(),
+                    bundle_name: bundle.map(str::to_string),
+                    source_root: root.clone(),
+                };
+                builtin_skill_assets::append_text(&mut skill, content);
+                skills.insert(skill.metadata.name.clone(), skill);
             }
         }
     }
@@ -1304,8 +1303,6 @@ impl SkillsClient {
                 wrote = true;
             }
         }
-
-        builtin_skill_assets::seed(skills_dir);
 
         if wrote || migrated {
             // ⚠ Not left to the mtime check. Creating `<bundle>/<child>/` bumps
@@ -1469,15 +1466,16 @@ impl SkillsClient {
             .to_path_buf();
 
         let supporting_files = Self::find_supporting_files(&directory, path)?;
-
-        Ok(Skill {
+        let mut skill = Skill {
             metadata,
             body,
             directory,
             supporting_files,
             bundle_name,
             source_root: source_root.to_path_buf(),
-        })
+        };
+        builtin_skill_assets::append_text(&mut skill, &content);
+        Ok(skill)
     }
 
     /// Parse a SKILL.md: YAML frontmatter (with a line-based fallback for
@@ -1531,28 +1529,6 @@ impl SkillsClient {
             }),
             _ => Err(anyhow::anyhow!("Invalid frontmatter format")),
         }
-    }
-
-    fn verified_shipped_assets(skill: &Skill) -> Result<Option<Vec<PathBuf>>> {
-        if skill.source_root != skills_root(&Paths::config_dir()) {
-            return Ok(None);
-        }
-        builtin_skill_assets::verify(
-            &skill.source_root,
-            &skill.directory,
-            skill.bundle_name.as_deref(),
-            &skill.metadata.name,
-        )
-    }
-
-    fn checked_supporting_files(skill: &Skill) -> Result<Vec<PathBuf>> {
-        let mut files = skill.supporting_files.clone();
-        if let Some(verified) = Self::verified_shipped_assets(skill)? {
-            let managed_dir = skill.directory.join(builtin_skill_assets::DIRECTORY);
-            files.retain(|path| !path.starts_with(&managed_dir));
-            files.extend(verified);
-        }
-        Ok(files)
     }
 
     fn find_supporting_files(directory: &Path, skill_file: &Path) -> Result<Vec<PathBuf>> {
@@ -2698,16 +2674,13 @@ impl SkillsClient {
             ));
         }
 
-        let supporting_files = Self::checked_supporting_files(skill).map_err(|error| {
-            format!("Could not verify supporting files for '{skill_name}': {error}")
-        })?;
-        if !supporting_files.is_empty() {
+        if !skill.supporting_files.is_empty() {
             response.push_str(&format!(
                 "## Supporting Files\n\nSkill directory: {}\n\n",
                 skill.directory.display()
             ));
             response.push_str("The following supporting files are available:\n");
-            for file in &supporting_files {
+            for file in &skill.supporting_files {
                 if let Ok(relative) = file.strip_prefix(&skill.directory) {
                     response.push_str(&format!("- {}\n", relative.display()));
                 }
@@ -7067,6 +7040,95 @@ Working dir biorouter content
             .iter()
             .filter_map(|c| c.as_text().map(|t| t.text.clone()))
             .collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn shipped_supporting_text_is_delivered_by_both_load_paths() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        let name = "develop-biorouter-skill";
+        let directory = root.join(name);
+        let legacy = directory.join(".biorouter-shipped");
+        let legacy_file = legacy.join("my-reference.md");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(&legacy_file, "Previous checklist.").unwrap();
+        fs::write(directory.join("local-notes.md"), "Local notes.").unwrap();
+
+        let manager = Arc::new(SessionManager::new(temp.path().join("sessions")));
+        let client = SkillsClient::new(PlatformExtensionContext {
+            extension_manager: None,
+            session_manager: Arc::clone(&manager),
+        })
+        .unwrap();
+        let arguments = serde_json::json!({"name": name}).as_object().cloned();
+        let over = crate::agents::session_skills::SessionSkillOverride::default();
+        let loaded = client
+            .handle_load_skill(arguments.clone(), &over)
+            .await
+            .unwrap();
+        let text = content_text(&loaded);
+        assert!(text.contains("# Supporting files checklist"));
+        assert!(text.contains("- local-notes.md"));
+        assert!(text.contains("- .biorouter-shipped"));
+        assert!(text.contains("my-reference.md"));
+        assert!(!text.contains("Previous checklist."));
+
+        let session = manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "shipped supporting text".into(),
+                crate::session::SessionType::Scheduled,
+            )
+            .await
+            .unwrap();
+        let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
+            .await
+            .unwrap();
+        assert!(workflow.contains("# Supporting files checklist"));
+        assert!(!workflow.contains(".biorouter-shipped"));
+        assert!(!workflow.contains("Previous checklist."));
+        assert_eq!(
+            fs::read_to_string(legacy_file).unwrap(),
+            "Previous checklist."
+        );
+
+        let skill_file = directory.join("SKILL.md");
+        let shipped_source = fs::read_to_string(&skill_file).unwrap();
+        let edited_source =
+            shipped_source.replacen("description:", "license-note: local\ndescription:", 1);
+        assert_ne!(edited_source, shipped_source);
+        fs::write(&skill_file, edited_source).unwrap();
+        skill_catalog::refresh();
+
+        let loaded = client
+            .handle_load_skill(arguments.clone(), &over)
+            .await
+            .unwrap();
+        let text = content_text(&loaded);
+        assert!(text.contains("my-reference.md"));
+        assert!(!text.contains("# Supporting files checklist"));
+        let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
+            .await
+            .unwrap();
+        assert!(!workflow.contains("# Supporting files checklist"));
+
+        let user_root = temp.path().join("user-skills");
+        write_plain_skill(&user_root, name, name, "Custom skill.");
+        let custom_legacy = user_root.join(name).join(".biorouter-shipped");
+        fs::create_dir(&custom_legacy).unwrap();
+        fs::write(custom_legacy.join("reference.md"), "Custom reference.").unwrap();
+        let custom = client_over_tree(&user_root, manager);
+        let loaded = custom.handle_load_skill(arguments, &over).await.unwrap();
+        let text = content_text(&loaded);
+        assert!(text.contains("Custom skill."));
+        assert!(text.contains(".biorouter-shipped"));
+        assert!(text.contains("reference.md"));
+        assert!(!text.contains("# Supporting files checklist"));
+        skill_catalog::invalidate();
     }
 
     /// Loading the old name returns the replacement's instructions, behind
