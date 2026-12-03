@@ -1,6 +1,7 @@
 const REQUEST = 'biorouter-preview-read-rendered';
 const REPLY = 'biorouter-preview-rendered-text';
 const MAX_TEXT_CHARS = 16_000; // Even six JSON bytes per character fit the workspace frame.
+const MAX_LAYOUT_RETRY_FRAMES = 4;
 const MAX_FALLBACK_NODES = 4_096;
 const MAX_FALLBACK_TEXT_UNITS = MAX_TEXT_CHARS * 2;
 const MAX_LAYOUT_PIXELS = 1_000_000;
@@ -115,17 +116,28 @@ export function renderedHtmlInstall(documentId: string): string {
     };
     window.addEventListener('message', (event) => {
       const request = event.data;
-      if (event.source !== host || request?.type !== '${REQUEST}' ||
-          (location.protocol !== 'about:' || location.pathname !== 'srcdoc') || document.readyState !== 'complete') return;
-      const root = document.documentElement;
-      const scroller = document.scrollingElement || root;
+      if (event.source !== host || request?.type !== '${REQUEST}') return;
       const limit = Math.min(${MAX_TEXT_CHARS}, Math.max(0, request.maxChars | 0));
-      const { text, truncated } = readText(limit);
-      const sizes = [root.clientWidth, root.clientHeight, scroller.scrollWidth, scroller.scrollHeight]
-        .map((size) => Math.min(size, ${MAX_LAYOUT_PIXELS}));
       const prefix = '${REPLY}:' + request.requestId + ':' + ${JSON.stringify(documentId)} + ':';
-      const layout = [truncated ? 1 : 0, ...sizes].join(',');
-      send(prefix + layout + '\\n' + text, '*');
+      const replyWhenLaidOut = (framesLeft) => {
+        if (location.protocol !== 'about:' || location.pathname !== 'srcdoc' ||
+            document.readyState !== 'complete') return;
+        const root = document.documentElement;
+        const viewportWidth = root.clientWidth;
+        const viewportHeight = root.clientHeight;
+        // The opaque srcdoc can finish loading before Chromium establishes its viewport.
+        if (viewportWidth <= 0 || viewportHeight <= 0) {
+          if (framesLeft > 0) requestAnimationFrame(() => replyWhenLaidOut(framesLeft - 1));
+          return;
+        }
+        const scroller = document.scrollingElement || root;
+        const { text, truncated } = readText(limit);
+        const sizes = [viewportWidth, viewportHeight, scroller.scrollWidth, scroller.scrollHeight]
+          .map((size) => Math.min(size, ${MAX_LAYOUT_PIXELS}));
+        const layout = [truncated ? 1 : 0, ...sizes].join(',');
+        send(prefix + layout + '\\n' + text, '*');
+      };
+      replyWhenLaidOut(${MAX_LAYOUT_RETRY_FRAMES});
     });
   })()`;
 }
@@ -151,6 +163,7 @@ function parseSnapshot(
   const pixels = sizes.map(Number);
   if (pixels.some((value) => value > MAX_LAYOUT_PIXELS)) return null;
   const [viewportWidth, viewportHeight, scrollWidth, scrollHeight] = pixels;
+  if (viewportWidth === 0 || viewportHeight === 0) return null;
   return {
     text: reply.slice(layoutEnd + 1).replace(/\p{Cs}/gu, '\uFFFD'),
     truncated: truncated === '1',

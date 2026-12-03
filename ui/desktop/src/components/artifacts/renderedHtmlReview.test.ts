@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   markRenderedHtmlLoaded,
   registerRenderedHtmlFrame,
+  renderedHtmlInstall,
   requestRenderedHtml,
 } from './renderedHtmlReview';
 
@@ -53,6 +54,7 @@ describe('rendered HTML frame review', () => {
     send({ data: `${prefix}${line},9\nextra` });
     send({ data: `${prefix}${line.replace('1000000', '1000001')}\nrange` });
     send({ data: `${prefix}${line}\r\nextra` });
+    send({ data: `${prefix}0,0,0,0,0\n` });
     send();
 
     await expect(request.result).resolves.toEqual({
@@ -65,6 +67,67 @@ describe('rendered HTML frame review', () => {
         scrollHeight: 300,
       },
     });
+  });
+
+  it('waits for usable viewport layout before reading text', () => {
+    const callbacks: (() => void)[] = [];
+    let width = 0;
+    let receive: (event: { source: unknown; data: unknown }) => void = () => {};
+    const host = { postMessage: vi.fn() };
+    const root = {
+      get clientWidth() {
+        return width;
+      },
+      clientHeight: 200,
+      scrollWidth: 300,
+      scrollHeight: 200,
+    };
+    const innerText = vi.fn(() => 'Visible report');
+    const body = {
+      getClientRects: () => [{}],
+      get innerText() {
+        return innerText();
+      },
+    };
+    const install = new Function(
+      'window',
+      'document',
+      'location',
+      'requestAnimationFrame',
+      'getComputedStyle',
+      renderedHtmlInstall('test-document')
+    );
+    install(
+      {
+        parent: host,
+        addEventListener: (_type: string, listener: typeof receive) => {
+          receive = listener;
+        },
+      },
+      { readyState: 'complete', documentElement: root, body },
+      { protocol: 'about:', pathname: 'srcdoc' },
+      (callback: () => void) => callbacks.push(callback),
+      () => ({ display: 'block', visibility: 'visible', contentVisibility: 'visible' })
+    );
+
+    receive({
+      source: host,
+      data: { type: 'biorouter-preview-read-rendered', requestId: 'test', maxChars: 100 },
+    });
+    expect(callbacks).toHaveLength(1);
+    callbacks.shift()?.();
+    expect(callbacks).toHaveLength(1);
+    expect(innerText).not.toHaveBeenCalled();
+    expect(host.postMessage).not.toHaveBeenCalled();
+
+    width = 300;
+    callbacks.shift()?.();
+    expect(callbacks).toHaveLength(0);
+    expect(innerText).toHaveBeenCalledOnce();
+    expect(host.postMessage).toHaveBeenCalledWith(
+      'biorouter-preview-rendered-text:test:test-document:0,300,200,300,200\nVisible report',
+      '*'
+    );
   });
 
   it('requires the exact revision and discards a reply across a frame reload', async () => {
