@@ -1,6 +1,8 @@
+use super::{XlsxOperation, XlsxToolParams};
 use anyhow::{Context, Result};
+use rmcp::model::{Content, ErrorCode, ErrorData};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{io::Cursor, path::Path};
 use umya_spreadsheet::{Spreadsheet, Worksheet};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -38,6 +40,12 @@ impl XlsxTool {
         Ok(Self { workbook })
     }
 
+    pub(super) fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        let workbook = umya_spreadsheet::reader::xlsx::read_reader(Cursor::new(bytes), true)
+            .context("Failed to read Excel file")?;
+        Ok(Self { workbook })
+    }
+
     pub fn list_worksheets(&self) -> Result<Vec<WorksheetInfo>> {
         let mut worksheets = Vec::new();
         for (index, worksheet) in self.workbook.get_sheet_collection().iter().enumerate() {
@@ -63,6 +71,13 @@ impl XlsxTool {
             .get_sheet_collection()
             .get(index)
             .context("Worksheet index out of bounds")
+    }
+
+    fn select_worksheet(&self, name: Option<&str>) -> Result<&Worksheet> {
+        match name {
+            Some(name) => self.get_worksheet_by_name(name),
+            None => self.get_worksheet_by_index(0),
+        }
     }
 
     fn get_worksheet_dimensions(&self, worksheet: &Worksheet) -> Result<(usize, usize)> {
@@ -205,6 +220,88 @@ impl XlsxTool {
     }
 }
 
+pub(super) fn read_operation(
+    params: &XlsxToolParams,
+    load: impl FnOnce() -> Result<XlsxTool>,
+) -> Result<Vec<Content>, ErrorData> {
+    let internal_error =
+        |error: anyhow::Error| ErrorData::new(ErrorCode::INTERNAL_ERROR, error.to_string(), None);
+    let missing = |parameter| {
+        ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            format!("Missing '{parameter}' parameter"),
+            None,
+        )
+    };
+    let load = || load().map_err(internal_error);
+    let output = match params.operation {
+        XlsxOperation::ListWorksheets => {
+            let worksheets = load()?.list_worksheets().map_err(internal_error)?;
+            format!("{worksheets:#?}")
+        }
+        XlsxOperation::GetColumns => {
+            let xlsx = load()?;
+            let columns = xlsx
+                .get_column_names(
+                    xlsx.select_worksheet(params.worksheet.as_deref())
+                        .map_err(internal_error)?,
+                )
+                .map_err(internal_error)?;
+            format!("{columns:#?}")
+        }
+        XlsxOperation::GetRange => {
+            let range = params.range.as_deref().ok_or_else(|| missing("range"))?;
+            let xlsx = load()?;
+            let range = xlsx
+                .get_range(
+                    xlsx.select_worksheet(params.worksheet.as_deref())
+                        .map_err(internal_error)?,
+                    range,
+                )
+                .map_err(internal_error)?;
+            format!("{range:#?}")
+        }
+        XlsxOperation::FindText => {
+            let search = params
+                .search_text
+                .as_deref()
+                .ok_or_else(|| missing("search_text"))?;
+            let xlsx = load()?;
+            let matches = xlsx
+                .find_in_worksheet(
+                    xlsx.select_worksheet(params.worksheet.as_deref())
+                        .map_err(internal_error)?,
+                    search,
+                    params.case_sensitive,
+                )
+                .map_err(internal_error)?;
+            format!("Found matches at: {matches:#?}")
+        }
+        XlsxOperation::GetCell => {
+            let row = params.row.ok_or_else(|| missing("row"))?;
+            let col = params.col.ok_or_else(|| missing("col"))?;
+            let xlsx = load()?;
+            let cell = xlsx
+                .get_cell_value(
+                    xlsx.select_worksheet(params.worksheet.as_deref())
+                        .map_err(internal_error)?,
+                    row as u32,
+                    col as u32,
+                )
+                .map_err(internal_error)?;
+            format!("{cell:#?}")
+        }
+        XlsxOperation::UpdateCell | XlsxOperation::Save => {
+            return Err(ErrorData::new(
+                ErrorCode::INVALID_PARAMS,
+                "Expected an XLSX read operation",
+                None,
+            ));
+        }
+    };
+    Ok(vec![Content::text(output)])
+}
+
 fn parse_range(range: &str) -> Result<(u32, u32, u32, u32)> {
     // Handle ranges like "A1:B10" and return (start_row, start_col, end_row, end_col)
     let parts: Vec<&str> = range.split(':').collect();
@@ -268,6 +365,14 @@ mod tests {
             .join("tests")
             .join("data")
             .join("FinancialSample.xlsx")
+    }
+
+    #[test]
+    fn workbook_snapshot_rejects_a_pdf() {
+        let error = XlsxTool::from_bytes(include_bytes!("tests/data/test.pdf"))
+            .err()
+            .expect("a PDF is not an XLSX workbook");
+        assert_eq!(error.to_string(), "Failed to read Excel file");
     }
 
     #[test]

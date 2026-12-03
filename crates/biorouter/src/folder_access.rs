@@ -1008,7 +1008,10 @@ impl FolderAccessManager {
         );
         let exact_document_read = matches!(
             (tool_name, actual_plan.requests.as_slice()),
-            ("webdocuments__docx_tool" | "webdocuments__pdf_tool", [request])
+            (
+                "webdocuments__docx_tool" | "webdocuments__pdf_tool" | "webdocuments__xlsx_tool",
+                [request],
+            )
                 if request.access == AccessMode::Read && !request.recursive
         );
         let mut exact_read_authority = None;

@@ -629,15 +629,31 @@ mod workspace_file_authority_tests {
             bundled: None,
             available_tools: vec![],
         };
-        for (tool, prefixed_name, relative_path) in [
-            ("docx_tool", "webdocuments__docx_tool", "report.docx"),
-            ("pdf_tool", "webdocuments__pdf_tool", "report.pdf"),
+        for (tool, prefixed_name, relative_path, operation) in [
+            (
+                "docx_tool",
+                "webdocuments__docx_tool",
+                "report.docx",
+                "extract_text",
+            ),
+            (
+                "pdf_tool",
+                "webdocuments__pdf_tool",
+                "report.pdf",
+                "extract_text",
+            ),
+            (
+                "xlsx_tool",
+                "webdocuments__xlsx_tool",
+                "report.xlsx",
+                "list_worksheets",
+            ),
         ] {
             let document = workspace.join(relative_path);
             std::fs::write(&document, b"ordinary document fixture").unwrap();
             let call = CallToolRequestParams {
                 name: prefixed_name.into(),
-                arguments: serde_json::json!({"operation":"extract_text","path":relative_path})
+                arguments: serde_json::json!({"operation":operation,"path":relative_path})
                     .as_object()
                     .cloned(),
                 meta: None,
@@ -5161,7 +5177,9 @@ impl ExtensionManager {
         let brokered_document_read = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "webdocuments")
             && matches!(
                 (document, tool_name),
-                (Some(DocumentTool::Docx), "docx_tool") | (Some(DocumentTool::Pdf), "pdf_tool")
+                (Some(DocumentTool::Docx), "docx_tool")
+                    | (Some(DocumentTool::Pdf), "pdf_tool")
+                    | (Some(DocumentTool::Xlsx), "xlsx_tool")
             )
             && document.and_then(|tool| tool.access(call.arguments.as_ref()))
                 == Some(DocumentAccess::Read);
