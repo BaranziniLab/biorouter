@@ -162,7 +162,19 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
         ),
         builtin!(autovisualiser, AutoVisualiserRouter),
         builtin!(computercontroller, ComputerControllerServer),
-        builtin!(webdocuments, WebDocumentsServer),
+        (
+            "webdocuments",
+            BuiltinDef {
+                name: "webdocuments",
+                spawn_server: |reader, writer, _| {
+                    spawn_and_serve(
+                        "webdocuments",
+                        WebDocumentsServer::new_app_brokered(),
+                        (reader, writer),
+                    );
+                },
+            },
+        ),
         (
             "memory",
             BuiltinDef {

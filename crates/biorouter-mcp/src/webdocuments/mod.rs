@@ -1,10 +1,12 @@
 use crate::safe_fetch::{FetchError, FetchRefused, SafeFetch};
+use crate::secret_guard::SecretGuard;
+use biorouter_sandbox::bounded_fs::authorized_exact_read;
 use reqwest::Url;
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
         AnnotateAble, CallToolResult, Content, ErrorCode, ErrorData, Implementation,
-        ListResourcesResult, PaginatedRequestParams, RawResource, ReadResourceRequestParams,
+        ListResourcesResult, Meta, PaginatedRequestParams, RawResource, ReadResourceRequestParams,
         ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerInfo,
     },
     schemars::JsonSchema,
@@ -342,10 +344,17 @@ impl DocumentTool {
     }
 }
 
+#[derive(Clone, Copy)]
+enum DocxReadMode {
+    Standalone,
+    AppBrokered,
+}
+
 /// Web & Documents MCP Server using official RMCP SDK
 #[derive(Clone)]
 pub struct WebDocumentsServer {
     tool_router: ToolRouter<Self>,
+    docx_read_mode: DocxReadMode,
     cache_dir: PathBuf,
     active_resources: Arc<Mutex<HashMap<String, ResourceContents>>>,
     /// Built on first use. It reaches public internet addresses only
@@ -353,6 +362,41 @@ pub struct WebDocumentsServer {
     http_client: Arc<Mutex<Option<SafeFetch>>>,
     web_scrape_timeout: std::time::Duration,
     instructions: String,
+}
+
+fn extract_authorized_docx(meta: &Meta) -> Result<Vec<Content>, ErrorData> {
+    let authorization_required = || {
+        crate::file_access::file_error("Folder authorization is required to read this DOCX file")
+    };
+    let field = |key: &str| {
+        meta.0
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(authorization_required)
+    };
+    let token = field("biorouter-file-access-token")?;
+    let session = field("biorouter-session-id")?;
+    let action = field("biorouter-file-access-action")?;
+    let bound =
+        authorized_exact_read(token, session, action).map_err(|_| authorization_required())?;
+    let path = bound.absolute_path();
+    if crate::memory::is_in_global_memory_store(&path) {
+        return Err(crate::file_access::file_error(
+            crate::memory::global_memory_store_refusal(&path),
+        ));
+    }
+    if SecretGuard::for_bounded_path(&bound)
+        .map_err(crate::file_access::file_error)?
+        .is_denied(&path)
+    {
+        return Err(crate::file_access::file_error(
+            "Access is restricted by secret-file policy",
+        ));
+    }
+    let bytes = bound.read().map_err(crate::file_access::file_error)?;
+    let result = docx_tool::extract_text_from_bytes(&bytes, &path.to_string_lossy());
+    authorized_exact_read(token, session, action).map_err(|_| authorization_required())?;
+    result
 }
 
 static WEB_SCRAPE_CLIENT_BUILD_LOCK: Mutex<()> = Mutex::new(());
@@ -366,12 +410,21 @@ impl Default for WebDocumentsServer {
 #[tool_router(router = tool_router)]
 impl WebDocumentsServer {
     pub fn new() -> Self {
+        Self::with_docx_read_mode(DocxReadMode::Standalone)
+    }
+
+    pub(crate) fn new_app_brokered() -> Self {
+        Self::with_docx_read_mode(DocxReadMode::AppBrokered)
+    }
+
+    fn with_docx_read_mode(docx_read_mode: DocxReadMode) -> Self {
         let cache_dir = crate::paths::platform_dirs()
             .map(|dirs| dirs.cache.join("computer_controller"))
             .unwrap_or_else(|_| std::env::temp_dir().join("biorouter-webdocuments"));
         let _ = fs::create_dir_all(&cache_dir);
         Self {
             tool_router: Self::tool_router(),
+            docx_read_mode,
             cache_dir,
             active_resources: Arc::new(Mutex::new(HashMap::new())),
             http_client: Arc::new(Mutex::new(None)),
@@ -821,11 +874,32 @@ impl WebDocumentsServer {
             Use this when there is a .docx file that needs to be processed or created.
         "
     )]
+    async fn docx_tool_with_context(
+        &self,
+        params: Parameters<DocxToolParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch_docx(params.0, &context.meta).await
+    }
+
     pub async fn docx_tool(
         &self,
         params: Parameters<DocxToolParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let params = params.0;
+        self.dispatch_docx(params.0, &Meta::new()).await
+    }
+
+    async fn dispatch_docx(
+        &self,
+        params: DocxToolParams,
+        meta: &Meta,
+    ) -> Result<CallToolResult, ErrorData> {
+        if matches!(self.docx_read_mode, DocxReadMode::AppBrokered)
+            && matches!(params.operation, DocxOperation::ExtractText)
+        {
+            return extract_authorized_docx(meta).map(CallToolResult::success);
+        }
+
         let path = &params.path;
         let operation = params.operation;
 
@@ -1104,6 +1178,114 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[tokio::test]
+    async fn builtin_docx_extract_requires_live_exact_read_authority() {
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::{
+            model::{
+                CallToolRequest, CallToolRequestParams, ClientRequest, Extensions, ServerResult,
+            },
+            ServiceExt,
+        };
+
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let path = directory.join("report.docx");
+        let file = fs::File::create(&path).unwrap();
+        docx_rs::Docx::new()
+            .add_paragraph(
+                docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text("Report")),
+            )
+            .build()
+            .pack(file)
+            .unwrap();
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        (crate::BUILTIN_EXTENSIONS["webdocuments"].spawn_server)(
+            server_read,
+            server_write,
+            Some(directory.clone()),
+        );
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        let request = |meta: Option<Meta>| {
+            let mut extensions = Extensions::default();
+            if let Some(meta) = meta {
+                extensions.insert(meta);
+            }
+            ClientRequest::CallToolRequest(CallToolRequest {
+                method: Default::default(),
+                params: CallToolRequestParams {
+                    meta: None,
+                    name: "docx_tool".into(),
+                    arguments: serde_json::json!({"path": path, "operation": "extract_text"})
+                        .as_object()
+                        .cloned(),
+                    task: None,
+                },
+                extensions,
+            })
+        };
+        let without_grant = client.send_request(request(None)).await.unwrap_err();
+        assert!(without_grant.to_string().contains("Folder authorization"));
+
+        let grant = RootGrant::new(
+            Arc::new(BoundedFs::open(&directory).unwrap()),
+            AccessMode::Read,
+        );
+        let authority =
+            DispatchAuthority::register_exact_read("chat", "request", &grant, &path).unwrap();
+        let metadata = |action: &str, token: &str| {
+            let mut meta = Meta::new();
+            for (key, value) in [
+                ("biorouter-file-access-token", token),
+                ("biorouter-session-id", "chat"),
+                ("biorouter-file-access-action", action),
+            ] {
+                meta.0.insert(key.to_owned(), value.into());
+            }
+            meta
+        };
+        let wrong_action = client
+            .send_request(request(Some(metadata("other action", authority.token()))))
+            .await
+            .unwrap_err();
+        assert!(wrong_action.to_string().contains("Folder authorization"));
+
+        let meta = metadata("request", authority.token());
+        let allowed = client
+            .send_request(request(Some(meta.clone())))
+            .await
+            .unwrap();
+        let ServerResult::CallToolResult(allowed) = allowed else {
+            panic!("expected DOCX extraction tool result");
+        };
+        assert!(text_of(&allowed).contains("Report"));
+
+        grant.revoke();
+        let revoked = client
+            .send_request(request(Some(meta.clone())))
+            .await
+            .unwrap_err();
+        assert!(revoked.to_string().contains("Folder authorization"));
+
+        drop(authority);
+        let expired = client.send_request(request(Some(meta))).await.unwrap_err();
+        assert!(expired.to_string().contains("Folder authorization"));
+
+        client.cancel().await.unwrap();
+        let standalone = WebDocumentsServer::new()
+            .docx_tool(Parameters(DocxToolParams {
+                path: path.to_string_lossy().into_owned(),
+                operation: DocxOperation::ExtractText,
+                content: None,
+                params: None,
+            }))
+            .await
+            .unwrap();
+        assert!(text_of(&standalone).contains("Report"));
     }
 
     #[tokio::test]

@@ -611,6 +611,59 @@ mod workspace_file_authority_tests {
         crate::folder_access::FolderAccessManager::global().end_session(&session);
     }
 
+    #[tokio::test]
+    async fn bundled_docx_extract_admits_one_relative_read_target() {
+        use biorouter_sandbox::bounded_fs::authorized_exact_read;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let workspace = directory.join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let document = workspace.join("report.docx");
+        std::fs::write(&document, b"ordinary document fixture").unwrap();
+        let manager = ExtensionManager::new_without_provider(directory.join("state"));
+        manager.set_working_dir(workspace).await;
+        let config = ExtensionConfig::Builtin {
+            name: "webdocuments".to_owned(),
+            description: String::new(),
+            display_name: None,
+            timeout: None,
+            bundled: None,
+            available_tools: vec![],
+        };
+        let call = CallToolRequestParams {
+            name: "webdocuments__docx_tool".into(),
+            arguments: serde_json::json!({"operation":"extract_text","path":"report.docx"})
+                .as_object()
+                .cloned(),
+            meta: None,
+            task: None,
+        };
+        let session = uuid::Uuid::new_v4().to_string();
+        let admission = crate::user_surface::without_human_surface(manager.admit_file_access(
+            &session,
+            "webdocuments__docx_tool",
+            "docx_tool",
+            &config,
+            &call,
+            &CancellationToken::new(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+
+        let token = admission.authority.token();
+        let action = &admission.action_id;
+        let read = authorized_exact_read(token, &session, action).unwrap();
+        assert_eq!(read.absolute_path(), document);
+        assert_eq!(read.read().unwrap(), b"ordinary document fixture");
+        assert!(authorized_path(token, &session, action, &document, AccessMode::Read).is_err());
+        assert!(read.atomic_write(b"no write access").is_err());
+
+        crate::folder_access::FolderAccessManager::global().end_session(&session);
+        assert!(read.read().is_err());
+    }
+
     /// H-1, wired: the dispatch path reads the chat's tree, so a subagent's
     /// file call is covered by the "Allow for this session" a person gave in
     /// its parent (the tree logic itself is pinned in `folder_access`).
@@ -5097,7 +5150,14 @@ impl ExtensionManager {
         call: &CallToolRequestParams,
         cancel: &CancellationToken,
     ) -> Result<Option<crate::folder_access::FileAdmission>> {
-        if !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
+        use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
+
+        let brokered_docx_read = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "webdocuments")
+            && prefixed_name == "webdocuments__docx_tool"
+            && tool_name == "docx_tool"
+            && DocumentTool::Docx.access(call.arguments.as_ref()) == Some(DocumentAccess::Read);
+        if !brokered_docx_read
+            && !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
         {
             return Ok(None);
         }
@@ -5106,7 +5166,12 @@ impl ExtensionManager {
             (binding.directory.clone(), binding.filesystem.clone())
         };
         let arguments = serde_json::Value::Object(call.arguments.clone().unwrap_or_default());
-        let Some(plan) = biorouter_mcp::file_access_plan(tool_name, &arguments, &cwd)? else {
+        let planner_name = if brokered_docx_read {
+            prefixed_name
+        } else {
+            tool_name
+        };
+        let Some(plan) = biorouter_mcp::file_access_plan(planner_name, &arguments, &cwd)? else {
             return Ok(None);
         };
         let permissions = crate::config::permission::PermissionManager::instance();

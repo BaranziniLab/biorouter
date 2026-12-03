@@ -1006,6 +1006,12 @@ impl FolderAccessManager {
             !cancel.is_cancelled(),
             "Folder operation was cancelled before dispatch"
         );
+        let exact_docx_read = matches!(
+            (tool_name, actual_plan.requests.as_slice()),
+            ("webdocuments__docx_tool", [request])
+                if request.access == AccessMode::Read && !request.recursive
+        );
+        let mut exact_read_authority = None;
         for request in &actual_plan.requests {
             let root = roots
                 .iter()
@@ -1019,10 +1025,21 @@ impl FolderAccessManager {
                         "Authorization was revoked.",
                     )
                 })?;
-            root.filesystem().bind(&request.path, request.access)?;
+            if exact_docx_read {
+                exact_read_authority = Some(DispatchAuthority::register_exact_read(
+                    session_id,
+                    &action_id,
+                    root,
+                    &request.path,
+                )?);
+            } else {
+                root.filesystem().bind(&request.path, request.access)?;
+            }
         }
-        let authority =
-            DispatchAuthority::register_aliases(session_id, &action_id, roots, aliases)?;
+        let authority = match exact_read_authority {
+            Some(authority) => authority,
+            None => DispatchAuthority::register_aliases(session_id, &action_id, roots, aliases)?,
+        };
         Ok(FileAdmission {
             authority,
             action_id,
