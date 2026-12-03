@@ -38,7 +38,7 @@ describe('rendered HTML frame review', () => {
     const prefix = `biorouter-preview-rendered-text:${requestId}:current-document:`;
     const line = '1,200,100,1000000,300';
     const reply = `${prefix}${line}\nvisib`;
-    const send = (event: MessageEventInit = {}) =>
+    const send = (event: ConstructorParameters<typeof MessageEvent>[1] = {}) =>
       window.dispatchEvent(
         new MessageEvent('message', { source, origin: 'null', data: reply, ...event })
       );
