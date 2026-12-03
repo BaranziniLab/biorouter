@@ -106,18 +106,19 @@
       "id": "bioroffice",
       "name": "BiorOffice",
       "organization": "BaranziniLab · UCSF",
-      "version": "v1.1.4",
-      "description": "Create, read, and edit Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Handles headings, tables, charts, and 150+ Excel functions with live formula evaluation. Built on the open-source OfficeCLI engine, so no Microsoft Office install is needed. Ships four bundled skills for the office suite, Word, Excel, and PowerPoint.",
+      "version": "v1.2.0",
+      "description": "Create, read, and edit local Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Supports headings, tables, charts, and Excel formula evaluation. Includes guides for the office suite, Word, fillable Word forms, Excel, and PowerPoint.",
       "tags": [
         "MCP",
         "Office",
         "Documents",
         "Word",
+        "Word Forms",
         "Excel",
         "PowerPoint"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-office",
-      "download": "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.1.4/bioroffice.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.2.0/bioroffice.brxt",
       "filename": "bioroffice.brxt",
       "license": "Apache-2.0",
       "privacy": "public"

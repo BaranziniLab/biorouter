@@ -560,9 +560,10 @@
           "credit": "OfficeCLI (iOfficeAI)",
           "people": [],
           "use": [
-            "bundled"
+            "bundled",
+            "text"
           ],
-          "what": "source vendored under officecli/ unmodified (BiorOffice v1.1.0 against OfficeCLI v1.0.163 at fecece3: 1220 of 1220 files identical), and the macOS arm64 binary bundled, with its LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt",
+          "what": "BiorOffice runs the pinned OfficeCLI engine. The macOS arm64 binary ships with its LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt. The OfficeCLI NOTICE credits goworm as creator and maintainer. The four adapted guides draw from the pinned OfficeCLI DOCX, Word Form, XLSX and PPTX guides.",
           "owner": "external",
           "via": []
         }
@@ -586,7 +587,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-office/blob/v1.1.4/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-office/blob/v1.2.0/NOTICE",
       "record": null
     },
     "benchlingagent": {

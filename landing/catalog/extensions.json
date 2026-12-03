@@ -1217,17 +1217,18 @@
       "manifest_name": "bioroffice",
       "repository": "BaranziniLab/biorouter-office",
       "group": "tools",
-      "version": "1.1.4",
+      "version": "1.2.0",
       "status": "active",
       "aliases": [],
       "job": "office.cli-document-editing",
       "role": "tool",
-      "summary": "Create, read, and edit Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Handles headings, tables, charts, and 150+ Excel functions with live formula evaluation. Built on the open-source OfficeCLI engine, so no Microsoft Office install is needed. Ships four bundled skills for the office suite, Word, Excel, and PowerPoint.",
+      "summary": "Create, read, and edit local Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Supports headings, tables, charts, and Excel formula evaluation. Includes guides for the office suite, Word, fillable Word forms, Excel, and PowerPoint.",
       "keywords": [
         "MCP",
         "Office",
         "Documents",
         "Word",
+        "Word Forms",
         "Excel",
         "PowerPoint"
       ],
@@ -1248,10 +1249,16 @@
             "credit": "OfficeCLI (iOfficeAI)",
             "people": [],
             "use": [
-              "bundled"
+              "bundled",
+              "text"
             ],
-            "what": "source vendored under officecli/ unmodified (BiorOffice v1.1.0 against OfficeCLI v1.0.163 at fecece3: 1220 of 1220 files identical), and the macOS arm64 binary bundled, with its LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt",
-            "files": [],
+            "what": "BiorOffice runs the pinned OfficeCLI engine. The macOS arm64 binary ships with its LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt. The OfficeCLI NOTICE credits goworm as creator and maintainer. The four adapted guides draw from the pinned OfficeCLI DOCX, Word Form, XLSX and PPTX guides.",
+            "files": [
+              "skills/officecli-docx/SKILL.md",
+              "skills/officecli-word-form/SKILL.md",
+              "skills/officecli-xlsx/SKILL.md",
+              "skills/officecli-pptx/SKILL.md"
+            ],
             "via": null,
             "upstream_notice": true,
             "owner": "external",
@@ -1262,14 +1269,14 @@
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "Packaging only: the lab wrote the extension (launcher, policy and packaging) around the program. The four bundled skills (bioroffice-office-suite, -word, -excel, -powerpoint at v1.1.0) are the lab's own: 0.4% to 6.3% of their six-word runs appear in OfficeCLI v1.0.163's SKILL.md and skills/officecli, officecli-docx, officecli-xlsx and officecli-pptx (measured 2026-11-27, fetch_round1.py).",
+        "changes": "The BiorOffice wrapper and suite guide were made by the Baranzini Lab (Wanjun Gu, UCSF). The Word, Word Forms, Excel and PowerPoint guides adapt OfficeCLI at fecece3 for local document review and approved edits. Each adapted guide records its changes and source.",
         "built_with": null
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v1.1.4",
+        "tag": "v1.2.0",
         "asset": "bioroffice.brxt",
-        "sha256": "3fbb3d480b026c53b2abbfa5a32a05b7552db1dd87d5f1649d967f7f86ceb9de"
+        "sha256": "811e06d1136b12e42d9a644142c69f9cfa412dbf7a6d07cdc5390b3f78854c14"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1282,6 +1289,11 @@
         {
           "name": "bioroffice-word",
           "job": "office.cli-document-editing.word.tool-usage",
+          "method_skill": null
+        },
+        {
+          "name": "bioroffice-word-forms",
+          "job": "office.cli-document-editing.word-forms.tool-usage",
           "method_skill": null
         },
         {
@@ -1298,7 +1310,7 @@
       "overlaps_builtin": [
         {
           "builtin": "office-word, office-excel, office-powerpoint, office-pdf",
-          "boundary": "the built-in office skills read and write documents with Web & Documents; BiorOffice edits them in place through OfficeCLI"
+          "boundary": "The built-in office skills cover general document authoring. BiorOffice edits local files through OfficeCLI and includes a guide to standard fillable Word content controls."
         }
       ],
       "distinct_from": [],
@@ -1336,6 +1348,13 @@
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-office, root and bundled README open with the display name and the line A Biorouter extension for Microsoft Office documents. Launcher, policy, OfficeCLI engine and skill text unchanged.",
           "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.2.0",
+          "date": "2026-12-03",
+          "note": "Revised the Word, Excel and PowerPoint guides for local review and approved edits, added the Word Forms guide and documented the pinned OfficeCLI sources.",
+          "origin": "third-party",
           "licence": "Apache-2.0"
         }
       ],
