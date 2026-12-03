@@ -1132,7 +1132,14 @@ prompt: |
      on daemon restart without replay using separate jobs. Repeat the nonblocking case
      with a long Code Execution script. Verify that a nested call still asks for any
      required approval. Missing fixtures must be reported as NOT OBSERVABLE.
-  6. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
+  6. Run the one-call fixture through the daemon HTTP API and through the Biorouter
+     tool bridge using an actual Claude Code process and an actual Codex process.
+     Require an operation ID before the fixture finishes, a pending status, a responsive
+     follow-up in the same chat, and result retrieval through the same operation ID.
+     Confirm one supplier invocation in each case and that it saw only its declared
+     arguments. Use a disposable profile and report unavailable clients or fixtures
+     as NOT OBSERVABLE.
+  7. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
      below {{ workspace_dir }}. Missing fixtures or skipped executions are not passes.
      Run sequentially with other builds and tests to respect the resource budget.
   {% endif %}

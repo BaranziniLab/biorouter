@@ -1030,6 +1030,8 @@ struct CodingAgentBridgeExtensionTarget {
 pub(super) struct CodingAgentBridgePlan {
     capability: crate::privacy::CallCapability,
     pub(super) tools: Vec<Tool>,
+    background_tools: HashSet<String>,
+    background_incarnation: Option<i64>,
     targets: Vec<CodingAgentBridgeTarget>,
     extension_targets: Vec<CodingAgentBridgeExtensionTarget>,
     pub(super) delegation_available: bool,
@@ -1490,8 +1492,9 @@ const CODING_AGENT_BRIDGE_EXCLUSIONS: &[CodingAgentBridgeExclusion] = &[
     // It is a token-efficiency mechanism, not a capability: with it on,
     // `survives_code_execution_filter` HIDES the ordinary tool surface and the
     // model reaches it by writing JavaScript against `execute_code`. A
-    // coding-agent child does better than that. The bridge plan leaves out
-    // `code_execution__*` and hands the child the REAL tools directly, which
+    // coding-agent child gets the tools directly, plus the host's job lookup
+    // when the daemon supports background work. The bridge leaves out the
+    // nested executor, which
     // `coding_agent_bridge_recovers_managers_hidden_by_code_execution` pins: the
     // recovered `skills__`, `extensionmanager__` and `knowledge__` tools are
     // present and the prompt describes them rather than a nested executor.
@@ -1521,6 +1524,12 @@ pub(super) fn note_capabilities_withheld_from_the_bridge(
     extensions_info: &mut [crate::agents::extension::ExtensionInfo],
 ) {
     for info in extensions_info {
+        if info.classification == crate::agents::extension::ExtensionClassification::Capability
+            && info.name == "code_execution"
+            && !info.available_tools.is_empty()
+        {
+            info.instructions.clear();
+        }
         if info.classification != crate::agents::extension::ExtensionClassification::Capability
             || !info.available_tools.is_empty()
         {
@@ -1893,6 +1902,28 @@ fn bridged_spawn_error_text(error: &ErrorData) -> String {
     } else {
         said.to_string()
     }
+}
+
+pub(crate) async fn check_background_hooks(
+    hooks: &crate::hooks::HooksManager,
+    session: &Session,
+    tool_name: &str,
+) -> std::result::Result<(), &'static str> {
+    for event in [
+        crate::hooks::HookEvent::PostToolUse,
+        crate::hooks::HookEvent::PostToolUseFailure,
+    ] {
+        if hooks
+            .has_hooks(event, Some(tool_name), &session.working_dir)
+            .await
+            || hooks.has_session_hooks(&session.id, event).await
+        {
+            return Err(
+                "This tool needs to run in the current turn so its post-use hook sees the result",
+            );
+        }
+    }
+    Ok(())
 }
 
 struct ChatBridgeDispatch {
@@ -2326,6 +2357,55 @@ impl coding_agent_bridge::BridgeToolDispatch for ChatBridgeDispatch {
         }
     }
 
+    async fn dispatch_background(
+        &self,
+        request: coding_agent_bridge::BridgeBackgroundRequest<'_>,
+        call: CallToolRequestParams,
+        cancel: CancellationToken,
+    ) -> std::result::Result<CallToolResult, String> {
+        let stop = CancellationToken::new();
+        let cancel_uncommitted = stop.clone().drop_guard();
+        let tool_name = call.name.to_string();
+        let receipt = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err("This coding-agent request ended before the background job started".into()),
+            result = async {
+                self.enforce_tool_access(request.session_id, &call).await?;
+                if !self.plan.background_tools.contains(call.name.as_ref())
+                    || !super::reply_parts::background_control_available(&self.extensions).await
+                {
+                    return Err("This tool call cannot be started in the background".into());
+                }
+                if self.session_manager.session_incarnation(request.session_id).await
+                    .map_err(|error| error.to_string())? != Some(request.incarnation)
+                {
+                    return Err("The coding-agent bridge session is no longer available".into());
+                }
+                let admitted = self.extensions.dispatch_tool_call(
+                    request.session_id, call, request.capability, stop.clone(),
+                ).await.map_err(coding_agent_bridge::bridged_dispatch_error_text)?;
+                if cancel.is_cancelled() {
+                    return Err("This coding-agent request ended before the background job started".into());
+                }
+                super::background_tool_job::submit_with_fingerprint(
+                    Arc::clone(&self.session_manager),
+                    super::background_tool_job::JobRequest {
+                        session_id: request.session_id,
+                        incarnation: request.incarnation,
+                        request_id: request.request_id,
+                        tool_name: &tool_name,
+                        capability: request.capability,
+                    },
+                    admitted,
+                    stop,
+                    Some(request.fingerprint),
+                ).await.map_err(|error| error.to_string())
+            } => result?,
+        };
+        cancel_uncommitted.disarm();
+        Ok(receipt)
+    }
+
     async fn dispatch(
         &self,
         session_id: &str,
@@ -2353,14 +2433,21 @@ impl coding_agent_bridge::BridgeToolDispatch for ChatBridgeDispatch {
         }
 
         let mutation = tool_catalog_mutation(&name);
-        let result = coding_agent_bridge::BridgeToolDispatch::dispatch(
+        let dispatch = coding_agent_bridge::BridgeToolDispatch::dispatch(
             self.extensions.as_ref(),
             session_id,
             call,
             capability,
             cancel,
-        )
-        .await?;
+        );
+        let result = if name == super::reply_parts::TOOL_JOB {
+            let incarnation = self.plan.background_incarnation.ok_or_else(|| {
+                "The coding-agent bridge session is no longer available".to_string()
+            })?;
+            super::background_tool_job::scope_tool_job_incarnation(incarnation, dispatch).await?
+        } else {
+            dispatch.await?
+        };
         if result.is_error != Some(true) {
             if let Some(mutation) = mutation {
                 self.record_successful_catalog_mutation(session_id, mutation)
@@ -10663,6 +10750,21 @@ impl Agent {
                 });
             }
         }
+        if crate::workspace_services::get().is_some() {
+            if let Some(target) = resolve_bundled_extension("code_execution") {
+                if self
+                    .extension_manager
+                    .is_bundled_target_tool_available(&target, "tool_job")
+                    .await
+                {
+                    targets.push(CodingAgentBridgeTarget {
+                        capability_name: "Code Execution",
+                        target,
+                        tools: &[super::reply_parts::TOOL_JOB],
+                    });
+                }
+            }
+        }
         targets
     }
 
@@ -10832,7 +10934,8 @@ impl Agent {
                 || extension_targets
                     .iter()
                     .any(|target| target.tools.iter().any(|tool| tool == name));
-            let policy_allows = coding_agent_bridge_policy_allows_tool(name)
+            let policy_allows = name == super::reply_parts::TOOL_JOB
+                || coding_agent_bridge_policy_allows_tool(name)
                 || extension_targets
                     .iter()
                     .any(|target| target.tools.iter().any(|tool| tool == name));
@@ -10897,6 +11000,16 @@ impl Agent {
             return None;
         }
 
+        let background_incarnation = if crate::workspace_services::get().is_some() {
+            self.config
+                .session_manager
+                .session_incarnation(session_id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let judged = match self.bound_provider_unchecked().await {
             Some(bound) if !bound.tier().is_private() => bound,
             _ => Arc::clone(iteration_provider),
@@ -10969,12 +11082,22 @@ impl Agent {
         }
         // The bridge's own roster decides how Copilot's `get_app_state` names the browser.
         crate::agents::reply_parts::route_copilot_for_roster(&mut tools);
+        let background_tools = if background_incarnation.is_some() {
+            let mut offered =
+                super::reply_parts::add_background_option(&mut tools, &HashSet::new());
+            coding_agent_bridge::configure_native_background_tools(&mut tools, &mut offered);
+            offered
+        } else {
+            HashSet::new()
+        };
         // Gate B-1 refuses a granted chat both, so the plan holds neither.
         let delegation_available = delegation_available && !granted;
         let bug_report_available = bug_report_available && !granted;
         Some(CodingAgentBridgePlan {
             capability,
             tools,
+            background_tools,
+            background_incarnation,
             targets,
             extension_targets,
             delegation_available,
@@ -11021,7 +11144,9 @@ impl Agent {
         conversation: &Conversation,
         cancel_token: Option<CancellationToken>,
     ) -> Option<coding_agent_bridge::BridgeLease> {
-        coding_agent_bridge::issue(coding_agent_bridge::BridgeGrant::new(
+        let background_tools = dispatch.plan.background_tools.clone();
+        let incarnation = dispatch.plan.background_incarnation;
+        let mut grant = coding_agent_bridge::BridgeGrant::new(
             session.clone(),
             self.config.biorouter_mode,
             // #109: the bridge dispatches through a trait now, so a knowledge
@@ -11041,7 +11166,11 @@ impl Agent {
             // Bridge approvals must use the same risk grade and preview as the
             // agent's direct dispatch path.
             Arc::clone(&self.tool_risks),
-        ))
+        );
+        if let Some(incarnation) = incarnation {
+            grant = grant.with_background_jobs(incarnation, background_tools);
+        }
+        coding_agent_bridge::issue(grant)
     }
 
     /// Establish this turn's tool bridge, when the bound provider is one that needs
@@ -11203,21 +11332,11 @@ impl Agent {
             return Ok(false);
         }
 
-        let background = tool_call
-            .arguments
-            .as_mut()
-            .and_then(|args| args.remove(BACKGROUND_FIELD))
-            .and_then(|value| value.as_bool());
-        if background == Some(false) {
+        if !super::reply_parts::take_background_option(tool_call)? {
             return Ok(false);
         }
-        if background != Some(true)
-            || crate::workspace_services::get().is_none()
-            || self.is_frontend_tool(&tool_call.name).await
-            || !self
-                .extension_manager
-                .is_extension_tool_available("code_execution", "tool_job")
-                .await
+        if self.is_frontend_tool(&tool_call.name).await
+            || !super::reply_parts::background_control_available(&self.extension_manager).await
         {
             return Err(ErrorData::new(
                 ErrorCode::INVALID_REQUEST,
@@ -11226,22 +11345,9 @@ impl Agent {
             ));
         }
 
-        for event in [
-            crate::hooks::HookEvent::PostToolUse,
-            crate::hooks::HookEvent::PostToolUseFailure,
-        ] {
-            if self
-                .hooks_manager
-                .has_hooks(event, Some(tool_call.name.as_ref()), &session.working_dir)
-                .await
-            {
-                return Err(ErrorData::new(
-                    ErrorCode::INVALID_REQUEST,
-                    "This tool needs to run in the current turn so its post-use hook sees the result",
-                    None,
-                ));
-            }
-        }
+        check_background_hooks(&self.hooks_manager, session, &tool_call.name)
+            .await
+            .map_err(|message| ErrorData::new(ErrorCode::INVALID_REQUEST, message, None))?;
         Ok(true)
     }
 

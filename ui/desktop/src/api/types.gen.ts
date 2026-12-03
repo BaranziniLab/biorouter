@@ -464,6 +464,12 @@ export type BrowserUseStatus = {
 
 export type CallToolRequest = {
     arguments: unknown;
+    background?: {
+        /**
+         * Client-generated UUID. Reuse for retries of the same call in this chat.
+         */
+        request_id: string;
+    } | null;
     name: string;
     session_id: string;
 };
@@ -10170,7 +10176,7 @@ export type CallToolErrors = {
 
 export type CallToolResponses = {
     /**
-     * Resource read successfully
+     * Tool result or queued background job receipt
      */
     200: CallToolResponse;
 };

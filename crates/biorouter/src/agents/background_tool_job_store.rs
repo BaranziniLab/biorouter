@@ -75,6 +75,16 @@ pub(crate) enum JobReach {
     PrivateInstitutions(Vec<InstitutionId>),
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredAdmission {
+    Bound {
+        reach: JobReach,
+        fingerprint: String,
+    },
+    Legacy(JobReach),
+}
+
 #[derive(Debug)]
 pub(crate) struct BackgroundToolJob {
     pub id: Uuid,
@@ -83,6 +93,7 @@ pub(crate) struct BackgroundToolJob {
     pub updated_at_ms: i64,
     pub state: JobState,
     pub reach: JobReach,
+    pub fingerprint: Option<String>,
     pub process_incarnation: Uuid,
     pub result: Option<Value>,
 }
@@ -129,6 +140,7 @@ impl BackgroundToolJobStore {
         id: Uuid,
         tool_name: &str,
         reach: &JobReach,
+        fingerprint: Option<&str>,
     ) -> Result<bool> {
         ensure!(
             !tool_name.is_empty()
@@ -137,6 +149,12 @@ impl BackgroundToolJobStore {
             "Invalid background tool name"
         );
 
+        let admission = match fingerprint {
+            Some(fingerprint) => {
+                serde_json::json!({ "reach": reach, "fingerprint": fingerprint }).to_string()
+            }
+            None => serde_json::to_string(reach)?,
+        };
         let mut tx = self.pool.begin().await?;
         let inserted = sqlx::query(
             "INSERT INTO background_tool_jobs
@@ -152,7 +170,7 @@ impl BackgroundToolJobStore {
         .bind(Utc::now().timestamp_millis())
         .bind(chat_id)
         .bind(session_incarnation)
-        .bind(serde_json::to_string(reach)?)
+        .bind(admission)
         .execute(&mut *tx)
         .await?
         .rows_affected()
@@ -251,13 +269,18 @@ impl BackgroundToolJobStore {
 
         row.map(|row| {
             let result: Option<&str> = row.try_get("result_json")?;
+            let (reach, fingerprint) = match serde_json::from_str(row.try_get("reach_json")?)? {
+                StoredAdmission::Bound { reach, fingerprint } => (reach, Some(fingerprint)),
+                StoredAdmission::Legacy(reach) => (reach, None),
+            };
             Ok(BackgroundToolJob {
                 id,
                 tool_name: row.try_get("tool_name")?,
                 created_at_ms: row.try_get("created_at_ms")?,
                 updated_at_ms: row.try_get("updated_at_ms")?,
                 state: JobState::from_key(row.try_get("state")?)?,
-                reach: serde_json::from_str(row.try_get("reach_json")?)?,
+                reach,
+                fingerprint,
                 process_incarnation: Uuid::parse_str(row.try_get("process_incarnation")?)?,
                 result: result.map(serde_json::from_str).transpose()?,
             })
@@ -322,11 +345,11 @@ mod tests {
         let unknown = Uuid::new_v4();
         assert!(
             !jobs
-                .insert_queued(&chat, 0, unknown, "lookup", &JobReach::Public)
+                .insert_queued(&chat, 0, unknown, "lookup", &JobReach::Public, None)
                 .await?
         );
         assert!(
-            jobs.insert_queued(&chat, incarnation, id, "lookup", &JobReach::Public)
+            jobs.insert_queued(&chat, incarnation, id, "lookup", &JobReach::Public, None)
                 .await?
         );
         assert!(jobs.get(&other, other_incarnation, id).await?.is_none());
@@ -365,12 +388,26 @@ mod tests {
         assert!(jobs.get(&chat, replacement, id).await?.is_none());
         assert!(
             !jobs
-                .insert_queued(&chat, incarnation, unknown, "lookup", &JobReach::Public)
+                .insert_queued(
+                    &chat,
+                    incarnation,
+                    unknown,
+                    "lookup",
+                    &JobReach::Public,
+                    None
+                )
                 .await?
         );
         assert!(
-            jobs.insert_queued(&chat, replacement, unknown, "lookup", &JobReach::Public)
-                .await?
+            jobs.insert_queued(
+                &chat,
+                replacement,
+                unknown,
+                "lookup",
+                &JobReach::Public,
+                None
+            )
+            .await?
         );
         Ok(())
     }
@@ -390,13 +427,20 @@ mod tests {
 
         for id in [queued, running, completed] {
             assert!(
-                old.insert_queued(&chat, incarnation, id, "lookup", &JobReach::Public)
+                old.insert_queued(&chat, incarnation, id, "lookup", &JobReach::Public, None)
                     .await?
             );
         }
         assert!(
-            live.insert_queued(&chat, incarnation, live_job, "lookup", &JobReach::Public)
-                .await?
+            live.insert_queued(
+                &chat,
+                incarnation,
+                live_job,
+                "lookup",
+                &JobReach::Public,
+                None
+            )
+            .await?
         );
         assert!(
             old.transition(&chat, incarnation, running, Queued, Running, None)
@@ -458,12 +502,19 @@ mod tests {
         let jobs = BackgroundToolJobStore::new(&sessions, Uuid::new_v4()).await?;
         let id = Uuid::new_v4();
         assert!(
-            jobs.insert_queued(&chat, incarnation, id, "lookup", &JobReach::Public)
+            jobs.insert_queued(&chat, incarnation, id, "lookup", &JobReach::Public, None)
                 .await?
         );
         assert!(
             !jobs
-                .insert_queued(&chat, incarnation, id, "replacement", &JobReach::Public)
+                .insert_queued(
+                    &chat,
+                    incarnation,
+                    id,
+                    "replacement",
+                    &JobReach::Public,
+                    None
+                )
                 .await?
         );
         let queued = jobs.get(&chat, incarnation, id).await?.unwrap();

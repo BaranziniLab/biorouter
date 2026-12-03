@@ -51,14 +51,16 @@
 //! environment is scrubbed of it (issue #57), and a bridge grant is a far narrower
 //! capability than the daemon's REST API — one session's tools, for one turn.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
 use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
 use tokio_util::sync::CancellationToken;
 
+use crate::agents::background_tool_job::argument_fingerprint;
 use crate::agents::extension_manager::ExtensionManager;
+use crate::agents::reply_parts::BACKGROUND_FIELD;
 use crate::config::BioRouterMode;
 use crate::conversation::message::ToolRequest;
 use crate::conversation::Conversation;
@@ -73,6 +75,14 @@ use crate::session::session_manager::Session;
 use crate::tool_inspection::{
     approval_prompt_for_request, approval_requires_a_human, InspectionResult, ToolInspectionManager,
 };
+
+pub struct BridgeBackgroundRequest<'a> {
+    pub(crate) session_id: &'a str,
+    pub(crate) incarnation: i64,
+    pub(crate) request_id: &'a str,
+    pub(crate) fingerprint: &'a str,
+    pub(crate) capability: CallCapability,
+}
 
 /// What a bridged `tools/call` actually runs, once the gate stack has cleared it.
 ///
@@ -103,6 +113,15 @@ pub trait BridgeToolDispatch: Send + Sync {
         Ok(())
     }
 
+    async fn dispatch_background(
+        &self,
+        _request: BridgeBackgroundRequest<'_>,
+        _call: CallToolRequestParams,
+        _cancel: CancellationToken,
+    ) -> Result<CallToolResult, String> {
+        Err("Background jobs are unavailable on this bridge".into())
+    }
+
     async fn dispatch(
         &self,
         session_id: &str,
@@ -130,7 +149,7 @@ fn bridged_call_error_text(error: &rmcp::model::ErrorData) -> String {
 /// `dispatch_tool_call`'s refusals are `ErrorData` inside an `anyhow::Error`,
 /// and anything else becomes one the way the chat loop does it
 /// (`Agent::dispatch_tool_call`), so the child reads what a chat model would.
-fn bridged_dispatch_error_text(error: anyhow::Error) -> String {
+pub(crate) fn bridged_dispatch_error_text(error: anyhow::Error) -> String {
     let error = error
         .downcast::<rmcp::model::ErrorData>()
         .unwrap_or_else(|other| {
@@ -158,6 +177,156 @@ impl BridgeToolDispatch for ExtensionManager {
             .map_err(bridged_dispatch_error_text)?;
         result.result.await.map_err(|e| bridged_call_error_text(&e))
     }
+}
+
+const NATIVE_SCHEMA_DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NativeBackgroundOption {
+    request_id: uuid::Uuid,
+}
+
+fn take_native_background_option(
+    call: &mut CallToolRequestParams,
+) -> Result<Option<uuid::Uuid>, String> {
+    call.arguments
+        .as_mut()
+        .and_then(|arguments| arguments.remove(BACKGROUND_FIELD))
+        .map(|value| {
+            serde_json::from_value::<NativeBackgroundOption>(value)
+                .map(|option| option.request_id)
+                .map_err(|_| {
+                    "The background option requires an object with a request_id UUID".into()
+                })
+        })
+        .transpose()
+}
+
+pub(crate) fn configure_native_background_tools(tools: &mut [Tool], offered: &mut HashSet<String>) {
+    for tool in tools {
+        if !offered.contains(tool.name.as_ref()) {
+            continue;
+        }
+        let output = background_output_schema(tool);
+        let input = Arc::make_mut(&mut tool.input_schema);
+        let properties = input
+            .get_mut("properties")
+            .and_then(serde_json::Value::as_object_mut)
+            .expect("host background option has object properties");
+        match output {
+            Ok(output) => {
+                tool.output_schema = output;
+                properties.insert(
+                    BACKGROUND_FIELD.into(),
+                    serde_json::json!({
+                        "type": "object",
+                        "description": "Start a background tool job. Supply a new UUID for a new operation and reuse it only for retries with identical arguments. Use code_execution__tool_job to check status, read the result or cancel.",
+                        "required": ["request_id"],
+                        "additionalProperties": false,
+                        "properties": {"request_id": {"type": "string", "format": "uuid"}}
+                    }),
+                );
+            }
+            Err(()) => {
+                offered.remove(tool.name.as_ref());
+                properties.remove(BACKGROUND_FIELD);
+            }
+        }
+    }
+}
+
+fn background_output_schema(tool: &Tool) -> Result<Option<Arc<rmcp::model::JsonObject>>, ()> {
+    let Some(schema) = &tool.output_schema else {
+        return Ok(None);
+    };
+    let mut foreground = (**schema).clone();
+    if schema
+        .get("$schema")
+        .is_some_and(|dialect| dialect.as_str() != Some(NATIVE_SCHEMA_DIALECT))
+    {
+        return Err(());
+    }
+    if let Some(id) = schema.get("$id") {
+        if !id
+            .as_str()
+            .and_then(|id| url::Url::parse(id).ok())
+            .is_some_and(|id| id.fragment().is_none_or(str::is_empty))
+        {
+            return Err(());
+        }
+    } else {
+        // A generated resource ID preserves fragment references. Relative external
+        // references depend on the old base, so these schemas stay foreground-only.
+        if object_needs_original_base(schema) {
+            return Err(());
+        }
+        foreground.insert(
+            "$id".into(),
+            serde_json::json!("https://biorouter.invalid/schemas/native-foreground-result"),
+        );
+    }
+    let output = serde_json::json!({
+        "$schema": NATIVE_SCHEMA_DIALECT,
+        "type": "object",
+        "anyOf": [
+            foreground,
+            {
+                "type": "object",
+                "required": ["operation", "state"],
+                "properties": {
+                    "operation": {
+                        "type": "object",
+                        "required": ["version", "id", "status"],
+                        "properties": {
+                            "version": {"const": 1},
+                            "id": {"type": "string"},
+                            "status": {"type": "string"}
+                        }
+                    },
+                    "state": {"type": "string"}
+                }
+            }
+        ]
+    });
+    Ok(Some(Arc::new(
+        output.as_object().expect("wrapper is an object").clone(),
+    )))
+}
+
+fn relative_reference(value: &serde_json::Value) -> bool {
+    value
+        .as_str()
+        .is_none_or(|reference| !reference.starts_with('#') && url::Url::parse(reference).is_err())
+}
+
+fn needs_original_base(schema: &serde_json::Value) -> bool {
+    schema.as_object().is_some_and(object_needs_original_base)
+}
+
+fn object_needs_original_base(object: &rmcp::model::JsonObject) -> bool {
+    object.iter().any(|(key, value)| match key.as_str() {
+        "$id" => value.as_str().is_none_or(|id| url::Url::parse(id).is_err()),
+        "$ref" | "$dynamicRef" => relative_reference(value),
+        "$defs" | "definitions" | "properties" | "patternProperties" | "dependentSchemas" => value
+            .as_object()
+            .is_some_and(|schemas| schemas.values().any(needs_original_base)),
+        "allOf" | "anyOf" | "oneOf" | "prefixItems" => value
+            .as_array()
+            .is_some_and(|schemas| schemas.iter().any(needs_original_base)),
+        "additionalProperties"
+        | "unevaluatedProperties"
+        | "items"
+        | "contains"
+        | "propertyNames"
+        | "unevaluatedItems"
+        | "not"
+        | "if"
+        | "then"
+        | "else"
+        | "contentSchema" => needs_original_base(value),
+        _ => false,
+    })
 }
 
 /// Everything one turn's bridge needs to serve `tools/list` and `tools/call`.
@@ -226,6 +395,7 @@ pub struct BridgeGrant {
     /// is what stops a panicking turn leaving a child blocked on an HTTP response
     /// nobody will ever answer.
     nonce: String,
+    background: Option<(i64, HashSet<String>)>,
     /// Biorouter's own result for each call the child made, under the child's
     /// own id for the call, until the provider mirrors that call into the
     /// transcript. The child is handed only [`child_view`] of a result, and its
@@ -424,9 +594,15 @@ impl BridgeGrant {
             vault,
             tool_risks,
             nonce: String::new(),
+            background: None,
             recorded: Mutex::new(HashMap::new()),
             tool_output_guardrail: ToolOutputGuardrailMode::from_config(),
         }
+    }
+
+    pub(crate) fn with_background_jobs(mut self, incarnation: i64, tools: HashSet<String>) -> Self {
+        self.background = Some((incarnation, tools));
+        self
     }
 
     /// The tools to advertise. Already filtered; no further policy here.
@@ -601,20 +777,41 @@ impl BridgeGrant {
     async fn dispatch_one(
         &self,
         request_id: String,
-        call: CallToolRequestParams,
+        mut call: CallToolRequestParams,
     ) -> Result<CallToolResult, String> {
         self.require_live_request()?;
         let name = call.name.to_string();
-        if !self
-            .tools
-            .iter()
-            .any(|tool| tool.name.as_ref() == name.as_str())
-        {
-            return Err(format!(
-                "`{name}` is not granted to this coding-agent turn. Only tools returned by \
-                this bridge's tools/list response may be called."
-            ));
-        }
+        let tool = self.tools.iter().find(|tool| tool.name.as_ref() == name).ok_or_else(|| {
+            format!("`{name}` is not granted to this coding-agent turn. Only tools returned by this bridge's tools/list response may be called.")
+        })?;
+        let background_incarnation = self
+            .background
+            .as_ref()
+            .filter(|(_, tools)| tools.contains(&name))
+            .map(|(incarnation, _)| *incarnation);
+        let background = if let Some(incarnation) = background_incarnation {
+            take_native_background_option(&mut call)?
+                .map(|id| {
+                    let fingerprint =
+                        argument_fingerprint(id, &call).map_err(|error| error.to_string())?;
+                    Ok::<_, String>((incarnation, id.to_string(), fingerprint))
+                })
+                .transpose()?
+        } else {
+            if call
+                .arguments
+                .as_ref()
+                .is_some_and(|args| args.contains_key(BACKGROUND_FIELD))
+                && tool
+                    .input_schema
+                    .get("properties")
+                    .and_then(|props| props.get(BACKGROUND_FIELD))
+                    .is_none()
+            {
+                return Err("This tool call cannot be started in the background".into());
+            }
+            None
+        };
         self.dispatcher.preflight(&self.session.id, &call).await?;
         let mut requests = vec![ToolRequest {
             id: request_id,
@@ -680,6 +877,34 @@ impl BridgeGrant {
         }
 
         self.require_live_request()?;
+        if background_incarnation.is_some()
+            && call
+                .arguments
+                .as_ref()
+                .is_some_and(|args| args.contains_key(BACKGROUND_FIELD))
+        {
+            return Err("A tool rewrite cannot set the host background option".into());
+        }
+        if let Some((incarnation, request_id, fingerprint)) = background {
+            if call.name != name.as_str() {
+                return Err("A tool rewrite cannot change the target of a background job".into());
+            }
+            crate::agents::agent::check_background_hooks(&self.hooks, &self.session, &name).await?;
+            return self
+                .dispatcher
+                .dispatch_background(
+                    BridgeBackgroundRequest {
+                        session_id: &self.session.id,
+                        incarnation,
+                        request_id: &request_id,
+                        fingerprint: &fingerprint,
+                        capability: self.capability,
+                    },
+                    call,
+                    self.dispatch_cancel_token(),
+                )
+                .await;
+        }
         self.dispatcher
             .dispatch(
                 &self.session.id,
@@ -1348,6 +1573,267 @@ pub fn active_bridge_url() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_background_schema_preserves_foreground_resource_and_accepts_receipts() {
+        for id in [None, Some("https://example.invalid/native-supplier")] {
+            let mut tool = Tool::new("fixture", "fixture", Arc::new(serde_json::Map::new()));
+            let mut schema = serde_json::json!({
+                "$dynamicAnchor": "node",
+                "type": "object",
+                "required": ["answer", "literal"],
+                "properties": {
+                    "answer": {"$ref": "#/$defs/answer"},
+                    "next": {"$dynamicRef": "#node"},
+                    "literal": {"const": {"$ref": "literal/example", "$dynamicRef": "#node"}}
+                },
+                "$defs": {"answer": {"type": "integer"}}
+            });
+            if let Some(id) = id {
+                schema["$id"] = id.into();
+            }
+            tool.output_schema = Some(Arc::new(schema.as_object().unwrap().clone()));
+            let wrapped = serde_json::Value::Object(
+                (*background_output_schema(&tool).unwrap().unwrap()).clone(),
+            );
+            let embedded = &wrapped["anyOf"][0];
+            if id.is_none() {
+                schema["$id"] = "https://biorouter.invalid/schemas/native-foreground-result".into();
+            }
+            assert_eq!(embedded, &schema);
+            let literal = serde_json::json!({"$ref": "literal/example", "$dynamicRef": "#node"});
+            let validator = jsonschema::validator_for(&wrapped).unwrap();
+            assert!(validator.is_valid(&serde_json::json!({
+                "answer": 42, "literal": literal, "next": {"answer": 7, "literal": literal}
+            })));
+            assert!(!validator.is_valid(&serde_json::json!({
+                "answer": 42, "literal": literal, "next": {"answer": "invalid", "literal": literal}
+            })));
+            assert!(validator.is_valid(&serde_json::json!({
+                "state": "queued",
+                "operation": {"version": 1, "id": uuid::Uuid::new_v4(), "status": "queued"}
+            })));
+        }
+    }
+
+    #[test]
+    fn unsupported_dialect_retains_foreground_schema_without_host_marker() {
+        let mut tools = vec![
+            Tool::new("datasql__data_query", "fixture", serde_json::Map::new()),
+            Tool::new(
+                crate::agents::reply_parts::TOOL_JOB,
+                "fixture",
+                serde_json::Map::new(),
+            ),
+        ];
+        let schema = serde_json::json!({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object"});
+        tools[0].output_schema = Some(Arc::new(schema.as_object().unwrap().clone()));
+        let mut offered =
+            crate::agents::reply_parts::add_background_option(&mut tools, &HashSet::new());
+        configure_native_background_tools(&mut tools, &mut offered);
+        assert!(offered.is_empty());
+        assert!(tools[0].input_schema["properties"]
+            .get(BACKGROUND_FIELD)
+            .is_none());
+        assert_eq!(tools[0].output_schema.as_deref(), schema.as_object());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn native_bridge_background_job_retains_admission_and_retry_identity(
+    ) -> anyhow::Result<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::agents::background_tool_job::{
+            lookup as lookup_job, submit_with_fingerprint, JobAction, JobRequest,
+        };
+        use crate::agents::operation_outcome::OperationOutcome;
+        use crate::agents::reply_parts::{add_background_option, TOOL_JOB};
+        use crate::agents::tool_execution::ToolCallResult;
+        use crate::session::{SessionManager, SessionType};
+
+        const SUPPLIER: &str = "datasql__data_query";
+        const CHILD_CALL_ID: &str = "child-call-1";
+
+        struct JobDispatcher {
+            manager: Arc<SessionManager>,
+            executions: Arc<AtomicUsize>,
+        }
+
+        #[async_trait::async_trait]
+        impl BridgeToolDispatch for JobDispatcher {
+            async fn dispatch_background(
+                &self,
+                request: BridgeBackgroundRequest<'_>,
+                call: CallToolRequestParams,
+                cancel: CancellationToken,
+            ) -> Result<CallToolResult, String> {
+                assert!(!cancel.is_cancelled());
+                assert_eq!(call.name, SUPPLIER);
+                let args = call.arguments.as_ref().unwrap();
+                assert_eq!(args["source"], "cohort");
+                assert_eq!(args.len(), 2);
+                assert!(!args.contains_key(BACKGROUND_FIELD));
+                let executions = Arc::clone(&self.executions);
+                let admitted = ToolCallResult {
+                    result: Box::new(Box::pin(async move {
+                        executions.fetch_add(1, Ordering::SeqCst);
+                        Ok(CallToolResult::success(vec![rmcp::model::Content::text(
+                            "supplier result",
+                        )]))
+                    })),
+                    notification_stream: None,
+                };
+                submit_with_fingerprint(
+                    Arc::clone(&self.manager),
+                    JobRequest {
+                        session_id: request.session_id,
+                        incarnation: request.incarnation,
+                        request_id: request.request_id,
+                        tool_name: SUPPLIER,
+                        capability: request.capability,
+                    },
+                    admitted,
+                    CancellationToken::new(),
+                    Some(request.fingerprint),
+                )
+                .await
+                .map_err(|error| error.to_string())
+            }
+
+            async fn dispatch(
+                &self,
+                session_id: &str,
+                call: CallToolRequestParams,
+                capability: CallCapability,
+                _cancel: CancellationToken,
+            ) -> Result<CallToolResult, String> {
+                assert_eq!(call.name, TOOL_JOB);
+                let args = call.arguments.unwrap();
+                let id = uuid::Uuid::parse_str(args["operation_id"].as_str().unwrap()).unwrap();
+                assert_eq!(args["action"], "result");
+                lookup_job(&self.manager, session_id, id, JobAction::Result, capability)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        }
+
+        let root = tempfile::tempdir()?;
+        let manager = Arc::new(SessionManager::new(root.path().into()));
+        let origin = manager
+            .create_session(root.path().into(), "Native job".into(), SessionType::User)
+            .await?;
+        let other = manager
+            .create_session(root.path().into(), "Other grant".into(), SessionType::User)
+            .await?;
+        let incarnation = manager.session_incarnation(&origin.id).await?.unwrap();
+        let executions = Arc::new(AtomicUsize::new(0));
+        let dispatcher = Arc::new(JobDispatcher {
+            manager,
+            executions: Arc::clone(&executions),
+        });
+        let grant_for = |session, tools| {
+            let hooks = no_hooks();
+            BridgeGrant::new(
+                session,
+                BioRouterMode::Auto,
+                dispatcher.clone(),
+                Arc::new(inspections_with(&hooks, false)),
+                test_capability(),
+                tools,
+                Conversation::new_unvalidated(vec![]),
+                None,
+                hooks,
+                None,
+                Arc::new(ToolRiskRegistry::new()),
+            )
+        };
+        let job_tool = || Tool::new(TOOL_JOB, "Find a tool job", serde_json::Map::new());
+        let mut tools = vec![
+            Tool::new(SUPPLIER, "Run the supplier", serde_json::Map::new()),
+            job_tool(),
+        ];
+        let mut background = add_background_option(&mut tools, &HashSet::new());
+        configure_native_background_tools(&mut tools, &mut background);
+        assert_eq!(background, HashSet::from([SUPPLIER.to_owned()]));
+        let lease = issue_at_base_for_test(
+            grant_for(origin.clone(), tools.clone())
+                .with_background_jobs(incarnation, background.clone()),
+            "http://127.0.0.1:65535",
+        );
+        let nonce = lease.url().rsplit('/').next().unwrap().to_string();
+        let grant = lookup(&nonce).unwrap();
+        let request_id = uuid::Uuid::new_v4();
+        let start = |chrom| {
+            let mut args = query_args(chrom).as_object().unwrap().clone();
+            args.insert(
+                BACKGROUND_FIELD.to_owned(),
+                serde_json::json!({"request_id": request_id}),
+            );
+            CallToolRequestParams {
+                name: SUPPLIER.into(),
+                arguments: Some(args),
+                meta: None,
+                task: None,
+            }
+        };
+        let first = grant
+            .call_for_child(start("7"), Some(CHILD_CALL_ID.into()))
+            .await
+            .unwrap();
+        let repeated = grant
+            .call_for_child(start("7"), Some(CHILD_CALL_ID.into()))
+            .await
+            .unwrap();
+        let operation = OperationOutcome::from_call(&first).unwrap();
+        assert_eq!(
+            OperationOutcome::from_call(&repeated).unwrap().id,
+            operation.id
+        );
+        let later = issue_at_base_for_test(
+            grant_for(origin, tools).with_background_jobs(incarnation, background),
+            "http://127.0.0.1:65535",
+        );
+        let later_grant = lookup(later.url().rsplit('/').next().unwrap()).unwrap();
+        let retried = later_grant.call_for_child(start("7"), None).await.unwrap();
+        assert_eq!(
+            OperationOutcome::from_call(&retried).unwrap().id,
+            operation.id
+        );
+        assert!(later_grant.call_for_child(start("17"), None).await.is_err());
+        let follow_up = || CallToolRequestParams {
+            name: TOOL_JOB.into(),
+            arguments: Some(serde_json::Map::from_iter([
+                ("operation_id".to_owned(), operation.id.clone().into()),
+                ("action".to_owned(), "result".into()),
+            ])),
+            meta: None,
+            task: None,
+        };
+        let other_grant = grant_for(other, vec![job_tool()]);
+        assert!(other_grant.call_for_child(start("7"), None).await.is_err());
+        assert!(other_grant.call_for_child(follow_up(), None).await.is_err());
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let reply = grant.call_for_child(follow_up(), None).await.unwrap();
+                if reply.content.iter().any(|block| {
+                    block
+                        .as_text()
+                        .is_some_and(|text| text.text.contains("supplier result"))
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        assert_eq!(executions.load(Ordering::SeqCst), 1);
+        drop(lease);
+        assert!(lookup(&nonce).is_none());
+        assert!(grant.call_for_child(follow_up(), None).await.is_err());
+        Ok(())
+    }
 
     #[test]
     fn standalone_listener_cleanup_preserves_a_newer_host_publication() {

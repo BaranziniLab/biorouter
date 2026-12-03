@@ -4,7 +4,9 @@ pub(crate) mod agent;
 pub mod approval_relay;
 pub(crate) mod background_tool_job;
 mod background_tool_job_store;
+pub use background_tool_job::direct::start as start_direct_background_tool;
 pub use background_tool_job::reconcile as reconcile_background_tool_jobs;
+pub use background_tool_job::scope_tool_job_incarnation;
 // BR-35: the per-reply wall-clock / token / dollar ceiling. Off unless
 // configured; the iteration caps (`max_turns`, `max_tool_calls`) bound how many
 // steps a reply takes, this bounds how long it runs and what it costs.

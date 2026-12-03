@@ -10,7 +10,10 @@ use std::time::Duration;
 use anyhow::{ensure, Context, Result};
 use biorouter_mcp::active_work::{ActiveWorkGuard, ActiveWorkKind};
 use futures::{FutureExt, StreamExt};
-use rmcp::model::{CallToolResult, Content, Meta, RawContent, ServerNotification};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, Content, ErrorCode, ErrorData, Meta, RawContent,
+    ServerNotification,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OnceCell, Semaphore};
@@ -29,6 +32,8 @@ use crate::privacy::{bind_allowed, CallCapability};
 use crate::session::session_manager::HistorySessionFacts;
 use crate::session::SessionManager;
 use crate::session_events::{publish, SessionBusEvent};
+
+pub(super) mod direct;
 
 const MAX_ACTIVE_JOBS: usize = 4;
 const JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -289,11 +294,57 @@ fn admissible_chat(capability: CallCapability, facts: &HistorySessionFacts) -> b
         })
 }
 
+fn check_retry(
+    existing: &BackgroundToolJob,
+    tool_name: &str,
+    fingerprint: Option<&str>,
+    capability: CallCapability,
+    facts: &HistorySessionFacts,
+) -> Result<()> {
+    if existing.tool_name == tool_name
+        && existing.fingerprint.as_deref() == fingerprint
+        && existing.reach.allows(capability, facts)
+    {
+        return Ok(());
+    }
+    if fingerprint.is_some() {
+        return Err(ErrorData::new(
+            ErrorCode::INVALID_REQUEST,
+            "Background tool request ID conflict. Use a new request ID for different input.",
+            None,
+        )
+        .into());
+    }
+    anyhow::bail!("Background tool request ID already in use")
+}
+
+pub(crate) fn argument_fingerprint(
+    request_id: Uuid,
+    call: &CallToolRequestParams,
+) -> Result<String> {
+    let mut arguments = serde_json::to_value(&call.arguments)?;
+    arguments.sort_all_objects();
+    let mut hash = Sha256::new();
+    hash.update(request_id.as_bytes());
+    hash.update(serde_json::to_vec(&arguments)?);
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 pub(crate) async fn submit(
     manager: Arc<SessionManager>,
     request: JobRequest<'_>,
     admitted: ToolCallResult,
     stop: CancellationToken,
+) -> Result<CallToolResult> {
+    submit_with_fingerprint(manager, request, admitted, stop, None).await
+}
+
+pub(crate) async fn submit_with_fingerprint(
+    manager: Arc<SessionManager>,
+    request: JobRequest<'_>,
+    admitted: ToolCallResult,
+    stop: CancellationToken,
+    fingerprint: Option<&str>,
 ) -> Result<CallToolResult> {
     let JobRequest {
         session_id,
@@ -329,10 +380,7 @@ pub(crate) async fn submit(
         "Background tool job was cancelled before submission"
     );
     if let Some(mut existing) = store.get(session_id, incarnation, id).await? {
-        ensure!(
-            existing.tool_name == tool_name && existing.reach.allows(capability, &facts),
-            "Background tool request ID already in use"
-        );
+        check_retry(&existing, tool_name, fingerprint, capability, &facts)?;
         settle_stale_job(&manager, &store, session_id, incarnation, &mut existing).await;
         return Ok(response(id, existing.state, json!({})));
     }
@@ -340,17 +388,14 @@ pub(crate) async fn submit(
         .try_acquire()
         .context("Background tool jobs are at capacity")?;
     if !store
-        .insert_queued(session_id, incarnation, id, tool_name, &reach)
+        .insert_queued(session_id, incarnation, id, tool_name, &reach, fingerprint)
         .await?
     {
         let existing = store
             .get(session_id, incarnation, id)
             .await?
             .context("Background tool job could not be recorded")?;
-        ensure!(
-            existing.tool_name == tool_name && existing.reach.allows(capability, &facts),
-            "Background tool request ID already in use"
-        );
+        check_retry(&existing, tool_name, fingerprint, capability, &facts)?;
         return Ok(response(id, existing.state, json!({})));
     }
 
@@ -578,6 +623,18 @@ async fn settle_stale_job(
     }
 }
 
+tokio::task_local! {
+    static EXPECTED_TOOL_JOB_INCARNATION: i64;
+}
+
+/// Carry the HTTP caller's authorized row identity through in-process tool dispatch.
+pub async fn scope_tool_job_incarnation<F: std::future::Future>(
+    expected: i64,
+    call: F,
+) -> F::Output {
+    EXPECTED_TOOL_JOB_INCARNATION.scope(expected, call).await
+}
+
 pub(crate) async fn lookup(
     manager: &SessionManager,
     session_id: &str,
@@ -585,9 +642,11 @@ pub(crate) async fn lookup(
     action: JobAction,
     capability: CallCapability,
 ) -> Result<CallToolResult> {
+    let expected = EXPECTED_TOOL_JOB_INCARNATION.try_with(|value| *value).ok();
     let facts = manager
         .dictation_session_facts(session_id)
         .await?
+        .filter(|facts| expected.is_none_or(|id| id == facts.incarnation))
         .context("Unknown background tool job")?;
     let incarnation = facts.incarnation;
     let store = BackgroundToolJobStore::new(manager, *PROCESS).await?;
@@ -840,8 +899,8 @@ mod tests {
         };
         let incarnation = manager.session_incarnation(&chat.id).await?.unwrap();
         let capability = CallCapability::for_test_restricted();
-        let start = || {
-            submit(
+        let start = |fingerprint| {
+            submit_with_fingerprint(
                 Arc::clone(&manager),
                 JobRequest {
                     session_id: &chat.id,
@@ -852,11 +911,29 @@ mod tests {
                 },
                 prepare(),
                 CancellationToken::new(),
+                fingerprint,
             )
         };
 
-        let first = start().await?;
-        let second = start().await?;
+        let client_id = Uuid::new_v4();
+        let fingerprint = |value| {
+            argument_fingerprint(
+                client_id,
+                &rmcp::model::CallToolRequestParams {
+                    task: None,
+                    name: "fixture__one_shot".into(),
+                    arguments: Some(serde_json::Map::from_iter([("input".into(), json!(value))])),
+                    meta: None,
+                },
+            )
+        };
+        let original = fingerprint("synthetic-original")?;
+        let different = fingerprint("synthetic-different")?;
+        let first = start(Some(original.as_str())).await?;
+        let second = start(Some(original.as_str())).await?;
+        let conflict = start(Some(different.as_str())).await.unwrap_err();
+        let conflict = conflict.downcast_ref::<ErrorData>().unwrap();
+        assert!(conflict.message.contains("request ID conflict"));
         let id = |reply: CallToolResult| {
             let data = reply.structured_content.unwrap();
             Uuid::parse_str(data["operation"]["id"].as_str().unwrap()).unwrap()
@@ -917,7 +994,14 @@ mod tests {
         let id = Uuid::new_v4();
         assert!(
             store
-                .insert_queued(&chat.id, facts.incarnation, id, "fixture__private", &reach)
+                .insert_queued(
+                    &chat.id,
+                    facts.incarnation,
+                    id,
+                    "fixture__private",
+                    &reach,
+                    None
+                )
                 .await?
         );
         let result = sanitize_result(CallToolResult::success(vec![Content::text(
@@ -946,7 +1030,22 @@ mod tests {
                     .is_err()
             );
         }
-        let allowed = lookup(&manager, &chat.id, id, JobAction::Result, admitted).await?;
+        for action in [JobAction::Status, JobAction::Result, JobAction::Cancel] {
+            let stale = scope_tool_job_incarnation(
+                facts.incarnation.wrapping_add(1),
+                lookup(&manager, &chat.id, id, action, admitted),
+            )
+            .await;
+            assert_eq!(
+                stale.unwrap_err().to_string(),
+                "Unknown background tool job"
+            );
+        }
+        let allowed = scope_tool_job_incarnation(
+            facts.incarnation,
+            lookup(&manager, &chat.id, id, JobAction::Result, admitted),
+        )
+        .await?;
         assert_eq!(
             allowed.content[0].as_text().unwrap().text,
             "institution result"
@@ -978,14 +1077,21 @@ mod tests {
         let id = Uuid::new_v4();
         assert!(
             store
-                .insert_queued(&chat.id, incarnation, id, "test", &JobReach::Public)
+                .insert_queued(&chat.id, incarnation, id, "test", &JobReach::Public, None)
                 .await?
         );
 
         let completed = Uuid::new_v4();
         assert!(
             store
-                .insert_queued(&chat.id, incarnation, completed, "test", &JobReach::Public)
+                .insert_queued(
+                    &chat.id,
+                    incarnation,
+                    completed,
+                    "test",
+                    &JobReach::Public,
+                    None
+                )
                 .await?
         );
         assert!(

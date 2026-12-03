@@ -496,7 +496,7 @@
         },
         "responses": {
           "200": {
-            "description": "Resource read successfully",
+            "description": "Tool result or queued background job receipt",
             "content": {
               "application/json": {
                 "schema": {
@@ -15379,6 +15379,25 @@
         ],
         "properties": {
           "arguments": {},
+          "background": {
+            "allOf": [
+              {
+                "type": "object",
+                "required": [
+                  "request_id"
+                ],
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Client-generated UUID. Reuse for retries of the same call in this chat."
+                  }
+                },
+                "additionalProperties": false
+              }
+            ],
+            "nullable": true
+          },
           "name": {
             "type": "string"
           },
