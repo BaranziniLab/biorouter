@@ -55,27 +55,34 @@ async function readPreview(page: Page, documentHtml: string) {
     const loaded = new Promise<void>((resolve) => frame.addEventListener('load', () => resolve()));
     document.body.append(frame);
     await loaded;
-    return new Promise<{ text: string; sizes: number[]; origin: string }>((resolve, reject) => {
-      const prefix = 'biorouter-preview-rendered-text:test-request:test-document:';
-      const timeout = setTimeout(() => reject(new Error('rendered read timed out')), 2_000);
-      window.addEventListener('message', (event) => {
-        if (
-          event.source !== frame.contentWindow ||
-          typeof event.data !== 'string' ||
-          !event.data.startsWith(prefix)
-        ) {
-          return;
-        }
-        clearTimeout(timeout);
-        const end = event.data.indexOf('\n', prefix.length);
-        const [, ...sizes] = event.data.slice(prefix.length, end).split(',').map(Number);
-        resolve({ text: event.data.slice(end + 1), sizes, origin: event.origin });
-      });
-      frame.contentWindow?.postMessage(
-        { type: 'biorouter-preview-read-rendered', requestId: 'test-request', maxChars: 500 },
-        '*'
-      );
-    });
+    return new Promise<{ text: string; truncated: boolean; sizes: number[]; origin: string }>(
+      (resolve, reject) => {
+        const prefix = 'biorouter-preview-rendered-text:test-request:test-document:';
+        const timeout = setTimeout(() => reject(new Error('rendered read timed out')), 2_000);
+        window.addEventListener('message', (event) => {
+          if (
+            event.source !== frame.contentWindow ||
+            typeof event.data !== 'string' ||
+            !event.data.startsWith(prefix)
+          ) {
+            return;
+          }
+          clearTimeout(timeout);
+          const end = event.data.indexOf('\n', prefix.length);
+          const [truncation, ...sizes] = event.data.slice(prefix.length, end).split(',').map(Number);
+          resolve({
+            text: event.data.slice(end + 1),
+            truncated: truncation === 1,
+            sizes,
+            origin: event.origin,
+          });
+        });
+        frame.contentWindow?.postMessage(
+          { type: 'biorouter-preview-read-rendered', requestId: 'test-request', maxChars: 500 },
+          '*'
+        );
+      }
+    );
   }, html);
 }
 
@@ -133,6 +140,21 @@ it.for([
     );
     for (const fragment of visible) expect(text).toContain(fragment);
     expect(text).not.toMatch(masked);
+  } finally {
+    await page.close();
+  }
+});
+
+it('bounds fallback text and signals truncation', async (ctx) => {
+  if (!browser) return ctx.skip();
+  const page = await browser.newPage();
+  try {
+    const { text, truncated } = await readPreview(
+      page,
+      `<!doctype html><html><body style="display: contents">${'x'.repeat(600)}</body></html>`
+    );
+    expect(text).toBe('x'.repeat(500));
+    expect(truncated).toBe(true);
   } finally {
     await page.close();
   }

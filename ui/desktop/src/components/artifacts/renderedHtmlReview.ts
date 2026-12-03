@@ -1,6 +1,8 @@
 const REQUEST = 'biorouter-preview-read-rendered';
 const REPLY = 'biorouter-preview-rendered-text';
 const MAX_TEXT_CHARS = 16_000; // Even six JSON bytes per character fit the workspace frame.
+const MAX_FALLBACK_NODES = 4_096;
+const MAX_FALLBACK_TEXT_UNITS = MAX_TEXT_CHARS * 2;
 const MAX_LAYOUT_PIXELS = 1_000_000;
 const LAYOUT_LINE = /^([01]),(\d{1,7}),(\d{1,7}),(\d{1,7}),(\d{1,7})$/;
 const MAX_LAYOUT_LINE_LENGTH = 1 + 4 * (1 + String(MAX_LAYOUT_PIXELS).length);
@@ -51,21 +53,79 @@ export function renderedHtmlInstall(documentId: string): string {
   return `(() => {
     const host = window.parent;
     const send = host.postMessage.bind(host);
+    const readText = (limit) => {
+      const body = document.body;
+      if (!body) return { text: '', truncated: false };
+      const style = getComputedStyle(body);
+      if (style.display === 'none' || style.contentVisibility === 'hidden') {
+        return { text: '', truncated: false };
+      }
+      // Without a rendered body box, innerText can expose raw source text.
+      if (style.display !== 'contents' && style.visibility === 'visible' &&
+          body.getClientRects().length) {
+        const text = body.innerText || '';
+        if (text) return { text: text.slice(0, limit), truncated: text.length > limit };
+      }
+
+      // A visibility:hidden ancestor can have visible descendants, and display:contents
+      // can lay out direct text even though the parent has no box. Test each text range.
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let node = walker.firstChild();
+      let visited = 0;
+      let remaining = ${MAX_FALLBACK_TEXT_UNITS};
+      let text = '';
+      while (node && visited < ${MAX_FALLBACK_NODES} && remaining > 0) {
+        visited += 1;
+        if (node.nodeType === Node.TEXT_NODE && node.length > 0) {
+          if (getComputedStyle(node.parentElement).visibility === 'visible') {
+            const end = Math.min(remaining, node.length);
+            remaining -= end;
+            range.setStart(node, 0);
+            range.setEnd(node, end);
+            const box = range.getBoundingClientRect();
+            if (box.width > 0 && box.height > 0) {
+              const fragment = node.substringData(0, end).replace(/\\s+/g, ' ').trim();
+              if (fragment) {
+                text += (text ? ' ' : '') + fragment;
+                if (text.length > limit) return { text: text.slice(0, limit), truncated: true };
+              }
+            }
+            if (end < node.length) return { text, truncated: true };
+          }
+        } else if (node.nodeType === Node.ELEMENT_NODE &&
+                   !node.matches('script, style, template, noscript')) {
+          const childStyle = getComputedStyle(node);
+          if (childStyle.display !== 'none' && childStyle.contentVisibility !== 'hidden') {
+            const child = walker.firstChild();
+            if (child) {
+              node = child;
+              continue;
+            }
+          }
+        }
+
+        node = walker.nextSibling();
+        while (!node && walker.currentNode !== body) {
+          walker.parentNode();
+          if (walker.currentNode !== body) node = walker.nextSibling();
+        }
+      }
+      return { text, truncated: node !== null };
+    };
     window.addEventListener('message', (event) => {
       const request = event.data;
       if (event.source !== host || request?.type !== '${REQUEST}' ||
           (location.protocol !== 'about:' || location.pathname !== 'srcdoc') || document.readyState !== 'complete') return;
       const root = document.documentElement;
       const scroller = document.scrollingElement || root;
-      // Reading from the root retains visible descendants of a boxless or hidden body.
-      // A root without a box can make innerText fall back to raw textContent.
-      const text = root.getClientRects().length ? root.innerText || '' : '';
       const limit = Math.min(${MAX_TEXT_CHARS}, Math.max(0, request.maxChars | 0));
+      const { text, truncated } = readText(limit);
       const sizes = [root.clientWidth, root.clientHeight, scroller.scrollWidth, scroller.scrollHeight]
         .map((size) => Math.min(size, ${MAX_LAYOUT_PIXELS}));
       const prefix = '${REPLY}:' + request.requestId + ':' + ${JSON.stringify(documentId)} + ':';
-      const layout = [text.length > limit ? 1 : 0, ...sizes].join(',');
-      send(prefix + layout + '\\n' + text.slice(0, limit), '*');
+      const layout = [truncated ? 1 : 0, ...sizes].join(',');
+      send(prefix + layout + '\\n' + text, '*');
     });
   })()`;
 }
