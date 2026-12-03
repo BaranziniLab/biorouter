@@ -1,5 +1,5 @@
 {
-  "source_commit": "5399ce70377678dc5be2ec96ae307f064fe86cb9",
+  "source_commit": "93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
