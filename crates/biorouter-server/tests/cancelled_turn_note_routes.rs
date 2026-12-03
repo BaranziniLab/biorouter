@@ -479,6 +479,14 @@ async fn a_cancel_after_the_turn_finished_leaves_no_note() {
     let mut turn = a_running_turn("cancel after the end").await;
     turn.provider.release.notify_one();
     assert_eq!(turn.finished().await, "stop", "premise: the turn finished");
+    // The terminal event can arrive before the turn guard retires.
+    tokio::time::timeout(BOUND, async {
+        while turn.state.is_turn_active(&turn.session_id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("premise: the finished turn is no longer active");
 
     let (status, body) = send(
         biorouter_server::routes::reply::routes(Arc::clone(&turn.state)),
