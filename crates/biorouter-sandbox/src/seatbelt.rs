@@ -240,6 +240,89 @@ mod tests {
         );
     }
 
+    /// J-P01: a read-only root is carved out of every writable root with
+    /// `require-not`, the pattern Codex uses for `.git`, and its path travels
+    /// as a parameter like the writable roots do.
+    #[test]
+    fn read_only_roots_are_carved_out_of_every_writable_root() {
+        let absent_a = PathBuf::from("/biorouter-test-absent-root-a");
+        let absent_b = PathBuf::from("/biorouter-test-absent-root-b");
+        let skills = absent_a.join("skills");
+        assert!(!absent_a.exists() && !absent_b.exists());
+
+        let policy = SeatbeltPolicy::new(vec![absent_a.clone(), absent_b.clone()])
+            .with_read_only_roots(vec![skills.clone()]);
+        let profile = policy.profile();
+        for i in 0..2 {
+            assert!(
+                profile.contains(&format!(
+                    "(require-all\n    (subpath (param \"WRITABLE_ROOT_{i}\"))\n    \
+                     (require-not (subpath (param \"READ_ONLY_ROOT_0\"))))"
+                )),
+                "{profile}"
+            );
+        }
+        let (_, args) = policy.wrap("/bin/zsh");
+        assert!(args.contains(&format!("-DREAD_ONLY_ROOT_0={}", skills.display())));
+    }
+
+    /// No read-only roots: the profile is exactly what BR-64 shipped.
+    #[test]
+    fn no_read_only_roots_leave_the_profile_unchanged() {
+        let roots = vec![PathBuf::from("/work")];
+        let plain = SeatbeltPolicy::new(roots.clone()).profile();
+        let empty = SeatbeltPolicy::new(roots)
+            .with_read_only_roots(Vec::new())
+            .profile();
+        assert_eq!(plain, empty);
+        assert!(!plain.contains("require-not"));
+        assert!(!plain.contains("READ_ONLY_ROOT"));
+    }
+
+    /// Live: inside a writable folder, the read-only one refuses an overwrite,
+    /// a new file and a removal, while its siblings stay writable.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn seatbelt_keeps_a_read_only_root_inside_a_writable_one() {
+        use std::process::Command;
+
+        if !available() {
+            eprintln!("sandbox-exec unavailable; skipping live enforcement test");
+            return;
+        }
+        let work = tempfile::tempdir().expect("tempdir");
+        let skills = work.path().join("skills");
+        std::fs::create_dir(&skills).unwrap();
+        let shipped = skills.join("shipped.md");
+        std::fs::write(&shipped, "shipped").unwrap();
+        let policy = SeatbeltPolicy::new(vec![work.path().to_path_buf()])
+            .with_read_only_roots(vec![skills.clone()]);
+        let (prog, mut args) = policy.wrap("/bin/sh");
+        args.push("-c".to_string());
+
+        let beside = work.path().join("beside.txt");
+        let mut allowed = args.clone();
+        allowed.push(format!("echo hi > '{}'", beside.display()));
+        let status = Command::new(&prog).args(&allowed).status().unwrap();
+        assert!(
+            status.success() && beside.exists(),
+            "a sibling stays writable"
+        );
+
+        for script in [
+            format!("echo changed > '{}'", shipped.display()),
+            format!("echo new > '{}'", skills.join("new.md").display()),
+            format!("rm -f '{}'", shipped.display()),
+        ] {
+            let mut denied = args.clone();
+            denied.push(script.clone());
+            let status = Command::new(&prog).args(&denied).status().unwrap();
+            assert!(!status.success(), "must be denied: {script}");
+        }
+        assert_eq!(std::fs::read_to_string(&shipped).unwrap(), "shipped");
+        assert!(!skills.join("new.md").exists());
+    }
+
     #[test]
     fn zero_roots_emits_no_unrestricted_write_block() {
         let p = SeatbeltPolicy::new(vec![]).profile();

@@ -2978,6 +2978,28 @@ mod tests {
         DeveloperServer::new()
     }
 
+    /// J-P01: every sandboxed shell this process starts keeps Biorouter's
+    /// skills folder, and the shipped generations under it, read-only, even
+    /// when the chat's working folder contains it.
+    #[test]
+    #[serial]
+    fn the_skills_folder_is_read_only_in_every_sandboxed_shell() {
+        let _server = DeveloperServer::new();
+        let skills = crate::paths::in_config_dir("skills");
+        assert!(
+            biorouter_sandbox::shell_sandbox::protected_from_writes().contains(&skills),
+            "{} is not protected",
+            skills.display()
+        );
+        let working = skills
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(&skills)
+            .to_path_buf();
+        let policy = biorouter_sandbox::shell_sandbox::SandboxPolicy::new(vec![working]);
+        assert!(policy.effective_read_only_roots().contains(&skills));
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_idle_workspace_can_move_without_reauthorizing_its_replacement() {

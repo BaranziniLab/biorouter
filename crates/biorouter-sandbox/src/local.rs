@@ -141,3 +141,41 @@ impl SandboxClient for LocalProcessSandbox {
         Ok(self.spec.workspace.display().to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// J-P01: a read-only root inside the workspace refuses an overwrite and a
+    /// new file, with a plain sentence, while the rest of the workspace stays
+    /// writable.
+    #[tokio::test]
+    async fn a_write_into_a_read_only_root_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let skills = dir.path().join("skills");
+        std::fs::create_dir(&skills).unwrap();
+        std::fs::write(skills.join("shipped.md"), "shipped").unwrap();
+        let sandbox = LocalProcessSandbox::new(SandboxSpec::new(dir.path()))
+            .with_read_only_roots(vec![skills.clone()]);
+
+        let refused = sandbox
+            .write("skills/shipped.md", b"changed")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("kept read-only"), "{refused}");
+        assert!(refused.ends_with('.'), "{refused}");
+        assert!(sandbox.write("skills/new.md", b"new").await.is_err());
+        assert_eq!(
+            std::fs::read_to_string(skills.join("shipped.md")).unwrap(),
+            "shipped"
+        );
+        assert!(!skills.join("new.md").exists());
+
+        sandbox.write("notes.md", b"fine").await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("notes.md")).unwrap(),
+            "fine"
+        );
+    }
+}

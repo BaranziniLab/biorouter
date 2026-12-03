@@ -563,6 +563,114 @@ mod tests {
         assert!(!w.prefix_args.iter().any(|a| a == "--unshare-net"));
     }
 
+    /// J-P01: read-only roots travel to the helper before the `--` separator.
+    #[test]
+    fn helper_argv_carries_read_only_roots() {
+        let policy = SandboxPolicy::new(vec![PathBuf::from("/work")])
+            .with_read_only_roots(vec![PathBuf::from("/work/skills")]);
+        let w = wrap_helper(&policy, "/bin/sh", false).expect("wrap");
+        let ro = w
+            .prefix_args
+            .windows(2)
+            .position(|p| p[0] == "--read-only-root" && p[1] == "/work/skills")
+            .expect("the read-only root is passed");
+        let sep = w.prefix_args.iter().position(|a| a == "--").unwrap();
+        assert!(ro < sep);
+    }
+
+    /// The helper reads back exactly what [`wrap_helper`] wrote.
+    #[test]
+    fn helper_args_round_trip() {
+        let args = [
+            "--writable-root",
+            "/work",
+            "--read-only-root",
+            "/work/skills",
+            "--deny-net",
+            "--",
+            "/bin/sh",
+            "-c",
+            "true",
+        ]
+        .map(String::from);
+        let parsed = parse_helper_args(args.into_iter()).expect("parses");
+        assert_eq!(parsed.writable_roots, vec![PathBuf::from("/work")]);
+        assert_eq!(parsed.read_only_roots, vec![PathBuf::from("/work/skills")]);
+        assert!(parsed.deny_net);
+        assert!(!parsed.selftest);
+        assert_eq!(parsed.program, ["/bin/sh", "-c", "true"].map(String::from));
+
+        let missing = parse_helper_args(["--read-only-root"].map(String::from).into_iter());
+        assert!(missing.is_err());
+    }
+
+    /// bubblewrap mounts each read-only root again, read-only, after the
+    /// writable binds, so the later mount wins.
+    #[test]
+    fn bubblewrap_remounts_read_only_roots_after_the_binds() {
+        let policy = SandboxPolicy::new(vec![PathBuf::from("/work")])
+            .with_read_only_roots(vec![PathBuf::from("/work/skills")]);
+        let w = wrap_bubblewrap(&policy, "/bin/sh");
+        let bind = w.prefix_args.iter().position(|a| a == "--bind").unwrap();
+        let ro = w
+            .prefix_args
+            .windows(3)
+            .position(|s| {
+                s[0] == "--ro-bind-try" && s[1] == "/work/skills" && s[2] == "/work/skills"
+            })
+            .expect("the read-only root is remounted");
+        assert!(bind < ro);
+    }
+
+    /// Landlock only ever adds access, so a protected folder inside a writable
+    /// one is carved out by granting the other children one by one. Nothing on
+    /// the way to the protected folder, nothing inside it, and no link is
+    /// granted.
+    #[test]
+    fn write_grants_leave_out_the_protected_folder_its_ancestors_and_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().canonicalize().unwrap();
+        let skills = work.join(".config/biorouter/skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        std::fs::create_dir_all(work.join(".config/other")).unwrap();
+        std::fs::create_dir_all(work.join("project")).unwrap();
+        std::fs::write(work.join("notes.txt"), "n").unwrap();
+        std::fs::write(work.join(".config/biorouter/config.yaml"), "{}").unwrap();
+        std::os::unix::fs::symlink(&skills, work.join("skills-link")).unwrap();
+
+        let grants = write_grants(&work, std::slice::from_ref(&skills));
+
+        for granted in [
+            work.join("project"),
+            work.join("notes.txt"),
+            work.join(".config/other"),
+            work.join(".config/biorouter/config.yaml"),
+        ] {
+            assert!(
+                grants.contains(&granted),
+                "{} missing: {grants:?}",
+                granted.display()
+            );
+        }
+        assert!(
+            !grants
+                .iter()
+                .any(|g| g.starts_with(&skills) || skills.starts_with(g)),
+            "nothing inside or above the protected folder: {grants:?}"
+        );
+        assert!(!grants.contains(&work.join("skills-link")), "{grants:?}");
+    }
+
+    #[test]
+    fn write_grants_are_the_root_itself_when_nothing_protected_is_inside() {
+        let grants = write_grants(
+            std::path::Path::new("/work"),
+            &[PathBuf::from("/elsewhere/skills")],
+        );
+        assert_eq!(grants, vec![PathBuf::from("/work")]);
+        assert!(write_grants(std::path::Path::new("/work"), &[PathBuf::from("/work")]).is_empty());
+    }
+
     /// Live enforcement: only runs when the host actually reaches `Full`
     /// (Landlock in `lsm=` or bubblewrap present) AND the helper marker is wired
     /// into this test binary. The sandbox crate's test binary does NOT wire the

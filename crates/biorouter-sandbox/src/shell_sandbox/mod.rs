@@ -340,6 +340,59 @@ mod tests {
         assert!(s.contains("network"), "{s}");
     }
 
+    /// J-P01: a policy protects nothing until a caller names a folder.
+    #[test]
+    fn a_new_policy_has_no_read_only_roots_until_asked() {
+        let policy = SandboxPolicy::new(vec![PathBuf::from("/work")]);
+        assert!(policy.read_only_roots.is_empty());
+        let policy = policy.with_read_only_roots(vec![PathBuf::from("/work/skills")]);
+        assert_eq!(policy.read_only_roots, vec![PathBuf::from("/work/skills")]);
+    }
+
+    /// The registry a process fills (the Developer server names Biorouter's
+    /// skills folder) joins the policy's own list once per folder. A local
+    /// registry, so no other test in this binary sees it.
+    #[test]
+    fn registered_read_only_roots_join_the_policy_once() {
+        let registry = ProtectedRoots::new();
+        registry.protect(PathBuf::from("/home/a/.config/biorouter/skills"));
+        registry.protect(PathBuf::from("/home/a/.config/biorouter/skills"));
+        let policy = SandboxPolicy::new(vec![PathBuf::from("/home/a")])
+            .with_read_only_roots(vec![PathBuf::from("/srv/shared")]);
+        assert_eq!(
+            policy.read_only_roots_with(&registry),
+            vec![
+                PathBuf::from("/srv/shared"),
+                PathBuf::from("/home/a/.config/biorouter/skills"),
+            ]
+        );
+    }
+
+    #[test]
+    fn is_beneath_judges_the_path_and_its_resolved_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let skills = dir.path().join("skills");
+        std::fs::create_dir(&skills).unwrap();
+        assert!(is_beneath(&skills, &skills));
+        assert!(is_beneath(&skills.join("not-yet/file.md"), &skills));
+        assert!(!is_beneath(&dir.path().join("skills-other"), &skills));
+        assert!(!is_beneath(dir.path(), &skills));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&skills, &link).unwrap();
+            assert!(is_beneath(&link.join("file.md"), &skills));
+        }
+    }
+
+    #[test]
+    fn resolve_existing_prefix_keeps_the_missing_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let resolved = resolve_existing_prefix(&dir.path().join("a/b"));
+        let base = dir.path().canonicalize().unwrap();
+        assert_eq!(resolved, base.join("a").join("b"));
+    }
+
     /// `detect()` must always return a working backend whose `probe()` yields a
     /// coherent report (never panics) on whatever host runs the test.
     #[test]
