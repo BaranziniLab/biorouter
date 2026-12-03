@@ -75,7 +75,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "cdw",
-      "licence_files": "https://github.com/BaranziniLab/UCSF-CDW/blob/v0.7.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-ucsf-cdw/blob/v0.7.2/NOTICE",
       "record": null
     },
     "cdw": {
@@ -148,7 +148,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/UCSF-CDW/blob/v0.7.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-ucsf-cdw/blob/v0.7.2/NOTICE",
       "record": null
     },
     "ucsfomopagent": {
@@ -194,7 +194,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "ucsfomop",
-      "licence_files": "https://github.com/BaranziniLab/UCSF-OMOP/blob/v0.4.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-ucsf-omop/blob/v0.4.2/NOTICE",
       "record": null
     },
     "ucsfomop": {
@@ -240,7 +240,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/UCSF-OMOP/blob/v0.4.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-ucsf-omop/blob/v0.4.2/NOTICE",
       "record": null
     },
     "playwrightagent": {
@@ -275,9 +275,16 @@
         }
       ],
       "written_for_biorouter": [],
-      "earlier": [],
+      "earlier": [
+        {
+          "kind": "version",
+          "version": "0.2.1",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        }
+      ],
       "moved_to": "biorouter-playwright",
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-Playwright/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-playwright/blob/v0.2.1/NOTICE",
       "record": null
     },
     "biorouter-playwright": {
@@ -312,9 +319,16 @@
         }
       ],
       "written_for_biorouter": [],
-      "earlier": [],
+      "earlier": [
+        {
+          "kind": "version",
+          "version": "0.2.1",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        }
+      ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-Playwright/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-playwright/blob/v0.2.1/NOTICE",
       "record": null
     },
     "spokeagent": {
@@ -365,7 +379,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "spoke",
-      "licence_files": "https://github.com/BaranziniLab/SPOKE-Brxt/blob/v0.5.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-spoke/blob/v0.5.2/NOTICE",
       "record": null
     },
     "spoke": {
@@ -416,7 +430,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/SPOKE-Brxt/blob/v0.5.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-spoke/blob/v0.5.2/NOTICE",
       "record": null
     },
     "codegraphagent": {
@@ -466,7 +480,7 @@
         }
       ],
       "moved_to": "biorouter-codegraph",
-      "licence_files": "https://github.com/Broccolito/Biorouter-CodeGraph/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/Broccolito/biorouter-codegraph/blob/v0.2.1/NOTICE",
       "record": null
     },
     "biorouter-codegraph": {
@@ -516,7 +530,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/Broccolito/Biorouter-CodeGraph/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/Broccolito/biorouter-codegraph/blob/v0.2.1/NOTICE",
       "record": null
     },
     "bioroffice": {
@@ -551,9 +565,16 @@
         }
       ],
       "written_for_biorouter": [],
-      "earlier": [],
+      "earlier": [
+        {
+          "kind": "version",
+          "version": "1.1.4",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        }
+      ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/BiorOffice/blob/v1.1.3/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-office/blob/v1.1.4/NOTICE",
       "record": null
     },
     "benchlingagent": {
@@ -652,7 +673,7 @@
         }
       ],
       "moved_to": "benchling",
-      "licence_files": "https://github.com/BaranziniLab/Benchling-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-benchling/blob/v0.2.2/NOTICE",
       "record": null
     },
     "benchling": {
@@ -751,7 +772,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Benchling-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-benchling/blob/v0.2.2/NOTICE",
       "record": null
     },
     "dnanexusagent": {
@@ -850,7 +871,7 @@
         }
       ],
       "moved_to": "dnanexus",
-      "licence_files": "https://github.com/BaranziniLab/DNAnexus-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-dnanexus/blob/v0.2.1/NOTICE",
       "record": null
     },
     "dnanexus": {
@@ -949,7 +970,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/DNAnexus-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-dnanexus/blob/v0.2.1/NOTICE",
       "record": null
     },
     "latchbioagent": {
@@ -991,7 +1012,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/LatchBioAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-latch-bio/blob/v0.2.0/NOTICE",
       "record": null
     },
     "labarchivesagent": {
@@ -1033,7 +1054,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/LabArchivesAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-labarchives/blob/v0.2.0/NOTICE",
       "record": null
     },
     "omeroagent": {
@@ -1075,7 +1096,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/OMEROAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-omero/blob/v0.2.0/NOTICE",
       "record": null
     },
     "protocolsioagent": {
@@ -1174,7 +1195,7 @@
         }
       ],
       "moved_to": "protocolsio",
-      "licence_files": "https://github.com/BaranziniLab/ProtocolsIO-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-protocols-io/blob/v0.2.2/NOTICE",
       "record": null
     },
     "protocolsio": {
@@ -1273,7 +1294,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/ProtocolsIO-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-protocols-io/blob/v0.2.2/NOTICE",
       "record": null
     },
     "opennotebookagent": {
@@ -1315,7 +1336,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/OpenNotebookAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-open-notebook/blob/v0.2.0/NOTICE",
       "record": null
     },
     "modalagent": {
@@ -1357,7 +1378,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/ModalAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-modal/blob/v0.2.0/NOTICE",
       "record": null
     },
     "idcagent": {
@@ -1408,6 +1429,12 @@
       "written_for_biorouter": [],
       "earlier": [
         {
+          "kind": "version",
+          "version": "0.2.1",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
           "kind": "idea",
           "name": "Scientific Agent Skills",
           "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
@@ -1418,7 +1445,7 @@
         }
       ],
       "moved_to": "idc",
-      "licence_files": "https://github.com/BaranziniLab/Imaging-Data-Commons-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-imaging-data-commons/blob/v0.2.1/NOTICE",
       "record": null
     },
     "idc": {
@@ -1469,6 +1496,12 @@
       "written_for_biorouter": [],
       "earlier": [
         {
+          "kind": "version",
+          "version": "0.2.1",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
           "kind": "idea",
           "name": "Scientific Agent Skills",
           "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
@@ -1479,7 +1512,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Imaging-Data-Commons-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-imaging-data-commons/blob/v0.2.1/NOTICE",
       "record": null
     },
     "literatureagent": {
@@ -1613,7 +1646,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "literature",
-      "licence_files": "https://github.com/BaranziniLab/Literature/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-literature/blob/v0.2.2/NOTICE",
       "record": null
     },
     "literature": {
@@ -1747,7 +1780,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Literature/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-literature/blob/v0.2.2/NOTICE",
       "record": null
     },
     "ncbiagent": {
@@ -1788,7 +1821,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "publicbiodatabases",
-      "licence_files": "https://github.com/BaranziniLab/NCBIAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-ncbi/blob/v0.2.0/NOTICE",
       "record": null
     },
     "folklore-clinical-variant-interpretation-mcp": {
@@ -1914,7 +1947,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "biorouter-biomcp",
-      "licence_files": "https://github.com/BaranziniLab/ClinicalVariantAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-clinical-variant/blob/v0.2.0/NOTICE",
       "record": null
     },
     "workflowrunneragent": {
@@ -1936,7 +1969,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/WorkflowRunnerAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-workflow-runner/blob/v0.2.0/NOTICE",
       "record": null
     },
     "ucsfhpcagent": {
@@ -1958,7 +1991,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/UCSFHPCAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-ucsf-hpc/blob/v0.2.0/NOTICE",
       "record": null
     },
     "chemoinformaticsagent": {
@@ -2070,7 +2103,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Chemoinformatics/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-chemoinformatics/blob/v0.2.2/NOTICE",
       "record": null
     },
     "proteinstructureagent": {
@@ -2186,7 +2219,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "proteinstructure",
-      "licence_files": "https://github.com/BaranziniLab/ProteinStructure/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-protein-structure/blob/v0.2.2/NOTICE",
       "record": null
     },
     "proteinstructure": {
@@ -2302,7 +2335,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/ProteinStructure/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-protein-structure/blob/v0.2.2/NOTICE",
       "record": null
     },
     "singlecellomicsagent": {
@@ -2334,7 +2367,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "cellxgenecensus",
-      "licence_files": "https://github.com/BaranziniLab/SingleCellOmicsAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-single-cell-omics/blob/v0.2.0/NOTICE",
       "record": null
     },
     "opentronsagent": {
@@ -2456,7 +2489,7 @@
         }
       ],
       "moved_to": "opentrons",
-      "licence_files": "https://github.com/BaranziniLab/Opentrons-Brxt/blob/v0.3.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-opentrons/blob/v0.3.1/NOTICE",
       "record": null
     },
     "opentrons": {
@@ -2578,7 +2611,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Opentrons-Brxt/blob/v0.3.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-opentrons/blob/v0.3.1/NOTICE",
       "record": null
     },
     "ginkgocloudlabagent": {
@@ -2620,7 +2653,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/GinkgoCloudLabAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-ginkgo-cloud-lab/blob/v0.2.0/NOTICE",
       "record": null
     },
     "lamindbagent": {
@@ -2747,7 +2780,7 @@
         }
       ],
       "moved_to": "lamindb",
-      "licence_files": "https://github.com/BaranziniLab/LaminDB-Brxt/blob/v0.3.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-lamindb/blob/v0.3.0/NOTICE",
       "record": null
     },
     "lamindb": {
@@ -2874,7 +2907,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/LaminDB-Brxt/blob/v0.3.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-lamindb/blob/v0.3.0/NOTICE",
       "record": null
     },
     "cellxgenecensusagent": {
@@ -3001,7 +3034,7 @@
         }
       ],
       "moved_to": "cellxgenecensus",
-      "licence_files": "https://github.com/BaranziniLab/CellxGeneCensus-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-cellxgene-census/blob/v0.2.1/NOTICE",
       "record": null
     },
     "cellxgenecensus": {
@@ -3128,7 +3161,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/CellxGeneCensus-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-cellxgene-census/blob/v0.2.1/NOTICE",
       "record": null
     },
     "depmapagent": {
@@ -3170,7 +3203,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/DepMapAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-depmap/blob/v0.2.0/NOTICE",
       "record": null
     },
     "primekgagent": {
@@ -3278,7 +3311,7 @@
         }
       ],
       "moved_to": "primekg",
-      "licence_files": "https://github.com/BaranziniLab/PrimeKG-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-primekg/blob/v0.2.1/NOTICE",
       "record": null
     },
     "primekg": {
@@ -3386,7 +3419,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/PrimeKG-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-primekg/blob/v0.2.1/NOTICE",
       "record": null
     },
     "zoteroagent": {
@@ -3485,7 +3518,7 @@
         }
       ],
       "moved_to": "zotero",
-      "licence_files": "https://github.com/BaranziniLab/Zotero-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-zotero/blob/v0.2.0/NOTICE",
       "record": null
     },
     "zotero": {
@@ -3584,7 +3617,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Zotero-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-zotero/blob/v0.2.0/NOTICE",
       "record": null
     },
     "markitdownagent": {
@@ -3646,7 +3679,7 @@
         }
       ],
       "moved_to": "biorouter-markitdown",
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-MarkItDown/blob/v0.3.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-markitdown/blob/v0.3.1/NOTICE",
       "record": null
     },
     "biorouter-markitdown": {
@@ -3708,7 +3741,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-MarkItDown/blob/v0.3.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-markitdown/blob/v0.3.1/NOTICE",
       "record": null
     },
     "adaptyvbiofoundryagent": {
@@ -3807,7 +3840,7 @@
         }
       ],
       "moved_to": "adaptyvbiofoundry",
-      "licence_files": "https://github.com/BaranziniLab/AdaptyvBioFoundry-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry/blob/v0.2.1/NOTICE",
       "record": null
     },
     "adaptyvbiofoundry": {
@@ -3906,7 +3939,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/AdaptyvBioFoundry-Brxt/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry/blob/v0.2.1/NOTICE",
       "record": null
     },
     "structuredpapersearchagent": {
@@ -3974,7 +4007,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "literature",
-      "licence_files": "https://github.com/BaranziniLab/StructuredPaperSearchAgent/blob/v0.2.0/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-structured-paper-search/blob/v0.2.0/NOTICE",
       "record": null
     },
     "scientificwebresearchagent": {
@@ -4072,7 +4105,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "scientificwebresearch",
-      "licence_files": "https://github.com/BaranziniLab/ScientificWebResearch/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-scientific-web-research/blob/v0.2.2/NOTICE",
       "record": null
     },
     "scientificwebresearch": {
@@ -4170,7 +4203,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/ScientificWebResearch/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-scientific-web-research/blob/v0.2.2/NOTICE",
       "record": null
     },
     "tamarindbioagent": {
@@ -4269,7 +4302,7 @@
         }
       ],
       "moved_to": "tamarindbio",
-      "licence_files": "https://github.com/BaranziniLab/TamarindBio-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-tamarind-bio/blob/v0.2.2/NOTICE",
       "record": null
     },
     "tamarindbio": {
@@ -4368,7 +4401,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/TamarindBio-Brxt/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-tamarind-bio/blob/v0.2.2/NOTICE",
       "record": null
     },
     "rowanmolecularmodelingagent": {
@@ -4509,7 +4542,7 @@
         }
       ],
       "moved_to": "rowanmolecularmodeling",
-      "licence_files": "https://github.com/BaranziniLab/RowanMolecularModeling-Brxt/blob/v0.3.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling/blob/v0.3.2/NOTICE",
       "record": null
     },
     "rowanmolecularmodeling": {
@@ -4650,7 +4683,7 @@
         }
       ],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/RowanMolecularModeling-Brxt/blob/v0.3.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling/blob/v0.3.2/NOTICE",
       "record": null
     },
     "unifiedpublicdatabaselookupagent": {
@@ -4775,7 +4808,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "publicbiodatabases",
-      "licence_files": "https://github.com/BaranziniLab/PublicBioDatabases/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-public-bio-databases/blob/v0.2.1/NOTICE",
       "record": null
     },
     "publicbiodatabases": {
@@ -4900,7 +4933,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/PublicBioDatabases/blob/v0.2.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-public-bio-databases/blob/v0.2.1/NOTICE",
       "record": null
     },
     "gptragent": {
@@ -5047,7 +5080,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "biorouter-open-computer-use",
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-Open-Computer-Use/blob/v0.1.2/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-open-computer-use/blob/v0.1.2/NOTICE",
       "record": null
     },
     "biorouter-open-computer-use": {
@@ -5120,7 +5153,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-Open-Computer-Use/blob/v0.1.2/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-open-computer-use/blob/v0.1.2/NOTICE",
       "record": null
     },
     "biomcpagent": {
@@ -5258,7 +5291,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": "biorouter-biomcp",
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-BioMCP/blob/v0.1.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-biomcp/blob/v0.1.1/NOTICE",
       "record": null
     },
     "biorouter-biomcp": {
@@ -5396,7 +5429,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/Biorouter-BioMCP/blob/v0.1.1/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-biomcp/blob/v0.1.1/NOTICE",
       "record": null
     }
   },
