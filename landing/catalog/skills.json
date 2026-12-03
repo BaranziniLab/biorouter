@@ -1,5 +1,5 @@
 {
-  "source_commit": "ea5e544e5689a0afe354d3caa68fd2cd0a68ecb6",
+  "source_commit": "234864685dd5717557e28a4fe92bca48d2541a2a",
   "format": 2,
   "description": "Source of truth for every BAAM skill and bundle, active or not. See docs in README.md, \"The catalog\".",
   "done_work_packages": [
@@ -47461,14 +47461,14 @@
       "release": {
         "tag": "skill-julia-development",
         "asset": "julia-development.zip",
-        "sha256": "0f5c5d3f69958589581b6b9a76c3b5d0eb025774c84079228e1f92462f03718a"
+        "sha256": "986fab2d38f568e9c3afbf01ce95ec1cd4d38ee458b8f89674ef4b4b61faeacc"
       },
       "id": "julia-development",
       "display_name": "Julia Development",
       "kind": "bundle",
       "category": "developer",
       "path": "julia-development",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "status": "active",
       "job": "julia.development",
       "source": {
@@ -47612,6 +47612,11 @@
           "version": "1.1.1",
           "date": "2026-12-02",
           "note": "Adds PROVENANCE.md and the credit lines in every SKILL.md; the license line of ten components that carry only MIT upstream text now says MIT."
+        },
+        {
+          "version": "1.1.2",
+          "date": "2026-12-02",
+          "note": "Links the package design review guide to the bundled plan schema."
         }
       ],
       "card": {
@@ -49504,14 +49509,14 @@
       "release": {
         "tag": "skill-r-package-development",
         "asset": "r-package-development.zip",
-        "sha256": "2094a2d149e4856992e71d44632d0753e968efc4696aa1e602e529b5afcbf934"
+        "sha256": "44f4339b01d4c7cdec983f1b812d94b9da7b37bf7ceb22546f474528c2d6cbc1"
       },
       "id": "r-package-development",
       "display_name": "R Package Development",
       "kind": "bundle",
       "category": "developer",
       "path": "r-package-development",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "status": "active",
       "job": "r.package-development",
       "source": {
@@ -49753,6 +49758,11 @@
           "version": "1.2.0",
           "date": "2026-12-01",
           "note": "Adds r-cran-status (live CRAN submission, check and win-builder status) and r-release-checklist (a release checklist and GitHub issue with the person's approval)."
+        },
+        {
+          "version": "1.2.1",
+          "date": "2026-12-02",
+          "note": "Links the R package workflow to the bundled release-file checker."
         }
       ],
       "card": {
@@ -52610,14 +52620,14 @@
       "release": {
         "tag": "skill-scientific-python-development",
         "asset": "scientific-python-development.zip",
-        "sha256": "826a2fae907d6289601d3a4a7861545f7db32d2fe1420e82d743a8a2021c1831"
+        "sha256": "f48a732a4651d3e44bb249bc92e577be60863dc27632535d76fd678c6a1936a0"
       },
       "id": "scientific-python-development",
       "display_name": "Scientific Python Development",
       "kind": "bundle",
       "category": "developer",
       "path": "scientific-python-development",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "status": "active",
       "job": "python.packaging-testing-docs",
       "source": {
@@ -52940,6 +52950,11 @@
           "version": "1.2.0",
           "date": "2026-12-01",
           "note": "Adds an optional note for a repository's first public release: who may see it, the license, citation, data availability and an honest AI-assistance record."
+        },
+        {
+          "version": "1.2.1",
+          "date": "2026-12-02",
+          "note": "Links to the bundled publishing workflow and identifies the app-specific release script as external to the skill."
         }
       ],
       "card": {
