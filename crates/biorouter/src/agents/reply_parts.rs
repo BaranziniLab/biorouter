@@ -111,16 +111,16 @@ fn offered_renamed_tool<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Tool> {
     let current = crate::config::extension_renames::current_tool_name(name);
     let (target, _) = current.split_once("__")?;
     if current == name
-        || !crate::config::extension_renames::APPROVAL_IDENTITIES
-            .try_with(|ids| ids.contains(&target))
-            .unwrap_or(false)
+        || !crate::config::extension_renames::current_family_proof(target).unwrap_or(false)
     {
         return None;
     }
-    let old_prefix = name
-        .split_once("__")
-        .map(|(prefix, _)| format!("{prefix}__"));
-    if old_prefix.is_some_and(|prefix| tools.iter().any(|tool| tool.name.starts_with(&prefix))) {
+    let rename = crate::config::extension_renames::rename_touching(target)?;
+    if tools.iter().any(|tool| {
+        tool.name
+            .split_once("__")
+            .is_some_and(|(id, _)| id != target && rename.contains(id))
+    }) {
         return None;
     }
     tools.iter().find(|tool| tool.name == current.as_ref())

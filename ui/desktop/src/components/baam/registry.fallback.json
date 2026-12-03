@@ -217,11 +217,11 @@
       "privacy": "public"
     },
     {
-      "id": "chemoinformaticsagent",
+      "id": "chemoinformatics-tools",
       "name": "ChemoinformaticsAgent",
       "organization": "BaranziniLab · BRXT",
       "version": "v0.2.2",
-      "description": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools.",
+      "description": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools. Replaces ChemoinformaticsAgent.",
       "tags": [
         "MCP",
         "RDKit",
@@ -233,7 +233,8 @@
       "download": "https://github.com/BaranziniLab/biorouter-chemoinformatics/releases/download/v0.2.2/chemoinformaticsagent.brxt",
       "filename": "chemoinformaticsagent.brxt",
       "license": "Apache-2.0",
-      "privacy": "public"
+      "privacy": "public",
+      "extension_name": "chemoinformatics-tools"
     },
     {
       "id": "opentrons",

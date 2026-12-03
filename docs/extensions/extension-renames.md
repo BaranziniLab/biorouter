@@ -1,14 +1,14 @@
 # Extension id renames
 
 The current runtime uses the new tool prefix. Shared configuration and saved chats keep an identity that earlier Biorouter versions can read.
-> **Status:** The first migration was `gptragent` to `gptr`. This page uses R for the first app release carrying a given rename. Since the first release after 1.94.7, BAAM lists 25 of the 26 renamed extensions under their new ids and still serves the pinned legacy bundles (see [The BAAM switch](#the-baam-switch)). The gptr turn-on example is at the end.
+> **Status:** The first migration was `gptragent` to `gptr`. This page uses R for the first app release carrying a given rename. Since the first release after 1.94.7, BAAM lists renamed extensions under their current IDs and still serves the pinned legacy bundles (see [The BAAM switch](#the-baam-switch)). The gptr turn-on example is at the end.
 > **Audience:** developers working on extensions, the BAAM catalog or the extension updater, and reviewers of a rename.
 
 An extension’s id identifies its tools, configuration and provenance. A physical package directory and a custom configuration key can use an earlier spelling. Saved chats, workflows, recipes, subagent lists, transcripts, skills, permissions, hooks and managed policy also refer to extension and tool names.
 
 ## The rename map
 
-[`crates/biorouter/src/config/extension_renames.json`](../../crates/biorouter/src/config/extension_renames.json) is the one table, `{"version": 1, "renames": [{"from", "to", "note"}]}`. Both names are stable keys (lowercase letters, digits, `_` and `-`), a name is renamed at most once, and there are no chains: a current id is never also an old one, so an extension renamed twice is renamed straight to its newest id. A row is never removed, because an old transcript, workflow or permission names the old id for as long as it exists.
+[`crates/biorouter/src/config/extension_renames.json`](../../crates/biorouter/src/config/extension_renames.json) is the one table, `{"version": 1, "renames": [{"from", "to", "note"}]}`. Each row can also specify `previous_ids` for additional historical spellings of the same extension. All IDs are stable keys (lowercase letters, digits, `_` and `-`) and each occurs in one family. Every historical spelling resolves directly to the current ID. A row is never removed, because an old transcript, workflow or permission names the old id for as long as it exists.
 
 The map lists every old and current id. For example, `gptragent` resolves to `gptr`, whose current tool names include `gptr__sessions`, `gptr__inspect` and `gptr__r`.
 
@@ -26,6 +26,8 @@ Four readers use the file, and only the first reads it compiled in:
 A single installation uses the legacy id in shared configuration and in saved chat rosters whose launch configuration matches it. A distinct workflow endpoint retains its own exact name and requires independent private-identity evidence when an older client needs it. Newer clients project that id when loading tools. Older clients consequently match their existing private-extension list, exact-name tool restrictions, managed rules and hooks. The stored command, URL and installation directory remain usable, including mixed-case directory names on case-sensitive filesystems.
 
 Startup reconciles a previously serialized current id under the package locks. It preserves custom mapping keys and refuses a collision with an unrecognized row. When both installations exist, each keeps its stored id and the current id needs a verified legacy-private provenance record. A write that cannot establish that identity is refused. Startup leaves package directories in place. If an earlier candidate stopped after moving a package, its journal identifies the exact installed directory needed by the saved launch command. Startup never invokes a dependency build.
+
+ChemoinformaticsAgent uses `chemoinformatics-tools`. The two earlier extension IDs, `chemoinformaticsagent` and `chemoinformatics`, project to it only when one installation can be identified. The original configured ID, package directory and saved launch command are preserved. Allows use the exact stored ID once the saved, live and configured implementations agree. Deny and ask decisions apply across all three spellings. The separate skill uses `chemoinformatics`, and BAAM serves the pinned legacy bundle from `BaranziniLab/biorouter-chemoinformatics`.
 
 ## What resolves at read
 

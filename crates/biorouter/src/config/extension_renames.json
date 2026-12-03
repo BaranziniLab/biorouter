@@ -53,8 +53,9 @@
     },
     {
       "from": "chemoinformaticsagent",
-      "to": "chemoinformatics",
-      "note": "Owner-approved 2026-11-30; the BAAM registry id remains the legacy id until the separately gated turn-on."
+      "to": "chemoinformatics-tools",
+      "previous_ids": ["chemoinformatics"],
+      "note": "The extension and the chemoinformatics skill have separate catalog ids. Preserve both earlier extension ids for upgrades."
     },
     {
       "from": "proteinstructureagent",

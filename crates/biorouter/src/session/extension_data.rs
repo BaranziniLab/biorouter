@@ -807,10 +807,9 @@ impl ExtensionState for EnabledExtensionsState {
                 };
                 let known =
                     crate::config::extension_renames::single_persisted_installation(rename, &rows);
-                let use_legacy_id = !self
-                    .extensions
-                    .iter()
-                    .any(|entry| entry.key() == rename.from)
+                let roster_keys: Vec<String> =
+                    self.extensions.iter().map(ExtensionConfig::key).collect();
+                let use_legacy_id = !rename.has_multiple_ids(&roster_keys)
                     && crate::extension_rename::surviving_id(rename).as_deref()
                         != Some(rename.to.as_str());
                 for (entry, serialized) in self.extensions.iter().zip(entries.iter_mut()) {
@@ -822,7 +821,12 @@ impl ExtensionState for EnabledExtensionsState {
                             crate::config::extension_renames::same_installation(entry, known)
                         })
                     {
-                        serialized["name"] = Value::String(rename.from.clone());
+                        let durable_name = if rename.previous_ids.is_empty() {
+                            rename.from.clone()
+                        } else {
+                            known.as_ref().expect("matched the durable config").name()
+                        };
+                        serialized["name"] = Value::String(durable_name);
                     } else {
                         // An unrelated workflow endpoint cannot inherit the machine install's id.
                         // Its exact current id must still be private to a client predating the rename.

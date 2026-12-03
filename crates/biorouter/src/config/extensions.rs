@@ -327,7 +327,9 @@ fn project_renamed_extensions(
             // An old id. While the map holds the current id too, leave it as it
             // was: both stay private by name and load under their own keys.
             Some(rename) => {
-                if config_keys.contains(&rename.to) || taken_by_another(&rename.to, &stored_key) {
+                if rename.has_multiple_ids(&config_keys)
+                    || taken_by_another(&rename.to, &stored_key)
+                {
                     None
                 } else {
                     Some(rename.to.clone())
@@ -509,6 +511,7 @@ fn try_save_extensions_map(
                 }
             }
         }
+        crate::extension_rename::restore_projected_family_ids(outgoing, original)?;
         crate::extension_rename::keep_compatible_ids(
             outgoing,
             &crate::extension_rename::ProvenanceFile,
@@ -919,21 +922,21 @@ fn remove_if_matches(
             return Ok(None);
         }
         if let Some(rename) = super::extension_renames::rename_touching(&id) {
-            let other = if id == rename.from {
-                &rename.to
-            } else {
-                &rename.from
-            };
-            if let Some(peer) = extensions
-                .values()
-                .find(|entry| entry.config.key() == *other)
-            {
+            let mut peers = extensions.values().filter(|entry| {
+                let peer_id = entry.config.key();
+                peer_id != id && rename.contains(&peer_id)
+            });
+            if let Some(peer) = peers.next() {
                 crate::extension_rename::record_identity_if_missing(
                     &crate::extension_rename::ProvenanceFile,
                     &peer.config,
                 )?;
                 super::PermissionManager::instance().revoke_grants_for_id(&id)?;
-                survivors.insert(rename.to.clone(), other.clone());
+                if peers.next().is_none() {
+                    survivors.insert(rename.to.clone(), peer.config.key());
+                } else {
+                    survivors.remove(&rename.to);
+                }
             } else {
                 survivors.remove(&rename.to);
             }
@@ -1017,12 +1020,11 @@ fn stored_key_of(
         let Some(rename) = super::extension_renames::rename_touching(&key) else {
             return false;
         };
-        let both = [&rename.from, &rename.to].iter().all(|id| {
-            extensions
-                .values()
-                .any(|entry| entry.config.key() == id.as_str())
-        });
-        !both
+        let keys: Vec<String> = extensions
+            .values()
+            .map(|entry| entry.config.key())
+            .collect();
+        !rename.has_multiple_ids(&keys)
             && project_config_in(
                 current.config.clone(),
                 &crate::extension_install::brxt::extensions_root(),
@@ -1207,10 +1209,13 @@ pub fn management_inventory() -> (
     let mut displayed = configured_extensions_map(false);
     let mut old_names = Vec::new();
     for rename in super::extension_renames::renames() {
-        let old = displayed.values().find(|e| e.config.key() == rename.from);
-        let current = displayed.values().any(|e| e.config.key() == rename.to);
-        if let Some(old) = old.filter(|_| !current) {
-            old_names.push((rename, old.config.name()));
+        let mut family = displayed
+            .values()
+            .filter(|e| rename.contains(&e.config.key()));
+        if let Some(old) = family.next() {
+            if old.config.key() != rename.to && family.next().is_none() {
+                old_names.push((rename, old.config.name()));
+            }
         }
     }
     project_renamed_extensions(

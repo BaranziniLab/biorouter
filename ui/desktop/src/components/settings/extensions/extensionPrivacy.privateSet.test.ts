@@ -47,9 +47,11 @@ describe('the desktop private set', () => {
     ]);
   });
 
-  it('badges a renamed private extension Private under either of its ids', () => {
-    for (const { from, to } of EXTENSION_RENAMES) {
-      expect(classifyExtension(from), from).toBe(classifyExtension(to));
+  it('preserves privacy badges under every spelling of an extension ID', () => {
+    for (const { from, to, previous_ids } of EXTENSION_RENAMES) {
+      for (const id of [from, ...(previous_ids ?? [])]) {
+        expect(classifyExtension(id), id).toBe(classifyExtension(to));
+      }
     }
     for (const key of PRIVATE_EXTENSION_KEYS) {
       expect(classifyExtension(key), key).toBe('private');

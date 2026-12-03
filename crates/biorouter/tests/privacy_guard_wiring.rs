@@ -1679,6 +1679,28 @@ const REGISTRY: &[Guard] = &[
         ],
     },
     Guard {
+        ident: "is_registry_private",
+        defined_in: EXTENSIONS,
+        decides: "whether the compiled or live registry classifies an extension ID as private",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter/src/extension_rename.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`older_reader_recognizes`, which accepts an additional alias only when \
+                       every ID in the rename is public",
+            },
+            Site {
+                file: "crates/biorouter/src/extension_install/transaction.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`record_marketplace_provenance`, which compares the previous and incoming \
+                       registry IDs to reject a privacy downgrade",
+            },
+        ],
+    },
+    Guard {
         ident: "classify_extension",
         defined_in: EXTENSIONS,
         decides: "an extension's tier from its bare name",

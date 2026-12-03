@@ -288,11 +288,13 @@ pub(crate) async fn prune_extension_from_sessions(
     config_key: &str,
     still_configured: &[String],
 ) -> (usize, Vec<String>) {
-    let sibling = crate::config::extension_renames::all_keys(config_key)
+    let family = crate::config::extension_renames::family_keys(config_key);
+    let siblings: Vec<_> = family
         .into_iter()
-        .find(|id| *id != config_key && still_configured.iter().any(|key| key == id));
-    let survivor = match sibling {
-        Some(id) => match entry_for_removal(id) {
+        .filter(|id| *id != config_key && still_configured.iter().any(|key| key == id))
+        .collect();
+    let survivor = match siblings.as_slice() {
+        [id] => match entry_for_removal(id) {
             Ok(Some(entry)) => Some(entry),
             Ok(None) => {
                 return (
@@ -310,7 +312,7 @@ pub(crate) async fn prune_extension_from_sessions(
                 )
             }
         },
-        None => None,
+        _ => None,
     };
     prune_extension_from_sessions_with_survivor(
         session_manager,
@@ -364,7 +366,7 @@ pub(crate) async fn prune_extension_from_sessions_with_survivor(
 
     let removed_key = config_key;
     let config_key = current_key(config_key);
-    let ids = crate::config::extension_renames::all_keys(config_key);
+    let ids = crate::config::extension_renames::family_keys(config_key);
     let other_id_configured = ids
         .iter()
         .any(|id| *id != removed_key && still_configured.iter().any(|key| key == id));
