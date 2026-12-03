@@ -2862,37 +2862,9 @@ impl WorkspaceClient {
             .await
             .map_err(|err| format!("could not reach the GUI: {err}"))?;
 
-        if panel_reply_locators(&reply).any(|locator| Path::new(locator).is_absolute()) {
-            let session = self
-                .context
-                .session_manager
-                .get_session(&session_id, false)
-                .await
-                .map_err(|_| "the panel session could not be verified".to_string())?;
-            if panel_reply_is_denied(&reply, &session.working_dir) {
-                if let Some(path) = take_panel_screenshot_path(&mut reply) {
-                    let _ = materialize_panel_capture(&path);
-                }
-                return Err(
-                    "the previewed file is excluded by .biorouterignore or the secret guard"
-                        .to_string(),
-                );
-            }
-        }
-
-        if args.rendered && reply.get("ok").and_then(serde_json::Value::as_bool) != Some(false) {
-            validate_rendered_panel_reply(panel_reply_data(&reply))?;
-        }
-
-        let screenshot_path = take_panel_screenshot_path(&mut reply);
-        let image = if capture {
-            screenshot_path
-                .as_deref()
-                .map(materialize_panel_capture)
-                .transpose()?
-        } else {
-            None
-        };
+        let image = self
+            .verify_panel_reply(&session_id, &mut reply, args.rendered, capture)
+            .await?;
         let evidence = if image.is_some() {
             html_capture_source(&reply)
                 .map(|source| (source, HTML_CAPTURE_FOR_REVIEW, HTML_CAPTURE_RECEIPT_NOTE))
@@ -2939,6 +2911,46 @@ impl WorkspaceClient {
         let mut content = vec![Content::text(metadata)];
         content.extend(image);
         Ok(content)
+    }
+
+    async fn verify_panel_reply(
+        &self,
+        session_id: &str,
+        reply: &mut serde_json::Value,
+        rendered: bool,
+        capture: bool,
+    ) -> Result<Option<Content>, String> {
+        if panel_reply_locators(reply).any(|locator| Path::new(locator).is_absolute()) {
+            let session = self
+                .context
+                .session_manager
+                .get_session(session_id, false)
+                .await
+                .map_err(|_| "the panel session could not be verified".to_string())?;
+            if panel_reply_is_denied(reply, &session.working_dir) {
+                if let Some(path) = take_panel_screenshot_path(reply) {
+                    let _ = materialize_panel_capture(&path);
+                }
+                return Err(
+                    "the previewed file is excluded by .biorouterignore or the secret guard"
+                        .to_string(),
+                );
+            }
+        }
+
+        if rendered && reply.get("ok").and_then(serde_json::Value::as_bool) != Some(false) {
+            validate_rendered_panel_reply(panel_reply_data(reply))?;
+        }
+
+        let screenshot_path = take_panel_screenshot_path(reply);
+        if capture {
+            screenshot_path
+                .as_deref()
+                .map(materialize_panel_capture)
+                .transpose()
+        } else {
+            Ok(None)
+        }
     }
 
     async fn handle_open(
