@@ -992,15 +992,18 @@ export function noticeEntries(text) {
 }
 
 /** True when an entry's head names `name`: the head is the name, or the name then a comma. */
-const headNames = (head, name) => {
-  const n = collapse(name).trim();
-  return head === n || head.startsWith(`${n},`);
+const headNames = (head, name, ignoreCase) => {
+  const normalizedName = collapse(name).trim();
+  const expected = ignoreCase ? normalizedName.toLowerCase() : normalizedName;
+  const actual = ignoreCase ? head.toLowerCase() : head;
+  return actual === expected || actual.startsWith(`${expected},`);
 };
 
 /** What the NOTICE entry for upstream `u` lacks: [] when one entry names it with its licence ids and copyright line. */
 function componentProblems(entries, u) {
   const name = sourceName(u);
-  const mine = entries.filter((e) => headNames(e.head, name));
+  const dependencyPackage = u.kind === 'package' && usesOf(u).every((use) => use === 'dependency');
+  const mine = entries.filter((e) => headNames(e.head, name, dependencyPackage));
   if (!mine.length) return [`there is no entry "* ${collapse(name).trim()}, ..." (its name, then its version or commit and its uses)`];
   const tokens = licenceTokens(u.licence);
   const copyright = typeof u.copyright === 'string' && u.copyright.trim() ? u.copyright.trim() : null;

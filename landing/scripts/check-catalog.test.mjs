@@ -919,6 +919,13 @@ test('PV16 mutant: a curator line that is missing from the section (curator)', (
   assert.deepEqual(pv16Subjects(pv16(pv16Files(moved))), ['curator:pv16inhouseagent']);
 });
 
+test('PV16 matches a dependency package name regardless of capitalization', () => {
+  const capitalized = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* Fixture-Lib, ')));
+  assert.deepEqual(capitalized.failures, []);
+  const different = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* Fixture-Libs, ')));
+  assert.deepEqual(pv16Subjects(different), ['component:pv16inhouseagent:example/fixture-lib']);
+});
+
 test('PV16 mutant: a NOTICE that omits a component, its licence or its copyright line (component)', () => {
   const notice = readFileSync(join(PV16_DIR, 'pv16runsagent', 'NOTICE'), 'utf8');
   const block = notice.slice(notice.indexOf('* fixture-assets'), notice.indexOf('Sources, data and services'));

@@ -280,6 +280,10 @@
         {
           "id": "ucsfomop",
           "boundary": "UCSF Clinical Data Warehouse queries UCSF's identified Clinical Data Warehouse, notes and imaging included; UCSF OMOP queries the de-identified OMOP CDM copy"
+        },
+        {
+          "id": "spoke",
+          "boundary": "UCSF Clinical Data Warehouse draws from UCSF institutional clinical data, while SPOKE Knowledge Graph draws from a biomedical knowledge graph."
         }
       ],
       "history": [
@@ -3599,7 +3603,12 @@
         }
       ],
       "overlaps_builtin": [],
-      "distinct_from": [],
+      "distinct_from": [
+        {
+          "id": "ucsfomop",
+          "boundary": "Imaging Data Commons draws from the National Cancer Institute's public imaging collections, while UCSF OMOP draws from UCSF clinical data organized using the OMOP Common Data Model."
+        }
+      ],
       "history": [
         {
           "version": "0.1.0",
@@ -6520,6 +6529,10 @@
         {
           "id": "zotero",
           "boundary": "LaminDB reaches a LaminDB instance's datasets, artifacts and collections; Zotero Library reaches a person's or group's Zotero reference library"
+        },
+        {
+          "id": "scientificwebresearch",
+          "boundary": "LaminDB draws from registry metadata, while Scientific Web Research finds scientific sources on the web."
         }
       ],
       "history": [
