@@ -287,6 +287,8 @@ Both keep every bundled skill path of the previous release and overwrite each `S
 
 `scripts/version.py X.Y.Z` rewrites `manifest.json`, `pyproject.toml`, `src/<package>/__init__.py` and the README's `Current version` line, and refuses a version that does not move forward. The User-Agent is built from `__version__`, so it moves with them.
 
+A bundle may declare `"minimum_biorouter_version": "1.2.3"` in `manifest.json`. Biorouter refuses to install or update the bundle if its running version is below that minimum. The field accepts a complete semantic version with optional prerelease and build identifiers. Build identifiers have no effect on precedence. Omit the field when the bundle has no declared minimum. Older Biorouter releases without this check ignore the field.
+
 `scripts/build_brxt.py` refuses to build unless:
 
 - the four versions agree;
