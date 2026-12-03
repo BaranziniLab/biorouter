@@ -3129,9 +3129,7 @@ impl SessionManager {
     }
 
     pub async fn delete_session(&self, id: &str) -> Result<()> {
-        let incarnation = self.session_incarnation(id).await?;
-        self.storage.delete_session(id).await?;
-        if let Some(incarnation) = incarnation {
+        if let Some(incarnation) = self.storage.delete_session(id).await? {
             if crate::agents::background_tool_job::cancel_for_session(self, id, incarnation)
                 .is_err()
             {
@@ -9107,7 +9105,7 @@ impl SessionStorage {
             .map_err(Into::into)
     }
 
-    async fn delete_session(&self, session_id: &str) -> Result<()> {
+    async fn delete_session(&self, session_id: &str) -> Result<Option<i64>> {
         let pool = self.pool().await?;
         let mut tx = pool.begin().await?;
 
@@ -9163,8 +9161,7 @@ impl SessionStorage {
         // cross-institution flows the user accepted in it.
         Self::delete_chat_side_rows(&mut tx, session_id).await?;
 
-        // `RETURNING` the row's incarnation: which chat this was, for the one store keyed
-        // by its id that lives outside this file (SCOPE-BIND, below).
+        // Use the deleted row's incarnation for cleanup outside this transaction.
         let removed: Option<i64> = sqlx::query_scalar(
             "DELETE FROM sessions WHERE id = ? RETURNING IFNULL(incarnation, 0)",
         )
@@ -9182,7 +9179,7 @@ impl SessionStorage {
         self.remove_checkpoint_repository(session_id).await;
         self.retire_crew_grants(vec![(session_id.to_string(), incarnation)])
             .await;
-        Ok(())
+        Ok((incarnation != 0).then_some(incarnation))
     }
 
     /// The incarnation of the row holding `id`; see [`SessionManager::session_incarnation`].
