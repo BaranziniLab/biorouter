@@ -189,6 +189,7 @@ pub enum ExtensionOrigin {
 }
 
 struct Extension {
+    registration: uuid::Uuid,
     pub config: ExtensionConfig,
 
     client: McpClientBox,
@@ -1175,6 +1176,42 @@ async fn call_paced_tool(
     Ok(result)
 }
 
+pub(super) const FILE_PREVIEW_SOURCE_META_KEY: &str = "biorouter/file-preview-source";
+
+fn seal_file_preview_source(
+    result: &mut rmcp::model::CallToolResult,
+    config: &ExtensionConfig,
+    tool: &str,
+) {
+    let source = match (config, tool) {
+        (ExtensionConfig::Builtin { name, .. }, "text_editor") if name == "developer" => {
+            Some("writer")
+        }
+        (ExtensionConfig::Builtin { name, .. }, "docx_tool" | "xlsx_tool")
+            if name == "webdocuments" =>
+        {
+            Some("writer")
+        }
+        (ExtensionConfig::Platform { name, .. }, "execute_code") if name == "code_execution" => {
+            Some("script")
+        }
+        _ => None,
+    };
+    if let Some(meta) = result.meta.as_mut() {
+        meta.0.remove(FILE_PREVIEW_SOURCE_META_KEY);
+    }
+    if let Some(source) = source.filter(|_| result.is_error != Some(true)) {
+        result
+            .meta
+            .get_or_insert_with(rmcp::model::Meta::new)
+            .0
+            .insert(
+                FILE_PREVIEW_SOURCE_META_KEY.into(),
+                Value::String(source.into()),
+            );
+    }
+}
+
 fn seal_file_diagnostics(
     result: &mut rmcp::model::CallToolResult,
     trusted_owner: bool,
@@ -1451,6 +1488,10 @@ pub(crate) const CODE_EXECUTION_UNPREFIXED_TOOLS: &[&str] = &[
     "search_modules",
     "wait_for",
     "watch_job",
+    "tool_job",
+    "start_transfer",
+    "transfer_status",
+    "cancel_transfer",
 ];
 
 /// Sanitizes a string by replacing invalid characters with underscores.
@@ -2338,6 +2379,25 @@ impl ExtensionManager {
         }
     }
 
+    pub(crate) async fn pin_transfer_workspace(
+        &self,
+        session: &str,
+        workspace: &Path,
+    ) -> Option<biorouter_sandbox::bounded_fs::RootIdentity> {
+        let binding = self.working_dir.lock().await;
+        if binding.directory != workspace {
+            return None;
+        }
+        let filesystem = binding.filesystem.as_ref()?;
+        let identity = filesystem.identity();
+        crate::folder_access::FolderAccessManager::global().pin_workspace_handle(
+            session,
+            workspace,
+            Arc::clone(filesystem),
+        );
+        Some(identity)
+    }
+
     /// Resolve the working directory for an extension.
     /// Uses the session's trusted binding, initially the process directory and
     /// updated by `set_working_dir` before loading the session's extensions.
@@ -2508,14 +2568,10 @@ impl ExtensionManager {
         extensions: &HashMap<String, Extension>,
     ) -> RenamePlacement {
         let given_key = given.key();
-        let other = if given_key == rename.from {
-            &rename.to
-        } else {
-            &rename.from
-        };
-        let chat_holds_other = extensions
-            .values()
-            .any(|extension| declared_key(extension) == *other);
+        let chat_holds_other = extensions.values().any(|extension| {
+            let key = declared_key(extension);
+            key != given_key && rename.contains(&key)
+        });
         if config_held || chat_holds_other {
             return RenamePlacement {
                 config: given.clone(),
@@ -2852,6 +2908,7 @@ impl ExtensionManager {
         extensions.insert(
             final_name,
             Extension {
+                registration: uuid::Uuid::new_v4(),
                 config,
                 client: entry.client(),
                 server_info,
@@ -2883,7 +2940,7 @@ impl ExtensionManager {
             .map(declared_key)
             .chain(std::iter::once(incoming.key()))
             .collect();
-        if !(keys.contains(&rename.from) && keys.contains(&rename.to)) {
+        if !rename.has_multiple_ids(&keys) {
             return;
         }
         let first = self
@@ -3012,6 +3069,7 @@ impl ExtensionManager {
         extensions.insert(
             name,
             Extension {
+                registration: uuid::Uuid::new_v4(),
                 config,
                 client,
                 server_info: info,
@@ -3089,6 +3147,7 @@ impl ExtensionManager {
         extensions.insert(
             name.to_string(),
             Extension {
+                registration: uuid::Uuid::new_v4(),
                 config,
                 client: Arc::new(client),
                 server_info: info,
@@ -3937,6 +3996,89 @@ impl ExtensionManager {
         prompt_template::render_global_file("plan.md", &context).expect("Prompt should render")
     }
 
+    fn exact_operation_supplier<'a, 'b>(
+        extensions: &'a HashMap<String, Extension>,
+        full_name: &'b str,
+    ) -> Option<(&'b str, &'b str, &'a Extension)> {
+        let (key, tool) = full_name.split_once("__")?;
+        let entry = extensions.get(key)?;
+        (key == entry.config.key()
+            && entry.config.is_tool_available(tool)
+            && entry.origin != ExtensionOrigin::AutoInjected)
+            .then_some((key, tool, entry))
+    }
+
+    pub(crate) async fn watch_supplier(
+        &self,
+        full_name: &str,
+    ) -> Option<(McpClientBox, serde_json::Value)> {
+        let extensions = self.extensions.lock().await;
+        let (key, _, entry) = Self::exact_operation_supplier(&extensions, full_name)?;
+        let builtin = full_name == "code_execution__transfer_status";
+        if (builtin && !entry.trusted_bundled)
+            || (!builtin && (!entry.client.supports_confidential_transfer() || entry.inprocess))
+        {
+            return None;
+        }
+        let config =
+            super::code_execution_extension::watch_supplier_config(full_name, &entry.config)?;
+        let server = entry.server_info.as_ref().map(|info| &info.server_info)?;
+        if server.name.trim().is_empty() || server.version.trim().is_empty() {
+            return None;
+        }
+        let install = match crate::privacy::provenance::extension_provenance_for_key(key) {
+            Some(install) => serde_json::json!([
+                install.install_id?,
+                install.registry_id,
+                install.bundle_sha256
+            ]),
+            None => serde_json::Value::Null,
+        };
+        Some((
+            entry.get_client(),
+            serde_json::json!([config, install, server.name, server.version]),
+        ))
+    }
+
+    pub(crate) async fn transfer_supplier(
+        &self,
+        full_name: &str,
+    ) -> Option<(McpClientBox, [u8; 32], uuid::Uuid)> {
+        use sha2::{Digest, Sha256};
+        let extensions = self.extensions.lock().await;
+        let (key, tool, entry) = Self::exact_operation_supplier(&extensions, full_name)?;
+        if !entry.client.supports_confidential_transfer() {
+            return None;
+        }
+        // A name-only injected client or a local executable has no persistent
+        // peer identity. It can resume only against this exact registration.
+        let stable = entry
+            .server_info
+            .as_ref()
+            .is_some_and(|info| !info.server_info.name.trim().is_empty())
+            && entry._pooled.is_some()
+            && !entry.inprocess
+            && match &entry.config {
+                ExtensionConfig::StreamableHttp { uri, .. } => url::Url::parse(uri)
+                    .is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some()),
+                ExtensionConfig::Builtin { .. } | ExtensionConfig::Platform { .. } => {
+                    entry.trusted_bundled
+                }
+                _ => false,
+            };
+        let mut identity = serde_json::to_value((
+            key,
+            tool,
+            &entry.config,
+            entry.server_info.as_ref().map(|info| &info.server_info),
+            (!stable).then_some(entry.registration),
+        ))
+        .ok()?;
+        identity.sort_all_objects();
+        let digest = Sha256::digest(serde_json::to_vec(&identity).ok()?).into();
+        Some((entry.get_client(), digest, entry.registration))
+    }
+
     /// Resolve a prefixed tool name to the extension that owns it: its key, its
     /// client, and — from the SAME snapshot — the config that says whether the
     /// tool may be called at all and the privacy tier it was admitted under.
@@ -3984,6 +4126,13 @@ impl ExtensionManager {
         let keys: Vec<String> = extensions.keys().cloned().collect();
         let name = Self::resolve_extension_key(&keys, prefixed_name)?;
         let extension = extensions.get(name)?;
+        if !super::code_execution_extension::matches_transfer_route(
+            prefixed_name,
+            &extension.client,
+            extension.registration,
+        ) {
+            return None;
+        }
         if super::session_confirmation::SESSION_APPROVAL_DISPATCH
             .try_with(|()| ())
             .is_ok()
@@ -4698,10 +4847,15 @@ impl ExtensionManager {
                         &extension.config,
                     )
                 })
-                && crate::config::extension_renames::APPROVAL_IDENTITIES
-                    .try_with(|ids| ids.contains(&current_prefix))
+                && crate::config::extension_renames::current_family_proof(current_prefix)
                     .unwrap_or(true)
-                && !extensions.contains_key(old_prefix)
+                && crate::config::extension_renames::rename_touching(current_prefix).is_some_and(
+                    |rename| {
+                        !extensions
+                            .keys()
+                            .any(|id| id != current_prefix && rename.contains(id))
+                    },
+                )
             {
                 return crate::config::extension_renames::current_tool_name(tool_name).into_owned();
             }
@@ -4918,6 +5072,7 @@ impl ExtensionManager {
                 computer_permit,
             )
             .await?;
+            seal_file_preview_source(&mut result, &client_config, &tool_name);
             seal_file_diagnostics(
                 &mut result,
                 diagnostics_enabled,
@@ -13656,6 +13811,39 @@ mod diagnostic_receipt_tests {
         );
         result.meta = Some(meta);
         result
+    }
+
+    #[test]
+    fn file_preview_source_is_replaced_from_the_resolved_extension() {
+        let builtin = ExtensionConfig::Builtin {
+            name: "developer".into(),
+            description: "Developer".into(),
+            display_name: None,
+            timeout: None,
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        let untrusted = ExtensionConfig::Platform {
+            name: "developer".into(),
+            description: "Different extension".into(),
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        let mut result = rmcp::model::CallToolResult::success(Vec::new());
+        seal_file_preview_source(&mut result, &builtin, "text_editor");
+        assert_eq!(
+            result
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.0.get(FILE_PREVIEW_SOURCE_META_KEY)),
+            Some(&Value::String("writer".into()))
+        );
+        seal_file_preview_source(&mut result, &untrusted, "text_editor");
+        assert!(!result
+            .meta
+            .unwrap()
+            .0
+            .contains_key(FILE_PREVIEW_SOURCE_META_KEY));
     }
 
     #[test]

@@ -996,6 +996,17 @@ pub struct CallToolRequest {
     session_id: String,
     name: String,
     arguments: Value,
+    /// Detach an admitted call and return its daemon job receipt.
+    #[schema(inline)]
+    background: Option<BackgroundToolRequest>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundToolRequest {
+    /// Client-generated UUID. Reuse for retries of the same call in this chat.
+    #[schema(value_type = String, format = "uuid")]
+    request_id: uuid::Uuid,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -4136,12 +4147,47 @@ async fn dispatch_direct_tool(
     .await
 }
 
+async fn direct_job_session(
+    state: &AppState,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<(Session, i64), StatusCode> {
+    let manager = state.session_manager();
+    // Bracket authorization with the row identity. Defer even a missing-row
+    // response until the caller's session reach and control proof have been checked.
+    let sampled = manager.session_incarnation(id).await;
+    let session = authorize_agent_control(state, id, headers)
+        .await
+        .map_err(|error| error.status)?;
+    let incarnation = sampled
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let expected = crate::routes::session_reach::expected_session_incarnation(headers)
+        .map_err(|error| error.status)?;
+    if expected.is_some_and(|expected| expected != incarnation) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    crate::routes::session_reach::confirm_session_incarnation(manager, id, Some(incarnation))
+        .await
+        .map_err(|error| error.status)?;
+    Ok((session, incarnation))
+}
+
+fn direct_call_response(result: rmcp::model::CallToolResult) -> CallToolResponse {
+    CallToolResponse {
+        content: result.content,
+        structured_content: result.structured_content,
+        is_error: result.is_error.unwrap_or(false),
+        _meta: result.meta.and_then(|m| serde_json::to_value(m).ok()),
+    }
+}
+
 #[utoipa::path(
     post,
     path = "/agent/call_tool",
     request_body = CallToolRequest,
     responses(
-        (status = 200, description = "Resource read successfully", body = CallToolResponse),
+        (status = 200, description = "Tool result or queued background job receipt", body = CallToolResponse),
         (status = 401, description = "Unauthorized - invalid secret key"),
         (status = 424, description = "Agent not initialized"),
         (status = 404, description = "Resource not found"),
@@ -4156,6 +4202,15 @@ async fn call_tool(
     if let Some(refusal) = direct_person_tool_refusal(&payload.name) {
         return Ok(Json(refusal));
     }
+    let job_session = if payload.background.is_some()
+        || matches!(
+            payload.name.as_str(),
+            "tool_job" | "code_execution__tool_job"
+        ) {
+        Some(direct_job_session(&state, &payload.session_id, &headers).await?)
+    } else {
+        None
+    };
     let crew = biorouter::crew::manager().map_err(|_| StatusCode::FORBIDDEN)?;
     if crew.is_scoped_session(&payload.session_id).await {
         crate::routes::session_reach::session_reach(
@@ -4174,6 +4229,7 @@ async fn call_tool(
     }
     let arguments = match payload.arguments {
         Value::Object(map) => Some(map),
+        _ if payload.background.is_some() => return Err(StatusCode::BAD_REQUEST),
         _ => None,
     };
 
@@ -4190,9 +4246,18 @@ async fn call_tool(
         }));
     }
 
-    let agent = state
-        .get_agent_for_route(payload.session_id.clone())
-        .await?;
+    let agent = match &job_session {
+        Some((child, _)) if child.session_type == SessionType::SubAgent => {
+            live_subagent_for_control(&state, child)
+                .await
+                .map_err(|error| error.status)?
+        }
+        _ => {
+            state
+                .get_agent_for_route(payload.session_id.clone())
+                .await?
+        }
+    };
 
     // Captured before `payload.name` is moved: the classifier below needs it,
     // and this route is the one catalog-mutating door that never persisted.
@@ -4205,9 +4270,46 @@ async fn call_tool(
     };
 
     let native_client = biorouter_server::native_client::from_headers(&headers)?;
-    let dispatched =
-        dispatch_direct_tool(&agent, &payload.session_id, tool_call, native_client).await;
+    if let Some((session, incarnation)) = &job_session {
+        crate::routes::session_reach::confirm_session_incarnation(
+            state.session_manager(),
+            &session.id,
+            Some(*incarnation),
+        )
+        .await
+        .map_err(|error| error.status)?;
+        if let Some(background) = payload.background {
+            return match biorouter::agents::start_direct_background_tool(
+                &agent,
+                session,
+                *incarnation,
+                background.request_id,
+                tool_call,
+            )
+            .await
+            {
+                Ok(receipt) => Ok(Json(direct_call_response(receipt))),
+                Err(error) => dispatch_failure_response(&error).map(Json),
+            };
+        }
+    }
+    let dispatch = dispatch_direct_tool(&agent, &payload.session_id, tool_call, native_client);
+    let dispatched = match job_session {
+        Some((_, incarnation)) => {
+            biorouter::agents::scope_tool_job_incarnation(incarnation, dispatch).await
+        }
+        None => dispatch.await,
+    };
 
+    finish_direct_tool(&agent, &payload.session_id, &tool_name, dispatched).await
+}
+
+async fn finish_direct_tool(
+    agent: &biorouter::agents::Agent,
+    session_id: &str,
+    tool_name: &str,
+    dispatched: anyhow::Result<biorouter::mcp_utils::ToolResult<rmcp::model::CallToolResult>>,
+) -> Result<Json<CallToolResponse>, StatusCode> {
     let awaited = match dispatched {
         Ok(result) => result,
         // Issue #56 Gate C: this used to be
@@ -4260,10 +4362,10 @@ async fn call_tool(
     // refetch the old state and render it authoritatively.
     if result.is_error != Some(true) {
         if let Some(mutation) =
-            biorouter::agents::session_extensions::tool_catalog_mutation(&tool_name)
+            biorouter::agents::session_extensions::tool_catalog_mutation(tool_name)
         {
             if mutation.persist_extension_state {
-                if let Err(error) = agent.persist_extension_state(&payload.session_id).await {
+                if let Err(error) = agent.persist_extension_state(session_id).await {
                     // Reported as a tool error rather than a status code, for
                     // the same reason as every other refusal on this route: the
                     // caller is a tool caller and the remedy is in the text.
@@ -4280,17 +4382,11 @@ async fn call_tool(
                     }));
                 }
             }
-            biorouter::catalog::CatalogEvents::global()
-                .publish_session_refresh(&payload.session_id);
+            biorouter::catalog::CatalogEvents::global().publish_session_refresh(session_id);
         }
     }
 
-    Ok(Json(CallToolResponse {
-        content: result.content,
-        structured_content: result.structured_content,
-        is_error: result.is_error.unwrap_or(false),
-        _meta: result.meta.and_then(|m| serde_json::to_value(m).ok()),
-    }))
+    Ok(Json(direct_call_response(result)))
 }
 
 pub fn routes(state: Arc<AppState>) -> Router {
@@ -7442,6 +7538,29 @@ mod gate_c_call_tool_tests {
             !arm.contains("INTERNAL_SERVER_ERROR"),
             "a tool that answered is not a server fault (#152). Arm was:\n{arm}"
         );
+    }
+
+    #[test]
+    fn background_selector_is_typed_and_separate_from_supplier_arguments() {
+        let mut request = serde_json::json!({"session_id":"sample","name":"fixture__one_shot",
+            "arguments":{"background":"supplier-owned"}});
+        let parse = |value| serde_json::from_value::<super::CallToolRequest>(value);
+        let sync = parse(request.clone()).unwrap();
+        assert!(sync.background.is_none());
+        let id = uuid::Uuid::new_v4();
+        request["background"] = serde_json::json!({"request_id": id});
+        let job = parse(request.clone()).unwrap();
+        assert_eq!(job.background.unwrap().request_id, id);
+        assert_eq!(job.arguments, sync.arguments);
+        for invalid in [
+            serde_json::json!(true),
+            serde_json::json!({}),
+            serde_json::json!({"request_id":"bad"}),
+            serde_json::json!({"request_id":id,"tool":"other"}),
+        ] {
+            request["background"] = invalid;
+            assert!(parse(request.clone()).is_err());
+        }
     }
 
     fn text_of(response: &super::CallToolResponse) -> String {

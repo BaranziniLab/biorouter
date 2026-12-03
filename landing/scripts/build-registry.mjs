@@ -382,7 +382,7 @@ const normalizeLikeTheManager = (s) =>
 // which rows exist.
 const RENAMES_VERSION = 1;
 const RENAME_TABLE_FIELDS = ['version', 'renames'];
-const RENAME_ROW_FIELDS = ['from', 'to', 'note'];
+const RENAME_ROW_FIELDS = ['from', 'to', 'previous_ids', 'note'];
 
 function loadRenames(source, label) {
   let table;
@@ -428,9 +428,13 @@ function loadRenames(source, label) {
       fail(`${at} has fields this generator does not read: ${extra.join(', ')}`);
       return;
     }
-    const { from, to } = row;
+    const { from, to, previous_ids: previousIds = [] } = row;
     if (typeof from !== 'string' || typeof to !== 'string') {
       fail(`${at} needs a string "from" and a string "to"`);
+      return;
+    }
+    if (!Array.isArray(previousIds) || previousIds.some((id) => typeof id !== 'string')) {
+      fail(`${at} needs an array of strings for "previous_ids"`);
       return;
     }
     const where = `${label}: rename ${from} -> ${to}`;
@@ -438,7 +442,7 @@ function loadRenames(source, label) {
     // The agreement check every data-extension-name gets, applied to both ids:
     // each one is a config key, a tool prefix and a folder name at once, so it
     // has to come out of both reductions unchanged.
-    for (const name of [from, to]) {
+    for (const name of [from, to, ...previousIds]) {
       const key = nameToKey(name);
       const managed = normalizeLikeTheManager(name);
       if (!key) {
@@ -463,18 +467,16 @@ function loadRenames(source, label) {
       fail(`${where}: an id is renamed to itself`);
       sound = false;
     }
-    if (sound) rows.push({ from, to });
+    if (sound) rows.push({ from, to, previousIds });
   });
 
-  // Duplicates and chains, as the daemon's validator refuses them. A chain would
-  // make "the current id" depend on how many times a lookup is applied.
-  for (const [i, a] of rows.entries()) {
-    for (const b of rows.slice(i + 1)) {
-      if (a.from === b.from) fail(`${label}: "${a.from}" is renamed twice`);
-      if (a.to === b.to) fail(`${label}: two extensions are renamed to "${a.to}"`);
-    }
-    if (rows.some((b) => b.from === a.to)) {
-      fail(`${label}: "${a.to}" is both a current id and an old one; rename "${a.from}" straight to the newest id`);
+  const seen = new Set();
+  for (const { from, to, previousIds } of rows) {
+    for (const id of [from, to, ...previousIds]) {
+      if (seen.has(id)) {
+        fail(`${label}: "${id}" appears more than once in the extension rename table`);
+      }
+      seen.add(id);
     }
   }
   return rows;
@@ -1091,34 +1093,35 @@ function privateSetOf(exts, renames) {
   }
 
   for (const rename of renames) {
-    const from = cardOf.get(rename.from);
-    const to = cardOf.get(rename.to);
-    if (from && to) {
-      // Both ids are cards; each contributes its own entry above, so the only
-      // question is whether they describe one extension.
-      const fromAffiliation = affiliationLabel(affiliationOf(from));
-      const toAffiliation = affiliationLabel(affiliationOf(to));
-      if (from.privacy !== to.privacy || fromAffiliation !== toAffiliation) {
+    const ids = [rename.from, rename.to, ...rename.previousIds];
+    const cardIds = ids.filter((id) => cardOf.has(id));
+    const [first, ...others] = cardIds;
+    if (!first) continue;
+    const card = cardOf.get(first);
+    const affiliation = affiliationLabel(affiliationOf(card));
+    for (const id of others) {
+      const other = cardOf.get(id);
+      const otherAffiliation = affiliationLabel(affiliationOf(other));
+      if (card.privacy !== other.privacy || affiliation !== otherAffiliation) {
         fail(
           `the rename ${rename.from} -> ${rename.to} (${RENAMES_LABEL}) has a card at both ends, ` +
-            `and they disagree: "${rename.from}" is ${from.privacy} with affiliation ` +
-            `${fromAffiliation}, "${rename.to}" is ${to.privacy} with affiliation ${toAffiliation}. ` +
-            `A rename is one extension under two ids, so its two cards must declare the same ` +
-            `data-privacy and the same data-affiliation`
+            `and they disagree: "${first}" is ${card.privacy} with affiliation ${affiliation}, ` +
+            `"${id}" is ${other.privacy} with affiliation ${otherAffiliation}. ` +
+            `All cards for one extension must declare the same data-privacy and data-affiliation`
         );
       }
-      continue;
     }
-    const card = from ?? to;
-    if (!card || card.privacy !== 'private') continue;
-    const partner = card === from ? rename.to : rename.from;
-    entries.set(partner, {
-      key: partner,
-      affiliation: affiliationOf(card),
-      label: partner,
-      rename,
-      card,
-    });
+    if (card.privacy !== 'private') continue;
+    for (const id of ids) {
+      if (entries.has(id)) continue;
+      entries.set(id, {
+        key: id,
+        affiliation: affiliationOf(card),
+        label: id,
+        rename,
+        card,
+      });
+    }
   }
 
   return [...entries.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));

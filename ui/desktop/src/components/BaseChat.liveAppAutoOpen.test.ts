@@ -98,7 +98,6 @@ function harness(candidate: ArtifactSource, current: ArtifactSource | null = liv
       decideArtifactAutoOpen: BaseChat.decideArtifactAutoOpen,
       // Baseline has no helper; after the fix this is the real exported predicate.
       keepCurrentLiveAppPreview: Reflect.get(BaseChat, 'keepCurrentLiveAppPreview'),
-      shouldPreserveOfficePreview: Reflect.get(BaseChat, 'shouldPreserveOfficePreview'),
     });
   return { state, run };
 }
@@ -169,10 +168,55 @@ describe('live app auto-open preservation (actual-effect static harness)', () =>
     }
   );
 
+  it.each([null, liveApp, { kind: 'file', title: 'Old report', path: '/work/old.md' }] as const)(
+    'keeps the selected preview when a new file arrives (current: %j)',
+    (current) => {
+      const file: ArtifactSource = { kind: 'file', title: 'Results', path: '/work/results.txt' };
+      const { state, run } = harness(file, current);
+      run();
+      expect(state.sessionArtifacts).toContain(file);
+      expect(state.handleOpenArtifact).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['text/html', 'text/plain'])('banks a file URI resource (%s)', (mimeType) => {
+    const resource = artifactSourceFromResource({
+      type: 'resource',
+      resource: { uri: 'file:///work/report.html', mimeType, text: '<p>Report</p>' },
+    });
+    if (!resource) throw new Error('Expected a resource');
+    expect(resource).toEqual({ kind: 'file', title: 'report.html', path: '/work/report.html' });
+    const { state, run } = harness(resource, {
+      kind: 'file',
+      title: 'Already selected',
+      path: '/work/older.txt',
+    });
+    run();
+    expect(state.knownArtifactKeysRef.current.has(artifactKey(resource))).toBe(true);
+    expect(state.handleOpenArtifact).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'file://remote.test/work/report.txt',
+    'file:///work/report.txt?',
+    'file:///work/report.txt#L2',
+    'file:///work/subdir/../report.txt',
+    'file:///work/%2e%2e/report.txt',
+    'file:///work/report%2Fname.txt',
+    'file:///work/report%ZZ.txt',
+    'file:////work/report.txt',
+  ])('rejects an unsafe file resource URI: %s', (uri) => {
+    expect(
+      artifactSourceFromResource({
+        type: 'resource',
+        resource: { uri, mimeType: 'text/html', text: '<p>Untrusted bytes</p>' },
+      })
+    ).toBeNull();
+  });
+
   it.each([
     ['another app', card('ui://agent-drafter/other')],
     ['a figure', card('ui://chart.html')],
-    ['an ordinary file', { kind: 'file', title: 'Results', path: '/tmp/results.txt' }],
     [
       'a forged matching title',
       { kind: 'html', title: 'qa', html: '<main>Different resource</main>' },

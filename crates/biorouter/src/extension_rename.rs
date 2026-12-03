@@ -87,7 +87,13 @@ fn directory_arg(config: &ExtensionConfig) -> Option<&str> {
 
 // The older classifier joins a normalized receipt id to its exact private-name set.
 fn older_reader_recognizes(registry_id: &str, rename: &ExtensionRename) -> bool {
-    name_to_key(registry_id) == rename.from
+    let key = name_to_key(registry_id);
+    key == rename.from
+        || (!rename.previous_ids.is_empty()
+            && rename.contains(&key)
+            && rename
+                .ids()
+                .all(|id| !crate::privacy::extensions::is_registry_private(id)))
 }
 
 /// Record [`identity_record`] for `config` when it is an entry of a renamed
@@ -138,18 +144,19 @@ pub fn record_identity_if_missing(
 /// A manifest can use a historical spelling only when it identifies one installation.
 pub fn check_package_target(target: &str, declared: &str) -> anyhow::Result<()> {
     let key = name_to_key(target);
-    if key == name_to_key(declared) {
-        return Ok(());
+    let exact = key == name_to_key(declared);
+    let rename = extension_renames::rename_touching(&key);
+    if let Some(rename) = rename.filter(|rename| !exact || !rename.previous_ids.is_empty()) {
+        let ids = extension_renames::raw_configured_keys()?;
+        anyhow::ensure!(
+            !rename.has_multiple_ids(&ids),
+            "Multiple names for this extension are separately configured. This bundle cannot replace the other installation."
+        );
     }
     anyhow::ensure!(
-        is_same_extension(target, declared),
+        exact || is_same_extension(target, declared),
         "The bundle names a different extension."
     );
-    if let Some(rename) = extension_renames::rename_touching(&key) {
-        let ids = extension_renames::raw_configured_keys()?;
-        anyhow::ensure!(!(ids.contains(&rename.from) && ids.contains(&rename.to)),
-            "Both extension names are separately configured. This bundle cannot replace the other installation.");
-    }
     Ok(())
 }
 
@@ -199,6 +206,51 @@ pub(crate) fn surviving_id(rename: &ExtensionRename) -> Option<String> {
         .remove(&rename.to)
 }
 
+/// Preserve the durable spelling of a family install whose displayed id was projected.
+pub(crate) fn restore_projected_family_ids(
+    outgoing: &mut Mapping,
+    original: &Mapping,
+) -> std::io::Result<()> {
+    for rename in extension_renames::renames()
+        .iter()
+        .filter(|rename| !rename.previous_ids.is_empty())
+    {
+        let Some(installed) = extension_renames::single_persisted_installation(rename, original)
+        else {
+            continue;
+        };
+        if installed.key() == rename.to {
+            continue;
+        }
+        let Some((stored_key, _)) = original.iter().find(|(_, row)| {
+            row.get("name").and_then(Value::as_str) == Some(installed.name().as_str())
+        }) else {
+            continue;
+        };
+        let current_key = Value::from(rename.to.as_str());
+        if !outgoing.contains_key(&current_key) {
+            continue;
+        }
+        if outgoing.contains_key(stored_key) && stored_key != &current_key {
+            return Err(std::io::Error::other(
+                "The stored extension key is occupied",
+            ));
+        }
+        let mut current = outgoing.remove(&current_key).expect("the key is present");
+        let row = current
+            .as_mapping_mut()
+            .ok_or_else(|| std::io::Error::other("Invalid extension row"))?;
+        if row.get("name").and_then(Value::as_str) != Some(rename.to.as_str()) {
+            return Err(std::io::Error::other(
+                "The projected extension key is occupied",
+            ));
+        }
+        row.insert(Value::from("name"), Value::from(installed.name()));
+        outgoing.insert(stored_key.clone(), current);
+    }
+    Ok(())
+}
+
 /// Keep the original serialized id while older applications share this file.
 /// Only the name changes. The existing launch path and custom mapping keys remain usable.
 pub(crate) fn keep_compatible_ids(
@@ -208,6 +260,9 @@ pub(crate) fn keep_compatible_ids(
 ) -> std::io::Result<bool> {
     let mut changed = false;
     for rename in extension_renames::renames() {
+        if !rename.previous_ids.is_empty() {
+            continue;
+        }
         let mut current = Vec::new();
         let mut old = false;
         for (key, row) in rows.iter() {
@@ -378,6 +433,9 @@ pub fn migrate_on_start() {
     let mut leases = Vec::new();
     let mut interrupted = Vec::new();
     for rename in extension_renames::renames() {
+        if !rename.previous_ids.is_empty() {
+            continue;
+        }
         let job = Move::new(&env, rename);
         let journal = read_journal(&job.journal_path).filter(|journal| {
             journal.version == JOURNAL_VERSION
@@ -480,6 +538,9 @@ fn migrate_one(
     rename: &ExtensionRename,
     stop_after: Option<Phase>,
 ) -> RenameOutcome {
+    if !rename.previous_ids.is_empty() {
+        return RenameOutcome::NothingToDo;
+    }
     let job = Move::new(env, rename);
     match job.is_needed() {
         Ok(true) => {}
@@ -1137,6 +1198,29 @@ mod tests {
     use indexmap::IndexMap;
     use std::collections::HashMap;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_projected_config_write_keeps_the_previous_exact_storage_key_and_id() {
+        for id in ["chemoinformaticsagent", "chemoinformatics"] {
+            let row = |name| {
+                serde_yaml::to_value(serde_json::json!({
+                    "enabled": false,
+                    "type": "stdio",
+                    "name": name,
+                    "cmd": "uv",
+                    "args": ["run", "--directory", "/tmp/managed-package", "fixture.py"]
+                }))
+                .unwrap()
+            };
+            let original = Mapping::from_iter([(Value::from("custom-key"), row(id))]);
+            let mut outgoing = Mapping::from_iter([(
+                Value::from("chemoinformatics-tools"),
+                row("chemoinformatics-tools"),
+            )]);
+            restore_projected_family_ids(&mut outgoing, &original).unwrap();
+            assert_eq!(outgoing, original);
+        }
+    }
 
     #[test]
     fn durable_ids_keep_the_exact_launch_and_reserve_every_occupied_key() {

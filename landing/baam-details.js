@@ -79,10 +79,11 @@ window.BAAM_DETAILS = {
   },
   bioroffice: {
     domain: 'Productivity',
-    what: 'Packages the open source OfficeCLI engine (iOfficeAI, Apache-2.0; its NOTICE credits goworm, who created and maintains it), so the agent can create, read, analyze and edit .docx, .xlsx and .pptx files without Microsoft Office. One tool, officecli, covers document edits, tables, charts, pivot tables, Excel formula evaluation (more than 150 functions) and rendering to HTML or PNG. BiorOffice runs the engine unmodified as a child process and removes OfficeCLI\'s own install, update and download instructions from what the engine returns to the agent; a document\'s own text passes unchanged. Four bundled skills (office suite, Word, Excel, PowerPoint) load at the start of a session. More specific ones, such as academic-paper, pitch-deck and financial-model, load when a task needs them.',
+    what: 'Packages the open source OfficeCLI engine (iOfficeAI, Apache-2.0; its NOTICE credits goworm, who created and maintains it), so the agent can create, read, analyze and edit .docx, .xlsx and .pptx files without Microsoft Office. One tool, officecli, covers document edits, tables, charts, pivot tables, Excel formula evaluation (more than 150 functions) and rendering to HTML or PNG. BiorOffice runs the engine unmodified as a child process and removes OfficeCLI\'s own install, update and download instructions from what the engine returns to the agent; a document\'s own text passes unchanged. Five bundled guides cover the office suite, Word, fillable Word forms, Excel and PowerPoint. The guides instruct the agent to get approval for the output path and intended writes.',
     asks: [
       'Turn this results table into an Excel workbook with a bar chart.',
       'Write a Word document from my notes with headings, a table of contents and footnotes.',
+      'Create a Word event form with a fillable event name field.',
       'Make a PowerPoint of six slides that summarizes this analysis, with speaker notes.'
     ],
     tools: ['officecli'],
@@ -177,7 +178,7 @@ window.BAAM_DETAILS = {
       'ClinGen Gene-Disease Validity, through the hosted service'
     ]
   },
-  chemoinformaticsagent: {
+  "chemoinformatics-tools": {
     domain: 'Chemistry & structure',
     what: 'Computes molecular descriptors, fingerprint similarity, substructure matches and standardised structures on this computer with RDKit (BSD-3-Clause), and looks compounds up in PubChem and ChEMBL. It is the one BAAM extension that owns PubChem and ChEMBL. It runs no local commands.',
     asks: [

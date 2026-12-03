@@ -132,7 +132,7 @@ import {
   artifactSourceFromResourceLink,
   artifactSourceFromResource,
   basenameFromPath,
-  fileArtifactPathsFromToolCall,
+  fileArtifactPathsFromSuccessfulToolCall,
 } from './artifacts/artifactUtils';
 import { referencedFilePaths } from './artifacts/artifactFileProvenance';
 import {
@@ -234,22 +234,8 @@ export function shouldAutoRepairArtifact(
   return now - lastAgentActiveAt < ARTIFACT_REPAIR_ACTIVE_GRACE_MS;
 }
 
-// The artifact side panel's ONE automatic open trigger, as a pure decision.
-//
-// Triggers for the panel are, exhaustively: (1) THIS decision — auto-open on the
-// newest previously-unseen artifact of a LIVE turn — applied by the effect that
-// calls it; and (2) explicit user clicks on an artifact card or the panel's tab
-// strip (`handleOpenArtifact` invoked directly), which are never automatic.
-//
-// The invariant this protects: reopening / replaying a SAVED session must not
-// spring the panel. The first time a session's transcript is in hand we SNAPSHOT
-// its existing artifacts as already-known and open nothing; only artifacts that
-// appear AFTER that baseline — i.e. produced by a live turn in this session —
-// auto-open. `wait` defers the snapshot until a saved transcript has hydrated
-// (it loads 0 → N atomically), so a reopened chat's history is captured by the
-// baseline instead of looking new. Re-runs after the scan are idempotent: an
-// artifact already in `knownKeys` (a tab switch, a re-render, a state change)
-// never re-opens.
+// Bank saved artifacts on hydration so only new non-file resources can
+// auto-open. Disk files enter the preview through transcript clicks.
 export type ArtifactAutoOpenDecision =
   | { action: 'wait' }
   | { action: 'snapshot'; knownKeys: Set<string> }
@@ -299,7 +285,7 @@ export function decideArtifactAutoOpen(params: {
   artifactKeys.forEach((key, index) => {
     if (nextKnown.has(key)) return;
     nextKnown.add(key);
-    if (suppressedKeys?.has(key)) return;
+    if (key.startsWith('file:') || suppressedKeys?.has(key)) return;
     openIndex = index; // the newest unseen artifact wins
   });
 
@@ -320,47 +306,6 @@ export function keepCurrentLiveAppPreview(
     candidate.kind === 'html' &&
     target?.startsWith('app:') === true &&
     candidate.sourceUri === `ui://agent-drafter/${target.slice(4)}`
-  );
-}
-
-const OFFICE_PREVIEW_EXTENSIONS = new Set(['.pdf', '.docx', '.xlsx', '.pptx']);
-const AUXILIARY_PREVIEW_EXTENSIONS = new Set([
-  '.c',
-  '.cpp',
-  '.go',
-  '.h',
-  '.hpp',
-  '.java',
-  '.js',
-  '.jsx',
-  '.log',
-  '.py',
-  '.r',
-  '.rs',
-  '.sql',
-  '.ts',
-  '.tsx',
-]);
-
-function pathExtension(path: string): string {
-  return (
-    path
-      .toLowerCase()
-      .split(/[?#]/, 1)[0]
-      .match(/\.[^./\\]+$/)?.[0] ?? ''
-  );
-}
-
-/** Keep an active office document selected while a turn emits source or log receipts. */
-export function shouldPreserveOfficePreview(
-  current: ArtifactSource | null,
-  candidate: ArtifactSource
-): boolean {
-  return (
-    current?.kind === 'file' &&
-    OFFICE_PREVIEW_EXTENSIONS.has(pathExtension(current.path)) &&
-    candidate.kind === 'file' &&
-    AUXILIARY_PREVIEW_EXTENSIONS.has(pathExtension(candidate.path))
   );
 }
 
@@ -681,17 +626,6 @@ function toolCallOf(content: {
   return { name: call.value.name, arguments: call.value.arguments };
 }
 
-function isSuccessfulToolResult(toolResult: Record<string, unknown>): boolean {
-  // `isError` is the wire spelling (rmcp serialises CallToolResult in
-  // camelCase); `is_error` is kept for tolerance of any snake_case producer.
-  const wrapped = toolResult as {
-    status?: string;
-    value?: { isError?: boolean; is_error?: boolean };
-  };
-  if (wrapped.status && wrapped.status !== 'success') return false;
-  return wrapped.value?.isError !== true && wrapped.value?.is_error !== true;
-}
-
 // Auto Visualiser combined reports are served as `ui://dashboard/<slug>` resources
 // (slug derived from the report title). Used to collapse a report the agent
 // re-renders within one turn down to its final version.
@@ -761,7 +695,10 @@ export function collectArtifactsFromMessages(
 ): ArtifactSource[] {
   const artifacts: ArtifactSource[] = [];
   const seen = new Set<string>();
-  const visibleToolCalls = new Map<string, { name: string; arguments: unknown }>();
+  const visibleToolCalls = new Map<
+    string,
+    { name: string; arguments: unknown; metadata?: Record<string, unknown> }
+  >();
   // Where each file path landed, so a prose mention can be promoted in place by
   // the tool call that later proves it. Indices are stable: artifacts are only
   // ever appended or replaced, never spliced.
@@ -799,7 +736,7 @@ export function collectArtifactsFromMessages(
     for (const content of message.content) {
       if (content.type !== 'toolRequest') continue;
       const call = toolCallOf(content);
-      if (call) visibleToolCalls.set(content.id, call);
+      if (call) visibleToolCalls.set(content.id, { ...call, metadata: content.metadata });
     }
   }
 
@@ -824,16 +761,16 @@ export function collectArtifactsFromMessages(
       // A `ui://` resource carries its own preview; a written file only leaves
       // its path behind, in the arguments of the call that created it (for a
       // Code Execution script, in the result's record of the calls it made).
-      if (isSuccessfulToolResult(content.toolResult)) {
-        for (const path of fileArtifactPathsFromToolCall(
-          call.name,
-          call.arguments,
-          workingDir,
-          content.toolResult
-        )) {
-          if (confirmWritten(path)) continue;
-          addArtifact({ kind: 'file', title: basenameFromPath(path), path });
-        }
+      for (const path of fileArtifactPathsFromSuccessfulToolCall(
+        call.name,
+        call.arguments,
+        workingDir,
+        content.toolResult,
+        call.metadata,
+        content.metadata
+      )) {
+        if (confirmWritten(path)) continue;
+        addArtifact({ kind: 'file', title: basenameFromPath(path), path });
       }
 
       for (const resultContent of getToolResultContent(content.toolResult)) {
@@ -1714,7 +1651,7 @@ function BaseChatContent({
   // ever displayed. Geometry, open/close and rung 2's side-or-stacked decision
   // all live in the shared hook, because the saved-session and shared-session
   // views mount the same panel and must behave identically. What stays here is
-  // the part that needs a LIVE conversation: auto-open on a fresh artifact, and
+  // the part that needs a LIVE conversation: presenting new embedded resources and
   // feeding a render failure back to the agent.
   // The conversation glide needs the panel's "before" rects, so the panel tells
   // it synchronously before an open or a close changes the grid. The handler is
@@ -2365,11 +2302,7 @@ function BaseChatContent({
     if (!session) return;
     const suppressedKeys = new Set(
       sessionArtifacts
-        .filter(
-          (artifact) =>
-            keepCurrentLiveAppPreview(presentedArtifact, artifact) ||
-            shouldPreserveOfficePreview(presentedArtifact, artifact)
-        )
+        .filter((artifact) => keepCurrentLiveAppPreview(presentedArtifact, artifact))
         .map(artifactKey)
     );
     const decision = decideArtifactAutoOpen({

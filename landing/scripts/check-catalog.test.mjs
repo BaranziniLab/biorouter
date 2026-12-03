@@ -239,7 +239,7 @@ test('mutant caught: a card version that is not the catalog version', () => {
 test('mutant caught: a download that is not the catalog release', () => {
   const r = clone(REGISTRY);
   const card = r.extensions.find((e) => e.id === 'idc');
-  card.download = card.download.replace('/v0.2.0/', '/v0.1.0-brxt/');
+  card.download = card.download.replace('/v0.2.1/', '/v0.1.0-brxt/');
   assert.ok(fails(check({ registry: r }), 'card', 'download:idc'));
 });
 
@@ -290,17 +290,20 @@ test('the gptragent row records the rename the map holds and is superseded by th
   assert.ok(row.aliases.includes('gptr'));
   assert.equal(row.status, 'superseded_by:gptr');
   assert.equal(row.manifest_name, 'gptragent');
+  assert.equal(row.version, '1.3.1');
+  assert.equal(row.release.tag, 'v1.3.1');
   assert.equal(row.release.asset, 'gptragent.brxt');
-  assert.match(row.release.sha256, /^[0-9a-f]{64}$/);
-  // The new row says what a client installs today: the bundle on releases/latest is
-  // still the gptragent-named one, and the gptr-named one waits on its own
-  // never-latest release (docs/extensions/extension-renames.md).
+  assert.equal(row.release.sha256, '446e76bf8aa981334e6d7d0bbe4756be3e0455570b18c9fb72e97c4943b90c80');
+  // The catalog installs the named bridge from its prerelease tag.
+  // GitHub Latest continues to serve the legacy gptragent bundle.
   const next = ext(CATALOGS, 'gptr');
   assert.equal(next.status, 'active');
   assert.equal(next.manifest_name, 'gptr');
-  assert.equal(next.release.asset, 'gptragent.brxt');
-  assert.equal(next.release.sha256, row.release.sha256);
-  assert.ok(next.aliases.includes('gptragent'));
+  assert.equal(next.version, '1.4.0');
+  assert.equal(next.release.tag, 'bridge-v1.4.0');
+  assert.equal(next.release.asset, 'gptr.brxt');
+  assert.equal(next.release.sha256, 'a667a37026e20586701e3a9be311c85faff46505602c5b50bdf63e48a22def90');
+  assert.deepEqual(next.aliases, ['gptragent', 'gptr-live-r']);
   assert.equal(next.privacy, 'private');
   assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0, 'one registry row for gptr');
   assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr').length, 1);
@@ -792,15 +795,17 @@ function realCwd(dir) {
   return execFileSync(process.execPath, ['-e', 'process.stdout.write(process.cwd())'], { cwd: dir, encoding: 'utf8' });
 }
 
-test('check-catalog --skills-repo compares the rules copy at source_commit', () => {
+test('check-catalog --skills-repo compares rules and checks holds at source_commit', () => {
   const root = mkdtempSync(join(tmpdir(), 'check-catalog-rules-'));
   try {
     const { repo, commit } = skillsRepo(root);
     const landing = landingCopy(root);
     for (const f of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', f), join(landing, 'catalog', f));
-    const mirrorErrors = (sha) => {
+    const syncMirror = (sha) => {
       const s = sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
       assert.equal(s.status, 0, s.stderr);
+    };
+    const mirrorErrors = () => {
       const r = spawnSync(
         process.execPath,
         [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', join(landing, 'catalog'), '--skills-repo', repo],
@@ -810,9 +815,48 @@ test('check-catalog --skills-repo compares the rules copy at source_commit', () 
       return JSON.parse(r.stdout).errors.filter((e) => e.rule === 'mirror').map((e) => e.subject);
     };
     const same = commit({ 'catalog.json': catalogText(2), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'verbatim rules');
-    assert.deepEqual(mirrorErrors(same), []);
+    syncMirror(same);
+    assert.deepEqual(mirrorErrors(), []);
     const changed = commit({ 'scripts/lib/catalog-rules.mjs': RULES_TEXT.replace('RULES_VERSION = 1', 'RULES_VERSION = 2') }, 'changed rules');
-    assert.deepEqual(mirrorErrors(changed), ['rules']);
+    syncMirror(changed);
+    assert.deepEqual(mirrorErrors(), ['rules']);
+
+    const held = commit({
+      'catalog.json': `${JSON.stringify({ format: 2, items: [{ id: 'fixture-held' }] }, null, 2)}\n`,
+      'scripts/lib/catalog-rules.mjs': RULES_TEXT,
+    }, 'one upstream skill');
+    const holdsFile = join(landing, 'catalog/app-holds.json');
+    const setHolds = (...ids) => writeFileSync(holdsFile, JSON.stringify({
+      format: 1, held: ids.map((id) => ({ id, reason: 'Fixture' })),
+    }));
+    setHolds('fixture-held');
+    syncMirror(held);
+    assert.deepEqual(mirrorErrors(), []);
+    setHolds('fixture-held', 'fixture-typo');
+    assert.deepEqual(mirrorErrors(), ['hold:fixture-typo']);
+    setHolds();
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${held}`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('check-catalog rejects a held row in the mirror without an upstream checkout', () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-holds-'));
+  try {
+    const dir = join(root, 'catalog');
+    cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
+    const id = CATALOGS.skills.items.find((item) => item.status === 'active').id;
+    writeFileSync(join(dir, 'app-holds.json'), JSON.stringify({ format: 1, held: [{ id, reason: 'Fixture' }] }));
+
+    const run = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', dir],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+    );
+    assert.equal(run.status, 1, run.stderr);
+    const errors = JSON.parse(run.stdout).errors;
+    assert.ok(errors.some((error) => error.rule === 'mirror' && error.subject === `hold:${id}`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -876,6 +920,13 @@ test('PV16 mutant: a curator line that is missing from the section (curator)', (
     ? text.replace(`\n${CURATED_BY}\n`, '\n').replace('## License\n', `## License\n\n${CURATED_BY}\n`)
     : text);
   assert.deepEqual(pv16Subjects(pv16(pv16Files(moved))), ['curator:pv16inhouseagent']);
+});
+
+test('PV16 matches a dependency package name regardless of capitalization', () => {
+  const capitalized = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* Fixture-Lib, ')));
+  assert.deepEqual(capitalized.failures, []);
+  const different = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* Fixture-Libs, ')));
+  assert.deepEqual(pv16Subjects(different), ['component:pv16inhouseagent:example/fixture-lib']);
 });
 
 test('PV16 mutant: a NOTICE that omits a component, its licence or its copyright line (component)', () => {
@@ -1063,7 +1114,7 @@ test('PV16 reads the default branch of each active row, in the folder the extens
   assert.deepEqual(Object.keys(files).sort(), active.map((r) => r.id).sort());
   assert.equal(seen.length, active.length * PV16_FILES.length);
   const cdw = rows.find((r) => r.id === 'cdw');
-  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/UCSF-CDW/HEAD/README.md');
+  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/biorouter-ucsf-cdw/HEAD/README.md');
   const gptr = rows.find((r) => r.id === 'gptr');
   assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
   assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));

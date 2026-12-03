@@ -435,9 +435,12 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/agent.rs",
-                counts: c(7, 12, 0),
+                counts: c(7, 15, 0),
                 kind: SiteKind::Guard,
-                what: "Five additional module qualifiers name incarnation checks and the refusal. \
+                what: "Eight additional module qualifiers name incarnation checks and the refusal. \
+                       For background tool jobs, this route names the request binding parser \
+                       and two incarnation confirmations. Job admission reaches the existing \
+                       `authorize_agent_control` gate, so it adds no direct reach call. \
                        `POST /agent/resume`, `POST /agent/update_from_session`, and `POST \
                        /agent/update_working_dir`, plus the shared `authorize_agent_control` \
                        gate used by provider, extension, stop, and restart mutations — and, \
@@ -761,9 +764,11 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/agent.rs",
-                counts: c(2, 0, 0),
+                counts: c(3, 0, 0),
                 kind: SiteKind::Guard,
-                what: "Agent resume and update check the request binding.",
+                what: "Agent resume and update check the request binding. `direct_job_session` \
+                       also compares the optional HTTP binding with the incarnation sampled \
+                       before reach and control authorization.",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/reply.rs",
@@ -787,9 +792,12 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/agent.rs",
-                counts: c(2, 0, 0),
+                counts: c(4, 0, 0),
                 kind: SiteKind::Guard,
-                what: "Agent resume and update check the stored identity at their operation boundaries.",
+                what: "Agent resume and update check the stored identity at their operation \
+                       boundaries. Background tool jobs confirm the sampled incarnation after \
+                       reach and control authorization, then again after resolving the agent \
+                       and before starting a job or dispatching its lifecycle action.",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/reply.rs",
@@ -1679,6 +1687,28 @@ const REGISTRY: &[Guard] = &[
         ],
     },
     Guard {
+        ident: "is_registry_private",
+        defined_in: EXTENSIONS,
+        decides: "whether the compiled or live registry classifies an extension ID as private",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter/src/extension_rename.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`older_reader_recognizes`, which accepts an additional alias only when \
+                       every ID in the rename is public",
+            },
+            Site {
+                file: "crates/biorouter/src/extension_install/transaction.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`record_marketplace_provenance`, which compares the previous and incoming \
+                       registry IDs to reject a privacy downgrade",
+            },
+        ],
+    },
+    Guard {
         ident: "classify_extension",
         defined_in: EXTENSIONS,
         decides: "an extension's tier from its bare name",
@@ -2043,6 +2073,14 @@ const REGISTRY: &[Guard] = &[
                        private chat",
             },
             Site {
+                file: "crates/biorouter/src/agents/background_tool_job.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`admissible_chat` uses the imported tier predicate when establishing \
+                       enforced job reach and when revalidating it for retries, status, result \
+                       reads and cancellation. Affiliation compatibility is checked alongside it.",
+            },
+            Site {
                 file: "crates/biorouter/src/privacy/alt_provider.rs",
                 counts: c(1, 0, 1),
                 kind: SiteKind::Guard,
@@ -2213,6 +2251,15 @@ const REGISTRY: &[Guard] = &[
                   machine",
         status: Status::Wired,
         sites: &[
+            Site {
+                file: "crates/biorouter/src/agents/code_execution_extension/watch/durable.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Cold watch restore checks the exact saved supplier configuration and \
+                       the current matching operator entry before opening an extension, \
+                       with no saved grant or proof override. A live watch uses its existing \
+                       extension and the ordinary dispatch gates",
+            },
             Site {
                 file: "crates/biorouter/src/agents/extension_manager_extension.rs",
                 counts: c(2, 0, 0),

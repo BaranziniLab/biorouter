@@ -1,11 +1,8 @@
 /**
- * BR-71 §5: provenance is structural — any message injected across sessions is
- * permanently labeled in the transcript. Renders nothing for ordinary
- * same-session messages. It is the neutral Badge Crew uses, in sentence case,
- * and its full source (with the session id the label may not carry) is the
- * badge's tooltip: the badge takes focus, so hover and Tab both reach it, and a
- * screen reader reads the unclipped label from the badge itself. Never a
- * `title`, which the app's tooltip layer would turn into the badge's name.
+ * Labels recorded message origins, including direct user input, cross-session
+ * activity, and harness-generated messages. Unstamped messages have no badge.
+ * The neutral badge is focusable and its tooltip includes the source session ID
+ * when available. Screen readers get the unclipped label from the badge.
  */
 import type { ProvenanceKind } from '../api';
 import { Badge } from './ui/badge';
@@ -14,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
 export type MessageProvenanceView = {
   // Pinned to the generated enum rather than re-spelled here: the Rust
   // `ProvenanceKind` match in `agents/agent.rs` is deliberately exhaustive, and
-  // this is its mirror. Adding a fourth variant on the backend regenerates
+  // this is its mirror. Adding a variant on the backend regenerates
   // `ProvenanceKind`, which then fails `labelFor`'s `never` check below instead
   // of silently rendering the last arm's label for a kind nobody wrote copy for.
   kind: ProvenanceKind;
@@ -33,13 +30,19 @@ function labelFor(provenance: MessageProvenanceView): string {
       return 'Direct user message';
     case 'spawn_context':
       return 'Spawn context';
+    case 'harness_recovery':
+      return 'Harness recovery';
+    case 'harness_compaction':
+      return 'Harness compaction';
+    case 'harness_replay':
+      return 'Harness replay';
     default: {
       // Unreachable while the switch stays exhaustive — this line is the type
       // error a new variant trips. It deliberately does not throw: a transcript
       // that crashes is worse than one labeled generically, should a session
       // persisted by a newer daemon ever be replayed here.
       const unhandled: never = provenance.kind;
-      return `Cross-session message (${String(unhandled)})`;
+      return `Message origin (${String(unhandled)})`;
     }
   }
 }

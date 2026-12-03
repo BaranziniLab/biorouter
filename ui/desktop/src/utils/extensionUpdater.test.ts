@@ -907,45 +907,58 @@ describe('which release the updater installs, and what it checks first', () => {
     expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 1 });
   });
 
-  it('follows the BAAM row to a prerelease tag and never asks releases/latest', async () => {
-    const installed = await installedAt('gptr', { ...GPTRAGENT, version: '0.1.2' });
-    const rowDownload =
-      'https://github.com/Broccolito/gptr/releases/download/bridge-v1.4.0/gptragent.brxt';
-    const bytes = bundleOf({ ...GPTRAGENT, version: '1.4.0' }, 'the bridge prerelease');
+  it('updates a migrated gptr install from the registry-pinned bridge prerelease', async () => {
+    const installed = await installedAt('gptr', { ...GPTRAGENT, version: '1.3.1' });
+    await fs.writeFile(path.join(installed.dir, 'uv.lock'), 'version = 1\n');
+    const candidate = { ...GPTRAGENT, name: 'gptr', display_name: 'gptr', version: '1.4.0' };
+    const bundle = new AdmZip(bundleOf(candidate, 'the bridge prerelease'));
+    bundle.addFile('uv.lock', Buffer.from('version = 1\n'));
+    const bytes = bundle.toBuffer();
+    const download = (name: string) =>
+      `https://github.com/Broccolito/gptr/releases/download/bridge-v1.4.0/${name}`;
+    const tagUrl = 'https://api.github.com/repos/Broccolito/gptr/releases/tags/bridge-v1.4.0';
+    const rowDownload = download('gptr.brxt');
+    const sha256 = digestOf(bytes).slice('sha256:'.length);
+    const assets = [
+      ['gptr-1.4.0.brxt', bytes],
+      ['gptr.brxt', bytes],
+      ['SHA256SUMS', Buffer.from(`${sha256}  gptr.brxt\n${sha256}  gptr-1.4.0.brxt\n`)],
+    ] as const;
     bundledRegistry.extensions.push({
-      id: 'gptragent',
-      name: 'gptr Agent',
+      id: 'gptr',
+      name: 'gptr',
       version: 'v1.4.0',
       download: rowDownload,
-      filename: 'gptragent.brxt',
-      extension_name: 'gptragent',
+      filename: 'gptr.brxt',
+      extension_name: 'gptr',
     });
     const requested = github(
       {
-        'https://api.github.com/repos/Broccolito/gptr/releases/tags/bridge-v1.4.0': {
+        [tagUrl]: {
           tag_name: 'bridge-v1.4.0',
           prerelease: true,
-          assets: [
-            {
-              name: 'gptragent.brxt',
-              browser_download_url: rowDownload,
-              size: bytes.length,
-              digest: digestOf(bytes),
-            },
-          ],
+          assets: assets.map(([name, assetBytes]) => ({
+            name,
+            browser_download_url: download(name),
+            size: assetBytes.length,
+            digest: digestOf(assetBytes),
+          })),
         },
       },
-      { [rowDownload]: bytes }
+      Object.fromEntries(assets.map(([name, assetBytes]) => [download(name), assetBytes]))
     );
     vi.mocked(runProbe).mockResolvedValue(successfulProbe);
     const { runExtensionUpdateCheck } = await loadUpdater();
 
     await runExtensionUpdateCheck();
 
-    expect(requested.some((url) => url.endsWith('/releases/latest'))).toBe(false);
-    expect((await packageFiles(installed.dir)).main).toBe(
-      'replacement from the bridge prerelease\n'
-    );
+    expect(requested).toEqual([tagUrl, rowDownload]);
+    expect(updateInputs).toEqual([
+      { folderName: 'gptr', installed: installed.manifest, version: '1.4.0', sha256 },
+    ]);
+    const files = await packageFiles(installed.dir);
+    expect(JSON.parse(files.manifest)).toEqual(candidate);
+    expect(files.main).toBe('replacement from the bridge prerelease\n');
     expect(sentEvents).toContainEqual(
       expect.objectContaining({ type: 'update-done', ext: 'gptragent', to: '1.4.0' })
     );

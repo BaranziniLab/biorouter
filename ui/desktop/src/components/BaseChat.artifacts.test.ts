@@ -7,7 +7,6 @@ import {
   collectArtifactsFromMessages,
   decideArtifactAutoOpen,
   mentionedArtifactPaths,
-  shouldPreserveOfficePreview,
   shouldAutoRepairArtifact,
   useSessionArtifacts,
 } from './BaseChat';
@@ -31,7 +30,7 @@ const visibleMessage = (content: Message['content']): Message => ({
   content,
 });
 
-const hiddenToolResponse = (id: string, html: string): Message => ({
+const hiddenToolResponse = (id: string, html: string, writer = false): Message => ({
   id: crypto.randomUUID(),
   role: 'tool',
   created: 2,
@@ -44,6 +43,7 @@ const hiddenToolResponse = (id: string, html: string): Message => ({
         status: 'success',
         value: {
           is_error: false,
+          ...(writer ? { _meta: { 'biorouter/file-preview-source': 'writer' } } : {}),
           content: [
             {
               resource: {
@@ -79,7 +79,11 @@ const textToolResponse = (id: string, text: string, isError = false): Message =>
       id,
       toolResult: {
         status: 'success',
-        value: { is_error: isError, content: [{ type: 'text', text }] },
+        value: {
+          is_error: isError,
+          _meta: { 'biorouter/file-preview-source': 'writer' },
+          content: [{ type: 'text', text }],
+        },
       },
     },
   ],
@@ -104,25 +108,33 @@ describe('collectArtifactsFromMessages', () => {
             value: {
               isError,
               content: [{ type: 'text', text: 'done' }],
-              _meta: { 'biorouter/tool-calls': calls },
+              _meta: { 'biorouter/file-preview-source': 'script', 'biorouter/tool-calls': calls },
             },
           },
         },
       ],
     });
     const request = writeRequest('script', 'code_execution__execute_code', {
-      code: 'const cmd = makeCommand(); shell({ command: cmd });',
-      tool_graph: [{ tool: 'developer/shell', description: 'write the notes' }],
+      code: 'if (false) text_editor({ command: "write", path: "/work/never.md" });',
+      tool_graph: [{ tool: 'developer/text_editor', description: 'write the notes' }],
     });
     const call = (status: string) => ({
-      tool: 'developer__shell',
-      args: JSON.stringify({ command: "printf '# Notes\\n' > /work/smoke-notes.md" }),
+      tool: 'developer__text_editor',
+      args: JSON.stringify({ command: 'write', path: '/work/smoke-notes.md' }),
+      builtin_file_writer: true,
       status,
     });
 
     expect(collectArtifactsFromMessages([request, scriptResponse([call('ok')])], '/work')).toEqual([
       { kind: 'file', path: '/work/smoke-notes.md', title: 'smoke-notes.md' },
     ]);
+    expect(collectArtifactsFromMessages([request, scriptResponse([])], '/work')).toEqual([]);
+    expect(
+      collectArtifactsFromMessages(
+        [request, scriptResponse([{ ...call('ok'), builtin_file_writer: false }])],
+        '/work'
+      )
+    ).toEqual([]);
     // A call that failed, or a script that failed, offers nothing.
     expect(
       collectArtifactsFromMessages([request, scriptResponse([call('error')])], '/work')
@@ -171,7 +183,7 @@ describe('collectArtifactsFromMessages', () => {
     ]);
   });
 
-  it('file-link reliability: waits for streaming prose to stabilize before opening its final path once', () => {
+  it('file-link reliability: collects the settled streaming path without opening it', () => {
     const fileKeys = (artifacts: ReturnType<typeof collectArtifactsFromMessages>) =>
       artifacts.map((artifact) => {
         if (artifact.kind !== 'file') throw new Error('expected a file artifact');
@@ -207,8 +219,8 @@ describe('collectArtifactsFromMessages', () => {
       artifactKeys,
       gatePending: false,
     });
-    expect(firstDecision.action).toBe('open');
-    if (firstDecision.action !== 'open') throw new Error('unreachable');
+    expect(firstDecision.action).toBe('bank');
+    if (firstDecision.action !== 'bank') throw new Error('unreachable');
     expect(
       decideArtifactAutoOpen({
         scanDone: true,
@@ -236,7 +248,7 @@ describe('collectArtifactsFromMessages', () => {
         },
       },
     ]);
-    const response = hiddenToolResponse('stream-write', '<p>not a file resource</p>');
+    const response = hiddenToolResponse('stream-write', '<p>not a file resource</p>', true);
     const artifacts = collectArtifactsFromMessages([request, response], '/work', 0);
     expect(artifacts).toContainEqual({
       kind: 'file',
@@ -499,7 +511,7 @@ describe('collectArtifactsFromMessages', () => {
     ]);
   });
 
-  it('previews an R script and the image its shell run produced', () => {
+  it('collects a recorded R script write without guessing the shell output', () => {
     const messages: Message[] = [
       writeRequest('t1', 'developer__text_editor', { command: 'write', path: 'analysis.R' }),
       textToolResponse('t1', 'ok'),
@@ -509,7 +521,6 @@ describe('collectArtifactsFromMessages', () => {
 
     expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
       { kind: 'file', title: 'analysis.R', path: '/work/analysis.R' },
-      { kind: 'file', title: 'volcano.png', path: '/work/volcano.png' },
     ]);
   });
 
@@ -1031,16 +1042,13 @@ describe('decideArtifactAutoOpen', () => {
     ).toEqual({ action: 'wait' });
   });
 
-  it("still opens a live turn's new artifact while the gate is resolving", () => {
-    // After the baseline, a gate answer landing is just another artifact
-    // appearing — which is what auto-open is FOR. Deferring here would mean a
-    // figure the agent just made sat unopened behind an unrelated check.
+  it('still presents an embedded figure while file existence checks are pending', () => {
     const decision = decideArtifactAutoOpen({
       scanDone: true,
       knownKeys: new Set(['file:/w/a.png']),
       reportedMessageCount: 2,
       loadedMessageCount: 4,
-      artifactKeys: ['file:/w/a.png', 'file:/w/b.png'],
+      artifactKeys: ['file:/w/a.png', 'html:figure', 'file:/w/b.png'],
       gatePending: true,
     });
     expect(decision.action).toBe('open');
@@ -1065,7 +1073,7 @@ describe('decideArtifactAutoOpen', () => {
       knownKeys: new Set(['file:/w/a.png']),
       reportedMessageCount: 2,
       loadedMessageCount: 4,
-      artifactKeys: ['file:/w/a.png', 'file:/w/b.png', 'file:/w/c.png'],
+      artifactKeys: ['file:/w/a.png', 'html:older', 'html:newer', 'file:/w/b.png'],
       gatePending: false,
     });
     expect(decision.action).toBe('open');
@@ -1074,10 +1082,10 @@ describe('decideArtifactAutoOpen', () => {
     expect(decision.openIndex).toBe(2);
     // Every newly-seen artifact is banked, not only the opened one.
     expect(decision.knownKeys.has('file:/w/b.png')).toBe(true);
-    expect(decision.knownKeys.has('file:/w/c.png')).toBe(true);
+    expect(decision.knownKeys.has('html:older')).toBe(true);
   });
 
-  it('banks auxiliary receipts but opens a new office deliverable ahead of a later log', () => {
+  it('banks office deliverables and logs without presenting them', () => {
     const office = 'file:/work/report.xlsx';
     const log = 'file:/work/debug.log';
     const decision = decideArtifactAutoOpen({
@@ -1087,11 +1095,9 @@ describe('decideArtifactAutoOpen', () => {
       loadedMessageCount: 4,
       artifactKeys: [office, log],
       gatePending: false,
-      suppressedKeys: new Set([log]),
     });
     expect(decision).toEqual({
-      action: 'open',
-      openIndex: 0,
+      action: 'bank',
       knownKeys: new Set(['file:/work/old.docx', office, log]),
     });
   });
@@ -1107,31 +1113,6 @@ describe('decideArtifactAutoOpen', () => {
         gatePending: false,
       })
     ).toEqual({ action: 'none' });
-  });
-});
-
-describe('shouldPreserveOfficePreview', () => {
-  const office = (path: string): ArtifactSource => ({ kind: 'file', path, title: path });
-  it.each(['.docx', '.xlsx', '.pptx', '.pdf'])(
-    'preserves an active %s preview for source/log receipts',
-    (ext) => {
-      expect(
-        shouldPreserveOfficePreview(office(`/work/report${ext}`), office('/work/builder.py'))
-      ).toBe(true);
-      expect(
-        shouldPreserveOfficePreview(office(`/work/report${ext}`), office('/work/debug.log'))
-      ).toBe(true);
-    }
-  );
-  it('allows a newly-created office deliverable to surface', () => {
-    expect(
-      shouldPreserveOfficePreview(office('/work/report.docx'), office('/work/revised.xlsx'))
-    ).toBe(false);
-  });
-  it('does not suppress ambiguous text files', () => {
-    expect(shouldPreserveOfficePreview(office('/work/report.pdf'), office('/work/notes.txt'))).toBe(
-      false
-    );
   });
 });
 

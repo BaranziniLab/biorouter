@@ -93,7 +93,7 @@ const PANEL_ITEMS = [
   ['extensions', 'idc', 'a bridge to a hosted service'],
   ['extensions', 'biorouter-open-computer-use', 'adapted, three sources'],
   ['extensions', 'gptr', 'in-house, private, its panel text written by hand'],
-  ['skills', 'replication-package-audit', 'adapted, ten sources'],
+  ['skills', 'replication-package-audit', 'adapted, many sources'],
   ['skills', 'empirical-research-router', 'ideas-derived'],
   ['skills', 'superpowers', 'a third-party bundle'],
   ['skills', 'scientific-research', 'in-house'],
@@ -786,7 +786,7 @@ if (!existsSync(PLAYWRIGHT)) {
       const e = entry(kind, id);
       assert.ok(e, `credits.json has no ${kind} entry ${id}`);
       if (id === 'idc') assert.match(e.line, /^Bridges to /, 'idc is the bridge case; its line should begin "Bridges to"');
-      if (id === 'replication-package-audit') assert.equal(e.sources.length, 10, 'replication-package-audit is the ten-source case');
+      if (id === 'replication-package-audit') assert.ok(e.sources.length > PANEL_SHOWN, 'replication-package-audit has sources beyond the preview');
       const { page, errors, close } = await open({ width });
       const row = await cardFor(page, kind, id);
       const closed = await controlTops(row);
@@ -826,18 +826,18 @@ if (!existsSync(PLAYWRIGHT)) {
       assert.deepEqual(await panelFit(row), [], `${id}'s credits row, opened whole, does not fit its card at ${width}px`);
       assert.ok(await noSideScroll(page), `the page scrolls sideways with ${id}'s credits row open at ${width}px`);
       if (id === 'replication-package-audit') {
-        // The first three, then the seven "Show all 10 sources" folds away, all shown now.
-        const listed = await row.evaluate((card) => {
+        const moreLabel = `Show all ${e.sources.length} sources`;
+        const listed = await row.evaluate((card, label) => {
           const more = [...card.querySelectorAll('.detail-row[data-row="credits"] dd > details.credit-more')].find(
-            (d) => d.querySelector(':scope > summary')?.textContent === 'Show all 10 sources',
+            (d) => d.querySelector(':scope > summary')?.textContent === label,
           );
           if (!more) return [];
           const first = more.previousElementSibling;
           return [...(first ? first.querySelectorAll(':scope > li') : []), ...more.querySelectorAll(':scope > ul > li')]
             .filter((li) => window.__bt.visible(li))
             .map((li) => li.textContent);
-        });
-        assert.equal(listed.length, 10, `replication-package-audit shows ${listed.length} sources after "Show all 10 sources"`);
+        }, moreLabel);
+        assert.equal(listed.length, e.sources.length, `replication-package-audit shows ${listed.length} sources after "${moreLabel}"`);
         e.sources.forEach((s, k) => assert.ok(listed[k]?.startsWith(s.name), `source ${k + 1} is "${listed[k]}", not ${s.name}`));
       }
       assert.deepEqual(errors, [], 'the page threw');

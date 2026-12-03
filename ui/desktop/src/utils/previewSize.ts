@@ -100,8 +100,10 @@ export const PREVIEW_SIZE_INSTALL = `(() => {
  * which is why the centring rides along rather than needing a second wrapper at
  * each call site.
  */
-export function withPreviewSizeReporting(html: string): string {
-  const script = `<script>${PREVIEW_SIZE_INSTALL};${PREVIEW_SELECTION_INSTALL};${PREVIEW_CENTRING_INSTALL}</script>`;
+export function withPreviewSizeReporting(html: string, extraInstall = ''): string {
+  const installs = [PREVIEW_SIZE_INSTALL, PREVIEW_SELECTION_INSTALL, PREVIEW_CENTRING_INSTALL];
+  if (extraInstall) installs.push(extraInstall);
+  const script = `<script>${installs.join(';')}</script>`;
   const head = /<head\b[^>]*>/i.exec(html);
   if (head) {
     const end = head.index + head[0].length;

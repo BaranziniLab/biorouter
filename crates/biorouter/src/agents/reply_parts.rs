@@ -26,7 +26,7 @@ use crate::session::SessionType;
 
 const SUBAGENT_STEERING_INSTRUCTIONS: &str = "A human can send a new user message directly into this subagent while it is running. At the next safe boundary, the newest direct user message supersedes any conflicting earlier task instruction. Act on it immediately before continuing prior work; do not merely record it or finish the old task first.";
 use crate::session::session_manager::UsageLedgerEntry;
-use rmcp::model::Tool;
+use rmcp::model::{CallToolRequestParams, ErrorCode, ErrorData, Tool};
 
 /// The inspector name on the refusal [`offered_tool_for_name`] writes for a bare
 /// tool name that names no offered tool, or more than one. It is not a
@@ -111,16 +111,16 @@ fn offered_renamed_tool<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Tool> {
     let current = crate::config::extension_renames::current_tool_name(name);
     let (target, _) = current.split_once("__")?;
     if current == name
-        || !crate::config::extension_renames::APPROVAL_IDENTITIES
-            .try_with(|ids| ids.contains(&target))
-            .unwrap_or(false)
+        || !crate::config::extension_renames::current_family_proof(target).unwrap_or(false)
     {
         return None;
     }
-    let old_prefix = name
-        .split_once("__")
-        .map(|(prefix, _)| format!("{prefix}__"));
-    if old_prefix.is_some_and(|prefix| tools.iter().any(|tool| tool.name.starts_with(&prefix))) {
+    let rename = crate::config::extension_renames::rename_touching(target)?;
+    if tools.iter().any(|tool| {
+        tool.name
+            .split_once("__")
+            .is_some_and(|(id, _)| id != target && rename.contains(id))
+    }) {
         return None;
     }
     tools.iter().find(|tool| tool.name == current.as_ref())
@@ -726,6 +726,180 @@ pub(crate) fn call_has_todo_sidecar(
         })
 }
 
+pub(crate) const BACKGROUND_FIELD: &str = "_biorouter_background";
+pub(crate) const TOOL_JOB: &str = "code_execution__tool_job";
+
+pub(crate) async fn background_control_available(
+    manager: &super::extension_manager::ExtensionManager,
+) -> bool {
+    let Some(target) =
+        super::extension_manager::resolve_bundled_extension(CODE_EXECUTION_EXTENSION)
+    else {
+        return false;
+    };
+    crate::workspace_services::get().is_some()
+        && manager
+            .is_bundled_target_tool_available(&target, "tool_job")
+            .await
+}
+
+pub(crate) fn can_request_background(tool_name: &str) -> bool {
+    if super::session_extensions::tool_catalog_mutation(tool_name).is_some()
+        || super::subagent_presets::is_agent_owned_tool(tool_name)
+        || runs_only_from_the_agent_loop(tool_name)
+    {
+        return false;
+    }
+    if tool_name == "execute_code" {
+        return true;
+    }
+    let Some((namespace, action)) = tool_name.split_once("__") else {
+        return false;
+    };
+    match namespace {
+        "browser" | "computercontroller" => false,
+        "code_execution" => action == "execute_code",
+        "workspace" => !matches!(
+            action,
+            "subagent" | "workspace_read_panel" | "workspace_watch" | "workspace_send_prompt"
+        ),
+        _ => true,
+    }
+}
+
+pub(crate) fn add_background_option(
+    tools: &mut [Tool],
+    frontend_names: &HashSet<String>,
+) -> HashSet<String> {
+    if !tools.iter().any(|tool| tool.name == TOOL_JOB) {
+        return HashSet::new();
+    }
+    let mut offered = HashSet::new();
+    for tool in tools {
+        if frontend_names.contains(tool.name.as_ref()) || !can_request_background(&tool.name) {
+            continue;
+        }
+        let mut schema = (*tool.input_schema).clone();
+        let Some(properties) = schema
+            .entry("properties")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+        else {
+            continue;
+        };
+        if properties.contains_key(BACKGROUND_FIELD) {
+            continue;
+        }
+        properties.insert(
+            BACKGROUND_FIELD.into(),
+            serde_json::json!({
+                "type": "boolean",
+                "description": "Set true for a script or tool call that may run for a while so the chat can continue. Returns a job ID. Use code_execution__tool_job to check status, read the result or cancel."
+            }),
+        );
+        tool.input_schema = Arc::new(schema);
+        offered.insert(tool.name.to_string());
+    }
+    offered
+}
+
+pub(crate) fn take_background_option(call: &mut CallToolRequestParams) -> Result<bool, ErrorData> {
+    match call
+        .arguments
+        .as_mut()
+        .and_then(|arguments| arguments.remove(BACKGROUND_FIELD))
+    {
+        None => Ok(false),
+        Some(Value::Bool(background)) => Ok(background),
+        Some(_) => Err(ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            "The background option must be a boolean",
+            None,
+        )),
+    }
+}
+
+#[cfg(test)]
+mod background_option_tests {
+    use super::*;
+
+    #[test]
+    fn background_option_preserves_the_original_tool_contract() {
+        let original = Arc::new(serde_json::Map::from_iter([
+            ("type".into(), serde_json::json!("object")),
+            ("additionalProperties".into(), serde_json::json!(false)),
+        ]));
+        let mut tools = vec![
+            Tool::new("fixture__one_shot", "one-shot call", Arc::clone(&original)),
+            Tool::new(
+                "fixture__ask_frontend",
+                "frontend call",
+                Arc::clone(&original),
+            ),
+            Tool::new(
+                "code_execution__execute_code",
+                "script",
+                Arc::clone(&original),
+            ),
+        ];
+        let frontends = HashSet::from(["fixture__ask_frontend".to_owned()]);
+        assert!(add_background_option(&mut tools, &frontends).is_empty());
+        assert_eq!(tools[0].input_schema, original);
+
+        tools.push(Tool::new(TOOL_JOB, "job actions", Arc::clone(&original)));
+        let extension_schema = Arc::new(serde_json::Map::from_iter([(
+            "properties".into(),
+            json!({ (BACKGROUND_FIELD): { "type": "string" } }),
+        )]));
+        tools.push(Tool::new(
+            "fixture__has_same_field",
+            "tool-owned field",
+            Arc::clone(&extension_schema),
+        ));
+        tools.push(Tool::new(
+            "extensionmanager__manage_extensions",
+            "change the catalog",
+            Arc::clone(&original),
+        ));
+        assert_eq!(
+            add_background_option(&mut tools, &frontends),
+            HashSet::from([
+                "fixture__one_shot".to_owned(),
+                "code_execution__execute_code".to_owned(),
+            ])
+        );
+        for index in [0, 2] {
+            assert_eq!(
+                tools[index].input_schema["properties"][BACKGROUND_FIELD]["type"],
+                "boolean"
+            );
+            assert_eq!(tools[index].input_schema["additionalProperties"], false);
+        }
+        assert_eq!(tools[1].input_schema, original);
+        assert_eq!(tools[3].input_schema, original);
+        assert_eq!(tools[4].input_schema, extension_schema);
+        assert_eq!(tools[5].input_schema, original);
+    }
+
+    #[test]
+    fn consuming_the_background_option_leaves_tool_arguments_intact() {
+        let mut call = CallToolRequestParams {
+            name: "fixture__one_shot".into(),
+            arguments: json!({ (BACKGROUND_FIELD): true, "value": 42 })
+                .as_object()
+                .cloned(),
+            task: None,
+            meta: None,
+        };
+        assert!(take_background_option(&mut call).unwrap());
+        assert!(!take_background_option(&mut call).unwrap());
+        assert_eq!(
+            serde_json::to_value(call.arguments).unwrap(),
+            json!({ "value": 42 })
+        );
+    }
+}
+
 struct PreparedModelToolSurface {
     directly_callable_tools: Vec<Tool>,
     available_tools: Vec<Tool>,
@@ -1150,6 +1324,12 @@ impl Agent {
         // Not on a bridge surface: a coding agent's calls reach tools through
         // the relay, never through the agent's dispatch that strips the field.
         let todo_sidecar_offered = active_bridge_plan.is_none() && add_todo_sidecar(&mut tools);
+        if active_bridge_plan.is_none()
+            && tools.iter().any(|tool| tool.name == TOOL_JOB)
+            && background_control_available(&self.extension_manager).await
+        {
+            add_background_option(&mut tools, &frontend_tool_names);
+        }
 
         PreparedModelToolSurface {
             directly_callable_tools: tools,

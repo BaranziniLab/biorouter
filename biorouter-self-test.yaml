@@ -208,7 +208,7 @@ instructions: |
   - Verify both previews survive the nested tool call and the app launch returns its `/apps/<id>/` path
   - Change an already-open report and app; verify same-tab updates and preserved user edits
   - Keep the existing preview attached to its active pane across compact/restore; preserve drafts, selected text and unsaved embedded content
-  - Keep a selected live app preview when a same-app static card arrives; unrelated artifacts must still open normally
+  - Keep a selected live app preview when a same-app static card arrives; disk files must wait for a click
   - Check absolute and later shorthand report links against the actual session directory
   - In a disposable chat, select response text and choose Ask about it or Quote it; verify a removable source-labelled quotation appears without sending and preserves the draft and resource chips
   - Switch away from the existing chat tab and back; verify the draft, quote and resource chips survive within the app session, then remove the quote and verify removal survives another switch
@@ -574,6 +574,8 @@ prompt: |
      Mark visual assertions NOT OBSERVABLE if running headless.
   6. Verify private extensions remain absent from a public provider's tool catalog. Do not alter
      the user's normal profile, credentials, or installed packages for these tests.
+  7. Verify the marketplace lists ChemoinformaticsAgent as `chemoinformatics-tools` and the
+     separate skill as `chemoinformatics`. Use the catalog metadata only.
   
   Log results to: {{ workspace_dir }}/phase2_extensions.md
   {% endif %}
@@ -808,8 +810,9 @@ prompt: |
   6. In the desktop, type an unsaved form value and blur the field before another app update. Require an explicit Update ready action, with the typed value intact. Annotation, resize, and active or reconnecting app work must also defer automatic reload. Explicit refresh must retain app IndexedDB state. External websites must not reload because a local tool finished. Do not broaden network or private-file permissions to pass these checks.
   7. Create small synthetic Markdown, CSV, TSV, Python, R, and plain-text fixtures under {{ workspace_dir }}/preview-links only. Include repeated text `LYCHEE5` and a long code line. Verify the exact saved contents and return clickable absolute links. In the desktop, inspect the paper ground, syntax tokens, orange selection, and horizontal scrolling. Repeatedly open and close the panel, resize the actual window between stacked and side layouts, and check that an embedded page keeps its unsaved value. Enable Reduce Motion and verify that transitions stop. A delayed older open must not replace a newer file or reopen a closed panel. Never use a DevTools viewport override as evidence of a real window resize.
      With the same fixtures open in split panes, switch the active pane and verify that its existing preview follows it. Use the existing Make wider and Merge panes actions; preserve preview tabs, draft/selection and unsaved embedded values across compact/restore. Background-pane activity must not resize the whole window. Keep the existing components, tokens, shapes, folded controls, motion and reduced-motion behavior.
-     While a live app preview is selected, update the same app and then emit its static card. The live URL must remain selected; closing it must not let the already-banked same-app card reopen it during re-scan or rerender. An unrelated artifact must still open normally.
+     While a live app preview is selected, update the same app and then emit its static card. The live URL must remain selected; closing it must not let the already-banked same-app card reopen it during re-scan or rerender. An unrelated embedded figure must still open normally.
      During an already-authorized synthetic stream, drag the actual splitter through compact and restored layouts. A reader at the tail must keep following, a reader above the tail must stay in place, and returning to the tail must resume following. Do not start another model/provider run to obtain this scenario. Without a real rendered surface, mark these assertions NOT OBSERVABLE.
+     In the desktop, start with the preview closed. Write a synthetic intermediate file whose tool response only acknowledges the write, then stream its path and a link to the report. Verify that the write card and settled links are discoverable and that the panel stays closed until a click. With the report selected, write and report another file. Verify the current tab and keyboard focus stay in place. Reopen the saved chat and click the original write card to preview the same file.
   8. Use docs/desktop-ui/markdown-showcase.md as a synthetic Markdown template in both a chat response and a document preview. Inspect heading accents, soft gray sentence-case table headers, horizontal separators, callout tint, nested lists, Unicode, math, and distinct code headers. At narrow width, focus the table region by keyboard and scroll to its final column; require full numeric values and authored alignment. Copy both labelled and unlabelled code fences and compare the clipboard with the original content. Verify the default Appearance text size is Standard (1×), then switch through Large (1.07×) and Larger (1.15×), reload, and confirm the selection persists and visibly affects chat, document, menus, controls, and code without clipping. Check that padding, control heights, gaps, and the final-message-to-footer gap grow with the preference. Move the pointer away from messages to hide timestamp/actions, then hover each user and agent message to reveal only its footer without layout movement; verify keyboard access to Copy and Diverge and narrow-pane wrapping. Record any surface unavailable to inspect as NOT OBSERVABLE.
   9. Inspect a successful short tool call and a failed tool call. One click must reveal inputs and results or the diagnostic, without another disclosure for short text. Verify long content has a readable preview and Show more / Show less, hover changes text contrast without a background glow, and failures have no red background. Check keyboard expansion and reduced-motion behavior.
   10. Record setup, exact verified file links, successful write/build results, preview URI, and validation outcome in {{ workspace_dir }}/phase2c_previews.md. If desktop interaction is unavailable, record click navigation, same-tab visual updates, edit preservation, styling, and motion as NOT OBSERVABLE, never PASS; source-file existence is not GUI evidence.
@@ -1115,7 +1118,30 @@ prompt: |
      Require a distinct Operation failed notice and a successful status-lookup label, with
      the original status payload available. Inspect a script's nested-call view as well.
      Without a desktop driver, report those visual assertions NOT OBSERVABLE.
-  4. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
+  4. If a disposable app or daemon fixture offers synthetic start, status, result and cancel
+     tools, start one job with Code Execution available and keyring disabled. Use fixture
+     IDs and dummy results only, with no real PHI. Require one start, a status-only host
+     watch and return of conversational control. Send an independent user request in
+     the same chat while the watch is active and verify it is handled. Complete the
+     fixture job and verify that the watch signal leads to result collection. In a
+     separate run, end observation and verify the job is still running. Then explicitly
+     authorize provider cancellation and verify cancelled status without automatic
+     replay of start or cancel. Report missing capabilities as NOT OBSERVABLE.
+  5. With an isolated desktop fixture, call one synthetic tool that returns only its final
+     result with `_biorouter_background: true`. Require an operation ID and one source
+     invocation. Send an independent same-chat request while the job is active. Check
+     status, read the completed result, and exercise failure, cancellation, and interruption
+     on daemon restart without replay using separate jobs. Repeat the nonblocking case
+     with a long Code Execution script. Verify that a nested call still asks for any
+     required approval. Missing fixtures must be reported as NOT OBSERVABLE.
+  6. Run the one-call fixture through the daemon HTTP API and through the Biorouter
+     tool bridge using an actual Claude Code process and an actual Codex process.
+     Require an operation ID before the fixture finishes, a pending status, a responsive
+     follow-up in the same chat, and result retrieval through the same operation ID.
+     Confirm one supplier invocation in each case and that it saw only its declared
+     arguments. Use a disposable profile and report unavailable clients or fixtures
+     as NOT OBSERVABLE.
+  7. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
      below {{ workspace_dir }}. Missing fixtures or skipped executions are not passes.
      Run sequentially with other builds and tests to respect the resource budget.
   {% endif %}
