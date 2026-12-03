@@ -2481,4 +2481,44 @@ mod tests {
             Some("ab".repeat(32))
         );
     }
+
+    /// One read of the archive feeds both its digest and what is installed. A
+    /// file replaced on disk after it was hashed must not reach the package,
+    /// pinned or not, so the digest a report carries (and a retry is pinned
+    /// to) always names the bytes that were installed.
+    #[tokio::test]
+    async fn an_install_extracts_the_bytes_it_hashed() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("single-read-{}", uuid::Uuid::new_v4().simple());
+        let hashed = dir.path().join("hashed.brxt");
+        local_bundles::write_bundle(&hashed, &name, "hashed");
+        let swapped = dir.path().join("swapped.brxt");
+        local_bundles::write_bundle(&swapped, &name, "swapped");
+        let hashed_sha = archive_sha256(&hashed).unwrap();
+        assert_ne!(archive_sha256(&swapped).unwrap(), hashed_sha);
+        for pin in [None, Some(hashed_sha.clone())] {
+            let archive = dir.path().join("bundle.brxt");
+            std::fs::copy(&hashed, &archive).unwrap();
+            let bundles = local_bundles::LocalBundles::default();
+            let replacement = swapped.clone();
+            bundles.after_digest(move |path| {
+                std::fs::copy(&replacement, path).unwrap();
+            });
+            let mut transaction =
+                ExtensionInstallTransaction::new(InstallSource::LocalFile { path: archive })
+                    .enabled(false);
+            if let Some(pin) = pin {
+                transaction = transaction.expect_archive_sha256(pin);
+            }
+            let report = bundles
+                .scope(transaction.run(CredentialPolicy::Refuse, None))
+                .await;
+            assert_eq!(report.state, InstallState::Installed, "{report:?}");
+            assert_eq!(report.archive_sha256.as_deref(), Some(hashed_sha.as_str()));
+            assert_eq!(local_bundles::installed_marker(&name), "hashed");
+        }
+        remove_extension(&name_to_key(&name));
+        let _ = std::fs::remove_dir_all(extensions_root().join(&name));
+    }
 }
