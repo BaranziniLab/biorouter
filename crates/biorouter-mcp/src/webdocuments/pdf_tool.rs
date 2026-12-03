@@ -13,15 +13,19 @@ pub async fn pdf_tool(
     let path = path.to_string();
     let operation = operation.to_string();
     let cache_dir = cache_dir.to_path_buf();
-    tokio::task::spawn_blocking(move || pdf_tool_blocking(&path, &operation, &cache_dir))
-        .await
-        .map_err(|e| {
-            ErrorData::new(
-                ErrorCode::INTERNAL_ERROR,
-                format!("PDF processing task failed: {}", e),
-                None,
-            )
-        })?
+    process_pdf(move || pdf_tool_blocking(&path, &operation, &cache_dir)).await
+}
+
+pub(super) async fn process_pdf(
+    work: impl FnOnce() -> Result<Vec<Content>, ErrorData> + Send + 'static,
+) -> Result<Vec<Content>, ErrorData> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| {
+        ErrorData::new(
+            ErrorCode::INTERNAL_ERROR,
+            format!("PDF processing task failed: {}", e),
+            None,
+        )
+    })?
 }
 
 #[allow(clippy::too_many_lines)]
@@ -40,104 +44,7 @@ fn pdf_tool_blocking(
     })?;
 
     let result = match operation {
-        "extract_text" => {
-            let mut text = String::new();
-
-            // Iterate over each page in the document
-            for (page_num, page_id) in doc.get_pages() {
-                text.push_str(&format!("Page {}:\n", page_num));
-
-                // Try to get text from page contents
-                if let Ok(page_obj) = doc.get_object(page_id) {
-                    if let Ok(page_dict) = page_obj.as_dict() {
-                        // Try to get text from Contents stream
-                        if let Ok(contents) =
-                            page_dict.get(b"Contents").and_then(|c| c.as_reference())
-                        {
-                            if let Ok(content_obj) = doc.get_object(contents) {
-                                if let Ok(stream) = content_obj.as_stream() {
-                                    if let Ok(content_data) = stream.get_plain_content() {
-                                        if let Ok(content) = PdfContent::decode(&content_data) {
-                                            // Process each operation in the content stream
-                                            for operation in content.operations {
-                                                match operation.operator.as_ref() {
-                                                    // "Tj" operator: show text
-                                                    "Tj" => {
-                                                        for operand in operation.operands {
-                                                            if let Object::String(ref bytes, _) =
-                                                                operand
-                                                            {
-                                                                if let Ok(s) =
-                                                                    std::str::from_utf8(bytes)
-                                                                {
-                                                                    text.push_str(s);
-                                                                }
-                                                            }
-                                                        }
-                                                        text.push(' ');
-                                                    }
-                                                    // "TJ" operator: show text with positioning
-                                                    "TJ" => {
-                                                        if let Some(Object::Array(ref arr)) =
-                                                            operation.operands.first()
-                                                        {
-                                                            let mut last_was_text = false;
-                                                            for element in arr {
-                                                                match element {
-                                                                    Object::String(
-                                                                        ref bytes,
-                                                                        _,
-                                                                    ) => {
-                                                                        if let Ok(s) =
-                                                                            std::str::from_utf8(
-                                                                                bytes,
-                                                                            )
-                                                                        {
-                                                                            if last_was_text {
-                                                                                text.push(' ');
-                                                                            }
-                                                                            text.push_str(s);
-                                                                            last_was_text = true;
-                                                                        }
-                                                                    }
-                                                                    Object::Integer(offset) => {
-                                                                        // Large negative offsets often indicate word spacing
-                                                                        if *offset < -100 {
-                                                                            text.push(' ');
-                                                                            last_was_text = false;
-                                                                        }
-                                                                    }
-                                                                    Object::Real(offset) => {
-                                                                        if *offset < -100.0 {
-                                                                            text.push(' ');
-                                                                            last_was_text = false;
-                                                                        }
-                                                                    }
-                                                                    _ => {}
-                                                                }
-                                                            }
-                                                            text.push(' ');
-                                                        }
-                                                    }
-                                                    _ => (), // Ignore other operators
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                text.push('\n');
-            }
-
-            if text.trim().is_empty() {
-                "No text found in PDF".to_string()
-            } else {
-                format!("Extracted text from PDF:\n\n{}", text)
-            }
-        }
+        "extract_text" => extract_text(&doc),
 
         "extract_images" => {
             let cache_dir = cache_dir.join("pdf_images");
@@ -380,6 +287,93 @@ fn pdf_tool_blocking(
     };
 
     Ok(vec![Content::text(result)])
+}
+
+pub(super) fn extract_text_from_bytes(bytes: &[u8]) -> Result<Vec<Content>, ErrorData> {
+    let doc = Document::load_mem(bytes).map_err(|error| {
+        ErrorData::new(
+            ErrorCode::INTERNAL_ERROR,
+            format!("Failed to parse PDF file: {error}"),
+            None,
+        )
+    })?;
+    Ok(vec![Content::text(extract_text(&doc))])
+}
+
+fn page_content(doc: &Document, page_id: lopdf::ObjectId) -> Option<PdfContent> {
+    let page = doc.get_object(page_id).ok()?.as_dict().ok()?;
+    let contents = page.get(b"Contents").ok()?.as_reference().ok()?;
+    let stream = doc.get_object(contents).ok()?.as_stream().ok()?;
+    PdfContent::decode(&stream.get_plain_content().ok()?).ok()
+}
+
+fn extract_text(doc: &Document) -> String {
+    let mut text = String::new();
+
+    // Iterate over each page in the document
+    for (page_num, page_id) in doc.get_pages() {
+        text.push_str(&format!("Page {}:\n", page_num));
+
+        if let Some(content) = page_content(doc, page_id) {
+            for operation in content.operations {
+                match operation.operator.as_ref() {
+                    // "Tj" operator: show text
+                    "Tj" => {
+                        for operand in operation.operands {
+                            if let Object::String(ref bytes, _) = operand {
+                                if let Ok(s) = std::str::from_utf8(bytes) {
+                                    text.push_str(s);
+                                }
+                            }
+                        }
+                        text.push(' ');
+                    }
+                    // "TJ" operator: show text with positioning
+                    "TJ" => {
+                        if let Some(Object::Array(ref arr)) = operation.operands.first() {
+                            let mut last_was_text = false;
+                            for element in arr {
+                                match element {
+                                    Object::String(ref bytes, _) => {
+                                        if let Ok(s) = std::str::from_utf8(bytes) {
+                                            if last_was_text {
+                                                text.push(' ');
+                                            }
+                                            text.push_str(s);
+                                            last_was_text = true;
+                                        }
+                                    }
+                                    Object::Integer(offset) => {
+                                        // Large negative offsets often indicate word spacing
+                                        if *offset < -100 {
+                                            text.push(' ');
+                                            last_was_text = false;
+                                        }
+                                    }
+                                    Object::Real(offset) => {
+                                        if *offset < -100.0 {
+                                            text.push(' ');
+                                            last_was_text = false;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            text.push(' ');
+                        }
+                    }
+                    _ => (), // Ignore other operators
+                }
+            }
+        }
+        text.push('\n');
+    }
+
+    if text.trim().is_empty() {
+        "No text found in PDF".to_string()
+    } else {
+        format!("Extracted text from PDF:\n\n{}", text)
+    }
 }
 
 #[cfg(test)]

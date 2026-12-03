@@ -612,6 +612,80 @@ mod workspace_file_authority_tests {
         crate::folder_access::FolderAccessManager::global().end_session(&session);
     }
 
+    #[tokio::test]
+    async fn bundled_document_extract_admits_one_relative_read_target() {
+        use biorouter_sandbox::bounded_fs::authorized_exact_read;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let workspace = directory.join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let manager = ExtensionManager::new_without_provider(directory.join("state"));
+        manager.set_working_dir(workspace.clone()).await;
+        let config = ExtensionConfig::Builtin {
+            name: "webdocuments".to_owned(),
+            description: String::new(),
+            display_name: None,
+            timeout: None,
+            bundled: None,
+            available_tools: vec![],
+        };
+        for (tool, prefixed_name, relative_path, operation) in [
+            (
+                "docx_tool",
+                "webdocuments__docx_tool",
+                "report.docx",
+                "extract_text",
+            ),
+            (
+                "pdf_tool",
+                "webdocuments__pdf_tool",
+                "report.pdf",
+                "extract_text",
+            ),
+            (
+                "xlsx_tool",
+                "webdocuments__xlsx_tool",
+                "report.xlsx",
+                "list_worksheets",
+            ),
+        ] {
+            let document = workspace.join(relative_path);
+            std::fs::write(&document, b"ordinary document fixture").unwrap();
+            let call = CallToolRequestParams {
+                name: prefixed_name.into(),
+                arguments: serde_json::json!({"operation":operation,"path":relative_path})
+                    .as_object()
+                    .cloned(),
+                meta: None,
+                task: None,
+            };
+            let session = uuid::Uuid::new_v4().to_string();
+            let admission = crate::user_surface::without_human_surface(manager.admit_file_access(
+                &session,
+                prefixed_name,
+                tool,
+                &config,
+                &call,
+                &CancellationToken::new(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+
+            let token = admission.authority.token();
+            let action = &admission.action_id;
+            let read = authorized_exact_read(token, &session, action, prefixed_name).unwrap();
+            assert_eq!(read.absolute_path(), document);
+            assert_eq!(read.read().unwrap(), b"ordinary document fixture");
+            assert!(authorized_path(token, &session, action, &document, AccessMode::Read).is_err());
+            assert!(read.atomic_write(b"no write access").is_err());
+
+            crate::folder_access::FolderAccessManager::global().end_session(&session);
+            assert!(read.read().is_err());
+        }
+    }
+
     /// H-1, wired: the dispatch path reads the chat's tree, so a subagent's
     /// file call is covered by the "Allow for this session" a person gave in
     /// its parent (the tree logic itself is pinned in `folder_access`).
@@ -5215,7 +5289,20 @@ impl ExtensionManager {
         call: &CallToolRequestParams,
         cancel: &CancellationToken,
     ) -> Result<Option<crate::folder_access::FileAdmission>> {
-        if !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
+        use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
+
+        let document = DocumentTool::from_prefixed_name(prefixed_name);
+        let brokered_document_read = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "webdocuments")
+            && matches!(
+                (document, tool_name),
+                (Some(DocumentTool::Docx), "docx_tool")
+                    | (Some(DocumentTool::Pdf), "pdf_tool")
+                    | (Some(DocumentTool::Xlsx), "xlsx_tool")
+            )
+            && document.and_then(|tool| tool.access(call.arguments.as_ref()))
+                == Some(DocumentAccess::Read);
+        if !brokered_document_read
+            && !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
         {
             return Ok(None);
         }
@@ -5224,7 +5311,12 @@ impl ExtensionManager {
             (binding.directory.clone(), binding.filesystem.clone())
         };
         let arguments = serde_json::Value::Object(call.arguments.clone().unwrap_or_default());
-        let Some(plan) = biorouter_mcp::file_access_plan(tool_name, &arguments, &cwd)? else {
+        let planner_name = if brokered_document_read {
+            prefixed_name
+        } else {
+            tool_name
+        };
+        let Some(plan) = biorouter_mcp::file_access_plan(planner_name, &arguments, &cwd)? else {
             return Ok(None);
         };
         let permissions = crate::config::permission::PermissionManager::instance();

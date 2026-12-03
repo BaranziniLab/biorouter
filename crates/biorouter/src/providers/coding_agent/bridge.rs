@@ -1017,7 +1017,10 @@ impl BridgeGrant {
             // OpenAPI client. Until then it is logged rather than dressed up as
             // an inspector's verdict.
             prompt: approval_prompt_for_request(&pending.id, inspection_results),
-            risk: Some(self.tool_risks.risk_for(&call.name)),
+            risk: Some(
+                self.tool_risks
+                    .risk_for_call(&call.name, call.arguments.as_ref()),
+            ),
             preview: crate::conversation::tool_preview::ToolPreview::for_tool_call(
                 &call.name, &arguments,
             ),

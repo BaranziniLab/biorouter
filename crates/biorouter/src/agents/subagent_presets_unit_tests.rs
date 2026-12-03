@@ -930,3 +930,48 @@ async fn the_async_check_refuses_the_home_folder_without_a_walk() {
     let why = snapshot.not_checked.clone().unwrap_or_default();
     assert!(why.contains("home folder"), "{why}");
 }
+
+#[test]
+fn a_read_only_clamp_blocks_writes_even_when_a_saved_clamp_lists_document_tools() {
+    let cases = [
+        ("webdocuments__docx_tool", "extract_text", "update_doc"),
+        ("webdocuments__pdf_tool", "extract_text", "extract_images"),
+        ("webdocuments__xlsx_tool", "get_cell", "update_cell"),
+        ("webdocuments__xlsx_tool", "list_worksheets", "save"),
+    ];
+    let offered: Vec<_> = cases
+        .iter()
+        .map(|(name, _, _)| tool(name, Some(true)))
+        .collect();
+    let clamp = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered, &[bundled("webdocuments")]);
+    assert!(granted(&clamp).is_empty());
+
+    let restored: ToolClamp = serde_json::from_value(json!({
+        "preset": "read_only",
+        "tools": cases.map(|(name, _, _)| name)
+    }))
+    .unwrap();
+    restored.validate().unwrap();
+
+    for (name, read, write) in cases {
+        assert!(restored.offers(name));
+        for (operation, allowed) in [(read, true), (write, false), ("unsupported", false)] {
+            let args = rmcp::object!({"path": "fixture", "operation": operation});
+            assert_eq!(
+                restored
+                    .refusal_for_extension_call(name, Some(&args))
+                    .is_none(),
+                allowed,
+                "{name}: {operation}"
+            );
+        }
+        assert!(restored.refusal_for_extension_call(name, None).is_some());
+    }
+
+    let shadow = ToolClamp::for_preset(
+        SpawnPreset::ReadOnly,
+        &[tool("webdocuments__docx_tool", Some(true))],
+        &[third_party("webdocuments")],
+    );
+    assert!(!shadow.offers("webdocuments__docx_tool"));
+}

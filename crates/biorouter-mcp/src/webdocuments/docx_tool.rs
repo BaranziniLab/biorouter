@@ -141,8 +141,12 @@ fn reject_degenerate_media(bytes: &[u8], path: &str) -> Result<(), ErrorData> {
 fn read_docx_file(path: &str) -> Result<Docx, ErrorData> {
     let file =
         fs::read(path).map_err(|e| docx_error(format!("Failed to read DOCX file: {}", e)))?;
-    reject_degenerate_media(&file, path)?;
-    read_docx(&file).map_err(|e| docx_error(format!("Failed to parse DOCX file: {}", e)))
+    parse_docx(&file, path)
+}
+
+fn parse_docx(bytes: &[u8], path: &str) -> Result<Docx, ErrorData> {
+    reject_degenerate_media(bytes, path)?;
+    read_docx(bytes).map_err(|e| docx_error(format!("Failed to parse DOCX file: {}", e)))
 }
 
 fn read_or_create_docx(path: &str) -> Result<Docx, ErrorData> {
@@ -392,9 +396,19 @@ fn extract_structure_from_docx(docx: &Docx) -> Vec<String> {
 }
 
 fn do_extract_text(path: &str) -> Result<Vec<Content>, ErrorData> {
-    let docx = read_docx_file(path)?;
-    let text = extract_text_from_docx(&docx);
-    let structure = extract_structure_from_docx(&docx);
+    Ok(extract_text(&read_docx_file(path)?))
+}
+
+pub(super) fn extract_text_from_bytes(
+    bytes: &[u8],
+    display_name: &str,
+) -> Result<Vec<Content>, ErrorData> {
+    Ok(extract_text(&parse_docx(bytes, display_name)?))
+}
+
+fn extract_text(docx: &Docx) -> Vec<Content> {
+    let text = extract_text_from_docx(docx);
+    let structure = extract_structure_from_docx(docx);
 
     let result = if !structure.is_empty() {
         format!(
@@ -405,7 +419,7 @@ fn do_extract_text(path: &str) -> Result<Vec<Content>, ErrorData> {
     } else {
         format!("Extracted Text:\n{}", text)
     };
-    Ok(vec![Content::text(result)])
+    vec![Content::text(result)]
 }
 
 fn do_append(
