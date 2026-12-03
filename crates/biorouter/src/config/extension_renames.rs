@@ -320,7 +320,11 @@ pub fn old_keys(key: &str) -> impl Iterator<Item = &'static str> + '_ {
 /// its old ids. One element for an extension that was never renamed.
 pub fn all_keys(key: &str) -> Vec<&str> {
     let current = current_key(key);
-    std::iter::once(current).chain(old_keys(current)).collect()
+    let mut keys = vec![current];
+    for old in old_keys(current) {
+        keys.push(old);
+    }
+    keys
 }
 
 pub(crate) fn family_keys(key: &str) -> Vec<&str> {
