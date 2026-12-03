@@ -1720,6 +1720,7 @@ mod tests {
             serde_json::from_value(json!({
                 "type": "streamable_http",
                 "name": name,
+                "description": "Synthetic watch supplier",
                 "uri": "https://fixture.invalid/mcp"
             }))
             .unwrap()
