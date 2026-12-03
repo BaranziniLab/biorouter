@@ -34,7 +34,7 @@ const GPTRAGENT_INSTALLED: InstalledManifest = {
   repository: 'https://github.com/Broccolito/gptr',
 };
 
-/** The live registry's row for gptr Agent, as `registry.json` v2 publishes it. */
+/** A synthetic registry v2 row that pins a legacy-named bridge asset. */
 function gptragentRow(overrides: Record<string, unknown> = {}) {
   return {
     id: 'gptragent',

@@ -91,8 +91,9 @@ test('compareMirror fails a hold on an id upstream does not list, even when the 
 const SYNC = join(dirname(fileURLToPath(import.meta.url)), 'sync-skill-catalog.mjs');
 const RULES_TEXT = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'lib/catalog-rules.mjs'), 'utf8');
 
-function syncFixture(heldIds) {
+function syncFixture(t, holdsText) {
   const root = mkdtempSync(join(tmpdir(), 'holds-sync-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const repo = join(root, 'skills');
   mkdirSync(join(repo, 'scripts/lib'), { recursive: true });
   const git = (...args) =>
@@ -107,31 +108,35 @@ function syncFixture(heldIds) {
   mkdirSync(join(landing, 'catalog'), { recursive: true });
   mkdirSync(join(landing, 'scripts/lib'), { recursive: true });
   writeFileSync(join(landing, 'catalog/skills.json'), 'untouched\n');
-  writeFileSync(join(landing, 'catalog/app-holds.json'), JSON.stringify({ format: 1, held: heldIds.map(hold) }));
+  const rulesPath = join(landing, 'scripts/lib/catalog-rules.mjs');
+  writeFileSync(rulesPath, 'untouched rules\n');
+  writeFileSync(join(landing, 'catalog/app-holds.json'), holdsText);
   const run = spawnSync(process.execPath, [SYNC, '--skills-repo', repo, '--commit', commit, '--mirror-only', '--landing-dir', landing], { encoding: 'utf8' });
-  return { root, landing, commit, run };
+  return { landing, commit, run };
 }
 
-test('sync leaves a held skill out of the mirror', () => {
-  const { root, landing, commit, run } = syncFixture(['b']);
-  try {
-    assert.equal(run.status, 0, run.stderr);
-    const mirror = readFileSync(join(landing, 'catalog/skills.json'), 'utf8');
-    assert.deepEqual(JSON.parse(mirror).items, [{ id: 'a' }]);
-    assert.equal(JSON.parse(mirror).source_commit, commit);
-    assert.match(run.stdout, /without the held skills b/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+const holdsText = (...ids) => JSON.stringify({ format: 1, held: ids.map(hold) });
+
+test('sync leaves a held skill out of the mirror', (t) => {
+  const { landing, commit, run } = syncFixture(t, holdsText('b'));
+  assert.equal(run.status, 0, run.stderr);
+  const mirror = JSON.parse(readFileSync(join(landing, 'catalog/skills.json'), 'utf8'));
+  assert.deepEqual(mirror.items, [{ id: 'a' }]);
+  assert.equal(mirror.source_commit, commit);
+  assert.match(run.stdout, /without the held skills b/);
 });
 
-test('sync refuses a hold on an id the catalog does not list, and writes nothing', () => {
-  const { root, landing, run } = syncFixture(['b', 'typo']);
-  try {
+for (const [name, holds, message] of [
+  ['unknown id', holdsText('b', 'typo'), /holds typo/],
+  ['malformed file', 'not json', /SyntaxError/],
+  ['invalid id', holdsText('../b'), /is not a skill id/],
+  ['duplicate id', holdsText('b', 'b'), /"b" is held twice/],
+]) {
+  test(`sync refuses a hold with a ${name} before writing either mirror`, (t) => {
+    const { landing, run } = syncFixture(t, holds);
     assert.equal(run.status, 1);
-    assert.match(run.stderr, /holds typo/);
+    assert.match(run.stderr, message);
     assert.equal(readFileSync(join(landing, 'catalog/skills.json'), 'utf8'), 'untouched\n');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+    assert.equal(readFileSync(join(landing, 'scripts/lib/catalog-rules.mjs'), 'utf8'), 'untouched rules\n');
+  });
+}

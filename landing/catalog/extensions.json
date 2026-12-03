@@ -668,7 +668,7 @@
       "manifest_name": "biorouter-playwright",
       "repository": "BaranziniLab/biorouter-playwright",
       "group": "tools",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "playwrightagent"
@@ -717,9 +717,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "playwrightagent.brxt",
-        "sha256": "4560a903bf4dcd9a88ef08494ae38fe2d9efba46144572bdd595b72fbef7bf37"
+        "sha256": "76c55a81082370afed99fd35b3323582a708fba500368ad4d8aeeeacdd139017"
       },
       "privacy": "public",
       "affiliation": null,
@@ -750,6 +750,13 @@
           "version": "0.2.1",
           "date": "2026-12-02",
           "note": "README opens with the display name Playwright for Biorouter and the line A Biorouter extension for Playwright. The repository is now biorouter-playwright. No code, tool, id or engine change (@playwright/mcp 0.0.86).",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "Use the canonical repository URL and display name in the bundled manifest. Preserve the extension ID and existing asset filenames.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -1106,7 +1113,7 @@
       "manifest_name": "biorouter-codegraph",
       "repository": "Broccolito/biorouter-codegraph",
       "group": "tools",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "codegraphagent"
@@ -1156,9 +1163,9 @@
       },
       "licence": "Apache-2.0 AND MIT",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "codegraphagent.brxt",
-        "sha256": "113b476b559e4550e4ea7a21176ff76e6e366997ada7a30914410c054f0caf7d"
+        "sha256": "4dc0ed632f0f9efa0e877245db7a72a347fe8d6068d82794077dc3b3da7eb36c"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1187,6 +1194,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits, CodeGraph MIT licence text shipped in the bundle (licenses/CodeGraph/LICENSE), manifest credits block and display name CodeGraph for Biorouter. No code, tool, id or engine change (CodeGraph 1.6.4).",
           "origin": "in-house",
           "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README and manifest name the canonical repository. Bundled executable modules, engine surface and credited notices are unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0 AND MIT"
         }
       ],
       "contributors": [
@@ -1203,17 +1217,18 @@
       "manifest_name": "bioroffice",
       "repository": "BaranziniLab/biorouter-office",
       "group": "tools",
-      "version": "1.1.4",
+      "version": "1.2.0",
       "status": "active",
       "aliases": [],
       "job": "office.cli-document-editing",
       "role": "tool",
-      "summary": "Create, read, and edit Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Handles headings, tables, charts, and 150+ Excel functions with live formula evaluation. Built on the open-source OfficeCLI engine, so no Microsoft Office install is needed. Ships four bundled skills for the office suite, Word, Excel, and PowerPoint.",
+      "summary": "Create, read, and edit local Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Supports headings, tables, charts, and Excel formula evaluation. Includes guides for the office suite, Word, fillable Word forms, Excel, and PowerPoint.",
       "keywords": [
         "MCP",
         "Office",
         "Documents",
         "Word",
+        "Word Forms",
         "Excel",
         "PowerPoint"
       ],
@@ -1234,10 +1249,16 @@
             "credit": "OfficeCLI (iOfficeAI)",
             "people": [],
             "use": [
-              "bundled"
+              "bundled",
+              "text"
             ],
-            "what": "source vendored under officecli/ unmodified (BiorOffice v1.1.0 against OfficeCLI v1.0.163 at fecece3: 1220 of 1220 files identical), and the macOS arm64 binary bundled, with its LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt",
-            "files": [],
+            "what": "BiorOffice runs the pinned OfficeCLI engine. The macOS arm64 binary ships with its LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt. The OfficeCLI NOTICE credits goworm as creator and maintainer. The four adapted guides draw from the pinned OfficeCLI DOCX, Word Form, XLSX and PPTX guides.",
+            "files": [
+              "skills/officecli-docx/SKILL.md",
+              "skills/officecli-word-form/SKILL.md",
+              "skills/officecli-xlsx/SKILL.md",
+              "skills/officecli-pptx/SKILL.md"
+            ],
             "via": null,
             "upstream_notice": true,
             "owner": "external",
@@ -1248,14 +1269,14 @@
         "data_and_services": [],
         "references": [],
         "refused_sources": [],
-        "changes": "Packaging only: the lab wrote the extension (launcher, policy and packaging) around the program. The four bundled skills (bioroffice-office-suite, -word, -excel, -powerpoint at v1.1.0) are the lab's own: 0.4% to 6.3% of their six-word runs appear in OfficeCLI v1.0.163's SKILL.md and skills/officecli, officecli-docx, officecli-xlsx and officecli-pptx (measured 2026-11-27, fetch_round1.py).",
+        "changes": "The BiorOffice wrapper and suite guide were made by the Baranzini Lab (Wanjun Gu, UCSF). The Word, Word Forms, Excel and PowerPoint guides adapt OfficeCLI at fecece3 for local document review and approved edits. Each adapted guide records its changes and source.",
         "built_with": null
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v1.1.4",
+        "tag": "v1.2.0",
         "asset": "bioroffice.brxt",
-        "sha256": "3fbb3d480b026c53b2abbfa5a32a05b7552db1dd87d5f1649d967f7f86ceb9de"
+        "sha256": "811e06d1136b12e42d9a644142c69f9cfa412dbf7a6d07cdc5390b3f78854c14"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1268,6 +1289,11 @@
         {
           "name": "bioroffice-word",
           "job": "office.cli-document-editing.word.tool-usage",
+          "method_skill": null
+        },
+        {
+          "name": "bioroffice-word-forms",
+          "job": "office.cli-document-editing.word-forms.tool-usage",
           "method_skill": null
         },
         {
@@ -1284,7 +1310,7 @@
       "overlaps_builtin": [
         {
           "builtin": "office-word, office-excel, office-powerpoint, office-pdf",
-          "boundary": "the built-in office skills read and write documents with Web & Documents; BiorOffice edits them in place through OfficeCLI"
+          "boundary": "The built-in office skills cover general document authoring. BiorOffice edits local files through OfficeCLI and includes a guide to standard fillable Word content controls."
         }
       ],
       "distinct_from": [],
@@ -1322,6 +1348,13 @@
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-office, root and bundled README open with the display name and the line A Biorouter extension for Microsoft Office documents. Launcher, policy, OfficeCLI engine and skill text unchanged.",
           "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.2.0",
+          "date": "2026-12-03",
+          "note": "Revised the Word, Excel and PowerPoint guides for local review and approved edits, added the Word Forms guide and documented the pinned OfficeCLI sources.",
+          "origin": "third-party",
           "licence": "Apache-2.0"
         }
       ],
@@ -3864,7 +3897,7 @@
       "manifest_name": "literature",
       "repository": "BaranziniLab/biorouter-literature",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "literatureagent",
@@ -4044,9 +4077,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "literatureagent.brxt",
-        "sha256": "f5db3a07a4afbf58bd126e2520b501b7938e058d9d15b3619a0ae0ba49f43667"
+        "sha256": "d4208088d812d6f76f7d7eddf7e14dedfa3666def8324764e7af45ce6ad06a4d"
       },
       "privacy": "public",
       "affiliation": null,
@@ -4113,6 +4146,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "README opens with the display name and names the extension, not the old Agent name; links the renamed repository's releases. No tool, id or behaviour change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-02",
+          "note": "Use the canonical repository URL in the bundled manifest and retain the extension identity and dependencies.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -6497,7 +6537,7 @@
       "manifest_name": "lamindb",
       "repository": "BaranziniLab/biorouter-lamindb",
       "group": "adapters",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "status": "active",
       "aliases": [
         "lamindbagent",
@@ -6691,9 +6731,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.0",
+        "tag": "v0.3.1",
         "asset": "lamindbagent.brxt",
-        "sha256": "3c8e08bb2a6da7f906966843678cf4c4b45f810ef34ac90a0305419f04663c08"
+        "sha256": "0616db2509e4829ca9115d24a388e68c9c4d184c66635d32091caa05d004730e"
       },
       "privacy": "public",
       "affiliation": null,
@@ -6737,6 +6777,13 @@
           "version": "0.3.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.1",
+          "date": "2026-12-02",
+          "note": "Bundle uses the canonical repository URL and the README uses the approved LaminDB wording. Tool identity, dependencies and credits are unchanged.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -8039,7 +8086,7 @@
       "manifest_name": "zotero",
       "repository": "BaranziniLab/biorouter-zotero",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "zoteroagent",
@@ -8187,9 +8234,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "zoteroagent.brxt",
-        "sha256": "01ffb66115e22b30cc2e9fda86545cefd5764abc0721e7bf11eed018c6ecccb3"
+        "sha256": "3cdbe03abc48a7e3ade35a35d96f19170c4e80c937d456bb473084a7e0342230"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8237,6 +8284,13 @@
           "version": "0.2.0",
           "date": "2026-11-29",
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "README opens with the Zotero Library display name and links the canonical repository. Tools, extension id and behavior are unchanged.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -8405,7 +8459,7 @@
       "manifest_name": "biorouter-markitdown",
       "repository": "BaranziniLab/biorouter-markitdown",
       "group": "adapters",
-      "version": "0.3.1",
+      "version": "0.3.3",
       "status": "active",
       "aliases": [
         "markitdownagent",
@@ -8497,9 +8551,9 @@
       },
       "licence": "Apache-2.0 AND MIT",
       "release": {
-        "tag": "v0.3.1",
+        "tag": "v0.3.3",
         "asset": "markitdownagent.brxt",
-        "sha256": "30ac691850169c6697fbf7bed199e4e227f88dd26a6e0eebffa3b7d404f8d00e"
+        "sha256": "612c18d60db933f38fbe1ef979de6d00747f8fd5bddd4f85cdc1f085f271682f"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8536,6 +8590,13 @@
           "version": "0.3.1",
           "date": "2026-11-28",
           "note": "0.3.0: MarkItDown is installed with only the extras for its documented formats in place of [all], so speech transcription (which sent audio to Google) and the Azure cloud converters are not installed and audio gives its metadata only; PyMuPDF is not a dependency; NOTICE carries Microsoft's MIT text for the error messages copied from markitdown-mcp, so the licence is Apache-2.0 AND MIT. 0.3.1: credits lesyk for MarkItDown's PDF converter work beside Adam Fourney; the build backend is pinned (hatchling 1.33.0); THIRD-PARTY-NOTICES.md lists every package uv.lock installs, on every platform",
+          "origin": "third-party",
+          "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "version": "0.3.3",
+          "date": "2026-12-02",
+          "note": "Update bundled repository and project wording. Preserve the existing extension ID, upstream credit, legacy filenames and earlier v0.3.2 tag.",
           "origin": "third-party",
           "licence": "Apache-2.0 AND MIT"
         }
@@ -9313,7 +9374,7 @@
       "manifest_name": "scientificwebresearch",
       "repository": "BaranziniLab/biorouter-scientific-web-research",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "scientificwebresearchagent",
@@ -9454,9 +9515,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "scientificwebresearchagent.brxt",
-        "sha256": "5e37ba05da469a56d3337c96587e154b4fb9abd8bc82cabc1799580e85c3a855"
+        "sha256": "afe20de67e77104fae806473e64b2c0ee7ab3471a428c475c34c7dbacb4f92c5"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9507,6 +9568,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "README unified: opens with the display name and 'A Biorouter extension for scientific web search (Exa and Tavily).', links the releases of biorouter-scientific-web-research for the file install. Repository renamed from ScientificWebResearch. No code, tool, id or dependency change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-02",
+          "note": "Use the canonical repository URL and align FastMCP, HTTPX and Pydantic provenance entries in the bundled README and NOTICE.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
