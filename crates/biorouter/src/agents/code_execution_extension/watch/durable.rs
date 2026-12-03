@@ -928,6 +928,103 @@ pub async fn restore_watch_agent(
     Some(agent)
 }
 
+async fn authorize_poll(
+    agent: &Agent,
+    session: &Session,
+    observation: &Observation,
+) -> Result<(CallCapability, String), Poll> {
+    let tool = observation.tool.as_str();
+    let mode = agent.config.biorouter_mode;
+    if matches!(
+        mode,
+        crate::config::BioRouterMode::Approve | crate::config::BioRouterMode::Chat
+    ) || session.session_type == SessionType::SubAgent
+    {
+        return Err(Poll::Reauthorize);
+    }
+    if agent
+        .hooks_manager
+        .has_session_hooks(&session.id, HookEvent::PreToolUse)
+        .await
+        || agent
+            .hooks_manager
+            .has_hooks(HookEvent::PreToolUse, Some(tool), &session.working_dir)
+            .await
+    {
+        return Err(Poll::Reauthorize);
+    }
+    let capability = CallCapability::sample(&agent.provider).await;
+    let manager = &agent.extension_manager;
+    let Ok(catalogue) = manager
+        .get_prefixed_tools_excluding_for(
+            if tool == TRANSFER_STATUS {
+                ""
+            } else {
+                super::super::EXTENSION_NAME
+            },
+            Some(capability),
+            Some(&session.id),
+        )
+        .await
+    else {
+        return Err(Poll::Unavailable);
+    };
+    let mut candidates = catalogue
+        .iter()
+        .filter(|candidate| candidate.name.as_ref() == tool);
+    if candidates
+        .next()
+        .is_none_or(|candidate| grade_tool(candidate) != ToolRisk::Low)
+        || candidates.next().is_some()
+    {
+        return Err(Poll::Reauthorize);
+    }
+    let arguments = observation.arguments();
+    let encoded = canonical(&arguments);
+    if CodeExecutionClient::boundary_check(capability, &session.id, tool, &encoded)
+        .await
+        .is_err()
+    {
+        return Err(Poll::Reauthorize);
+    }
+    let risks = ToolRiskRegistry::new();
+    risks.refresh_from_tools(&catalogue);
+    let request = ToolRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        tool_call: Ok(rmcp::model::CallToolRequestParams {
+            task: None,
+            name: tool.to_owned().into(),
+            arguments: Some(arguments),
+            meta: None,
+        }),
+        metadata: None,
+        tool_meta: None,
+    };
+    let inspections = &agent.tool_inspection_manager;
+    let requests = [request];
+    let excluded = [
+        crate::tool_monitor::REPETITION_INSPECTOR_NAME,
+        crate::hooks::inspector::HOOK_INSPECTOR_NAME,
+    ];
+    let Ok(results) = inspections
+        .inspect_script_calls(&excluded, &requests, &[], mode, session, capability, &risks)
+        .await
+    else {
+        return Err(Poll::Reauthorize);
+    };
+    if !inspections
+        .process_inspection_results_with_permission_inspector(&requests, &results)
+        .is_some_and(|decision| {
+            decision.approved.len() == 1
+                && decision.needs_approval.is_empty()
+                && decision.denied.is_empty()
+        })
+    {
+        return Err(Poll::Reauthorize);
+    }
+    Ok((capability, encoded))
+}
+
 async fn check(
     host: &LiveHost,
     pool: &SqlitePool,
@@ -950,99 +1047,12 @@ async fn check(
     }) else {
         return Poll::Unavailable;
     };
-    let mode = agent.config.biorouter_mode;
-    if matches!(
-        mode,
-        crate::config::BioRouterMode::Approve | crate::config::BioRouterMode::Chat
-    ) || session.session_type == SessionType::SubAgent
-    {
-        return Poll::Reauthorize;
-    }
-    if agent
-        .hooks_manager
-        .has_session_hooks(&session.id, HookEvent::PreToolUse)
-        .await
-        || agent
-            .hooks_manager
-            .has_hooks(
-                HookEvent::PreToolUse,
-                Some(&record.observation.tool),
-                &session.working_dir,
-            )
-            .await
-    {
-        return Poll::Reauthorize;
-    }
-    let capability = CallCapability::sample(&agent.provider).await;
     let manager = &agent.extension_manager;
     let tool = &record.observation.tool;
-    let Ok(catalogue) = manager
-        .get_prefixed_tools_excluding_for(
-            if tool == TRANSFER_STATUS {
-                ""
-            } else {
-                super::super::EXTENSION_NAME
-            },
-            Some(capability),
-            Some(&session.id),
-        )
-        .await
-    else {
-        return Poll::Unavailable;
+    let (capability, encoded) = match authorize_poll(&agent, session, &record.observation).await {
+        Ok(admitted) => admitted,
+        Err(refused) => return refused,
     };
-    let mut candidates = catalogue
-        .iter()
-        .filter(|candidate| candidate.name.as_ref() == tool.as_str());
-    if candidates
-        .next()
-        .is_none_or(|candidate| grade_tool(candidate) != ToolRisk::Low)
-        || candidates.next().is_some()
-    {
-        return Poll::Reauthorize;
-    }
-    let arguments = record.observation.arguments();
-    let encoded = canonical(&arguments);
-    if CodeExecutionClient::boundary_check(capability, &session.id, tool, &encoded)
-        .await
-        .is_err()
-    {
-        return Poll::Reauthorize;
-    }
-    let risks = ToolRiskRegistry::new();
-    risks.refresh_from_tools(&catalogue);
-    let request = ToolRequest {
-        id: uuid::Uuid::new_v4().to_string(),
-        tool_call: Ok(rmcp::model::CallToolRequestParams {
-            task: None,
-            name: tool.clone().into(),
-            arguments: Some(arguments),
-            meta: None,
-        }),
-        metadata: None,
-        tool_meta: None,
-    };
-    let inspections = &agent.tool_inspection_manager;
-    let requests = [request];
-    let excluded = [
-        crate::tool_monitor::REPETITION_INSPECTOR_NAME,
-        crate::hooks::inspector::HOOK_INSPECTOR_NAME,
-    ];
-    let Ok(results) = inspections
-        .inspect_script_calls(&excluded, &requests, &[], mode, session, capability, &risks)
-        .await
-    else {
-        return Poll::Reauthorize;
-    };
-    if !inspections
-        .process_inspection_results_with_permission_inspector(&requests, &results)
-        .is_some_and(|decision| {
-            decision.approved.len() == 1
-                && decision.needs_approval.is_empty()
-                && decision.denied.is_empty()
-        })
-    {
-        return Poll::Reauthorize;
-    }
     if !record.is_current(pool).await.unwrap_or(false)
         || stop.is_cancelled()
         || now() >= record.observation.deadline

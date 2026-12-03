@@ -1299,23 +1299,19 @@ fn launch(
     Ok(Launched::Started(id))
 }
 
-/// Validate a watch, check the job once in the turn, and, when it is still
-/// running, register the watch and start its background task. `params` must
-/// not be a cancel request. The caller has already confirmed the tool is in
-/// this chat's importable catalogue.
+/// Register a durable watch when its source can be bound. The legacy path
+/// checks the status in the creating turn before registering a watch.
 pub(super) async fn start_watch(
     request: WatchRequest<'_>,
     params: WatchJobParams,
 ) -> Result<WatchStarted, String> {
     let WatchRequest {
         session_id,
-        cap,
-        judge,
         extension_manager,
-        collected,
         turn,
         host,
-    } = request;
+        ..
+    } = &request;
     if !host.has_daemon() {
         return Err(
             "watch_job needs the Biorouter app or daemon, which resumes this chat when the job \
@@ -1354,6 +1350,24 @@ pub(super) async fn start_watch(
             return Err("watch_job could not identify the built-in transfer status source.".into());
         }
     }
+    start_legacy_watch(request, plan, note, max_wait).await
+}
+
+async fn start_legacy_watch(
+    request: WatchRequest<'_>,
+    plan: WaitPlan,
+    note: String,
+    max_wait: u64,
+) -> Result<WatchStarted, String> {
+    let WatchRequest {
+        session_id,
+        cap,
+        judge,
+        extension_manager,
+        collected,
+        turn,
+        host,
+    } = request;
     // Asked before the first check, so a duplicate or a call over a cap
     // costs no check, and again by `launch` as it inserts.
     let existing = admission(

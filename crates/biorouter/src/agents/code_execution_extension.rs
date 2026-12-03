@@ -2117,7 +2117,10 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
     );
     ctx.register_global_callable(js_string!("wait_for"), 1, wait_for)
         .map_err(|e| format!("Failed to register wait_for: {e}"))?;
+    register_watch_job_function(ctx, tools)
+}
 
+fn register_watch_job_function(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), String> {
     let importable: Vec<String> = tools.iter().map(|tool| tool.full_name.clone()).collect();
     let watch_job = NativeFunction::from_copy_closure_with_captures(
         |_this, args, importable: &Vec<String>, ctx| {
@@ -3929,25 +3932,7 @@ impl CodeExecutionClient {
                 .await
             {
                 Ok(result) => {
-                    let operation = OperationOutcome::from_call(&result);
-                    let typed_job_state = result
-                        .meta
-                        .as_ref()
-                        .and_then(|meta| {
-                            meta.get(crate::agents::operation_outcome::OPERATION_META_KEY)
-                        })
-                        .map(|_| {
-                            operation
-                                .as_ref()
-                                .map(wait::JobState::from)
-                                .unwrap_or_default()
-                        });
-                    let reading = StatusReading {
-                        activity: job_status::activity_of_result(tool_name, &result),
-                        typed_job_state,
-                        hint_secs: job_status::poll_hint_seconds(&result),
-                        held_secs: poll_pacing::held_seconds_in(&result),
-                    };
+                    let (operation, reading) = Self::read_sub_call_status(tool_name, &result);
                     let (value, kind, user) =
                         Self::completed_sub_call_outcome(tool_name, &result, collected_artifacts)
                             .await;
@@ -3998,6 +3983,30 @@ impl CodeExecutionClient {
                 StatusReading::default(),
             ),
         }
+    }
+
+    fn read_sub_call_status(
+        tool_name: &str,
+        result: &CallToolResult,
+    ) -> (Option<OperationOutcome>, StatusReading) {
+        let operation = OperationOutcome::from_call(result);
+        let typed_job_state = result
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get(crate::agents::operation_outcome::OPERATION_META_KEY))
+            .map(|_| {
+                operation
+                    .as_ref()
+                    .map(wait::JobState::from)
+                    .unwrap_or_default()
+            });
+        let reading = StatusReading {
+            activity: job_status::activity_of_result(tool_name, result),
+            typed_job_state,
+            hint_secs: job_status::poll_hint_seconds(result),
+            held_secs: poll_pacing::held_seconds_in(result),
+        };
+        (operation, reading)
     }
 
     fn has_builtin_file_writer_provenance(result: &CallToolResult) -> bool {
