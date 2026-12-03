@@ -1193,12 +1193,17 @@ impl RootGrant {
     }
 }
 
+struct ExactRead {
+    scope: String,
+    path: BoundedPath,
+}
+
 struct DispatchEntry {
     session: String,
     action: String,
     grants: Vec<RootGrant>,
     aliases: HashMap<PathBuf, PathBuf>,
-    exact_read: Option<BoundedPath>,
+    exact_read: Option<ExactRead>,
     live: Arc<AtomicBool>,
 }
 
@@ -1242,11 +1247,14 @@ impl DispatchAuthority {
     pub fn register_exact_read(
         session: &str,
         action: &str,
+        scope: &str,
         grant: &RootGrant,
         path: &Path,
     ) -> io::Result<Self> {
-        if session.is_empty() || action.is_empty() {
-            return Err(refused("File authority requires a session and action"));
+        if session.is_empty() || action.is_empty() || scope.is_empty() {
+            return Err(refused(
+                "Exact read authority requires a session, action, and scope",
+            ));
         }
         let mut bound = bind_grant(grant, path, AccessMode::Read)?
             .ok_or_else(|| refused("The pending action does not authorize this read"))?;
@@ -1259,7 +1267,10 @@ impl DispatchAuthority {
             action,
             Vec::new(),
             HashMap::new(),
-            Some(bound),
+            Some(ExactRead {
+                scope: scope.to_owned(),
+                path: bound,
+            }),
         ))
     }
 
@@ -1268,11 +1279,14 @@ impl DispatchAuthority {
         action: &str,
         grants: Vec<RootGrant>,
         aliases: HashMap<PathBuf, PathBuf>,
-        exact_read: Option<BoundedPath>,
+        exact_read: Option<ExactRead>,
     ) -> Self {
         let token = Uuid::new_v4().to_string();
         let live = Arc::new(AtomicBool::new(true));
-        let exact_read = exact_read.map(|path| with_dispatch_lifetime(path, &live));
+        let exact_read = exact_read.map(|read| ExactRead {
+            path: with_dispatch_lifetime(read.path, &live),
+            ..read
+        });
         DISPATCHES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1352,14 +1366,20 @@ fn with_dispatch_lifetime(mut path: BoundedPath, live: &Arc<AtomicBool>) -> Boun
     path
 }
 
-pub fn authorized_exact_read(token: &str, session: &str, action: &str) -> io::Result<BoundedPath> {
+pub fn authorized_exact_read(
+    token: &str,
+    session: &str,
+    action: &str,
+    scope: &str,
+) -> io::Result<BoundedPath> {
     let entry = dispatch_entry(token, session, action)?;
-    let path = entry
+    let read = entry
         .exact_read
-        .clone()
-        .ok_or_else(|| refused("The pending action has no exact read target"))?;
-    path.check(AccessMode::Read)?;
-    Ok(path)
+        .as_ref()
+        .filter(|read| read.scope == scope)
+        .ok_or_else(|| refused("The pending action has no exact read target for this scope"))?;
+    read.path.check(AccessMode::Read)?;
+    Ok(read.path.clone())
 }
 
 pub fn authorized_path(
