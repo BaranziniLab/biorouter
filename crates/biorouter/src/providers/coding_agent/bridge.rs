@@ -203,6 +203,35 @@ fn take_native_background_option(
         .transpose()
 }
 
+fn prepare_background_request(
+    call: &mut CallToolRequestParams,
+    tool: &Tool,
+    incarnation: Option<i64>,
+) -> Result<Option<(i64, String, String)>, String> {
+    if let Some(incarnation) = incarnation {
+        return take_native_background_option(call)?
+            .map(|id| {
+                let fingerprint =
+                    argument_fingerprint(id, call).map_err(|error| error.to_string())?;
+                Ok((incarnation, id.to_string(), fingerprint))
+            })
+            .transpose();
+    }
+    if call
+        .arguments
+        .as_ref()
+        .is_some_and(|args| args.contains_key(BACKGROUND_FIELD))
+        && tool
+            .input_schema
+            .get("properties")
+            .and_then(|props| props.get(BACKGROUND_FIELD))
+            .is_none()
+    {
+        return Err("This tool call cannot be started in the background".into());
+    }
+    Ok(None)
+}
+
 pub(crate) fn configure_native_background_tools(tools: &mut [Tool], offered: &mut HashSet<String>) {
     for tool in tools {
         if !offered.contains(tool.name.as_ref()) {
@@ -789,29 +818,7 @@ impl BridgeGrant {
             .as_ref()
             .filter(|(_, tools)| tools.contains(&name))
             .map(|(incarnation, _)| *incarnation);
-        let background = if let Some(incarnation) = background_incarnation {
-            take_native_background_option(&mut call)?
-                .map(|id| {
-                    let fingerprint =
-                        argument_fingerprint(id, &call).map_err(|error| error.to_string())?;
-                    Ok::<_, String>((incarnation, id.to_string(), fingerprint))
-                })
-                .transpose()?
-        } else {
-            if call
-                .arguments
-                .as_ref()
-                .is_some_and(|args| args.contains_key(BACKGROUND_FIELD))
-                && tool
-                    .input_schema
-                    .get("properties")
-                    .and_then(|props| props.get(BACKGROUND_FIELD))
-                    .is_none()
-            {
-                return Err("This tool call cannot be started in the background".into());
-            }
-            None
-        };
+        let background = prepare_background_request(&mut call, tool, background_incarnation)?;
         self.dispatcher.preflight(&self.session.id, &call).await?;
         let mut requests = vec![ToolRequest {
             id: request_id,
