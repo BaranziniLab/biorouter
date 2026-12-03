@@ -580,6 +580,15 @@ const EXPECTED: &[Site] = &[
     },
     Site {
         needle: "CallCapability::public_enforced(",
+        file: "crates/biorouter/src/agents/background_tool_job/direct.rs",
+        count: 3,
+        what: "the background path for `POST /agent/call_tool` carries the same restricted \
+               capability as the foreground route. It verifies the session's eligibility and \
+               incarnation, reads only the caller's visible tool catalogue, and applies that \
+               capability to inspection and dispatch. A session ID supplies no model authority",
+    },
+    Site {
+        needle: "CallCapability::public_enforced(",
         file: "crates/biorouter/src/providers/coding_agent/bridge.rs",
         count: 1,
         what: "NOT a production decider: `mod tests`' `test_capability()` helper, \
