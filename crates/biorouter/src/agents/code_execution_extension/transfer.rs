@@ -108,6 +108,114 @@ impl PageCall {
         Ok(())
     }
 
+    async fn read_page(
+        &self,
+        spec: &StartTransferParams,
+        checkpoint: Option<&Value>,
+        counts: TransferCounts,
+        expected_rows: u64,
+        stop: &CancellationToken,
+    ) -> Result<(Vec<u8>, u64, Option<Value>), Failure> {
+        let mut continuation: Continuation = match checkpoint {
+            None if counts.pages == 0 => Continuation::default(),
+            Some(value) => serde_json::from_value(value.clone()).map_err(|_| Failure::Invalid)?,
+            _ => return Err(Failure::Invalid),
+        };
+        let cursor = (counts.pages != 0).then_some(continuation.next.as_str());
+        let fetch = self.fetch(spec, cursor, stop);
+        let value = if cursor.is_some() {
+            // Inspectors can diagnose an offending argument. Preserve every
+            // verdict while keeping the opaque cursor out of local tracing.
+            use tracing::instrument::WithSubscriber;
+            fetch.with_subscriber(tracing::Dispatch::none()).await
+        } else {
+            fetch.await
+        }?;
+        let available = PAGE_BYTES.min(MAX_BYTES - counts.bytes as usize);
+        let mut bytes = if counts.pages == 0 {
+            page::encode_header(&spec.columns, available).map_err(|_| Failure::Limit)?
+        } else {
+            Vec::new()
+        };
+        let page = page::decode_page(
+            value,
+            &spec.columns,
+            cursor.map(|_| continuation.snapshot.as_str()),
+            cursor,
+            (spec.expected_rows - counts.rows as usize).min(100_000),
+            available - bytes.len(),
+        )
+        .map_err(|_| Failure::Invalid)?;
+        if page.snapshot.len() > 4096 {
+            return Err(Failure::Limit);
+        }
+        let next = match page.next_cursor {
+            Some(next) => {
+                let hash = hex_digest(&Sha256::digest(next.as_bytes()));
+                if next.len() > 4096 || continuation.seen.contains(&hash) {
+                    return Err(Failure::Invalid);
+                }
+                continuation.seen.push(hash);
+                continuation.next = next;
+                continuation.snapshot = page.snapshot;
+                Some(serde_json::to_value(continuation).map_err(|_| Failure::Invalid)?)
+            }
+            None if counts.rows + page.row_count as u64 == expected_rows => None,
+            None => return Err(Failure::Invalid),
+        };
+        bytes.extend_from_slice(&page.bytes);
+        Ok((bytes, page.row_count as u64, next))
+    }
+
+    async fn admit_page_arguments(
+        &self,
+        spec: &StartTransferParams,
+        tool: &super::McpTool,
+        cursor: Option<&str>,
+        stop: &CancellationToken,
+    ) -> Result<JsonObject, Failure> {
+        // Only an explicitly declared string cursor can change across calls.
+        if tool
+            .input_schema
+            .get("properties")
+            .and_then(|p| p.pointer("/cursor/type"))
+            .and_then(Value::as_str)
+            != Some("string")
+        {
+            return Err(Failure::Admission);
+        }
+        let mut args = spec.arguments.clone();
+        if let Some(cursor) = cursor {
+            args.insert("cursor".into(), Value::String(cursor.into()));
+        }
+        let schema = Value::Object(tool.input_schema.as_ref().clone());
+        if contains_schema_reference(&schema)
+            || !jsonschema::validator_for(&schema)
+                .is_ok_and(|validator| validator.is_valid(&Value::Object(args.clone())))
+        {
+            return Err(Failure::Admission);
+        }
+        let encoded = serde_json::to_string(&args).map_err(|_| Failure::Invalid)?;
+        let admission = CodeExecutionClient::admit_sub_call(
+            &self.session,
+            self.cap,
+            Some(&self.judge),
+            &spec.tool,
+            &encoded,
+            stop,
+        );
+        let admitted = if cursor.is_some() {
+            super::CONFIDENTIAL_PAGE.scope((), admission).await
+        } else {
+            admission.await
+        }
+        .map_err(|_| Failure::Admission)?;
+        if serde_json::from_str::<JsonObject>(&admitted).ok().as_ref() != Some(&args) {
+            return Err(Failure::Admission);
+        }
+        Ok(args)
+    }
+
     async fn fetch(
         &self,
         spec: &StartTransferParams,
@@ -165,45 +273,7 @@ impl PageCall {
         {
             return Err(Failure::Admission);
         }
-        // Only an explicitly declared string cursor can change across calls.
-        if tool
-            .input_schema
-            .get("properties")
-            .and_then(|p| p.pointer("/cursor/type"))
-            .and_then(Value::as_str)
-            != Some("string")
-        {
-            return Err(Failure::Admission);
-        }
-        let mut args = spec.arguments.clone();
-        if let Some(cursor) = cursor {
-            args.insert("cursor".into(), Value::String(cursor.into()));
-        }
-        let schema = Value::Object(tool.input_schema.as_ref().clone());
-        if contains_schema_reference(&schema)
-            || !jsonschema::validator_for(&schema)
-                .is_ok_and(|validator| validator.is_valid(&Value::Object(args.clone())))
-        {
-            return Err(Failure::Admission);
-        }
-        let encoded = serde_json::to_string(&args).map_err(|_| Failure::Invalid)?;
-        let admission = CodeExecutionClient::admit_sub_call(
-            &self.session,
-            cap,
-            Some(&self.judge),
-            &spec.tool,
-            &encoded,
-            stop,
-        );
-        let admitted = if cursor.is_some() {
-            super::CONFIDENTIAL_PAGE.scope((), admission).await
-        } else {
-            admission.await
-        }
-        .map_err(|_| Failure::Admission)?;
-        if serde_json::from_str::<JsonObject>(&admitted).ok().as_ref() != Some(&args) {
-            return Err(Failure::Admission);
-        }
+        let args = self.admit_page_arguments(spec, tool, cursor, stop).await?;
         self.check_binding().await?;
         let call = CallToolRequestParams {
             task: None,
@@ -737,6 +807,30 @@ fn binding(session: &str, incarnation: i64, spec: &StartTransferParams) -> Optio
     Some(binding)
 }
 
+async fn request_cancel(
+    sessions: &crate::session::SessionManager,
+    session: &str,
+    incarnation: i64,
+    id: Uuid,
+) -> Result<(), Failure> {
+    let key = record_key(id);
+    sessions
+        .update_extension_data_for_incarnation(session, incarnation, |data| {
+            let current: Record = serde_json::from_value(
+                data.get_extension_state(&key, "v1")
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("missing operation"))?,
+            )?;
+            if current.progress.status != OperationStatus::Completed {
+                data.set_extension_state(&key, "cancel", Value::Bool(true));
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| Failure::Storage)?
+        .ok_or(Failure::Storage)
+}
+
 impl CodeExecutionClient {
     pub(super) async fn transfer_lookup(
         &self,
@@ -759,26 +853,13 @@ impl CodeExecutionClient {
         let Ok(Some(mut record)) = load(sessions, session, incarnation, id).await else {
             return rejected();
         };
-        if cancel && record.progress.status != OperationStatus::Completed {
-            let key = record_key(id);
-            if !matches!(
-                sessions
-                    .update_extension_data_for_incarnation(session, incarnation, |data| {
-                        let current: Record = serde_json::from_value(
-                            data.get_extension_state(&key, "v1")
-                                .cloned()
-                                .ok_or_else(|| anyhow::anyhow!("missing operation"))?,
-                        )?;
-                        if current.progress.status != OperationStatus::Completed {
-                            data.set_extension_state(&key, "cancel", Value::Bool(true));
-                        }
-                        Ok(())
-                    })
-                    .await,
-                Ok(Some(()))
-            ) {
-                return rejected();
-            }
+        if cancel
+            && record.progress.status != OperationStatus::Completed
+            && request_cancel(sessions, session, incarnation, id)
+                .await
+                .is_err()
+        {
+            return rejected();
         }
         if record.active()
             || record.publishing.is_some()
@@ -860,54 +941,92 @@ struct Continuation {
     seen: Vec<String>,
 }
 
+async fn recover_for_retry(
+    previous: &mut Record,
+    sessions: &crate::session::SessionManager,
+    binding: &TransferBinding,
+    incarnation: i64,
+) -> Option<CallToolResult> {
+    let id = binding.operation_id;
+    if &previous.binding != binding {
+        return Some(rejected());
+    }
+    if reconcile_publication(previous, sessions, incarnation)
+        .await
+        .is_err()
+    {
+        return Some(rejected());
+    }
+    if previous.progress.status == OperationStatus::Completed {
+        if previous.save(sessions, incarnation).await.is_err() {
+            return Some(rejected());
+        }
+        return Some(previous.progress.result(id));
+    }
+    match sessions
+        .get_extension_state(&binding.owner, &record_key(id), "cancel")
+        .await
+    {
+        Ok(Some(Value::Bool(true))) => {
+            previous.progress.status = OperationStatus::Cancelled;
+            previous.progress.failure = Some(Failure::Cancelled);
+            if previous.save(sessions, incarnation).await.is_err() {
+                return Some(rejected());
+            }
+            let _ = cleanup_aborted(sessions, binding, incarnation).await;
+            return Some(previous.progress.result(id));
+        }
+        Ok(None) => {}
+        _ => return Some(rejected()),
+    }
+    if !previous.active()
+        && !matches!(
+            previous.progress.failure,
+            Some(
+                Failure::Unavailable
+                    | Failure::ProviderChanged
+                    | Failure::Timeout
+                    | Failure::Storage
+            )
+        )
+    {
+        let _ = cleanup_aborted(sessions, binding, incarnation).await;
+        return Some(previous.progress.result(id));
+    }
+
+    None
+}
+
 impl CodeExecutionClient {
-    pub(super) async fn start_transfer(
+    async fn admit_transfer(
         &self,
         session: &str,
         cap: CallCapability,
-        spec: StartTransferParams,
-        turn: CancellationToken,
-    ) -> CallToolResult {
+        spec: &StartTransferParams,
+    ) -> Option<(TransferBinding, PageCall)> {
         let host = watch::host_for(session, &self.context.session_manager);
-        let Some(incarnation) = host.incarnation(session).await else {
-            return rejected();
-        };
-        let Some(mut binding) = binding(session, incarnation, &spec) else {
-            return rejected();
-        };
+        let incarnation = host.incarnation(session).await?;
+        let mut binding = binding(session, incarnation, spec)?;
         let catalogue = self.get_catalogue(Some(cap), session).await;
         if !catalogue.iter().any(|tool| {
             tool.name.as_ref() == spec.tool
                 && grade_annotations(tool.annotations.as_ref()) == ToolRisk::Low
         }) {
-            return rejected();
+            return None;
         }
-        let Ok(Some(mut judge)) = Self::script_judge(session, &catalogue) else {
-            return rejected();
-        };
+        let mut judge = Self::script_judge(session, &catalogue).ok()??;
         judge.gate = Arc::new(judge.gate.detached());
-        let Some(manager) = self
+        let manager = self
             .context
             .extension_manager
             .as_ref()
-            .and_then(std::sync::Weak::upgrade)
-        else {
-            return rejected();
-        };
-        let Some(provider) = manager.bound_model_provider().await else {
-            return rejected();
-        };
-        let Some((supplier, supplier_digest, registration)) =
-            manager.transfer_supplier(&spec.tool).await
-        else {
-            return rejected();
-        };
-        let Some(definition) = catalogue
+            .and_then(std::sync::Weak::upgrade)?;
+        let provider = manager.bound_model_provider().await?;
+        let (supplier, supplier_digest, registration) =
+            manager.transfer_supplier(&spec.tool).await?;
+        let definition = catalogue
             .iter()
-            .find(|tool| tool.name.as_ref() == spec.tool)
-        else {
-            return rejected();
-        };
+            .find(|tool| tool.name.as_ref() == spec.tool)?;
         let restore_binding = provider.restore_binding();
         let destination = provider.computer_use_destination_identity();
         if destination.is_none()
@@ -916,7 +1035,7 @@ impl CodeExecutionClient {
                 crate::providers::provider_binding::ProviderRestoreBinding::Registry { .. }
             )
         {
-            return rejected();
+            return None;
         }
         let mut identity = json!([
             binding.request_sha256,
@@ -928,10 +1047,35 @@ impl CodeExecutionClient {
             format!("{cap:?}")
         ]);
         identity.sort_all_objects();
-        let Ok(identity) = serde_json::to_vec(&identity) else {
+        let identity = serde_json::to_vec(&identity).ok()?;
+        binding.request_sha256 = Sha256::digest(identity).into();
+        let caller = PageCall {
+            session: session.into(),
+            incarnation,
+            host,
+            supplier,
+            supplier_digest,
+            registration,
+            declaration: definition.clone(),
+            judge,
+            manager,
+            provider,
+            cap,
+        };
+        Some((binding, caller))
+    }
+
+    pub(super) async fn start_transfer(
+        &self,
+        session: &str,
+        cap: CallCapability,
+        spec: StartTransferParams,
+        turn: CancellationToken,
+    ) -> CallToolResult {
+        let Some((binding, caller)) = self.admit_transfer(session, cap, &spec).await else {
             return rejected();
         };
-        binding.request_sha256 = Sha256::digest(identity).into();
+        let incarnation = caller.incarnation;
         let id = binding.operation_id;
         if turn.is_cancelled() {
             return rejected();
@@ -957,52 +1101,11 @@ impl CodeExecutionClient {
         let mut retained_slot = None;
         let mut counts = TransferCounts::default();
         if let Some(mut previous) = previous {
-            if previous.binding != binding {
-                return rejected();
-            }
-            if reconcile_publication(&mut previous, &sessions, incarnation)
-                .await
-                .is_err()
+            if let Some(result) =
+                recover_for_retry(&mut previous, &sessions, &binding, incarnation).await
             {
-                return rejected();
+                return result;
             }
-            if previous.progress.status == OperationStatus::Completed {
-                if previous.save(&sessions, incarnation).await.is_err() {
-                    return rejected();
-                }
-                return previous.progress.result(id);
-            }
-            match sessions
-                .get_extension_state(session, &record_key(id), "cancel")
-                .await
-            {
-                Ok(Some(Value::Bool(true))) => {
-                    previous.progress.status = OperationStatus::Cancelled;
-                    previous.progress.failure = Some(Failure::Cancelled);
-                    if previous.save(&sessions, incarnation).await.is_err() {
-                        return rejected();
-                    }
-                    let _ = cleanup_aborted(&sessions, &binding, incarnation).await;
-                    return previous.progress.result(id);
-                }
-                Ok(None) => {}
-                _ => return rejected(),
-            }
-            if !previous.active()
-                && !matches!(
-                    previous.progress.failure,
-                    Some(
-                        Failure::Unavailable
-                            | Failure::ProviderChanged
-                            | Failure::Timeout
-                            | Failure::Storage
-                    )
-                )
-            {
-                let _ = cleanup_aborted(&sessions, &binding, incarnation).await;
-                return previous.progress.result(id);
-            }
-
             workspace_root = previous.workspace_root;
             retained_slot = previous.retained_slot;
             counts = previous.progress.counts;
@@ -1035,66 +1138,63 @@ impl CodeExecutionClient {
         }
         let initial = record.progress.result(id);
         JOBS.lock().unwrap().insert(id, stop.clone());
-        let caller = PageCall {
-            session: session.into(),
-            incarnation,
-            host,
-            supplier,
-            supplier_digest,
-            registration,
-            declaration: definition.clone(),
-            judge,
-            manager,
-            provider,
-            cap,
-        };
         tokio::spawn(async move {
             let (_lease, _slot, _registration) = (guard, slot, ActiveJob(id));
             let result = run_transfer(&caller, &spec, &mut record, &sessions, &stop).await;
             stop.cancel();
-            let cleanup = match result {
-                Ok((receipt, sink, disk)) => {
-                    record.publishing = None;
-                    record.progress.receipt = Some(receipt);
-                    record.progress.status = OperationStatus::Completed;
-                    Some((sink, disk))
-                }
-                Err(failure) => {
-                    record.progress.failure = Some(failure);
-                    record.progress.status = if matches!(failure, Failure::Cancelled) {
-                        OperationStatus::Cancelled
-                    } else {
-                        OperationStatus::Failed
-                    };
-                    None
-                }
-            };
-            if record.save(&sessions, incarnation).await.is_err() {
-                tracing::warn!("Could not persist terminal transfer status");
-            } else if let Some((mut sink, disk)) = cleanup {
-                if verify_incarnation(&sessions, &record.binding.owner, incarnation)
-                    .await
-                    .is_ok()
-                    && disk.verify(&record.binding.owner).is_ok()
-                    && sink.cleanup_after_durable_receipt().is_ok()
-                    && reservation
-                        .set_len(0)
-                        .and_then(|_| reservation.sync_all())
-                        .is_err()
-                {
-                    tracing::warn!("Could not release transfer staging reservation");
-                }
-            } else {
-                drop(reservation);
-                if cleanup_aborted(&sessions, &record.binding, incarnation)
-                    .await
-                    .is_err()
-                {
-                    tracing::warn!("Terminal transfer cleanup remains pending");
-                }
-            }
+            finish_transfer(&mut record, result, &sessions, incarnation, reservation).await;
         });
         initial
+    }
+}
+
+async fn finish_transfer(
+    record: &mut Record,
+    result: Result<(Receipt, sink::TransferSink, DiskAuthority), Failure>,
+    sessions: &crate::session::SessionManager,
+    incarnation: i64,
+    reservation: std::fs::File,
+) {
+    let cleanup = match result {
+        Ok((receipt, sink, disk)) => {
+            record.publishing = None;
+            record.progress.receipt = Some(receipt);
+            record.progress.status = OperationStatus::Completed;
+            Some((sink, disk))
+        }
+        Err(failure) => {
+            record.progress.failure = Some(failure);
+            record.progress.status = if matches!(failure, Failure::Cancelled) {
+                OperationStatus::Cancelled
+            } else {
+                OperationStatus::Failed
+            };
+            None
+        }
+    };
+    if record.save(sessions, incarnation).await.is_err() {
+        tracing::warn!("Could not persist terminal transfer status");
+    } else if let Some((mut sink, disk)) = cleanup {
+        if verify_incarnation(sessions, &record.binding.owner, incarnation)
+            .await
+            .is_ok()
+            && disk.verify(&record.binding.owner).is_ok()
+            && sink.cleanup_after_durable_receipt().is_ok()
+            && reservation
+                .set_len(0)
+                .and_then(|_| reservation.sync_all())
+                .is_err()
+        {
+            tracing::warn!("Could not release transfer staging reservation");
+        }
+    } else {
+        drop(reservation);
+        if cleanup_aborted(sessions, &record.binding, incarnation)
+            .await
+            .is_err()
+        {
+            tracing::warn!("Terminal transfer cleanup remains pending");
+        }
     }
 }
 
@@ -1296,61 +1396,14 @@ async fn run_transfer(
             if counts.pages >= binding.max_pages {
                 return Err(Failure::Limit);
             }
-            let mut continuation: Continuation = match sink.cursor() {
-                None if counts.pages == 0 => Continuation::default(),
-                Some(value) => {
-                    serde_json::from_value(value.clone()).map_err(|_| Failure::Invalid)?
-                }
-                _ => return Err(Failure::Invalid),
-            };
-            let cursor = (counts.pages != 0).then_some(continuation.next.as_str());
-            let fetch = caller.fetch(spec, cursor, stop);
-            let value = if cursor.is_some() {
-                // Inspectors can diagnose an offending argument. Preserve every
-                // verdict while keeping the opaque cursor out of local tracing.
-                use tracing::instrument::WithSubscriber;
-                fetch.with_subscriber(tracing::Dispatch::none()).await
-            } else {
-                fetch.await
-            }?;
-            let available = PAGE_BYTES.min(MAX_BYTES - counts.bytes as usize);
-            let mut bytes = if counts.pages == 0 {
-                page::encode_header(&spec.columns, available).map_err(|_| Failure::Limit)?
-            } else {
-                Vec::new()
-            };
-            let page = page::decode_page(
-                value,
-                &spec.columns,
-                cursor.map(|_| continuation.snapshot.as_str()),
-                cursor,
-                (spec.expected_rows - counts.rows as usize).min(100_000),
-                available - bytes.len(),
-            )
-            .map_err(|_| Failure::Invalid)?;
-            if page.snapshot.len() > 4096 {
-                return Err(Failure::Limit);
-            }
-            let next = match page.next_cursor {
-                Some(next) => {
-                    let hash = hex_digest(&Sha256::digest(next.as_bytes()));
-                    if next.len() > 4096 || continuation.seen.contains(&hash) {
-                        return Err(Failure::Invalid);
-                    }
-                    continuation.seen.push(hash);
-                    continuation.next = next;
-                    continuation.snapshot = page.snapshot;
-                    Some(serde_json::to_value(continuation).map_err(|_| Failure::Invalid)?)
-                }
-                None if counts.rows + page.row_count as u64 == binding.expected_rows => None,
-                None => return Err(Failure::Invalid),
-            };
-            bytes.extend_from_slice(&page.bytes);
+            let (bytes, rows, next) = caller
+                .read_page(spec, sink.cursor(), counts, binding.expected_rows, stop)
+                .await?;
             caller.check_binding().await?;
             verify_incarnation(sessions, &binding.owner, caller.incarnation).await?;
             disk.verify(&binding.owner)?;
             control.check()?;
-            sink.append_page(&bytes, page.row_count as u64, next)
+            sink.append_page(&bytes, rows, next)
                 .map_err(|_| Failure::Storage)?;
         }
     };

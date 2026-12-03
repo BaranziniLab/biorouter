@@ -302,34 +302,7 @@ mod unix {
                 checkpoint.phase != TransferPhase::Abandoned,
                 "export was permanently stopped"
             );
-            let mut data = if checkpoint.phase == TransferPhase::Published {
-                open_destination(&root, &filename, checkpoint.identity)?
-            } else {
-                regular_at(&directory, STAGE, libc::O_RDWR)?
-            };
-            ensure!(
-                identity(&data)? == checkpoint.identity,
-                "export file identity changed"
-            );
-            if checkpoint.phase == TransferPhase::Staging {
-                ensure_private(&data)?;
-            }
-            let size = data.metadata()?.len();
-            ensure!(
-                size == checkpoint.counts.bytes
-                    || (checkpoint.phase == TransferPhase::Staging
-                        && size > checkpoint.counts.bytes),
-                "export file length differs from checkpoint"
-            );
-            let digest = read_digest(&mut data, checkpoint.counts.bytes)?;
-            ensure!(
-                <[u8; 32]>::from(digest.clone().finalize()) == checkpoint.sha256,
-                "export file digest differs from checkpoint"
-            );
-            if size > checkpoint.counts.bytes {
-                data.set_len(checkpoint.counts.bytes)?;
-                data.sync_all()?;
-            }
+            let (data, digest) = recover_data(&root, &directory, &filename, &checkpoint)?;
             Ok(Self {
                 checkpoint,
                 binding,
@@ -573,6 +546,42 @@ mod unix {
         }
         directory.sync_all()?;
         Ok(())
+    }
+
+    fn recover_data(
+        root: &File,
+        directory: &File,
+        filename: &CStr,
+        checkpoint: &Checkpoint,
+    ) -> Result<(File, Sha256)> {
+        let mut data = if checkpoint.phase == TransferPhase::Published {
+            open_destination(root, filename, checkpoint.identity)?
+        } else {
+            regular_at(directory, STAGE, libc::O_RDWR)?
+        };
+        ensure!(
+            identity(&data)? == checkpoint.identity,
+            "export file identity changed"
+        );
+        if checkpoint.phase == TransferPhase::Staging {
+            ensure_private(&data)?;
+        }
+        let size = data.metadata()?.len();
+        ensure!(
+            size == checkpoint.counts.bytes
+                || (checkpoint.phase == TransferPhase::Staging && size > checkpoint.counts.bytes),
+            "export file length differs from checkpoint"
+        );
+        let digest = read_digest(&mut data, checkpoint.counts.bytes)?;
+        ensure!(
+            <[u8; 32]>::from(digest.clone().finalize()) == checkpoint.sha256,
+            "export file digest differs from checkpoint"
+        );
+        if size > checkpoint.counts.bytes {
+            data.set_len(checkpoint.counts.bytes)?;
+            data.sync_all()?;
+        }
+        Ok((data, digest))
     }
 
     fn ensure_stage_private(root: &File, directory: &File) -> Result<()> {
