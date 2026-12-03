@@ -221,10 +221,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test landing/scripts/credits.test.mjs
 
-      - name: The BAAM catalogs agree with the page
+      - name: The BAAM catalogs agree with the page and the released private set
         working-directory: ${{ github.workspace }}
         if: ${{ !cancelled() }}
-        run: node landing/scripts/check-catalog.mjs
+        run: node landing/scripts/check-catalog.mjs --released-private
 
       # docs.html's agents table is the one privacy surface with no generator.
       # Its checker runs in the Pages deploy — which is AFTER merge, i.e. too

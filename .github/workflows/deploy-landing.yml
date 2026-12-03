@@ -89,8 +89,8 @@ jobs:
       - name: Check the credits generator and the page lines
         run: node --test landing/scripts/credits.test.mjs
 
-      - name: Check the BAAM catalogs agree with the page and with biorouter-skills
-        run: node landing/scripts/check-catalog.mjs --remote
+      - name: Check the BAAM catalogs, skills mirror and released private set
+        run: node landing/scripts/check-catalog.mjs --remote --released-private
 
       # The two checks above are about the CATALOG. This one is about the PAGE
       # that is being published: the privacy facet, the tier badges in both the

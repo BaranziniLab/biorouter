@@ -4,6 +4,7 @@
 //   node landing/scripts/check-catalog.mjs
 //   node landing/scripts/check-catalog.mjs --skills-repo <biorouter-skills checkout>
 //   node landing/scripts/check-catalog.mjs --remote
+//   node landing/scripts/check-catalog.mjs --released-private
 //   node landing/scripts/check-catalog.mjs --remote-repos
 //   node landing/scripts/check-catalog.mjs --json
 //
@@ -55,8 +56,9 @@
 // compares both with the copies on GitHub at that commit. --remote-repos runs
 // PV16, which fetches three files from each active extension repository; the
 // landing deploy's --remote run leaves it out until every repository carries
-// its generated section. A run with neither flag makes no request. No
-// dependencies.
+// its generated section. --released-private checks the published Biorouter
+// version that covers the active private rows. A run without remote checks
+// makes no request. No dependencies.
 
 import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
 import { execFileSync } from 'node:child_process';
@@ -107,6 +109,12 @@ const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = join(LANDING, '..');
 export const CATALOG_DIR = join(LANDING, 'catalog');
 const SKILLS_REPO = 'BaranziniLab/biorouter-skills';
+const APP_REPO = 'BaranziniLab/biorouter';
+// Advance this pin only after an app release ships any newly listed private keys.
+const RELEASED_PRIVATE = {
+  tag: 'v1.94.7',
+  commit: 'd282e2d78679e083f9ddd32d8a8214e08d28fec1',
+};
 const SKILL_DOWNLOAD = (id) => `https://github.com/${SKILLS_REPO}/releases/download/skill-${id}/${id}.zip`;
 const SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -945,6 +953,66 @@ export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes
 }
 
 /**
+ * The catalog may publish private names after a stable app release ships
+ * those same keys. Verify the release and its pinned tag before reading
+ * the compiled allowlist at that commit.
+ */
+export async function checkPrivateRelease(rows, {
+  pin = RELEASED_PRIVATE,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const activePrivate = rows.filter((row) => row.status === 'active' && row.privacy === 'private');
+  if (!activePrivate.length) return [];
+
+  const { tag, commit } = pin;
+  const api = `https://api.github.com/repos/${APP_REPO}`;
+  const read = async (url) => {
+    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0 });
+    if (result.status !== 'ok') throw new Error(result.message ?? `${url} was not found`);
+    return result.text;
+  };
+  const incomplete = (message) => [failure('released-private', tag, message)];
+  try {
+    const release = JSON.parse(await read(`${api}/releases/tags/${tag}`));
+    if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== false ||
+        !Number.isFinite(Date.parse(release.published_at))) {
+      return incomplete(`${tag} is not a published stable release`);
+    }
+  } catch (error) {
+    return incomplete(`could not verify ${tag} as a published stable release (${error.message})`);
+  }
+  try {
+    const ref = JSON.parse(await read(`${api}/git/ref/tags/${tag}`));
+    if (ref?.ref !== `refs/tags/${tag}` || ref.object?.type !== 'commit' || ref.object.sha !== commit) {
+      return incomplete(`${tag} does not name the pinned commit ${commit}`);
+    }
+  } catch (error) {
+    return incomplete(`could not verify the pinned commit for ${tag} (${error.message})`);
+  }
+
+  let keys;
+  try {
+    const source = await read(`https://raw.githubusercontent.com/${APP_REPO}/${commit}/crates/biorouter/src/privacy/registry_private.rs`);
+    const body = source.match(/^pub const PRIVATE_EXTENSIONS: &\[&str\] = &\[([\s\S]*?)\];/m)?.[1];
+    if (body === undefined || !/^\s*(?:"[^"\\\r\n]+"\s*,\s*)*(?:"[^"\\\r\n]+"\s*)?$/.test(body)) {
+      return incomplete(`${tag} has no readable PRIVATE_EXTENSIONS allowlist`);
+    }
+    keys = new Set([...body.matchAll(/"([^"]+)"/g)].map((match) => match[1]));
+  } catch (error) {
+    return incomplete(`could not read the private allowlist for ${tag} (${error.message})`);
+  }
+
+  return activePrivate.flatMap((row) => {
+    const missing = [...new Set([row.id, row.manifest_name].map(extensionKey))]
+      .filter((key) => !keys.has(key));
+    if (!missing.length) return [];
+    return [failure('released-private', row.id,
+      `extension ${row.id}: ${tag} is missing private key(s) ${missing.map((key) => JSON.stringify(key)).join(', ')}`,
+      [`extension:${row.id}`])];
+  });
+}
+
+/**
  * PV16's input: { <id>: { 'README.md': result, NOTICE: result, 'manifest.json': result } }
  * for every active row, each result as fetchBounded gives it. At most
  * PV16_CONCURRENCY requests run at once.
@@ -1205,6 +1273,9 @@ async function main(argv) {
     const rulesResp = await fetch(rulesUrl);
     if (!rulesResp.ok) res.errors.push(failure('mirror', 'rules', `could not fetch ${rulesUrl}: HTTP ${rulesResp.status}`));
     else res.errors.push(...compareRulesMirror(rulesUrl, await rulesResp.text(), rulesText));
+  }
+  if (argv.includes('--released-private')) {
+    res.errors.push(...await checkPrivateRelease(catalogs.extensions.items));
   }
   if (argv.includes('--remote-repos')) {
     const repoFiles = await fetchExtensionRepos(catalogs.extensions.items, { fetchImpl: globalThis.fetch });

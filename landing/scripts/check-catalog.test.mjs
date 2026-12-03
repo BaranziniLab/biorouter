@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   checkCatalogs,
+  checkPrivateRelease,
   compareRulesMirror,
   extensionRepoFileUrl,
   extensionRuleItems,
@@ -1212,4 +1213,66 @@ test('--remote-repos runs PV16 against every active extension repository', { ski
   assert.equal(run.urls.length, active.length * PV16_FILES.length);
   assert.ok(!run.urls.some((u) => u.includes('biorouter-skills')), '--remote-repos alone does not fetch the mirror');
   for (const row of active) assert.match(run.stdout, new RegExp(`FAIL \\[PV16\\] extension ${row.id}: `));
+});
+
+test('the release check requires published metadata, the pinned commit and all active private keys', async (t) => {
+  const tag = 'v12.34.56';
+  const commit = 'a'.repeat(40);
+  const pin = { tag, commit };
+  const api = 'https://api.github.com/repos/BaranziniLab/biorouter';
+  const releaseUrl = `${api}/releases/tags/${tag}`;
+  const tagUrl = `${api}/git/ref/tags/${tag}`;
+  const sourceUrl = `https://raw.githubusercontent.com/BaranziniLab/biorouter/${commit}/crates/biorouter/src/privacy/registry_private.rs`;
+  const rows = [
+    { id: 'sample-id', manifest_name: 'Sample Manifest', status: 'active', privacy: 'private' },
+    { id: 'sample-public', status: 'active', privacy: 'public' },
+    { id: 'sample-retired', status: 'retired', privacy: 'private' },
+  ];
+  const files = {
+    [releaseUrl]: JSON.stringify({ tag_name: tag, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z' }),
+    [tagUrl]: JSON.stringify({ ref: `refs/tags/${tag}`, object: { type: 'commit', sha: commit } }),
+    [sourceUrl]: 'pub const PRIVATE_EXTENSIONS: &[&str] = &["sample-id", "samplemanifest"];',
+  };
+  async function checkRelease(overrides = {}, expectedUrls = Object.keys(files)) {
+    const replies = { ...files, ...overrides };
+    const requests = [];
+    const failures = await checkPrivateRelease(rows, {
+      pin,
+      fetchImpl: async (url) => {
+        requests.push(url);
+        const reply = replies[url];
+        return reply === undefined ? new Response(null, { status: 404 }) : new Response(reply);
+      },
+    });
+    assert.deepEqual(requests, expectedUrls);
+    return failures;
+  }
+  await t.test('public and inactive rows require no release metadata', async () => {
+    const fetchImpl = () => assert.fail('no network request was expected');
+    assert.deepEqual(await checkPrivateRelease(rows.slice(1), { pin, fetchImpl }), []);
+  });
+  await t.test('published data covers the active private row', async () => {
+    assert.deepEqual(await checkRelease(), []);
+  });
+  for (const [name, reply] of [
+    ['missing release', undefined],
+    ['draft', files[releaseUrl].replace('"draft":false', '"draft":true')],
+    ['prerelease', files[releaseUrl].replace('"prerelease":false', '"prerelease":true')],
+    ['unpublished release', files[releaseUrl].replace('"2026-01-01T00:00:00Z"', 'null')],
+  ]) {
+    await t.test(name, async () => {
+      assert.match((await checkRelease({ [releaseUrl]: reply }, [releaseUrl]))[0].message, /published stable release/);
+    });
+  }
+  await t.test('a retargeted tag cannot supply the allowlist', async () => {
+    const wrongTag = files[tagUrl].replace(commit, 'b'.repeat(40));
+    assert.match((await checkRelease({ [tagUrl]: wrongTag }, [releaseUrl, tagUrl]))[0].message, /pinned commit/);
+  });
+  await t.test('a missing allowlist cannot be supplied by the checkout', async () => {
+    assert.match((await checkRelease({ [sourceUrl]: undefined }))[0].message, /allowlist/);
+  });
+  await t.test('a manifest key must occur in the allowlist itself', async () => {
+    const source = '// "samplemanifest"\npub const PRIVATE_EXTENSIONS: &[&str] = &["sample-id"];';
+    assert.match((await checkRelease({ [sourceUrl]: source }))[0].message, /samplemanifest/);
+  });
 });
