@@ -12677,8 +12677,12 @@ pub(crate) mod tests {
         manager
             .add_message(
                 &session_id,
-                &crate::conversation::message::Message::user()
-                    .with_tool_response("input-query", Ok(CallToolResult::success(vec![]))),
+                &crate::conversation::message::Message::user().with_tool_response(
+                    "input-query",
+                    Ok(CallToolResult::success(vec![Content::text(
+                        "invented query result",
+                    )])),
+                ),
             )
             .await
             .unwrap();
@@ -12751,8 +12755,12 @@ pub(crate) mod tests {
         manager
             .add_message(
                 &session_id,
-                &crate::conversation::message::Message::user()
-                    .with_tool_response("concurrent", Ok(CallToolResult::success(vec![]))),
+                &crate::conversation::message::Message::user().with_tool_response(
+                    "concurrent",
+                    Ok(CallToolResult::success(vec![Content::text(
+                        "invented query result",
+                    )])),
+                ),
             )
             .await
             .unwrap();
