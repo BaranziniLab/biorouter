@@ -2590,3 +2590,10 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "affiliation_claims_tests.rs"]
+mod account_claims_tests;
+
+#[path = "affiliation_claims.rs"]
+pub mod account_claims;
