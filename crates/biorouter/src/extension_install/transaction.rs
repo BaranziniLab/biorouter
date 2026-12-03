@@ -47,7 +47,7 @@ use crate::pending_user_action::UserActionOutcome;
 
 use super::brxt::{
     extensions_root, run_uv_sync, secret_already_stored, uv_available, uv_missing_message,
-    BrxtBundle, BrxtEnvVar, BrxtManifest, BundledSkill,
+    BrxtBundle, BrxtEnvVar, BrxtFile, BrxtManifest, BundledSkill,
 };
 use super::claim::{self, ClaimSource, InstallClaim};
 use super::credentials::{request_credentials, CredentialSpec, DEFAULT_CREDENTIAL_TTL};
@@ -188,18 +188,7 @@ pub const ARCHIVE_CHANGED_REFUSAL: &str = "The extension archive is not the one 
 
 /// The lowercase hex SHA-256 of the file at `path`, read in pieces.
 pub fn archive_sha256(path: &Path) -> anyhow::Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
+    super::brxt::file_sha256(path)
 }
 
 /// One install, from a source to a registered (and possibly attached) extension.
@@ -543,10 +532,12 @@ impl ExtensionInstallTransaction {
         };
 
         // ── pin ───────────────────────────────────────────────────────────
-        self.read_archive(&bundle_path)?;
+        // One read: the bytes hashed here are the bytes validated and
+        // extracted below, never a second read of the path.
+        let archive = self.read_archive(&bundle_path)?;
 
         // ── validate ──────────────────────────────────────────────────────
-        let bundle = BrxtBundle::open(&bundle_path)?;
+        let bundle = archive.open()?;
         // From here `manifest.name` is the name this install registers, which
         // for a renamed id is the current one (`extension_renames`). Every
         // later use (key, folder, lock, switch, attach guard, config entry,
@@ -689,19 +680,20 @@ impl ExtensionInstallTransaction {
         ))
     }
 
-    /// The digest of the bytes this run is about to read, kept for its report.
-    /// A pinned retry stops here on any other archive, before a lease, a claim
-    /// or a file exists.
-    fn read_archive(&mut self, path: &Path) -> anyhow::Result<()> {
-        let digest = archive_sha256(path)?;
+    /// Read the archive once, keeping its digest for the report. A pinned
+    /// retry stops here on any other archive, before a lease, a claim or a
+    /// file exists. What is returned is the bytes that were hashed, for the
+    /// install to open.
+    fn read_archive(&mut self, path: &Path) -> anyhow::Result<BrxtFile> {
+        let archive = BrxtFile::read(path)?;
         #[cfg(test)]
         local_bundles::digest_taken(path);
-        self.archive_sha256 = Some(digest.clone());
+        self.archive_sha256 = Some(archive.sha256().to_owned());
         match &self.expected_archive_sha256 {
-            Some(expected) if !expected.eq_ignore_ascii_case(&digest) => {
+            Some(expected) if !expected.eq_ignore_ascii_case(archive.sha256()) => {
                 anyhow::bail!("{ARCHIVE_CHANGED_REFUSAL}")
             }
-            _ => Ok(()),
+            _ => Ok(archive),
         }
     }
 
