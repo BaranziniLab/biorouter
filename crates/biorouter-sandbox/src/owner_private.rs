@@ -262,6 +262,10 @@ fn owner_is_current(
 }
 
 #[cfg(windows)]
+#[path = "owner_private/windows_export_acl.rs"]
+pub(crate) mod windows_export_acl;
+
+#[cfg(windows)]
 fn privileged_sid(sid: windows_sys::Win32::Security::PSID) -> bool {
     use windows_sys::Win32::Security::{
         IsValidSid, IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid,

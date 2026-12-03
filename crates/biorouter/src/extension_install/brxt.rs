@@ -15,6 +15,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use super::archive::CheckedArchive;
+use super::pinning::BundleLock;
 use crate::conversation::message::SecretKeyRequest;
 
 /// One environment value an extension declares in its manifest.
@@ -121,6 +122,12 @@ pub struct BundledSkill {
 }
 
 impl BrxtBundle {
+    /// Whether this bundle ships its own `uv.lock` (OP-P0-11), read off the
+    /// archive [`Self::extract_to`] writes.
+    pub fn lock(&self) -> BundleLock {
+        BundleLock::of(&self.archive)
+    }
+
     /// Open and validate `path`, returning a friendly message if it is not a
     /// bundle. The four structural checks and the required-field list mirror the
     /// desktop validator exactly — a bundle the GUI accepts and the CLI refuses
@@ -271,10 +278,12 @@ pub fn uv_missing_message() -> String {
     )
 }
 
-/// Build the bundle's Python environment.
-pub fn run_uv_sync(dir: &Path) -> Result<()> {
+/// Build the bundle's Python environment: `uv sync --locked` from the
+/// bundle's own `uv.lock`, or a plain `uv sync` for a bundle that ships none
+/// ([`super::pinning`]).
+pub fn run_uv_sync(dir: &Path, lock: BundleLock) -> Result<()> {
     let mut command = Command::new("uv");
-    command.arg("sync").current_dir(dir);
+    command.args(lock.sync_args()).current_dir(dir);
     biorouter_mcp::developer::shell::no_console_window_std(&mut command);
     let output = command.output();
     match output {
@@ -301,7 +310,15 @@ pub fn run_uv_sync(dir: &Path) -> Result<()> {
 /// Map well-known `uv sync` failure signatures to an actionable hint appended
 /// below the raw output. Checks run most-specific first.
 pub fn uv_sync_hint(stderr: &str) -> Option<&'static str> {
-    if stderr.contains("Symbol not found") && stderr.contains("librustc_driver") {
+    if stderr.contains("needs to be updated, but `--locked` was provided") {
+        // OP-P0-11: the bundle's own lock no longer matches its
+        // pyproject.toml, and Biorouter installs only what the lock names.
+        Some(
+            "the bundle's uv.lock does not match its pyproject.toml, and Biorouter installs \
+             only what the lock names rather than resolving new versions. Ask the \
+             extension's author to run `uv lock` and publish a new release.",
+        )
+    } else if stderr.contains("Symbol not found") && stderr.contains("librustc_driver") {
         // Homebrew's `rust` dynamically links `libLLVM.dylib`; when `llvm` is
         // upgraded the ABI mismatches and `rustc` aborts. `brew upgrade rust`
         // does NOT reliably fix this (there may be no rebuilt bottle yet), so

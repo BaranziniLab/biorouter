@@ -6,128 +6,129 @@
   },
   "extensions": [
     {
-      "id": "cdwagent",
-      "name": "CDWAgent",
+      "id": "cdw",
+      "name": "UCSF Clinical Data Warehouse",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.7.0",
-      "description": "Multimodal access to the UCSF Clinical Data Warehouse through natural language. One-call cohort building across diagnoses, medications, procedures, labs, radiology/imaging, immunizations, allergies, and vitals; clinical-notes/NLP search; read-only queries, schema discovery, and structured results. 28 tools, including durable query jobs for long exports. Requires UCSF network credentials (CAMPUS\\username and password).",
+      "version": "v0.7.2",
+      "description": "Multimodal access to the UCSF Clinical Data Warehouse through natural language. One-call cohort building across diagnoses, medications, procedures, labs, radiology/imaging, immunizations, allergies, and vitals; clinical-notes/NLP search; read-only queries, schema discovery, and structured results. 28 tools, including durable query jobs for long exports. Requires UCSF network credentials (CAMPUS\\username and password). Replaces CDWAgent.",
       "tags": [
         "UCSF",
         "MCP",
         "CDW",
         "Clinical"
       ],
-      "github": "https://github.com/BaranziniLab/CDWAgent",
-      "download": "https://github.com/BaranziniLab/CDWAgent/releases/download/v0.7.0/cdwagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-ucsf-cdw",
+      "download": "https://github.com/BaranziniLab/biorouter-ucsf-cdw/releases/download/v0.7.2/cdwagent.brxt",
       "filename": "cdwagent.brxt",
       "license": "Apache-2.0",
       "privacy": "private",
-      "extension_name": "cdwagent",
+      "extension_name": "cdw",
       "affiliation": [
         "ucsf"
       ]
     },
     {
-      "id": "ucsfomopagent",
-      "name": "UCSFOMOPAgent",
+      "id": "ucsfomop",
+      "name": "UCSF OMOP",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.4.0",
-      "description": "Natural language SQL on the UCSF OMOP de-identified clinical database. Read-only access to standardized EHR data under the OMOP Common Data Model. 11 tools: built-in OMOP/SQL-Server context, concept search, a lab finder, live schema tools, and durable query jobs for long exports. Requires UCSF credentials.",
+      "version": "v0.4.2",
+      "description": "Natural language SQL on the UCSF OMOP de-identified clinical database. Read-only access to standardized EHR data under the OMOP Common Data Model. 11 tools: built-in OMOP/SQL-Server context, concept search, a lab finder, live schema tools, and durable query jobs for long exports. Requires UCSF credentials. Replaces UCSFOMOPAgent.",
       "tags": [
         "UCSF",
         "MCP",
         "OMOP",
         "EHR"
       ],
-      "github": "https://github.com/BaranziniLab/UCSFOMOPAgent",
-      "download": "https://github.com/BaranziniLab/UCSFOMOPAgent/releases/download/v0.4.0/ucsfomopagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-ucsf-omop",
+      "download": "https://github.com/BaranziniLab/biorouter-ucsf-omop/releases/download/v0.4.2/ucsfomopagent.brxt",
       "filename": "ucsfomopagent.brxt",
       "license": "Apache-2.0",
       "privacy": "private",
-      "extension_name": "ucsfomopagent",
+      "extension_name": "ucsfomop",
       "affiliation": [
         "ucsf"
       ]
     },
     {
-      "id": "playwrightagent",
-      "name": "Playwright Agent",
+      "id": "biorouter-playwright",
+      "name": "Playwright for Biorouter",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.2.0",
-      "description": "Browser automation via Microsoft's @playwright/mcp 0.0.86, pinned to a reviewed set of 24 tools. Navigate websites, extract data, fill forms, and run web research workflows using structured accessibility snapshots. No vision model required. Requires Node.js on the host.",
+      "version": "v0.2.2",
+      "description": "Browser automation via Microsoft's @playwright/mcp 0.0.86, pinned to a reviewed set of 24 tools. Navigate websites, extract data, fill forms, and run web research workflows using structured accessibility snapshots. No vision model required. Requires Node.js on the host. Replaces Playwright Agent.",
       "tags": [
         "MCP",
         "Browser",
         "Automation"
       ],
-      "github": "https://github.com/BaranziniLab/PlaywrightAgent",
-      "download": "https://github.com/BaranziniLab/PlaywrightAgent/releases/download/v0.2.0/playwrightagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-playwright",
+      "download": "https://github.com/BaranziniLab/biorouter-playwright/releases/download/v0.2.2/playwrightagent.brxt",
       "filename": "playwrightagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "spokeagent",
-      "name": "SPOKEAgent",
+      "id": "spoke",
+      "name": "SPOKE Knowledge Graph",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.5.0",
-      "description": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page).",
+      "version": "v0.5.2",
+      "description": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page). Replaces SPOKEAgent.",
       "tags": [
         "UCSF",
         "MCP",
         "Knowledge Graph"
       ],
-      "github": "https://github.com/BaranziniLab/SPOKEAgent",
-      "download": "https://github.com/BaranziniLab/SPOKEAgent/releases/download/v0.5.0/spokeagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-spoke",
+      "download": "https://github.com/BaranziniLab/biorouter-spoke/releases/download/v0.5.2/spokeagent.brxt",
       "filename": "spokeagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public",
-      "extension_name": "spokeagent"
+      "extension_name": "spoke"
     },
     {
-      "id": "codegraphagent",
-      "name": "CodeGraph Agent",
+      "id": "biorouter-codegraph",
+      "name": "CodeGraph for Biorouter",
       "organization": "Broccolito · UCSF",
-      "version": "v0.2.0",
-      "description": "Code knowledge graph for a project's source: explore, symbol lookup, search and callers from a pre-built index. Runs upstream CodeGraph 1.6.4 (MIT) on about 30 languages, including Python, R, TypeScript, C and C++, Rust, Go and Java. Indexes only the project you name, never your home folder.",
+      "version": "v0.2.2",
+      "description": "Code knowledge graph for a project's source: explore, symbol lookup, search and callers from a pre-built index. Runs upstream CodeGraph 1.6.4 (MIT) on about 30 languages, including Python, R, TypeScript, C and C++, Rust, Go and Java. Indexes only the project you name, never your home folder. Replaces CodeGraph Agent.",
       "tags": [
         "MCP",
         "Code Intelligence",
         "R",
         "Tree-sitter"
       ],
-      "github": "https://github.com/Broccolito/CodeGraphAgent",
-      "download": "https://github.com/Broccolito/CodeGraphAgent/releases/download/v0.2.0/codegraphagent.brxt",
+      "github": "https://github.com/Broccolito/biorouter-codegraph",
+      "download": "https://github.com/Broccolito/biorouter-codegraph/releases/download/v0.2.2/codegraphagent.brxt",
       "filename": "codegraphagent.brxt",
-      "license": "Apache-2.0",
+      "license": "Apache-2.0 AND MIT",
       "privacy": "public"
     },
     {
       "id": "bioroffice",
       "name": "BiorOffice",
       "organization": "BaranziniLab · UCSF",
-      "version": "v1.1.2",
-      "description": "Create, read, and edit Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Handles headings, tables, charts, and 150+ Excel functions with live formula evaluation. Built on the open-source OfficeCLI engine, so no Microsoft Office install is needed. Ships four bundled skills for the office suite, Word, Excel, and PowerPoint.",
+      "version": "v1.2.1",
+      "description": "Create, read, and edit local Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Supports headings, tables, charts, and Excel formula evaluation. Includes guides for the office suite, Word, fillable Word forms, Excel, and PowerPoint.",
       "tags": [
         "MCP",
         "Office",
         "Documents",
         "Word",
+        "Word Forms",
         "Excel",
         "PowerPoint"
       ],
-      "github": "https://github.com/BaranziniLab/BiorOffice",
-      "download": "https://github.com/BaranziniLab/BiorOffice/releases/download/v1.1.2/bioroffice.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-office",
+      "download": "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.2.1/bioroffice.brxt",
       "filename": "bioroffice.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "gptragent",
-      "name": "gptr Agent",
+      "id": "gptr",
+      "name": "gptr",
       "organization": "Broccolito · UCSF",
-      "version": "v1.3.1",
-      "description": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Private: a public model never sees your session. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv.",
+      "version": "v1.4.0",
+      "description": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Private: a public model never sees your session. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv. Replaces GptrAgent.",
       "tags": [
         "MCP",
         "R",
@@ -135,36 +136,36 @@
         "gptr"
       ],
       "github": "https://github.com/Broccolito/gptr",
-      "download": "https://github.com/Broccolito/gptr/releases/download/v1.3.1/gptragent.brxt",
-      "filename": "gptragent.brxt",
+      "download": "https://github.com/Broccolito/gptr/releases/download/bridge-v1.4.0/gptr.brxt",
+      "filename": "gptr.brxt",
       "license": "Apache-2.0",
       "privacy": "private",
-      "extension_name": "gptragent"
+      "extension_name": "gptr"
     },
     {
-      "id": "opencomputeruseagent",
-      "name": "Open Computer Use Agent",
+      "id": "biorouter-open-computer-use",
+      "name": "Open Computer Use for Biorouter",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.1.2",
-      "description": "A fallback for desktop control where the built-in Biorouter Copilot does not work, for example Linux with at-spi2-core older than 2.52 (Ubuntu 22.04, Debian 12, Rocky 9) or an app whose controls Copilot cannot read. Try Copilot first. Built on Open Computer Use 1.1.5 (MIT); asks once per chat before it acts. macOS 14 or later, Windows x64, and Linux on X11. 12 tools. Needs Biorouter 1.94.6 or later.",
+      "version": "v0.1.3",
+      "description": "A fallback for desktop control where the built-in Biorouter Copilot does not work, for example Linux with at-spi2-core older than 2.52 (Ubuntu 22.04, Debian 12, Rocky 9) or an app whose controls Copilot cannot read. Try Copilot first. Built on Open Computer Use 1.1.5 (MIT); asks once per chat before it acts. macOS 14 or later, Windows x64, and Linux on X11. 12 tools. Needs Biorouter 1.94.6 or later. Replaces Open Computer Use Agent.",
       "tags": [
         "MCP",
         "Desktop",
         "Accessibility",
         "Linux"
       ],
-      "github": "https://github.com/BaranziniLab/OpenComputerUseAgent",
-      "download": "https://github.com/BaranziniLab/OpenComputerUseAgent/releases/download/v0.1.2/opencomputeruseagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-open-computer-use",
+      "download": "https://github.com/BaranziniLab/biorouter-open-computer-use/releases/download/v0.1.3/opencomputeruseagent.brxt",
       "filename": "opencomputeruseagent.brxt",
       "license": "Apache-2.0 AND MIT",
       "privacy": "public"
     },
     {
-      "id": "idcagent",
-      "name": "IDCAgent",
+      "id": "idc",
+      "name": "Imaging Data Commons",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Search NCI Imaging Data Commons through IDC's official hosted MCP server: collections, attributes, clinical tables, cohorts, download URLs, viewer links and SQL over IDC's index. Public data, no key needed. 20 tools.",
+      "version": "v0.2.1",
+      "description": "Search NCI Imaging Data Commons through IDC's official hosted MCP server: collections, attributes, clinical tables, cohorts, download URLs, viewer links and SQL over IDC's index. Public data, no key needed. 20 tools. Replaces IDCAgent.",
       "tags": [
         "MCP",
         "IDC",
@@ -172,8 +173,8 @@
         "DICOM",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/IDCAgent",
-      "download": "https://github.com/BaranziniLab/IDCAgent/releases/download/v0.2.0/idcagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-imaging-data-commons",
+      "download": "https://github.com/BaranziniLab/biorouter-imaging-data-commons/releases/download/v0.2.1/idcagent.brxt",
       "filename": "idcagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -198,29 +199,29 @@
       "privacy": "public"
     },
     {
-      "id": "biomcpagent",
-      "name": "BioMCPAgent",
+      "id": "biorouter-biomcp",
+      "name": "BioMCP for Biorouter",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.1.0",
-      "description": "Entity-centred biomedical search with BioMCP 0.9.3 (MIT): genes, variants, drugs, diseases and trials across PubMed, Europe PMC, PubTator, ClinVar, MyVariant, MyGene, ClinicalTrials.gov, OncoKB, OpenFDA, Reactome and cBioPortal. Each data source's own terms apply, and some restrict commercial or clinical use. Replaces ClinicalVariantAgent. 7 tools.",
+      "version": "v0.1.1",
+      "description": "Entity-centred biomedical search with BioMCP 0.9.3 (MIT): genes, variants, drugs, diseases and trials across PubMed, Europe PMC, PubTator, ClinVar, MyVariant, MyGene, ClinicalTrials.gov, OncoKB, OpenFDA, Reactome and cBioPortal. Each data source's own terms apply, and some restrict commercial or clinical use. Replaces ClinicalVariantAgent. Replaces BioMCPAgent. 7 tools.",
       "tags": [
         "MCP",
         "Variants",
         "Trials",
         "Genes"
       ],
-      "github": "https://github.com/BaranziniLab/BioMCPAgent",
-      "download": "https://github.com/BaranziniLab/BioMCPAgent/releases/download/v0.1.0/biomcpagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-biomcp",
+      "download": "https://github.com/BaranziniLab/biorouter-biomcp/releases/download/v0.1.1/biomcpagent.brxt",
       "filename": "biomcpagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "chemoinformaticsagent",
+      "id": "chemoinformatics-tools",
       "name": "ChemoinformaticsAgent",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools.",
+      "version": "v0.2.2",
+      "description": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools. Replaces ChemoinformaticsAgent.",
       "tags": [
         "MCP",
         "RDKit",
@@ -228,18 +229,19 @@
         "Molecules",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/ChemoinformaticsAgent",
-      "download": "https://github.com/BaranziniLab/ChemoinformaticsAgent/releases/download/v0.2.0/chemoinformaticsagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-chemoinformatics",
+      "download": "https://github.com/BaranziniLab/biorouter-chemoinformatics/releases/download/v0.2.2/chemoinformaticsagent.brxt",
       "filename": "chemoinformaticsagent.brxt",
       "license": "Apache-2.0",
-      "privacy": "public"
+      "privacy": "public",
+      "extension_name": "chemoinformatics-tools"
     },
     {
-      "id": "opentronsagent",
-      "name": "OpentronsAgent",
+      "id": "opentrons",
+      "name": "Opentrons for Biorouter",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.0",
-      "description": "Simulate Opentrons Flex protocols with the opentrons 10.1.0 package and look up the labware definitions it ships, plus Opentrons shared data on GitHub. A simulation runs the protocol's Python on this computer after a static check, stops after 60 seconds, and Biorouter asks before each run. It never talks to a robot. No key needed. 5 tools.",
+      "version": "v0.3.1",
+      "description": "Simulate Opentrons Flex protocols with the opentrons 10.1.0 package and look up the labware definitions it ships, plus Opentrons shared data on GitHub. A simulation runs the protocol's Python on this computer after a static check, stops after 60 seconds, and Biorouter asks before each run. It never talks to a robot. No key needed. 5 tools. Replaces OpentronsAgent.",
       "tags": [
         "MCP",
         "Opentrons",
@@ -247,18 +249,18 @@
         "Protocols",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/OpentronsAgent",
-      "download": "https://github.com/BaranziniLab/OpentronsAgent/releases/download/v0.3.0/opentronsagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-opentrons",
+      "download": "https://github.com/BaranziniLab/biorouter-opentrons/releases/download/v0.3.1/opentronsagent.brxt",
       "filename": "opentronsagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "lamindbagent",
-      "name": "LaminDBAgent",
+      "id": "lamindb",
+      "name": "LaminDB",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.0",
-      "description": "Search, filter and describe a LaminDB instance's artifacts, collections, runs, features and labels, with their lineage, through the lamindb 2.12.2 library. Read only: nothing is saved, deleted or moved. Your LaminDB key goes only to Lamin. 6 tools.",
+      "version": "v0.3.1",
+      "description": "Search, filter and describe a LaminDB instance's artifacts, collections, runs, features and labels, with their lineage, through the lamindb 2.12.2 library. Read only: nothing is saved, deleted or moved. Your LaminDB key goes only to Lamin. 6 tools. Replaces LaminDBAgent.",
       "tags": [
         "MCP",
         "LaminDB",
@@ -266,18 +268,18 @@
         "Lineage",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/LaminDBAgent",
-      "download": "https://github.com/BaranziniLab/LaminDBAgent/releases/download/v0.3.0/lamindbagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-lamindb",
+      "download": "https://github.com/BaranziniLab/biorouter-lamindb/releases/download/v0.3.1/lamindbagent.brxt",
       "filename": "lamindbagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "cellxgenecensusagent",
-      "name": "CellxGeneCensusAgent",
+      "id": "cellxgenecensus",
+      "name": "CELLxGENE Census",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Query the CELLxGENE Census of single-cell data with the cellxgene-census library: releases, datasets, cell counts, cell metadata and per-group gene expression summaries with size caps, plus the CELLxGENE Discover curation API. Replaces SingleCellOmicsAgent. No key needed.",
+      "version": "v0.2.1",
+      "description": "Query the CELLxGENE Census of single-cell data with the cellxgene-census library: releases, datasets, cell counts, cell metadata and per-group gene expression summaries with size caps, plus the CELLxGENE Discover curation API. Replaces SingleCellOmicsAgent. Replaces CellxGeneCensusAgent. No key needed.",
       "tags": [
         "MCP",
         "CELLxGENE",
@@ -285,18 +287,18 @@
         "Atlas",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/CellxGeneCensusAgent",
-      "download": "https://github.com/BaranziniLab/CellxGeneCensusAgent/releases/download/v0.2.0/cellxgenecensusagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-cellxgene-census",
+      "download": "https://github.com/BaranziniLab/biorouter-cellxgene-census/releases/download/v0.2.1/cellxgenecensusagent.brxt",
       "filename": "cellxgenecensusagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "primekgagent",
-      "name": "PrimeKGAgent",
+      "id": "primekg",
+      "name": "PrimeKG",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Download the PrimeKG precision medicine knowledge graph once from Harvard Dataverse (about 1 GB, checksums checked) and query it on this computer: node lookup, neighbours and short paths between drugs, diseases, genes and phenotypes. No key needed.",
+      "version": "v0.2.1",
+      "description": "Download the PrimeKG precision medicine knowledge graph once from Harvard Dataverse (about 1 GB, checksums checked) and query it on this computer: node lookup, neighbours and short paths between drugs, diseases, genes and phenotypes. No key needed. Replaces PrimeKGAgent.",
       "tags": [
         "MCP",
         "PrimeKG",
@@ -304,18 +306,18 @@
         "Biomedical",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/PrimeKGAgent",
-      "download": "https://github.com/BaranziniLab/PrimeKGAgent/releases/download/v0.2.0/primekgagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-primekg",
+      "download": "https://github.com/BaranziniLab/biorouter-primekg/releases/download/v0.2.1/primekgagent.brxt",
       "filename": "primekgagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "markitdownagent",
-      "name": "MarkItDownAgent",
+      "id": "biorouter-markitdown",
+      "name": "MarkItDown for Biorouter",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.1",
-      "description": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. One tool.",
+      "version": "v0.3.3",
+      "description": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. One tool. Replaces MarkItDownAgent.",
       "tags": [
         "MCP",
         "MarkItDown",
@@ -323,18 +325,18 @@
         "Markdown",
         "Apache-2.0 AND MIT"
       ],
-      "github": "https://github.com/BaranziniLab/MarkItDownAgent",
-      "download": "https://github.com/BaranziniLab/MarkItDownAgent/releases/download/v0.3.1/markitdownagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-markitdown",
+      "download": "https://github.com/BaranziniLab/biorouter-markitdown/releases/download/v0.3.3/markitdownagent.brxt",
       "filename": "markitdownagent.brxt",
       "license": "Apache-2.0 AND MIT",
       "privacy": "public"
     },
     {
-      "id": "rowanmolecularmodelingagent",
-      "name": "RowanMolecularModelingAgent",
+      "id": "rowanmolecularmodeling",
+      "name": "Rowan Molecular Modeling",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.0",
-      "description": "Submit Rowan cloud molecular modelling workflows (pKa, conformers, descriptors, solubility, docking and more) for a molecule, poll their status and read their results, through rowan-python 3.3.4. A submission spends Rowan credits, so Biorouter asks before every one. Your Rowan key goes only to api.rowansci.com. 7 tools. Needs Python 3.13 or later.",
+      "version": "v0.3.2",
+      "description": "Submit Rowan cloud molecular modelling workflows (pKa, conformers, descriptors, solubility, docking and more) for a molecule, poll their status and read their results, through rowan-python 3.3.4. A submission spends Rowan credits, so Biorouter asks before every one. Your Rowan key goes only to api.rowansci.com. 7 tools. Needs Python 3.13 or later. Replaces RowanMolecularModelingAgent.",
       "tags": [
         "MCP",
         "Rowan",
@@ -342,18 +344,18 @@
         "MedChem",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/RowanMolecularModelingAgent",
-      "download": "https://github.com/BaranziniLab/RowanMolecularModelingAgent/releases/download/v0.3.0/rowanmolecularmodelingagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling",
+      "download": "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling/releases/download/v0.3.2/rowanmolecularmodelingagent.brxt",
       "filename": "rowanmolecularmodelingagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "benchlingagent",
-      "name": "BenchlingAgent",
+      "id": "benchling",
+      "name": "Benchling Notebook",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Read Benchling projects, registry records, notebook entries and assay metadata, and make writes that Biorouter asks you to approve. Your key goes only to your own tenant. Tools: benchling_status, benchling_get, benchling_write.",
+      "version": "v0.2.2",
+      "description": "Read Benchling projects, registry records, notebook entries and assay metadata, and make writes that Biorouter asks you to approve. Your key goes only to your own tenant. Replaces BenchlingAgent. Tools: benchling_status, benchling_get, benchling_write.",
       "tags": [
         "MCP",
         "Benchling",
@@ -361,18 +363,18 @@
         "Registry",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/BenchlingAgent",
-      "download": "https://github.com/BaranziniLab/BenchlingAgent/releases/download/v0.2.0/benchlingagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-benchling",
+      "download": "https://github.com/BaranziniLab/biorouter-benchling/releases/download/v0.2.2/benchlingagent.brxt",
       "filename": "benchlingagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "dnanexusagent",
-      "name": "DNAnexusAgent",
+      "id": "dnanexus",
+      "name": "DNAnexus Projects",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Read DNAnexus projects, files, apps, workflows and job metadata, and make writes that Biorouter asks you to approve. Your token goes only to api.dnanexus.com. Tools: dnanexus_status, dnanexus_get, dnanexus_write.",
+      "version": "v0.2.1",
+      "description": "Read DNAnexus projects, files, apps, workflows and job metadata, and make writes that Biorouter asks you to approve. Your token goes only to api.dnanexus.com. Replaces DNAnexusAgent. Tools: dnanexus_status, dnanexus_get, dnanexus_write.",
       "tags": [
         "MCP",
         "DNAnexus",
@@ -380,18 +382,18 @@
         "Workflows",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/DNAnexusAgent",
-      "download": "https://github.com/BaranziniLab/DNAnexusAgent/releases/download/v0.2.0/dnanexusagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-dnanexus",
+      "download": "https://github.com/BaranziniLab/biorouter-dnanexus/releases/download/v0.2.1/dnanexusagent.brxt",
       "filename": "dnanexusagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "protocolsioagent",
-      "name": "ProtocolsIOAgent",
+      "id": "protocolsio",
+      "name": "protocols.io",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Search and read protocols.io protocols for method discovery, citation and reproducible protocol review. Your access token goes only to www.protocols.io. Tools: protocolsio_status, protocolsio_get.",
+      "version": "v0.2.2",
+      "description": "Search and read protocols.io protocols for method discovery, citation and reproducible protocol review. Your access token goes only to www.protocols.io. Replaces ProtocolsIOAgent. Tools: protocolsio_status, protocolsio_get.",
       "tags": [
         "MCP",
         "Protocols.io",
@@ -399,18 +401,18 @@
         "Protocols",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/ProtocolsIOAgent",
-      "download": "https://github.com/BaranziniLab/ProtocolsIOAgent/releases/download/v0.2.0/protocolsioagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-protocols-io",
+      "download": "https://github.com/BaranziniLab/biorouter-protocols-io/releases/download/v0.2.2/protocolsioagent.brxt",
       "filename": "protocolsioagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "adaptyvbiofoundryagent",
-      "name": "AdaptyvBioFoundryAgent",
+      "id": "adaptyvbiofoundry",
+      "name": "Adaptyv Biofoundry",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Read Adaptyv Foundry targets, sequences, experiments, quotes and results, and make writes that Biorouter asks you to approve. Your token goes only to devs.adaptyvbio.com. Tools: adaptyv_status, adaptyv_get, adaptyv_write.",
+      "version": "v0.2.1",
+      "description": "Read Adaptyv Foundry targets, sequences, experiments, quotes and results, and make writes that Biorouter asks you to approve. Your token goes only to devs.adaptyvbio.com. Replaces AdaptyvBioFoundryAgent. Tools: adaptyv_status, adaptyv_get, adaptyv_write.",
       "tags": [
         "MCP",
         "Adaptyv",
@@ -418,18 +420,18 @@
         "Biofoundry",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/AdaptyvBioFoundryAgent",
-      "download": "https://github.com/BaranziniLab/AdaptyvBioFoundryAgent/releases/download/v0.2.0/adaptyvbiofoundryagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry",
+      "download": "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry/releases/download/v0.2.1/adaptyvbiofoundryagent.brxt",
       "filename": "adaptyvbiofoundryagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "tamarindbioagent",
-      "name": "TamarindBioAgent",
+      "id": "tamarindbio",
+      "name": "Tamarind Bio",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Read Tamarind Bio tools, jobs, files and results, and make writes that Biorouter asks you to approve. Your key goes only to app.tamarind.bio. Tools: tamarind_status, tamarind_get, tamarind_write.",
+      "version": "v0.2.2",
+      "description": "Read Tamarind Bio tools, jobs, files and results, and make writes that Biorouter asks you to approve. Your key goes only to app.tamarind.bio. Replaces TamarindBioAgent. Tools: tamarind_status, tamarind_get, tamarind_write.",
       "tags": [
         "MCP",
         "Tamarind",
@@ -437,18 +439,18 @@
         "Docking",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/TamarindBioAgent",
-      "download": "https://github.com/BaranziniLab/TamarindBioAgent/releases/download/v0.2.0/tamarindbioagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-tamarind-bio",
+      "download": "https://github.com/BaranziniLab/biorouter-tamarind-bio/releases/download/v0.2.2/tamarindbioagent.brxt",
       "filename": "tamarindbioagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "proteinstructureagent",
-      "name": "ProteinStructureAgent",
+      "id": "proteinstructure",
+      "name": "Protein Structures",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Read protein structure and sequence resources from RCSB PDB, AlphaFold DB and UniProt. Read only, no key needed. Tools: proteinstructure_status, proteinstructure_get.",
+      "version": "v0.2.2",
+      "description": "Read protein structure and sequence resources from RCSB PDB, AlphaFold DB and UniProt. Read only, no key needed. Replaces ProteinStructureAgent. Tools: proteinstructure_status, proteinstructure_get.",
       "tags": [
         "MCP",
         "PDB",
@@ -456,18 +458,18 @@
         "Proteins",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/ProteinStructureAgent",
-      "download": "https://github.com/BaranziniLab/ProteinStructureAgent/releases/download/v0.2.0/proteinstructureagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-protein-structure",
+      "download": "https://github.com/BaranziniLab/biorouter-protein-structure/releases/download/v0.2.2/proteinstructureagent.brxt",
       "filename": "proteinstructureagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "literatureagent",
-      "name": "LiteratureAgent",
+      "id": "literature",
+      "name": "Literature Search",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Search and read scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, bioRxiv and medRxiv, and Unpaywall for citation checks and evidence review. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Tools: literature_status, literature_get.",
+      "version": "v0.2.3",
+      "description": "Search and read scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, bioRxiv and medRxiv, and Unpaywall for citation checks and evidence review. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Replaces LiteratureAgent. Tools: literature_status, literature_get.",
       "tags": [
         "MCP",
         "Literature",
@@ -475,18 +477,18 @@
         "Evidence",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/LiteratureAgent",
-      "download": "https://github.com/BaranziniLab/LiteratureAgent/releases/download/v0.2.0/literatureagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-literature",
+      "download": "https://github.com/BaranziniLab/biorouter-literature/releases/download/v0.2.3/literatureagent.brxt",
       "filename": "literatureagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "unifiedpublicdatabaselookupagent",
+      "id": "publicbiodatabases",
       "name": "Public Bio Databases",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Look up genes, sequences, proteins, variants and drug-gene annotations in NCBI E-utilities and BLAST, UniProt, Ensembl and ClinPGx. Read only, no key needed. Replaces NCBIAgent. Tools: publicdb_status, publicdb_get.",
+      "version": "v0.2.1",
+      "description": "Look up genes, sequences, proteins, variants and drug-gene annotations in NCBI E-utilities and BLAST, UniProt, Ensembl and ClinPGx. Read only, no key needed. Replaces NCBIAgent. Replaces UnifiedPublicDatabaseLookupAgent. Tools: publicdb_status, publicdb_get.",
       "tags": [
         "MCP",
         "Public Databases",
@@ -494,18 +496,18 @@
         "Lookup",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/UnifiedPublicDatabaseLookupAgent",
-      "download": "https://github.com/BaranziniLab/UnifiedPublicDatabaseLookupAgent/releases/download/v0.2.0/unifiedpublicdatabaselookupagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-public-bio-databases",
+      "download": "https://github.com/BaranziniLab/biorouter-public-bio-databases/releases/download/v0.2.1/unifiedpublicdatabaselookupagent.brxt",
       "filename": "unifiedpublicdatabaselookupagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "zoteroagent",
-      "name": "ZoteroAgent",
+      "id": "zotero",
+      "name": "Zotero Library",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Read Zotero libraries, collections, items and tags through the Zotero web API, and add items or collections with approval. Your key goes only to api.zotero.org. Tools: zotero_status, zotero_get, zotero_write.",
+      "version": "v0.2.1",
+      "description": "Read Zotero libraries, collections, items and tags through the Zotero web API, and add items or collections with approval. Your key goes only to api.zotero.org. Replaces ZoteroAgent. Tools: zotero_status, zotero_get, zotero_write.",
       "tags": [
         "MCP",
         "Zotero",
@@ -513,18 +515,18 @@
         "Library",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/ZoteroAgent",
-      "download": "https://github.com/BaranziniLab/ZoteroAgent/releases/download/v0.2.0/zoteroagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-zotero",
+      "download": "https://github.com/BaranziniLab/biorouter-zotero/releases/download/v0.2.1/zoteroagent.brxt",
       "filename": "zoteroagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
     },
     {
-      "id": "scientificwebresearchagent",
-      "name": "ScientificWebResearchAgent",
+      "id": "scientificwebresearch",
+      "name": "Scientific Web Research",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.0",
-      "description": "Search the web for scientific sources with Exa and Tavily, with typed search tools. Each key goes only to its own service. Tools: webresearch_status, webresearch_get.",
+      "version": "v0.2.3",
+      "description": "Search the web for scientific sources with Exa and Tavily, with typed search tools. Each key goes only to its own service. Replaces ScientificWebResearchAgent. Tools: webresearch_status, webresearch_get.",
       "tags": [
         "MCP",
         "Web Research",
@@ -532,8 +534,8 @@
         "Sources",
         "Apache-2.0"
       ],
-      "github": "https://github.com/BaranziniLab/ScientificWebResearchAgent",
-      "download": "https://github.com/BaranziniLab/ScientificWebResearchAgent/releases/download/v0.2.0/scientificwebresearchagent.brxt",
+      "github": "https://github.com/BaranziniLab/biorouter-scientific-web-research",
+      "download": "https://github.com/BaranziniLab/biorouter-scientific-web-research/releases/download/v0.2.3/scientificwebresearchagent.brxt",
       "filename": "scientificwebresearchagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -564,7 +566,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-research/scientific-research.zip",
       "filename": "scientific-research.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "empirical-research-router",
@@ -575,7 +577,7 @@
       "tags": [
         "Empirical",
         "Research",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "empirical-research-router",
@@ -592,14 +594,14 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-empirical-research-router/empirical-research-router.zip",
       "filename": "empirical-research-router.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "causal-identification-gates",
       "name": "Causal Identification Gates",
       "category": "Core",
       "type": "User-invocable · /causal-identification-gates",
-      "description": "Audits whether RCT, observational, IV, RDD, DiD, synthetic-control, matching, DML, or survival designs support causal language.",
+      "description": "Gates whether an RCT, observational, IV, RDD, DiD, synthetic-control, matching, DML or survival design supports causal language, with per-design checklists, a bias lookup and a recorded pass, caveat or fail.",
       "tags": [
         "Causal",
         "Methods",
@@ -621,7 +623,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-causal-identification-gates/causal-identification-gates.zip",
       "filename": "causal-identification-gates.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "replication-package-audit",
@@ -655,7 +657,7 @@
       "name": "Claim Evidence Integrity",
       "category": "Core",
       "type": "User-invocable · /claim-evidence-integrity",
-      "description": "Verifies that manuscript claims, numbers, citations, figures, and tables are grounded in traceable evidence.",
+      "description": "Verifies that manuscript claims, numbers, citations, figures and tables are grounded in traceable evidence, with one reference verifier that also reports retractions and corrections, a claims ledger and a verify-an-answer mode.",
       "tags": [
         "Claims",
         "Evidence",
@@ -709,7 +711,7 @@
       "name": "Scientific Artifacts",
       "category": "Core",
       "type": "User-invocable · /scientific-artifacts",
-      "description": "Plans and verifies DOCX/PDF/PPTX/XLSX/LaTeX/scientific figure artifacts with source-to-exhibit mapping.",
+      "description": "Plans and verifies DOCX/PDF/PPTX/XLSX/LaTeX/scientific figure artifacts with source-to-exhibit mapping, measured HTML posters, talk assurance, template-matched decks, schematic specs, editable Draw.io reconstruction and offline data reports.",
       "tags": [
         "Documents",
         "Slides",
@@ -840,7 +842,7 @@
       "name": "Neurophysiology Analysis",
       "category": "Core",
       "type": "User-invocable · /neurophysiology-analysis",
-      "description": "Plans biosignal and neural-recording analysis: ECG/EDA/PPG, spike sorting, Neuropixels metadata, and peri-event QC.",
+      "description": "Plans biosignal and neural-recording analysis: ECG/EDA/PPG, spike sorting and curation records, population analysis, voice acoustics, Neuropixels metadata, and peri-event QC.",
       "tags": [
         "Signals",
         "Neural",
@@ -996,7 +998,7 @@
       "tags": [
         "Econometrics",
         "Causal",
-        "Apache-2.0 AND BSD-3-Clause"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "econometrics-toolkit",
@@ -1009,14 +1011,13 @@
         "iv",
         "did",
         "rdd",
-        "apache",
         "financial-accounting-econometrics",
         "stata-research-workbench",
         "econ-finance-data-sources"
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-econometrics-toolkit/econometrics-toolkit.zip",
       "filename": "econometrics-toolkit.zip",
-      "license": "Apache-2.0 AND BSD-3-Clause"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "systematic-review-prisma",
@@ -1074,7 +1075,7 @@
       "name": "Physical Science Computing",
       "category": "Core",
       "type": "User-invocable · /physical-science-computing",
-      "description": "Track units and measurement uncertainty with Pint and uncertainties, solve symbolic maths with SymPy, and work with astronomy data in Astropy.",
+      "description": "Track units and measurement uncertainty, solve symbolic maths with SymPy, work with astronomy data in Astropy, run and convergence-check numerical experiments, analyse signals and spectra, and compute in physical optics.",
       "tags": [
         "Physics",
         "Astronomy",
@@ -1099,7 +1100,7 @@
       "name": "Clinical Decision Support Review",
       "category": "Core",
       "type": "User-invocable · /clinical-decision-support-review",
-      "description": "Reviews clinical decision support, treatment plans, and reports for evidence grounding, safety scope, and no-PHI handling.",
+      "description": "Reviews clinical decision support, treatment plans, and reports for evidence grounding, safety scope, and no-PHI handling, and finds and date-checks published clinical practice guidelines with the issuer's own strength and grade.",
       "tags": [
         "Clinical",
         "Safety",
@@ -1232,7 +1233,7 @@
       "tags": [
         "Qualitative",
         "Codebooks",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "qualitative-thematic-analysis",
@@ -1246,7 +1247,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-qualitative-thematic-analysis/qualitative-thematic-analysis.zip",
       "filename": "qualitative-thematic-analysis.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "survey-weights-complex-samples",
@@ -1283,7 +1284,7 @@
       "tags": [
         "SEM",
         "Measurement",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "psychometrics-sem-measurement",
@@ -1297,7 +1298,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-psychometrics-sem-measurement/psychometrics-sem-measurement.zip",
       "filename": "psychometrics-sem-measurement.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "social-science-text-as-data",
@@ -1308,7 +1309,7 @@
       "tags": [
         "Text as Data",
         "NLP",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "social-science-text-as-data",
@@ -1323,7 +1324,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-social-science-text-as-data/social-science-text-as-data.zip",
       "filename": "social-science-text-as-data.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "empirical-paper-submission-rr",
@@ -1334,7 +1335,7 @@
       "tags": [
         "R&R",
         "Submission",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "empirical-paper-submission-rr",
@@ -1347,7 +1348,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-empirical-paper-submission-rr/empirical-paper-submission-rr.zip",
       "filename": "empirical-paper-submission-rr.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "causal-heterogeneity-policy-learning",
@@ -1358,7 +1359,7 @@
       "tags": [
         "CATE",
         "Policy",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "causal-heterogeneity-policy-learning",
@@ -1374,7 +1375,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-causal-heterogeneity-policy-learning/causal-heterogeneity-policy-learning.zip",
       "filename": "causal-heterogeneity-policy-learning.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "autoskill-workflow-discovery",
@@ -1385,7 +1386,7 @@
       "tags": [
         "Skills",
         "Hooks",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "autoskill-workflow-discovery",
@@ -1401,7 +1402,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-autoskill-workflow-discovery/autoskill-workflow-discovery.zip",
       "filename": "autoskill-workflow-discovery.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "arbor-optimization",
@@ -1412,7 +1413,7 @@
       "tags": [
         "Optimization",
         "Rubrics",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "arbor-optimization",
@@ -1428,7 +1429,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-arbor-optimization/arbor-optimization.zip",
       "filename": "arbor-optimization.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "hugging-science-resource-discovery",
@@ -1467,7 +1468,7 @@
       "tags": [
         "MD",
         "OpenMM",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "molecular-dynamics",
@@ -1483,7 +1484,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-molecular-dynamics/molecular-dynamics.zip",
       "filename": "molecular-dynamics.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "general-time-series-forecasting",
@@ -1494,7 +1495,7 @@
       "tags": [
         "Forecasting",
         "Backtests",
-        "Apache-2.0"
+        "Apache-2.0 AND BSD-3-Clause"
       ],
       "keywords": [
         "general-time-series-forecasting",
@@ -1509,7 +1510,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-general-time-series-forecasting/general-time-series-forecasting.zip",
       "filename": "general-time-series-forecasting.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND BSD-3-Clause"
     },
     {
       "id": "bids-neuroimaging",
@@ -1520,7 +1521,7 @@
       "tags": [
         "BIDS",
         "Neuroimaging",
-        "Apache-2.0"
+        "Apache-2.0 AND CC-BY-4.0"
       ],
       "keywords": [
         "bids-neuroimaging",
@@ -1537,7 +1538,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-bids-neuroimaging/bids-neuroimaging.zip",
       "filename": "bids-neuroimaging.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND CC-BY-4.0"
     },
     {
       "id": "clinical-ai-modeling",
@@ -1548,7 +1549,7 @@
       "tags": [
         "Clinical AI",
         "Validation",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT"
       ],
       "keywords": [
         "clinical-ai-modeling",
@@ -1565,7 +1566,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-ai-modeling/clinical-ai-modeling.zip",
       "filename": "clinical-ai-modeling.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "computational-fluid-dynamics",
@@ -1576,7 +1577,7 @@
       "tags": [
         "CFD",
         "OpenFOAM",
-        "Apache-2.0"
+        "Apache-2.0 AND MIT AND BSD-3-Clause"
       ],
       "keywords": [
         "computational-fluid-dynamics",
@@ -1593,21 +1594,21 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-computational-fluid-dynamics/computational-fluid-dynamics.zip",
       "filename": "computational-fluid-dynamics.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT AND BSD-3-Clause"
     },
     {
       "id": "anti-ai-writing",
       "name": "Anti-AI Writing",
       "category": "Core",
       "type": "User-invocable · /anti-ai-writing",
-      "description": "A pass/fail checklist for spotting AI writing patterns before generating prose, articles, or essays.",
+      "description": "Finds and removes the stock habits that make prose read as machine-written, in scientific and general writing: inflated importance, hollow verbs, filler transitions, unsourced and over-claimed statements. Works in detect-only or rewrite mode, ranks findings by density, keeps technical senses of common words and honest hedges, and edits a draft with an audit first, equal paragraph structure, a change log and a check that no number, citation or hedge moved. Never aims at a detector and never touches a required AI-use disclosure.",
       "tags": [
         "Writing"
       ],
       "keywords": [],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-anti-ai-writing/anti-ai-writing.zip",
       "filename": "anti-ai-writing.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "ggplot-visualization",
@@ -1726,7 +1727,7 @@
       "name": "Exploratory Data Analysis",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Explore a new scientific dataset before modelling: bounded local profiles of CSV, TSV and JSON files with redaction, optional NumPy, HDF5, FASTA and FASTQ and image-metadata inspection, missingness and leakage audits, outlier and transformation sensitivity, and a written EDA report.",
+      "description": "Explore a new scientific dataset before modelling: bounded local profiles of CSV, TSV and JSON files with redaction, count-only quality screens, a control chart and a base-rate check, a value-free pointer for files too large or untrusted to open, an aggregate-only route for read-only clinical databases, optional NumPy, HDF5, FASTA, FASTQ and image-metadata inspection, missingness and leakage audits, outlier and transformation sensitivity, and a written EDA report.",
       "tags": [
         "Data",
         "EDA",
@@ -1754,7 +1755,7 @@
       "name": "Figure QA",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Check a rendered scientific figure before submission: size, DPI, embedded fonts and font size, palette and colour-blind safety, clipped or overlapping text, OCR of required labels, a visual review of the rendered PNG, caption and alt-text checks, and a ship, revise or block verdict.",
+      "description": "Check a rendered scientific figure before submission: size, DPI, embedded fonts and the font size the PDF really draws, palette and colour-blind safety (pairwise colour differences under simulated colour vision deficiency), clipped or overlapping text, OCR of required labels, label spelling, red and green as the only state code, caption against plotted groups, data outside the axis limits, a visual review of the rendered PNG, plot-type and statistics checks per panel, a figure contract, caption and alt-text checks, and a ship, revise or block verdict.",
       "tags": [
         "Figures",
         "QA",
@@ -1809,7 +1810,7 @@
       "name": "Manuscript Peer Review",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Write evidence-bounded, constructive peer reviews of manuscripts, preprints, protocols and proposals; self-review your own manuscript before submission against a systematic checklist; and plan and voice point-by-point responses to reviewers.",
+      "description": "Review someone else's manuscript with an evidence-bounded, constructive referee report, or work on your own: audit it before submission, answer reviewer reports point by point with a commitment ledger, and plan a conference rebuttal. Each mode has its own confidentiality gate.",
       "tags": [
         "Peer review",
         "Revision",
@@ -1828,14 +1829,14 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-manuscript-peer-review/manuscript-peer-review.zip",
       "filename": "manuscript-peer-review.zip",
-      "license": "Apache-2.0 AND MIT"
+      "license": "Apache-2.0 AND MIT AND CC0-1.0"
     },
     {
       "id": "microscopy-image-analysis",
       "name": "Microscopy Image Analysis",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Run reproducible CellProfiler pipelines on fluorescence microscopy images: image and channel manifests, nuclear segmentation, cell counts and per-object intensity measurements, headless batch runs, segmentation overlays and measurement QC.",
+      "description": "Routes microscopy image analysis and checks it: Cellpose, StarDist and scikit-image segmentation recipes, a CellProfiler nuclei assay as one route, cell tracking, 3D and time-lapse notes, OME-Zarr and bioimage.io model use, OMERO image servers, and segmentation QC with measurement validity.",
       "tags": [
         "Imaging",
         "Microscopy",
@@ -1889,7 +1890,7 @@
       "name": "Python Visualization",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Make truthful, accessible, publication-ready scientific figures in Python with matplotlib, seaborn or plotly: figure contract, journal sizes, multi-panel layout, uncertainty and missing data, colour and contrast checks, image metadata, and export.",
+      "description": "Make truthful, accessible, publication-ready scientific figures in Python with matplotlib, seaborn or plotly: figure contract, journal sizes, multi-panel layout, uncertainty and missing data, method-comparison and ablation figures, model-evaluation figures, concept illustrations, a fact sheet beside each export, colour and contrast checks, image metadata, and export.",
       "tags": [
         "Python",
         "Figures",
@@ -1946,7 +1947,7 @@
       "name": "Scientific Manuscript Writing",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Draft and revise scientific manuscripts with traceable evidence: section structure (IMRaD), reporting-guideline coverage, references and declarations, authorship and AI-use accountability, and local consistency checks; plus a methods write-up that reconstructs how the results were produced.",
+      "description": "Draft and revise scientific manuscripts with traceable evidence: section structure (IMRaD), reporting-guideline coverage, references and declarations, authorship and AI-use accountability, and local consistency checks; plus a story and structure track (paper type, argument skeleton, introduction, method and tool papers, contribution-first narrative, structural revision, retargeting, figure plan) and a methods write-up that reconstructs how the results were produced.",
       "tags": [
         "Writing",
         "Manuscripts",
@@ -1976,7 +1977,7 @@
       "name": "Scientific Problem Selection",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Choose and shape a research problem with the Fischbach and Walsh framework: intuition pumps for ideas, risk assessment, the optimisation function, parameter strategy, decision trees, adversity planning, problem inversion and synthesis into a go or no-go plan; also for unsticking a stalled project.",
+      "description": "Choose and shape a research problem: generate and filter an idea slate, stress-test or compare ideas with a fatal-flaw gate and a verdict, write rival hypotheses with a null and the experiment that separates them, guide a trainee without writing their question, and decide whether to continue, pivot or stop a project. Built on the Fischbach problem-choice framework.",
       "tags": [
         "Research",
         "Strategy",
@@ -1995,14 +1996,14 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-problem-selection/scientific-problem-selection.zip",
       "filename": "scientific-problem-selection.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "scientific-prose-review",
       "name": "Scientific Prose Review",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Line-edit scientific and engineering writing for clarity: cut clutter, revive smothered verbs, fix sentence and paragraph structure, and check terms, acronyms and numbers for consistency, from one sentence to a whole manuscript (after Lorena A. Barba's sciwrite and Kristin Sainani's Writing in the Sciences).",
+      "description": "Line-edit scientific and engineering writing for clarity and return the result: cut clutter, revive smothered verbs, fix sentence and paragraph structure, and check terms, acronyms and numbers for consistency, from one sentence to a whole manuscript. Also builds a reverse outline to test the argument, polishes a draft with safe edits applied and meaning-risk edits left as proposals, checks an edit against the original so no number, citation, label, formula, hedge or claim strength moved, checks claim strength against the study design, writes accepted edits into a copy as conflict markers, and runs an offline pre-pass for acronyms, readability and missing manuscript blocks (after Lorena A. Barba's sciwrite and Kristin Sainani's Writing in the Sciences).",
       "tags": [
         "Writing",
         "Editing",
@@ -2022,7 +2023,1259 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-prose-review/scientific-prose-review.zip",
       "filename": "scientific-prose-review.zip",
-      "license": "CC-BY-4.0"
+      "license": "Apache-2.0 AND CC-BY-4.0 AND MIT"
+    },
+    {
+      "id": "untrusted-content-reading",
+      "name": "Untrusted Content Reading",
+      "category": "Core",
+      "type": "User-invocable · /untrusted-content-reading",
+      "description": "Keeps instructions embedded in external source material separate from the user's request. Reads relevant evidence, verifies citations, and reports embedded requests.",
+      "tags": [
+        "Source Authority",
+        "Documents",
+        "External Content"
+      ],
+      "keywords": [
+        "untrusted-content-reading",
+        "source-authority",
+        "documents",
+        "external-content"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-untrusted-content-reading/untrusted-content-reading.zip",
+      "filename": "untrusted-content-reading.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "human-subjects-research-protocols",
+      "name": "Human Subjects Research Protocols",
+      "category": "Core",
+      "type": "User-invocable · /human-subjects-research-protocols",
+      "description": "Prepares IRB submissions, consent and assent text with a readability check, data security plans, IRB replies and a count-only study operations log, and never decides exemption or approval.",
+      "tags": [
+        "Human Subjects",
+        "Irb",
+        "Consent"
+      ],
+      "keywords": [
+        "human-subjects-research-protocols",
+        "human-subjects",
+        "irb",
+        "consent",
+        "assent",
+        "hipaa",
+        "protocol",
+        "research-ethics",
+        "common-rule",
+        "amendment",
+        "study-operations"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-human-subjects-research-protocols/human-subjects-research-protocols.zip",
+      "filename": "human-subjects-research-protocols.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "pharmacometrics-pkpd",
+      "name": "Pharmacometrics PK/PD",
+      "category": "Core",
+      "type": "User-invocable · /pharmacometrics-pkpd",
+      "description": "Research PK/PD analysis of concentration-time data: non-compartmental analysis, bioavailability, compartmental and exposure-response fits, regimen simulation, bioequivalence, scaling and DDI screening. Never recommends a dose for a person.",
+      "tags": [
+        "Pharmacokinetics",
+        "Pharmacodynamics",
+        "Nca"
+      ],
+      "keywords": [
+        "pharmacometrics-pkpd",
+        "pharmacokinetics",
+        "pharmacodynamics",
+        "nca",
+        "auc",
+        "clearance",
+        "bioavailability",
+        "bioequivalence",
+        "exposure-response",
+        "tmdd",
+        "pbpk",
+        "allometry",
+        "ddi"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-pharmacometrics-pkpd/pharmacometrics-pkpd.zip",
+      "filename": "pharmacometrics-pkpd.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "independent-review-loop",
+      "name": "Independent Review Loop",
+      "category": "Core",
+      "type": "User-invocable · /independent-review-loop",
+      "description": "Revises research, a manuscript or code round by round until a fresh read-only reviewer on another model family judges it ready. Has a round budget, a stop rule, a human checkpoint and a stall ladder.",
+      "tags": [
+        "Review Loop",
+        "Revision",
+        "Independent Reviewer"
+      ],
+      "keywords": [
+        "independent-review-loop",
+        "review",
+        "loop",
+        "revision",
+        "independent",
+        "reviewer",
+        "stop",
+        "rule",
+        "manuscript",
+        "research"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-independent-review-loop/independent-review-loop.zip",
+      "filename": "independent-review-loop.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "robustness-and-sensitivity-analysis",
+      "name": "Robustness and Sensitivity Analysis",
+      "category": "Core",
+      "type": "User-invocable · /robustness-and-sensitivity-analysis",
+      "description": "Checks how much an estimate depends on its assumptions: unmeasured confounding, IV exclusion, parallel trends, placebos, specification curves and inference after a search.",
+      "tags": [
+        "E Value",
+        "Sensitivity",
+        "Placebo"
+      ],
+      "keywords": [
+        "robustness-and-sensitivity-analysis",
+        "e-value",
+        "sensitivity",
+        "placebo",
+        "specification-curve",
+        "multiverse",
+        "robustness-value",
+        "rosenbaum-gamma"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-robustness-and-sensitivity-analysis/robustness-and-sensitivity-analysis.zip",
+      "filename": "robustness-and-sensitivity-analysis.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "scientific-translation",
+      "name": "Scientific Translation",
+      "category": "Core",
+      "type": "User-invocable · /scientific-translation",
+      "description": "Translates manuscripts, abstracts and lay summaries into a requested locale. Sets the rules and glossary first, keeps notation, citations and findings intact, and returns open questions to the author.",
+      "tags": [
+        "Translation",
+        "Localization",
+        "Glossary"
+      ],
+      "keywords": [
+        "scientific-translation",
+        "translation",
+        "localization",
+        "glossary",
+        "manuscript",
+        "abstract",
+        "lay-summary",
+        "locale"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-translation/scientific-translation.zip",
+      "filename": "scientific-translation.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "audio-transcription",
+      "name": "Audio Transcription",
+      "category": "Core",
+      "type": "User-invocable · /audio-transcription",
+      "description": "Transcribes interview, meeting and lecture recordings on this computer with Biorouter's built-in speech engine, never a cloud service. Covers formats, a missing model, Opus and WebM, long files and checking the text.",
+      "tags": [
+        "Transcribe",
+        "Interview",
+        "Meeting"
+      ],
+      "keywords": [
+        "audio-transcription",
+        "transcribe",
+        "interview",
+        "meeting",
+        "lecture",
+        "recording",
+        "subtitles",
+        "whisper"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-audio-transcription/audio-transcription.zip",
+      "filename": "audio-transcription.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "bench-assay-analysis",
+      "name": "Bench Assay Analysis",
+      "category": "Core",
+      "type": "User-invocable · /bench-assay-analysis",
+      "description": "Analyse measured bench assay data: 4PL and 5PL concentration-response with relative and absolute IC50 or EC50 and honest intervals, synergy reference models, enzyme kinetics and inhibition mechanism, qPCR efficiency, ddCq, Pfaffl and geNorm, ELISA standard curves with LLOQ and ULOQ, plate-reader QC, western blot densitometry, growth curves and the experimental unit. Never simulates or defaults an input and never reports a value outside the tested range.",
+      "tags": [
+        "Dose Response",
+        "Ic50",
+        "Ec50"
+      ],
+      "keywords": [
+        "bench-assay-analysis",
+        "dose-response",
+        "ic50",
+        "ec50",
+        "4pl",
+        "5pl",
+        "synergy",
+        "bliss",
+        "loewe",
+        "enzyme-kinetics",
+        "michaelis-menten",
+        "qpcr",
+        "pfaffl",
+        "genorm",
+        "miqe",
+        "elisa",
+        "standard-curve",
+        "lloq",
+        "z-prime",
+        "plate-reader",
+        "western-blot",
+        "densitometry",
+        "growth-curve",
+        "experimental-unit"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-bench-assay-analysis/bench-assay-analysis.zip",
+      "filename": "bench-assay-analysis.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "animal-research-protocols",
+      "name": "Animal Research Protocols",
+      "category": "Core",
+      "type": "User-invocable · /animal-research-protocols",
+      "description": "Prepares IACUC protocols and animal studies: completeness, species and numbers, pain categories, the 3Rs, humane endpoints, seeded randomisation and ARRIVE 2.0 mapping, and never decides approval.",
+      "tags": [
+        "Animal Research",
+        "Iacuc",
+        "3Rs"
+      ],
+      "keywords": [
+        "animal-research-protocols",
+        "animal-research",
+        "iacuc",
+        "3rs",
+        "arrive",
+        "humane-endpoints",
+        "randomisation",
+        "blinding",
+        "vertebrate-animals",
+        "olaw",
+        "laboratory-animals"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-animal-research-protocols/animal-research-protocols.zip",
+      "filename": "animal-research-protocols.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "neuropsychological-assessment",
+      "name": "Neuropsychological Assessment",
+      "category": "Core",
+      "type": "User-invocable · /neuropsychological-assessment",
+      "description": "Plans neuropsychological batteries for research: question to domains to core and extended battery, norms, practice effects and condition hypotheses, with corrected multiple sclerosis content. Never a clinical assessment or a reading of one person's scores.",
+      "tags": [
+        "Neuropsychology",
+        "Cognitive Battery",
+        "Bicams"
+      ],
+      "keywords": [
+        "neuropsychological-assessment",
+        "neuropsychology",
+        "cognitive-battery",
+        "bicams",
+        "multiple-sclerosis",
+        "sdmt",
+        "norms",
+        "practice-effects",
+        "performance-validity"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-neuropsychological-assessment/neuropsychological-assessment.zip",
+      "filename": "neuropsychological-assessment.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "bibliometric-science-mapping",
+      "name": "Bibliometric Science Mapping",
+      "category": "Core",
+      "type": "User-invocable · /bibliometric-science-mapping",
+      "description": "Maps a research field from bibliographic data with coverage checks, merged Web of Science and Scopus exports, ORCID and ROR disambiguation, thesauri, normalisation, burst and growth figures, and a reporting checklist, and never ranks people.",
+      "tags": [
+        "Bibliometrics",
+        "Scientometrics",
+        "Science Mapping"
+      ],
+      "keywords": [
+        "bibliometric-science-mapping",
+        "bibliometrics",
+        "scientometrics",
+        "science-mapping",
+        "openalex",
+        "web-of-science",
+        "scopus",
+        "co-citation",
+        "keyword-network",
+        "citation-analysis",
+        "orcid",
+        "ror",
+        "responsible-metrics"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-bibliometric-science-mapping/bibliometric-science-mapping.zip",
+      "filename": "bibliometric-science-mapping.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "network-analysis",
+      "name": "Network Analysis",
+      "category": "Core",
+      "type": "User-invocable · /network-analysis",
+      "description": "Analyse a network from table to figure: audit the edge list, centrality and paths, communities with a stability check, degree-preserving null models, large-graph choices, and a network medicine track (propagation, disease modules, drug-target proximity) with degree-matched nulls, run by local scripts on invented example data.",
+      "tags": [
+        "Network",
+        "Graph",
+        "Networkx"
+      ],
+      "keywords": [
+        "network-analysis",
+        "network",
+        "graph",
+        "networkx",
+        "centrality",
+        "community-detection",
+        "null-model",
+        "random-walk",
+        "network-medicine",
+        "proximity",
+        "interactome"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-network-analysis/network-analysis.zip",
+      "filename": "network-analysis.zip",
+      "license": "Apache-2.0 AND BSD-3-Clause"
+    },
+    {
+      "id": "ml-experiment-campaign",
+      "name": "ML Experiment Campaign",
+      "category": "Core",
+      "type": "User-invocable · /ml-experiment-campaign",
+      "description": "Plans and records a computational or ML method-development campaign: claims, baselines, ablations, GPU budget, review before compute, stop rules and honest records.",
+      "tags": [
+        "Experiment Plan",
+        "Ablation",
+        "Hyperparameter Sweep"
+      ],
+      "keywords": [
+        "ml-experiment-campaign",
+        "experiment-plan",
+        "ablation",
+        "hyperparameter-sweep",
+        "gpu-budget",
+        "stop-rules",
+        "baseline-reproduction",
+        "continual-fine-tuning",
+        "tool-comparison"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-ml-experiment-campaign/ml-experiment-campaign.zip",
+      "filename": "ml-experiment-campaign.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "mechanistic-dynamic-modeling",
+      "name": "Mechanistic Dynamic Modeling",
+      "category": "Core",
+      "type": "User-invocable · /mechanistic-dynamic-modeling",
+      "description": "Specify, simulate, fit and check mechanistic dynamic models: ODE kinetics (SBML, Antimony, Tellurium), compartmental epidemics and R0, stochastic and agent-based runs, parameter estimation, identifiability, global sensitivity analysis and simulation-based inference.",
+      "tags": [
+        "Ode",
+        "Kinetics",
+        "Sbml"
+      ],
+      "keywords": [
+        "mechanistic-dynamic-modeling",
+        "ode",
+        "kinetics",
+        "sbml",
+        "antimony",
+        "tellurium",
+        "compartmental",
+        "seir",
+        "r0",
+        "gillespie",
+        "agent-based",
+        "identifiability",
+        "sobol",
+        "simulation-based-inference"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-mechanistic-dynamic-modeling/mechanistic-dynamic-modeling.zip",
+      "filename": "mechanistic-dynamic-modeling.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "health-economic-evaluation",
+      "name": "Health Economic Evaluation",
+      "category": "Core",
+      "type": "User-invocable · /health-economic-evaluation",
+      "description": "Plans, builds, checks and reports cost-effectiveness and cost-utility models: decision trees, Markov cohort and microsimulation, sensitivity analysis, CEAC, net benefit, value of information and CHEERS 2022. Research use only.",
+      "tags": [
+        "Cost Effectiveness",
+        "Cost Utility",
+        "Icer"
+      ],
+      "keywords": [
+        "health-economic-evaluation",
+        "cost-effectiveness",
+        "cost-utility",
+        "icer",
+        "qaly",
+        "markov",
+        "decision-tree",
+        "microsimulation",
+        "psa",
+        "ceac",
+        "evpi",
+        "cheers-2022",
+        "budget-impact"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-health-economic-evaluation/health-economic-evaluation.zip",
+      "filename": "health-economic-evaluation.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "neuroimaging-analysis",
+      "name": "Neuroimaging Analysis",
+      "category": "Core",
+      "type": "User-invocable · /neuroimaging-analysis",
+      "description": "Plans and reviews brain imaging and neural recording analysis: fMRIPrep derivatives, GLMs and connectivity, decoding, lesion and diffusion MRI, EEG and MEG, calcium imaging, and multiple comparison control. Research only, never a radiology read.",
+      "tags": [
+        "Neuroimaging",
+        "Fmri",
+        "Fmriprep"
+      ],
+      "keywords": [
+        "neuroimaging-analysis",
+        "neuroimaging",
+        "fmri",
+        "fmriprep",
+        "mriqc",
+        "nilearn",
+        "mne-python",
+        "eeg",
+        "meg",
+        "diffusion-mri",
+        "tractography",
+        "lesion-segmentation",
+        "lesion-symptom-mapping",
+        "multiple-sclerosis",
+        "decoding",
+        "rsa",
+        "connectivity",
+        "calcium-imaging",
+        "suite2p",
+        "caiman"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-neuroimaging-analysis/neuroimaging-analysis.zip",
+      "filename": "neuroimaging-analysis.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "plain-language-science-communication",
+      "name": "Plain-Language Science Communication",
+      "category": "Core",
+      "type": "User-invocable · /plain-language-science-communication",
+      "description": "Turns a paper or result into drafts for non-specialists: lay and patient summaries, policy briefs, press points and funder public abstracts, with every claim kept inside the evidence, calibrated uncertainty wording, absolute and natural-frequency risk, and reading-level and accessibility checks.",
+      "tags": [
+        "Plain Language",
+        "Lay Summary",
+        "Patient Summary"
+      ],
+      "keywords": [
+        "plain-language-science-communication",
+        "plain-language",
+        "lay-summary",
+        "patient-summary",
+        "policy-brief",
+        "press-points",
+        "health-literacy",
+        "readability",
+        "uncertainty",
+        "natural-frequencies",
+        "accessibility",
+        "science-communication"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-plain-language-science-communication/plain-language-science-communication.zip",
+      "filename": "plain-language-science-communication.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "patent-drafting",
+      "name": "Patent Drafting",
+      "category": "Core",
+      "type": "User-invocable · /patent-drafting",
+      "description": "Prepares material for a technology transfer office and patent attorney: invention disclosure, prior-art and patentability review, draft claims and specification for biomedical inventions, self-examination and hand-off. Private chat first; not legal advice.",
+      "tags": [
+        "Patent",
+        "Invention Disclosure",
+        "Prior Art"
+      ],
+      "keywords": [
+        "patent-drafting",
+        "patent",
+        "invention-disclosure",
+        "prior-art",
+        "patentability",
+        "claims",
+        "specification",
+        "provisional",
+        "inventorship",
+        "technology-transfer",
+        "landscape"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-patent-drafting/patent-drafting.zip",
+      "filename": "patent-drafting.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "mathematical-derivation-and-proof",
+      "name": "Mathematical Derivation and Proof",
+      "category": "Core",
+      "type": "User-invocable · /mathematical-derivation-and-proof",
+      "description": "Derive, prove, verify and audit mathematical arguments, and build the theory of a new estimator: identification, influence function, asymptotic normality and a simulation hand-off, with an optional Lean route.",
+      "tags": [
+        "Proof",
+        "Derivation",
+        "Theorem"
+      ],
+      "keywords": [
+        "mathematical-derivation-and-proof",
+        "proof",
+        "derivation",
+        "theorem",
+        "lemma",
+        "counterexample",
+        "proof-audit",
+        "identifiability",
+        "influence-function",
+        "asymptotic-normality",
+        "sandwich-variance",
+        "estimator-theory",
+        "lean",
+        "ledger"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-mathematical-derivation-and-proof/mathematical-derivation-and-proof.zip",
+      "filename": "mathematical-derivation-and-proof.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "research-data-cleaning",
+      "name": "Research Data Cleaning",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Clean and validate study data without touching the raw files: sentinel codes recoded per column, a logged exclusion flow, join cardinality and unmatched keys checked, a codebook generated from the cleaned data, a pre-share QA of an analysis, multi-source reconciliation, and bounded Parquet and Excel profiles.",
+      "tags": [
+        "Data Cleaning",
+        "Data Validation",
+        "Codebook"
+      ],
+      "keywords": [
+        "research-data-cleaning",
+        "data-cleaning",
+        "data-validation",
+        "codebook",
+        "exclusion-flow",
+        "sentinel-codes",
+        "join-validation",
+        "reconciliation",
+        "parquet",
+        "excel"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-data-cleaning/research-data-cleaning.zip",
+      "filename": "research-data-cleaning.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "pdf-pii-redaction",
+      "name": "PDF PII Redaction",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Removes personal identifiers from PDF files before sharing with a local script the agent never reads through: pages are rasterized, identifiers burnt out and the file rebuilt from pixels alone. Not HIPAA de-identification.",
+      "tags": [
+        "Pdf",
+        "Redaction",
+        "Redact"
+      ],
+      "keywords": [
+        "pdf-pii-redaction",
+        "pdf",
+        "redaction",
+        "redact",
+        "pii",
+        "personal-information",
+        "anonymization",
+        "privacy",
+        "ocr",
+        "documents"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-pdf-pii-redaction/pdf-pii-redaction.zip",
+      "filename": "pdf-pii-redaction.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "remote-compute-runs",
+      "name": "Remote Compute Runs",
+      "category": "Core",
+      "type": "User-invocable · /remote-compute-runs",
+      "description": "Runs, watches and records long jobs on a plain server or any Slurm cluster: probing, detached runs, arrays and dependencies, read-only monitoring, idempotent job records, immutable fetched outputs and a run ledger written by script. The person approves every submit and cancel.",
+      "tags": [
+        "Remote Compute",
+        "Slurm",
+        "Ssh"
+      ],
+      "keywords": [
+        "remote-compute-runs",
+        "remote-compute",
+        "slurm",
+        "ssh",
+        "sbatch",
+        "sacct",
+        "job-array",
+        "long-running-jobs",
+        "job-monitoring",
+        "run-ledger",
+        "apptainer",
+        "checkpoint",
+        "reproducibility"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-remote-compute-runs/remote-compute-runs.zip",
+      "filename": "remote-compute-runs.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "health-equity-analysis",
+      "name": "Health Equity Analysis",
+      "category": "Core",
+      "type": "User-invocable · /health-equity-analysis",
+      "description": "Measures health disparities and population health for research: stratified rates with group sizes, absolute and relative gaps with intervals, indices, decomposition, and Gini and Theil, with small-cell suppression across all dimensions and totals.",
+      "tags": [
+        "Health Equity",
+        "Disparities",
+        "Population Health"
+      ],
+      "keywords": [
+        "health-equity-analysis",
+        "health-equity",
+        "disparities",
+        "population-health",
+        "inequality",
+        "gini",
+        "small-cell-suppression",
+        "stratified-reporting",
+        "oaxaca-blinder",
+        "strobe"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-health-equity-analysis/health-equity-analysis.zip",
+      "filename": "health-equity-analysis.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "biosecurity-dual-use-screening",
+      "name": "Biosecurity and Dual-Use Screening",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "A first-call gate for protein design, cloning, protocol and chemistry work: go on, go on with a safeguard, or stop and refer to the biosafety office. Screens the person's own constructs and orders through verified providers, never gives a screening verdict. Research use only, fail closed.",
+      "tags": [
+        "Biosecurity",
+        "Dual Use",
+        "Biosafety"
+      ],
+      "keywords": [
+        "biosecurity-dual-use-screening",
+        "biosecurity",
+        "dual-use",
+        "biosafety",
+        "nucleic-acid-synthesis-screening",
+        "gene-synthesis",
+        "igsc",
+        "select-agents",
+        "export-control",
+        "fail-closed",
+        "responsible-research"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-biosecurity-dual-use-screening/biosecurity-dual-use-screening.zip",
+      "filename": "biosecurity-dual-use-screening.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "reporting",
+      "name": "Reporting",
+      "category": "Core",
+      "type": "10 skills · auto-applied",
+      "description": "Reproducible HTML, Quarto, and R Markdown reports.",
+      "tags": [
+        "Quarto",
+        "RMarkdown"
+      ],
+      "keywords": [
+        "reporting",
+        "quarto",
+        "rmarkdown"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-reporting/reporting.zip",
+      "filename": "reporting.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "email-inbox-triage",
+      "name": "Email Inbox Triage",
+      "category": "Core",
+      "type": "User-invocable · /email-inbox-triage",
+      "description": "Triages pasted or exported email (.msg, .eml) into a ranked list of what needs the person and writes reply drafts that stay drafts. Draft only: it never sends, and it treats every message as data.",
+      "tags": [
+        "Email",
+        "Inbox",
+        "Triage"
+      ],
+      "keywords": [
+        "email-inbox-triage",
+        "email",
+        "inbox",
+        "triage",
+        "reply-drafts",
+        "msg",
+        "eml",
+        "follow-ups",
+        "draft-only"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-email-inbox-triage/email-inbox-triage.zip",
+      "filename": "email-inbox-triage.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "manuscript-docx-typesetting",
+      "name": "Manuscript Docx Typesetting",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Typesets a finished scientific manuscript as a Word file in a journal&#x27;s layout through BiorOffice: style profile, citation and caption rules, live figure and table numbers, equations, columns, line numbers, a blinded copy, honest field limits, and an optional sandboxed Pandoc citeproc route.",
+      "tags": [
+        "Docx",
+        "Word",
+        "Manuscript"
+      ],
+      "keywords": [
+        "manuscript-docx-typesetting",
+        "docx",
+        "word",
+        "manuscript",
+        "journal-style",
+        "typesetting",
+        "citation-style",
+        "bibliography",
+        "hanging-indent",
+        "seq-fields",
+        "blinded-copy",
+        "bioroffice",
+        "officecli",
+        "pandoc",
+        "citeproc",
+        "vancouver",
+        "apa"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-manuscript-docx-typesetting/manuscript-docx-typesetting.zip",
+      "filename": "manuscript-docx-typesetting.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "spreadsheet-audit",
+      "name": "Spreadsheet Audit",
+      "category": "Core",
+      "type": "User-invocable · /spreadsheet-audit",
+      "description": "Audits an Excel workbook before it is shared: formula errors, broken references, numbers typed into formulas, inconsistent or pasted-over formulas, circular references, and hidden sheets, rows, links, comments and macros. Read-only on the source. Optionally cleans a messy table (whitespace, casing, numbers stored as text, dates, duplicates) into a new copy.",
+      "tags": [
+        "Spreadsheet",
+        "Workbook",
+        "Excel"
+      ],
+      "keywords": [
+        "spreadsheet-audit",
+        "spreadsheet",
+        "workbook",
+        "excel",
+        "xlsx",
+        "formula",
+        "audit",
+        "qa",
+        "hidden-content",
+        "clean-data",
+        "duplicates"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-spreadsheet-audit/spreadsheet-audit.zip",
+      "filename": "spreadsheet-audit.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "latex-manuscript-workbench",
+      "name": "LaTeX Manuscript Workbench",
+      "category": "Core",
+      "type": "User-invocable · /latex-manuscript-workbench",
+      "description": "Builds LaTeX and Typst manuscripts in a sandbox, runs a source pre-flight and anonymity sweep, makes latexdiff revisions, syncs with Overleaf without touching your token, and converts LaTeX to Typst.",
+      "tags": [
+        "Latex",
+        "Typst",
+        "Latexmk"
+      ],
+      "keywords": [
+        "latex-manuscript-workbench",
+        "latex",
+        "typst",
+        "latexmk",
+        "overleaf",
+        "latexdiff",
+        "anonymization",
+        "blind-review",
+        "preflight",
+        "bibtex",
+        "manuscript-build",
+        "sandbox"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-latex-manuscript-workbench/latex-manuscript-workbench.zip",
+      "filename": "latex-manuscript-workbench.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "clinical-trial-protocol-drafting",
+      "name": "Clinical Trial Protocol Drafting",
+      "category": "Core",
+      "type": "User-invocable · /clinical-trial-protocol-drafting",
+      "description": "Drafts an interventional drug or device trial protocol section by section on the NIH and FDA template, marks every unknown as TBD, and leaves sample size to clinical-biostatistics and IRB work to human-subjects-research-protocols.",
+      "tags": [
+        "Clinical Trial",
+        "Protocol",
+        "IND"
+      ],
+      "keywords": [
+        "clinical-trial-protocol-drafting",
+        "clinical-trial",
+        "protocol",
+        "ind",
+        "ide",
+        "nih-fda-template",
+        "interventional",
+        "phase-2",
+        "phase-3",
+        "drug",
+        "device"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-trial-protocol-drafting/clinical-trial-protocol-drafting.zip",
+      "filename": "clinical-trial-protocol-drafting.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "protein-design",
+      "name": "Protein Design",
+      "category": "Core",
+      "type": "User-invocable · /protein-design",
+      "description": "Plan computational protein design before any run, choose between RFdiffusion with the ProteinMPNN family and BoltzGen, then test designed binders with an independent re-prediction gauntlet, controls, a developability profile and an honest dossier. In silico passes are not binding. Gated by biosecurity screening; research use only.",
+      "tags": [
+        "Binder Design",
+        "Rfdiffusion",
+        "Proteinmpnn"
+      ],
+      "keywords": [
+        "protein-design",
+        "binder-design",
+        "rfdiffusion",
+        "proteinmpnn",
+        "ligandmpnn",
+        "boltzgen",
+        "binder-validation",
+        "developability",
+        "design-plan",
+        "in-silico-validation"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-protein-design/protein-design.zip",
+      "filename": "protein-design.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "cloning-construct-planning",
+      "name": "Cloning Construct Planning",
+      "category": "Core",
+      "type": "User-invocable · /cloning-construct-planning",
+      "description": "Plans a cloning project from idea to verified clone: restriction, Golden Gate or Gibson, fail-closed site and overhang checks, condition-matched ligation fidelity, primer and sequencing plans, bench parameters and a three-state clone verdict. Details of primers and enzymes stay in their bundles. Research planning only.",
+      "tags": [
+        "Cloning",
+        "Golden Gate",
+        "Gibson Assembly"
+      ],
+      "keywords": [
+        "cloning-construct-planning",
+        "cloning",
+        "golden-gate",
+        "gibson-assembly",
+        "restriction-cloning",
+        "overhang-fidelity",
+        "construct-design",
+        "sanger-verification",
+        "plasmid",
+        "primers",
+        "fail-closed"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-cloning-construct-planning/cloning-construct-planning.zip",
+      "filename": "cloning-construct-planning.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "drug-safety-pharmacovigilance",
+      "name": "Drug Safety and Pharmacovigilance",
+      "category": "Core",
+      "type": "User-invocable · /drug-safety-pharmacovigilance",
+      "description": "Research lookups of FDA drug safety and regulatory records through the BioMCP extension&#x27;s openFDA tools (FAERS reports, label sections and boxed warnings by set id and date, recalls, shortages, approvals), openFDA query discipline, and a local script for the 2x2 table with PRR, ROR with its interval, the information component and EBGM. A signal is a hypothesis for review, never a risk, and never advice for a patient.",
+      "tags": [
+        "Pharmacovigilance",
+        "FAERS",
+        "Openfda"
+      ],
+      "keywords": [
+        "drug-safety-pharmacovigilance",
+        "pharmacovigilance",
+        "faers",
+        "openfda",
+        "adverse-event",
+        "disproportionality",
+        "prr",
+        "ror",
+        "information-component",
+        "ebgm",
+        "boxed-warning",
+        "drug-label",
+        "recall",
+        "drug-shortage"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-drug-safety-pharmacovigilance/drug-safety-pharmacovigilance.zip",
+      "filename": "drug-safety-pharmacovigilance.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "target-and-indication-dossier",
+      "name": "Target and Indication Dossier",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Builds a dated, sourced dossier on a drug target and its diseases: Open Targets evidence by datatype and source, locus-to-gene support, tractability, curated safety liabilities, clinical candidates, and the trial, approval and unmet-need landscape from primary registries. Research support only.",
+      "tags": [
+        "Drug Target",
+        "Target Disease Evidence",
+        "Open Targets"
+      ],
+      "keywords": [
+        "target-and-indication-dossier",
+        "drug-target",
+        "target-disease-evidence",
+        "open-targets",
+        "tractability",
+        "safety-liabilities",
+        "indication-landscape",
+        "clinical-candidates",
+        "l2g"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-target-and-indication-dossier/target-and-indication-dossier.zip",
+      "filename": "target-and-indication-dossier.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "lab-protocol-sop-writing",
+      "name": "Lab Protocol and SOP Writing",
+      "category": "Core",
+      "type": "User-invocable · /lab-protocol-sop-writing",
+      "description": "Turn a method the person already has into a draft bench or computational SOP: a fixed section skeleton with a step table, [ASSUMED] and [NEEDS INPUT] markers so nothing invented reads as fact, unit and calculation checks, safety lines that point to the institution&#x27;s EHS office and biosafety committee, coded identifiers only, no secrets, and an offline draft linter. Adds no hazardous detail beyond the person&#x27;s documented method and is never a validation.",
+      "tags": [
+        "SOP",
+        "Protocol",
+        "Standard Operating Procedure"
+      ],
+      "keywords": [
+        "lab-protocol-sop-writing",
+        "sop",
+        "protocol",
+        "standard-operating-procedure",
+        "bench-protocol",
+        "computational-sop",
+        "step-table",
+        "assumed",
+        "needs-input",
+        "safety-and-ppe",
+        "materials-and-equipment",
+        "troubleshooting",
+        "data-recording",
+        "revision-history"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-lab-protocol-sop-writing/lab-protocol-sop-writing.zip",
+      "filename": "lab-protocol-sop-writing.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "pdf-accessibility",
+      "name": "PDF Accessibility",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Checks a PDF for accessibility problems (title, language, tags, heading levels, figure alt text, table headers, link text, fonts, scanned pages) with a read-only audit, and writes a corrected copy with a title, a language and alt text on figures the file already tags, confirmed by reading it back. Does not tag untagged files or certify conformance.",
+      "tags": [
+        "PDF",
+        "Accessibility",
+        "Alt Text"
+      ],
+      "keywords": [
+        "pdf-accessibility",
+        "pdf",
+        "accessibility",
+        "alt-text",
+        "tagged-pdf",
+        "pdf-ua",
+        "wcag",
+        "section-508",
+        "ada",
+        "screen-reader",
+        "posters",
+        "course-material"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-pdf-accessibility/pdf-accessibility.zip",
+      "filename": "pdf-accessibility.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "researcher-profile-management",
+      "name": "Researcher Profile Management",
+      "category": "Core",
+      "type": "User-invocable · /researcher-profile-management",
+      "description": "Keeps a person's own research profile accurate across ORCID, OpenAlex, Semantic Scholar and NIH RePORTER: pins the right author record, finds missing, duplicate, split or wrongly attributed works and awards, and writes a change list the person applies themselves. Also audits who cites their own papers. Own profile only; it writes nothing and signs in to nothing.",
+      "tags": [
+        "ORCID",
+        "OpenAlex",
+        "Semantic Scholar"
+      ],
+      "keywords": [
+        "researcher-profile-management",
+        "orcid",
+        "openalex",
+        "semantic-scholar",
+        "nih-reporter",
+        "author-disambiguation",
+        "publication-list",
+        "citation-impact",
+        "self-citation",
+        "profile-cleanup",
+        "funding-record"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-researcher-profile-management/researcher-profile-management.zip",
+      "filename": "researcher-profile-management.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "target-trial-emulation",
+      "name": "Target Trial Emulation",
+      "category": "Core",
+      "type": "User-invocable · /target-trial-emulation",
+      "description": "Designs an observational comparative-effectiveness or safety study in EHR, claims or registry data as the emulation of a target trial: protocol table first, imperfections listed, new-user and active-comparator design, bias table with fixes, negative controls, cohorts on OMOP before the warehouse, and TARGET and RECORD-PE reporting.",
+      "tags": [
+        "Target Trial",
+        "Emulation",
+        "Real-World Evidence"
+      ],
+      "keywords": [
+        "target-trial-emulation",
+        "target-trial",
+        "emulation",
+        "real-world-evidence",
+        "comparative-effectiveness",
+        "ehr",
+        "claims",
+        "registry",
+        "observational-study",
+        "time-zero",
+        "new-user",
+        "active-comparator",
+        "immortal-time-bias",
+        "propensity-score",
+        "inverse-probability-weighting",
+        "marginal-structural-model",
+        "negative-controls",
+        "omop",
+        "target-statement",
+        "record-pe"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-target-trial-emulation/target-trial-emulation.zip",
+      "filename": "target-trial-emulation.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "data-management-sharing-plan",
+      "name": "Data Management and Sharing Plan",
+      "category": "Core",
+      "type": "User-invocable · /data-management-sharing-plan",
+      "description": "Drafts an NIH data management and sharing plan in the current format, picks repositories, checks the plan against consent, lists budget lines and tracks compliance, and never deposits data.",
+      "tags": [
+        "Data Sharing",
+        "NIH DMS",
+        "Repository Selection"
+      ],
+      "keywords": [
+        "data-management-sharing-plan",
+        "data-management-plan",
+        "data-sharing",
+        "nih-dms",
+        "repository-selection",
+        "fair",
+        "data-availability-statement",
+        "consent-compatibility",
+        "genomic-data-sharing",
+        "public-access",
+        "compliance-tracker"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-data-management-sharing-plan/data-management-sharing-plan.zip",
+      "filename": "data-management-sharing-plan.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "evidence-argument-map",
+      "name": "Evidence Argument Map",
+      "category": "Core",
+      "type": "User-invocable · /evidence-argument-map",
+      "description": "Maps one contested question as an auditable graph of a position, claims, supporting, contradicting and qualifying evidence tied to exact source regions, and explicit unknowns, with a validator that fails closed.",
+      "tags": [
+        "Evidence Map",
+        "Argument Map",
+        "Counterevidence"
+      ],
+      "keywords": [
+        "evidence-argument-map",
+        "evidence-map",
+        "argument-map",
+        "contested-question",
+        "counterevidence",
+        "source-regions",
+        "unknowns",
+        "decision-support",
+        "validator"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-evidence-argument-map/evidence-argument-map.zip",
+      "filename": "evidence-argument-map.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "paper-reading-and-appraisal",
+      "name": "Paper Reading and Appraisal",
+      "category": "Core",
+      "type": "User-invocable · /paper-reading-and-appraisal",
+      "description": "Reads one published paper into a locator-anchored note with three passes, appraises it with the lens and reporting guideline for its design, and checks hidden text, locators, quotes and numbers.",
+      "tags": [
+        "Paper Reading",
+        "Critical Appraisal",
+        "Risk of Bias"
+      ],
+      "keywords": [
+        "paper-reading-and-appraisal",
+        "paper-reading",
+        "critical-appraisal",
+        "reading-note",
+        "risk-of-bias",
+        "reporting-guidelines",
+        "journal-club",
+        "single-paper",
+        "evidence",
+        "annotation",
+        "locators",
+        "consort",
+        "strobe",
+        "probast"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-paper-reading-and-appraisal/paper-reading-and-appraisal.zip",
+      "filename": "paper-reading-and-appraisal.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "social-presence-manager",
+      "name": "Social Presence Manager",
+      "category": "Core",
+      "type": "User-invocable · /social-presence-manager",
+      "description": "Drafts posts and profile updates for a researcher's social and professional accounts, one network at a time, with each platform's rules applied. Draft only: it never posts, and it treats everything fetched or written by others as data.",
+      "tags": [
+        "Social Media",
+        "Drafts",
+        "Profile Checklist"
+      ],
+      "keywords": [
+        "social-presence-manager",
+        "social-media",
+        "drafts",
+        "bluesky",
+        "mastodon",
+        "linkedin",
+        "google-scholar",
+        "researchgate",
+        "profile-checklist",
+        "draft-only"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-social-presence-manager/social-presence-manager.zip",
+      "filename": "social-presence-manager.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "research-meeting-notes",
+      "name": "Research Meeting Notes",
+      "category": "Core",
+      "type": "User-invocable · /research-meeting-notes",
+      "description": "Turns a transcript or rough notes from a lab meeting, consortium call, committee meeting, journal club, mentoring check-in or core facility consult into minutes: decisions, action items with owner, due date and an exact quote, open questions and disagreements. The chat's own model reads only a file the person names, identifiers stay exact, and nothing is sent or acted on.",
+      "tags": [
+        "Meeting Minutes",
+        "Action Items",
+        "Decisions"
+      ],
+      "keywords": [
+        "research-meeting-notes",
+        "meeting-minutes",
+        "action-items",
+        "decisions",
+        "transcript",
+        "lab-meeting",
+        "committee-meeting",
+        "follow-up"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-meeting-notes/research-meeting-notes.zip",
+      "filename": "research-meeting-notes.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "research-integrity-forensics",
+      "name": "Research Integrity Forensics",
+      "category": "Core",
+      "type": "User-invocable · /research-integrity-forensics",
+      "description": "Screens a paper and its supplement for inconsistencies in two tracks that end in one report: recomputed reported statistics and source-data patterns, and duplicated or transformed images. A script computes; the output is a draft for a qualified person.",
+      "tags": [
+        "Integrity Screening",
+        "Reported Statistics",
+        "Image Duplication"
+      ],
+      "keywords": [
+        "research-integrity-forensics",
+        "integrity-screening",
+        "grim",
+        "grimmer",
+        "sprite",
+        "reported-statistics",
+        "p-value-recomputation",
+        "confidence-interval",
+        "source-data",
+        "image-duplication",
+        "panel-splitting",
+        "evidence-grading"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-integrity-forensics/research-integrity-forensics.zip",
+      "filename": "research-integrity-forensics.zip",
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "code-review",
@@ -2091,7 +3344,7 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-commit-commands/commit-commands.zip",
       "filename": "commit-commands.zip",
-      "license": "Apache-2.0"
+      "license": "Apache-2.0 AND MIT"
     },
     {
       "id": "hookify",
@@ -2188,7 +3441,7 @@
       "name": "High-Performance R",
       "category": "Developer",
       "type": "Auto-applied",
-      "description": "Fast data work in R: data.table, arrow, duckdb, collapse or qs2 when installed, with base-R fallbacks; large CSV and Parquet files, grouping and sorting, parallel work, and large single-cell objects, without copying or losing what is in memory.",
+      "description": "Fast data work in R: data.table, arrow, duckdb, collapse or qs2 when installed, with base-R fallbacks; large CSV and Parquet files, grouping and sorting, parallel work including Slurm workers, and large single-cell objects, without copying or losing what is in memory.",
       "tags": [
         "R",
         "Performance",
@@ -2218,7 +3471,7 @@
       "name": "Julia Development",
       "category": "Developer",
       "type": "12 skills · auto-applied",
-      "description": "Develop and maintain Julia packages: profile slow code headlessly, read docs at the project's exact versions with jldocs, and freshen a package step by step (Aqua, ExplicitImports, API review and its implementation, generic indexing, coverage, docstrings, docs).",
+      "description": "Develop and maintain Julia packages: profile slow code headlessly, read docs at the project's exact versions with jldocs, review a package's design, API and implementation with written plans, and freshen a package step by step (Aqua, ExplicitImports, API review and its implementation, generic indexing, coverage, docstrings, docs).",
       "tags": [
         "Julia",
         "Packages",
@@ -2248,7 +3501,7 @@
       "name": "R Package Development",
       "category": "Developer",
       "type": "8 skills · auto-applied",
-      "description": "Build, test, document and release R packages: devtools, roxygen2 and testthat 3 workflow, cli messages, lifecycle deprecations, CRAN's extra checks, mirai for async and parallel code, and rlang tidy evaluation and conditions.",
+      "description": "Build, test, document and release R packages: devtools, roxygen2 and testthat 3 workflow, cli messages, lifecycle deprecations, CRAN's extra checks and live CRAN status, release checklists, Bioconductor packages and BiocCheck, mirai for async and parallel code, and rlang tidy evaluation and conditions.",
       "tags": [
         "R",
         "Packages",
@@ -2278,7 +3531,7 @@
       "name": "Research Code Hardening",
       "category": "Developer",
       "type": "Auto-applied",
-      "description": "Make research code trustworthy before results depend on it: regression tests against known results, numerical stability and tolerance checks, edge cases, determinism and seeds, and input validation, without rewriting the science.",
+      "description": "Make research code trustworthy before results depend on it: correctness criteria and tolerances, input validation and stage contracts, silent-degradation checks, determinism and seeds, recovery and coverage, biomedical invariants, estimation numerics, cross-implementation checks, and a linter for common numerical hazards.",
       "tags": [
         "Testing",
         "Reproducibility",
@@ -2297,14 +3550,14 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-code-hardening/research-code-hardening.zip",
       "filename": "research-code-hardening.zip",
-      "license": "Apache-2.0 AND BSD-3-Clause"
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT"
     },
     {
       "id": "scientific-python-development",
       "name": "Scientific Python Development",
       "category": "Developer",
       "type": "5 skills · auto-applied",
-      "description": "Package, test and document scientific Python projects the Scientific Python way: pyproject.toml and src layout with Hatchling, pytest with numerical assertions and Hypothesis, ruff, mypy and pre-commit, Sphinx or MkDocs docs with NumPy docstrings, and pixi environments.",
+      "description": "Package, test, release and document scientific Python projects the Scientific Python way: pyproject.toml and src layout with Hatchling, pytest with numerical assertions, Hypothesis and fast reliable tests, ruff, mypy and pre-commit, Sphinx or MkDocs docs with NumPy docstrings, pixi environments, releases with a changelog, compatibility tiers and CITATION.cff, agent-readable command-line output, and a free-name checklist.",
       "tags": [
         "Python",
         "Packaging",
@@ -2328,7 +3581,182 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-python-development/scientific-python-development.zip",
       "filename": "scientific-python-development.zip",
-      "license": "Apache-2.0 AND BSD-3-Clause"
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT"
+    },
+    {
+      "id": "skill-package-security-audit",
+      "name": "Skill Package Security Audit",
+      "category": "Developer",
+      "type": "User-invocable · /skill-package-security-audit",
+      "description": "Audit a skill, plugin, MCP configuration or extension before installing or listing it: an original static scanner, hidden-instruction and pin checks, investigate and refute, and a safe, safe-with-changes or unsafe grade with file:line evidence.",
+      "tags": [
+        "Package Audit",
+        "Supply Chain",
+        "Prompt Injection"
+      ],
+      "keywords": [
+        "skill-package-security-audit",
+        "package-audit",
+        "supply-chain",
+        "prompt-injection",
+        "tool-poisoning",
+        "mcp-config",
+        "hidden-unicode",
+        "skill-vetting"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-skill-package-security-audit/skill-package-security-audit.zip",
+      "filename": "skill-package-security-audit.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "high-performance-python",
+      "name": "High-Performance Python",
+      "category": "Developer",
+      "type": "User-invocable · /high-performance-python",
+      "description": "Find the slow or memory-heavy part of Python code with a profiler, then speed it up with NumPy and pandas vectorising, Polars lazy queries, Numba, thread-limited parallel work and smaller dtypes, checking each result against the original.",
+      "tags": [
+        "Python",
+        "Profiling",
+        "Cprofile"
+      ],
+      "keywords": [
+        "high-performance-python",
+        "python",
+        "profiling",
+        "cprofile",
+        "py-spy",
+        "scalene",
+        "line-profiler",
+        "memray",
+        "vectorising",
+        "numpy",
+        "pandas",
+        "polars",
+        "numba",
+        "joblib",
+        "threadpoolctl",
+        "memory",
+        "memmap"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-high-performance-python/high-performance-python.zip",
+      "filename": "high-performance-python.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "security-threat-model",
+      "name": "Security Threat Model",
+      "category": "Developer",
+      "type": "User-invocable · /security-threat-model",
+      "description": "Threat models a whole research system (code base, pipeline, analysis server or lab infrastructure) from evidence: trust boundaries, assets, attacker capabilities and prioritised abuse paths, with an assumption check-in before the report.",
+      "tags": [
+        "Threat Model",
+        "Threat Modeling",
+        "Abuse Paths"
+      ],
+      "keywords": [
+        "security-threat-model",
+        "threat-model",
+        "threat-modeling",
+        "abuse-paths",
+        "trust-boundaries",
+        "appsec",
+        "research-software",
+        "lab-infrastructure"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-security-threat-model/security-threat-model.zip",
+      "filename": "security-threat-model.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "cloud-account-hygiene",
+      "name": "Cloud Account Hygiene",
+      "category": "Developer",
+      "type": "User-invocable · /cloud-account-hygiene",
+      "description": "Advisory cost, identity and configuration hygiene for AWS, Azure and Google Cloud accounts. The person signs in and runs every command; answers are counts and settings, with a never-run list for credential and content reads.",
+      "tags": [
+        "Aws",
+        "Azure",
+        "Google Cloud"
+      ],
+      "keywords": [
+        "cloud-account-hygiene",
+        "aws",
+        "azure",
+        "google-cloud",
+        "cloud-cost",
+        "iam",
+        "least-privilege",
+        "budgets",
+        "public-access"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-cloud-account-hygiene/cloud-account-hygiene.zip",
+      "filename": "cloud-account-hygiene.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "repo-sensitive-data-hygiene",
+      "name": "Repository Sensitive-Data Hygiene",
+      "category": "Developer",
+      "type": "Auto-applied",
+      "description": "Keeps credentials, patient data and raw data out of git repositories and responds when they got in: prevention, a stdlib credentials check for a project folder and its history that never prints a value, and incident response (rotate first, rewrite history, coordinated force-push, privacy office for PHI).",
+      "tags": [
+        "Secrets",
+        "Credentials",
+        "Api Key"
+      ],
+      "keywords": [
+        "repo-sensitive-data-hygiene",
+        "secrets",
+        "credentials",
+        "api-key",
+        "token",
+        "phi",
+        "git-history",
+        "filter-repo",
+        "gitignore",
+        "nbstripout",
+        "leak",
+        "incident-response",
+        "push-protection",
+        "check-secrets"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-repo-sensitive-data-hygiene/repo-sensitive-data-hygiene.zip",
+      "filename": "repo-sensitive-data-hygiene.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "research-environments-and-ci",
+      "name": "Research Environments and CI",
+      "category": "Developer",
+      "type": "3 skills · auto-applied",
+      "description": "Choose and pin the software environment of a research project (uv, pixi or conda, renv with Posit Package Manager snapshots, Julia Project and Manifest, cluster modules), containerize it with Docker, Apptainer, GPU images and dev containers, and run it in hardened CI with GitHub Actions for R CMD check, pytest and Julia pinned by SHA, with failure checklists, dependency security and agent job rules.",
+      "tags": [
+        "Reproducibility",
+        "Containers",
+        "CI"
+      ],
+      "keywords": [
+        "research-environments-and-ci",
+        "environment",
+        "reproducibility",
+        "uv",
+        "pixi",
+        "conda",
+        "renv",
+        "julia",
+        "docker",
+        "apptainer",
+        "container",
+        "gpu",
+        "devcontainer",
+        "github-actions",
+        "ci",
+        "supply-chain",
+        "pinning"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-research-environments-and-ci/research-environments-and-ci.zip",
+      "filename": "research-environments-and-ci.zip",
+      "license": "Apache-2.0 AND BSD-3-Clause AND MIT"
     },
     {
       "id": "alignment",
@@ -2440,7 +3868,7 @@
       "name": "Chemoinformatics",
       "category": "Biomedical",
       "type": "20 skills · auto-applied",
-      "description": "Molecular structure handling, descriptors, and drug-discovery utilities.",
+      "description": "Molecular structure handling, descriptors, docking and pose reading, screen analysis, target assessment, retrosynthesis route review, step evidence review, drug-discovery utilities and a fail-closed lookup of KEGG-listed drug-drug interaction pairs.",
       "tags": [
         "RDKit",
         "SMILES"
@@ -2500,7 +3928,7 @@
       "name": "Clinical Databases",
       "category": "Biomedical",
       "type": "12 skills · auto-applied",
-      "description": "ClinVar, OMIM, COSMIC, gnomAD, and phenotype DB queries.",
+      "description": "Variant lookups in ClinVar, dbSNP, gnomAD and MyVariant, with clinical interpretation through ACMG/AMP classification, trio variant prioritization and pharmacogenomics.",
       "tags": [
         "ClinVar",
         "OMIM",
@@ -2699,7 +4127,7 @@
       "name": "Epitranscriptomics",
       "category": "Biomedical",
       "type": "5 skills · auto-applied",
-      "description": "m6A and other RNA modification detection from sequencing.",
+      "description": "m6A analysis from MeRIP-seq and nanopore direct RNA, plus A-to-I editing and non-m6A nanopore modifications: preprocessing, peak calling, differential methylation and visualization.",
       "tags": [
         "m6A",
         "RNA mods"
@@ -2719,7 +4147,7 @@
       "name": "Experimental Design",
       "category": "Biomedical",
       "type": "5 skills · auto-applied",
-      "description": "Power analysis and sample-size calculation for omics studies.",
+      "description": "Design experiments: randomization and blocking, batch design, power and sample size, multiple-testing control, DOE matrices and allocation schedules, prospective plans, next-experiment planning and an ablation register.",
       "tags": [
         "power",
         "design"
@@ -2795,7 +4223,7 @@
       "name": "Genome Annotation",
       "category": "Biomedical",
       "type": "7 skills · auto-applied",
-      "description": "Gene prediction, repeat masking, and functional annotation.",
+      "description": "Gene prediction, repeat masking, functional annotation, biosynthetic gene clusters and anti-phage defence systems.",
       "tags": [
         "AUGUSTUS",
         "InterProScan"
@@ -2814,7 +4242,7 @@
       "name": "Genome Assembly",
       "category": "Biomedical",
       "type": "9 skills · auto-applied",
-      "description": "De novo assembly, polishing, and assembly QC.",
+      "description": "De novo assembly of nuclear and organelle genomes, polishing, and assembly QC.",
       "tags": [
         "Flye",
         "hifiasm",
@@ -2892,7 +4320,7 @@
       "name": "Imaging Mass Cytometry",
       "category": "Biomedical",
       "type": "7 skills · auto-applied",
-      "description": "Single-cell spatial proteomics from IMC and MIBI data.",
+      "description": "Multiplexed tissue imaging with antibody panels (IMC, MIBI, CODEX and CyCIF): preprocessing, segmentation, phenotyping, spatial analysis and patient-level tests.",
       "tags": [
         "IMC",
         "Steinbock"
@@ -2911,7 +4339,7 @@
       "name": "Immunoinformatics",
       "category": "Biomedical",
       "type": "6 skills · auto-applied",
-      "description": "MHC binding, neoantigen prediction, and HLA typing.",
+      "description": "MHC class I and II binding, neoantigen prediction, epitope scoring and HLA typing from sequencing data.",
       "tags": [
         "NetMHC",
         "HLA"
@@ -2989,7 +4417,7 @@
       "name": "Metabolomics",
       "category": "Biomedical",
       "type": "9 skills · auto-applied",
-      "description": "Mass-spec metabolite identification, alignment, and quantification.",
+      "description": "Mass-spec and NMR metabolomics: metabolite identification, alignment and quantification, 1D NMR processing and steady-state 13C flux inference.",
       "tags": [
         "XCMS",
         "MetaboAnalyst"
@@ -3008,7 +4436,7 @@
       "name": "Metagenomics",
       "category": "Biomedical",
       "type": "8 skills · auto-applied",
-      "description": "Shotgun microbial profiling, assembly, and binning.",
+      "description": "Shotgun metagenome profiling and interpretation: host depletion, taxonomic and functional profiling, abundance, resistome and strain tracking, viral contigs, research-only clinical pathogen review and typing from metagenomes. Assembly and binning live in genome-assembly.",
       "tags": [
         "Kraken2",
         "MetaPhlAn"
@@ -3122,7 +4550,7 @@
       "name": "Phylogenetics",
       "category": "Biomedical",
       "type": "8 skills · auto-applied",
-      "description": "Tree construction with IQ-TREE, RAxML, BEAST, and ancestral state.",
+      "description": "Tree input and output, distance and maximum-likelihood trees, Bayesian inference, divergence dating and species trees with IQ-TREE, RAxML-NG, MrBayes, BEAST2 and ASTRAL. Ancestral state reconstruction lives in comparative-genomics.",
       "tags": [
         "IQ-TREE",
         "BEAST"
@@ -3141,7 +4569,7 @@
       "name": "Population Genetics",
       "category": "Biomedical",
       "type": "7 skills · auto-applied",
-      "description": "GWAS, population structure, LD, and selection scans.",
+      "description": "GWAS, population structure, LD, selection scans, a variant PheWAS across biobanks, sequence-level diversity and neutrality statistics, and a research-only reporting gate for polygenic scores.",
       "tags": [
         "PLINK",
         "GWAS"
@@ -3231,25 +4659,6 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-read-qc/read-qc.zip",
       "filename": "read-qc.zip",
-      "license": "Apache-2.0 AND MIT"
-    },
-    {
-      "id": "reporting",
-      "name": "Reporting",
-      "category": "Biomedical",
-      "type": "10 skills · auto-applied",
-      "description": "Reproducible HTML, Quarto, and R Markdown reports.",
-      "tags": [
-        "Quarto",
-        "RMarkdown"
-      ],
-      "keywords": [
-        "reporting",
-        "quarto",
-        "rmarkdown"
-      ],
-      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-reporting/reporting.zip",
-      "filename": "reporting.zip",
       "license": "Apache-2.0 AND MIT"
     },
     {
@@ -3371,7 +4780,7 @@
       "name": "Single-cell",
       "category": "Biomedical",
       "type": "15 skills · auto-applied",
-      "description": "scRNA-seq clustering, annotation, trajectory, and integration.",
+      "description": "scRNA-seq clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.",
       "tags": [
         "Scanpy",
         "Seurat",
@@ -3411,7 +4820,7 @@
       "name": "Spatial Transcriptomics",
       "category": "Biomedical",
       "type": "12 skills · auto-applied",
-      "description": "Visium, Slide-seq, and high-resolution tissue expression.",
+      "description": "Visium, Slide-seq, and high-resolution tissue expression, plus targeted panel design and held-out validation of reference mapping.",
       "tags": [
         "Visium",
         "Squidpy"
@@ -3544,10 +4953,10 @@
     },
     {
       "id": "workflows",
-      "name": "Workflows",
+      "name": "Analysis Pipelines",
       "category": "Biomedical",
       "type": "41 skills · auto-applied",
-      "description": "Ready-to-run analysis pipelines combining multiple skills.",
+      "description": "Orchestration guides that chain several topic bundles into one analysis: genome annotation and assembly, regulatory networks, GWAS, multiome, neoantigens, somatic variants and time courses.",
       "tags": [
         "Pipelines",
         "End-to-end"
@@ -3559,6 +4968,35 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-workflows/workflows.zip",
       "filename": "workflows.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
+      "id": "cancer-genomics",
+      "name": "Cancer Genomics",
+      "category": "Biomedical",
+      "type": "6 skills · auto-applied",
+      "description": "Tumour-level somatic genomics: mutational signatures, mutation burden, microsatellite instability, gene fusions, driver genes and clonal architecture.",
+      "tags": [
+        "Somatic",
+        "Mutational Signatures",
+        "Tmb"
+      ],
+      "keywords": [
+        "cancer-genomics",
+        "somatic",
+        "mutational-signatures",
+        "tmb",
+        "msi",
+        "gene-fusion",
+        "star-fusion",
+        "arriba",
+        "driver-genes",
+        "dndscv",
+        "clonal-architecture",
+        "pyclone-vi"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-cancer-genomics/cancer-genomics.zip",
+      "filename": "cancer-genomics.zip",
       "license": "Apache-2.0 AND MIT"
     }
   ]

@@ -37,9 +37,9 @@ const replaceOnce = (haystack, needle, replacement) => {
 };
 
 const ROW = {
-  ucsfomop: '<tr><td><strong>UCSFOMOPAgent</strong></td><td>Private</td>',
-  cdw: '<tr><td><strong>CDWAgent</strong></td><td>Private</td>',
-  spoke: '<tr><td><strong>SPOKEAgent</strong></td><td>Public</td>',
+  ucsfomop: '<tr><td><strong>UCSF OMOP</strong></td><td>Private</td>',
+  cdw: '<tr><td><strong>UCSF Clinical Data Warehouse</strong></td><td>Private</td>',
+  spoke: '<tr><td><strong>SPOKE Knowledge Graph</strong></td><td>Public</td>',
   bioroffice: '<tr><td><strong>BiorOffice</strong></td><td>Public</td>',
 };
 
@@ -78,21 +78,21 @@ const mutants = [
   {
     name: 'a private agent documented as Public',
     docs: (d) => replaceOnce(d, ROW.ucsfomop, ROW.ucsfomop.replace('<td>Private</td>', '<td>Public</td>')),
-    expect: /UCSFOMOPAgent is documented as Public/,
+    expect: /UCSF OMOP is documented as Public/,
   },
   {
     name: 'a public agent documented as Private',
     docs: (d) => replaceOnce(d, ROW.spoke, ROW.spoke.replace('<td>Public</td>', '<td>Private</td>')),
-    expect: /SPOKEAgent is documented as Private/,
+    expect: /SPOKE Knowledge Graph is documented as Private/,
   },
   {
     name: 'the registry flips a tier under a table nobody updated',
     registry: (r) => {
-      const ext = r.extensions.find((candidate) => candidate.id === 'cdwagent');
+      const ext = r.extensions.find((candidate) => candidate.id === 'cdw');
       ext.privacy = 'public';
       return r;
     },
-    expect: /CDWAgent is documented as Private/,
+    expect: /UCSF Clinical Data Warehouse is documented as Private/,
   },
   {
     name: 'a tier spelled in lower case',
@@ -161,7 +161,7 @@ const mutants = [
   {
     name: 'a private row deleted outright',
     docs: (d) => replaceOnce(d, wholeRow(d, ROW.cdw), ''),
-    expect: /CDWAgent/,
+    expect: /UCSF Clinical Data Warehouse/,
   },
   {
     name: 'a public row deleted outright',
@@ -176,7 +176,7 @@ const mutants = [
   {
     name: 'a newly private registry extension the table never gained a row for',
     registry: (r) => {
-      const ext = r.extensions.find((candidate) => candidate.id === 'literatureagent');
+      const ext = r.extensions.find((candidate) => candidate.id === 'literature');
       ext.privacy = 'private';
       return r;
     },
@@ -193,8 +193,8 @@ const mutants = [
     name: 'a synthetic private extension colliding with a public one by alias',
     registry: (r) => {
       r.extensions.push({
-        id: 'spoke-agent-shim',
-        name: 'SPOKE Agent',
+        id: 'spoke-shim',
+        name: 'SPOKE Knowledge Graph',
         privacy: 'private',
       });
       return r;
@@ -204,7 +204,7 @@ const mutants = [
   {
     name: 'a registry entry with no tier at all',
     registry: (r) => {
-      delete r.extensions.find((candidate) => candidate.id === 'cdwagent').privacy;
+      delete r.extensions.find((candidate) => candidate.id === 'cdw').privacy;
       return r;
     },
     expect: /declares no privacy tier/,

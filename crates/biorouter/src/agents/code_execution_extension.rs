@@ -40,6 +40,40 @@ use tokio_util::sync::CancellationToken;
 
 pub static EXTENSION_NAME: &str = "code_execution";
 
+tokio::task_local! {
+    static CONFIDENTIAL_PAGE: ();
+}
+
+tokio::task_local! {
+    static TRANSFER_REGISTRATION: uuid::Uuid;
+    static TRANSFER_ROUTE: (String, super::mcp_client::McpClientBox);
+}
+
+pub(super) fn transfer_dispatch_active() -> bool {
+    TRANSFER_ROUTE.try_with(|_| ()).is_ok()
+}
+
+pub(super) fn matches_transfer_route(
+    name: &str,
+    client: &super::mcp_client::McpClientBox,
+    registration: uuid::Uuid,
+) -> bool {
+    if TRANSFER_REGISTRATION
+        .try_with(|id| *id != registration)
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    TRANSFER_ROUTE
+        .try_with(|(expected, pinned)| name == expected && Arc::ptr_eq(client, pinned))
+        .unwrap_or(true)
+}
+
+pub(crate) fn confidential_page_admission() -> bool {
+    CONFIDENTIAL_PAGE.try_with(|_| ()).is_ok()
+}
+
+mod transfer;
 mod wait;
 mod watch;
 
@@ -51,6 +85,8 @@ pub use watch::cancel_watches_for_session as cancel_job_watches_for_session;
 /// end (`tool_monitor::poll_pacing::after_dispatch` calls it for every
 /// dispatched status result).
 pub use watch::retire_watches_seen_ending as retire_job_watches_seen_ending;
+pub(crate) use watch::watch_supplier_config;
+pub use watch::{restore_job_watches, restore_watch_agent, WatchAgentLoader};
 
 const MAX_JS_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_JS_RESULT_BYTES: usize = 4 * 1024 * 1024;
@@ -182,7 +218,10 @@ pub(crate) fn is_execute_code_call(name: &str) -> bool {
         .strip_prefix(EXTENSION_NAME)
         .and_then(|rest| rest.strip_prefix("__"))
         .unwrap_or(name);
-    matches!(bare, "execute_code" | "wait_for" | "watch_job")
+    matches!(
+        bare,
+        "execute_code" | "wait_for" | "watch_job" | "start_transfer"
+    )
 }
 
 /// What one dispatched sub-call's result says about a job, for `wait_for`,
@@ -190,6 +229,7 @@ pub(crate) fn is_execute_code_call(name: &str) -> bool {
 #[derive(Debug, Clone, Copy, Default)]
 struct StatusReading {
     activity: JobActivity,
+    typed_job_state: Option<wait::JobState>,
     hint_secs: Option<u64>,
     held_secs: Option<u64>,
 }
@@ -329,6 +369,14 @@ struct ExecuteCodeParams {
     /// Use depends_on to show data flow (e.g., node 1 uses output from node 0).
     #[serde(default)]
     tool_graph: Vec<ToolGraphNode>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ToolJobParams {
+    #[schemars(with = "String", extend("format" = "uuid"))]
+    operation_id: uuid::Uuid,
+    action: crate::agents::background_tool_job::JobAction,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -2047,15 +2095,40 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
             let payload =
                 serialize_json_limited(&spec, MAX_JS_TOOL_ARGUMENT_BYTES, "wait_for spec", false)
                     .map_err(|error| JsNativeError::error().with_message(error))?;
-            request_from_handler(wait::WAIT_REQUEST, payload)
-                .map(|report| parse_result_to_js(&report, ctx))
-                .map_err(|error| error.into_js_error(ctx))
+            let report = request_from_handler(wait::WAIT_REQUEST, payload)
+                .map_err(|error| error.into_js_error(ctx))?;
+            let Ok(wire) = serde_json::from_str::<Value>(&report) else {
+                return Ok(JsValue::from(js_string!(report)));
+            };
+            let report = JsValue::from_json(&wire, ctx)
+                .unwrap_or_else(|_| JsValue::from(js_string!(report)));
+            if let Some(message) = wire.get("check_error").and_then(Value::as_str) {
+                let provenance = wire.get("check_error_provenance").and_then(|error| {
+                    Some(ErrorProvenance {
+                        kind: ToolErrorKind::parse(error.get("kind")?.as_str()?)?,
+                        retryable: error.get("retryable")?.as_bool()?,
+                    })
+                });
+                let error = ScriptFailure {
+                    message: message.to_owned(),
+                    provenance,
+                }
+                .into_js_error(ctx);
+                if let Some(object) = error.to_opaque(ctx).as_object() {
+                    object.create_data_property_or_throw(js_string!("wait_report"), report, ctx)?;
+                }
+                return Err(error);
+            }
+            Ok(report)
         },
         importable,
     );
     ctx.register_global_callable(js_string!("wait_for"), 1, wait_for)
         .map_err(|e| format!("Failed to register wait_for: {e}"))?;
+    register_watch_job_function(ctx, tools)
+}
 
+fn register_watch_job_function(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), String> {
     let importable: Vec<String> = tools.iter().map(|tool| tool.full_name.clone()).collect();
     let watch_job = NativeFunction::from_copy_closure_with_captures(
         |_this, args, importable: &Vec<String>, ctx| {
@@ -2559,6 +2632,8 @@ struct ToolCallRecord {
     todo_tasks: Vec<TodoTaskRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     operation: Option<OperationOutcome>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    builtin_file_writer: bool,
 }
 
 impl ToolCallRecord {
@@ -2573,6 +2648,7 @@ impl ToolCallRecord {
             todo_task: None,
             todo_tasks: Vec::new(),
             operation: None,
+            builtin_file_writer: false,
         }
     }
 
@@ -2602,6 +2678,7 @@ impl ToolCallRecord {
             todo_task: None,
             todo_tasks: Vec::new(),
             operation: None,
+            builtin_file_writer: false,
         }
     }
 
@@ -3128,6 +3205,33 @@ impl CodeExecutionClient {
             .iter()
             .filter_map(ToolInfo::from_mcp_tool)
             .collect()
+    }
+
+    async fn handle_tool_job(
+        &self,
+        session_id: &str,
+        capability: crate::privacy::CallCapability,
+        arguments: Option<JsonObject>,
+    ) -> CallToolResult {
+        let failure = |kind, message: &'static str| {
+            let mut result = CallToolResult::error(vec![Content::text(message)]);
+            result.structured_content = Some(ToolError::new(kind, message).to_envelope());
+            result
+        };
+        let Ok(params) =
+            serde_json::from_value::<ToolJobParams>(Value::Object(arguments.unwrap_or_default()))
+        else {
+            return failure(ToolErrorKind::InvalidArgs, "Invalid tool job arguments.");
+        };
+        crate::agents::background_tool_job::lookup(
+            &self.context.session_manager,
+            session_id,
+            params.operation_id,
+            params.action,
+            capability,
+        )
+        .await
+        .unwrap_or_else(|_| failure(ToolErrorKind::ToolFailure, "Tool job unavailable."))
     }
 
     /// The catalogue as MCP tools, annotations included — what
@@ -3767,7 +3871,7 @@ impl CodeExecutionClient {
         Vec<TodoTaskRecord>,
         Option<OperationOutcome>,
     ) {
-        let (outcome, _reading) = Self::dispatch_sub_call_observed(
+        let ((value, kind, user, todo, operation, _), _reading) = Self::dispatch_sub_call_observed(
             session_id,
             cap,
             tool_name,
@@ -3778,7 +3882,7 @@ impl CodeExecutionClient {
             PacingMode::DelayQuietly,
         )
         .await;
-        outcome
+        (value, kind, user, todo, operation)
     }
 
     /// [`Self::dispatch_sub_call`], plus what the result says about a job
@@ -3801,6 +3905,7 @@ impl CodeExecutionClient {
             Option<String>,
             Vec<TodoTaskRecord>,
             Option<OperationOutcome>,
+            bool,
         ),
         StatusReading,
     ) {
@@ -3828,6 +3933,7 @@ impl CodeExecutionClient {
                     None,
                     Vec::new(),
                     None,
+                    false,
                 ),
                 StatusReading::default(),
             );
@@ -3840,6 +3946,7 @@ impl CodeExecutionClient {
                     None,
                     Vec::new(),
                     None,
+                    false,
                 ),
                 StatusReading::default(),
             );
@@ -3860,11 +3967,7 @@ impl CodeExecutionClient {
                 .await
             {
                 Ok(result) => {
-                    let reading = StatusReading {
-                        activity: job_status::activity_of_result(tool_name, &result),
-                        hint_secs: job_status::poll_hint_seconds(&result),
-                        held_secs: poll_pacing::held_seconds_in(&result),
-                    };
+                    let (operation, reading) = Self::read_sub_call_status(tool_name, &result);
                     let (value, kind, user) =
                         Self::completed_sub_call_outcome(tool_name, &result, collected_artifacts)
                             .await;
@@ -3879,7 +3982,8 @@ impl CodeExecutionClient {
                             kind,
                             user,
                             todo_tasks,
-                            OperationOutcome::from_call(&result),
+                            operation,
+                            Self::has_builtin_file_writer_provenance(&result),
                         ),
                         reading,
                     )
@@ -3896,6 +4000,7 @@ impl CodeExecutionClient {
                             None,
                             Vec::new(),
                             None,
+                            false,
                         ),
                         StatusReading::default(),
                     )
@@ -3908,10 +4013,47 @@ impl CodeExecutionClient {
                     None,
                     Vec::new(),
                     None,
+                    false,
                 ),
                 StatusReading::default(),
             ),
         }
+    }
+
+    fn read_sub_call_status(
+        tool_name: &str,
+        result: &CallToolResult,
+    ) -> (Option<OperationOutcome>, StatusReading) {
+        let operation = OperationOutcome::from_call(result);
+        let typed_job_state = result
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get(crate::agents::operation_outcome::OPERATION_META_KEY))
+            .map(|_| {
+                operation
+                    .as_ref()
+                    .map(wait::JobState::from)
+                    .unwrap_or_default()
+            });
+        let reading = StatusReading {
+            activity: job_status::activity_of_result(tool_name, result),
+            typed_job_state,
+            hint_secs: job_status::poll_hint_seconds(result),
+            held_secs: poll_pacing::held_seconds_in(result),
+        };
+        (operation, reading)
+    }
+
+    fn has_builtin_file_writer_provenance(result: &CallToolResult) -> bool {
+        result
+            .meta
+            .as_ref()
+            .and_then(|meta| {
+                meta.0
+                    .get(super::extension_manager::FILE_PREVIEW_SOURCE_META_KEY)
+            })
+            .and_then(serde_json::Value::as_str)
+            == Some("writer")
     }
 
     /// The refusals this door owes because **no [`ToolInspector`] reaches it**.
@@ -4103,18 +4245,20 @@ impl CodeExecutionClient {
         cancellation_token: &CancellationToken,
         pacing: PacingMode,
     ) -> (Result<String, ScriptFailure>, StatusReading) {
-        let ((result, mut failure_kind, user_error, mut todo_tasks, operation), reading) =
-            Self::dispatch_sub_call_observed(
-                session_id,
-                cap,
-                tool_name,
-                arguments,
-                extension_manager,
-                collected_artifacts,
-                cancellation_token,
-                pacing,
-            )
-            .await;
+        let (
+            (result, mut failure_kind, user_error, mut todo_tasks, operation, builtin_file_writer),
+            reading,
+        ) = Self::dispatch_sub_call_observed(
+            session_id,
+            cap,
+            tool_name,
+            arguments,
+            extension_manager,
+            collected_artifacts,
+            cancellation_token,
+            pacing,
+        )
+        .await;
         let result = result.and_then(|value| {
             if value.len() > MAX_JS_TOOL_RESULT_BYTES {
                 failure_kind = "result_too_large";
@@ -4143,6 +4287,7 @@ impl CodeExecutionClient {
                         record.todo_tasks = todo_tasks;
                     }
                     record.operation = operation;
+                    record.builtin_file_writer = builtin_file_writer;
                     record
                 }
                 Err(error) => ToolCallRecord::failed_with_provenance(
@@ -4210,9 +4355,9 @@ impl CodeExecutionClient {
         cancellation_token: &CancellationToken,
     ) -> Option<Result<String, ScriptFailure>> {
         let unit = wait::wait_unit();
-        let waited_secs =
-            u64::try_from(waited.as_millis() / unit.as_millis().max(1)).unwrap_or(u64::MAX);
-        let left = wait::SCRIPT_WAIT_BUDGET_SECS.saturating_sub(waited_secs);
+        let budget = unit * u32::try_from(wait::SCRIPT_WAIT_BUDGET_SECS).unwrap_or(u32::MAX);
+        let remaining = budget.saturating_sub(*waited);
+        let left = u64::try_from(remaining.as_nanos() / unit.as_nanos()).unwrap_or(u64::MAX);
         if left < wait::MIN_INTERVAL_FLOOR_SECS {
             return Some(Err(format!(
                 "wait_for: {}",
@@ -4493,10 +4638,31 @@ impl CodeExecutionClient {
         // A wait that timed out on a call this chat already watches does not
         // offer a watch again: the watch resumes the chat when the job ends.
         let watching = watch::active_watch_for(session_id, &plan.tool, &plan.arguments);
-        let mut result = match wait::report_text(&plan, &report, watching.as_deref()) {
+        let text = wait::report_text(&plan, &report, watching.as_deref());
+        let structured = wait::wire_report(
+            &plan,
+            &report,
+            watching.as_deref(),
+            text.as_ref().err().map(String::as_str),
+            true,
+        );
+        let mut structured = serde_json::to_value(structured).map_err(|error| error.to_string())?;
+        if let Err(message) = &text {
+            let failure = ScriptFailure {
+                message: message.clone(),
+                provenance: report.error_provenance,
+            };
+            if let Some(Value::Object(envelope)) = failure.envelope() {
+                if let Some(fields) = structured.as_object_mut() {
+                    fields.extend(envelope);
+                }
+            }
+        }
+        let mut result = match text {
             Ok(text) => CallToolResult::success(vec![Content::text(text)]),
             Err(error) => CallToolResult::error(vec![Content::text(format!("Error: {error}"))]),
         };
+        result.structured_content = Some(structured);
         result.meta = meta;
         Ok(result)
     }
@@ -4520,8 +4686,12 @@ struct ManagedCheck<'a> {
 }
 
 impl wait::StatusCheck for ManagedCheck<'_> {
-    fn check(&mut self) -> futures::future::BoxFuture<'_, wait::CheckReading> {
+    fn check_observed(
+        &mut self,
+        wait_token: Option<CancellationToken>,
+    ) -> futures::future::BoxFuture<'_, wait::ObservedCheck> {
         Box::pin(async move {
+            let token = wait_token.as_ref().unwrap_or(self.cancellation_token);
             let admission = match &self.admitted {
                 None => CodeExecutionClient::admit_sub_call(
                     self.session_id,
@@ -4529,7 +4699,7 @@ impl wait::StatusCheck for ManagedCheck<'_> {
                     self.judge,
                     self.tool,
                     &self.arguments,
-                    self.cancellation_token,
+                    token,
                 )
                 .await
                 .inspect(|admitted| {
@@ -4555,10 +4725,14 @@ impl wait::StatusCheck for ManagedCheck<'_> {
                         refusal.user_note,
                     )
                     .await;
-                    return wait::CheckReading {
-                        value: Err(refusal.error),
-                        activity: JobActivity::Unknown,
-                        hint_secs: None,
+                    return wait::ObservedCheck {
+                        reading: wait::CheckReading {
+                            value: Err(refusal.error),
+                            activity: JobActivity::Unknown,
+                            hint_secs: None,
+                        },
+                        job_state: None,
+                        error_provenance: None,
                     };
                 }
             };
@@ -4569,14 +4743,19 @@ impl wait::StatusCheck for ManagedCheck<'_> {
                 &arguments,
                 self.extension_manager,
                 self.collected_artifacts,
-                self.cancellation_token,
+                token,
                 PacingMode::RecordOnly,
             )
             .await;
-            wait::CheckReading {
-                value: value.map_err(|error| error.message),
-                activity: reading.activity,
-                hint_secs: reading.hint_secs,
+            let error_provenance = value.as_ref().err().and_then(|error| error.provenance);
+            wait::ObservedCheck {
+                reading: wait::CheckReading {
+                    value: value.map_err(|error| error.message),
+                    activity: reading.activity,
+                    hint_secs: reading.hint_secs,
+                },
+                job_state: reading.typed_job_state,
+                error_provenance,
             }
         })
     }
@@ -4598,6 +4777,23 @@ impl McpClientTrait for CodeExecutionClient {
 
         Ok(ListToolsResult {
             tools: vec![
+                McpTool::new(
+                    "tool_job",
+                    "Check the status of a background tool job in this chat, retrieve its result, or request cancellation using its operation ID.",
+                    schema::<ToolJobParams>(),
+                ).annotate(ToolAnnotations {
+                    read_only_hint: Some(false),
+                    ..Default::default()
+                }),
+                McpTool::new("start_transfer", "Export a read-only structured rows.v1 page supplier to a new CSV filename in this chat's workspace. Supply immutable arguments, ordered columns, exact expected_rows, deadline_seconds and an idempotency_key. The transfer continues after this turn. Repeat the identical request to resume an interrupted transfer.", schema::<transfer::StartTransferParams>()).annotate(ToolAnnotations {
+                    read_only_hint: Some(false), destructive_hint: Some(false), idempotent_hint: Some(true), ..Default::default()
+                }),
+                McpTool::new("transfer_status", "Read this chat's transfer progress or completed receipt by operation_id.", schema::<transfer::TransferSelector>()).annotate(ToolAnnotations {
+                    read_only_hint: Some(true), destructive_hint: Some(false), idempotent_hint: Some(true), ..Default::default()
+                }),
+                McpTool::new("cancel_transfer", "Request cancellation of this chat's transfer by operation_id. A published transfer keeps its receipt.", schema::<transfer::TransferSelector>()).annotate(ToolAnnotations {
+                    read_only_hint: Some(false), destructive_hint: Some(false), idempotent_hint: Some(true), ..Default::default()
+                }),
                 McpTool::new(
                     "execute_code".to_string(),
                     indoc! {r#"
@@ -4658,7 +4854,8 @@ impl McpClientTrait for CodeExecutionClient {
                         import { submit_job, job_status } from "module_name";
                         const job = submit_job({ query: "..." });
                         const done = wait_for({ tool: "module_name__job_status", arguments: { job_id: job.job_id } });
-                        record_result({ state: done.state, status: done.last_result });
+                        record_result({ state: done.state, job_state: done.job_state,
+                                        results_ready: done.results_ready, status: done.last_result });
                         ```
                         Or loop with sleep() and a status call:
                         ```javascript
@@ -4674,8 +4871,8 @@ impl McpClientTrait for CodeExecutionClient {
                           you have and call code_execution__watch_job.
                         - wait_for({ tool, arguments, until, timeout_seconds, min_interval_seconds }) works like
                           code_execution__wait_for; `tool` is the full name, server__tool. It returns
-                          { state, checks, elapsed_seconds, last_result }, with state "finished", "changed",
-                          "matched", "not_a_job" or "timed_out".
+                          { state, job_state, results_ready, checks, elapsed_seconds, last_result }.
+                          A failed status check throws an error with a wait_report property.
                         - watch_job({ tool, arguments, until, note, max_wait_minutes }) works like
                           code_execution__watch_job. It returns { state: "watching", watch_id } (end the script
                           and your turn), or { state: "finished" | "matched" | "not_a_job", last_result } when
@@ -4746,13 +4943,18 @@ impl McpClientTrait for CodeExecutionClient {
                           io.biorouter/operation envelope); "changed" to stop when the result changes (timing
                           fields such as elapsed_seconds are ignored); or {"pointer": "/status", "values":
                           ["completed", "failed"]} to stop when the value at that JSON pointer is one of them.
-                        - timeout_seconds (optional): default 240, at most 600. On timeout the job is still
-                          running: call watch_job (or wait_for again) with the same arguments.
+                        - timeout_seconds (optional): default 240, at most 600. A timed out wait did not meet
+                          its condition. For an active job, call watch_job or wait_for again.
                         - min_interval_seconds (optional): seconds between checks, default 30, at least 10. A
                           longer recommended_poll_seconds, retry_after or poll_after in the result is honoured.
 
-                        Each check is permission-checked like any other call. Stop ends the wait at once. Inside
-                        an execute_code script the same wait is wait_for({...}), and sleep(seconds) pauses it.
+                        The structured result has state (why the wait stopped) and job_state (active, completed,
+                        failed, cancelled, timed_out or unknown). Read job results only when results_ready is true.
+                        job_state "timed_out" means the provider reported a timeout. state "timed_out" means
+                        the wait window expired and the provider job may still be running.
+                        A truncated last result is returned as last_result_preview with last_result_truncated true.
+                        A successful status lookup can report a failed job. Each check is permission-checked.
+                        Stop ends the wait at once. Inside execute_code, use wait_for({...}).
                     "#}
                     .to_string(),
                     schema::<wait::WaitForParams>(),
@@ -4767,26 +4969,20 @@ impl McpClientTrait for CodeExecutionClient {
                 McpTool::new(
                     "watch_job".to_string(),
                     indoc! {r#"
-                        Watch a long-running job and END YOUR TURN: Biorouter checks the job's status in the
-                        background with no model turns, and resumes THIS chat once when the job finishes,
-                        when its checks keep failing, or when the watch times out. Every model turn re-reads
-                        the whole conversation, so this is the cheapest way to wait on a job that takes
-                        minutes to hours.
+                        Observe a running job in the background. End your turn after receiving the watch ID.
+                        Supply the full tool name and its status arguments. Restart recovery applies only to
+                        eligible read-only status tools with one opaque job_id and a verified supplier identity.
+                        For code_execution__transfer_status supply its exact operation_id.
+                        Other admitted status calls use a process-local watch that ends on restart.
 
-                        ARGUMENTS:
-                        - tool, arguments, until: as for code_execution__wait_for.
-                        - min_interval_seconds (optional): the first check comes after at least 30 s (or the
-                          job's own recommended interval, if longer); later checks slow down to every 5 min.
+                        - until (optional): "inactive" by default, "changed", or a JSON pointer and matching values.
+                        - min_interval_seconds (optional): minimum interval between background checks.
                         - max_wait_minutes (optional): default 60, at most 240.
-                        - note (optional, at most 500 characters): what to do when resumed. It comes back
-                          with the job's last status.
-                        - cancel (optional): a watch id such as "watch-3", or "all", to cancel instead.
+                        - note (optional): up to 500 characters for the terminal notice.
+                        - cancel (optional): a watch ID or "all". This stops observation and leaves the job running.
 
-                        It checks once now: a job that is already done is answered at once. Otherwise you get
-                        a watch id; end your turn and do not check the job yourself. A chat paused by a usage
-                        limit is not resumed (it gets a note), and a Biorouter restart drops the watch. Inside
-                        execute_code the same watch is watch_job({...}), so one script can submit a job and
-                        watch it.
+                        Progress and terminal notices appear in the chat. The daemon may continue the chat after
+                        the terminal notice if it can do so safely. For other status calls, use wait_for.
                     "#}
                     .to_string(),
                     schema::<watch::WatchJobParams>(),
@@ -4871,6 +5067,41 @@ impl McpClientTrait for CodeExecutionClient {
         meta: McpMeta,
         cancellation_token: CancellationToken,
     ) -> Result<CallToolResult, Error> {
+        if name == "tool_job" {
+            return Ok(self
+                .handle_tool_job(&meta.session_id, meta.capability, arguments)
+                .await);
+        }
+        if matches!(
+            name,
+            "start_transfer" | "transfer_status" | "cancel_transfer"
+        ) {
+            let args = Value::Object(arguments.unwrap_or_default());
+            let invalid =
+                || CallToolResult::error(vec![Content::text("Invalid transfer arguments.")]);
+            return Ok(if name == "start_transfer" {
+                match serde_json::from_value(args) {
+                    Ok(spec) => {
+                        self.start_transfer(
+                            &meta.session_id,
+                            meta.capability,
+                            spec,
+                            cancellation_token,
+                        )
+                        .await
+                    }
+                    Err(_) => invalid(),
+                }
+            } else {
+                match serde_json::from_value(args) {
+                    Ok(selector) => {
+                        self.transfer_lookup(&meta.session_id, selector, name == "cancel_transfer")
+                            .await
+                    }
+                    Err(_) => invalid(),
+                }
+            });
+        }
         if name == "watch_job" {
             return Ok(self
                 .handle_watch_job(
@@ -5364,6 +5595,22 @@ mod tests {
             .await
             .expect_err("an unknown module is still unknown");
         assert_eq!(error, "Module not found: platformish");
+    }
+
+    #[test]
+    fn tool_job_accepts_only_lifecycle_actions_and_a_job_id() {
+        let id = uuid::Uuid::new_v4().to_string();
+        for action in ["status", "result", "cancel"] {
+            let args = serde_json::json!({"operation_id": id, "action": action});
+            assert!(serde_json::from_value::<ToolJobParams>(args).is_ok());
+        }
+        for args in [
+            serde_json::json!({"operation_id": id, "action": "start"}),
+            serde_json::json!({"operation_id": "invalid", "action": "status"}),
+            serde_json::json!({"operation_id": id, "action": "result", "session_id": "other"}),
+        ] {
+            assert!(serde_json::from_value::<ToolJobParams>(args).is_err());
+        }
     }
 
     #[tokio::test]
@@ -9351,6 +9598,94 @@ mod wait_tests {
         assert_eq!(records, 3, "every check is in the executed-calls view");
     }
 
+    fn operation_status(lookup: CallToolResult, status: &str) -> CallToolResult {
+        let mut lookup = lookup;
+        lookup.meta = Some(rmcp::model::Meta(
+            object(serde_json::json!({
+                "io.biorouter/operation": {"version": 1, "id": "fixture-job", "status": status},
+            }))
+            .unwrap(),
+        ));
+        lookup
+    }
+
+    #[tokio::test]
+    async fn wait_for_uses_typed_operation_state_in_both_entry_points() {
+        for (status, ready) in [("completed", true), ("failed", false), ("cancelled", false)] {
+            // The typed state wins even when the status payload disagrees.
+            let fixture = harness(vec![operation_status(job("running"), status)]).await;
+            let top = wait_for(&fixture, serde_json::json!({"tool": "fixture__status"})).await;
+            assert_ne!(top.is_error, Some(true));
+            let report = top.structured_content.unwrap();
+            assert_eq!(report["state"], "finished");
+            assert_eq!(report["job_state"], status);
+            assert_eq!(report["results_ready"], ready);
+            assert_eq!(report["last_result"]["status"], "running");
+
+            let script = execute(&fixture, r#"const done = wait_for({ tool: "fixture__status" });
+                record_result({ state: done.state, job_state: done.job_state, results_ready: done.results_ready });"#).await;
+            assert_ne!(script.is_error, Some(true));
+            let text = text_of(&script);
+            assert!(text.contains(r#""state": "finished""#), "{text}");
+            assert!(
+                text.contains(&format!(r#""job_state": "{status}""#)),
+                "{text}"
+            );
+            assert!(
+                text.contains(&format!(r#""results_ready": {ready}"#)),
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn wait_for_check_failure_keeps_the_error_and_disables_result_reads() {
+        let mut failed =
+            CallToolResult::error(vec![Content::text("Synthetic status lookup unavailable")]);
+        failed.structured_content = Some(serde_json::json!({"error": {
+            "kind": "transient", "message": "Synthetic status lookup unavailable", "retryable": false,
+        }}));
+        let fixture = harness(vec![operation_status(failed, "completed")]).await;
+        let top = wait_for(&fixture, serde_json::json!({"tool": "fixture__status"})).await;
+        assert_eq!(top.is_error, Some(true));
+        assert!(text_of(&top).contains("Synthetic status lookup unavailable"));
+        let report = top.structured_content.unwrap();
+        assert_eq!(report["state"], "check_failed");
+        assert_eq!(report["job_state"], "completed");
+        assert_eq!(report["results_ready"], false);
+        assert_eq!(report["error"]["kind"], "transient");
+        assert_eq!(report["error"]["retryable"], false);
+
+        let script = execute(
+            &fixture,
+            r#"try {
+            wait_for({ tool: "fixture__status" });
+            throw new Error("expected a failed status check");
+        } catch (error) {
+            record_result({ state: error.wait_report.state, job_state: error.wait_report.job_state,
+                results_ready: error.wait_report.results_ready, message: error.message });
+        }"#,
+        )
+        .await;
+        let text = text_of(&script);
+        assert_ne!(script.is_error, Some(true), "{text}");
+        assert!(text.contains(r#""state": "check_failed""#), "{text}");
+        assert!(text.contains(r#""job_state": "completed""#), "{text}");
+        assert!(text.contains(r#""results_ready": false"#), "{text}");
+        assert!(
+            text.contains("Synthetic status lookup unavailable"),
+            "{text}"
+        );
+        let rethrown = execute(
+            &fixture,
+            r#"try { wait_for({ tool: "fixture__status" }); } catch (error) { throw error; }"#,
+        )
+        .await;
+        let error = classify_call_result(&rethrown).unwrap();
+        assert_eq!(error.kind, ToolErrorKind::Transient);
+        assert!(!error.retryable);
+    }
+
     #[tokio::test]
     async fn wait_for_stops_on_a_changed_result() {
         let harness = harness(vec![
@@ -9373,11 +9708,8 @@ mod wait_tests {
     /// sleeps, by exactly what it sleeps. For the tests that count checks
     /// against the clock: on a real one the test "second" (`wait::wait_unit`,
     /// 10 ms) is shorter than the 15.6 ms Windows timer tick, so each check's
-    /// own work and each late wake moved the next check later, and on a loaded
-    /// windows-latest runner the third check ended less than a "second" before
-    /// the deadline, which then got no check of its own: 3 checks, not 4 (Rust
-    /// run 43724634246). Called once the harness exists, because its session
-    /// store is set up on the real clock.
+    /// own work and each late wake can move the next check across the
+    /// deadline. The harness sets up its session store on the real clock.
     fn hold_the_clock() {
         tokio::time::pause();
     }
@@ -9401,8 +9733,8 @@ mod wait_tests {
         );
         assert_eq!(
             harness.calls.load(Ordering::SeqCst),
-            4,
-            "checks at 0, 10, 20 and 30"
+            3,
+            "checks at 0, 10 and 20"
         );
     }
 
@@ -9422,9 +9754,38 @@ mod wait_tests {
         )
         .await;
         assert!(text_of(&result).contains("timed out"));
-        // 25 s apart, not 10: checks at 0, 25 and 50, and a last one at the
-        // 60 s deadline.
-        assert_eq!(harness.calls.load(Ordering::SeqCst), 4);
+        // The 25 s hint gives checks at 0, 25 and 50.
+        assert_eq!(harness.calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn script_wait_fits_the_remaining_fractional_budget() {
+        let harness = harness(vec![job("running")]).await;
+        let manager = Arc::downgrade(&harness.manager);
+        let artifacts = Arc::new(Mutex::new(CollectedArtifacts::default()));
+        let token = CancellationToken::new();
+        let unit = wait::wait_unit();
+        let mut waited = unit * 589 + unit / 2;
+        hold_the_clock();
+        let response = CodeExecutionClient::serve_wait_for(
+            &harness.session_id,
+            crate::privacy::CallCapability::for_test_restricted(),
+            None,
+            r#"{"tool":"fixture__status","timeout_seconds":30,"min_interval_seconds":10}"#,
+            &mut waited,
+            Some(&manager),
+            &artifacts,
+            &token,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let report: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(report["state"], "timed_out");
+        assert_eq!(report["job_state"], "active");
+        assert_eq!(report["checks"], 1);
+        assert!(waited <= unit * 600);
+        assert!(!token.is_cancelled());
     }
 
     #[tokio::test]

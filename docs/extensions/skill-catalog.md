@@ -354,13 +354,19 @@ the life of the process, so a skill installed afterwards could never become
 loadable in an existing chat. It now reads the process-global catalog on every
 access, and a refresh reaches **every live conversation at once**.
 
-The catalog rescans when either of two things changes:
+The catalog rescans when any of these changes:
 
 * the **root set** — recomputed on every read, because installing an extension
-  adds a root; or
+  adds a root;
 * the **modification time** of any root or any bundle directory. Bundle
   directories are watched as well as roots because creating
-  `<bundle>/<child>/` bumps the bundle's mtime and not the root's.
+  `<bundle>/<child>/` bumps the bundle's mtime and not the root's; or
+* the **`PROVENANCE.md` path** of every skill and every bundle, whether or not
+  the file exists yet. A record copied by hand into an installed skill's own
+  folder bumps only that folder's mtime, which no rule above watches, so the
+  skill showed no "Show provenance" until something else changed the root
+  (#575). A record that appears or disappears is a change at any mtime
+  granularity.
 
 ⚠ mtime has one-second granularity on some filesystems, so a write in the same
 second as the last scan can be missed. Every change BioRouter makes itself calls

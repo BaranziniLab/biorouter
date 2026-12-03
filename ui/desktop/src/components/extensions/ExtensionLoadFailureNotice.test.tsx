@@ -47,7 +47,7 @@ describe('ExtensionLoadFailureNotice', () => {
     act(() => {
       recordExtensionLoadResults([{ name: 'cdwagent', success: false, error: 'spawn ENOENT' }]);
     });
-    expect(screen.getByText(COPY.failedToLoad('CDWAgent'))).toBeInTheDocument();
+    expect(screen.getByText(COPY.failedToLoad('UCSF Clinical Data Warehouse'))).toBeInTheDocument();
     expect(withdrawExtensionFailureToasts).toHaveBeenCalled();
 
     unmount();
@@ -72,7 +72,7 @@ describe('ExtensionLoadFailureNotice', () => {
 
     render(<ExtensionLoadFailureNotice />);
 
-    expect(screen.getByText(COPY.failedToLoad('CDWAgent'))).toBeInTheDocument();
+    expect(screen.getByText(COPY.failedToLoad('UCSF Clinical Data Warehouse'))).toBeInTheDocument();
     expect(screen.getByText(error)).toBeInTheDocument();
   });
 
@@ -134,9 +134,9 @@ describe('ExtensionLoadFailureNotice', () => {
   // load" and "Computercontroller failed to load" on the page that otherwise says CDWAgent and
   // Biorouter Copilot. The notice asks the one resolver for the name a person already knows.
   it.each([
-    ['cdwagent', 'CDWAgent'],
+    ['cdwagent', 'UCSF Clinical Data Warehouse'],
     ['computercontroller', 'Biorouter Copilot'],
-    ['codegraphagent', 'CodeGraph Agent'],
+    ['codegraphagent', 'CodeGraph for Biorouter'],
     ['webdocuments', 'Web & Documents'],
     ['chatrecall', 'Chat Recall'],
   ])('names %s as %s, never the key in capitals', (key, shown) => {
@@ -174,7 +174,9 @@ describe('ExtensionLoadFailureNotice', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
 
-    expect(screen.queryByText('CDWAgent failed to load')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('UCSF Clinical Data Warehouse failed to load')
+    ).not.toBeInTheDocument();
     expect(getExtensionLoadFailures()).toHaveLength(0);
   });
 
@@ -201,7 +203,9 @@ describe('ExtensionLoadFailureNotice', () => {
     // element it stops short of); none is under the error.
     const group = alert.querySelector('[data-toast-aside]') as HTMLElement;
     for (const button of buttons) expect(group).toContainElement(button);
-    expect(group.previousElementSibling).toHaveTextContent(COPY.failedToLoad('CDWAgent'));
+    expect(group.previousElementSibling).toHaveTextContent(
+      COPY.failedToLoad('UCSF Clinical Data Warehouse')
+    );
     expect(group.nextElementSibling).toHaveTextContent('spawn ENOENT');
     expect(group.nextElementSibling?.querySelector('button')).toBeNull();
     // Quiet: ghost, not the `secondary` wash the second row used to carry.

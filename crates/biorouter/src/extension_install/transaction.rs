@@ -51,6 +51,7 @@ use super::brxt::{
 };
 use super::claim::{self, ClaimSource, InstallClaim};
 use super::credentials::{request_credentials, CredentialSpec, DEFAULT_CREDENTIAL_TTL};
+use super::pinning::{record_installed_lock, BundleLock, UNPINNED_NOTICE};
 
 /// Where the bundle comes from.
 #[derive(Debug, Clone)]
@@ -156,6 +157,11 @@ pub struct InstallReport {
     /// the run stopped before a download finished. A chat pins a retry to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archive_sha256: Option<String>,
+    /// The bundle shipped no `uv.lock`, so its Python packages were resolved
+    /// during install from its `pyproject.toml` ranges rather than pinned by its
+    /// author (OP-P0-11, [`UNPINNED_NOTICE`]). Absent when the lock was shipped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dependencies_unpinned: bool,
 }
 
 impl InstallReport {
@@ -172,6 +178,7 @@ impl InstallReport {
             enabled: false,
             operator_pinned_off: false,
             archive_sha256: None,
+            dependencies_unpinned: false,
         }
     }
 }
@@ -219,6 +226,10 @@ pub struct ExtensionInstallTransaction {
     /// Read only by [`ExtensionInstallTransaction::report`], so the report's
     /// `enabled` is the value on disk rather than a second guess at it.
     registered_enabled: Option<bool>,
+    /// Whether the bundle this run built shipped its `uv.lock` (OP-P0-11), or
+    /// `None` until the environment was built. Read only by
+    /// [`ExtensionInstallTransaction::report`].
+    bundle_lock: Option<BundleLock>,
     manager: Option<std::sync::Weak<ExtensionManager>>,
     /// Asked with the extension's REAL name — the one in the downloaded
     /// bundle's manifest — immediately before the attach. `Some(reason)` blocks
@@ -333,7 +344,7 @@ pub fn acquire_package_lease(name: &str) -> anyhow::Result<PackageLease> {
     use std::io::Write;
     let key = name_to_key(name);
     let mut ids = match crate::config::extension_renames::rename_touching(&key) {
-        Some(rename) => vec![rename.from.as_str(), rename.to.as_str()],
+        Some(rename) => rename.ids().collect(),
         None => vec![key.as_str()],
     };
     ids.sort_unstable();
@@ -375,6 +386,7 @@ impl ExtensionInstallTransaction {
             enable: true,
             operator_switch: None,
             registered_enabled: None,
+            bundle_lock: None,
             manager: None,
             attach_guard: None,
             expected_extension: None,
@@ -458,12 +470,9 @@ impl ExtensionInstallTransaction {
         mut policy: CredentialPolicy,
         cancel: Option<&CancellationToken>,
     ) -> InstallReport {
-        self.run_with_source(
-            None,
-            &mut policy,
-            cancel,
-            |dir| async move { run_uv_sync(&dir) },
-        )
+        self.run_with_source(None, &mut policy, cancel, |dir, lock| async move {
+            run_uv_sync(&dir, lock)
+        })
         .await
     }
 
@@ -471,7 +480,7 @@ impl ExtensionInstallTransaction {
     /// temporary upload. A missing value or a failed save restores the previous package.
     pub async fn run_reviewed_file<F, Fut>(mut self, file: PathBuf, build: F) -> InstallReport
     where
-        F: FnOnce(PathBuf) -> Fut,
+        F: FnOnce(PathBuf, BundleLock) -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         self.run_with_source(Some(file), &mut CredentialPolicy::Refuse, None, build)
@@ -486,7 +495,7 @@ impl ExtensionInstallTransaction {
         build: F,
     ) -> InstallReport
     where
-        F: FnOnce(PathBuf) -> Fut,
+        F: FnOnce(PathBuf, BundleLock) -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         match self.run_inner(reviewed, policy, cancel, build).await {
@@ -509,7 +518,7 @@ impl ExtensionInstallTransaction {
         build: F,
     ) -> anyhow::Result<InstallReport>
     where
-        F: FnOnce(PathBuf) -> Fut,
+        F: FnOnce(PathBuf, BundleLock) -> Fut,
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         let interactive = reviewed.is_some();
@@ -549,7 +558,7 @@ impl ExtensionInstallTransaction {
 
         // ── extract + build ───────────────────────────────────────────────
         let root = extensions_root();
-        let install_dir = root.join(&manifest.name);
+        let install_dir = family_install_dir(&root, &manifest.name)?;
         // Belt and braces beside `BrxtBundle::open`'s name validation, and the
         // same shape `install_brxt_bundle` uses in the daemon. The BUNDLE names
         // this directory and `rollback` deletes it, so a name that escapes the
@@ -567,8 +576,13 @@ impl ExtensionInstallTransaction {
             existed_before: existed,
         };
         self.stage_package(&bundle, &ctx, &root)?;
-        build(install_dir.clone()).await?;
+        // OP-P0-11: whether the bundle ships its lock decides `--locked`, read
+        // off the archive just written rather than the folder, which may hold
+        // an earlier version's `uv.lock`.
+        let lock = bundle.lock();
+        build(install_dir.clone(), lock).await?;
         self.verify_package_lease()?;
+        self.keep_bundle_lock(&install_dir, lock, &manifest.name)?;
 
         // ── credentials ───────────────────────────────────────────────────
         let mut values = previous
@@ -638,15 +652,10 @@ impl ExtensionInstallTransaction {
         // left an already-enabled extension alone must still not pull it into
         // *this* chat when the caller did not ask for it, or the guard refused.
         let attach_now = enable && requested;
+        self.record_marketplace_provenance(&key, &install_dir)?;
         // Silent, then announced below with the bundle's skills folded in —
         // `set_extension` cannot see those, and two events for one install
         // would leave the second as the only complete one.
-        if let InstallSource::Marketplace { registry_id, url } = &self.source {
-            let previous = crate::privacy::provenance::extension_provenance_for_key(&key);
-            let sha = self.archive_sha256.clone();
-            let receipt = record_provenance(&manifest.name, registry_id, url, &install_dir, sha)?;
-            self.undo.provenance = Some((key.clone(), receipt, previous));
-        }
         set_extension_silent(ExtensionEntry {
             enabled: enable,
             config: config.clone(),
@@ -693,6 +702,37 @@ impl ExtensionInstallTransaction {
         report
     }
 
+    fn record_marketplace_provenance(
+        &mut self,
+        key: &str,
+        install_dir: &Path,
+    ) -> anyhow::Result<()> {
+        if let InstallSource::Marketplace { registry_id, url } = &self.source {
+            let receipt_key = install_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map_or_else(|| key.to_owned(), name_to_key);
+            let previous = crate::privacy::provenance::extension_provenance_for_key(&receipt_key);
+            if crate::config::extension_renames::rename_touching(key)
+                .is_some_and(|rename| !rename.previous_ids.is_empty())
+                && previous.as_ref().is_some_and(|receipt| {
+                    crate::privacy::extensions::is_registry_private(&name_to_key(
+                        &receipt.registry_id,
+                    ))
+                })
+                && !crate::privacy::extensions::is_registry_private(&name_to_key(registry_id))
+            {
+                anyhow::bail!(
+                    "The marketplace identity would lower the installed package's privacy tier"
+                );
+            }
+            let sha = self.archive_sha256.clone();
+            let receipt = record_provenance(&receipt_key, registry_id, url, install_dir, sha)?;
+            self.undo.provenance = Some((receipt_key, receipt, previous));
+        }
+        Ok(())
+    }
+
     fn lease_package_and_check_identity(
         &mut self,
         key: &str,
@@ -729,6 +769,27 @@ impl ExtensionInstallTransaction {
             self.undo.previous_install = Some(backup);
         }
         bundle.extract_to(ctx.install_dir)
+    }
+
+    /// Records whether the bundle shipped its `uv.lock` and keeps it for the
+    /// report (OP-P0-11).
+    fn keep_bundle_lock(
+        &mut self,
+        install_dir: &Path,
+        lock: BundleLock,
+        extension: &str,
+    ) -> anyhow::Result<()> {
+        // What a later background update reads to tell a pinned install from
+        // one whose packages were resolved (`pinning::installed_packages_pinned`).
+        // A failure rolls the folder back with the rest of the install.
+        record_installed_lock(install_dir, lock).map_err(|error| {
+            anyhow::anyhow!("Could not record whether the bundle shipped its uv.lock: {error}")
+        })?;
+        self.bundle_lock = Some(lock);
+        if lock.is_missing() {
+            warn!(extension = %extension, "{UNPINNED_NOTICE}");
+        }
+        Ok(())
     }
 
     fn verify_package_lease(&self) -> anyhow::Result<()> {
@@ -1185,6 +1246,7 @@ impl ExtensionInstallTransaction {
             skills: skills.to_vec(),
             operator_pinned_off: pinned_off,
             archive_sha256: self.archive_sha256.clone(),
+            dependencies_unpinned: self.bundle_lock.is_some_and(BundleLock::is_missing),
         }
     }
 }
@@ -1376,6 +1438,107 @@ impl ResolvedValues {
 struct ExistingPackage {
     manifest: BrxtManifest,
     config: ExtensionConfig,
+}
+
+fn family_install_dir(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    use crate::config::{extension_renames, Config, ConfigError};
+    let key = name_to_key(name);
+    let Some(rename) =
+        extension_renames::rename_touching(&key).filter(|rename| !rename.previous_ids.is_empty())
+    else {
+        return Ok(root.join(name));
+    };
+
+    let rows = match Config::global().get_persisted_param::<serde_yaml::Mapping>("extensions") {
+        Ok(rows) => rows,
+        Err(ConfigError::NotFound(_)) => serde_yaml::Mapping::new(),
+        Err(error) => return Err(error.into()),
+    };
+    family_install_dir_in(root, name, rename, &rows)
+}
+
+fn family_install_dir_in(
+    root: &Path,
+    name: &str,
+    rename: &crate::config::extension_renames::ExtensionRename,
+    rows: &serde_yaml::Mapping,
+) -> anyhow::Result<PathBuf> {
+    use crate::config::extension_renames;
+    let has_family_row = rows.iter().any(|(key, row)| {
+        [
+            key.as_str(),
+            row.get("name").and_then(serde_yaml::Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|name| rename.contains(&name_to_key(name)))
+    });
+    let mut selected = root.join(name);
+    if !has_family_row {
+        match std::fs::symlink_metadata(&selected) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => {
+                anyhow::bail!("An unconfigured package directory already exists for this extension")
+            }
+        }
+    }
+    if has_family_row {
+        let config = extension_renames::single_persisted_installation(rename, rows)
+            .ok_or_else(|| anyhow::anyhow!("The extension has ambiguous stored configurations"))?;
+        let ExtensionConfig::Stdio { cmd, args, .. } = &config else {
+            anyhow::bail!("The extension is configured without a managed package");
+        };
+        let [run, flag, directory, entry_point] = args.as_slice() else {
+            anyhow::bail!("The extension is configured without a managed package");
+        };
+        let directory = Path::new(directory);
+        anyhow::ensure!(
+            cmd == "uv"
+                && run == "run"
+                && flag == "--directory"
+                && directory.parent() == Some(root)
+                && directory
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| rename.contains(name))
+                && std::fs::symlink_metadata(directory).is_ok_and(|entry| entry.is_dir()),
+            "The extension is configured without a managed package"
+        );
+        let installed = super::brxt::installed_manifest(directory)?
+            .ok_or_else(|| anyhow::anyhow!("The managed package has no installed manifest"))?;
+        anyhow::ensure!(
+            installed["name"]
+                .as_str()
+                .is_some_and(|id| rename.contains(&name_to_key(id)))
+                && installed["entry_point"].as_str() == Some(entry_point.as_str()),
+            "The managed package does not match its extension configuration"
+        );
+        let canonical = directory.canonicalize()?;
+        anyhow::ensure!(
+            !rows
+                .values()
+                .filter_map(|row| {
+                    serde_yaml::from_value::<crate::config::ExtensionEntry>(row.clone()).ok()
+                })
+                .any(|entry| entry.config != config
+                    && super::removal::references_package(&entry.config, &canonical)),
+            "Another extension configuration uses this package directory"
+        );
+        selected = directory.to_path_buf();
+    }
+    for id in rename.ids() {
+        let candidate = root.join(id);
+        if candidate == selected {
+            continue;
+        }
+        match std::fs::symlink_metadata(candidate) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => anyhow::bail!("Another package directory exists for this extension"),
+        }
+    }
+    Ok(selected)
 }
 
 fn existing_package(
@@ -1628,6 +1791,7 @@ mod tests {
             enabled: false,
             operator_pinned_off: false,
             archive_sha256: None,
+            dependencies_unpinned: false,
         };
         let json = serde_json::to_string(&report).unwrap();
         assert!(json.contains("SPOKEAGENT_PASSCODE"));
@@ -1884,6 +2048,48 @@ mod tests {
     /// first start. The entry point names a script inside the bundle, so it is
     /// the bundle's own and never renamed.
     #[test]
+    fn a_family_package_upgrade_selects_only_the_one_configured_package() {
+        let root = tempfile::tempdir().unwrap();
+        let rename = crate::config::extension_renames::rename_of("chemoinformatics").unwrap();
+        let current = "chemoinformatics-tools";
+        let mut rows = serde_yaml::Mapping::new();
+        assert_eq!(
+            family_install_dir_in(root.path(), current, rename, &rows).unwrap(),
+            root.path().join(current)
+        );
+
+        let legacy_folder = root.path().join("chemoinformatics");
+        std::fs::create_dir(&legacy_folder).unwrap();
+        std::fs::write(
+            legacy_folder.join("manifest.json"),
+            br#"{"name":"chemoinformaticsagent","entry_point":"fixture.py"}"#,
+        )
+        .unwrap();
+        assert!(family_install_dir_in(root.path(), current, rename, &rows).is_err());
+
+        let row = |id| {
+            serde_yaml::to_value(serde_json::json!({
+                "enabled": false,
+                "type": "stdio",
+                "name": id,
+                "cmd": "uv",
+                "args": ["run", "--directory", legacy_folder, "fixture.py"]
+            }))
+            .unwrap()
+        };
+        rows.insert("older-key".into(), row("chemoinformaticsagent"));
+        assert_eq!(
+            family_install_dir_in(root.path(), current, rename, &rows).unwrap(),
+            legacy_folder
+        );
+        rows.insert("second-key".into(), row("chemoinformatics"));
+        assert!(family_install_dir_in(root.path(), current, rename, &rows).is_err());
+        rows.remove("second-key");
+        std::fs::create_dir(root.path().join(current)).unwrap();
+        assert!(family_install_dir_in(root.path(), current, rename, &rows).is_err());
+    }
+
+    #[test]
     fn a_renamed_id_installs_under_its_current_name_with_its_own_entry_point() {
         for bundled in ["gptragent", "GptrAgent", "gptr"] {
             let installed = installed_manifest(renamed_manifest(bundled));
@@ -2022,7 +2228,7 @@ mod tests {
             path: archive.clone(),
         })
         .expect_archive_sha256("0".repeat(64))
-        .run_reviewed_file(archive.clone(), move |_| async move {
+        .run_reviewed_file(archive.clone(), move |_, _| async move {
             saw_build.store(true, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         })
@@ -2058,7 +2264,7 @@ mod tests {
                 transaction = transaction.expect_archive_sha256(pin);
             }
             let report = transaction
-                .run_reviewed_file(archive.clone(), |_| async { Ok(()) })
+                .run_reviewed_file(archive.clone(), |_, _| async { Ok(()) })
                 .await;
             let InstallState::Failed { reason } = &report.state else {
                 panic!("an archive that is not a bundle is refused: {report:?}");

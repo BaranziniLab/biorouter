@@ -288,6 +288,21 @@ for (const [name, rule, args = []] of REJECTED) {
   });
 }
 
+test('a private rename family includes both historical spellings', () => {
+  const out = outPath();
+  const rust = rustPath();
+  const renames = join(scratch, `renames-${tmpSeq++}.json`);
+  writeFileSync(renames, JSON.stringify({ version: 1, renames: [
+    { from: 'olderfixture', to: 'privatefixtureagent', previous_ids: ['priorfixture'] },
+  ] }));
+  const r = run({ input: fixture('happy'), out, args: ['--renames', renames, '--emit-rust', rust] });
+  assert.equal(r.code, 0, r.both);
+  const compiled = readFileSync(rust, 'utf8');
+  for (const id of ['privatefixtureagent', 'olderfixture', 'priorfixture']) {
+    assert.ok(compiled.includes(`"${id}"`), id);
+  }
+});
+
 test('the happy fixture parses, so the refusals above are not "zero cards"', () => {
   const out = outPath();
   const r = run({ input: fixture('happy'), out });
@@ -427,7 +442,7 @@ test('a REAL run applies the closed private set, not only a run that asks for it
   protectingArtifacts(() => {
     try {
       const mutated = original.replace(
-        'data-extension-name="CDWAgent"',
+        'data-extension-name="cdw"',
         'data-extension-name="NotListedAgent"'
       );
       assert.notEqual(mutated, original, 'the mutation must actually apply, or this proves nothing');
@@ -438,7 +453,7 @@ test('a REAL run applies the closed private set, not only a run that asks for it
       assert.match(r.stderr, /"notlistedagent" is not in the closed private set/);
       assert.match(
         r.stderr,
-        /the closed private set names "cdwagent", but no card in this catalog declares/
+        /the closed private set names "cdw", but no card in this catalog declares/
       );
       // The advice is part of the rule, not decoration: a gate that says only
       // "unexpected" is one people delete.
@@ -1075,8 +1090,8 @@ test('a featured card that reworded its grid twin is refused, naming the field',
   const r = checkWithFeatured((original) =>
     mutateFeatured(
       original,
-      'scRNA-seq clustering, annotation, trajectory, and integration.',
-      'scRNA-seq analysis — QC, clustering, annotation, trajectory, and integration.'
+      'scRNA-seq clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.',
+      'scRNA-seq analysis — QC, clustering, annotation, trajectory, integration and embedding audit, with checked LLM-assisted labelling and CellPhoneDB modes.'
     )
   );
   assert.equal(r.code, 1, `a reworded featured card must be refused\n${r.both}`);

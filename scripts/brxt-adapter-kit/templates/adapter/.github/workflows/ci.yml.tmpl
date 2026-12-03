@@ -22,6 +22,6 @@ jobs:
         run: uv lock --check
       - run: uv sync --locked --python 3.13
       - name: Contract tests (vendored kit, lock, release rules, start probe, leak suite)
-        run: uv run python -m unittest discover -s tests -v
+        run: uv run --frozen python -m unittest discover -s tests -v
       - name: Build the bundle
-        run: uv run python scripts/build_brxt.py
+        run: uv run --frozen python scripts/build_brxt.py

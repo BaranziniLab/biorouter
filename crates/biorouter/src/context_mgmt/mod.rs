@@ -1,6 +1,7 @@
 use crate::config::Config;
-use crate::conversation::message::{ActionRequiredData, MessageMetadata};
-use crate::conversation::message::{Message, MessageContent};
+use crate::conversation::message::{
+    ActionRequiredData, Message, MessageContent, MessageMetadata, MessageProvenance, ProvenanceKind,
+};
 use crate::conversation::{merge_consecutive_messages, Conversation};
 use crate::prompt_template::render_global_file;
 use crate::providers::base::{Provider, ProviderUsage};
@@ -11,6 +12,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
+pub mod completion_evidence;
 pub mod elision;
 pub mod pins;
 pub mod prompt_fingerprint;
@@ -22,30 +24,62 @@ pub use pins::{
 
 pub const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.8;
 
-/// Auto-compaction also fires once the context passes this many tokens,
-/// whatever the window. The trigger is `min(threshold x window, ceiling)`.
-///
-/// A fraction alone scales with the window: on a 1,050,000-token model 0.8
-/// meant 840k, so a long chat never compacted and every request re-sent
-/// hundreds of thousands of tokens (and, past 272k input tokens, paid the
-/// long-context price for the whole request on models that bill one). 200k
-/// leaves the fraction in charge on windows up to 250k and caps the rest.
-/// `BIOROUTER_AUTO_COMPACT_MAX_TOKENS` overrides it; `0` removes the ceiling.
-pub const DEFAULT_AUTO_COMPACT_MAX_TOKENS: usize = 200_000;
-
-/// Config key for [`DEFAULT_AUTO_COMPACT_MAX_TOKENS`].
+pub const AUTO_COMPACT_THRESHOLD_KEY: &str = "BIOROUTER_AUTO_COMPACT_THRESHOLD";
 pub const AUTO_COMPACT_MAX_TOKENS_KEY: &str = "BIOROUTER_AUTO_COMPACT_MAX_TOKENS";
+const AUTO_COMPACT_STATE_KEY: &str = "auto_compact_threshold";
+const AUTO_COMPACT_STATE_VERSION: &str = "1";
 
-/// The configured token ceiling for auto-compaction, `None` when it is off
-/// (`0`).
-pub fn auto_compact_max_tokens() -> Option<usize> {
-    let ceiling = Config::global()
-        .get_param::<usize>(AUTO_COMPACT_MAX_TOKENS_KEY)
-        .unwrap_or(DEFAULT_AUTO_COMPACT_MAX_TOKENS);
-    (ceiling > 0).then_some(ceiling)
+pub fn default_auto_compact_threshold() -> f64 {
+    let threshold = Config::global()
+        .get_param::<f64>(AUTO_COMPACT_THRESHOLD_KEY)
+        .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
+    if threshold > 0.0 && threshold < 1.0 {
+        threshold
+    } else {
+        0.0
+    }
 }
 
-/// The token count above which auto-compaction fires: `threshold x
+pub fn chat_auto_compact_threshold(session: &crate::session::Session) -> Option<f64> {
+    session
+        .extension_data
+        .get_extension_state(AUTO_COMPACT_STATE_KEY, AUTO_COMPACT_STATE_VERSION)?
+        .as_f64()
+        .filter(|threshold| (0.0..1.0).contains(threshold))
+}
+
+pub fn session_auto_compact_threshold(session: &crate::session::Session) -> f64 {
+    chat_auto_compact_threshold(session).unwrap_or_else(default_auto_compact_threshold)
+}
+
+pub async fn set_chat_auto_compact_threshold(
+    manager: &crate::session::SessionManager,
+    session_id: &str,
+    incarnation: i64,
+    threshold: Option<f64>,
+) -> Result<bool> {
+    anyhow::ensure!(
+        threshold.is_none_or(|value| (0.0..1.0).contains(&value)),
+        "The auto-compaction threshold must be from 0 up to, but below, 1."
+    );
+    let value = serde_json::to_value(threshold)?;
+    Ok(manager
+        .update_extension_data_for_incarnation(session_id, incarnation, move |data| {
+            data.set_extension_state(AUTO_COMPACT_STATE_KEY, AUTO_COMPACT_STATE_VERSION, value);
+            Ok(())
+        })
+        .await?
+        .is_some())
+}
+
+pub fn auto_compact_max_tokens() -> Option<usize> {
+    Config::global()
+        .get_param::<usize>(AUTO_COMPACT_MAX_TOKENS_KEY)
+        .ok()
+        .filter(|ceiling| *ceiling > 0)
+}
+
+/// The first token count at which auto-compaction fires: `threshold x
 /// context_limit`, lowered to `ceiling` when one is set. `None` when the
 /// fraction disables auto-compaction (`<= 0` or `>= 1`); the ceiling never
 /// turns it back on.
@@ -54,10 +88,11 @@ pub fn auto_compact_trigger_tokens(
     threshold: f64,
     ceiling: Option<usize>,
 ) -> Option<usize> {
-    if threshold <= 0.0 || threshold >= 1.0 {
+    if !(threshold > 0.0 && threshold < 1.0) || context_limit == 0 {
         return None;
     }
-    let by_fraction = (context_limit as f64 * threshold) as usize;
+    let fractional_tokens = context_limit as f64 * threshold;
+    let by_fraction = (fractional_tokens - fractional_tokens * f64::EPSILON).ceil() as usize;
     Some(match ceiling {
         Some(ceiling) => by_fraction.min(ceiling),
         None => by_fraction,
@@ -67,15 +102,15 @@ pub fn auto_compact_trigger_tokens(
 /// The inline notice shown when auto-compaction starts, naming whichever bound
 /// fired: the share of the window, or the token ceiling.
 pub fn auto_compact_notice(context_limit: usize, threshold: f64, ceiling: Option<usize>) -> String {
-    let by_fraction = (context_limit as f64 * threshold) as usize;
+    let by_fraction = auto_compact_trigger_tokens(context_limit, threshold, None).unwrap_or(0);
     match ceiling {
         Some(ceiling) if ceiling < by_fraction => format!(
-            "Exceeded the auto-compact limit of {} tokens. Performing auto-compaction...",
+            "Reached the auto-compact limit of {} tokens. Performing auto-compaction...",
             group_thousands(ceiling)
         ),
         _ => format!(
-            "Exceeded auto-compact threshold of {}%. Performing auto-compaction...",
-            (threshold * 100.0) as u32
+            "Reached the auto-compact threshold of {}%. Performing auto-compaction...",
+            (threshold * 10_000.0).round() / 100.0
         ),
     }
 }
@@ -371,6 +406,11 @@ pub async fn compact_messages_with_recovery(
 fn is_user_prompt_turn(msg: &Message) -> bool {
     msg.is_agent_visible()
         && matches!(msg.role, Role::User)
+        && !msg
+            .metadata
+            .provenance
+            .as_ref()
+            .is_some_and(|stamp| stamp.kind.is_harness())
         && msg
             .content
             .iter()
@@ -534,10 +574,13 @@ async fn compact_messages_with_window(
         }
 
         // Summary of the older prefix (agent-only) + a continuation note.
-        let summary_msg = summary_message.with_metadata(MessageMetadata::agent_only());
+        let summary_msg = summary_message
+            .with_metadata(MessageMetadata::agent_only())
+            .with_harness_provenance(ProvenanceKind::HarnessCompaction);
         let continuation_msg = Message::assistant()
             .with_text(RECENT_WINDOW_CONTINUATION_TEXT)
-            .with_metadata(MessageMetadata::agent_only());
+            .agent_only()
+            .with_harness_provenance(ProvenanceKind::HarnessCompaction);
         let (merged_continuation, _issues) =
             merge_consecutive_messages(vec![summary_msg, continuation_msg]);
         final_messages.extend(merged_continuation);
@@ -626,16 +669,16 @@ async fn compact_messages_with_window(
     // re-appending a fresh copy would duplicate it (and the copy would carry no
     // marker, so the duplicate would then be summarized away next time).
     //
-    // Only a message the person can see qualifies. A model-only user row (a
-    // post-edit diagnostics note, a hook's context, a loop-guard warning, a
-    // stall nudge) is stored right after the tool results it follows, so it is
-    // often the newest text-only user row when this runs between tool rounds.
-    // Preserving it would show that internal text in the transcript as if the
-    // person had typed it, and hide the person's real request in the summary.
+    // A previous replay can carry the latest prompt through another compaction.
+    // Other model-only rows are instructions from the harness, not prompts.
     let (preserved_user_message, is_most_recent) = if !manual_compact {
         let found_msg = messages.iter().enumerate().rev().find(|(idx, msg)| {
             msg.is_agent_visible()
-                && msg.is_user_visible()
+                && match msg.metadata.provenance.as_ref().map(|stamp| stamp.kind) {
+                    Some(ProvenanceKind::HarnessReplay) => true,
+                    Some(kind) if kind.is_harness() => false,
+                    _ => msg.is_user_visible(),
+                }
                 && matches!(msg.role, rmcp::model::Role::User)
                 && has_text_only(msg)
                 && !pins.is_honoured(*idx)
@@ -658,7 +701,7 @@ async fn compact_messages_with_window(
         do_compact(provider, reasoning_free.messages()).await?;
 
     // Create the final message list with updated visibility metadata:
-    // 1. Original messages become user_visible but not agent_visible
+    // 1. Original messages keep their transcript visibility and become agent-invisible
     // 2. Summary message becomes agent_visible but not user_visible
     // 3. Assistant messages to continue the conversation are also agent_visible but not user_visible
     // 4. #51: an honoured pin is left exactly as it was — this is the only
@@ -668,27 +711,17 @@ async fn compact_messages_with_window(
     for (idx, msg) in messages.iter().enumerate() {
         if pins.is_honoured(idx) {
             final_messages.push(msg.clone());
-            continue;
+        } else {
+            final_messages.push(
+                msg.clone()
+                    .with_metadata(msg.metadata.clone().with_agent_invisible()),
+            );
         }
-        let updated_metadata =
-            if is_most_recent && idx == messages.len() - 1 && preserved_user_message.is_some() {
-                // This is the most recent message and we're preserving it by adding a fresh copy.
-                // BR-71: `invisible()` REPLACES the metadata rather than updating
-                // it, so the origin stamp has to be carried across explicitly —
-                // unlike the `with_agent_invisible()` branch below, which is a
-                // `..self` update and keeps it for free.
-                MessageMetadata {
-                    provenance: msg.metadata.provenance.clone(),
-                    ..MessageMetadata::invisible()
-                }
-            } else {
-                msg.metadata.clone().with_agent_invisible()
-            };
-        let updated_msg = msg.clone().with_metadata(updated_metadata);
-        final_messages.push(updated_msg);
     }
 
-    let summary_msg = summary_message.with_metadata(MessageMetadata::agent_only());
+    let summary_msg = summary_message
+        .with_metadata(MessageMetadata::agent_only())
+        .with_harness_provenance(ProvenanceKind::HarnessCompaction);
 
     let mut continuation_messages = vec![summary_msg];
 
@@ -702,7 +735,8 @@ async fn compact_messages_with_window(
 
     let continuation_msg = Message::assistant()
         .with_text(continuation_text)
-        .with_metadata(MessageMetadata::agent_only());
+        .agent_only()
+        .with_harness_provenance(ProvenanceKind::HarnessCompaction);
     continuation_messages.push(continuation_msg);
 
     let (merged_continuation, _issues) = merge_consecutive_messages(continuation_messages);
@@ -714,22 +748,16 @@ async fn compact_messages_with_window(
 
     if let Some(user_msg) = preserved_user_message {
         if let Some(text) = extract_text(&user_msg) {
-            // BR-71: this copy is rebuilt from the text alone, so it starts with
-            // default metadata. It is also the copy that keeps reaching the
-            // model, so an unstamped rebuild is the one erasure that actually
-            // changes what the model is told: text another session's agent
-            // injected would carry on as an ordinary, unattributed user
-            // instruction the moment a context overflow happened to intervene.
-            // The copy also takes the source's visibility, so it can never be
-            // shown to an audience the original was hidden from.
-            let mut preserved = Message::user().with_text(&text).with_visibility(
-                user_msg.metadata.user_visible,
-                user_msg.metadata.agent_visible,
-            );
-            preserved
-                .metadata
-                .provenance
-                .clone_from(&user_msg.metadata.provenance);
+            let mut stamp = user_msg.metadata.provenance.unwrap_or(MessageProvenance {
+                kind: ProvenanceKind::HarnessReplay,
+                from_session_id: None,
+                from_session_name: None,
+            });
+            stamp.kind = ProvenanceKind::HarnessReplay;
+            let preserved = Message::user()
+                .with_text(text)
+                .agent_only()
+                .with_provenance(stamp);
             final_messages.push(preserved);
         }
     }
@@ -1062,12 +1090,7 @@ pub async fn check_if_compaction_needed(
     // and compaction would fire long before the model's context was large.
     let agent_view = elision::agent_view_for_session(conversation, session);
     let messages = agent_view.as_ref().unwrap_or(conversation).messages();
-    let config = Config::global();
-    let threshold = threshold_override.unwrap_or_else(|| {
-        config
-            .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-            .unwrap_or(DEFAULT_COMPACTION_THRESHOLD)
-    });
+    let threshold = threshold_override.unwrap_or_else(|| session_auto_compact_threshold(session));
 
     let context_limit = provider.get_model_config().context_limit();
 
@@ -1121,9 +1144,9 @@ pub async fn check_if_compaction_needed(
                 let estimate = ((estimate_request_tokens(messages, &system_prompt, &tools) as f64)
                     * calibration)
                     .ceil() as usize;
-                if estimate <= threshold_tokens {
+                if estimate < threshold_tokens {
                     debug!(
-                        "Compaction check short-circuited: byte estimate {} <= threshold {} ({} tokens limit)",
+                        "Compaction check short-circuited: byte estimate {} < threshold {} ({} tokens limit)",
                         estimate, threshold_tokens, context_limit
                     );
                     return Ok(false);
@@ -1162,7 +1185,7 @@ pub async fn check_if_compaction_needed(
 
     // Auto-compact-disabled thresholds already returned above. Compared in
     // tokens, so the ceiling counts as well as the fraction.
-    let mut needs_compaction = current_tokens > threshold_tokens;
+    let mut needs_compaction = current_tokens >= threshold_tokens;
 
     // Compaction shrinks the CONVERSATION; the system prompt and tool schemas
     // are rebuilt in full for every request. If they ALONE are over the
@@ -1273,7 +1296,7 @@ pub async fn run_eager_compaction(
     provider: Arc<dyn Provider>,
     session_manager: Arc<crate::session::SessionManager>,
     session_config: crate::agents::types::SessionConfig,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(&str, &[Tool])>,
     can_read_saved_output: bool,
     on_before_compact: impl FnOnce(),
@@ -1293,7 +1316,7 @@ pub async fn run_eager_compaction(
     if !check_if_compaction_needed(
         provider.as_ref(),
         &conversation,
-        Some(threshold),
+        threshold,
         &session,
         fixed_prompt,
     )
@@ -1970,9 +1993,14 @@ fn format_message_for_compacting(msg: &Message) -> String {
         })
         .collect();
 
-    let role_str = match msg.role {
-        Role::User => "user",
-        Role::Assistant => "assistant",
+    let role_str = match msg.metadata.provenance.as_ref().map(|stamp| stamp.kind) {
+        Some(ProvenanceKind::HarnessCompaction) => "harness compaction",
+        Some(ProvenanceKind::HarnessRecovery) => "harness recovery",
+        Some(ProvenanceKind::HarnessReplay) => "harness replay",
+        _ => match msg.role {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        },
     };
 
     if content_parts.is_empty() {
@@ -1985,7 +2013,6 @@ fn format_message_for_compacting(msg: &Message) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::message::{MessageProvenance, ProvenanceKind};
     use crate::{
         model::ModelConfig,
         providers::{
@@ -2256,52 +2283,86 @@ mod tests {
         assert_eq!(line, "[assistant]: action_required(crew_step): sign_in");
     }
 
-    /// BR-71: `MessageProvenance` documents itself as "never suppressible", and
-    /// the legacy compaction path suppressed it twice over. With a single user
-    /// turn there is no verbatim window, so that path runs and it (a) replaces
-    /// the original's metadata wholesale with `MessageMetadata::invisible()` and
-    /// (b) rebuilds the preserved copy as `Message::user().with_text(..)`, i.e.
-    /// default metadata.
-    ///
-    /// (b) is the sharp half: the preserved copy is the one that keeps reaching
-    /// the model, so cross-session text injected by another agent would carry on
-    /// as an ordinary, unattributed user instruction the moment a context
-    /// overflow happened to intervene.
     #[tokio::test]
-    async fn compaction_does_not_strip_the_provenance_stamp() {
+    async fn compaction_keeps_original_attribution_and_marks_the_replay() {
         let provider = MockProvider::new(Message::assistant().with_text("<mock summary>"), 100_000);
         let stamp = MessageProvenance {
             kind: ProvenanceKind::AgentInjection,
             from_session_id: Some("s-parent".into()),
             from_session_name: Some("Planning chat".into()),
         };
-        // One user turn => `recent_window_split` is None => the legacy path.
-        let conversation = Conversation::new_unvalidated(vec![Message::user()
-            .with_text("please also open a PR")
-            .with_provenance(stamp.clone())]);
+        let text = "please also open a PR";
+        let original = Message::user()
+            .with_text(text)
+            .with_id("original")
+            .with_provenance(stamp.clone());
+        let conversation = Conversation::new_unvalidated(vec![original]);
 
-        let (compacted, _usage) = compact_messages(&provider, &conversation, false)
+        let (compacted, _) = compact_messages(&provider, &conversation, false)
             .await
             .unwrap();
+        let archived = &compacted.messages()[0];
+        assert_eq!(archived.id.as_deref(), Some("original"));
+        assert_eq!(archived.metadata.provenance.as_ref(), Some(&stamp));
+        assert!(archived.is_user_visible() && !archived.is_agent_visible());
 
-        let carrying: Vec<&Message> = compacted
-            .messages()
-            .iter()
-            .filter(|m| m.as_concat_text().contains("please also open a PR"))
-            .collect();
-        assert!(
-            !carrying.is_empty(),
-            "the preserved user message should still be there: {:#?}",
-            compacted.messages()
+        let generated = &compacted.messages()[1..3];
+        assert!(generated.iter().all(|message| {
+            message.metadata.provenance.as_ref().unwrap().kind == ProvenanceKind::HarnessCompaction
+        }));
+        let replay = compacted.messages().last().unwrap();
+        assert_eq!(replay.as_concat_text(), text);
+        assert!(!replay.is_user_visible() && replay.is_agent_visible());
+        assert_eq!(
+            replay.metadata.provenance,
+            Some(MessageProvenance {
+                kind: ProvenanceKind::HarnessReplay,
+                ..stamp
+            })
         );
-        for msg in carrying {
-            assert_eq!(
-                msg.metadata.provenance.as_ref(),
-                Some(&stamp),
-                "compaction dropped the BR-71 origin stamp from a copy of the \
-                 injected text: {msg:#?}"
-            );
-        }
+    }
+
+    #[tokio::test]
+    async fn identical_user_input_and_compaction_replay_have_distinct_origins() {
+        let provider = MockProvider::new(Message::assistant().with_text("<mock summary>"), 100_000);
+        let text = "continue";
+        let original = Message::user().with_text(text).with_id("first");
+        let repeated = Message::user().with_text(text).with_id("second");
+        let conversation = Conversation::new_unvalidated(vec![original, repeated.clone()]);
+
+        let (compacted, _) = compact_messages_with_recovery(
+            &provider,
+            &conversation,
+            OverflowRecovery::SummarizeAll,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            compacted
+                .messages()
+                .iter()
+                .filter(|message| message.is_user_visible())
+                .count(),
+            2
+        );
+        let replay = compacted.messages().last().unwrap();
+        assert!(!is_user_prompt_turn(replay));
+        assert!(is_user_prompt_turn(&repeated));
+        let (normalized, _) = merge_consecutive_messages(vec![replay.clone(), repeated]);
+        assert_eq!(normalized.len(), 2);
+        assert!(normalized[1].metadata.provenance.is_none());
+
+        let (compacted_again, _) =
+            compact_messages_with_recovery(&provider, &compacted, OverflowRecovery::SummarizeAll)
+                .await
+                .unwrap();
+        let replay = compacted_again.messages().last().unwrap();
+        assert_eq!(replay.as_concat_text(), text);
+        assert!(!replay.is_user_visible() && replay.is_agent_visible());
+        assert_eq!(
+            replay.metadata.provenance.as_ref().unwrap().kind,
+            ProvenanceKind::HarnessReplay
+        );
     }
 
     /// The windowed path hides the older prefix with `with_agent_invisible()`,
@@ -3071,7 +3132,7 @@ mod tests {
         }
         let preserved = compacted.messages().last().expect("the preserved prompt");
         assert_eq!(preserved.as_concat_text(), prompt);
-        assert!(preserved.is_user_visible() && preserved.is_agent_visible());
+        assert!(!preserved.is_user_visible() && preserved.is_agent_visible());
         assert!(
             compacted
                 .messages()
@@ -3243,7 +3304,6 @@ mod tests {
 
     #[test]
     fn the_compaction_trigger_is_the_lower_of_the_fraction_and_the_ceiling() {
-        assert_eq!(DEFAULT_AUTO_COMPACT_MAX_TOKENS, 200_000);
         // A 1.05M window: 0.8 alone would wait for 840k tokens.
         assert_eq!(
             auto_compact_trigger_tokens(1_050_000, 0.8, Some(200_000)),
@@ -3253,11 +3313,16 @@ mod tests {
             auto_compact_trigger_tokens(1_050_000, 0.8, None),
             Some(840_000)
         );
-        // A 128k window is untouched by the default ceiling.
+        // A 128k window is untouched by a 200k ceiling.
         assert_eq!(
             auto_compact_trigger_tokens(128_000, 0.8, Some(200_000)),
             Some(102_400)
         );
+        assert_eq!(
+            auto_compact_trigger_tokens(200_000, 0.8, None),
+            Some(160_000)
+        );
+        assert_eq!(auto_compact_trigger_tokens(100, 0.07, None), Some(7));
         // The ceiling never re-enables a disabled fraction.
         assert_eq!(
             auto_compact_trigger_tokens(1_050_000, 0.0, Some(200_000)),
@@ -3273,52 +3338,41 @@ mod tests {
     fn the_compaction_notice_names_the_bound_that_fired() {
         assert_eq!(
             auto_compact_notice(1_050_000, 0.8, Some(200_000)),
-            "Exceeded the auto-compact limit of 200,000 tokens. Performing auto-compaction..."
+            "Reached the auto-compact limit of 200,000 tokens. Performing auto-compaction..."
         );
         assert_eq!(
             auto_compact_notice(128_000, 0.8, Some(200_000)),
-            "Exceeded auto-compact threshold of 80%. Performing auto-compaction..."
+            "Reached the auto-compact threshold of 80%. Performing auto-compaction..."
         );
         assert_eq!(
             auto_compact_notice(1_050_000, 0.8, None),
-            "Exceeded auto-compact threshold of 80%. Performing auto-compaction..."
+            "Reached the auto-compact threshold of 80%. Performing auto-compaction..."
         );
         assert_eq!(group_thousands(1_234_567), "1,234,567");
         assert_eq!(group_thousands(999), "999");
     }
 
-    /// The check itself applies the ceiling: on a 1.05M window a 250k-token
-    /// chat compacts, a 150k one does not.
     #[tokio::test]
-    async fn a_very_large_window_compacts_at_the_token_ceiling() {
+    async fn default_compaction_waits_for_eighty_percent_of_a_million_token_window() {
         let provider =
-            MockProvider::new(Message::assistant().with_text("<mock summary>"), 1_050_000);
+            MockProvider::new(Message::assistant().with_text("<mock summary>"), 1_000_000);
         let conversation = Conversation::new_unvalidated(vec![
             Message::user().with_text("analyse the cohort"),
             Message::assistant().with_text("done"),
         ]);
-        let session_at = |tokens: i32| crate::session::Session {
-            total_tokens: Some(tokens),
-            ..Default::default()
-        };
-        assert!(check_if_compaction_needed(
-            &provider,
-            &conversation,
-            Some(0.8),
-            &session_at(250_000),
-            None
-        )
-        .await
-        .unwrap());
-        assert!(!check_if_compaction_needed(
-            &provider,
-            &conversation,
-            Some(0.8),
-            &session_at(150_000),
-            None
-        )
-        .await
-        .unwrap());
+        for (tokens, expected) in [(799_999, false), (800_000, true)] {
+            let session = crate::session::Session {
+                total_tokens: Some(tokens),
+                ..Default::default()
+            };
+            assert_eq!(
+                check_if_compaction_needed(&provider, &conversation, None, &session, None)
+                    .await
+                    .unwrap(),
+                expected,
+                "{tokens} tokens"
+            );
+        }
     }
 
     /// BR-14: the summary lands as a `Role::User` message. This is load-bearing —
@@ -3404,6 +3458,72 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn saved_chat_compaction_threshold_overrides_default_and_is_incarnation_bound() {
+        let messages = vec![
+            Message::user().with_text("Question"),
+            Message::assistant().with_text("Answer"),
+        ];
+        let (_temp, manager, id) = eager_test_session(messages, 90).await;
+        let incarnation = manager.session_incarnation(&id).await.unwrap().unwrap();
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(chat_auto_compact_threshold(&session), None);
+        assert_eq!(
+            session_auto_compact_threshold(&session),
+            default_auto_compact_threshold()
+        );
+
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.0))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !set_chat_auto_compact_threshold(&manager, &id, incarnation ^ 1, Some(0.6))
+                .await
+                .unwrap()
+        );
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(session_auto_compact_threshold(&session), 0.0);
+
+        let provider = Arc::new(MockProvider::new(
+            Message::assistant().with_text("<mock summary>"),
+            100,
+        ));
+        let outcome = run_eager_compaction(
+            provider,
+            Arc::clone(&manager),
+            eager_session_config(&id),
+            None,
+            None,
+            false,
+            || panic!("a disabled chat must not fire PreCompact"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, EagerCompactionOutcome::NotNeeded);
+
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, Some(0.6))
+                .await
+                .unwrap()
+        );
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(session_auto_compact_threshold(&session), 0.6);
+
+        assert!(
+            set_chat_auto_compact_threshold(&manager, &id, incarnation, None)
+                .await
+                .unwrap()
+        );
+        let session = manager.get_session(&id, false).await.unwrap();
+        assert_eq!(chat_auto_compact_threshold(&session), None);
+        assert_eq!(
+            session_auto_compact_threshold(&session),
+            default_auto_compact_threshold()
+        );
+    }
+
     /// A multi-turn history that ends over budget is compacted and swapped in by
     /// the background routine, off the reply() critical path.
     #[tokio::test]
@@ -3428,7 +3548,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || before_compact.store(true, std::sync::atomic::Ordering::SeqCst),
@@ -3480,7 +3600,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3521,7 +3641,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3652,7 +3772,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3710,7 +3830,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -3758,7 +3878,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || before_compact.store(true, std::sync::atomic::Ordering::SeqCst),
@@ -3812,7 +3932,7 @@ mod tests {
             Arc::clone(&provider),
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             Some((system.as_str(), tools.as_slice())),
             false,
             || before_compact.store(true, std::sync::atomic::Ordering::SeqCst),
@@ -3838,7 +3958,7 @@ mod tests {
             provider,
             Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -4199,7 +4319,7 @@ mod pin_tests {
             provider,
             std::sync::Arc::clone(&manager),
             eager_session_config(&id),
-            0.8,
+            Some(0.8),
             None,
             false,
             || {},
@@ -4564,7 +4684,7 @@ mod saved_output_tests {
                 provider,
                 Arc::clone(&sm),
                 super::tests::eager_session_config(&session.id),
-                0.8,
+                Some(0.8),
                 None,
                 can_read,
                 || {},
@@ -4626,12 +4746,10 @@ mod saved_output_tests {
         );
         // A "compaction" that kept everything visible, with a summary pair.
         let mut compacted = vec![
-            Message::user()
-                .with_text("<summary>")
-                .with_metadata(MessageMetadata::agent_only()),
+            Message::user().with_text("<summary>").agent_only(),
             Message::assistant()
                 .with_text(RECENT_WINDOW_CONTINUATION_TEXT)
-                .with_metadata(MessageMetadata::agent_only()),
+                .agent_only(),
         ];
         compacted.extend(messages);
         let compacted = Conversation::new_unvalidated(compacted);

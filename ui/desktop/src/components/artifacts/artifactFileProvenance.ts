@@ -1,11 +1,6 @@
 import type { Message } from '../../api';
 import { getTextContent } from '../../types/message';
-import {
-  baseToolName,
-  executedCallFiles,
-  fileArtifactPathsFromToolCall,
-  looksLikePreviewableFile,
-} from './artifactUtils';
+import { fileArtifactPathsFromSuccessfulToolCall, looksLikePreviewableFile } from './artifactUtils';
 import { localFileBasename, resolveFileLink } from './artifactFileLinks';
 
 type KnownPath = { path: string; afterMessage: number };
@@ -72,7 +67,10 @@ function buildIndex(
   const paths: KnownPath[] = [];
   const byBasename = new Map<string, KnownPath[]>();
   const seen = new Set<string>();
-  const calls = new Map<string, { name: string; arguments: unknown }>();
+  const calls = new Map<
+    string,
+    { name: string; arguments: unknown; metadata?: Record<string, unknown> }
+  >();
   const add = (path: string, afterMessage: number) => {
     if (seen.has(path)) return;
     seen.add(path);
@@ -99,7 +97,11 @@ function buildIndex(
           value?: { name?: string; arguments?: unknown };
         };
         if (call.status === 'success' && typeof call.value?.name === 'string') {
-          calls.set(content.id, { name: call.value.name, arguments: call.value.arguments });
+          calls.set(content.id, {
+            name: call.value.name,
+            arguments: call.value.arguments,
+            metadata: content.metadata,
+          });
         }
       }
     }
@@ -109,26 +111,14 @@ function buildIndex(
       const call = calls.get(content.id);
       if (!call) continue;
       calls.delete(content.id);
-      const name = baseToolName(call.name);
-      // Wrapper success does not prove a statically discovered inner write ran.
-      if (name === 'shell' || name === 'bash') continue;
-      const result = content.toolResult as {
-        status?: string;
-        value?: { isError?: boolean; is_error?: boolean };
-      };
-      if (
-        result.status !== 'success' ||
-        !result.value ||
-        result.value.isError ||
-        result.value.is_error
-      )
-        continue;
-      // A script's record of the calls it made does: a write recorded `ok` ran.
-      if (name === 'execute_code' || name === 'run_code') {
-        for (const path of executedCallFiles(result, workingDir)?.written ?? []) add(path, index);
-        continue;
-      }
-      for (const path of fileArtifactPathsFromToolCall(call.name, call.arguments, workingDir)) {
+      for (const path of fileArtifactPathsFromSuccessfulToolCall(
+        call.name,
+        call.arguments,
+        workingDir,
+        content.toolResult,
+        call.metadata,
+        content.metadata
+      )) {
         add(path, index);
       }
     }

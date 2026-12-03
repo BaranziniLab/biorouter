@@ -240,9 +240,9 @@ describe('an installed extension', () => {
     render(
       <ExtensionItem extension={spoke} onToggle={vi.fn()} catalog={catalog} credits={credits} />
     );
-    const entry = catalog.registry.extensions.find((e) => e.id.startsWith('spokeagent'));
+    const entry = catalog.registry.extensions.find((e) => e.id === 'spoke');
     const line = credits.extensions[entry!.id].line;
-    expect(tipOf('SPOKEAgent')).toHaveAccessibleDescription(`${line} ${CURATED}`);
+    expect(tipOf('SPOKE Knowledge Graph')).toHaveAccessibleDescription(`${line} ${CURATED}`);
   });
 
   it('shows nothing before the credits arrive, and nothing for a built-in', async () => {

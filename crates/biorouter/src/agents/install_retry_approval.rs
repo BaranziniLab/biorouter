@@ -592,6 +592,7 @@ mod tests {
             enabled: false,
             operator_pinned_off: false,
             archive_sha256: archive.map(str::to_owned),
+            dependencies_unpinned: false,
         }
     }
 

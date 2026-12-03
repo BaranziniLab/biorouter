@@ -782,6 +782,11 @@ type ElectronAPI = {
         enabled: boolean;
         /** The manifest enrolled by the daemon. */
         manifest: import('./types/brxt').BrxtManifest;
+        /**
+         * OP-P0-11: the bundle shipped no `uv.lock`, so its packages were
+         * resolved during install instead of pinned by its author.
+         */
+        dependenciesUnpinned?: boolean;
       }
     | { error: string }
   >;
@@ -891,6 +896,13 @@ type ElectronAPI = {
   onExtensionUpdateEvent: (
     callback: (event: import('./utils/extensionUpdater').ExtensionUpdateEvent) => void
   ) => () => void;
+  /**
+   * OP-P0-11: the person accepted a held update (`update-held`) whose bundle
+   * ships no `uv.lock`, so its packages are resolved during the update. Answers
+   * once the update finished or failed, which the update events report; an
+   * error here means it could not be sent at all.
+   */
+  acceptUnpinnedExtensionUpdate: (heldId: string) => Promise<{ ok: true } | { error: string }>;
 
   // ── Tab tear-off and merge (docs/design/astryx-adoption/tab-tear-off-and-merge.md)
   //
@@ -1077,7 +1089,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('dictation:anywhere:review', listener);
     return () => ipcRenderer.removeListener('dictation:anywhere:review', listener);
   },
-  dictationAnywhereReviewCopy: (revision) => ipcRenderer.invoke('dictation:anywhere:review-copy', revision),
+  dictationAnywhereReviewCopy: (revision) =>
+    ipcRenderer.invoke('dictation:anywhere:review-copy', revision),
   dictationCopyText: (text) => ipcRenderer.invoke('dictation:copy-text', text),
   dictationAnywhereReviewGet: () => ipcRenderer.invoke('dictation:anywhere:review-get'),
   dictationAnywhereReviewRetry: () => ipcRenderer.invoke('dictation:anywhere:review-retry'),
@@ -1436,6 +1449,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('extension-update-event', listener);
     return () => ipcRenderer.removeListener('extension-update-event', listener);
   },
+  acceptUnpinnedExtensionUpdate: (heldId) =>
+    ipcRenderer.invoke('extension-update:accept-unpinned', heldId),
 
   // Tab tear-off and merge. Append-only, and deliberately thin: every one of
   // these is a pass-through, because the geometry lives in `windowDrag.ts`

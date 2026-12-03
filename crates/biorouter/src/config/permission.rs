@@ -380,7 +380,7 @@ impl PermissionManager {
         extension_name: &str,
         still_configured: &[String],
     ) -> Result<(), ConfigError> {
-        let ids = crate::config::extension_renames::all_keys(extension_name);
+        let ids = crate::config::extension_renames::family_keys(extension_name);
         let another_id_stays = ids
             .iter()
             .any(|key| *key != extension_name && still_configured.iter().any(|c| c == key));

@@ -35,6 +35,8 @@ export type WorkspaceCommand = {
   request_id?: string;
   /** `read_panel`: how much text to return. */
   max_chars?: number;
+  /** `read_panel`: request the active local HTML preview’s rendered text and layout. */
+  rendered?: true;
   /** `browser`: the operation, its arguments, and what the daemon admitted it under. */
   op?: string;
   args?: Record<string, unknown>;

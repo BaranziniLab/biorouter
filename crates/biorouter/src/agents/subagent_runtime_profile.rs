@@ -364,7 +364,7 @@ impl ExtensionGrant {
         }
         let selector = self.catalog_selector.as_deref().unwrap_or(&key);
         anyhow::ensure!(
-            selector == rename.from || selector == rename.to,
+            rename.contains(selector),
             "The saved subagent extension '{}' has an invalid catalog selector",
             self.name
         );

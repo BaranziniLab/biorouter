@@ -70,6 +70,7 @@ export default function DictationCapturePage() {
     let cancelled = false;
     let generation = 0;
     let starting = false;
+    let captureSetup: AbortController | null = null;
     let stopRequested = false;
     let mainGeneration = 0;
     let startedFrom: AnywhereSource | null = null;
@@ -144,8 +145,11 @@ export default function DictationCapturePage() {
         reply({ type: 'failed', reason: 'policy-or-no-model' });
         return;
       }
+      const setup = new AbortController();
+      captureSetup = setup;
       try {
         const nextCapture = await startCapture({
+          signal: setup.signal,
           noiseSuppression: false,
           onChunk: (pcm, chunkLevel) => {
             if (!sameCaptureOperation(token, generation, cancelled)) return;
@@ -193,6 +197,8 @@ export default function DictationCapturePage() {
         pending = [];
         setPhase('idle');
         reply({ type: 'failed', reason: 'capture-failed' });
+      } finally {
+        if (captureSetup === setup) captureSetup = null;
       }
     };
 
@@ -259,6 +265,7 @@ export default function DictationCapturePage() {
       starting = false;
       stopRequested = false;
       drop();
+      captureSetup?.abort();
       capture?.cancel();
       void stream?.cancel();
       abortFinishingStream(finishingStream);
@@ -292,6 +299,7 @@ export default function DictationCapturePage() {
       generation += 1;
       cancelled = true;
       drop();
+      captureSetup?.abort();
       capture?.cancel();
       void stream?.cancel();
       abortFinishingStream(finishingStream);

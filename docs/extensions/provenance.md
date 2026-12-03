@@ -135,7 +135,7 @@ A copyright line for the lab's own work reads `Copyright <year> Baranzini Lab, U
 
 An entry holds `status`, `origin`, `line` (the card line), `summary` (the origin sentence), `licence`, `sources`, `ideas` (the current ones), `data_and_services`, `people`, `written_for_biorouter` (a bundle's components written here), `earlier` (versions with another origin, and ideas that shaped only an earlier version), `moved_to`, `licence_files` and `record`.
 
-- `licence_files` links a skill's `LICENSE-UPSTREAM` at the mirrored commit (or the skills repository's `LICENSE` when the row has no notice file), and an extension's `NOTICE` at its release tag (at the repository root, or in the folder the extension is built from when `EXTENSION_NOTICE_PATHS` in `landing/scripts/lib/credits.mjs` names one: gptr Agent's is `mcp-bridge/NOTICE` in the gptr repository).
+- `licence_files` links a skill's `LICENSE-UPSTREAM` at the mirrored commit (or the skills repository's `LICENSE` when the row has no notice file), and an extension's `NOTICE` at its release tag (at the repository root, or in the folder the extension is built from when `EXTENSION_NOTICE_PATHS` in `landing/scripts/lib/credits.mjs` names one: gptr's is `mcp-bridge/NOTICE` in the gptr repository, under both its ids).
 - `record` links the skills README section `#provenance-and-credits` at the mirrored commit. It is null for extensions until their repositories carry the generated section.
 - Every `url` in an entry is an http(s) address or null. A reader allows unknown fields and checks `version`.
 
@@ -210,7 +210,7 @@ node --test landing/scripts/check-catalog.test.mjs
 node --test landing/scripts/credits.test.mjs
 node --test landing/scripts/build-registry.test.mjs
 node --test landing/scripts/baam-credits.browser.test.mjs
-(cd scripts/brxt-adapter-kit && uv run python -m unittest discover -s tests)
+(cd scripts/brxt-adapter-kit && uv run --frozen python -m unittest discover -s tests)
 ```
 
 The kit's tests include PV17 and the credit line parity with `landing/credits.json`. The browser test needs `ui/desktop/node_modules` (`cd ui/desktop && npm ci`) and Playwright's Chromium. In biorouter-skills:
@@ -247,6 +247,7 @@ The app shows the same card line, word for word, on every row it draws for a BAA
 | Surface | What it shows | Code |
 | --- | --- | --- |
 | Browse skills and Browse extensions | An InfoTip on the name's line, after the meta: the line and the curator line. In Browse skills a press anywhere else on the row toggles its checkbox | `components/baam/MarketplaceDialog.tsx` |
+| Browse extensions: the install dialog Add opens | The line at the top of the dialog, the curator in an InfoTip beside it, from the download through configuration; a line that loads late appears in place. A file added from disk shows none | `components/BrxtInstallModal.tsx`, `components/baam/BrowseExtensionsModal.tsx` |
 | Settings, Skills: a skill row | An InfoTip after the name; "Show provenance" in its menu when the folder holds a `PROVENANCE.md`, which opens it in the side panel | `components/skills/SkillItem.tsx`, `SkillsView.tsx` |
 | Settings, Skills: a package row | An InfoTip after the name, as on a skill row, with the row closed or open; "Show provenance" in its menu for the package's `PROVENANCE.md` | `components/skills/SkillsView.tsx` |
 | Settings, Extensions: a row | An InfoTip after the badges: the line and the curator line | `components/settings/extensions/subcomponents/ExtensionItem.tsx` |

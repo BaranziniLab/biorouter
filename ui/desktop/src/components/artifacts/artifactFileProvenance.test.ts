@@ -118,7 +118,17 @@ describe('file-link reliability: provenance boundaries', () => {
         {
           type: 'toolResponse',
           id: 'write',
-          toolResult: { status: 'success', value: { is_error: false, content: [] } },
+          toolResult: {
+            status: 'success',
+            value: {
+              is_error: false,
+              _meta: {
+                'biorouter/file-preview-source':
+                  scenario === 'unexecuted-wrapper' ? 'script' : 'writer',
+              },
+              content: [],
+            },
+          },
         },
       ],
     };
@@ -197,9 +207,11 @@ describe('file-link reliability: provenance boundaries', () => {
               isError: false,
               content: [],
               _meta: {
+                'biorouter/file-preview-source': 'script',
                 'biorouter/tool-calls': [
                   {
                     tool: 'developer__text_editor',
+                    builtin_file_writer: true,
                     args: JSON.stringify({ command: 'write', path: '/elsewhere/report.md' }),
                     status,
                   },

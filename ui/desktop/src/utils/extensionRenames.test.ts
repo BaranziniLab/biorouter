@@ -25,11 +25,11 @@ describe('extension renames', () => {
   it('mirrors the table the daemon compiles in', () => {
     const table = JSON.parse(fs.readFileSync(TABLE, 'utf8')) as {
       version: number;
-      renames: Array<{ from: string; to: string }>;
+      renames: Array<{ from: string; to: string; previous_ids?: string[] }>;
     };
     expect(table.version).toBe(1);
-    expect(EXTENSION_RENAMES.map(({ from, to }) => ({ from, to }))).toEqual(
-      table.renames.map(({ from, to }) => ({ from, to }))
+    expect(EXTENSION_RENAMES.map(({ from, to, previous_ids }) => ({ from, to, previous_ids }))).toEqual(
+      table.renames.map(({ from, to, previous_ids }) => ({ from, to, previous_ids }))
     );
   });
 
@@ -42,6 +42,12 @@ describe('extension renames', () => {
     expect(currentExtensionKey('bioroffice')).toBe('bioroffice');
     expect(allExtensionKeys('gptr')).toEqual(['gptr', 'gptragent']);
     expect(allExtensionKeys('gptragent')).toEqual(['gptr', 'gptragent']);
+    for (const id of ['chemoinformaticsagent', 'chemoinformatics', 'chemoinformatics-tools']) {
+      expect(currentExtensionKey(id)).toBe('chemoinformatics-tools');
+      expect(allExtensionKeys(id)).toEqual([
+        'chemoinformatics-tools', 'chemoinformaticsagent', 'chemoinformatics',
+      ]);
+    }
     expect(isRenamedAway('gptragent')).toBe(true);
     expect(isRenamedAway('gptr')).toBe(false);
     expect(sameExtension('gptragent', 'gptr')).toBe(true);

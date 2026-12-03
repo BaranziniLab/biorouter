@@ -32,6 +32,7 @@ import {
   ruleExtensionCredits,
   ruleExtensionRepos,
   skillCardVersions,
+  withoutRedirectSentences,
 } from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
 import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
@@ -106,26 +107,65 @@ test('calibration: the frozen threshold flags the known extension pairs of the b
 
 test('mutant caught: two active extensions own one job (D1)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'literatureagent').job = ext(c, 'biomcpagent').job;
+  ext(c, 'literature').job = ext(c, 'biorouter-biomcp').job;
   assert.ok(fails(check({ catalogs: c }), 'D1', 'job:'));
 });
 
 test('mutant caught: an extension claims a job Biorouter owns (D1)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'opencomputeruseagent').job = 'desktop.native-app-control';
+  ext(c, 'biorouter-open-computer-use').job = 'desktop.native-app-control';
   assert.ok(fails(check({ catalogs: c }), 'D1', 'builtin:desktop.native-app-control'));
 });
 
 test('mutant caught: a bundled adapter skill whose job is not .tool-usage (D1)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'gptragent').bundled_skills[0].job = 'r.live-session-usage';
+  ext(c, 'gptr').bundled_skills[0].job = 'r.live-session-usage';
   assert.ok(fails(check({ catalogs: c }), 'D1', 'tool-usage:'));
 });
 
 test('mutant caught: an alias that repeats another item\'s name (D2)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'primekgagent').aliases.push('SPOKEAgent');
+  ext(c, 'primekg').aliases.push('SPOKEAgent');
   assert.ok(fails(check({ catalogs: c }), 'D2', 'name:spoke'));
+});
+
+test('D2 mutant: a third extension taking a superseded row\'s folded name is not covered by the successor', () => {
+  // cdwagent and cdw already share the folded name "cdw" and are excused as a
+  // renamed pair; a third owner must still fail.
+  const c = clone(CATALOGS);
+  ext(c, 'primekg').aliases.push('CDWAgent');
+  assert.ok(fails(check({ catalogs: c }), 'D2', 'name:cdw'));
+});
+
+test('D2 mutant: a superseded row whose successor is not among the owners is not excused', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'cdwagent').status = 'superseded_by:ucsfomop';
+  assert.ok(fails(check({ catalogs: c }), 'D2', 'name:cdw'));
+});
+
+test('D2 mutant: an alias another extension already holds still fails when a superseded row is one owner', () => {
+  const c = clone(CATALOGS);
+  ext(c, 'cdw').aliases.push('SPOKE');
+  assert.ok(fails(check({ catalogs: c }), 'D2', 'name:spoke'));
+});
+
+test('D2: the committed renamed pairs raise no D2 finding', () => {
+  assert.equal(check().errors.filter((e) => e.rule === 'D2').length, 0);
+});
+
+test('D3 reads no "Replaces" sentence, including one whose name holds a dot', () => {
+  assert.equal(withoutRedirectSentences('Reads papers. Replaces LiteratureAgent. Fast.'), 'Reads papers. Fast.');
+  assert.equal(withoutRedirectSentences('Runs methods. Replaces protocols.io Agent. Fast.'), 'Runs methods. Fast.');
+  assert.equal(withoutRedirectSentences('Replaces AAgent. Replaces BAgent.'), '');
+  assert.equal(withoutRedirectSentences('No redirect here.'), 'No redirect here.');
+  assert.equal(withoutRedirectSentences('Replaces manual pipetting scripts. Fast.'), 'Replaces manual pipetting scripts. Fast.');
+  assert.equal(withoutRedirectSentences('Runs jobs. Replaces St. Jude Agent. Fast.'), 'Runs jobs. Fast.');
+});
+
+test('D3 mutant: a "Replaces" sentence does not hide a real look-alike text', () => {
+  const rows = extensionRuleItems({ items: [{ id: 'x', display_name: 'X', status: 'active', job: 'j', summary: 'Searches papers. Replaces OldAgent.' }] });
+  assert.ok(!rows[0].text.join(' ').includes('Replaces'));
+  assert.ok(rows[0].text.join(' ').includes('Searches papers'));
 });
 
 test('mutant caught: a retired extension that no longer passes its name on (D2)', () => {
@@ -136,21 +176,21 @@ test('mutant caught: a retired extension that no longer passes its name on (D2)'
 
 test('mutant caught: a look-alike pair with its boundary removed (D3)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'dnanexusagent').distinct_from = ext(c, 'dnanexusagent').distinct_from.filter((d) => d.id !== 'tamarindbioagent');
-  ext(c, 'tamarindbioagent').distinct_from = ext(c, 'tamarindbioagent').distinct_from.filter((d) => d.id !== 'dnanexusagent');
-  assert.ok(fails(check({ catalogs: c }), 'D3', 'pair:dnanexusagent|tamarindbioagent'));
+  ext(c, 'dnanexus').distinct_from = ext(c, 'dnanexus').distinct_from.filter((d) => d.id !== 'tamarindbio');
+  ext(c, 'tamarindbio').distinct_from = ext(c, 'tamarindbio').distinct_from.filter((d) => d.id !== 'dnanexus');
+  assert.ok(fails(check({ catalogs: c }), 'D3', 'pair:dnanexus|tamarindbio'));
 });
 
 test('mutant caught: a replacement that forgets the old id (D4)', () => {
   const c = clone(CATALOGS);
-  const t = ext(c, 'unifiedpublicdatabaselookupagent');
+  const t = ext(c, 'publicbiodatabases');
   t.aliases = t.aliases.filter((a) => a !== 'ncbiagent');
   assert.ok(fails(check({ catalogs: c }), 'D4', 'alias:extension:ncbiagent'));
 });
 
 test('mutant caught: a redirect onto an item that is itself gone (D4, no chains)', () => {
   const c = clone(CATALOGS);
-  const t = ext(c, 'literatureagent');
+  const t = ext(c, 'literature');
   t.status = 'retired';
   t.retired = { reason: 'mutant', use_instead: 'nothing' };
   assert.ok(fails(check({ catalogs: c }), 'D4', 'chain:extension:structuredpapersearchagent'));
@@ -158,7 +198,7 @@ test('mutant caught: a redirect onto an item that is itself gone (D4, no chains)
 
 test('mutant caught: a replacement card that does not name what it replaces (D4, page half)', () => {
   const r = clone(REGISTRY);
-  const card = r.extensions.find((e) => e.id === 'cellxgenecensusagent');
+  const card = r.extensions.find((e) => e.id === 'cellxgenecensus');
   card.description = card.description.replace('Replaces SingleCellOmicsAgent. ', '');
   assert.ok(fails(check({ registry: r }), 'D4', 'card-names-old:singlecellomicsagent'));
 });
@@ -172,7 +212,7 @@ test('mutant caught: a skill replacement whose card search misses the old id (D4
 
 test('mutant caught: a required job whose owner retired, with nothing planned (G1)', () => {
   const c = clone(CATALOGS);
-  const g = ext(c, 'gptragent');
+  const g = ext(c, 'gptr');
   g.status = 'retired';
   g.retired = { reason: 'mutant', use_instead: 'nothing' };
   assert.ok(fails(check({ catalogs: c }), 'G1', 'gap:r.live-session'));
@@ -185,9 +225,9 @@ test('mutant caught: a superseded item missing from the Moved and retired list',
 });
 
 test('mutant caught: the Moved and retired list names an item that is still active', () => {
-  const html = HTML.replace('<ul>\n        <li data-moved-id', '<ul>\n        <li data-moved-id="spokeagent" data-moved-kind="extension" data-moved-to="">x</li>\n        <li data-moved-id');
+  const html = HTML.replace('<ul>\n        <li data-moved-id', '<ul>\n        <li data-moved-id="spoke" data-moved-kind="extension" data-moved-to="">x</li>\n        <li data-moved-id');
   assert.notEqual(html, HTML);
-  assert.ok(fails(check({ html }), 'moved', 'extra:extension:spokeagent'));
+  assert.ok(fails(check({ html }), 'moved', 'extra:extension:spoke'));
 });
 
 test('mutant caught: a card version that is not the catalog version', () => {
@@ -198,9 +238,9 @@ test('mutant caught: a card version that is not the catalog version', () => {
 
 test('mutant caught: a download that is not the catalog release', () => {
   const r = clone(REGISTRY);
-  const card = r.extensions.find((e) => e.id === 'idcagent');
-  card.download = card.download.replace('/v0.2.0/', '/v0.1.0-brxt/');
-  assert.ok(fails(check({ registry: r }), 'card', 'download:idcagent'));
+  const card = r.extensions.find((e) => e.id === 'idc');
+  card.download = card.download.replace('/v0.2.1/', '/v0.1.0-brxt/');
+  assert.ok(fails(check({ registry: r }), 'card', 'download:idc'));
 });
 
 test('mutant caught: a skill card whose data-version is not the catalog version', () => {
@@ -213,8 +253,8 @@ test('mutant caught: a skill card whose data-version is not the catalog version'
 
 test('mutant caught: a card that disagrees with the catalog about privacy', () => {
   const c = clone(CATALOGS);
-  ext(c, 'gptragent').privacy = 'public';
-  assert.ok(fails(check({ catalogs: c }), 'card', 'privacy:gptragent'));
+  ext(c, 'gptr').privacy = 'public';
+  assert.ok(fails(check({ catalogs: c }), 'card', 'privacy:gptr'));
 });
 
 test('mutant caught: a hand-written count that drifted', () => {
@@ -224,8 +264,8 @@ test('mutant caught: a hand-written count that drifted', () => {
 
 test('mutant caught: a baseline entry owned by a finished work package, and a stale one', () => {
   const c = clone(CATALOGS);
-  ext(c, 'literatureagent').job = ext(c, 'biomcpagent').job;
-  const subject = `job:${ext(c, 'biomcpagent').job}`;
+  ext(c, 'literature').job = ext(c, 'biorouter-biomcp').job;
+  const subject = `job:${ext(c, 'biorouter-biomcp').job}`;
   c.extensions.baseline_violations = [{ rule: 'D1', subject, wp: 'WP-01' }];
   assert.ok(check({ catalogs: c }).errors.some((e) => e.message.includes('which is marked done')));
   const d = clone(CATALOGS);
@@ -243,23 +283,32 @@ test('mutant caught: jobs.json and the rules library disagree about the threshol
 // A row whose id or manifest_name the map renames records the new id in
 // renamed_locally_to and in aliases, and no row records a rename the map lacks.
 
-test('the gptragent row records the rename the map holds, and changes nothing else', () => {
+test('the gptragent row records the rename the map holds and is superseded by the gptr row', () => {
   assert.ok(RENAMES.some((r) => r.from === 'gptragent' && r.to === 'gptr'), 'the map renames gptragent to gptr');
   const row = ext(CATALOGS, 'gptragent');
   assert.equal(row.renamed_locally_to, 'gptr');
-  assert.deepEqual(row.aliases, ['gptr']);
-  // The BAAM id, status and asset stay: registry v2 cannot say which app
-  // version can read a gptr bundle, so BAAM keeps serving gptragent.brxt.
-  // The release itself moves with gptr's own releases (v1.3.1 from
-  // Broccolito/gptr since 2026-11-28), so only its shape is pinned here.
-  assert.equal(row.status, 'active');
+  assert.ok(row.aliases.includes('gptr'));
+  assert.equal(row.status, 'superseded_by:gptr');
   assert.equal(row.manifest_name, 'gptragent');
+  assert.equal(row.version, '1.3.1');
+  assert.equal(row.release.tag, 'v1.3.1');
   assert.equal(row.release.asset, 'gptragent.brxt');
-  assert.match(row.release.tag, /^v\d+\.\d+\.\d+$/);
-  assert.match(row.release.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length);
-  assert.equal(CATALOGS.extensions.items.some((r) => r.id === 'gptr'), false, 'no gptr row before the turn-on pull request');
-  assert.equal(REGISTRY.extensions.some((e) => e.id === 'gptr' || e.extension_name === 'gptr'), false);
+  assert.equal(row.release.sha256, '446e76bf8aa981334e6d7d0bbe4756be3e0455570b18c9fb72e97c4943b90c80');
+  // The catalog installs the named bridge from its prerelease tag.
+  // GitHub Latest continues to serve the legacy gptragent bundle.
+  const next = ext(CATALOGS, 'gptr');
+  assert.equal(next.status, 'active');
+  assert.equal(next.manifest_name, 'gptr');
+  assert.equal(next.version, '1.4.0');
+  assert.equal(next.release.tag, 'bridge-v1.4.0');
+  assert.equal(next.release.asset, 'gptr.brxt');
+  assert.equal(next.release.sha256, 'a667a37026e20586701e3a9be311c85faff46505602c5b50bdf63e48a22def90');
+  assert.deepEqual(next.aliases, ['gptragent', 'gptr-live-r']);
+  assert.equal(next.privacy, 'private');
+  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0, 'one registry row for gptr');
+  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr').length, 1);
+  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length,
+    'every renamed id records renamed_locally_to on its old row');
 });
 
 test('mutant caught: a renamed row without renamed_locally_to', () => {
@@ -349,8 +398,8 @@ test('mutant caught: a catalog that is not format 2 (jobs.json stays format 1)',
 
 test('mutant caught: an extension origin that is not one of the four (the provenance row rules run, PV1)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'cdwagent').source.origin = 'native';
-  assert.ok(failsAt(check({ catalogs: c }), 'PV1', 'origin:cdwagent'));
+  ext(c, 'cdw').source.origin = 'native';
+  assert.ok(failsAt(check({ catalogs: c }), 'PV1', 'origin:cdw'));
 });
 
 test('the provenance row rules do not run on skill rows here (biorouter-skills gates them)', () => {
@@ -374,24 +423,24 @@ test('PV15 passes on the committed extension rows', () => {
 
 test('PV15 mutant: a third-party extension whose lead source it does not run (run)', () => {
   const c = clone(CATALOGS);
-  upstream(ext(c, 'markitdownagent'), 'MarkItDown').use = ['dependency'];
+  upstream(ext(c, 'biorouter-markitdown'), 'MarkItDown').use = ['dependency'];
   const res = check({ catalogs: c });
-  assert.ok(failsAt(res, 'PV15', 'run:markitdownagent'));
-  assert.ok(!failsAt(res, 'PV15', 'match:markitdownagent'), 'markitdown-mcp still supplies text, so a source matches');
+  assert.ok(failsAt(res, 'PV15', 'run:biorouter-markitdown'));
+  assert.ok(!failsAt(res, 'PV15', 'match:biorouter-markitdown'), 'markitdown-mcp still supplies text, so a source matches');
 });
 
 test('PV15 mutant: an adapted extension that copies, bundles or launches nothing (match)', () => {
   const c = clone(CATALOGS);
-  for (const u of ext(c, 'opencomputeruseagent').source.upstreams) u.use = ['dependency'];
-  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'match:opencomputeruseagent'));
+  for (const u of ext(c, 'biorouter-open-computer-use').source.upstreams) u.use = ['dependency'];
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'match:biorouter-open-computer-use'));
 });
 
 test('PV15 mutant: a launched program with neither a version nor a commit (entry)', () => {
   const c = clone(CATALOGS);
-  const u = upstream(ext(c, 'playwrightagent'), 'Playwright MCP');
+  const u = upstream(ext(c, 'biorouter-playwright'), 'Playwright MCP');
   delete u.version;
   delete u.commit;
-  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'entry:playwrightagent:microsoft/playwright-mcp'));
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'entry:biorouter-playwright:microsoft/playwright-mcp'));
 });
 
 test('PV15 mutant: a bundled program with no credit (entry)', () => {
@@ -402,19 +451,19 @@ test('PV15 mutant: a bundled program with no credit (entry)', () => {
 
 test('PV15 mutant: a service with no terms, and one whose terms wait on the owner (data)', () => {
   const c = clone(CATALOGS);
-  const pubmed = ext(c, 'biomcpagent').source.data_and_services.find((d) => d.name === 'PubMed');
+  const pubmed = ext(c, 'biorouter-biomcp').source.data_and_services.find((d) => d.name === 'PubMed');
   delete pubmed.terms;
-  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'data:biomcpagent:PubMed'));
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'data:biorouter-biomcp:PubMed'));
   pubmed.terms = 'Pending the owner: read the terms page.';
-  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'data:biomcpagent:PubMed'));
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'data:biorouter-biomcp:PubMed'));
   pubmed.terms = 'Not read: the terms page did not load.';
-  assert.ok(!failsAt(check({ catalogs: c }), 'PV15', 'data:biomcpagent:PubMed'), 'terms not read are a warning of the row rules');
+  assert.ok(!failsAt(check({ catalogs: c }), 'PV15', 'data:biorouter-biomcp:PubMed'), 'terms not read are a warning of the row rules');
 });
 
 test('PV15 mutant: a row that still carries third_party (field)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'zoteroagent').third_party = [];
-  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'field:zoteroagent:third_party'));
+  ext(c, 'zotero').third_party = [];
+  assert.ok(failsAt(check({ catalogs: c }), 'PV15', 'field:zotero:third_party'));
 });
 
 // PV13's card-text check uses the pattern biorouter-skills shares, which knows no
@@ -423,31 +472,31 @@ test('PV15 mutant: a row that still carries third_party (field)', () => {
 // card-credit reads those with the page's words.
 test('PV15 mutant: a "Runs" line appended to an extension summary (card-credit)', () => {
   const c = clone(CATALOGS);
-  const row = ext(c, 'playwrightagent');
+  const row = ext(c, 'biorouter-playwright');
   row.summary += ' ' + creditLine(row, { catalog: 'extensions' });
   assert.match(row.summary, /Runs Playwright MCP .*; extension by the Baranzini Lab\.$/);
   const res = check({ catalogs: c });
-  assert.ok(failsAt(res, 'PV15', 'card-credit:playwrightagent'), JSON.stringify(res.errors));
-  assert.ok(!failsAt(res, 'PV13', 'card-credit:playwrightagent'), 'the shared pattern does not know the line; if it learns it, drop this half');
+  assert.ok(failsAt(res, 'PV15', 'card-credit:biorouter-playwright'), JSON.stringify(res.errors));
+  assert.ok(!failsAt(res, 'PV13', 'card-credit:biorouter-playwright'), 'the shared pattern does not know the line; if it learns it, drop this half');
 });
 
 test('PV15 mutant: a "Bridges to" line, and a line lead with no lab clause, in extension text (card-credit)', () => {
   const c = clone(CATALOGS);
-  ext(c, 'idcagent').card = { description: 'Bridges to IDC MCP server by Imaging Data Commons; extension by the Baranzini Lab.' };
-  ext(c, 'biomcpagent').summary += ' Runs BioMCP 0.9.3 by Ian Maurer (MIT).';
-  ext(c, 'codegraphagent').summary += ' The program below does the work; the Baranzini Lab wrote the extension around it.';
+  ext(c, 'idc').card = { description: 'Bridges to IDC MCP server by Imaging Data Commons; extension by the Baranzini Lab.' };
+  ext(c, 'biorouter-biomcp').summary += ' Runs BioMCP 0.9.3 by Ian Maurer (MIT).';
+  ext(c, 'biorouter-codegraph').summary += ' The program below does the work; the Baranzini Lab wrote the extension around it.';
   const res = check({ catalogs: c });
-  assert.ok(failsAt(res, 'PV15', 'card-credit:idcagent'));
-  assert.ok(failsAt(res, 'PV15', 'card-credit:biomcpagent'), 'the line lead alone credits BioMCP');
-  assert.ok(failsAt(res, 'PV15', 'card-credit:codegraphagent'), 'an origin sentence is credit wording too');
+  assert.ok(failsAt(res, 'PV15', 'card-credit:idc'));
+  assert.ok(failsAt(res, 'PV15', 'card-credit:biorouter-biomcp'), 'the line lead alone credits BioMCP');
+  assert.ok(failsAt(res, 'PV15', 'card-credit:biorouter-codegraph'), 'an origin sentence is credit wording too');
 });
 
 test('PV15 card-credit leaves to PV13 what the shared pattern catches, and reads active rows only', () => {
   const c = clone(CATALOGS);
-  ext(c, 'playwrightagent').summary += ' Adapted from X.';
+  ext(c, 'biorouter-playwright').summary += ' Adapted from X.';
   const res = check({ catalogs: c });
-  assert.ok(failsAt(res, 'PV13', 'card-credit:playwrightagent'));
-  assert.ok(!failsAt(res, 'PV15', 'card-credit:playwrightagent'), 'one failure per hand-written credit');
+  assert.ok(failsAt(res, 'PV13', 'card-credit:biorouter-playwright'));
+  assert.ok(!failsAt(res, 'PV15', 'card-credit:biorouter-playwright'), 'one failure per hand-written credit');
   const retired = c.extensions.items.find((r) => r.status !== 'active');
   retired.summary = `${retired.summary ?? ''} Runs X by Y (MIT); extension by the Baranzini Lab.`;
   assert.ok(!failsAt(check({ catalogs: c }), 'PV15', `card-credit:${retired.id}`));
@@ -488,10 +537,10 @@ test('PV14 passes on the committed page', () => {
 });
 
 test('PV14 mutant: an extension card line that is not the generated line (card)', () => {
-  const s = site('extensions', 'cdwagent');
+  const s = site('extensions', 'cdw');
   assert.equal(s.credits.length, 1);
   const html = splice(HTML, s.credits[0].start, s.credits[0].end, '<p class="item-credit">Made by the Baranzini Lab.</p>');
-  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:cdwagent'));
+  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:cdw'));
 });
 
 test('PV14 mutant: a skill card with its credit line deleted (card)', () => {
@@ -501,25 +550,25 @@ test('PV14 mutant: a skill card with its credit line deleted (card)', () => {
 });
 
 test('PV14 mutant: a card credit line that does not follow the description (card)', () => {
-  const s = site('extensions', 'spokeagent');
+  const s = site('extensions', 'spoke');
   const line = HTML.slice(s.credits[0].start, s.credits[0].end);
   let html = cut(HTML, s.credits[0].start, s.credits[0].end);
   const at = html.indexOf('<div class="ext-tags"', s.start);
   assert.ok(at > s.start && at < s.end);
   html = splice(html, html.indexOf('</div>', at) + '</div>'.length, html.indexOf('</div>', at) + '</div>'.length, line);
-  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:spokeagent'));
+  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:spoke'));
 });
 
 // The text between the end of the description and the start of the credit line
 // is empty when the line sits BEFORE the description (slice(a, b) with a > b),
 // so the order of the two must be checked as well as the gap between them.
 test('PV14 mutant: a card credit line placed before the description (card)', () => {
-  const s = site('extensions', 'spokeagent');
+  const s = site('extensions', 'spoke');
   const line = HTML.slice(s.credits[0].start, s.credits[0].end);
   let html = cut(HTML, s.credits[0].start, s.credits[0].end);
   const at = html.indexOf('<p class="ext-desc">', s.start);
   html = splice(html, at, at, `${line}\n`);
-  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:spokeagent'));
+  assert.ok(failsAt(check({ html }), 'PV14', 'card:extensions:spoke'));
 });
 
 test('PV14 mutant: the skills shelf without its curator line (shelf)', () => {
@@ -537,7 +586,7 @@ test('PV14 mutant: the footer curator line with other words (footer)', () => {
 });
 
 test('PV14 mutant: a curator line on a card (stray)', () => {
-  const s = site('extensions', 'cdwagent');
+  const s = site('extensions', 'cdw');
   const html = splice(HTML, s.descEnd, s.descEnd, `<span class="foot-curator">${CURATED_BY}</span>`);
   assert.ok(failsAt(check({ html }), 'PV14', 'stray'));
 });
@@ -563,7 +612,7 @@ for (const [where, anchor, side] of [
 
 test('PV14 mutant: credit wording written by hand into a card description (text)', () => {
   assert.ok(!fails(check(), 'PV14', 'text:'));
-  const s = site('extensions', 'zoteroagent');
+  const s = site('extensions', 'zotero');
   const close = HTML.lastIndexOf('</p>', s.descEnd);
   const html = splice(HTML, close, close, ' Adapted from X.');
   assert.ok(fails(check({ html }), 'PV14', 'text:'));
@@ -746,15 +795,17 @@ function realCwd(dir) {
   return execFileSync(process.execPath, ['-e', 'process.stdout.write(process.cwd())'], { cwd: dir, encoding: 'utf8' });
 }
 
-test('check-catalog --skills-repo compares the rules copy at source_commit', () => {
+test('check-catalog --skills-repo compares rules and checks holds at source_commit', () => {
   const root = mkdtempSync(join(tmpdir(), 'check-catalog-rules-'));
   try {
     const { repo, commit } = skillsRepo(root);
     const landing = landingCopy(root);
     for (const f of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', f), join(landing, 'catalog', f));
-    const mirrorErrors = (sha) => {
+    const syncMirror = (sha) => {
       const s = sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
       assert.equal(s.status, 0, s.stderr);
+    };
+    const mirrorErrors = () => {
       const r = spawnSync(
         process.execPath,
         [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', join(landing, 'catalog'), '--skills-repo', repo],
@@ -764,9 +815,48 @@ test('check-catalog --skills-repo compares the rules copy at source_commit', () 
       return JSON.parse(r.stdout).errors.filter((e) => e.rule === 'mirror').map((e) => e.subject);
     };
     const same = commit({ 'catalog.json': catalogText(2), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'verbatim rules');
-    assert.deepEqual(mirrorErrors(same), []);
+    syncMirror(same);
+    assert.deepEqual(mirrorErrors(), []);
     const changed = commit({ 'scripts/lib/catalog-rules.mjs': RULES_TEXT.replace('RULES_VERSION = 1', 'RULES_VERSION = 2') }, 'changed rules');
-    assert.deepEqual(mirrorErrors(changed), ['rules']);
+    syncMirror(changed);
+    assert.deepEqual(mirrorErrors(), ['rules']);
+
+    const held = commit({
+      'catalog.json': `${JSON.stringify({ format: 2, items: [{ id: 'fixture-held' }] }, null, 2)}\n`,
+      'scripts/lib/catalog-rules.mjs': RULES_TEXT,
+    }, 'one upstream skill');
+    const holdsFile = join(landing, 'catalog/app-holds.json');
+    const setHolds = (...ids) => writeFileSync(holdsFile, JSON.stringify({
+      format: 1, held: ids.map((id) => ({ id, reason: 'Fixture' })),
+    }));
+    setHolds('fixture-held');
+    syncMirror(held);
+    assert.deepEqual(mirrorErrors(), []);
+    setHolds('fixture-held', 'fixture-typo');
+    assert.deepEqual(mirrorErrors(), ['hold:fixture-typo']);
+    setHolds();
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${held}`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('check-catalog rejects a held row in the mirror without an upstream checkout', () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-holds-'));
+  try {
+    const dir = join(root, 'catalog');
+    cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
+    const id = CATALOGS.skills.items.find((item) => item.status === 'active').id;
+    writeFileSync(join(dir, 'app-holds.json'), JSON.stringify({ format: 1, held: [{ id, reason: 'Fixture' }] }));
+
+    const run = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', dir],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+    );
+    assert.equal(run.status, 1, run.stderr);
+    const errors = JSON.parse(run.stdout).errors;
+    assert.ok(errors.some((error) => error.rule === 'mirror' && error.subject === `hold:${id}`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -830,6 +920,13 @@ test('PV16 mutant: a curator line that is missing from the section (curator)', (
     ? text.replace(`\n${CURATED_BY}\n`, '\n').replace('## License\n', `## License\n\n${CURATED_BY}\n`)
     : text);
   assert.deepEqual(pv16Subjects(pv16(pv16Files(moved))), ['curator:pv16inhouseagent']);
+});
+
+test('PV16 matches a dependency package name regardless of capitalization', () => {
+  const capitalized = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* Fixture-Lib, ')));
+  assert.deepEqual(capitalized.failures, []);
+  const different = pv16(pv16Files(swap('pv16inhouseagent', 'NOTICE', '* fixture-lib, ', '* Fixture-Libs, ')));
+  assert.deepEqual(pv16Subjects(different), ['component:pv16inhouseagent:example/fixture-lib']);
 });
 
 test('PV16 mutant: a NOTICE that omits a component, its licence or its copyright line (component)', () => {
@@ -1016,9 +1113,9 @@ test('PV16 reads the default branch of each active row, in the folder the extens
   const files = await fetchExtensionRepos(rows, { fetchImpl: async (url) => { seen.push(String(url)); return new Response('', { status: 404 }); } });
   assert.deepEqual(Object.keys(files).sort(), active.map((r) => r.id).sort());
   assert.equal(seen.length, active.length * PV16_FILES.length);
-  const cdw = rows.find((r) => r.id === 'cdwagent');
-  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/CDWAgent/HEAD/README.md');
-  const gptr = rows.find((r) => r.id === 'gptragent');
+  const cdw = rows.find((r) => r.id === 'cdw');
+  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/biorouter-ucsf-cdw/HEAD/README.md');
+  const gptr = rows.find((r) => r.id === 'gptr');
   assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
   assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));
   assert.ok(seen.every((u) => u.startsWith('https://raw.githubusercontent.com/')));

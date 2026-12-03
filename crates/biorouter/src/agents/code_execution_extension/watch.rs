@@ -1,36 +1,18 @@
 //! `code_execution__watch_job`: a job watch the agent assigns, which fires on
 //! its own and spends no model tokens while the job runs.
 //!
-//! Every model turn re-reads the whole conversation. `wait_for` already keeps
-//! the checks out of the model, but it holds the turn open and returns after
-//! at most ten minutes, so a job that runs for an hour still costs a model
-//! turn every few minutes. A watch ends the turn instead:
-//!
-//! 1. `watch_job` checks the job once, in the turn, through the same admitted
-//!    path as `wait_for`'s first check (boundary refusals, the script-call
-//!    judge, `ExtensionManager::dispatch_tool_call`, output redaction). A job
-//!    that is already done is answered at once and no watch is set.
-//! 2. Otherwise it registers a watch (process memory, and a row in the active
-//!    work registry the person can cancel) and returns its id. The model ends
-//!    its turn.
-//! 3. A background task repeats the SAME admitted call on a backoff: the first
-//!    interval is the longer of 30 s and the job's own hint, and each later one
-//!    is half again as long, up to five minutes. Each check samples the chat's
-//!    capability afresh (the chat's model may have changed since the turn) and
-//!    re-runs the boundary refusals, never the judge: a person is asked at most
-//!    once per watch, as with `wait_for`.
-//! 4. When the job is no longer active, a check keeps failing, or the watch
-//!    reaches its time limit, the chat is resumed ONCE: a running turn gets a
-//!    steer, an idle chat gets a new turn on its own bound model, and a chat
-//!    that is paused by a usage limit (or whose approvals no window could
-//!    show) gets a note instead of a turn.
-//!
-//! A deleted chat ends its watches silently: the chat's incarnation is
-//! compared before every check and before the wake. Stop during the turn that
-//! set the watch cancels it; so does the active-work cancel and
-//! `watch_job {"cancel": id}`. Watches are not persisted: a daemon restart
-//! drops them, and the tool result says so. See
-//! `docs/agent-loop/waiting-on-jobs.md`.
+//! The daemon stores a job reference before returning its watch ID. A
+//! background worker checks the current capability and permission policy
+//! before each poll and publishes progress and terminal notices to the chat.
+//! The daemon can restore unfinished observations and undelivered notices at
+//! startup through the restore hook. Cancelling a watch leaves the observed job running.
+
+mod durable;
+
+const TRANSFER_STATUS: &str = "code_execution__transfer_status";
+
+pub(crate) use durable::watch_supplier_config;
+pub use durable::{restore_job_watches, restore_watch_agent, WatchAgentLoader};
 
 use super::wait::{self, CheckReading, Until, WaitEnd, WaitForParams, WaitPlan, WaitUntilParam};
 use super::{CodeExecutionClient, CollectedArtifacts, ManagedCheck};
@@ -90,8 +72,8 @@ pub(super) struct WatchJobParams {
     /// {"pointer": "/status", "values": ["completed", "failed"]}.
     #[serde(default)]
     pub until: Option<WaitUntilParam>,
-    /// Seconds before the first background check (at least 30). Later checks
-    /// slow down toward every 5 minutes. A longer recommended_poll_seconds,
+    /// Minimum seconds between background checks (at least 30). Checks slow
+    /// down toward every 5 minutes. A longer recommended_poll_seconds,
     /// retry_after or poll_after in the status result is honoured.
     #[serde(default, deserialize_with = "wait::de_seconds")]
     #[schemars(with = "Option<f64>")]
@@ -102,10 +84,10 @@ pub(super) struct WatchJobParams {
     #[schemars(with = "Option<f64>")]
     pub max_wait_minutes: Option<f64>,
     /// What to do when resumed, at most 500 characters. It comes back with
-    /// the job's last status.
+    /// the terminal notice.
     #[serde(default)]
     pub note: Option<String>,
-    /// A watch id (for example "watch-3") to cancel instead of starting one,
+    /// A watch id to cancel instead of starting one,
     /// or "all" for every watch of this chat. The other arguments are ignored.
     #[serde(default)]
     pub cancel: Option<String>,
@@ -131,6 +113,7 @@ pub(super) enum StopCause {
 
 /// One live watch, as the registry holds it.
 struct WatchEntry {
+    durable: bool,
     session_id: String,
     tool: String,
     /// The status call's arguments, canonical, to spot a duplicate watch.
@@ -279,6 +262,10 @@ fn watch_number(id: &str) -> u64 {
 /// tests can stand in for the daemon. Production is [`LiveHost`].
 #[async_trait]
 pub(super) trait WatchHost: Send + Sync {
+    fn durable_manager(&self) -> Option<Arc<crate::session::SessionManager>> {
+        None
+    }
+
     /// Whether a daemon is running that can start a turn for a chat.
     fn has_daemon(&self) -> bool;
     /// The capability a check runs on, sampled NOW from the chat's bound
@@ -298,6 +285,14 @@ pub(super) trait WatchHost: Send + Sync {
     fn turn_active(&self, session_id: &str) -> bool;
     /// Steer `text` into the chat's running turn.
     async fn try_steer(&self, session_id: &str, text: &str) -> Result<(), String>;
+    async fn try_steer_watch(
+        &self,
+        session_id: &str,
+        text: &str,
+        _evidence: &str,
+    ) -> Result<(), String> {
+        self.try_steer(session_id, text).await
+    }
     /// Whether a turn started now could raise an approval no window can show.
     async fn approvals_would_go_unseen(&self, session_id: &str) -> bool;
     /// Start a turn in the chat on `text`. `Ok` is the turn id.
@@ -351,6 +346,10 @@ impl LiveHost {
 
 #[async_trait]
 impl WatchHost for LiveHost {
+    fn durable_manager(&self) -> Option<Arc<crate::session::SessionManager>> {
+        Some(Arc::clone(&self.session_manager))
+    }
+
     fn has_daemon(&self) -> bool {
         crate::workspace_services::get().is_some()
     }
@@ -403,6 +402,26 @@ impl WatchHost for LiveHost {
             .ok_or("the chat has no live agent")?;
         agent
             .try_queue_soft_interrupt(text.to_string(), Some(watch_provenance(session_id)))
+            .map(|_| ())
+            .map_err(|refused| refused.to_string())
+    }
+
+    async fn try_steer_watch(
+        &self,
+        session_id: &str,
+        text: &str,
+        evidence: &str,
+    ) -> Result<(), String> {
+        let agent = self
+            .agent(session_id)
+            .await
+            .ok_or("the chat has no live agent")?;
+        agent
+            .try_queue_soft_interrupt_keyed(
+                text.to_string(),
+                Some(watch_provenance(session_id)),
+                Some(format!("job-watch:{evidence}")),
+            )
             .map(|_| ())
             .map_err(|refused| refused.to_string())
     }
@@ -460,26 +479,7 @@ impl WatchHost for LiveHost {
     }
 
     async fn show_in_open_tab(&self, session_id: &str) {
-        let Some(services) = crate::workspace_services::get() else {
-            return;
-        };
-        if !services.gui_attached() {
-            return;
-        }
-        // The frame `workspace_send_prompt` sends (`reflect_in_target_tab`),
-        // routed to the window that holds the chat. It names the chat and
-        // nothing else: the tab then reads the chat through the observer
-        // route, whose own reach gate decides what it may show.
-        let _ = services
-            .gui_command_near(
-                serde_json::json!({
-                    "type": "workspace", "cmd": "observe",
-                    "session_id": session_id,
-                }),
-                false,
-                session_id,
-            )
-            .await;
+        crate::workspace_services::observe_open_tab(session_id).await;
     }
 }
 
@@ -1074,9 +1074,18 @@ fn text_result(text: String) -> CallToolResult {
 /// How [`start_watch`] answered.
 #[derive(Debug, Clone)]
 pub(super) enum WatchStarted {
+    Queued {
+        id: String,
+    },
+    Observing {
+        id: String,
+    },
     /// The first check already ended the wait (`Finished`, `Matched` or
     /// `NotAJob`); no watch was set.
-    Done { end: WaitEnd, value: String },
+    Done {
+        end: WaitEnd,
+        value: String,
+    },
     /// A watch is running.
     Watching {
         id: String,
@@ -1085,7 +1094,9 @@ pub(super) enum WatchStarted {
         value: String,
     },
     /// The same tool with the same arguments is already watched.
-    Already { id: String },
+    Already {
+        id: String,
+    },
 }
 
 /// What [`start_watch`] needs from its caller: the top-level tool or a
@@ -1119,9 +1130,17 @@ fn validate(params: WatchJobParams) -> Result<(WaitPlan, String, u64), String> {
         Some(minutes) => ((minutes * 60.0).ceil() as u64).clamp(1, MAX_WAIT_MINUTES * 60),
         None => DEFAULT_MAX_WAIT_MINUTES * 60,
     };
-    let plan = WaitPlan::from_params(
+    let tool = params.tool.unwrap_or_default();
+    let transfer = tool.trim() == TRANSFER_STATUS;
+    let mut plan = WaitPlan::from_params(
         WaitForParams {
-            tool: params.tool.unwrap_or_default(),
+            // Reuse wait's condition and pacing validation. Only this exact
+            // read is eligible for a watch of Code Execution's own tools.
+            tool: if transfer {
+                "transfer__status".into()
+            } else {
+                tool
+            },
             arguments: params.arguments,
             until: params.until,
             timeout_seconds: Some(max_wait as f64),
@@ -1130,6 +1149,9 @@ fn validate(params: WatchJobParams) -> Result<(WaitPlan, String, u64), String> {
         MAX_WAIT_MINUTES * 60,
     )
     .map_err(|error| error.replacen("wait_for", "watch_job", 1))?;
+    if transfer {
+        plan.tool = TRANSFER_STATUS.into();
+    }
     Ok((plan, note, max_wait))
 }
 
@@ -1229,6 +1251,7 @@ fn launch(
         watches.insert(
             id.clone(),
             WatchEntry {
+                durable: false,
                 session_id: session_id.to_string(),
                 tool: spec.plan.tool.clone(),
                 arguments,
@@ -1257,13 +1280,65 @@ fn launch(
     Ok(Launched::Started(id))
 }
 
-/// Validate a watch, check the job once in the turn, and, when it is still
-/// running, register the watch and start its background task. `params` must
-/// not be a cancel request. The caller has already confirmed the tool is in
-/// this chat's importable catalogue.
+/// Register a durable watch when its source can be bound. The legacy path
+/// checks the status in the creating turn before registering a watch.
 pub(super) async fn start_watch(
     request: WatchRequest<'_>,
     params: WatchJobParams,
+) -> Result<WatchStarted, String> {
+    let WatchRequest {
+        session_id,
+        extension_manager,
+        turn,
+        host,
+        ..
+    } = &request;
+    if !host.has_daemon() {
+        return Err(
+            "watch_job needs the Biorouter app or daemon, which resumes this chat when the job \
+             ends. Use code_execution__wait_for here instead."
+                .to_string(),
+        );
+    }
+    let (plan, note, max_wait) = validate(params)?;
+    if let Some(manager) = host.durable_manager() {
+        if let (Some(job_id), Some(extensions)) = (
+            durable::job_reference(&plan),
+            extension_manager.and_then(std::sync::Weak::upgrade),
+        ) {
+            let identity = tokio::select! {
+                biased;
+                () = turn.cancelled() => return Err("watch_job was cancelled".into()),
+                identity = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    durable::supplier_identity(&extensions, &plan.tool, turn),
+                ) => identity.ok().flatten(),
+            };
+            if let Some((_, identity)) = identity {
+                return durable::start(
+                    manager,
+                    session_id,
+                    plan,
+                    note,
+                    max_wait,
+                    turn,
+                    (job_id, identity),
+                )
+                .await;
+            }
+        }
+        if plan.tool == TRANSFER_STATUS {
+            return Err("watch_job could not identify the built-in transfer status source.".into());
+        }
+    }
+    start_legacy_watch(request, plan, note, max_wait).await
+}
+
+async fn start_legacy_watch(
+    request: WatchRequest<'_>,
+    plan: WaitPlan,
+    note: String,
+    max_wait: u64,
 ) -> Result<WatchStarted, String> {
     let WatchRequest {
         session_id,
@@ -1274,14 +1349,6 @@ pub(super) async fn start_watch(
         turn,
         host,
     } = request;
-    if !host.has_daemon() {
-        return Err(
-            "watch_job needs the Biorouter app or daemon, which resumes this chat when the job \
-             ends. Use code_execution__wait_for here instead."
-                .to_string(),
-        );
-    }
-    let (plan, note, max_wait) = validate(params)?;
     // Asked before the first check, so a duplicate or a call over a cap
     // costs no check, and again by `launch` as it inserts.
     let existing = admission(
@@ -1383,7 +1450,11 @@ pub(super) async fn serve_script_watch(
     let params: WatchJobParams = serde_json::from_str(payload)
         .map_err(|error| format!("watch_job: invalid arguments: {error}"))?;
     if let Some(target) = params.cancel.as_deref() {
-        return cancel_by_agent(parts.session_id, target.trim())
+        let cancelled = match host {
+            Some(host) => cancel_watch(host.as_ref(), parts.session_id, target.trim()).await,
+            None => cancel_by_agent(parts.session_id, target.trim()),
+        };
+        return cancelled
             .map(|text| serde_json::json!({ "cancelled": text }).to_string())
             .map_err(Into::into);
     }
@@ -1413,6 +1484,11 @@ const END_YOUR_TURN: &str = "End your turn; this chat resumes automatically when
 /// What the model reads back from the top-level tool.
 fn started_text(tool: &str, until: &Until, started: &WatchStarted) -> String {
     match started {
+        WatchStarted::Queued { id } => format!(
+            "Queued durable job observation {id}. Status checks run in the background. End your turn. Cancel with \
+             code_execution__watch_job {{\"cancel\": \"{id}\"}}."
+        ),
+        WatchStarted::Observing { id } => format!("Durable job observation {id} is already active."),
         WatchStarted::Done {
             end: WaitEnd::NotAJob,
             value,
@@ -1463,6 +1539,11 @@ pub(super) fn started_json(started: &WatchStarted) -> String {
         serde_json::from_str::<Value>(value.trim()).unwrap_or_else(|_| Value::String(value.into()))
     };
     let json = match started {
+        WatchStarted::Queued { id } | WatchStarted::Observing { id } => serde_json::json!({
+            "state": "watching",
+            "watch_id": id,
+            "note": "Durable observation queued. Status checks run in the background. End your turn.",
+        }),
         WatchStarted::Done { end, value } => serde_json::json!({
             "state": match end {
                 WaitEnd::NotAJob => "not_a_job",
@@ -1481,7 +1562,7 @@ pub(super) fn started_json(started: &WatchStarted) -> String {
             "state": "watching",
             "watch_id": id,
             "current": wait::compact_state(value, MAX_FIRST_STATE_CHARS),
-            "note": END_YOUR_TURN,
+            "note": "This process-local watch ends on daemon restart. End your turn.",
         }),
     };
     json.to_string()
@@ -1499,10 +1580,11 @@ impl CodeExecutionClient {
         let params: WatchJobParams =
             serde_json::from_value(Value::Object(arguments.unwrap_or_default()))
                 .map_err(|error| format!("invalid watch_job arguments: {error}"))?;
-        if let Some(target) = params.cancel.as_deref() {
-            return Ok(text_result(cancel_by_agent(session_id, target.trim())?));
-        }
         let host = host_for(session_id, &self.context.session_manager);
+        if let Some(target) = params.cancel.as_deref() {
+            let text = cancel_watch(host.as_ref(), session_id, target.trim()).await?;
+            return Ok(text_result(text));
+        }
         let tool = params.tool.clone().unwrap_or_default();
         // The daemon question first, so its answer is not hidden behind the
         // catalogue's; `start_watch` asks it again for a script's watch.
@@ -1513,9 +1595,9 @@ impl CodeExecutionClient {
                     .to_string(),
             );
         }
-        // The reach a script has, as for wait_for.
         let catalogue = self.get_catalogue(Some(cap), session_id).await;
-        let known = catalogue.iter().any(|t| t.name.as_ref() == tool.trim());
+        let known = tool.trim() == TRANSFER_STATUS
+            || catalogue.iter().any(|t| t.name.as_ref() == tool.trim());
         // `start_watch` gives a better reason for a name it refuses outright
         // (code_execution's own tools, platform tools, a bare name).
         let judge = if known {
@@ -1580,6 +1662,35 @@ impl CodeExecutionClient {
         result.meta = meta;
         Ok(result)
     }
+}
+
+async fn cancel_watch(
+    host: &dyn WatchHost,
+    session_id: &str,
+    target: &str,
+) -> Result<String, String> {
+    let Some(manager) = host.durable_manager() else {
+        return cancel_by_agent(session_id, target);
+    };
+    let mut ids = durable::cancel_records(&manager, session_id, target)
+        .await
+        .map_err(|_| "watch_job could not cancel the stored observation.".to_string())?;
+    let watches = watches();
+    for (id, entry) in watches.iter().filter(|(id, entry)| {
+        entry.session_id == session_id
+            && !entry.durable
+            && (target == "all" || target == id.as_str())
+    }) {
+        entry.cancel(StopCause::Agent);
+        ids.push(id.clone());
+    }
+    if ids.is_empty() {
+        return Err(format!(
+            "watch_job: `{target}` is not a live watch of this chat"
+        ));
+    }
+    ids.sort();
+    Ok(format!("Cancelled {}.", ids.join(", ")))
 }
 
 /// `watch_job {"cancel": target}`: cancel one of this chat's watches, or
@@ -1843,6 +1954,11 @@ mod watch_tests {
         pub(super) fn observes(&self) -> usize {
             self.observes.load(Ordering::SeqCst)
         }
+        pub(super) fn set_turn_state(&self, active: bool, busy_starts: u32) {
+            self.turn_active.store(active, Ordering::SeqCst);
+            self.busy_turns.store(busy_starts, Ordering::SeqCst);
+        }
+
         fn act(&self, what: &str, text: &str) {
             self.actions.lock().unwrap().push(format!("{what}: {text}"));
         }

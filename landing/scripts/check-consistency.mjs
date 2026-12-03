@@ -102,8 +102,8 @@ const renames = JSON.parse(source('crates/biorouter/src/config/extension_renames
 const expectedCompiled = [
   ...new Set([
     ...publishedPrivate,
-    ...renames.flatMap(({ from, to }) => {
-      const ends = [nameToKey(from), nameToKey(to)];
+    ...renames.flatMap(({ from, to, previous_ids }) => {
+      const ends = [from, to, ...(previous_ids ?? [])].map(nameToKey);
       return ends.some((end) => publishedPrivate.includes(end)) ? ends : [];
     }),
   ]),

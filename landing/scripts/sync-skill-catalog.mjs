@@ -35,6 +35,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
 import { fileURLToPath } from 'node:url';
 
 const USAGE =
@@ -92,7 +93,13 @@ try {
 if (catalog?.format !== FORMAT) {
   die(1, `catalog.json at ${commit} says "format": ${JSON.stringify(catalog?.format)}; this mirror takes "format": ${FORMAT} only, and nothing was written`);
 }
-const out = `{\n  "source_commit": "${commit}",\n${text.slice(2)}`;
+const held = readHeldIds(join(landing, 'catalog'));
+const unmatched = heldIdsMissingUpstream(text, held);
+if (unmatched.length) {
+  die(1, `landing/catalog/app-holds.json holds ${unmatched.join(', ')}, which catalog.json at ${commit} does not list; correct the id or delete the hold, and nothing was written`);
+}
+const kept = withoutHeld(text, held);
+const out = `{\n  "source_commit": "${commit}",\n${kept.slice(2)}`;
 JSON.parse(out);
 
 // A fresh --landing-dir has neither folder yet; this repository's landing/ has both.
@@ -100,7 +107,7 @@ mkdirSync(join(landing, 'catalog'), { recursive: true });
 mkdirSync(join(landing, 'scripts', 'lib'), { recursive: true });
 writeFileSync(join(landing, 'catalog', 'skills.json'), out);
 writeFileSync(join(landing, 'scripts', 'lib', 'catalog-rules.mjs'), rules);
-console.log(`landing/catalog/skills.json mirrors catalog.json at ${commit}`);
+console.log(`landing/catalog/skills.json mirrors catalog.json at ${commit}${held.length ? ` without the held skills ${held.join(', ')}` : ''}`);
 console.log(`landing/scripts/lib/catalog-rules.mjs is ${RULES} at ${commit}`);
 if (mirrorOnly) process.exit(0);
 

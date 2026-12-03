@@ -41,9 +41,12 @@
 //!    resolves `BIOROUTER_PATH_ROOT` at call time and a newly installed
 //!    extension adds a root;
 //! 2. the **modification time of every watched path** — each root, every bundle
-//!    directory, each component parent, and every package record. Creating
-//!    `<bundle>/<child>/` bumps the component parent; editing only an
-//!    authoritative package record bumps neither directory.
+//!    directory, each component parent, every package record, and every
+//!    skill's and bundle's `PROVENANCE.md` path. Creating `<bundle>/<child>/`
+//!    bumps the component parent; editing only an authoritative package record
+//!    bumps neither directory; a `PROVENANCE.md` dropped into a skill's own
+//!    folder bumps only that folder, so its path is watched whether or not it
+//!    exists yet.
 //!
 //! ⚠ **mtime has one-second granularity on some filesystems**, so a write in
 //! the same second as the scan can be missed. That window is closed for every
@@ -618,6 +621,22 @@ impl SkillCatalog {
             skills
                 .values()
                 .filter_map(|skill| skill.directory.parent().map(Path::to_path_buf)),
+        );
+        // Each item's `PROVENANCE.md`, watched by its own path as the package
+        // records are. A record dropped by hand into a skill's own folder bumps
+        // that folder's mtime, which nothing above watches (only its parent), so
+        // the catalog went on offering no "Show provenance" until something
+        // else changed. A path that appears or disappears is a change at any
+        // mtime granularity.
+        watched.extend(
+            skills
+                .values()
+                .map(|skill| skill.directory.join(CREDITS_RECORD_FILE)),
+        );
+        watched.extend(
+            bundles
+                .values()
+                .map(|record| record.directory.join(CREDITS_RECORD_FILE)),
         );
         watched.sort();
         watched.dedup();
@@ -1337,6 +1356,87 @@ mod tests {
             .view(&SessionSkillOverride::default());
         let linked = view.skills.iter().find(|s| s.name == "linked").unwrap();
         assert_eq!(linked.credits_file, None);
+    }
+
+    /// #575's live check: a `PROVENANCE.md` dropped by hand into an installed
+    /// skill's own folder lit up "Show provenance" only after something else
+    /// changed the skills root. Writing a file into `<root>/<skill>/` bumps that
+    /// folder's mtime and no watched one, so the snapshot never went stale. No
+    /// sleep: the record's path appearing is the change, at any mtime
+    /// granularity.
+    #[test]
+    fn a_record_added_to_a_skills_own_folder_makes_the_snapshot_stale() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        write_skill(&root, "solo", "solo", "A skill");
+        write_skill(&root, "pack/member", "member", "A bundled skill");
+        let roots = vec![root_at(&root, biorouter_root())];
+        let credits_file_of = |catalog: &SkillCatalog, name: &str| {
+            catalog
+                .view(&SessionSkillOverride::default())
+                .skills
+                .into_iter()
+                .find(|s| s.name == name)
+                .unwrap()
+                .credits_file
+        };
+
+        for (relative, name) in [("solo", "solo"), ("pack/member", "member")] {
+            let catalog = SkillCatalog::scan(roots.clone(), 1);
+            assert_eq!(credits_file_of(&catalog, name), None, "{name}");
+            assert!(!catalog.is_stale(&roots), "{name}");
+
+            let record = root.join(relative).join(CREDITS_RECORD_FILE);
+            fs::write(&record, "# Provenance\n").unwrap();
+            assert!(catalog.is_stale(&roots), "{name}: a record was added");
+
+            let rescanned = SkillCatalog::scan(roots.clone(), 2);
+            assert_eq!(
+                credits_file_of(&rescanned, name).as_deref(),
+                Some(record.as_path()),
+                "{name}"
+            );
+            assert!(!rescanned.is_stale(&roots), "{name}");
+
+            fs::remove_file(&record).unwrap();
+            assert!(rescanned.is_stale(&roots), "{name}: the record was removed");
+        }
+    }
+
+    /// The same for a package's own record at the bundle root, which a member
+    /// with none of its own points at. The bundle folder's mtime is watched
+    /// already; the path itself closes the one-second window on filesystems
+    /// that keep mtimes to the second. Unix only: setting a folder's mtime
+    /// through `File::open` needs a directory handle Windows does not hand out.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_added_to_a_bundle_folder_makes_the_snapshot_stale() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        write_skill(&root, "pack/member", "member", "A bundled skill");
+        let roots = vec![root_at(&root, biorouter_root())];
+        let catalog = SkillCatalog::scan(roots.clone(), 1);
+        assert!(!catalog.is_stale(&roots));
+
+        let record = root.join("pack").join(CREDITS_RECORD_FILE);
+        fs::write(&record, "# Provenance\n").unwrap();
+        // Hold the bundle folder's mtime where the scan saw it, so only the
+        // record's own path can report the change.
+        let seen = catalog
+            .watched
+            .iter()
+            .find(|(path, _)| path == &root.join("pack"))
+            .and_then(|(_, mtime)| *mtime)
+            .unwrap();
+        fs::File::open(root.join("pack"))
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(seen))
+            .unwrap();
+        assert!(catalog.is_stale(&roots));
+
+        let view = SkillCatalog::scan(roots.clone(), 2).view(&SessionSkillOverride::default());
+        let bundle = view.bundles.iter().find(|b| b.name == "pack").unwrap();
+        assert_eq!(bundle.credits_file.as_deref(), Some(record.as_path()));
     }
 
     #[test]

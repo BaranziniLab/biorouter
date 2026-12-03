@@ -1,4 +1,5 @@
 import { ContextsSection } from '../contexts/ContextsSection';
+import { AutoCompactionRow } from './AutoCompactionRow';
 import { ModeSection } from '../mode/ModeSection';
 import { ToolCallDetailsRow } from '../response_styles/ResponseStylesSection';
 import { CapabilitiesSection } from '../capabilities/CapabilitiesSection';
@@ -57,6 +58,7 @@ export default function ChatSettingsSection() {
         help={chatSectionsCopy.contextsHelp}
       >
         <ContextsSection />
+        <AutoCompactionRow />
       </SettingSection>
 
       <SettingSection

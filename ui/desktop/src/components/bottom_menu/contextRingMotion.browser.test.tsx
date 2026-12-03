@@ -54,7 +54,7 @@ svg { display: block; }
 :root { --text-default: #111; }
 `;
 
-/** The gauge inside the card reads the threshold through ConfigContext: none is saved here (80%). */
+/** Provide stable configuration callbacks and store each chat's threshold independently. */
 const stubConfig: Plugin = {
   name: 'stub-config-context',
   setup(builder) {
@@ -62,11 +62,30 @@ const stubConfig: Plugin = {
       path: args.path,
       namespace: 'config-stub',
     }));
+    builder.onResolve({ filter: /^\.\.\/utils\/sessionCompaction$/ }, (args) => ({
+      path: args.path,
+      namespace: 'compaction-stub',
+    }));
+    builder.onLoad({ filter: /.*/, namespace: 'compaction-stub' }, () => ({
+      contents: `const overrides = new Map<string, number>();
+      const reading = (id: string) => ({
+        threshold: overrides.get(id) ?? null, defaultThreshold: 0.8,
+        maxTokens: null, incarnation: '111', editable: true,
+      });
+      export const readSessionCompaction = async (id: string) => reading(id);
+      export const writeSessionCompaction = async (
+        id: string, _incarnation: string, threshold: number | null
+      ) => {
+        if (threshold === null) overrides.delete(id);
+        else overrides.set(id, threshold);
+        return reading(id);
+      };`,
+      loader: 'ts',
+    }));
     builder.onLoad({ filter: /.*/, namespace: 'config-stub' }, () => ({
-      contents: `export const useConfig = () => ({
-        read: async () => null,
-        upsert: async () => undefined,
-      });`,
+      contents: `const read = async () => null;
+      const upsert = async () => undefined;
+      export const useConfig = () => ({ read, upsert });`,
       loader: 'ts',
     }));
   },
@@ -395,7 +414,7 @@ describe('the context ring sweeps only for a live update in the same chat (V2-R3
     );
     try {
       await tab.click('[data-testid="context-window-indicator"]');
-      await tab.waitForSelector('[data-testid="context-card"] [role="slider"]');
+      await tab.waitForSelector('[data-testid="context-card"] [role="slider"][aria-disabled="false"]');
       const measure = () =>
         tab.evaluate(() => {
           const box = (el: Element) => {
@@ -438,12 +457,12 @@ describe('the context ring sweeps only for a live update in the same chat (V2-R3
       await tab.focus('[data-testid="context-card"] [role="slider"]');
       await tab.keyboard.press('End');
       const atTop = await measure();
-      expect(atTop.valueText).toBe('Auto-compact at 90%');
-      check(atTop, 0.9);
+      expect(atTop.valueText).toBe('Auto-compact at 99%');
+      check(atTop, 0.99);
       await tab.keyboard.press('Home');
       const atBottom = await measure();
-      expect(atBottom.valueText).toBe('Auto-compact at 20%');
-      check(atBottom, 0.2);
+      expect(atBottom.valueText).toBe('Automatic compaction off');
+      check(atBottom, 0);
     } finally {
       await tab.close();
     }

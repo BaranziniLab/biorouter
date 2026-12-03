@@ -1,6 +1,7 @@
 // ui/desktop/src/components/brxtInstallFlow.ts
 import type { ProviderTier } from '../api/types.gen';
 import type { BrxtEnvVar, BrxtManifest } from '../types/brxt';
+import type { ItemCredit } from './baam/credits';
 
 /**
  * Issue #116. **Where an install came from** — the fact `BrxtInstallModal`'s
@@ -25,6 +26,7 @@ export type BrxtInstallOrigin =
        * than from a config name the user (or the model) can rename.
        */
       registrySource: { registryId: string; sourceUrl?: string; expectedExtension?: string };
+      credit: ItemCredit | null;
       /**
        * What the marketplace row said. The modal opens the moment Add is
        * clicked — before any bundle exists — so this is the only thing it has

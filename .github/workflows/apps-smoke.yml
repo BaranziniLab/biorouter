@@ -20,10 +20,10 @@ concurrency:
   group: apps-smoke-${{ github.event_name }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
-# The repository's default token can write to every scope, and a workflow with
-# no permissions block hands it to every job. Nothing here writes: checkout reads
-# the tree, and caches and artifacts use the runner's own token
-# (scripts/check-workflow-hardening.py).
+# The repository's default token has been read-only since 2026-11-30, but that
+# is a repository setting, so this block keeps every job read-only whatever it
+# says. Nothing here writes: checkout reads the tree, and caches and artifacts
+# use the runner's own token (scripts/check-workflow-hardening.py).
 permissions:
   contents: read
 
@@ -31,11 +31,11 @@ jobs:
   reference-apps:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.92"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: npm

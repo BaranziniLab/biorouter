@@ -313,6 +313,29 @@ pub(crate) fn clear_test_override() {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
+pub(crate) async fn observe_open_tab(session_id: &str) {
+    let Some(services) = get() else {
+        return;
+    };
+    if !services.gui_attached() {
+        return;
+    }
+    // The frame `workspace_send_prompt` sends (`reflect_in_target_tab`),
+    // routed to the window that holds the chat. It names the chat and
+    // nothing else: the tab then reads the chat through the observer
+    // route, whose own reach gate decides what it may show.
+    let _ = services
+        .gui_command_near(
+            serde_json::json!({
+                "type": "workspace", "cmd": "observe",
+                "session_id": session_id,
+            }),
+            false,
+            session_id,
+        )
+        .await;
+}
+
 /// The installed services, or `None` when running without the daemon.
 pub fn get() -> Option<Arc<dyn WorkspaceServices>> {
     #[cfg(test)]

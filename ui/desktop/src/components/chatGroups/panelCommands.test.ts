@@ -64,6 +64,47 @@ describe('reading the panel', () => {
     });
   });
 
+  it('marks rendered HTML text and layout as untrusted and keeps source reads separate', async () => {
+    const layout = { viewportWidth: 300, viewportHeight: 200, scrollWidth: 600, scrollHeight: 400 };
+    const describe = () => ({
+      open: true,
+      kind: 'file',
+      title: 'report.html',
+      locator: '/w/report.html',
+      sourceRevision: 'rev-1',
+    });
+    const readText = vi.fn(async (_limit: number, rendered?: true) => ({
+      ...describe(),
+      kind: 'html',
+      text: rendered ? 'Rendered report' : '<p>Source text</p>',
+      truncated: false,
+      ...(rendered ? { layout } : {}),
+    }));
+    registerPanelAccess('s1', accessor({ describe, readText }));
+
+    const rendered = await runPanelCommand({ ...read('s1', 50), rendered: true });
+    expect(readText).toHaveBeenLastCalledWith(50, true);
+    expect(rendered.data).toMatchObject({
+      rendered: true,
+      layout,
+      content: 'Rendered report',
+      content_trust: 'untrusted_external',
+      source_revision: 'rev-1',
+    });
+
+    const source = await runPanelCommand(read('s1', 50));
+    expect(readText).toHaveBeenLastCalledWith(50);
+    expect(source.data?.content).toBe('<p>Source text</p>');
+    expect(source.data).not.toHaveProperty('layout');
+  });
+
+  it('refuses a rendered read without a rendered snapshot', async () => {
+    registerPanelAccess('s1', accessor());
+    const result = await runPanelCommand({ ...read('s1'), rendered: true });
+    expect(result.ok).toBe(false);
+    expect(result.data).not.toHaveProperty('content');
+  });
+
   it('marks live page text as untrusted and returns its current navigation identity', async () => {
     registerPanelAccess(
       'web',
@@ -398,10 +439,44 @@ describe('capturing the panel', () => {
 
     expect(result.ok).toBe(true);
     expect(result.data?.screenshot_path).toBe('/tmp/capture-panel-abc.png');
+    expect(result.data).not.toHaveProperty('verified_html_revision');
     // The workspace channel caps an inbound frame at 128 KiB and hands stored
     // echoes to the model verbatim, so a PNG must never travel through it.
     expect(JSON.stringify(result)).not.toMatch(/base64|data:image/);
     expect(JSON.stringify(result).length).toBeLessThan(1000);
+  });
+
+  it.each([
+    { revision: 'rev-1', matches: true },
+    { revision: 'rev-2', matches: false },
+  ])('checks HTML capture marker $revision against the panel', async ({ revision, matches }) => {
+    const shot = { path: '/tmp/report.png', width: 800, height: 600, verifiedHtmlRevision: revision };
+    registerPanelAccess(
+      'html-file',
+      accessor({
+        describe: () => ({
+          open: true,
+          kind: 'file',
+          title: 'report.html',
+          locator: '/w/report.html',
+          sourceRevision: 'rev-1',
+        }),
+        capture: async () => shot,
+      })
+    );
+
+    const result = await runPanelCommand(capture('html-file'));
+    expect(result.ok).toBe(matches);
+    if (matches) {
+      expect(result.data).toMatchObject({
+        panel: { sourceRevision: 'rev-1' },
+        screenshot_path: shot.path,
+        verified_html_revision: 'rev-1',
+      });
+    } else {
+      expect(window.electron.deleteTempFile).toHaveBeenCalledWith(shot.path);
+      expect(result.data).toBeUndefined();
+    }
   });
 
   it('marks a live webpage capture as untrusted external visual content', async () => {

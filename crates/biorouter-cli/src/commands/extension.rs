@@ -177,6 +177,21 @@ fn prompt_for_values(vars: &[BrxtEnvVar]) -> Result<HashMap<String, String>> {
     Ok(values)
 }
 
+/// The lines printed under a successful install, without their styling.
+fn install_notes(report: &InstallReport) -> Vec<String> {
+    let mut notes = Vec::new();
+    if !report.configured_keys.is_empty() {
+        // NAMES only: this line is read by whoever ran the command, which in
+        // an agent-driven install is a model.
+        notes.push(format!("configured {}", report.configured_keys.join(", ")));
+    }
+    if report.dependencies_unpinned {
+        // OP-P0-11: the bundle shipped no uv.lock.
+        notes.push(biorouter::extension_install::pinning::UNPINNED_NOTICE.to_owned());
+    }
+    notes
+}
+
 /// Say what happened. `needs_credentials` is a first-class result with a
 /// non-zero exit, so a script — or an agent — cannot read it as success.
 fn report_install(report: &InstallReport, interactive: bool) -> Result<()> {
@@ -195,14 +210,8 @@ fn report_install(report: &InstallReport, interactive: bool) -> Result<()> {
                     .bold(),
                 style(state).dim()
             );
-            if !report.configured_keys.is_empty() {
-                // NAMES only — this line is read by whoever ran the command,
-                // which in an agent-driven install is a model.
-                println!(
-                    "  {} configured {}",
-                    style("·").dim(),
-                    style(report.configured_keys.join(", ")).dim()
-                );
+            for note in install_notes(report) {
+                println!("  {} {}", style("·").dim(), style(note).dim());
             }
             Ok(())
         }
@@ -594,6 +603,7 @@ mod tests {
             enabled: false,
             operator_pinned_off: false,
             archive_sha256: None,
+            dependencies_unpinned: false,
         }
     }
 
@@ -638,6 +648,27 @@ mod tests {
         );
         assert!(err.contains("--secret-stdin"), "{err}");
         assert!(err.contains("visible to `ps`"), "{err}");
+    }
+
+    /// OP-P0-11. A bundle that shipped no `uv.lock` had its packages resolved
+    /// during install, and the command says so under the install line; a
+    /// bundle that shipped one gets no such line.
+    #[test]
+    fn an_install_without_a_lock_says_its_packages_were_resolved() {
+        let notice = biorouter::extension_install::pinning::UNPINNED_NOTICE;
+        let mut unpinned = report(InstallState::Attached);
+        unpinned.dependencies_unpinned = true;
+        unpinned.configured_keys = vec!["SPOKEAGENT_PASSCODE".to_string()];
+        assert_eq!(
+            install_notes(&unpinned),
+            ["configured SPOKEAGENT_PASSCODE", notice]
+        );
+        assert!(report_install(&unpinned, false).is_ok());
+
+        let mut pinned = report(InstallState::Installed);
+        pinned.configured_keys = vec!["SPOKEAGENT_PASSCODE".to_string()];
+        assert_eq!(install_notes(&pinned), ["configured SPOKEAGENT_PASSCODE"]);
+        assert!(install_notes(&report(InstallState::Attached)).is_empty());
     }
 
     #[test]

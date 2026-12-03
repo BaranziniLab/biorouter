@@ -59,7 +59,7 @@ use crate::config::permission::PermissionManager;
 use crate::config::{BioRouterMode, Config};
 use crate::context_mgmt::{
     check_if_compaction_needed, compact_messages, compact_messages_with_recovery,
-    overflow_recovery_for_attempt, DEFAULT_COMPACTION_THRESHOLD,
+    overflow_recovery_for_attempt, session_auto_compact_threshold,
 };
 use crate::conversation::message::{
     new_message_id, ActionRequiredData, Message, MessageContent, ProvenanceKind, ProviderMetadata,
@@ -1030,6 +1030,8 @@ struct CodingAgentBridgeExtensionTarget {
 pub(super) struct CodingAgentBridgePlan {
     capability: crate::privacy::CallCapability,
     pub(super) tools: Vec<Tool>,
+    background_tools: HashSet<String>,
+    background_incarnation: Option<i64>,
     targets: Vec<CodingAgentBridgeTarget>,
     extension_targets: Vec<CodingAgentBridgeExtensionTarget>,
     pub(super) delegation_available: bool,
@@ -1490,8 +1492,9 @@ const CODING_AGENT_BRIDGE_EXCLUSIONS: &[CodingAgentBridgeExclusion] = &[
     // It is a token-efficiency mechanism, not a capability: with it on,
     // `survives_code_execution_filter` HIDES the ordinary tool surface and the
     // model reaches it by writing JavaScript against `execute_code`. A
-    // coding-agent child does better than that. The bridge plan leaves out
-    // `code_execution__*` and hands the child the REAL tools directly, which
+    // coding-agent child gets the tools directly, plus the host's job lookup
+    // when the daemon supports background work. The bridge leaves out the
+    // nested executor, which
     // `coding_agent_bridge_recovers_managers_hidden_by_code_execution` pins: the
     // recovered `skills__`, `extensionmanager__` and `knowledge__` tools are
     // present and the prompt describes them rather than a nested executor.
@@ -1521,6 +1524,12 @@ pub(super) fn note_capabilities_withheld_from_the_bridge(
     extensions_info: &mut [crate::agents::extension::ExtensionInfo],
 ) {
     for info in extensions_info {
+        if info.classification == crate::agents::extension::ExtensionClassification::Capability
+            && info.name == "code_execution"
+            && !info.available_tools.is_empty()
+        {
+            info.instructions.clear();
+        }
         if info.classification != crate::agents::extension::ExtensionClassification::Capability
             || !info.available_tools.is_empty()
         {
@@ -1893,6 +1902,28 @@ fn bridged_spawn_error_text(error: &ErrorData) -> String {
     } else {
         said.to_string()
     }
+}
+
+pub(crate) async fn check_background_hooks(
+    hooks: &crate::hooks::HooksManager,
+    session: &Session,
+    tool_name: &str,
+) -> std::result::Result<(), &'static str> {
+    for event in [
+        crate::hooks::HookEvent::PostToolUse,
+        crate::hooks::HookEvent::PostToolUseFailure,
+    ] {
+        if hooks
+            .has_hooks(event, Some(tool_name), &session.working_dir)
+            .await
+            || hooks.has_session_hooks(&session.id, event).await
+        {
+            return Err(
+                "This tool needs to run in the current turn so its post-use hook sees the result",
+            );
+        }
+    }
+    Ok(())
 }
 
 struct ChatBridgeDispatch {
@@ -2326,6 +2357,55 @@ impl coding_agent_bridge::BridgeToolDispatch for ChatBridgeDispatch {
         }
     }
 
+    async fn dispatch_background(
+        &self,
+        request: coding_agent_bridge::BridgeBackgroundRequest<'_>,
+        call: CallToolRequestParams,
+        cancel: CancellationToken,
+    ) -> std::result::Result<CallToolResult, String> {
+        let stop = CancellationToken::new();
+        let cancel_uncommitted = stop.clone().drop_guard();
+        let tool_name = call.name.to_string();
+        let receipt = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err("This coding-agent request ended before the background job started".into()),
+            result = async {
+                self.enforce_tool_access(request.session_id, &call).await?;
+                if !self.plan.background_tools.contains(call.name.as_ref())
+                    || !super::reply_parts::background_control_available(&self.extensions).await
+                {
+                    return Err("This tool call cannot be started in the background".into());
+                }
+                if self.session_manager.session_incarnation(request.session_id).await
+                    .map_err(|error| error.to_string())? != Some(request.incarnation)
+                {
+                    return Err("The coding-agent bridge session is no longer available".into());
+                }
+                let admitted = self.extensions.dispatch_tool_call(
+                    request.session_id, call, request.capability, stop.clone(),
+                ).await.map_err(coding_agent_bridge::bridged_dispatch_error_text)?;
+                if cancel.is_cancelled() {
+                    return Err("This coding-agent request ended before the background job started".into());
+                }
+                super::background_tool_job::submit_with_fingerprint(
+                    Arc::clone(&self.session_manager),
+                    super::background_tool_job::JobRequest {
+                        session_id: request.session_id,
+                        incarnation: request.incarnation,
+                        request_id: request.request_id,
+                        tool_name: &tool_name,
+                        capability: request.capability,
+                    },
+                    admitted,
+                    stop,
+                    Some(request.fingerprint),
+                ).await.map_err(|error| error.to_string())
+            } => result?,
+        };
+        cancel_uncommitted.disarm();
+        Ok(receipt)
+    }
+
     async fn dispatch(
         &self,
         session_id: &str,
@@ -2353,14 +2433,21 @@ impl coding_agent_bridge::BridgeToolDispatch for ChatBridgeDispatch {
         }
 
         let mutation = tool_catalog_mutation(&name);
-        let result = coding_agent_bridge::BridgeToolDispatch::dispatch(
+        let dispatch = coding_agent_bridge::BridgeToolDispatch::dispatch(
             self.extensions.as_ref(),
             session_id,
             call,
             capability,
             cancel,
-        )
-        .await?;
+        );
+        let result = if name == super::reply_parts::TOOL_JOB {
+            let incarnation = self.plan.background_incarnation.ok_or_else(|| {
+                "The coding-agent bridge session is no longer available".to_string()
+            })?;
+            super::background_tool_job::scope_tool_job_incarnation(incarnation, dispatch).await?
+        } else {
+            dispatch.await?
+        };
         if result.is_error != Some(true) {
             if let Some(mutation) = mutation {
                 self.record_successful_catalog_mutation(session_id, mutation)
@@ -2451,10 +2538,7 @@ pub(crate) fn is_parking_workspace_tool(name: &str) -> bool {
 /// whichever bound fired, the share of the window
 /// (`BIOROUTER_AUTO_COMPACT_THRESHOLD`) or the token ceiling
 /// (`BIOROUTER_AUTO_COMPACT_MAX_TOKENS`) a large window compacts at first.
-fn auto_compaction_notice(provider: &dyn Provider) -> String {
-    let threshold = Config::global()
-        .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-        .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
+fn auto_compaction_notice(provider: &dyn Provider, threshold: f64) -> String {
     crate::context_mgmt::auto_compact_notice(
         provider.get_model_config().context_limit(),
         threshold,
@@ -3353,15 +3437,15 @@ fn context_overflow_stop(notice: String) -> (Message, (TurnAbortCode, String)) {
 
 /// A user-role row the model sees but the transcript does not show.
 fn model_only_user_text<S: Into<String>>(text: S) -> Message {
-    Message::user().with_text(text).with_visibility(false, true)
+    Message::user()
+        .with_text(text)
+        .agent_only()
+        .with_harness_provenance(ProvenanceKind::HarnessRecovery)
 }
 
 /// [`model_only_user_text`] under a freshly minted message id.
 fn model_only_user_text_with_new_id<S: Into<String>>(text: S) -> Message {
-    Message::user()
-        .with_id(format!("msg_{}", Uuid::new_v4()))
-        .with_text(text)
-        .with_visibility(false, true)
+    model_only_user_text(text).with_id(format!("msg_{}", Uuid::new_v4()))
 }
 
 /// Whether the next completion goes on from the model's own text: the last
@@ -3402,10 +3486,20 @@ mod request_continues_a_reply_tests {
             "<biorouter-loop-guard>Continue the reply</biorouter-loop-guard>",
             TRUNCATION_CONTINUATION_MESSAGE,
         ] {
+            let recovery = model_only_user_text(note);
+            assert_eq!(
+                recovery.metadata.provenance.as_ref().unwrap().kind,
+                ProvenanceKind::HarnessRecovery
+            );
             assert!(request_continues_a_reply(&[
                 asked.clone(),
                 partial.clone(),
-                model_only_user_text(note),
+                recovery,
+            ]));
+            assert!(!request_continues_a_reply(&[
+                asked.clone(),
+                partial.clone(),
+                Message::user().with_text(note),
             ]));
             assert!(request_continues_a_reply(&[
                 asked.clone(),
@@ -3542,7 +3636,10 @@ fn soft_interrupt_message(queued: QueuedInterrupt) -> Message {
     } = queued;
     let body = match &provenance {
         Some(p) => match p.kind {
-            ProvenanceKind::AgentInjection => {
+            ProvenanceKind::AgentInjection
+            | ProvenanceKind::HarnessRecovery
+            | ProvenanceKind::HarnessCompaction
+            | ProvenanceKind::HarnessReplay => {
                 crate::conversation::message::frame_workspace_injection(
                     p.from_session_name.as_deref(),
                     &text,
@@ -3579,7 +3676,7 @@ async fn persist_steering_message(
     session_id: &str,
     text: String,
 ) -> Result<(Message, Option<AgentEvent>)> {
-    let mut steer = Message::user().with_text(text).with_visibility(false, true);
+    let mut steer = model_only_user_text(text);
     session_manager
         .add_message_adopting_uid(session_id, &mut steer)
         .await?;
@@ -3885,12 +3982,9 @@ fn push_staged_batch_rows(
             warnings = loop_warnings.len(),
             "Injecting loop-guard soft warning"
         );
-        messages_to_add.push(
-            Message::user()
-                .with_id(format!("msg_{}", Uuid::new_v4()))
-                .with_text(crate::tool_inspection::frame_loop_warnings(loop_warnings))
-                .with_visibility(false, true),
-        );
+        messages_to_add.push(model_only_user_text_with_new_id(
+            crate::tool_inspection::frame_loop_warnings(loop_warnings),
+        ));
     }
 }
 
@@ -6249,7 +6343,7 @@ async fn run_background_compaction(
     hooks_manager: Arc<crate::hooks::HooksManager>,
     session_config: SessionConfig,
     working_dir: std::path::PathBuf,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(String, Vec<Tool>)>,
     can_read_saved_output: bool,
 ) {
@@ -6361,7 +6455,7 @@ async fn compaction_due(
     provider: &dyn Provider,
     session_manager: &SessionManager,
     session_id: &str,
-    threshold: f64,
+    threshold: Option<f64>,
     fixed_prompt: Option<(&str, &[Tool])>,
 ) -> bool {
     let Ok(session) = session_manager.get_session(session_id, true).await else {
@@ -6374,7 +6468,7 @@ async fn compaction_due(
     crate::context_mgmt::check_if_compaction_needed(
         provider,
         &conversation,
-        Some(threshold),
+        threshold,
         &session,
         fixed_prompt,
     )
@@ -9847,9 +9941,6 @@ impl Agent {
         let settled = Arc::clone(&self.eager_compaction_settled);
         let session_config = session_config.clone();
         let working_dir = working_dir.to_path_buf();
-        let threshold = Config::global()
-            .get_param::<f64>("BIOROUTER_AUTO_COMPACT_THRESHOLD")
-            .unwrap_or(DEFAULT_COMPACTION_THRESHOLD);
         let session_id = session_config.id.clone();
         // Owned only now, past every early return: a skipped spawn copies nothing.
         let fixed_prompt =
@@ -9872,7 +9963,7 @@ impl Agent {
                 hooks_manager,
                 session_config,
                 working_dir,
-                threshold,
+                None,
                 fixed_prompt,
                 can_read_saved_output,
             )
@@ -10659,6 +10750,21 @@ impl Agent {
                 });
             }
         }
+        if crate::workspace_services::get().is_some() {
+            if let Some(target) = resolve_bundled_extension("code_execution") {
+                if self
+                    .extension_manager
+                    .is_bundled_target_tool_available(&target, "tool_job")
+                    .await
+                {
+                    targets.push(CodingAgentBridgeTarget {
+                        capability_name: "Code Execution",
+                        target,
+                        tools: &[super::reply_parts::TOOL_JOB],
+                    });
+                }
+            }
+        }
         targets
     }
 
@@ -10828,7 +10934,8 @@ impl Agent {
                 || extension_targets
                     .iter()
                     .any(|target| target.tools.iter().any(|tool| tool == name));
-            let policy_allows = coding_agent_bridge_policy_allows_tool(name)
+            let policy_allows = name == super::reply_parts::TOOL_JOB
+                || coding_agent_bridge_policy_allows_tool(name)
                 || extension_targets
                     .iter()
                     .any(|target| target.tools.iter().any(|tool| tool == name));
@@ -10893,6 +11000,16 @@ impl Agent {
             return None;
         }
 
+        let background_incarnation = if crate::workspace_services::get().is_some() {
+            self.config
+                .session_manager
+                .session_incarnation(session_id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let judged = match self.bound_provider_unchecked().await {
             Some(bound) if !bound.tier().is_private() => bound,
             _ => Arc::clone(iteration_provider),
@@ -10965,12 +11082,22 @@ impl Agent {
         }
         // The bridge's own roster decides how Copilot's `get_app_state` names the browser.
         crate::agents::reply_parts::route_copilot_for_roster(&mut tools);
+        let background_tools = if background_incarnation.is_some() {
+            let mut offered =
+                super::reply_parts::add_background_option(&mut tools, &HashSet::new());
+            coding_agent_bridge::configure_native_background_tools(&mut tools, &mut offered);
+            offered
+        } else {
+            HashSet::new()
+        };
         // Gate B-1 refuses a granted chat both, so the plan holds neither.
         let delegation_available = delegation_available && !granted;
         let bug_report_available = bug_report_available && !granted;
         Some(CodingAgentBridgePlan {
             capability,
             tools,
+            background_tools,
+            background_incarnation,
             targets,
             extension_targets,
             delegation_available,
@@ -11017,7 +11144,9 @@ impl Agent {
         conversation: &Conversation,
         cancel_token: Option<CancellationToken>,
     ) -> Option<coding_agent_bridge::BridgeLease> {
-        coding_agent_bridge::issue(coding_agent_bridge::BridgeGrant::new(
+        let background_tools = dispatch.plan.background_tools.clone();
+        let incarnation = dispatch.plan.background_incarnation;
+        let mut grant = coding_agent_bridge::BridgeGrant::new(
             session.clone(),
             self.config.biorouter_mode,
             // #109: the bridge dispatches through a trait now, so a knowledge
@@ -11037,7 +11166,11 @@ impl Agent {
             // Bridge approvals must use the same risk grade and preview as the
             // agent's direct dispatch path.
             Arc::clone(&self.tool_risks),
-        ))
+        );
+        if let Some(incarnation) = incarnation {
+            grant = grant.with_background_jobs(incarnation, background_tools);
+        }
+        coding_agent_bridge::issue(grant)
     }
 
     /// Establish this turn's tool bridge, when the bound provider is one that needs
@@ -11102,6 +11235,130 @@ impl Agent {
         cancellation_token: Option<CancellationToken>,
         session: &Session,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
+        match self.take_background_option(&mut tool_call, session).await {
+            Ok(false) => {
+                return self
+                    .prepare_tool_call(tool_call, request_id, cancellation_token, session, None)
+                    .await;
+            }
+            Err(error) => return (request_id, Err(error)),
+            Ok(true) => {}
+        }
+        let name = tool_call.name.to_string();
+        let Ok(Some(incarnation)) = self
+            .config
+            .session_manager
+            .session_incarnation(&session.id)
+            .await
+        else {
+            return (
+                request_id,
+                Err(ErrorData::new(
+                    ErrorCode::INVALID_REQUEST,
+                    "Session is unavailable",
+                    None,
+                )),
+            );
+        };
+        let capability = self.call_capability(&session.id).await;
+        let turn = cancellation_token.unwrap_or_default();
+        let job = CancellationToken::new();
+        let (request_id, admitted) = tokio::select! {
+            biased;
+            () = turn.cancelled() => {
+                job.cancel();
+                return (request_id, Err(ErrorData::new(
+                    ErrorCode::INVALID_REQUEST, "Turn stopped before the background job started", None,
+                )));
+            }
+            prepared = self.prepare_tool_call(tool_call, request_id.clone(), Some(job.clone()), session, Some(capability)) => prepared,
+        };
+        let admitted = match admitted {
+            Ok(call) => call,
+            Err(error) => return (request_id, Err(error)),
+        };
+        let started = super::background_tool_job::submit(
+            Arc::clone(&self.config.session_manager),
+            super::background_tool_job::JobRequest {
+                session_id: &session.id,
+                incarnation,
+                request_id: &request_id,
+                tool_name: &name,
+                capability,
+            },
+            admitted,
+            job,
+        )
+        .await
+        .map(|receipt| ToolCallResult::from(Ok(receipt)))
+        .map_err(|error| ErrorData::new(ErrorCode::INTERNAL_ERROR, error.to_string(), None));
+        (request_id, started)
+    }
+
+    async fn take_background_option(
+        &self,
+        tool_call: &mut CallToolRequestParams,
+        session: &Session,
+    ) -> Result<bool, ErrorData> {
+        use super::reply_parts::{can_request_background, BACKGROUND_FIELD};
+
+        let has_option = tool_call
+            .arguments
+            .as_ref()
+            .is_some_and(|args| args.contains_key(BACKGROUND_FIELD));
+        if !has_option || !can_request_background(&tool_call.name) {
+            return Ok(false);
+        }
+
+        let qualified = if tool_call.name == "execute_code" {
+            "code_execution__execute_code"
+        } else {
+            tool_call.name.as_ref()
+        };
+        let (namespace, _) = qualified.split_once("__").expect("qualified tool");
+        let tools = self.list_tools(&session.id, Some(namespace.into())).await;
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == qualified)
+            .ok_or_else(|| {
+                ErrorData::new(ErrorCode::RESOURCE_NOT_FOUND, "Tool is unavailable", None)
+            })?;
+        if tool
+            .input_schema
+            .get("properties")
+            .and_then(|properties| properties.get(BACKGROUND_FIELD))
+            .is_some()
+        {
+            return Ok(false);
+        }
+
+        if !super::reply_parts::take_background_option(tool_call)? {
+            return Ok(false);
+        }
+        if self.is_frontend_tool(&tool_call.name).await
+            || !super::reply_parts::background_control_available(&self.extension_manager).await
+        {
+            return Err(ErrorData::new(
+                ErrorCode::INVALID_REQUEST,
+                "This tool call cannot be started in the background",
+                None,
+            ));
+        }
+
+        check_background_hooks(&self.hooks_manager, session, &tool_call.name)
+            .await
+            .map_err(|message| ErrorData::new(ErrorCode::INVALID_REQUEST, message, None))?;
+        Ok(true)
+    }
+
+    async fn prepare_tool_call(
+        &self,
+        mut tool_call: CallToolRequestParams,
+        request_id: String,
+        cancellation_token: Option<CancellationToken>,
+        session: &Session,
+        capability: Option<crate::privacy::CallCapability>,
+    ) -> (String, Result<ToolCallResult, ErrorData>) {
         // The checklist sidecar: the workhorse tools' schemas carry an optional
         // `todo` field (`reply_parts::add_todo_sidecar`), so a checklist update
         // rides on a call the model makes anyway instead of costing a request
@@ -11145,6 +11402,7 @@ impl Agent {
             request_id,
             cancellation_token,
             session,
+            capability,
         ))
         .await;
         let Some(sidecar) = sidecar else {
@@ -11206,6 +11464,7 @@ impl Agent {
         request_id: String,
         cancellation_token: Option<CancellationToken>,
         session: &Session,
+        capability: Option<crate::privacy::CallCapability>,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
         // J-P03: a preset child's fixed tools, asked before every branch below,
         // because the platform tools have no other roster check: a roster is
@@ -11564,7 +11823,10 @@ impl Agent {
             // than the capability the turn started with: the turn still sends
             // this call's result to the model it pinned, so a switch to a more
             // private model applies at the next turn.
-            let cap = self.call_capability(&session.id).await;
+            let cap = match capability {
+                Some(capability) => capability,
+                None => self.call_capability(&session.id).await,
+            };
 
             // Clone the result to ensure no references to extension_manager are returned
             let result = self
@@ -11596,11 +11858,28 @@ impl Agent {
             tool_name: tool_call.name.to_string(),
         };
         // AO-12: a Crew person tool's host learns which tool call it serves.
-        let inner = crate::crew::tool_host::scope_tool_call_id(
+        let mut inner = crate::crew::tool_host::scope_tool_call_id(
             tool_call.name.as_ref(),
             &request_id,
             result.result,
         );
+
+        // The panel receipt gets its reference from the transcript request,
+        // outside the tool's argument and response channels.
+        if matches!(
+            tool_call.name.as_ref(),
+            "workspace__workspace_read_panel" | "workspace_read_panel"
+        ) {
+            inner = Box::new(Box::pin(
+                super::workspace_extension::PANEL_TRANSCRIPT_CALL.scope(
+                    crate::context_mgmt::completion_evidence::SourceCall {
+                        session_id: session.id.clone(),
+                        call_id: request_id.clone(),
+                    },
+                    inner,
+                ),
+            ));
+        }
 
         // BR-58: the returned future is what `select_all` drives concurrently, so
         // this is the choke point that must bound total tool parallelism and
@@ -13610,10 +13889,11 @@ impl Agent {
             None
         };
 
+        let auto_compact_threshold = session_auto_compact_threshold(&session);
         let mut needs_auto_compact = check_if_compaction_needed(
             self.provider().await?.as_ref(),
             &conversation,
-            None,
+            Some(auto_compact_threshold),
             &session,
             cold_path_tools_and_prompt
                 .as_ref()
@@ -13629,7 +13909,7 @@ impl Agent {
             needs_auto_compact = check_if_compaction_needed(
                 self.provider().await?.as_ref(),
                 &conversation,
-                None,
+                Some(auto_compact_threshold),
                 &session,
                 Some((system_prompt.as_str(), tools.as_slice())),
             )
@@ -13667,7 +13947,7 @@ impl Agent {
             } else {
                 // Names whichever bound fired: the share of the window, or the
                 // token ceiling a large window compacts at first.
-                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref());
+                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref(), auto_compact_threshold);
 
                 yield AgentEvent::Message(
                     inline_notice(inline_msg,)
@@ -15517,7 +15797,7 @@ impl Agent {
         system_prompt: &str,
         tools: &[Tool],
         state: &mut MidTurnCompaction,
-    ) -> Option<crate::context_mgmt::OverflowRecovery> {
+    ) -> Option<(crate::context_mgmt::OverflowRecovery, String)> {
         if state.exhausted {
             return None;
         }
@@ -15528,10 +15808,11 @@ impl Agent {
             .get_session(session_id, false)
             .await
             .ok()?;
+        let threshold = session_auto_compact_threshold(&session);
         let needed = match check_if_compaction_needed(
             provider.as_ref(),
             conversation,
-            None,
+            Some(threshold),
             &session,
             Some((system_prompt, tools)),
         )
@@ -15553,7 +15834,12 @@ impl Agent {
                  further compaction this reply"
             );
         }
-        decision
+        decision.map(|recovery| {
+            (
+                recovery,
+                auto_compaction_notice(provider.as_ref(), threshold),
+            )
+        })
     }
 
     /// Run one mid-turn compaction: the same persisted, race-safe swap the
@@ -16318,7 +16604,7 @@ impl Agent {
                 // signed reasoning replay cannot be rewritten, so it is left to
                 // the overflow path. See `MidTurnCompaction`.
                 if turns_taken > 1 && signed_replay_context.is_none() {
-                    if let Some(recovery) = boxed_off_frame(|| self.mid_turn_compaction_due(
+                    if let Some((recovery, notice)) = boxed_off_frame(|| self.mid_turn_compaction_due(
                         &session_config.id,
                         &conversation,
                         &system_prompt,
@@ -16327,7 +16613,6 @@ impl Agent {
                     ))
                     .await
                     {
-                        let notice = auto_compaction_notice(self.provider().await?.as_ref());
                         yield AgentEvent::Message(inline_notice(notice));
                         yield AgentEvent::Message(thinking_notice(COMPACTION_THINKING_TEXT));
                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::AutoCompaction);
@@ -17905,7 +18190,11 @@ impl Agent {
                         match final_output {
                             None => {
                                 warn!("Final output tool has not been called yet. Continuing agent loop.");
-                                let message = named(Message::user().with_text(FINAL_OUTPUT_CONTINUATION_MESSAGE));
+                                let message = named(
+                                    Message::user()
+                                        .with_text(FINAL_OUTPUT_CONTINUATION_MESSAGE)
+                                        .with_harness_provenance(ProvenanceKind::HarnessRecovery),
+                                );
                                 messages_to_add.push(message.clone());
                                 yield AgentEvent::Message(message);
                             }
@@ -28737,6 +29026,89 @@ mod tests {
         assert_eq!(notice_of("gptr"), None);
     }
 
+    /// OP-P0-11. An enabled extension whose install folder holds no `uv.lock`
+    /// is refused when a chat loads it, and the refusal reaches the person: its
+    /// load result carries the whole sentence (the desktop shows a failed load
+    /// result in its notice and on the Extensions page, the CLI prints it), and
+    /// the chat's other extensions still load. Nothing is spawned for it.
+    #[tokio::test]
+    async fn a_session_load_reports_an_unpinned_install_folder_and_loads_the_rest() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let name = format!("oppinningload{}", uuid::Uuid::new_v4().simple());
+        let dir = crate::extension_install::brxt::extensions_root().join(&name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{}").unwrap();
+        let state = crate::session::EnabledExtensionsState::new(vec![
+            crate::agents::extension::ExtensionConfig::Stdio {
+                name: name.clone(),
+                description: "installed bundle".to_string(),
+                cmd: "uv".to_string(),
+                args: vec![
+                    "run".to_string(),
+                    "--directory".to_string(),
+                    dir.display().to_string(),
+                    name.clone(),
+                ],
+                envs: crate::agents::extension::Envs::default(),
+                env_keys: vec![],
+                timeout: Some(30),
+                bundled: None,
+                available_tools: vec![],
+            },
+            crate::agents::extension::ExtensionConfig::Platform {
+                name: "workspace".into(),
+                description: "Workspace Control".into(),
+                bundled: Some(true),
+                available_tools: vec![],
+            },
+        ]);
+        let mut session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        state
+            .to_extension_data(&mut session.extension_data)
+            .unwrap();
+
+        let agent = std::sync::Arc::new(agent);
+        let results = agent.load_extensions_from_session(&session).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let refused = results
+            .iter()
+            .find(|result| result.name == name)
+            .unwrap_or_else(|| panic!("no result for {name}: {results:?}"));
+        assert!(!refused.success, "{results:?}");
+        let error = refused.error.as_deref().unwrap_or_default();
+        assert!(error.contains("has no uv.lock"), "{error}");
+        assert!(error.contains("Update or reinstall"), "{error}");
+        assert!(error.contains(&dir.display().to_string()), "{error}");
+
+        let workspace = results
+            .iter()
+            .find(|result| result.name == "workspace")
+            .unwrap_or_else(|| panic!("no result for workspace: {results:?}"));
+        assert!(workspace.success, "{results:?}");
+        let tools: Vec<String> = agent
+            .list_tools(&session_id, None)
+            .await
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        assert!(
+            tools.iter().any(|tool| tool.starts_with("workspace__")),
+            "the other extension did not load: {tools:?}"
+        );
+        assert!(
+            !tools
+                .iter()
+                .any(|tool| tool.starts_with(&format!("{name}__"))),
+            "{tools:?}"
+        );
+    }
+
     /// The auto-injection must never reach the SESSION ROW. `persist_extension_state`
     /// snapshots every loaded extension, so without the exclusion this test's
     /// second half fails and Settings shows Workspace Control enabled on a
@@ -32269,7 +32641,7 @@ mod usage_limit_compaction_tests {
             Arc::clone(&hooks),
             config.clone(),
             dir.path().to_path_buf(),
-            0.8,
+            Some(0.8),
             None,
             false,
         )
@@ -32291,7 +32663,7 @@ mod usage_limit_compaction_tests {
             hooks,
             config,
             dir.path().to_path_buf(),
-            0.8,
+            Some(0.8),
             None,
             false,
         )
@@ -33362,16 +33734,16 @@ mod crew_compaction_order_tests {
             .apply()
             .await
             .unwrap();
-        assert!(!compaction_due(&provider, &store, &session.id, 0.8, None).await);
+        assert!(!compaction_due(&provider, &store, &session.id, Some(0.8), None).await);
         store
             .update(&session.id)
             .total_tokens(Some(i32::try_from(limit).unwrap_or(i32::MAX)))
             .apply()
             .await
             .unwrap();
-        assert!(compaction_due(&provider, &store, &session.id, 0.8, None).await);
+        assert!(compaction_due(&provider, &store, &session.id, Some(0.8), None).await);
         // Compaction switched off is never due.
-        assert!(!compaction_due(&provider, &store, &session.id, 0.0, None).await);
+        assert!(!compaction_due(&provider, &store, &session.id, Some(0.0), None).await);
     }
 
     /// W2-DMN-14: in the background compaction, a Crew chat's threshold check comes before
@@ -34141,9 +34513,8 @@ mod mid_turn_compaction_tests {
         Files: rows.csv.\nErrors: none.\nPending Tasks: report the count.\n\
         Current Work: counting.";
 
-    /// One long reply: the first request makes a tool call and reports a
-    /// context far over the 200k ceiling; the summarizer answers with a usable
-    /// summary; the request after it answers in text.
+    /// The first request makes a tool call and reports usage above the 80% threshold.
+    /// The summarizer returns a usable summary. The next request answers in text.
     struct LongReplyProvider {
         calls: Arc<AtomicUsize>,
         requests: Arc<std::sync::Mutex<Vec<Vec<Message>>>>,
@@ -34205,7 +34576,7 @@ mod mid_turn_compaction_tests {
                     ),
                     ProviderUsage::new(
                         "long-model".into(),
-                        Usage::new(Some(250_000), Some(50), Some(250_050)),
+                        Usage::new(Some(850_000), Some(50), Some(850_050)),
                     ),
                 ));
             }
@@ -34311,7 +34682,7 @@ mod mid_turn_compaction_tests {
             reasoning_effort: None,
         };
         // A pasted table: the conversation, not the fixed prompt, is most of
-        // what the reported 250k tokens measure, so compacting can help.
+        // what the reported 850k tokens measure. That exceeds the 840k default trigger.
         let pasted = format!("count the rows\n{}", "1,2,3,4\n".repeat(8_000));
         let mut stream = agent
             .reply(Message::user().with_text(pasted), config, None)
@@ -34345,8 +34716,8 @@ mod mid_turn_compaction_tests {
         );
         assert!(
             said.iter()
-                .any(|text| text.contains("auto-compact limit of 200,000 tokens")),
-            "the notice names the ceiling that fired: {said:?}"
+                .any(|text| text.contains("auto-compact threshold of 80%")),
+            "the notice names the share that fired: {said:?}"
         );
         assert!(
             said.iter().any(|text| text == "Compaction complete"),

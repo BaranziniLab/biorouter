@@ -10,7 +10,7 @@
     "license": {
       "name": "Apache-2.0"
     },
-    "version": "1.94.6"
+    "version": "1.94.7"
   },
   "paths": {
     "/action-required/crew-step": {
@@ -496,7 +496,7 @@
         },
         "responses": {
           "200": {
-            "description": "Resource read successfully",
+            "description": "Tool result or queued background job receipt",
             "content": {
               "application/json": {
                 "schema": {
@@ -11780,6 +11780,131 @@
         ]
       }
     },
+    "/sessions/{session_id}/compaction": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "get_session_compaction",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Chat id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The chat's auto-compaction preference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCompactionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid chat id"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Chat out of reach"
+          },
+          "404": {
+            "description": "Chat missing"
+          },
+          "409": {
+            "description": "Chat changed"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "put_session_compaction",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "Chat id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Biorouter-Session-Incarnation",
+            "in": "header",
+            "description": "Identity returned by GET",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetSessionCompactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The saved preference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionCompactionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Chat out of reach or no user proof"
+          },
+          "404": {
+            "description": "Chat missing"
+          },
+          "409": {
+            "description": "Chat changed"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/sessions/{session_id}/decision-chat": {
       "get": {
         "tags": [
@@ -15254,6 +15379,25 @@
         ],
         "properties": {
           "arguments": {},
+          "background": {
+            "allOf": [
+              {
+                "type": "object",
+                "required": [
+                  "request_id"
+                ],
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Client-generated UUID. Reuse for retries of the same call in this chat."
+                  }
+                },
+                "additionalProperties": false
+              }
+            ],
+            "nullable": true
+          },
           "name": {
             "type": "string"
           },
@@ -25117,7 +25261,7 @@
       },
       "MessageProvenance": {
         "type": "object",
-        "description": "Where a message came from, when it did not originate with this session's own\nuser↔agent pair. Cross-session control without provenance is\nindistinguishable from prompt injection (BR-71 §2.4) — stamped in storage,\nnot just in the UI.\n\n**The guarantee, stated as what is actually enforced.** A stamp is not\nsuppressible by anything on the normalize → compact → write-back path, which\nis the path that decides what the model sees and what the store keeps. Three\nsites across two stages had to be taught it, because each rebuilds or\nreplaces metadata rather than updating it — the `..self` builders inherited\nthe field for free, which is exactly why these stood out:\n\n- [`crate::conversation::merge_consecutive_messages`] keeps only the first\nmessage's metadata, so a change of origin is a merge boundary\n(`is_provenance_boundary`), exactly as `pinned` is.\n- the legacy compaction path replaces the archived original's metadata with\n`MessageMetadata::invisible()`, and rebuilds the preserved copy from its\ntext alone; both carry the stamp across explicitly\n(`crate::context_mgmt`).\n\nIt is deliberately NOT a claim about anything outside that path. A caller\nholding a `Message` can always construct an unstamped one, and a stamp whose\n`kind` a reader does not recognise degrades to `None` rather than taking the\nrest of the metadata down with it (see `MessageMetadata::provenance`). The\ndefence a stamp *enables* — [`frame_workspace_injection`] — is baked into\nmessage content, not metadata, precisely so it cannot be undone by a metadata\nedit.\n\n`Hash` is derived deliberately: this value is part of\n[`crate::conversation::normalize`]'s per-message cache validator. See\n`message_fingerprint` there.",
+        "description": "Message origin, independent of the role required by the model provider.\n\nA change of origin is a normalization boundary. Cross-session instructions\nalso carry their attribution in the message body via\n[`frame_workspace_injection`]. Compaction archives the source with its\noriginal stamp and labels any reconstructed model-only copy as a replay.\n\nThis is part of the normalization cache's message fingerprint.",
         "required": [
           "kind"
         ],
@@ -26973,7 +27117,10 @@
         "enum": [
           "agent_injection",
           "user_direct",
-          "spawn_context"
+          "spawn_context",
+          "harness_recovery",
+          "harness_compaction",
+          "harness_replay"
         ]
       },
       "ProviderAffiliation": {
@@ -29140,6 +29287,36 @@
           "private"
         ]
       },
+      "SessionCompactionResponse": {
+        "type": "object",
+        "required": [
+          "defaultThreshold",
+          "incarnation",
+          "editable"
+        ],
+        "properties": {
+          "defaultThreshold": {
+            "type": "number",
+            "format": "double"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "incarnation": {
+            "type": "string"
+          },
+          "maxTokens": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        }
+      },
       "SessionDecisionSummary": {
         "type": "object",
         "required": [
@@ -29767,6 +29944,21 @@
             "type": "string"
           }
         }
+      },
+      "SetSessionCompactionRequest": {
+        "type": "object",
+        "required": [
+          "threshold"
+        ],
+        "properties": {
+          "threshold": {
+            "type": "number",
+            "format": "double",
+            "description": "Null inherits the Settings default. Zero disables automatic compaction.",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
       },
       "SetSessionUsageLimitRequest": {
         "type": "object",

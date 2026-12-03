@@ -49,6 +49,7 @@ export interface DependencyEvent {
     | 'recheck-results';
   dep?: string;
   deps?: DependencyInfo[];
+  manual?: boolean;
   output?: string;
   error?: string;
   installed?: boolean;
@@ -814,10 +815,14 @@ export function registerDependencyIpcHandlers(): void {
 
 // ─── Startup orchestrator ─────────────────────────────────────────────────────
 
-function broadcastResults(deps: DependencyInfo[]): void {
+const manualCheckWindows = new WeakMap<BrowserWindow, symbol>();
+
+function broadcastStartupResults(deps: DependencyInfo[]): void {
   const payload: DependencyEvent = { type: 'check-results', deps };
   BrowserWindow.getAllWindows().forEach((win) => {
-    if (!win.isDestroyed()) win.webContents.send('dependency-event', payload);
+    if (!win.isDestroyed() && !manualCheckWindows.has(win)) {
+      win.webContents.send('dependency-event', payload);
+    }
   });
 }
 
@@ -843,7 +848,7 @@ export function setupDependencyChecker(delayMs = 4000): void {
           '[DependencyChecker] Missing deps:',
           missing.map((d) => d.name)
         );
-        broadcastResults(deps);
+        broadcastStartupResults(deps);
       } catch (err) {
         log.error('[DependencyChecker] startup check error:', err);
       }
@@ -851,12 +856,18 @@ export function setupDependencyChecker(delayMs = 4000): void {
   }, delayMs);
 }
 
-export function triggerDependencyCheck(): void {
-  void (async () => {
-    try {
-      broadcastResults(await checkAllDependencies({ force: true }));
-    } catch (err) {
-      log.error('[DependencyChecker] manual check error:', err);
+export async function triggerDependencyCheck(window: BrowserWindow): Promise<void> {
+  // A fresh manual probe supersedes startup only in the window that requested it.
+  const request = Symbol();
+  manualCheckWindows.set(window, request);
+  try {
+    const deps = await checkAllDependencies({ force: true });
+    if (!window.isDestroyed() && manualCheckWindows.get(window) === request) {
+      const payload: DependencyEvent = { type: 'check-results', deps, manual: true };
+      window.webContents.send('dependency-event', payload);
     }
-  })();
+  } catch (err) {
+    if (manualCheckWindows.get(window) === request) manualCheckWindows.delete(window);
+    log.error('[DependencyChecker] manual check error:', err);
+  }
 }

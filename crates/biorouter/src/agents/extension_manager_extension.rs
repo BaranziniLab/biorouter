@@ -805,9 +805,17 @@ async fn preflight_marketplace_deletions(
     let mut plans = Vec::with_capacity(registry_ids.len());
     for registry_id in registry_ids {
         let descriptor = resolve_marketplace_extension(&loaded.catalog, registry_id, caller)?;
-        let package = validated_marketplace_package(
+        let matches_registry_id = |recorded: &str| {
+            loaded
+                .catalog
+                .matches_extension_receipt(recorded, &descriptor.registry_id)
+        };
+        let package = validated_marketplace_package_at(
             &descriptor,
-            crate::privacy::provenance::marketplace_installs_for_registry_id(registry_id),
+            crate::privacy::provenance::marketplace_installs_matching(matches_registry_id),
+            matches_registry_id,
+            crate::extension_install::brxt::extensions_root(),
+            get_all_extensions(),
         )?;
         plans.push(ValidatedMarketplaceDeletion {
             descriptor,
@@ -889,21 +897,10 @@ fn marketplace_batch_delete_approval_request(
     )
 }
 
-fn validated_marketplace_package(
-    descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
-    candidates: Vec<crate::privacy::provenance::MarketplaceInstallProvenance>,
-) -> Result<ValidatedPackageInstall, ExtensionManagerToolError> {
-    validated_marketplace_package_at(
-        descriptor,
-        candidates,
-        crate::extension_install::brxt::extensions_root(),
-        get_all_extensions(),
-    )
-}
-
 fn validated_marketplace_package_at(
     descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
     candidates: Vec<crate::privacy::provenance::MarketplaceInstallProvenance>,
+    matches_registry_id: impl Fn(&str) -> bool,
     root: PathBuf,
     configured: Vec<ExtensionEntry>,
 ) -> Result<ValidatedPackageInstall, ExtensionManagerToolError> {
@@ -921,38 +918,27 @@ fn validated_marketplace_package_at(
             },
         });
     };
-    // Same predicate the lookup used, so the two cannot disagree about whether a
-    // record belongs to this entry — a legacy versioned id would otherwise pass
-    // the lookup and then fail here, which reads as tampering rather than as a
-    // renamed id.
-    if !crate::privacy::provenance::registry_id_matches(
-        &provenance.registry_id,
-        &descriptor.registry_id,
-    ) {
+    if !matches_registry_id(&provenance.registry_id) {
         return Err(ExtensionManagerToolError::OperationFailed {
             message: "Marketplace provenance no longer matches the selected registry entry"
                 .to_owned(),
         });
     }
 
-    let source = url::Url::parse(&provenance.source_url).map_err(|_| {
-        ExtensionManagerToolError::OperationFailed {
-            message: "Marketplace install provenance has an invalid source URL".to_owned(),
-        }
-    })?;
-    if source.scheme() != "https"
-        || !source.username().is_empty()
-        || source.password().is_some()
-        || source.port().is_some()
-        || source.query().is_some()
-        || source.fragment().is_some()
-        || source.host_str() != descriptor.download_url.host_str()
-        || !source.path().ends_with(".brxt")
+    if let Some(rename) =
+        crate::config::extension_renames::rename_touching(&descriptor.extension_name)
+            .filter(|rename| !rename.previous_ids.is_empty())
     {
-        return Err(ExtensionManagerToolError::OperationFailed {
-            message: "Marketplace install provenance is not a trusted .brxt source".to_owned(),
-        });
+        let config_keys: Vec<_> = configured.iter().map(|entry| entry.config.key()).collect();
+        if rename.has_multiple_ids(&config_keys) {
+            return Err(ExtensionManagerToolError::OperationFailed {
+                message: "Multiple extension configurations match the selected marketplace package"
+                    .to_owned(),
+            });
+        }
     }
+
+    validate_marketplace_package_source(&provenance.source_url, &descriptor.download_url)?;
 
     let install_dir = PathBuf::from(&provenance.install_dir);
     if !install_dir.is_absolute() {
@@ -1014,6 +1000,30 @@ fn validated_marketplace_package_at(
         install_dir: canonical_install,
         extensions_root: canonical_root,
     })
+}
+
+fn validate_marketplace_package_source(
+    source_url: &str,
+    download_url: &url::Url,
+) -> Result<(), ExtensionManagerToolError> {
+    let source =
+        url::Url::parse(source_url).map_err(|_| ExtensionManagerToolError::OperationFailed {
+            message: "Marketplace install provenance has an invalid source URL".to_owned(),
+        })?;
+    if source.scheme() != "https"
+        || !source.username().is_empty()
+        || source.password().is_some()
+        || source.port().is_some()
+        || source.query().is_some()
+        || source.fragment().is_some()
+        || source.host_str() != download_url.host_str()
+        || !source.path().ends_with(".brxt")
+    {
+        return Err(ExtensionManagerToolError::OperationFailed {
+            message: "Marketplace install provenance is not a trusted .brxt source".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// The configured entry a provenance record keyed `recorded_key` belongs to.
@@ -1851,12 +1861,14 @@ pub(crate) fn removal_install_dir(
         let Some(rename) = crate::config::extension_renames::rename_of(config_key) else {
             return false;
         };
-        if folder_key != rename.to
+        let same_family_folder = folder_key == rename.to
+            || (!rename.previous_ids.is_empty() && rename.contains(folder_key));
+        if !same_family_folder
             || configured.iter().any(|entry| {
                 if entry.config == *config {
                     return false;
                 }
-                if entry.config.key() == rename.from || entry.config.key() == rename.to {
+                if rename.contains(&entry.config.key()) {
                     return true;
                 }
                 crate::extension_install::removal::references_package(&entry.config, candidate)
@@ -2671,6 +2683,13 @@ impl ExtensionManagerClient {
         let Some(fields) = payload.as_object_mut() else {
             return "{}".to_owned();
         };
+        if report.dependencies_unpinned {
+            // OP-P0-11: said in words, so the model can pass it on.
+            fields.insert(
+                "dependenciesNotice".to_owned(),
+                serde_json::json!(crate::extension_install::pinning::UNPINNED_NOTICE),
+            );
+        }
         match &report.state {
             InstallState::Attached => {
                 let mut available_tools = Vec::new();
@@ -4572,7 +4591,7 @@ mod tests {
         let result = run_approved_delete(
             Arc::new(client),
             session_id,
-            serde_json::json!({ "registry_id": fixture.registry_id.clone() }),
+            serde_json::json!({ "registry_id": "biorouter-playwright" }),
         )
         .await;
 
@@ -4584,6 +4603,28 @@ mod tests {
         assert!(get_extension_entry_by_name(&fixture.extension_name).is_none());
         fixture.assert_provenance_removed();
         assert!(!manager.is_extension_enabled(&fixture.config_key).await);
+    }
+
+    #[tokio::test]
+    async fn marketplace_deletion_refuses_installs_under_both_registry_ids() {
+        let _path_root = pinned_path_root();
+        let old = install_deletion_fixture("playwrightagent", "RetiredId").await;
+        let current = install_deletion_fixture("biorouter-playwright", "CurrentId").await;
+
+        for registry_id in [&old.registry_id, &current.registry_id] {
+            let error = preflight_marketplace_deletions(
+                std::slice::from_ref(registry_id),
+                ProviderTier::Public,
+            )
+            .await
+            .unwrap_err();
+            assert!(error.to_string().contains("ambiguous deletion"), "{error}");
+        }
+
+        for fixture in [&old, &current] {
+            assert!(fixture.install_dir.is_dir());
+            fixture.assert_provenance_present();
+        }
     }
 
     #[tokio::test]
@@ -5665,6 +5706,7 @@ mod tests {
         let validated = validated_marketplace_package_at(
             &descriptor,
             vec![provenance.clone()],
+            |recorded| recorded == descriptor.registry_id,
             root.clone(),
             vec![package_entry("ManagerPublicFixture", &install_dir)],
         )
@@ -5736,6 +5778,7 @@ mod tests {
         let ambiguous = validated_marketplace_package_at(
             &descriptor,
             vec![provenance.clone(), provenance],
+            |recorded| recorded == descriptor.registry_id,
             root,
             vec![package_entry("ManagerPublicFixture", &install_dir)],
         )
@@ -5760,6 +5803,7 @@ mod tests {
                 "other-package",
                 &outside,
             )],
+            |recorded| recorded == descriptor.registry_id,
             root,
             vec![package_entry("other-package", &outside)],
         )
@@ -6144,6 +6188,7 @@ mod tests {
         let validated = validated_marketplace_package_at(
             &descriptor,
             vec![provenance.clone()],
+            |recorded| recorded == descriptor.registry_id,
             root.clone(),
             vec![unmoved.clone()],
         )
@@ -6157,6 +6202,7 @@ mod tests {
         let validated = validated_marketplace_package_at(
             &descriptor,
             vec![provenance],
+            |recorded| recorded == descriptor.registry_id,
             root,
             vec![elsewhere, old.clone()],
         )
@@ -6999,6 +7045,7 @@ mod tests {
             enabled: true,
             operator_pinned_off: false,
             archive_sha256: None,
+            dependencies_unpinned: false,
         };
         let cap = CallCapability::for_test(ProviderTier::Public, true);
         let payload: serde_json::Value =
@@ -7037,6 +7084,7 @@ mod tests {
             enabled: false,
             operator_pinned_off: false,
             archive_sha256: None,
+            dependencies_unpinned: false,
         };
         let payload: serde_json::Value = serde_json::from_str(
             &client
@@ -7055,6 +7103,51 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("Attach the extension"));
+    }
+
+    /// OP-P0-11. A bundle that shipped no `uv.lock` had its packages resolved
+    /// during install. The agent's install result says so in a field and in a
+    /// sentence the model can pass on; a bundle that shipped one gets neither.
+    #[tokio::test]
+    async fn an_install_result_says_when_packages_were_resolved_during_install() {
+        let (_dir, _em, client, _session_id) = a_live_tool_client().await;
+        for unpinned in [true, false] {
+            let report = crate::extension_install::InstallReport {
+                install_id: "install-fixture".to_owned(),
+                state: crate::extension_install::InstallState::Installed,
+                extension_name: Some("publicfixture".to_owned()),
+                display_name: Some("Public Fixture".to_owned()),
+                configured_keys: Vec::new(),
+                skills: Vec::new(),
+                enabled: false,
+                operator_pinned_off: false,
+                archive_sha256: None,
+                dependencies_unpinned: unpinned,
+            };
+            let payload: serde_json::Value = serde_json::from_str(
+                &client
+                    .install_report_json(
+                        &report,
+                        CallCapability::for_test(ProviderTier::Public, true),
+                    )
+                    .await,
+            )
+            .unwrap();
+
+            if unpinned {
+                assert_eq!(payload["dependenciesUnpinned"], true, "{payload}");
+                assert_eq!(
+                    payload["dependenciesNotice"],
+                    crate::extension_install::pinning::UNPINNED_NOTICE,
+                    "{payload}"
+                );
+            } else {
+                assert!(payload.get("dependenciesUnpinned").is_none(), "{payload}");
+                assert!(payload.get("dependenciesNotice").is_none(), "{payload}");
+            }
+            // The rest of the result is unchanged by it.
+            assert_eq!(payload["toolAvailability"], "notAttached", "{payload}");
+        }
     }
 
     #[tokio::test]
@@ -7709,6 +7802,7 @@ mod install_retry_wiring_tests {
             enabled: false,
             operator_pinned_off: false,
             archive_sha256: archive.map(str::to_owned),
+            dependencies_unpinned: false,
         }
     }
 
@@ -7992,7 +8086,7 @@ mod install_retry_wiring_tests {
         let built = Arc::new(AtomicBool::new(false));
         let saw_build = built.clone();
         let report = marketplace_install_transaction(entry, true, pinned)
-            .run_reviewed_file(archive.to_path_buf(), move |_| async move {
+            .run_reviewed_file(archive.to_path_buf(), move |_, _| async move {
                 saw_build.store(true, Ordering::SeqCst);
                 Ok(())
             })

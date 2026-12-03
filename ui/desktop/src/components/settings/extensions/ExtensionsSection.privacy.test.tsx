@@ -59,7 +59,12 @@ vi.mock('../../../toasts', () => ({
 
 import ExtensionsSection from './ExtensionsSection';
 
-const omop = { type: 'stdio', name: 'ucsfomopagent', description: 'UCSF OMOP', enabled: true };
+const omop = {
+  type: 'stdio',
+  name: 'ucsfomopagent',
+  description: 'Deidentified OMOP clinical database',
+  enabled: true,
+};
 // NOT `developer` — that key is a shipped capability, which `ExtensionsSection`
 // filters out of this list entirely (`isCapabilityExtension`), so a fixture
 // built on it renders nothing and every assertion about it is vacuous.

@@ -29,7 +29,7 @@ jobs:
       - name: The lock matches pyproject.toml
         run: uv lock --check
       - run: uv sync --locked --python 3.13
-      - run: uv run python -m unittest discover -s tests -v
+      - run: uv run --frozen python -m unittest discover -s tests -v
       - name: Fetch the previous release bundle, if there is one
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,9 +43,9 @@ jobs:
       - name: Build, keeping every bundled skill path of the previous release
         run: |
           if [ -f previous/@@ID@@.brxt ]; then
-            uv run python scripts/build_brxt.py --previous previous/@@ID@@.brxt
+            uv run --frozen python scripts/build_brxt.py --previous previous/@@ID@@.brxt
           else
-            uv run python scripts/build_brxt.py
+            uv run --frozen python scripts/build_brxt.py
           fi
       - name: Publish the stable and versioned assets
         env:

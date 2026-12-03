@@ -26,6 +26,8 @@ use uuid::Uuid;
 #[cfg(windows)]
 mod windows_directory;
 #[cfg(windows)]
+pub use windows_directory::transfer_io::{ExportDirectory, ExportFile, ExportFileId};
+#[cfg(windows)]
 use windows_directory::PinnedDir;
 #[cfg(not(windows))]
 type PinnedDir = Dir;

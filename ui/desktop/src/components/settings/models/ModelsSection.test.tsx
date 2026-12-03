@@ -24,7 +24,10 @@ const mocks = vi.hoisted(() => ({
   /** The daemon's two reads, with identities that hold still across renders. */
   getCurrentModelDisplayName: vi.fn(),
   getCurrentProviderDisplayName: vi.fn(),
+  toastError: vi.fn(),
 }));
+
+vi.mock('../../../toasts', () => ({ toastError: mocks.toastError }));
 
 vi.mock('../../ConfigContext', () => ({
   useConfig: () => ({
@@ -146,6 +149,48 @@ describe('ModelsSection', () => {
       screen.getByRole('button', { name: `About ${defaultModelCopy.section}` })
     ).toBeInTheDocument();
     expect(container.querySelector('.biorouter-settings-row p')).toBeNull();
+  });
+
+  // #575: a fresh install with no provider configured opened Settings on a "Provider name
+  // lookup" error toast, which then sat over whatever the person pinned next. No provider is not
+  // a broken config; a config naming a provider nobody knows still is.
+  describe('the unknown-provider toast', () => {
+    const noDisplayName = (model: string) => {
+      mocks.currentModel = null;
+      mocks.currentProvider = null;
+      mocks.getCurrentModelDisplayName.mockResolvedValue(model);
+      mocks.getCurrentProviderDisplayName.mockResolvedValue('');
+    };
+
+    it.each([null, ''])('stays quiet when no provider is configured (%j)', async (unset) => {
+      noDisplayName('Select Model');
+      mocks.read.mockResolvedValue(unset);
+      mocks.getProviders.mockResolvedValue([
+        { name: 'anthropic', metadata: { display_name: 'Anthropic' } },
+      ]);
+      render(<ModelsSection setView={vi.fn()} />);
+
+      expect(await screen.findByText('Select Model')).toBeInTheDocument();
+      await vi.waitFor(() => expect(mocks.getProviders).toHaveBeenCalled());
+      expect(mocks.toastError).not.toHaveBeenCalled();
+    });
+
+    it('still warns when the config names a provider the list does not know', async () => {
+      noDisplayName('gpt-5.6-sol');
+      mocks.read.mockResolvedValue('retired_provider');
+      mocks.getProviders.mockResolvedValue([
+        { name: 'anthropic', metadata: { display_name: 'Anthropic' } },
+      ]);
+      render(<ModelsSection setView={vi.fn()} />);
+
+      await vi.waitFor(() =>
+        expect(mocks.toastError).toHaveBeenCalledWith({
+          title: 'Unknown provider',
+          msg: 'Unknown provider message',
+        })
+      );
+      expect(await screen.findByText('GPT-5.6 Sol · retired_provider')).toBeInTheDocument();
+    });
   });
 
   describe('the Model row on a tab switch (V4-R7-1, principle 9)', () => {

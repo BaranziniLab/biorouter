@@ -24,6 +24,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum ActiveWorkKind {
     /// A background shell job (`shell` with `background=true`).
     BackgroundJob,
+    /// A tool call detached from the turn that started it.
+    BackgroundTool,
     /// A running subagent task.
     Subagent,
     /// A **foreground** shell command, blocking the turn it was called from
@@ -46,6 +48,7 @@ impl ActiveWorkKind {
     pub fn as_str(self) -> &'static str {
         match self {
             ActiveWorkKind::BackgroundJob => "background_job",
+            ActiveWorkKind::BackgroundTool => "background_tool",
             ActiveWorkKind::Subagent => "subagent",
             ActiveWorkKind::ForegroundCommand => "foreground_command",
             ActiveWorkKind::DetachedTurn => "detached_turn",
@@ -65,6 +68,7 @@ impl ActiveWorkKind {
     fn id_prefix(self) -> &'static str {
         match self {
             ActiveWorkKind::BackgroundJob => "bg",
+            ActiveWorkKind::BackgroundTool => "tooljob",
             ActiveWorkKind::Subagent => "sub",
             ActiveWorkKind::ForegroundCommand => "fg",
             ActiveWorkKind::DetachedTurn => "dturn",

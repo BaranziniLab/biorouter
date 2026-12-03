@@ -88,12 +88,12 @@ const TYPES = {
 
 /** The rows the panel test opens, by kind, with what each one stands for. */
 const PANEL_ITEMS = [
-  ['extensions', 'cdwagent', 'in-house'],
-  ['extensions', 'biomcpagent', 'third-party, with a data list'],
-  ['extensions', 'idcagent', 'a bridge to a hosted service'],
-  ['extensions', 'opencomputeruseagent', 'adapted, three sources'],
-  ['extensions', 'gptragent', 'in-house, private, its panel text written by hand'],
-  ['skills', 'replication-package-audit', 'adapted, ten sources'],
+  ['extensions', 'cdw', 'in-house'],
+  ['extensions', 'biorouter-biomcp', 'third-party, with a data list'],
+  ['extensions', 'idc', 'a bridge to a hosted service'],
+  ['extensions', 'biorouter-open-computer-use', 'adapted, three sources'],
+  ['extensions', 'gptr', 'in-house, private, its panel text written by hand'],
+  ['skills', 'replication-package-audit', 'adapted, many sources'],
   ['skills', 'empirical-research-router', 'ideas-derived'],
   ['skills', 'superpowers', 'a third-party bundle'],
   ['skills', 'scientific-research', 'in-house'],
@@ -785,8 +785,8 @@ if (!existsSync(PLAYWRIGHT)) {
     test(`the ${id} row (${what}) opens on its provenance and credits at ${width}px`, async () => {
       const e = entry(kind, id);
       assert.ok(e, `credits.json has no ${kind} entry ${id}`);
-      if (id === 'idcagent') assert.match(e.line, /^Bridges to /, 'idcagent is the bridge case; its line should begin "Bridges to"');
-      if (id === 'replication-package-audit') assert.equal(e.sources.length, 10, 'replication-package-audit is the ten-source case');
+      if (id === 'idc') assert.match(e.line, /^Bridges to /, 'idc is the bridge case; its line should begin "Bridges to"');
+      if (id === 'replication-package-audit') assert.ok(e.sources.length > PANEL_SHOWN, 'replication-package-audit has sources beyond the preview');
       const { page, errors, close } = await open({ width });
       const row = await cardFor(page, kind, id);
       const closed = await controlTops(row);
@@ -826,18 +826,18 @@ if (!existsSync(PLAYWRIGHT)) {
       assert.deepEqual(await panelFit(row), [], `${id}'s credits row, opened whole, does not fit its card at ${width}px`);
       assert.ok(await noSideScroll(page), `the page scrolls sideways with ${id}'s credits row open at ${width}px`);
       if (id === 'replication-package-audit') {
-        // The first three, then the seven "Show all 10 sources" folds away, all shown now.
-        const listed = await row.evaluate((card) => {
+        const moreLabel = `Show all ${e.sources.length} sources`;
+        const listed = await row.evaluate((card, label) => {
           const more = [...card.querySelectorAll('.detail-row[data-row="credits"] dd > details.credit-more')].find(
-            (d) => d.querySelector(':scope > summary')?.textContent === 'Show all 10 sources',
+            (d) => d.querySelector(':scope > summary')?.textContent === label,
           );
           if (!more) return [];
           const first = more.previousElementSibling;
           return [...(first ? first.querySelectorAll(':scope > li') : []), ...more.querySelectorAll(':scope > ul > li')]
             .filter((li) => window.__bt.visible(li))
             .map((li) => li.textContent);
-        });
-        assert.equal(listed.length, 10, `replication-package-audit shows ${listed.length} sources after "Show all 10 sources"`);
+        }, moreLabel);
+        assert.equal(listed.length, e.sources.length, `replication-package-audit shows ${listed.length} sources after "${moreLabel}"`);
         e.sources.forEach((s, k) => assert.ok(listed[k]?.startsWith(s.name), `source ${k + 1} is "${listed[k]}", not ${s.name}`));
       }
       assert.deepEqual(errors, [], 'the page threw');
@@ -853,10 +853,10 @@ if (!existsSync(PLAYWRIGHT)) {
     // panel writes: its summary, a linked name and a person, so a writer that
     // takes any one of them through innerHTML is caught.
     const poisoned = structuredClone(CREDITS);
-    poisoned.extensions.cdwagent.line = PAYLOAD;
-    const bio = poisoned.extensions.biomcpagent;
-    assert.ok(bio.sources.length && bio.data_and_services.length > 1 && bio.people.length, 'biomcpagent has a source, two data entries and a person to poison');
-    assert.match(bio.data_and_services[1].url || '', /^https?:\/\//, "biomcpagent's second data entry has a web URL, so its name is a link");
+    poisoned.extensions.cdw.line = PAYLOAD;
+    const bio = poisoned.extensions['biorouter-biomcp'];
+    assert.ok(bio.sources.length && bio.data_and_services.length > 1 && bio.people.length, 'biorouter-biomcp has a source, two data entries and a person to poison');
+    assert.match(bio.data_and_services[1].url || '', /^https?:\/\//, "biorouter-biomcp's second data entry has a web URL, so its name is a link");
     bio.sources[0].what = PAYLOAD;
     bio.sources[0].url = BAD_URL;
     bio.data_and_services[0].terms = PAYLOAD;
@@ -868,15 +868,15 @@ if (!existsSync(PLAYWRIGHT)) {
       width: 1440,
       credits: (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(poisoned) }),
     });
-    const cdw = await cardFor(page, 'extensions', 'cdwagent');
+    const cdw = await cardFor(page, 'extensions', 'cdw');
     const card = await cdw.evaluate((c) => ({
       line: c.querySelector(':scope > .item-credit')?.textContent ?? null,
       imgs: c.querySelectorAll('img').length,
     }));
-    assert.equal(card.line, PAYLOAD, "cdwagent's card does not show the served line as literal text");
-    assert.equal(card.imgs, 0, "cdwagent's card grew an img element from its line");
+    assert.equal(card.line, PAYLOAD, "cdw's card does not show the served line as literal text");
+    assert.equal(card.imgs, 0, "cdw's card grew an img element from its line");
 
-    const row = await cardFor(page, 'extensions', 'biomcpagent');
+    const row = await cardFor(page, 'extensions', 'biorouter-biomcp');
     await row.locator(':scope > .row-toggle').click();
     await page.waitForTimeout(350);
     await row.evaluate((c) => c.querySelectorAll('.detail-row[data-row="credits"] details').forEach((d) => { d.open = true; }));
@@ -893,10 +893,10 @@ if (!existsSync(PLAYWRIGHT)) {
         sourceLinks: src ? src.querySelectorAll('a').length : null,
       };
     }, { name: bio.sources[0].name, payload: PAYLOAD });
-    assert.ok(panel, 'biomcpagent opened with no provenance row');
+    assert.ok(panel, 'biorouter-biomcp opened with no provenance row');
     assert.equal(panel.planted, PLANTED, `the ${PLANTED} served values do not all show as literal text in the panel`);
     assert.ok(panel.linkedName, 'the linked data name does not show as literal text inside its link');
-    assert.equal(panel.imgs, 0, "biomcpagent's row grew an img element from a credit value");
+    assert.equal(panel.imgs, 0, "biorouter-biomcp's row grew an img element from a credit value");
     assert.equal(panel.sourceLinks, 0, 'a source whose URL is javascript: is still a link');
     assert.equal(await page.locator('a[href^="javascript:" i]').count(), 0, 'the page carries a javascript: link');
     await page.waitForTimeout(200);
@@ -990,7 +990,7 @@ if (!existsSync(PLAYWRIGHT)) {
     assert.deepEqual(problems, [], 'rendered cards that lost their harvested line');
 
     for (const [kind, id] of [
-      ['extensions', 'cdwagent'],
+      ['extensions', 'cdw'],
       ['skills', 'scientific-research'],
     ]) {
       const row = await cardFor(page, kind, id);

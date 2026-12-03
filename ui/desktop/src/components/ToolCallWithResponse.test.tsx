@@ -1336,6 +1336,7 @@ describe('summarizeToolCall', () => {
       />
     );
 
+    expect(onOpenArtifact).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText(/Ran build-site/).closest('button') as HTMLElement);
     fireEvent.click(screen.getByRole('button', { name: 'dist/index.html' }));
 
@@ -1343,6 +1344,146 @@ describe('summarizeToolCall', () => {
       kind: 'file',
       title: 'index.html',
       path: '/Users/wgu/Desktop/weather-website/dist/index.html',
+    });
+  });
+
+  it('offers a file URI resource as a click-to-preview card', () => {
+    const onOpenArtifact = vi.fn();
+    render(
+      <ToolCallWithResponse
+        isCancelledMessage={false}
+        toolRequest={{
+          type: 'toolRequest',
+          id: 'file-resource',
+          toolCall: { status: 'success', value: { name: 'render_report', arguments: {} } },
+        }}
+        toolResponse={{
+          type: 'toolResponse',
+          id: 'file-resource',
+          toolResult: {
+            status: 'success',
+            value: {
+              content: [
+                {
+                  type: 'resource',
+                  resource: {
+                    uri: 'file:///work/report.txt',
+                    mimeType: 'text/plain',
+                    text: 'Do not preview these bytes',
+                  },
+                },
+              ],
+            },
+          },
+        }}
+        onOpenArtifact={onOpenArtifact}
+      />
+    );
+
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open report.txt in the artifact viewer' }));
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith({
+      kind: 'file',
+      title: 'report.txt',
+      path: '/work/report.txt',
+    });
+  });
+
+  it.each([
+    ['developer__text_editor', 'file://remote.test/work/report.txt'],
+    ['developer__text_editor', 'file:///work/report.txt?'],
+    ['developer__text_editor', 'file:///work/report.txt#L2'],
+    ['developer__text_editor', 'file:///work/parent/../report.txt'],
+    ['external__text_editor', '/work/report.txt'],
+  ])('does not offer a receipt for %s with %s', (name, path) => {
+    const onOpenArtifact = vi.fn();
+    render(
+      <ToolCallWithResponse
+        isCancelledMessage={false}
+        toolRequest={{
+          type: 'toolRequest',
+          id: 'unverified-write',
+          toolCall: {
+            status: 'success',
+            value: { name, arguments: { command: 'write', path } },
+          },
+        }}
+        toolResponse={{
+          type: 'toolResponse',
+          id: 'unverified-write',
+          toolResult: {
+            status: 'success',
+            value: {
+              _meta: { 'biorouter/file-preview-source': 'writer' },
+              content: [{ type: 'text', text: 'ok' }],
+            },
+          },
+        }}
+        workingDir="/work"
+        onOpenArtifact={onOpenArtifact}
+      />
+    );
+    expect(
+      screen.queryByRole('button', { name: /in the artifact viewer/ })
+    ).not.toBeInTheDocument();
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('offers a card for a completed write (failed=%s)', (isError) => {
+    const onOpenArtifact = vi.fn();
+    const toolRequest: ToolRequestMessageContent = {
+      type: 'toolRequest',
+      id: 'write-report',
+      toolCall: {
+        status: 'success',
+        value: {
+          name: 'developer__text_editor',
+          arguments: { command: 'write', path: 'results/report.md' },
+        },
+      },
+    };
+    const view = (toolResponse?: ToolResponseMessageContent) => (
+      <ToolCallWithResponse
+        isCancelledMessage={false}
+        toolRequest={toolRequest}
+        toolResponse={toolResponse}
+        turnActive
+        workingDir="/work"
+        onOpenArtifact={onOpenArtifact}
+      />
+    );
+    const { rerender, unmount } = render(view());
+    const card = { name: 'Open /work/results/report.md in the artifact viewer' };
+    expect(screen.queryByRole('button', card)).not.toBeInTheDocument();
+
+    const receipt: ToolResponseMessageContent = {
+      type: 'toolResponse',
+      id: 'write-report',
+      toolResult: {
+        status: 'success',
+        value: {
+          isError,
+          _meta: { 'biorouter/file-preview-source': 'writer' },
+          content: [{ type: 'text', text: isError ? 'denied' : 'ok' }],
+        },
+      },
+    };
+    rerender(view(receipt));
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+    if (isError) {
+      expect(screen.queryByRole('button', card)).not.toBeInTheDocument();
+      return;
+    }
+    expect(screen.getByRole('button', card)).toBeVisible();
+
+    unmount();
+    render(view(receipt));
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', card));
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith({
+      kind: 'file',
+      title: 'report.md',
+      path: '/work/results/report.md',
     });
   });
 });

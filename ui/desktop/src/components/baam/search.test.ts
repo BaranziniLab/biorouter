@@ -797,8 +797,8 @@ describe('the shipped catalog: a short query is not the whole shelf', () => {
     // here means the rule refused them and not that the registry stopped saying
     // them.
     expect(
-      extensions.filter((entry) => /agent/i.test(entry.name ?? '')).length,
-      'cards whose name says Agent'
+      extensions.filter((entry) => /agent/i.test(entry.filename ?? '')).length,
+      'cards whose download name says agent'
     ).toBeGreaterThan(19);
     expect(
       extensions.filter((entry) => /baranzinilab/i.test(entry.organization ?? '')).length,
@@ -819,12 +819,13 @@ describe('the shipped catalog: a short query is not the whole shelf', () => {
     }
 
     // What the shelf is browsed BY: all three reach their rows as whole words.
-    expect(ids(rankExtensions(extensions, 'SPOKEAgent'))).toEqual(['spokeagent']);
+    // The old name still finds the renamed card, through its "Replaces SPOKEAgent." sentence.
+    expect(ids(rankExtensions(extensions, 'SPOKEAgent'))).toEqual(['spoke']);
     expect(rankExtensions(extensions, 'BaranziniLab').hits.length).toBeGreaterThan(19);
     const ucsf = rankExtensions(extensions, 'UCSF').hits;
     expect(ucsf.length).toBeGreaterThan(4);
     expect(ucsf.length).toBeLessThan(extensions.length);
-    expect(ids(rankExtensions(extensions, 'UCSF'))).toContain('cdwagent');
+    expect(ids(rankExtensions(extensions, 'UCSF'))).toContain('cdw');
   });
 
   it('answers a curation-bucket query with the skills that say the word, not the bucket', () => {

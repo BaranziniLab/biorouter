@@ -177,11 +177,14 @@ function skillLinks(row, commit) {
 /**
  * Extensions whose NOTICE is not at the root of their repository, by registry
  * id. The row names the repository and the release tag but not the folder the
- * extension is built from. gptr Agent moved into the gptr package repository
+ * extension is built from. gptr (once gptr Agent) moved into the gptr package repository
  * at 1.3.1 and is built from mcp-bridge/ (the tree at v1.3.1 has no root
  * NOTICE; read 2026-11-28).
  */
-export const EXTENSION_NOTICE_PATHS = Object.freeze({ gptragent: 'mcp-bridge/NOTICE' });
+export const EXTENSION_NOTICE_PATHS = Object.freeze({
+  gptr: 'mcp-bridge/NOTICE',
+  gptragent: 'mcp-bridge/NOTICE', // the superseded row keeps its links
+});
 
 function extensionLinks(row) {
   const tag = text(row?.release?.tag);

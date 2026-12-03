@@ -2,7 +2,7 @@
 
 Biorouter releases are cut locally with [`scripts/release.sh`](scripts/release.sh), not by a
 GitHub Action. The script encodes the whole pipeline — version bump → compile all four backends →
-sign and notarize both macOS dmgs → package Windows and Linux → verify → draft the GitHub release —
+sign and notarize the app inside both macOS dmgs (the dmg containers are not signed or notarized) → package Windows and Linux → verify → draft the GitHub release —
 so a human or an agent can reproduce a release exactly. Publication is deliberately left as a
 separate, gated step.
 
@@ -38,8 +38,8 @@ with `origin/main` already at this version.
 | `bump <ver\|major\|minor\|patch>` | Bump the version in the 5 release files and refresh `Cargo.lock` |
 | `backends <ver>` | Compile release backends for all 4 targets (mac arm64, mac x64, windows-gnu, linux-gnu) |
 | `linux-backend <ver>` | Rebuild just the Linux backend from scratch (re-runnable) |
-| `mac-arm64 <ver>` | Package, sign, and **notarize** the Apple Silicon `.dmg` |
-| `mac-intel <ver>` | Package, sign, and **notarize** the Intel `.dmg` |
+| `mac-arm64 <ver>` | Package the Apple Silicon `.dmg` with its app signed and **notarized** |
+| `mac-intel <ver>` | Package the Intel `.dmg` with its app signed and **notarized** |
 | `windows <ver>` | Package the Windows `.zip` **and** the Squirrel `Biorouter-Setup-<ver>.exe` installer (the installer is what makes a Windows update in-place; the updater matches that exact filename) |
 | `linux <ver>` | Package the GUI `.deb` + `.rpm` — **run this last**, it leaves `node_modules` Linux-flavored |
 | `cli-linux <ver>` | Build the headless CLI-only `.deb` + `.rpm` (`biorouter` + `biorouterd`) |

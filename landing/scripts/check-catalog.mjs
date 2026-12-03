@@ -58,6 +58,7 @@
 // its generated section. A run with neither flag makes no request. No
 // dependencies.
 
+import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -67,6 +68,7 @@ import {
   DEFAULT_GENERIC_WORDS,
   DEFAULT_SIMILARITY_THRESHOLD,
   applyBaseline,
+  hasBoundary,
   methodSkillWarnings,
   normalizeName,
   ruleD1,
@@ -142,7 +144,11 @@ export function loadRenames(repo = REPO_ROOT) {
     if (typeof r?.from !== 'string' || typeof r?.to !== 'string' || !r.from || !r.to) {
       throw new Error(`${RENAMES_FILE}: rename ${i} needs a "from" and a "to"`);
     }
-    return { from: r.from, to: r.to };
+    const { from, to, previous_ids: previousIds = [] } = r;
+    if (!Array.isArray(previousIds) || previousIds.some((id) => typeof id !== 'string' || !id)) {
+      throw new Error(`${RENAMES_FILE}: rename ${i} needs an array of historical IDs`);
+    }
+    return { from, to, ...(previousIds.length ? { previous_ids: previousIds } : {}) };
   });
 }
 
@@ -271,6 +277,9 @@ export function skillRuleItems(catalog) {
   return items;
 }
 
+/** The "Replaces <name>." sentences of a card description (rule D4's wording). */
+export const withoutRedirectSentences = (text) => String(text).replace(/\s*Replaces (?:\S+ )*?\S*Agent\.(?=\s|$)/g, '');
+
 export function extensionRuleItems(catalog) {
   const items = [];
   for (const row of catalog?.items ?? []) {
@@ -278,7 +287,10 @@ export function extensionRuleItems(catalog) {
     items.push({
       ref, catalog: 'extensions', kind: 'extension', id: row.id, display_name: row.display_name,
       status: row.status, aliases: row.aliases ?? [], job: row.job, distinct_from: row.distinct_from ?? [],
-      text: [row.display_name, row.summary ?? '', ...(row.keywords ?? [])],
+      // A "Replaces X." sentence is redirect metadata that rule D4 reads off the
+      // card; it says nothing about the job, so the look-alike screen (D3) does
+      // not read it. Left in, the word "replaces" is shared by every renamed row.
+      text: [row.display_name, withoutRedirectSentences(row.summary ?? ''), ...(row.keywords ?? [])],
     });
     for (const b of row.bundled_skills ?? []) {
       items.push({
@@ -455,7 +467,7 @@ export function renameFailures(extRows, renames) {
   const keysOf = (row) => [...new Set([extensionKey(row.id), extensionKey(row.manifest_name)].filter(Boolean))];
   for (const row of extRows) {
     const keys = keysOf(row);
-    const mine = renames.filter((r) => keys.includes(r.from));
+    const mine = renames.filter((r) => [r.from, ...(r.previous_ids ?? [])].some((id) => keys.includes(id)));
     if (mine.length > 1) {
       f('ambiguous', row, `the rename map renames both ${mine.map((r) => r.from).join(' and ')}, which name this one row`);
       continue;
@@ -470,7 +482,7 @@ export function renameFailures(extRows, renames) {
         f('alias', row, `${RENAMES_FILE} renames ${rename.from} to ${rename.to}, but "${rename.to}" is not in the row's aliases`);
       }
     }
-    if (claimed !== undefined && !renames.some((r) => keys.includes(r.from) && r.to === claimed)) {
+    if (claimed !== undefined && !renames.some((r) => [r.from, ...(r.previous_ids ?? [])].some((id) => keys.includes(id)) && r.to === claimed)) {
       f('unmapped', row, `renamed_locally_to is ${JSON.stringify(claimed)}, but ${RENAMES_FILE} holds no rename of ${keys.join(' or ')} to it; add the rename there first`);
     }
   }
@@ -682,9 +694,41 @@ export function checkCatalogs({
     const [kind, id] = ref.split(':');
     return kind === 'extension' ? extRows.find((r) => r.id === id) : kind === 'skill' ? skillRows.find((r) => r.id === id) : null;
   };
+  // A renamed extension's old row stays reserved under its old id, and the
+  // old id often folds to the very name the new row, or the skill the new
+  // row bundles, carries (cdwagent and cdw, adaptyvbiofoundryagent and the
+  // bundled adaptyv-biofoundry). D2's own exceptions each take exactly two
+  // owners, so a third, the superseded row, failed them. It is covered when
+  // its successor is among the owners; what is left must then be one owner,
+  // an extension and a skill it bundles, or a skill and extension with distinct
+  // IDs and a written boundary.
+  function coveredByTheirSuccessor(owners, rowOfRef) {
+    const succ = (ref) => {
+      const [kind, id] = ref.split(':');
+      if (kind !== 'extension') return null;
+      const row = rowOfRef(ref);
+      return row?.status?.startsWith('superseded_by:') ? `extension:${statusTarget(row.status)}` : null;
+    };
+    const parentOf = (ref) => (ref.startsWith('bundled:') ? `extension:${ref.slice('bundled:'.length).split('/')[0]}` : null);
+    const covered = owners.filter((o) => {
+      const t = succ(o);
+      return t && owners.some((x) => x === t || parentOf(x) === t);
+    });
+    if (!covered.length) return false;
+    const rest = owners.filter((o) => !covered.includes(o));
+    if (rest.length <= 1) return true;
+    if (rest.length === 2) {
+      if (parentOf(rest[0]) === rest[1] || parentOf(rest[1]) === rest[0]) return true;
+      const [a, b] = rest.map(rowOfRef);
+      return a?.status === 'active' && b?.status === 'active' &&
+        rest[0].split(':')[0] !== rest[1].split(':')[0] && a.id !== b.id && hasBoundary(a, b);
+    }
+    return false;
+  }
   raw.push(
     ...ruleD2(all, builtins).filter((f) => {
       const owners = [...new Set(f.refs)];
+      if (coveredByTheirSuccessor(owners, rowOf)) return false;
       if (owners.length !== 2) return true;
       const [a, b] = owners.map(rowOf);
       if (!a || !b) return true;
@@ -731,9 +775,19 @@ export function mirroredBytes(skillsJsonText) {
   return skillsJsonText.replace(/^ {2}"source_commit": "[0-9a-f]{40}",\n/m, '');
 }
 
-function compareMirror(label, upstream, local) {
-  if (upstream === mirroredBytes(local)) return [];
-  return [failure('mirror', label, `landing/catalog/skills.json differs from ${label}; run landing/scripts/sync-skill-catalog.mjs`)];
+/**
+ * skills.json against `upstream` (catalog.json at source_commit) minus the held
+ * skills. A held id upstream does not list is its own failure, subject
+ * `hold:<id>`, because a hold on nothing leaves the mirror equal to upstream
+ * and so passes the comparison while holding nothing back.
+ */
+export function compareMirror(label, upstream, local, held = []) {
+  const out = heldIdsMissingUpstream(upstream, held).map((id) =>
+    failure('mirror', `hold:${id}`, `landing/catalog/app-holds.json holds "${id}", which ${label} does not list; correct the id or delete the hold`));
+  if (withoutHeld(upstream, held) !== mirroredBytes(local)) {
+    out.push(failure('mirror', label, `landing/catalog/skills.json differs from ${label}; run landing/scripts/sync-skill-catalog.mjs`));
+  }
+  return out;
 }
 
 /**
@@ -949,15 +1003,18 @@ export function noticeEntries(text) {
 }
 
 /** True when an entry's head names `name`: the head is the name, or the name then a comma. */
-const headNames = (head, name) => {
-  const n = collapse(name).trim();
-  return head === n || head.startsWith(`${n},`);
+const headNames = (head, name, ignoreCase) => {
+  const normalizedName = collapse(name).trim();
+  const expected = ignoreCase ? normalizedName.toLowerCase() : normalizedName;
+  const actual = ignoreCase ? head.toLowerCase() : head;
+  return actual === expected || actual.startsWith(`${expected},`);
 };
 
 /** What the NOTICE entry for upstream `u` lacks: [] when one entry names it with its licence ids and copyright line. */
 function componentProblems(entries, u) {
   const name = sourceName(u);
-  const mine = entries.filter((e) => headNames(e.head, name));
+  const dependencyPackage = u.kind === 'package' && usesOf(u).every((use) => use === 'dependency');
+  const mine = entries.filter((e) => headNames(e.head, name, dependencyPackage));
   if (!mine.length) return [`there is no entry "* ${collapse(name).trim()}, ..." (its name, then its version or commit and its uses)`];
   const tokens = licenceTokens(u.licence);
   const copyright = typeof u.copyright === 'string' && u.copyright.trim() ? u.copyright.trim() : null;
@@ -1096,11 +1153,18 @@ async function main(argv) {
   const registry = JSON.parse(readFileSync(resolve(opt('--registry') ?? join(LANDING, 'registry.json')), 'utf8'));
   const html = readFileSync(resolve(opt('--html') ?? join(LANDING, 'baam.html')), 'utf8');
   const catalogs = loadCatalogs(dir);
+  const held = readHeldIds(dir);
   // The committed credits.json and the app's copy (absent = null), for PV14's file and entry halves.
   const creditsTexts = Object.fromEntries(CREDITS_PATHS.map((p) => [p, readOrNull(join(REPO_ROOT, p))]));
   // The panel data PV14 scans for credit wording.
   const detailsText = readFileSync(resolve(opt('--details') ?? join(LANDING, 'baam-details.js')), 'utf8');
   const res = checkCatalogs({ registry, html, catalogs, builtins: readBuiltins(REPO_ROOT), creditsTexts, detailsText });
+  const mirroredIds = new Set(catalogs.skills.items.map((item) => item.id));
+  for (const id of held) {
+    if (mirroredIds.has(id)) {
+      res.errors.push(failure('mirror', `hold:${id}`, `landing/catalog/skills.json includes held skill "${id}"; run landing/scripts/sync-skill-catalog.mjs`));
+    }
+  }
   const skillsText = readFileSync(join(dir, 'skills.json'), 'utf8');
   const rulesText = readFileSync(join(REPO_ROOT, RULES_PATH), 'utf8');
   const commit = catalogs.skills.source_commit;
@@ -1109,7 +1173,7 @@ async function main(argv) {
     if (!existsSync(join(repo, '.git'))) throw new Error(`${repo} is not a git checkout`);
     const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER });
     const upstream = git('show', `${commit}:catalog.json`);
-    res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText));
+    res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, held));
     let upstreamRules = null;
     try {
       upstreamRules = execFileSync('git', ['-C', repo, 'show', `${commit}:${SKILLS_RULES_PATH}`], {
@@ -1126,7 +1190,7 @@ async function main(argv) {
     const url = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/catalog.json`;
     const resp = await fetch(url);
     if (!resp.ok) res.errors.push(failure('mirror', 'remote', `could not fetch ${url}: HTTP ${resp.status}`));
-    else res.errors.push(...compareMirror(url, await resp.text(), skillsText));
+    else res.errors.push(...compareMirror(url, await resp.text(), skillsText, held));
     const rulesUrl = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/${SKILLS_RULES_PATH}`;
     const rulesResp = await fetch(rulesUrl);
     if (!rulesResp.ok) res.errors.push(failure('mirror', 'rules', `could not fetch ${rulesUrl}: HTTP ${rulesResp.status}`));
