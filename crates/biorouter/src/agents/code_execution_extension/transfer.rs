@@ -793,7 +793,7 @@ impl CodeExecutionClient {
                 }
                 return record.progress.result(id);
             }
-            match lease(&sessions, id) {
+            match lease(sessions, id) {
                 Ok(Some(_guard)) => {
                     // Re-read after acquiring the writer lease: publication may
                     // have finished between the first read and the lock.
@@ -1077,14 +1077,12 @@ impl CodeExecutionClient {
                     .is_ok()
                     && disk.verify(&record.binding.owner).is_ok()
                     && sink.cleanup_after_durable_receipt().is_ok()
-                {
-                    if reservation
+                    && reservation
                         .set_len(0)
                         .and_then(|_| reservation.sync_all())
                         .is_err()
-                    {
-                        tracing::warn!("Could not release transfer staging reservation");
-                    }
+                {
+                    tracing::warn!("Could not release transfer staging reservation");
                 }
             } else {
                 drop(reservation);
@@ -1249,15 +1247,7 @@ async fn run_transfer(
     let owned_binding = record.binding.clone();
     let binding = &owned_binding;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(spec.deadline_seconds);
-    let check = || {
-        if stop.is_cancelled() {
-            Err(Failure::Cancelled)
-        } else if tokio::time::Instant::now() >= deadline {
-            Err(Failure::Timeout)
-        } else {
-            Ok(())
-        }
-    };
+    let control = TransferControl { stop, deadline };
     let run = async {
         let disk = DiskAuthority::admit(sessions, binding, stop).await?;
         let identity = disk.verify(&binding.owner)?;
@@ -1267,7 +1257,7 @@ async fn run_transfer(
         }
         record.workspace_root = Some(root);
         record.save(sessions, caller.incarnation).await?;
-        check()?;
+        control.check()?;
         let mut sink =
             sink::TransferSink::open_verified(&disk.workspace, binding.clone(), identity)
                 .map_err(|_| Failure::Storage)?;
@@ -1276,7 +1266,7 @@ async fn run_transfer(
             record.progress.counts = counts;
             record.progress.status = OperationStatus::Running;
             record.save(sessions, caller.incarnation).await?;
-            check()?;
+            control.check()?;
             if !caller
                 .host
                 .chat_is_current(&binding.owner, Some(caller.incarnation))
@@ -1290,7 +1280,7 @@ async fn run_transfer(
                 if counts.rows != binding.expected_rows {
                     return Err(Failure::Invalid);
                 }
-                check()?;
+                control.check()?;
                 let receipt = publish_ready(
                     &mut sink,
                     &disk,
@@ -1298,8 +1288,7 @@ async fn run_transfer(
                     sessions,
                     caller.incarnation,
                     &spec.tool,
-                    stop,
-                    deadline,
+                    &control,
                 )
                 .await?;
                 return Ok((receipt, sink, disk));
@@ -1360,7 +1349,7 @@ async fn run_transfer(
             caller.check_binding().await?;
             verify_incarnation(sessions, &binding.owner, caller.incarnation).await?;
             disk.verify(&binding.owner)?;
-            check()?;
+            control.check()?;
             sink.append_page(&bytes, page.row_count as u64, next)
                 .map_err(|_| Failure::Storage)?;
         }
@@ -1373,6 +1362,23 @@ async fn run_transfer(
     }
 }
 
+struct TransferControl<'a> {
+    stop: &'a CancellationToken,
+    deadline: tokio::time::Instant,
+}
+
+impl TransferControl<'_> {
+    fn check(&self) -> Result<(), Failure> {
+        if self.stop.is_cancelled() {
+            Err(Failure::Cancelled)
+        } else if tokio::time::Instant::now() >= self.deadline {
+            Err(Failure::Timeout)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 async fn publish_ready(
     sink: &mut sink::TransferSink,
     disk: &DiskAuthority,
@@ -1380,8 +1386,7 @@ async fn publish_ready(
     sessions: &crate::session::SessionManager,
     incarnation: i64,
     source: &str,
-    stop: &CancellationToken,
-    deadline: tokio::time::Instant,
+    control: &TransferControl<'_>,
 ) -> Result<Receipt, Failure> {
     let binding = &record.binding;
     disk.verify(&binding.owner)?;
@@ -1397,12 +1402,7 @@ async fn publish_ready(
     });
     record.save(sessions, incarnation).await?;
     disk.verify(&binding.owner)?;
-    if stop.is_cancelled() {
-        return Err(Failure::Cancelled);
-    }
-    if tokio::time::Instant::now() >= deadline {
-        return Err(Failure::Timeout);
-    }
+    control.check()?;
     let receipt = sink.publish().map_err(|_| Failure::Storage)?;
     Ok(public_receipt(&receipt, source))
 }
@@ -1521,8 +1521,10 @@ mod tests {
             &sessions,
             incarnation,
             &spec.tool,
-            &stop,
-            tokio::time::Instant::now() + Duration::from_secs(60),
+            &TransferControl {
+                stop: &stop,
+                deadline: tokio::time::Instant::now() + Duration::from_secs(60),
+            },
         )
         .await
         .unwrap();

@@ -212,7 +212,7 @@ fn validate_rendered_panel_reply(data: &serde_json::Value) -> Result<(), String>
             .get("layout")
             .and_then(serde_json::Value::as_object)
             .is_none()
-        || !revision.is_some_and(|value| !value.is_empty())
+        || revision.is_none_or(|value| value.is_empty())
         || revision
             != data
                 .pointer("/panel/sourceRevision")

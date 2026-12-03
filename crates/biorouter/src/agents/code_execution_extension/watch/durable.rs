@@ -883,8 +883,8 @@ pub async fn restore_watch_agent(
         .get_biorouter_mode()
         .unwrap_or(BioRouterMode::Approve);
     if !matches!(mode, BioRouterMode::Auto | BioRouterMode::SmartApprove)
-        || !matches!(&extension, ExtensionConfig::StreamableHttp { .. })
-            && !(tool == TRANSFER_STATUS && matches!(&extension, ExtensionConfig::Platform { .. }))
+        || !(matches!(&extension, ExtensionConfig::StreamableHttp { .. })
+            || tool == TRANSFER_STATUS && matches!(&extension, ExtensionConfig::Platform { .. }))
     {
         return None;
     }
@@ -993,9 +993,9 @@ async fn check(
     let mut candidates = catalogue
         .iter()
         .filter(|candidate| candidate.name.as_ref() == tool.as_str());
-    if !candidates
+    if candidates
         .next()
-        .is_some_and(|candidate| grade_tool(candidate) == ToolRisk::Low)
+        .is_none_or(|candidate| grade_tool(candidate) != ToolRisk::Low)
         || candidates.next().is_some()
     {
         return Poll::Reauthorize;
@@ -1368,7 +1368,7 @@ mod tests {
             cancel_records(&manager, &record.session_id, &record.id)
                 .await
                 .unwrap(),
-            [record.id.clone()],
+            std::slice::from_ref(&record.id),
         );
         assert!(load_one(&manager, &record.id).await.unwrap().is_none());
 
