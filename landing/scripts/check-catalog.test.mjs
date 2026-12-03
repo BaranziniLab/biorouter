@@ -239,7 +239,7 @@ test('mutant caught: a card version that is not the catalog version', () => {
 test('mutant caught: a download that is not the catalog release', () => {
   const r = clone(REGISTRY);
   const card = r.extensions.find((e) => e.id === 'idc');
-  card.download = card.download.replace('/v0.2.0/', '/v0.1.0-brxt/');
+  card.download = card.download.replace('/v0.2.1/', '/v0.1.0-brxt/');
   assert.ok(fails(check({ registry: r }), 'card', 'download:idc'));
 });
 
@@ -1063,7 +1063,7 @@ test('PV16 reads the default branch of each active row, in the folder the extens
   assert.deepEqual(Object.keys(files).sort(), active.map((r) => r.id).sort());
   assert.equal(seen.length, active.length * PV16_FILES.length);
   const cdw = rows.find((r) => r.id === 'cdw');
-  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/UCSF-CDW/HEAD/README.md');
+  assert.equal(extensionRepoFileUrl(cdw, 'README.md'), 'https://raw.githubusercontent.com/BaranziniLab/biorouter-ucsf-cdw/HEAD/README.md');
   const gptr = rows.find((r) => r.id === 'gptr');
   assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
   assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));

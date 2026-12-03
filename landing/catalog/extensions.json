@@ -19,9 +19,9 @@
       "id": "cdwagent",
       "display_name": "CDWAgent",
       "manifest_name": "cdwagent",
-      "repository": "BaranziniLab/UCSF-CDW",
+      "repository": "BaranziniLab/biorouter-ucsf-cdw",
       "group": "ucsf",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "status": "superseded_by:cdw",
       "aliases": [
         "cdw"
@@ -112,9 +112,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.7.1",
+        "tag": "v0.7.2",
         "asset": "cdwagent.brxt",
-        "sha256": "fce386909ccf66245ba30131521e1b718924255814018d46162837a2ef003bf1"
+        "sha256": "8bb11fc59e57c89c1fc21db4f100f9f33aeb5d8937d3e658f764ee2bd3e8ce7d"
       },
       "privacy": "private",
       "affiliation": [
@@ -149,6 +149,13 @@
           "note": "Provenance and credits: README section, NOTICE with dependency credits and data dictionary provenance, README licence line corrected to Apache-2.0. No code, tool, id or privacy change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.7.2",
+          "date": "2026-12-02",
+          "note": "Unified README opening (UCSF CDW; A Biorouter extension for the UCSF Clinical Data Warehouse.) and links to the renamed repositories. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -168,9 +175,9 @@
       "id": "cdw",
       "display_name": "UCSF Clinical Data Warehouse",
       "manifest_name": "cdw",
-      "repository": "BaranziniLab/UCSF-CDW",
+      "repository": "BaranziniLab/biorouter-ucsf-cdw",
       "group": "ucsf",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "status": "active",
       "aliases": [
         "cdwagent"
@@ -259,9 +266,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.7.1",
+        "tag": "v0.7.2",
         "asset": "cdwagent.brxt",
-        "sha256": "fce386909ccf66245ba30131521e1b718924255814018d46162837a2ef003bf1"
+        "sha256": "8bb11fc59e57c89c1fc21db4f100f9f33aeb5d8937d3e658f764ee2bd3e8ce7d"
       },
       "privacy": "private",
       "affiliation": [
@@ -296,6 +303,13 @@
           "note": "Provenance and credits: README section, NOTICE with dependency credits and data dictionary provenance, README licence line corrected to Apache-2.0. No code, tool, id or privacy change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.7.2",
+          "date": "2026-12-02",
+          "note": "Unified README opening (UCSF CDW; A Biorouter extension for the UCSF Clinical Data Warehouse.) and links to the renamed repositories. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -315,9 +329,9 @@
       "id": "ucsfomopagent",
       "display_name": "UCSFOMOPAgent",
       "manifest_name": "ucsfomopagent",
-      "repository": "BaranziniLab/UCSF-OMOP",
+      "repository": "BaranziniLab/biorouter-ucsf-omop",
       "group": "ucsf",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "status": "superseded_by:ucsfomop",
       "aliases": [
         "ucsfomop"
@@ -364,9 +378,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.4.1",
+        "tag": "v0.4.2",
         "asset": "ucsfomopagent.brxt",
-        "sha256": "c2109782a7f010180731f4080b2c88c2cb2bf074b740ce5303d09e1fa7e8eb71"
+        "sha256": "33e9e4285dcb6bf07e8c4c0292187a8e10f98435077100f1d42cf59bc455bb8f"
       },
       "privacy": "private",
       "affiliation": [
@@ -407,6 +421,13 @@
           "note": "Provenance and credits: README section, NOTICE with dependency credits, Apache-2.0 licence statement, credits key in the manifest. No code, tool, id or privacy change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.4.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-ucsf-omop, README opens with the display name UCSF OMOP and the line A Biorouter extension for the UCSF OMOP de-identified clinical database. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -426,9 +447,9 @@
       "id": "ucsfomop",
       "display_name": "UCSF OMOP",
       "manifest_name": "ucsfomop",
-      "repository": "BaranziniLab/UCSF-OMOP",
+      "repository": "BaranziniLab/biorouter-ucsf-omop",
       "group": "ucsf",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "status": "active",
       "aliases": [
         "ucsfomopagent",
@@ -474,9 +495,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.4.1",
+        "tag": "v0.4.2",
         "asset": "ucsfomopagent.brxt",
-        "sha256": "c2109782a7f010180731f4080b2c88c2cb2bf074b740ce5303d09e1fa7e8eb71"
+        "sha256": "33e9e4285dcb6bf07e8c4c0292187a8e10f98435077100f1d42cf59bc455bb8f"
       },
       "privacy": "private",
       "affiliation": [
@@ -517,6 +538,13 @@
           "note": "Provenance and credits: README section, NOTICE with dependency credits, Apache-2.0 licence statement, credits key in the manifest. No code, tool, id or privacy change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.4.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-ucsf-omop, README opens with the display name UCSF OMOP and the line A Biorouter extension for the UCSF OMOP de-identified clinical database. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -536,9 +564,9 @@
       "id": "playwrightagent",
       "display_name": "Playwright Agent",
       "manifest_name": "playwrightagent",
-      "repository": "BaranziniLab/Biorouter-Playwright",
+      "repository": "BaranziniLab/biorouter-playwright",
       "group": "tools",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "superseded_by:biorouter-playwright",
       "aliases": [
         "biorouter-playwright"
@@ -589,9 +617,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "playwrightagent.brxt",
-        "sha256": "914e6c4e73a9e74e310b2bafbf6d3874693eee5a1ece35e5b01cb8db6504e9ca"
+        "sha256": "4560a903bf4dcd9a88ef08494ae38fe2d9efba46144572bdd595b72fbef7bf37"
       },
       "privacy": "public",
       "affiliation": null,
@@ -617,6 +645,13 @@
           "note": "@playwright/mcp pinned at 0.0.86 with a reviewed 24-tool set; release workflow",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "README opens with the display name Playwright for Biorouter and the line A Biorouter extension for Playwright. The repository is now biorouter-playwright. No code, tool, id or engine change (@playwright/mcp 0.0.86).",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -631,9 +666,9 @@
       "id": "biorouter-playwright",
       "display_name": "Playwright for Biorouter",
       "manifest_name": "biorouter-playwright",
-      "repository": "BaranziniLab/Biorouter-Playwright",
+      "repository": "BaranziniLab/biorouter-playwright",
       "group": "tools",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "playwrightagent"
@@ -682,9 +717,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "playwrightagent.brxt",
-        "sha256": "914e6c4e73a9e74e310b2bafbf6d3874693eee5a1ece35e5b01cb8db6504e9ca"
+        "sha256": "4560a903bf4dcd9a88ef08494ae38fe2d9efba46144572bdd595b72fbef7bf37"
       },
       "privacy": "public",
       "affiliation": null,
@@ -710,6 +745,13 @@
           "note": "@playwright/mcp pinned at 0.0.86 with a reviewed 24-tool set; release workflow",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "README opens with the display name Playwright for Biorouter and the line A Biorouter extension for Playwright. The repository is now biorouter-playwright. No code, tool, id or engine change (@playwright/mcp 0.0.86).",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -724,9 +766,9 @@
       "id": "spokeagent",
       "display_name": "SPOKEAgent",
       "manifest_name": "spokeagent",
-      "repository": "BaranziniLab/SPOKE-Brxt",
+      "repository": "BaranziniLab/biorouter-spoke",
       "group": "tools",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "status": "superseded_by:spoke",
       "aliases": [
         "spoke"
@@ -772,9 +814,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.1",
+        "tag": "v0.5.2",
         "asset": "spokeagent.brxt",
-        "sha256": "ba215145544f895b73b4102a46b635398d0bd7ef1424ed762706f102f00c7e91"
+        "sha256": "364328caaffcf507096707894818aa186efc3304f28139782ffd604fca604728"
       },
       "privacy": "public",
       "affiliation": null,
@@ -813,6 +855,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits, manifest credits block. No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-spoke, README opens with the display name SPOKE Knowledge Graph and the line A Biorouter extension for the SPOKE knowledge graph. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -837,9 +886,9 @@
       "id": "spoke",
       "display_name": "SPOKE Knowledge Graph",
       "manifest_name": "spoke",
-      "repository": "BaranziniLab/SPOKE-Brxt",
+      "repository": "BaranziniLab/biorouter-spoke",
       "group": "tools",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "status": "active",
       "aliases": [
         "spokeagent",
@@ -884,9 +933,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.1",
+        "tag": "v0.5.2",
         "asset": "spokeagent.brxt",
-        "sha256": "ba215145544f895b73b4102a46b635398d0bd7ef1424ed762706f102f00c7e91"
+        "sha256": "364328caaffcf507096707894818aa186efc3304f28139782ffd604fca604728"
       },
       "privacy": "public",
       "affiliation": null,
@@ -925,6 +974,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits, manifest credits block. No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-spoke, README opens with the display name SPOKE Knowledge Graph and the line A Biorouter extension for the SPOKE knowledge graph. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -949,7 +1005,7 @@
       "id": "codegraphagent",
       "display_name": "CodeGraph Agent",
       "manifest_name": "codegraphagent",
-      "repository": "Broccolito/Biorouter-CodeGraph",
+      "repository": "Broccolito/biorouter-codegraph",
       "group": "tools",
       "version": "0.2.1",
       "status": "superseded_by:biorouter-codegraph",
@@ -1048,7 +1104,7 @@
       "id": "biorouter-codegraph",
       "display_name": "CodeGraph for Biorouter",
       "manifest_name": "biorouter-codegraph",
-      "repository": "Broccolito/Biorouter-CodeGraph",
+      "repository": "Broccolito/biorouter-codegraph",
       "group": "tools",
       "version": "0.2.1",
       "status": "active",
@@ -1145,9 +1201,9 @@
       "id": "bioroffice",
       "display_name": "BiorOffice",
       "manifest_name": "bioroffice",
-      "repository": "BaranziniLab/BiorOffice",
+      "repository": "BaranziniLab/biorouter-office",
       "group": "tools",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "status": "active",
       "aliases": [],
       "job": "office.cli-document-editing",
@@ -1197,9 +1253,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v1.1.3",
+        "tag": "v1.1.4",
         "asset": "bioroffice.brxt",
-        "sha256": "fa688f7f5e551272fe89f511b14322502547dfbf2c9d47f7a1f9c8e188b3ec05"
+        "sha256": "3fbb3d480b026c53b2abbfa5a32a05b7552db1dd87d5f1649d967f7f86ceb9de"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1243,7 +1299,7 @@
         {
           "version": "1.1.0",
           "date": "2026-11-22",
-          "note": "OfficeCLI 1.0.163 with its licence and notices; repository BaranziniLab/BiorOffice",
+          "note": "OfficeCLI 1.0.163 with its licence and notices; repository BaranziniLab/biorouter-office",
           "origin": "third-party",
           "licence": "Apache-2.0"
         },
@@ -1260,6 +1316,13 @@
           "note": "Provenance and credits: README section, NOTICE listing OfficeCLI 1.0.163 with its copyright, licence and credit and the .NET runtime and dependency versions with the licences that apply, manifest credits block. OfficeCLI, its pinned binaries and the launcher are unchanged. The release now publishes the tracked, reviewed bundle.",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.1.4",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-office, root and bundled README open with the display name and the line A Biorouter extension for Microsoft Office documents. Launcher, policy, OfficeCLI engine and skill text unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -1274,9 +1337,9 @@
       "id": "benchlingagent",
       "display_name": "BenchlingAgent",
       "manifest_name": "benchlingagent",
-      "repository": "BaranziniLab/Benchling-Brxt",
+      "repository": "BaranziniLab/biorouter-benchling",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "superseded_by:benchling",
       "aliases": [
         "benchling"
@@ -1425,9 +1488,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "benchlingagent.brxt",
-        "sha256": "fe4166e5ec0c48828b4d571ba138225380af676c4a6580b73feeb46ea37c4097"
+        "sha256": "72eda2db1add5576b37000b9fbaab45459a854f93d0a426611a59d1836277354"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1505,6 +1568,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits (FastMCP, HTTPX, Pydantic, MCP Python SDK), manifest credits block and Benchling service terms disclosure, rendered with the BRXT adapter kit 1.1.0. The README and skill tables now list the read routes adapter.json already declared. No tool, id or behaviour change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified with the Biorouter extension naming convention (title Benchling, opening line A Biorouter extension for Benchling). No code, tool, id or dependency change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -1519,9 +1589,9 @@
       "id": "benchling",
       "display_name": "Benchling Notebook",
       "manifest_name": "benchling",
-      "repository": "BaranziniLab/Benchling-Brxt",
+      "repository": "BaranziniLab/biorouter-benchling",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "benchlingagent",
@@ -1669,9 +1739,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "benchlingagent.brxt",
-        "sha256": "fe4166e5ec0c48828b4d571ba138225380af676c4a6580b73feeb46ea37c4097"
+        "sha256": "72eda2db1add5576b37000b9fbaab45459a854f93d0a426611a59d1836277354"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1749,6 +1819,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits (FastMCP, HTTPX, Pydantic, MCP Python SDK), manifest credits block and Benchling service terms disclosure, rendered with the BRXT adapter kit 1.1.0. The README and skill tables now list the read routes adapter.json already declared. No tool, id or behaviour change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified with the Biorouter extension naming convention (title Benchling, opening line A Biorouter extension for Benchling). No code, tool, id or dependency change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -1763,7 +1840,7 @@
       "id": "dnanexusagent",
       "display_name": "DNAnexusAgent",
       "manifest_name": "dnanexusagent",
-      "repository": "BaranziniLab/DNAnexus-Brxt",
+      "repository": "BaranziniLab/biorouter-dnanexus",
       "group": "adapters",
       "version": "0.2.1",
       "status": "superseded_by:dnanexus",
@@ -1996,7 +2073,7 @@
       "id": "dnanexus",
       "display_name": "DNAnexus Projects",
       "manifest_name": "dnanexus",
-      "repository": "BaranziniLab/DNAnexus-Brxt",
+      "repository": "BaranziniLab/biorouter-dnanexus",
       "group": "adapters",
       "version": "0.2.1",
       "status": "active",
@@ -2228,7 +2305,7 @@
       "id": "latchbioagent",
       "display_name": "LatchBioAgent",
       "manifest_name": "latchbioagent",
-      "repository": "BaranziniLab/LatchBioAgent",
+      "repository": "BaranziniLab/biorouter-latch-bio",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -2329,7 +2406,7 @@
       "id": "labarchivesagent",
       "display_name": "LabArchivesAgent",
       "manifest_name": "labarchivesagent",
-      "repository": "BaranziniLab/LabArchivesAgent",
+      "repository": "BaranziniLab/biorouter-labarchives",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -2430,7 +2507,7 @@
       "id": "omeroagent",
       "display_name": "OMEROAgent",
       "manifest_name": "omeroagent",
-      "repository": "BaranziniLab/OMEROAgent",
+      "repository": "BaranziniLab/biorouter-omero",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -2536,9 +2613,9 @@
       "id": "protocolsioagent",
       "display_name": "ProtocolsIOAgent",
       "manifest_name": "protocolsioagent",
-      "repository": "BaranziniLab/ProtocolsIO-Brxt",
+      "repository": "BaranziniLab/biorouter-protocols-io",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "superseded_by:protocolsio",
       "aliases": [
         "protocolsio"
@@ -2687,9 +2764,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "protocolsioagent.brxt",
-        "sha256": "4c8fad2ecc14ba3b107d3b520bba012783abd648bfa7292210923ca75f622eb3"
+        "sha256": "52bc893c51046eb6ee4cf039739ca4eda43bbbf4399a97d90925c2b4c8bf5624"
       },
       "privacy": "public",
       "affiliation": null,
@@ -2758,6 +2835,13 @@
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified: title Protocols.io, opening line 'A Biorouter extension for protocols.io.', source and releases link to biorouter-protocols-io. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -2772,9 +2856,9 @@
       "id": "protocolsio",
       "display_name": "protocols.io",
       "manifest_name": "protocolsio",
-      "repository": "BaranziniLab/ProtocolsIO-Brxt",
+      "repository": "BaranziniLab/biorouter-protocols-io",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "protocolsioagent",
@@ -2922,9 +3006,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "protocolsioagent.brxt",
-        "sha256": "4c8fad2ecc14ba3b107d3b520bba012783abd648bfa7292210923ca75f622eb3"
+        "sha256": "52bc893c51046eb6ee4cf039739ca4eda43bbbf4399a97d90925c2b4c8bf5624"
       },
       "privacy": "public",
       "affiliation": null,
@@ -2993,6 +3077,13 @@
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified: title Protocols.io, opening line 'A Biorouter extension for protocols.io.', source and releases link to biorouter-protocols-io. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -3007,7 +3098,7 @@
       "id": "opennotebookagent",
       "display_name": "OpenNotebookAgent",
       "manifest_name": "opennotebookagent",
-      "repository": "BaranziniLab/OpenNotebookAgent",
+      "repository": "BaranziniLab/biorouter-open-notebook",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -3113,7 +3204,7 @@
       "id": "modalagent",
       "display_name": "ModalAgent",
       "manifest_name": "modalagent",
-      "repository": "BaranziniLab/ModalAgent",
+      "repository": "BaranziniLab/biorouter-modal",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -3214,9 +3305,9 @@
       "id": "idcagent",
       "display_name": "IDCAgent",
       "manifest_name": "idcagent",
-      "repository": "BaranziniLab/Imaging-Data-Commons-Brxt",
+      "repository": "BaranziniLab/biorouter-imaging-data-commons",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "superseded_by:idc",
       "aliases": [
         "idc"
@@ -3313,9 +3404,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "idcagent.brxt",
-        "sha256": "d12c6a04138fe29f8cd5b9da47b8a3c04ceeb84aa8826daa9849e6bef7c53882"
+        "sha256": "62708fb13c0aa20b30ccd2d30d5761f950431fd0763881b124217982cf7a3f00"
       },
       "privacy": "public",
       "affiliation": null,
@@ -3342,6 +3433,13 @@
           "note": "bridge to IDC's official hosted MCP server; no token",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-imaging-data-commons, README opens with the display name and the line A Biorouter extension for NCI Imaging Data Commons. Bridge code, tools, skill text, id and bundle name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -3356,9 +3454,9 @@
       "id": "idc",
       "display_name": "Imaging Data Commons",
       "manifest_name": "idc",
-      "repository": "BaranziniLab/Imaging-Data-Commons-Brxt",
+      "repository": "BaranziniLab/biorouter-imaging-data-commons",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "idcagent",
@@ -3454,9 +3552,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "idcagent.brxt",
-        "sha256": "d12c6a04138fe29f8cd5b9da47b8a3c04ceeb84aa8826daa9849e6bef7c53882"
+        "sha256": "62708fb13c0aa20b30ccd2d30d5761f950431fd0763881b124217982cf7a3f00"
       },
       "privacy": "public",
       "affiliation": null,
@@ -3483,6 +3581,13 @@
           "note": "bridge to IDC's official hosted MCP server; no token",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-imaging-data-commons, README opens with the display name and the line A Biorouter extension for NCI Imaging Data Commons. Bridge code, tools, skill text, id and bundle name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -3497,9 +3602,9 @@
       "id": "literatureagent",
       "display_name": "LiteratureAgent",
       "manifest_name": "literatureagent",
-      "repository": "BaranziniLab/Literature",
+      "repository": "BaranziniLab/biorouter-literature",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "superseded_by:literature",
       "aliases": [
         "structuredpapersearchagent",
@@ -3680,9 +3785,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "literatureagent.brxt",
-        "sha256": "bcedecde9bf26296185781ee85b11574665e0f3720f51a8b34aa2fc2dfcc4128"
+        "sha256": "f5db3a07a4afbf58bd126e2520b501b7938e058d9d15b3619a0ae0ba49f43667"
       },
       "privacy": "public",
       "affiliation": null,
@@ -3736,6 +3841,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits, manifest credits block and display name Literature Search, on BRXT adapter kit 1.1.0. No tool, id or behaviour change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and names the extension, not the old Agent name; links the renamed repository's releases. No tool, id or behaviour change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -3750,9 +3862,9 @@
       "id": "literature",
       "display_name": "Literature Search",
       "manifest_name": "literature",
-      "repository": "BaranziniLab/Literature",
+      "repository": "BaranziniLab/biorouter-literature",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "literatureagent",
@@ -3932,9 +4044,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "literatureagent.brxt",
-        "sha256": "bcedecde9bf26296185781ee85b11574665e0f3720f51a8b34aa2fc2dfcc4128"
+        "sha256": "f5db3a07a4afbf58bd126e2520b501b7938e058d9d15b3619a0ae0ba49f43667"
       },
       "privacy": "public",
       "affiliation": null,
@@ -3996,6 +4108,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits, manifest credits block and display name Literature Search, on BRXT adapter kit 1.1.0. No tool, id or behaviour change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and names the extension, not the old Agent name; links the renamed repository's releases. No tool, id or behaviour change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -4010,7 +4129,7 @@
       "id": "ncbiagent",
       "display_name": "NCBIAgent",
       "manifest_name": "ncbiagent",
-      "repository": "BaranziniLab/NCBIAgent",
+      "repository": "BaranziniLab/biorouter-ncbi",
       "group": "adapters",
       "version": "0.2.0",
       "status": "superseded_by:publicbiodatabases",
@@ -4235,7 +4354,7 @@
       "id": "clinicalvariantagent",
       "display_name": "ClinicalVariantAgent",
       "manifest_name": "clinicalvariantagent",
-      "repository": "BaranziniLab/ClinicalVariantAgent",
+      "repository": "BaranziniLab/biorouter-clinical-variant",
       "group": "adapters",
       "version": "0.2.0",
       "status": "superseded_by:biorouter-biomcp",
@@ -4334,7 +4453,7 @@
       "id": "workflowrunneragent",
       "display_name": "WorkflowRunnerAgent",
       "manifest_name": "workflowrunneragent",
-      "repository": "BaranziniLab/WorkflowRunnerAgent",
+      "repository": "BaranziniLab/biorouter-workflow-runner",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -4409,7 +4528,7 @@
       "id": "ucsfhpcagent",
       "display_name": "UCSFHPCAgent",
       "manifest_name": "ucsfhpcagent",
-      "repository": "BaranziniLab/UCSFHPCAgent",
+      "repository": "BaranziniLab/biorouter-ucsf-hpc",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -4485,9 +4604,9 @@
       "id": "chemoinformaticsagent",
       "display_name": "ChemoinformaticsAgent",
       "manifest_name": "chemoinformaticsagent",
-      "repository": "BaranziniLab/Chemoinformatics",
+      "repository": "BaranziniLab/biorouter-chemoinformatics",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "chemoinformatics"
@@ -4651,9 +4770,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "chemoinformaticsagent.brxt",
-        "sha256": "fc5c3f543e601747457a742d885df0a7501b2e9ea9dbeab2cbff93ea2c787168"
+        "sha256": "9ebe763889e8bff4a166aeedd4bcb2aca739a883ffabfb80c12397436af86b12"
       },
       "privacy": "public",
       "affiliation": null,
@@ -4699,6 +4818,13 @@
           "note": "Adds the provenance and credits record (FastMCP, RDKit, PubChem and ChEMBL terms, dependency credits, lab copyright line) and rebuilds on the BRXT adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-chemoinformatics and the README opens with the display name Chemoinformatics and the line A Biorouter extension for RDKit, PubChem and ChEMBL. Code, tools, id and display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -4713,9 +4839,9 @@
       "id": "proteinstructureagent",
       "display_name": "ProteinStructureAgent",
       "manifest_name": "proteinstructureagent",
-      "repository": "BaranziniLab/ProteinStructure",
+      "repository": "BaranziniLab/biorouter-protein-structure",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "superseded_by:proteinstructure",
       "aliases": [
         "proteinstructure"
@@ -4875,9 +5001,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "proteinstructureagent.brxt",
-        "sha256": "641555935ed9499f51f04f4d7800860c6144e8199698d70233c4e0757417683c"
+        "sha256": "13a9877c25e7da27e25ea0e90f0e3dd5a23ddacd17dd824d0a48b3d3581fb410"
       },
       "privacy": "public",
       "affiliation": null,
@@ -4939,6 +5065,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits (FastMCP, HTTPX, Pydantic, MCP Python SDK), manifest credits block and display name Protein Structures; data terms and citations for RCSB PDB, AlphaFold DB and UniProt in the README. Kit 1.1.0 render. No code, tool, id or engine change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and \"A Biorouter extension for RCSB PDB, AlphaFold DB and UniProt.\" and links the renamed repository's releases. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -4953,9 +5086,9 @@
       "id": "proteinstructure",
       "display_name": "Protein Structures",
       "manifest_name": "proteinstructure",
-      "repository": "BaranziniLab/ProteinStructure",
+      "repository": "BaranziniLab/biorouter-protein-structure",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "proteinstructureagent",
@@ -5114,9 +5247,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "proteinstructureagent.brxt",
-        "sha256": "641555935ed9499f51f04f4d7800860c6144e8199698d70233c4e0757417683c"
+        "sha256": "13a9877c25e7da27e25ea0e90f0e3dd5a23ddacd17dd824d0a48b3d3581fb410"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5178,6 +5311,13 @@
           "note": "Provenance and credits: README section, NOTICE with component credits (FastMCP, HTTPX, Pydantic, MCP Python SDK), manifest credits block and display name Protein Structures; data terms and citations for RCSB PDB, AlphaFold DB and UniProt in the README. Kit 1.1.0 render. No code, tool, id or engine change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and \"A Biorouter extension for RCSB PDB, AlphaFold DB and UniProt.\" and links the renamed repository's releases. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -5192,7 +5332,7 @@
       "id": "singlecellomicsagent",
       "display_name": "SingleCellOmicsAgent",
       "manifest_name": "singlecellomicsagent",
-      "repository": "BaranziniLab/SingleCellOmicsAgent",
+      "repository": "BaranziniLab/biorouter-single-cell-omics",
       "group": "adapters",
       "version": "0.2.0",
       "status": "superseded_by:cellxgenecensus",
@@ -5273,9 +5413,9 @@
       "id": "opentronsagent",
       "display_name": "OpentronsAgent",
       "manifest_name": "opentronsagent",
-      "repository": "BaranziniLab/Opentrons-Brxt",
+      "repository": "BaranziniLab/biorouter-opentrons",
       "group": "adapters",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "status": "superseded_by:opentrons",
       "aliases": [
         "opentrons"
@@ -5456,9 +5596,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.0",
+        "tag": "v0.3.1",
         "asset": "opentronsagent.brxt",
-        "sha256": "2dd95a619820b31b2e929e8bd7c040d3291e8fed5cdce55d69bb5d8f8a382d0f"
+        "sha256": "2291834fef788811d134876526dad63b0be58e7b7bbf50e22d5d68481045ce41"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5499,6 +5639,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.1",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and names the extension, not the old Agent name; links the renamed repository's releases. No tool, id or behaviour change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -5513,9 +5660,9 @@
       "id": "opentrons",
       "display_name": "Opentrons for Biorouter",
       "manifest_name": "opentrons",
-      "repository": "BaranziniLab/Opentrons-Brxt",
+      "repository": "BaranziniLab/biorouter-opentrons",
       "group": "adapters",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "status": "active",
       "aliases": [
         "opentronsagent",
@@ -5695,9 +5842,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.0",
+        "tag": "v0.3.1",
         "asset": "opentronsagent.brxt",
-        "sha256": "2dd95a619820b31b2e929e8bd7c040d3291e8fed5cdce55d69bb5d8f8a382d0f"
+        "sha256": "2291834fef788811d134876526dad63b0be58e7b7bbf50e22d5d68481045ce41"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5738,6 +5885,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.1",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and names the extension, not the old Agent name; links the renamed repository's releases. No tool, id or behaviour change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -5752,7 +5906,7 @@
       "id": "ginkgocloudlabagent",
       "display_name": "GinkgoCloudLabAgent",
       "manifest_name": "ginkgocloudlabagent",
-      "repository": "BaranziniLab/GinkgoCloudLabAgent",
+      "repository": "BaranziniLab/biorouter-ginkgo-cloud-lab",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -5853,7 +6007,7 @@
       "id": "lamindbagent",
       "display_name": "LaminDBAgent",
       "manifest_name": "lamindbagent",
-      "repository": "BaranziniLab/LaminDB-Brxt",
+      "repository": "BaranziniLab/biorouter-lamindb",
       "group": "adapters",
       "version": "0.3.0",
       "status": "superseded_by:lamindb",
@@ -6112,7 +6266,7 @@
       "id": "lamindb",
       "display_name": "LaminDB",
       "manifest_name": "lamindb",
-      "repository": "BaranziniLab/LaminDB-Brxt",
+      "repository": "BaranziniLab/biorouter-lamindb",
       "group": "adapters",
       "version": "0.3.0",
       "status": "active",
@@ -6370,9 +6524,9 @@
       "id": "cellxgenecensusagent",
       "display_name": "CellxGeneCensusAgent",
       "manifest_name": "cellxgenecensusagent",
-      "repository": "BaranziniLab/CellxGeneCensus-Brxt",
+      "repository": "BaranziniLab/biorouter-cellxgene-census",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "superseded_by:cellxgenecensus",
       "aliases": [
         "singlecellomicsagent",
@@ -6570,9 +6724,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "cellxgenecensusagent.brxt",
-        "sha256": "352997456b19002d103c08dc4e6ce1289e00eee64390385449f7c2729434a106"
+        "sha256": "dcf4cf4feeca6c27734bf95eb0321831cedb4fe94c0ab18f90e4ae5f31d78e10"
       },
       "privacy": "public",
       "affiliation": null,
@@ -6611,6 +6765,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "Naming patch: README opens with the display name and the line A Biorouter extension for CELLxGENE Census, and names the extension it replaces as Single Cell Omics. Tools, id, bundle name and display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -6625,9 +6786,9 @@
       "id": "cellxgenecensus",
       "display_name": "CELLxGENE Census",
       "manifest_name": "cellxgenecensus",
-      "repository": "BaranziniLab/CellxGeneCensus-Brxt",
+      "repository": "BaranziniLab/biorouter-cellxgene-census",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "cellxgenecensusagent",
@@ -6824,9 +6985,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "cellxgenecensusagent.brxt",
-        "sha256": "352997456b19002d103c08dc4e6ce1289e00eee64390385449f7c2729434a106"
+        "sha256": "dcf4cf4feeca6c27734bf95eb0321831cedb4fe94c0ab18f90e4ae5f31d78e10"
       },
       "privacy": "public",
       "affiliation": null,
@@ -6865,6 +7026,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "Naming patch: README opens with the display name and the line A Biorouter extension for CELLxGENE Census, and names the extension it replaces as Single Cell Omics. Tools, id, bundle name and display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -6879,7 +7047,7 @@
       "id": "depmapagent",
       "display_name": "DepMapAgent",
       "manifest_name": "depmapagent",
-      "repository": "BaranziniLab/DepMapAgent",
+      "repository": "BaranziniLab/biorouter-depmap",
       "group": "adapters",
       "version": "0.2.0",
       "status": "retired",
@@ -6980,9 +7148,9 @@
       "id": "primekgagent",
       "display_name": "PrimeKGAgent",
       "manifest_name": "primekgagent",
-      "repository": "BaranziniLab/PrimeKG-Brxt",
+      "repository": "BaranziniLab/biorouter-primekg",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "superseded_by:primekg",
       "aliases": [
         "primekg"
@@ -7140,9 +7308,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "primekgagent.brxt",
-        "sha256": "34a6b2784428eb8afa5d90c89ca2a132ccaabd1ee2a8ac54572332ede4777fce"
+        "sha256": "a250830d6068e0a0e07bacaada66eb61de54125623faf404bd5c5417d1c6fa87"
       },
       "privacy": "public",
       "affiliation": null,
@@ -7181,6 +7349,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and the line A Biorouter extension for PrimeKG, and links the biorouter-primekg releases page; the release title drops the old Agent name. No code, tool, id or data change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -7195,9 +7370,9 @@
       "id": "primekg",
       "display_name": "PrimeKG",
       "manifest_name": "primekg",
-      "repository": "BaranziniLab/PrimeKG-Brxt",
+      "repository": "BaranziniLab/biorouter-primekg",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "primekgagent",
@@ -7354,9 +7529,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "primekgagent.brxt",
-        "sha256": "34a6b2784428eb8afa5d90c89ca2a132ccaabd1ee2a8ac54572332ede4777fce"
+        "sha256": "a250830d6068e0a0e07bacaada66eb61de54125623faf404bd5c5417d1c6fa87"
       },
       "privacy": "public",
       "affiliation": null,
@@ -7395,6 +7570,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "README opens with the display name and the line A Biorouter extension for PrimeKG, and links the biorouter-primekg releases page; the release title drops the old Agent name. No code, tool, id or data change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -7409,7 +7591,7 @@
       "id": "zoteroagent",
       "display_name": "ZoteroAgent",
       "manifest_name": "zoteroagent",
-      "repository": "BaranziniLab/Zotero-Brxt",
+      "repository": "BaranziniLab/biorouter-zotero",
       "group": "adapters",
       "version": "0.2.0",
       "status": "superseded_by:zotero",
@@ -7626,7 +7808,7 @@
       "id": "zotero",
       "display_name": "Zotero Library",
       "manifest_name": "zotero",
-      "repository": "BaranziniLab/Zotero-Brxt",
+      "repository": "BaranziniLab/biorouter-zotero",
       "group": "adapters",
       "version": "0.2.0",
       "status": "active",
@@ -7842,7 +8024,7 @@
       "id": "markitdownagent",
       "display_name": "MarkItDownAgent",
       "manifest_name": "markitdownagent",
-      "repository": "BaranziniLab/Biorouter-MarkItDown",
+      "repository": "BaranziniLab/biorouter-markitdown",
       "group": "adapters",
       "version": "0.3.1",
       "status": "superseded_by:biorouter-markitdown",
@@ -7992,7 +8174,7 @@
       "id": "biorouter-markitdown",
       "display_name": "MarkItDown for Biorouter",
       "manifest_name": "biorouter-markitdown",
-      "repository": "BaranziniLab/Biorouter-MarkItDown",
+      "repository": "BaranziniLab/biorouter-markitdown",
       "group": "adapters",
       "version": "0.3.1",
       "status": "active",
@@ -8141,9 +8323,9 @@
       "id": "adaptyvbiofoundryagent",
       "display_name": "AdaptyvBioFoundryAgent",
       "manifest_name": "adaptyvbiofoundryagent",
-      "repository": "BaranziniLab/AdaptyvBioFoundry-Brxt",
+      "repository": "BaranziniLab/biorouter-adaptyv-bio-foundry",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "superseded_by:adaptyvbiofoundry",
       "aliases": [
         "adaptyvbiofoundry"
@@ -8292,9 +8474,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "adaptyvbiofoundryagent.brxt",
-        "sha256": "753371dba17aa7654a72df4d5a9b8d3f5881057df42cc09204e9243aff5ad353"
+        "sha256": "5886480007a02fbf94a047f823e27a36839b1b61cfd9e6c087dc3f0c87bc1f4f"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8333,6 +8515,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "Unified README opening (A Biorouter extension for Adaptyv Foundry.) and the provenance and credits README and NOTICE from the earlier docs pull request. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -8347,9 +8536,9 @@
       "id": "adaptyvbiofoundry",
       "display_name": "Adaptyv Biofoundry",
       "manifest_name": "adaptyvbiofoundry",
-      "repository": "BaranziniLab/AdaptyvBioFoundry-Brxt",
+      "repository": "BaranziniLab/biorouter-adaptyv-bio-foundry",
       "group": "adapters",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "status": "active",
       "aliases": [
         "adaptyvbiofoundryagent",
@@ -8497,9 +8686,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.0",
+        "tag": "v0.2.1",
         "asset": "adaptyvbiofoundryagent.brxt",
-        "sha256": "753371dba17aa7654a72df4d5a9b8d3f5881057df42cc09204e9243aff5ad353"
+        "sha256": "5886480007a02fbf94a047f823e27a36839b1b61cfd9e6c087dc3f0c87bc1f4f"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8542,6 +8731,13 @@
           "note": "Catalog correction, no new release: upstreams now list FastMCP, HTTPX and Pydantic, the dependencies every BRXT adapter kit release installs from PyPI, at the versions the repository's uv.lock pins, so its NOTICE names them",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.1",
+          "date": "2026-12-02",
+          "note": "Unified README opening (A Biorouter extension for Adaptyv Foundry.) and the provenance and credits README and NOTICE from the earlier docs pull request. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -8556,7 +8752,7 @@
       "id": "structuredpapersearchagent",
       "display_name": "StructuredPaperSearchAgent",
       "manifest_name": "structuredpapersearchagent",
-      "repository": "BaranziniLab/StructuredPaperSearchAgent",
+      "repository": "BaranziniLab/biorouter-structured-paper-search",
       "group": "adapters",
       "version": "0.2.0",
       "status": "superseded_by:literature",
@@ -8673,9 +8869,9 @@
       "id": "scientificwebresearchagent",
       "display_name": "ScientificWebResearchAgent",
       "manifest_name": "scientificwebresearchagent",
-      "repository": "BaranziniLab/ScientificWebResearch",
+      "repository": "BaranziniLab/biorouter-scientific-web-research",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "superseded_by:scientificwebresearch",
       "aliases": [
         "scientificwebresearch"
@@ -8817,9 +9013,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "scientificwebresearchagent.brxt",
-        "sha256": "e17a65a483e488aa9e8d4f7955cbee081e814a133f3480a0d667fdb97f213bb8"
+        "sha256": "5e37ba05da469a56d3337c96587e154b4fb9abd8bc82cabc1799580e85c3a855"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8865,6 +9061,13 @@
           "note": "Adds the provenance and credits record (Exa Labs, Inc. and Tavily service terms, dependency credits, lab copyright line) and rebuilds on the BRXT adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified: opens with the display name and 'A Biorouter extension for scientific web search (Exa and Tavily).', links the releases of biorouter-scientific-web-research for the file install. Repository renamed from ScientificWebResearch. No code, tool, id or dependency change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -8879,9 +9082,9 @@
       "id": "scientificwebresearch",
       "display_name": "Scientific Web Research",
       "manifest_name": "scientificwebresearch",
-      "repository": "BaranziniLab/ScientificWebResearch",
+      "repository": "BaranziniLab/biorouter-scientific-web-research",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "scientificwebresearchagent",
@@ -9022,9 +9225,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "scientificwebresearchagent.brxt",
-        "sha256": "e17a65a483e488aa9e8d4f7955cbee081e814a133f3480a0d667fdb97f213bb8"
+        "sha256": "5e37ba05da469a56d3337c96587e154b4fb9abd8bc82cabc1799580e85c3a855"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9070,6 +9273,13 @@
           "note": "Adds the provenance and credits record (Exa Labs, Inc. and Tavily service terms, dependency credits, lab copyright line) and rebuilds on the BRXT adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified: opens with the display name and 'A Biorouter extension for scientific web search (Exa and Tavily).', links the releases of biorouter-scientific-web-research for the file install. Repository renamed from ScientificWebResearch. No code, tool, id or dependency change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -9084,9 +9294,9 @@
       "id": "tamarindbioagent",
       "display_name": "TamarindBioAgent",
       "manifest_name": "tamarindbioagent",
-      "repository": "BaranziniLab/TamarindBio-Brxt",
+      "repository": "BaranziniLab/biorouter-tamarind-bio",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "superseded_by:tamarindbio",
       "aliases": [
         "tamarindbio"
@@ -9235,9 +9445,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "tamarindbioagent.brxt",
-        "sha256": "f74395e1d47f6e2a63d4d4320ff7783a49de3d21c9b96bf7acb000fcb3ec7059"
+        "sha256": "f41b1bb03d37cc67dad96d09b542326015a2c64d72b7617244b917ee00b1b59b"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9287,6 +9497,13 @@
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified as Tamarind Bio (A Biorouter extension for Tamarind Bio.) under the repository name biorouter-tamarind-bio. No code, tool or id change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -9301,9 +9518,9 @@
       "id": "tamarindbio",
       "display_name": "Tamarind Bio",
       "manifest_name": "tamarindbio",
-      "repository": "BaranziniLab/TamarindBio-Brxt",
+      "repository": "BaranziniLab/biorouter-tamarind-bio",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "tamarindbioagent",
@@ -9451,9 +9668,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "tamarindbioagent.brxt",
-        "sha256": "f74395e1d47f6e2a63d4d4320ff7783a49de3d21c9b96bf7acb000fcb3ec7059"
+        "sha256": "f41b1bb03d37cc67dad96d09b542326015a2c64d72b7617244b917ee00b1b59b"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9503,6 +9720,13 @@
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-02",
+          "note": "README unified as Tamarind Bio (A Biorouter extension for Tamarind Bio.) under the repository name biorouter-tamarind-bio. No code, tool or id change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -9517,9 +9741,9 @@
       "id": "rowanmolecularmodelingagent",
       "display_name": "RowanMolecularModelingAgent",
       "manifest_name": "rowanmolecularmodelingagent",
-      "repository": "BaranziniLab/RowanMolecularModeling-Brxt",
+      "repository": "BaranziniLab/biorouter-rowan-molecular-modeling",
       "group": "adapters",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "status": "superseded_by:rowanmolecularmodeling",
       "aliases": [
         "rowanmolecularmodeling"
@@ -9737,9 +9961,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.1",
+        "tag": "v0.3.2",
         "asset": "rowanmolecularmodelingagent.brxt",
-        "sha256": "d28c109d8bcb86b25b2bcf749cc65fd4f2f0850100e358faa62d44a05d750450"
+        "sha256": "7220f4330d2099a64b8affa12b0b178e5dcdd21a4c7657d7417909ee952afcb1"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9787,6 +10011,13 @@
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-rowan-molecular-modeling, README opens with the display name Rowan Molecular Modeling and the line A Biorouter extension for Rowan cloud molecular modeling. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -9801,9 +10032,9 @@
       "id": "rowanmolecularmodeling",
       "display_name": "Rowan Molecular Modeling",
       "manifest_name": "rowanmolecularmodeling",
-      "repository": "BaranziniLab/RowanMolecularModeling-Brxt",
+      "repository": "BaranziniLab/biorouter-rowan-molecular-modeling",
       "group": "adapters",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "status": "active",
       "aliases": [
         "rowanmolecularmodelingagent",
@@ -10020,9 +10251,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.1",
+        "tag": "v0.3.2",
         "asset": "rowanmolecularmodelingagent.brxt",
-        "sha256": "d28c109d8bcb86b25b2bcf749cc65fd4f2f0850100e358faa62d44a05d750450"
+        "sha256": "7220f4330d2099a64b8affa12b0b178e5dcdd21a4c7657d7417909ee952afcb1"
       },
       "privacy": "public",
       "affiliation": null,
@@ -10070,6 +10301,13 @@
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.2",
+          "date": "2026-12-02",
+          "note": "Naming patch: repository is now BaranziniLab/biorouter-rowan-molecular-modeling, README opens with the display name Rowan Molecular Modeling and the line A Biorouter extension for Rowan cloud molecular modeling. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -10084,7 +10322,7 @@
       "id": "unifiedpublicdatabaselookupagent",
       "display_name": "UnifiedPublicDatabaseLookupAgent",
       "manifest_name": "unifiedpublicdatabaselookupagent",
-      "repository": "BaranziniLab/PublicBioDatabases",
+      "repository": "BaranziniLab/biorouter-public-bio-databases",
       "group": "adapters",
       "version": "0.2.1",
       "status": "superseded_by:publicbiodatabases",
@@ -10316,7 +10554,7 @@
       "id": "publicbiodatabases",
       "display_name": "Public Bio Databases",
       "manifest_name": "publicbiodatabases",
-      "repository": "BaranziniLab/PublicBioDatabases",
+      "repository": "BaranziniLab/biorouter-public-bio-databases",
       "group": "adapters",
       "version": "0.2.1",
       "status": "active",
@@ -10778,7 +11016,7 @@
       "id": "opencomputeruseagent",
       "display_name": "Open Computer Use Agent",
       "manifest_name": "opencomputeruseagent",
-      "repository": "BaranziniLab/Biorouter-Open-Computer-Use",
+      "repository": "BaranziniLab/biorouter-open-computer-use",
       "group": "tools",
       "version": "0.1.2",
       "status": "superseded_by:biorouter-open-computer-use",
@@ -10961,7 +11199,7 @@
       "id": "biorouter-open-computer-use",
       "display_name": "Open Computer Use for Biorouter",
       "manifest_name": "biorouter-open-computer-use",
-      "repository": "BaranziniLab/Biorouter-Open-Computer-Use",
+      "repository": "BaranziniLab/biorouter-open-computer-use",
       "group": "tools",
       "version": "0.1.2",
       "status": "active",
@@ -11142,7 +11380,7 @@
       "id": "biomcpagent",
       "display_name": "BioMCPAgent",
       "manifest_name": "biomcpagent",
-      "repository": "BaranziniLab/Biorouter-BioMCP",
+      "repository": "BaranziniLab/biorouter-biomcp",
       "group": "adapters",
       "version": "0.1.1",
       "status": "superseded_by:biorouter-biomcp",
@@ -11346,7 +11584,7 @@
       "id": "biorouter-biomcp",
       "display_name": "BioMCP for Biorouter",
       "manifest_name": "biorouter-biomcp",
-      "repository": "BaranziniLab/Biorouter-BioMCP",
+      "repository": "BaranziniLab/biorouter-biomcp",
       "group": "adapters",
       "version": "0.1.1",
       "status": "active",

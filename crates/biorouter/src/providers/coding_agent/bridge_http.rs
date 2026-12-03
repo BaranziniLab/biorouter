@@ -320,39 +320,11 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        // Wait for the serving task to finish before asserting the port refuses.
-        // `drop(listener)` only cancels a token: the listening socket belongs to
-        // the spawned `axum::serve` task, which closes it only when it next runs
-        // and leaves its accept loop, and nothing orders that against the pending
-        // connection reaching EOF above. Measured on macOS: once this task has
-        // finished, a connect is refused 20 times in 20. (A blocking connect made
-        // straight after `drop(listener)` is accepted every time, but read that
-        // with care: on this single-threaded test runtime the blocking call also
-        // stops the serving task from running, so it could not have come out any
-        // other way. It shows only that `drop` does not close the socket
-        // synchronously, which the code already makes plain, not how wide the
-        // window is anywhere else.) The old immediate async
-        // connect still passed on macOS (accepted 0 times in 600 runs of the old
-        // sequence), because it yields before completing and the listener is
-        // gone by the time it looks again -- an ordering nothing guarantees on
-        // Windows. This assertion failed in `test (windows-latest)` on PR #356
-        // (rust.yml run 35647604671), whose Rust source was identical to main's,
-        // while the same job passed on main at 847c73c0 (run 35641865006). Do not
-        // reintroduce an immediate connect.
-        //
-        // The task finishing is a real signal, not a sleep: `axum::serve` drops
-        // the listener as it leaves the accept loop, waits for every connection
-        // to close, and only then returns. The deadline FAILS the test; a bridge
-        // whose socket never closes must not pass by timing out. The other way
-        // this connect can succeed on Windows -- a child process holding an
-        // inherited handle to the listening socket -- is closed off in `bind`.
+        // The serving task owns the listener. Joining it verifies shutdown
+        // without probing a port that another test can acquire after release.
         tokio::time::timeout(std::time::Duration::from_secs(2), serving)
             .await
             .expect("the bridge's serving task did not stop within 2s of the bridge being dropped")
             .expect("the bridge's serving task panicked");
-        assert!(
-            tokio::net::TcpStream::connect(&address).await.is_err(),
-            "a closed bridge must refuse new connections on its port"
-        );
     }
 }

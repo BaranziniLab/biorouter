@@ -224,6 +224,19 @@ impl MarketplaceCatalog {
         Ok(entry)
     }
 
+    pub(crate) fn matches_extension_receipt(&self, recorded: &str, registry_id: &str) -> bool {
+        use crate::config::extension_renames::old_keys;
+        use crate::privacy::provenance::registry_id_matches;
+
+        // An exact row takes precedence over a rename or a legacy version suffix.
+        if self.extensions.contains_key(recorded) {
+            return recorded == registry_id;
+        }
+        registry_id_matches(recorded, registry_id)
+            || old_keys(registry_id)
+                .any(|old| !self.extensions.contains_key(old) && registry_id_matches(recorded, old))
+    }
+
     pub fn resolve_skill_for_install(
         &self,
         id: &str,
@@ -856,6 +869,26 @@ mod tests {
     }
 
     #[test]
+    fn retired_receipts_match_the_current_row_unless_the_catalog_lists_them_separately() {
+        let mut catalog = MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).unwrap();
+        assert!(catalog.matches_extension_receipt("spokeagent", "spoke"));
+        assert!(catalog.matches_extension_receipt("spokeagent-0.4.1", "spoke"));
+        assert!(!catalog.matches_extension_receipt("spokeagent-nightly", "spoke"));
+
+        let mut old = catalog.extensions["spoke"].clone();
+        old.registry_id = "spokeagent".to_owned();
+        old.privacy = ProviderTier::Private;
+        catalog.extensions.insert(old.registry_id.clone(), old);
+
+        assert!(catalog
+            .resolve_extension_for_install("spokeagent", ProviderTier::Public)
+            .is_err());
+        assert!(!catalog.matches_extension_receipt("spokeagent", "spoke"));
+        assert!(!catalog.matches_extension_receipt("spokeagent-0.4.1", "spoke"));
+        assert!(catalog.matches_extension_receipt("spokeagent-0.4.1", "spokeagent"));
+    }
+
+    #[test]
     fn shipped_registry_snapshot_is_a_valid_offline_catalog() {
         let catalog = MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).unwrap();
         let spoke = catalog
@@ -889,7 +922,7 @@ mod tests {
         // `spokeagent-0.4.1.brxt`; from v0.5.0 it downloads the release's
         // unversioned `spokeagent.brxt`. Since the BAAM switch after 1.94.7 the id is
         // `spoke`, still downloading the legacy-named bundle until a named one ships.
-        assert_eq!(spoke.version, "v0.5.1");
+        assert_eq!(spoke.version, "v0.5.2");
         assert_eq!(spoke.filename, "spokeagent.brxt");
         assert_eq!(spoke.extension_name, "spoke");
         assert!(
