@@ -735,15 +735,27 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn named_codex_probe_uses_file_auth_without_the_profile_config() {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
+        use std::process::{Command, Stdio};
 
         let home = tempfile::tempdir().unwrap();
         let exe = home.path().join("fake-codex");
         std::fs::write(home.path().join("config.toml"), "model = 'personal'").unwrap();
         std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
-        std::fs::write(
-            &exe,
-            r#"#!/bin/sh
+        // A child writes the executable so concurrently forked test processes cannot
+        // inherit a writable descriptor and cause a transient ETXTBSY at exec.
+        let mut writer = Command::new("/bin/sh")
+            .args(["-c", r#"cat > "$1" && chmod 700 "$1""#, "sh"])
+            .arg(&exe)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(
+                br#"#!/bin/sh
 test "$1" = "-c" && test "$2" = 'cli_auth_credentials_store="file"' || exit 2
 if test "$3" = "--version"; then
     touch "$0.version"
@@ -759,9 +771,9 @@ else
     exit 1
 fi
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+            )
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
 
         let availability =
             probe_resolved(CodingAgentKind::Codex, Some(exe.clone()), Some(home.path())).await;
