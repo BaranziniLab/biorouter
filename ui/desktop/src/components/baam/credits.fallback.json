@@ -5020,7 +5020,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/Broccolito/gptr/blob/v1.3.1/mcp-bridge/NOTICE",
+      "licence_files": "https://github.com/Broccolito/gptr/blob/bridge-v1.4.0/mcp-bridge/NOTICE",
       "record": null
     },
     "opencomputeruseagent": {
