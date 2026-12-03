@@ -280,6 +280,10 @@
         {
           "id": "ucsfomop",
           "boundary": "UCSF Clinical Data Warehouse queries UCSF's identified Clinical Data Warehouse, notes and imaging included; UCSF OMOP queries the de-identified OMOP CDM copy"
+        },
+        {
+          "id": "spoke",
+          "boundary": "UCSF Clinical Data Warehouse draws from UCSF institutional clinical data, while SPOKE Knowledge Graph draws from a biomedical knowledge graph."
         }
       ],
       "history": [
@@ -1217,7 +1221,7 @@
       "manifest_name": "bioroffice",
       "repository": "BaranziniLab/biorouter-office",
       "group": "tools",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "status": "active",
       "aliases": [],
       "job": "office.cli-document-editing",
@@ -1274,9 +1278,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v1.2.0",
+        "tag": "v1.2.1",
         "asset": "bioroffice.brxt",
-        "sha256": "811e06d1136b12e42d9a644142c69f9cfa412dbf7a6d07cdc5390b3f78854c14"
+        "sha256": "c96d8f43687cf01331a662ed9d55dba91d84fdf5c9f94b5ebe0869ea768fc723"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1354,6 +1358,13 @@
           "version": "1.2.0",
           "date": "2026-12-03",
           "note": "Revised the Word, Excel and PowerPoint guides for local review and approved edits, added the Word Forms guide and documented the pinned OfficeCLI sources.",
+          "origin": "third-party",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.2.1",
+          "date": "2026-12-03",
+          "note": "Standardized the Baranzini Lab credit in the repository and bundled README and NOTICE.",
           "origin": "third-party",
           "licence": "Apache-2.0"
         }
@@ -3599,7 +3610,12 @@
         }
       ],
       "overlaps_builtin": [],
-      "distinct_from": [],
+      "distinct_from": [
+        {
+          "id": "ucsfomop",
+          "boundary": "Imaging Data Commons draws from the National Cancer Institute's public imaging collections, while UCSF OMOP draws from UCSF clinical data organized using the OMOP Common Data Model."
+        }
+      ],
       "history": [
         {
           "version": "0.1.0",
@@ -6749,6 +6765,10 @@
         {
           "id": "zotero",
           "boundary": "LaminDB reaches a LaminDB instance's datasets, artifacts and collections; Zotero Library reaches a person's or group's Zotero reference library"
+        },
+        {
+          "id": "scientificwebresearch",
+          "boundary": "LaminDB draws from registry metadata, while Scientific Web Research finds scientific sources on the web."
         }
       ],
       "history": [
@@ -11200,7 +11220,7 @@
       "manifest_name": "gptr",
       "repository": "Broccolito/gptr",
       "group": "tools",
-      "version": "1.3.1",
+      "version": "1.4.0",
       "status": "active",
       "aliases": [
         "gptragent",
@@ -11287,6 +11307,13 @@
           "note": "the bridge moved into the gptr package repository (Broccolito/gptr) and is released with gptr, under gptr's version; 1.3.1 corrects the permission mode wording of the attach helper and the setup message (serving with no mode named takes gptr's default, auto from gptr 1.3.0, not read-only) and credits the lab in NOTICE: Made by the Baranzini Lab (Wanjun Gu, UCSF)",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.4.0",
+          "date": "2026-12-03",
+          "note": "The bridge is released as gptr.brxt under a separate bridge tag.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "summary": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Private: a public model never sees your session. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv. Replaces GptrAgent.",
@@ -11297,9 +11324,10 @@
         "gptr"
       ],
       "release": {
-        "tag": "v1.3.1",
-        "asset": "gptragent.brxt",
-        "sha256": "446e76bf8aa981334e6d7d0bbe4756be3e0455570b18c9fb72e97c4943b90c80"
+        "tag": "bridge-v1.4.0",
+        "asset": "gptr.brxt",
+        "sha256": "a667a37026e20586701e3a9be311c85faff46505602c5b50bdf63e48a22def90",
+        "legacy_tag": "Named bridge prereleases use bridge-vX.Y.Z to preserve the legacy GitHub Latest route."
       },
       "contributors": [
         {

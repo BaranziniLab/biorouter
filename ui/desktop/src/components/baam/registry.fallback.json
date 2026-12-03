@@ -106,7 +106,7 @@
       "id": "bioroffice",
       "name": "BiorOffice",
       "organization": "BaranziniLab · UCSF",
-      "version": "v1.2.0",
+      "version": "v1.2.1",
       "description": "Create, read, and edit local Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Supports headings, tables, charts, and Excel formula evaluation. Includes guides for the office suite, Word, fillable Word forms, Excel, and PowerPoint.",
       "tags": [
         "MCP",
@@ -118,7 +118,7 @@
         "PowerPoint"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-office",
-      "download": "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.2.0/bioroffice.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.2.1/bioroffice.brxt",
       "filename": "bioroffice.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -127,7 +127,7 @@
       "id": "gptr",
       "name": "gptr",
       "organization": "Broccolito · UCSF",
-      "version": "v1.3.1",
+      "version": "v1.4.0",
       "description": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Private: a public model never sees your session. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv. Replaces GptrAgent.",
       "tags": [
         "MCP",
@@ -136,8 +136,8 @@
         "gptr"
       ],
       "github": "https://github.com/Broccolito/gptr",
-      "download": "https://github.com/Broccolito/gptr/releases/download/v1.3.1/gptragent.brxt",
-      "filename": "gptragent.brxt",
+      "download": "https://github.com/Broccolito/gptr/releases/download/bridge-v1.4.0/gptr.brxt",
+      "filename": "gptr.brxt",
       "license": "Apache-2.0",
       "privacy": "private",
       "extension_name": "gptr"
