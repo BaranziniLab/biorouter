@@ -121,6 +121,84 @@ pub struct BundledSkill {
     pub description: String,
 }
 
+/// A `.brxt` file read once: the SHA-256 of every byte, and those same bytes
+/// for [`BrxtBundle`] to check and extract.
+///
+/// ⚠ An install that reports or pins an archive by its digest opens THESE
+/// bytes, never the path again. Hashing the path and then opening it read the
+/// file twice, so a file replaced between the reads installed bytes nobody
+/// approved under the digest of bytes somebody did.
+pub struct BrxtFile {
+    /// `None` when the file is larger than a bundle may be: the digest still
+    /// names it, and [`Self::open`] refuses it.
+    bytes: Option<Vec<u8>>,
+    sha256: String,
+}
+
+impl BrxtFile {
+    /// Read `path` in one pass, hashing every byte and keeping them while they
+    /// fit the bundle bound.
+    pub fn read(path: &Path) -> Result<Self> {
+        if !path.exists() {
+            bail!("File not found: {}", path.display());
+        }
+        let (sha256, bytes) = read_and_hash(path, true)?;
+        Ok(Self { bytes, sha256 })
+    }
+
+    /// The lowercase hex SHA-256 of the file as it was read.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// Check the bytes that were hashed as a bundle ([`BrxtBundle::open`]'s
+    /// checks), without reading the file again.
+    pub fn open(self) -> Result<BrxtBundle> {
+        let Some(bytes) = self.bytes else {
+            bail!("The bundle is larger than {MAX_ARCHIVE_BYTES} bytes");
+        };
+        BrxtBundle::from_archive(CheckedArchive::from_bytes(&bytes, MAX_ARCHIVE_BYTES)?)
+    }
+}
+
+/// The lowercase hex SHA-256 of the file at `path`, read in pieces and kept
+/// nowhere.
+pub fn file_sha256(path: &Path) -> Result<String> {
+    Ok(read_and_hash(path, false)?.0)
+}
+
+/// One pass over `path`: its SHA-256 and, when `keep`, its bytes while they
+/// fit [`MAX_ARCHIVE_BYTES`].
+fn read_and_hash(path: &Path, keep: bool) -> Result<(String, Option<Vec<u8>>)> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut bytes = keep.then(Vec::new);
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let chunk = &buffer[..read];
+        hasher.update(chunk);
+        if bytes
+            .as_ref()
+            .is_some_and(|kept| (kept.len() + read) as u64 > MAX_ARCHIVE_BYTES)
+        {
+            bytes = None;
+        }
+        if let Some(kept) = bytes.as_mut() {
+            kept.extend_from_slice(chunk);
+        }
+    }
+    Ok((format!("{:x}", hasher.finalize()), bytes))
+}
+
 impl BrxtBundle {
     /// Whether this bundle ships its own `uv.lock` (OP-P0-11), read off the
     /// archive [`Self::extract_to`] writes.
@@ -206,84 +284,6 @@ impl BrxtBundle {
     pub fn extract_to(&self, dest: &Path) -> Result<()> {
         self.archive.extract_to(dest)
     }
-}
-
-/// A `.brxt` file read once: the SHA-256 of every byte, and those same bytes
-/// for [`BrxtBundle`] to check and extract.
-///
-/// ⚠ An install that reports or pins an archive by its digest opens THESE
-/// bytes, never the path again. Hashing the path and then opening it read the
-/// file twice, so a file replaced between the reads installed bytes nobody
-/// approved under the digest of bytes somebody did.
-pub struct BrxtFile {
-    /// `None` when the file is larger than a bundle may be: the digest still
-    /// names it, and [`Self::open`] refuses it.
-    bytes: Option<Vec<u8>>,
-    sha256: String,
-}
-
-impl BrxtFile {
-    /// Read `path` in one pass, hashing every byte and keeping them while they
-    /// fit the bundle bound.
-    pub fn read(path: &Path) -> Result<Self> {
-        if !path.exists() {
-            bail!("File not found: {}", path.display());
-        }
-        let (sha256, bytes) = read_and_hash(path, true)?;
-        Ok(Self { bytes, sha256 })
-    }
-
-    /// The lowercase hex SHA-256 of the file as it was read.
-    pub fn sha256(&self) -> &str {
-        &self.sha256
-    }
-
-    /// Check the bytes that were hashed as a bundle ([`BrxtBundle::open`]'s
-    /// checks), without reading the file again.
-    pub fn open(self) -> Result<BrxtBundle> {
-        let Some(bytes) = self.bytes else {
-            bail!("The bundle is larger than {MAX_ARCHIVE_BYTES} bytes");
-        };
-        BrxtBundle::from_archive(CheckedArchive::from_bytes(&bytes, MAX_ARCHIVE_BYTES)?)
-    }
-}
-
-/// The lowercase hex SHA-256 of the file at `path`, read in pieces and kept
-/// nowhere.
-pub fn file_sha256(path: &Path) -> Result<String> {
-    Ok(read_and_hash(path, false)?.0)
-}
-
-/// One pass over `path`: its SHA-256 and, when `keep`, its bytes while they
-/// fit [`MAX_ARCHIVE_BYTES`].
-fn read_and_hash(path: &Path, keep: bool) -> Result<(String, Option<Vec<u8>>)> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut bytes = keep.then(Vec::new);
-    let mut buffer = vec![0_u8; 64 * 1024];
-    loop {
-        let read = match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error.into()),
-        };
-        let chunk = &buffer[..read];
-        hasher.update(chunk);
-        if bytes
-            .as_ref()
-            .is_some_and(|kept| (kept.len() + read) as u64 > MAX_ARCHIVE_BYTES)
-        {
-            bytes = None;
-        }
-        if let Some(kept) = bytes.as_mut() {
-            kept.extend_from_slice(chunk);
-        }
-    }
-    Ok((format!("{:x}", hasher.finalize()), bytes))
 }
 
 fn read_bundled_skills(archive: &CheckedArchive) -> Vec<BundledSkill> {
