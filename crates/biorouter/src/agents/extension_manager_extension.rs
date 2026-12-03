@@ -4494,36 +4494,45 @@ mod tests {
     /// doors publish the same proof-backed card, and a second copy of this
     /// fixture is how one door would quietly stop being checked for the proof
     /// requirement the assertion at the bottom pins.
+    ///
+    /// ⚠ It polls the cards parked in THIS chat, not the action-required
+    /// queue. That queue's wake also fires for an unscoped request any other
+    /// test in the binary publishes, and its drain claims those unscoped
+    /// requests for this chat, so waking once and draining once could find no
+    /// card yet (and fail) or take another test's card.
     async fn wait_for_delete_card(session_id: &str, tool_name: &str) -> String {
-        let expected_tool = tool_name;
-        tokio::time::timeout(
-            Duration::from_secs(30),
-            crate::action_required_manager::ActionRequiredManager::global()
-                .request_arrived(session_id),
-        )
+        let delete_card = || {
+            crate::pending_user_action::PendingUserActions::global()
+                .pending_cards_for_session(session_id)
+                .iter()
+                .flat_map(|message| &message.content)
+                .find_map(|content| {
+                    let crate::conversation::message::MessageContent::ActionRequired(action) =
+                        content
+                    else {
+                        return None;
+                    };
+                    let crate::conversation::message::ActionRequiredData::ToolConfirmation {
+                        id,
+                        tool_name: card_tool,
+                        ..
+                    } = &action.data
+                    else {
+                        return None;
+                    };
+                    (card_tool == tool_name).then(|| id.clone())
+                })
+        };
+        let approval_id = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Some(id) = delete_card() {
+                    return id;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
         .await
-        .expect("the deletion call must publish its approval card");
-        let messages = crate::action_required_manager::ActionRequiredManager::global()
-            .drain_requests(session_id);
-        let approval_id = messages
-            .iter()
-            .flat_map(|message| &message.content)
-            .find_map(|content| {
-                let crate::conversation::message::MessageContent::ActionRequired(action) = content
-                else {
-                    return None;
-                };
-                let crate::conversation::message::ActionRequiredData::ToolConfirmation {
-                    id,
-                    tool_name: card_tool,
-                    ..
-                } = &action.data
-                else {
-                    return None;
-                };
-                (card_tool == expected_tool).then(|| id.clone())
-            })
-            .expect("the deletion call must publish a tool-confirmation card");
+        .expect("the deletion call must publish a tool-confirmation card");
         assert!(crate::pending_user_action::PendingUserActions::global()
             .requires_user_proof_in_session(session_id, &approval_id));
         approval_id
