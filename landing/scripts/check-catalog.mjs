@@ -101,6 +101,7 @@ import {
   lineLead,
   serializeCredits,
 } from './lib/credits.mjs';
+import { checkRemoteEntry } from './lib/remote-entry.mjs';
 
 const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = join(LANDING, '..');
@@ -552,8 +553,17 @@ export function checkCatalogs({
 
   // Registry ↔ catalog: extensions.
   const cards = new Map((registry?.extensions ?? []).map((e) => [e.id, e]));
+  const remoteErrors = [];
+  for (const row of extRows) {
+    checkRemoteEntry(row, cards.has(row.id), (field, message) => {
+      remoteErrors.push(failure('remote-entry', `${row.id}:${field}`, `extension ${row.id}: remote_entry ${field} ${message}`));
+    });
+  }
   const activeExt = extRows.filter((r) => r.status === 'active');
   for (const e of registry?.extensions ?? []) {
+    if (Object.hasOwn(e, 'remote_entry')) {
+      remoteErrors.push(failure('remote-entry', `${e.id}:registry`, `extension ${e.id}: remote_entry metadata cannot be published in the registry`));
+    }
     const r = extRows.find((x) => x.id === e.id);
     if (!r || r.status !== 'active') {
       raw.push(failure('card', `ext-unlisted:${e.id}`, `the card ${e.id} has no active row in landing/catalog/extensions.json`));
@@ -767,7 +777,7 @@ export function checkCatalogs({
   const baseline = [...(extCat?.baseline_violations ?? []), ...(skillCat?.baseline_violations ?? [])];
   const done = [...(extCat?.done_work_packages ?? []), ...(skillCat?.done_work_packages ?? [])];
   const result = applyBaseline(raw, baseline, done);
-  return { errors: result.errors, warnings, accepted: result.accepted, counts };
+  return { errors: [...result.errors, ...remoteErrors], warnings, accepted: result.accepted, counts };
 }
 
 /** The catalog.json bytes skills.json mirrors: skills.json without its source_commit line. */
