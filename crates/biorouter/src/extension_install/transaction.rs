@@ -610,31 +610,10 @@ impl ExtensionInstallTransaction {
         // left an already-enabled extension alone must still not pull it into
         // *this* chat when the caller did not ask for it, or the guard refused.
         let attach_now = enable && requested;
+        self.record_marketplace_provenance(&key, &install_dir)?;
         // Silent, then announced below with the bundle's skills folded in —
         // `set_extension` cannot see those, and two events for one install
         // would leave the second as the only complete one.
-        if let InstallSource::Marketplace { registry_id, url } = &self.source {
-            let receipt_key = install_dir
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map_or_else(|| key.clone(), name_to_key);
-            let previous = crate::privacy::provenance::extension_provenance_for_key(&receipt_key);
-            if crate::config::extension_renames::rename_touching(&key)
-                .is_some_and(|rename| !rename.previous_ids.is_empty())
-                && previous.as_ref().is_some_and(|receipt| {
-                    crate::privacy::extensions::is_registry_private(&name_to_key(
-                        &receipt.registry_id,
-                    ))
-                })
-                && !crate::privacy::extensions::is_registry_private(&name_to_key(registry_id))
-            {
-                anyhow::bail!(
-                    "The marketplace identity would lower the installed package's privacy tier"
-                );
-            }
-            let receipt = record_provenance(&receipt_key, registry_id, url, &install_dir)?;
-            self.undo.provenance = Some((receipt_key, receipt, previous));
-        }
         set_extension_silent(ExtensionEntry {
             enabled: enable,
             config: config.clone(),
@@ -658,6 +637,36 @@ impl ExtensionInstallTransaction {
             &skills,
             &env_keys,
         ))
+    }
+
+    fn record_marketplace_provenance(
+        &mut self,
+        key: &str,
+        install_dir: &Path,
+    ) -> anyhow::Result<()> {
+        if let InstallSource::Marketplace { registry_id, url } = &self.source {
+            let receipt_key = install_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map_or_else(|| key.to_owned(), name_to_key);
+            let previous = crate::privacy::provenance::extension_provenance_for_key(&receipt_key);
+            if crate::config::extension_renames::rename_touching(key)
+                .is_some_and(|rename| !rename.previous_ids.is_empty())
+                && previous.as_ref().is_some_and(|receipt| {
+                    crate::privacy::extensions::is_registry_private(&name_to_key(
+                        &receipt.registry_id,
+                    ))
+                })
+                && !crate::privacy::extensions::is_registry_private(&name_to_key(registry_id))
+            {
+                anyhow::bail!(
+                    "The marketplace identity would lower the installed package's privacy tier"
+                );
+            }
+            let receipt = record_provenance(&receipt_key, registry_id, url, install_dir)?;
+            self.undo.provenance = Some((receipt_key, receipt, previous));
+        }
+        Ok(())
     }
 
     fn lease_package_and_check_identity(

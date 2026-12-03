@@ -834,24 +834,7 @@ fn validated_marketplace_package_at(
         }
     }
 
-    let source = url::Url::parse(&provenance.source_url).map_err(|_| {
-        ExtensionManagerToolError::OperationFailed {
-            message: "Marketplace install provenance has an invalid source URL".to_owned(),
-        }
-    })?;
-    if source.scheme() != "https"
-        || !source.username().is_empty()
-        || source.password().is_some()
-        || source.port().is_some()
-        || source.query().is_some()
-        || source.fragment().is_some()
-        || source.host_str() != descriptor.download_url.host_str()
-        || !source.path().ends_with(".brxt")
-    {
-        return Err(ExtensionManagerToolError::OperationFailed {
-            message: "Marketplace install provenance is not a trusted .brxt source".to_owned(),
-        });
-    }
+    validate_marketplace_package_source(&provenance.source_url, &descriptor.download_url)?;
 
     let install_dir = PathBuf::from(&provenance.install_dir);
     if !install_dir.is_absolute() {
@@ -913,6 +896,31 @@ fn validated_marketplace_package_at(
         install_dir: canonical_install,
         extensions_root: canonical_root,
     })
+}
+
+fn validate_marketplace_package_source(
+    source_url: &str,
+    download_url: &url::Url,
+) -> Result<(), ExtensionManagerToolError> {
+    let source = url::Url::parse(source_url).map_err(|_| {
+        ExtensionManagerToolError::OperationFailed {
+            message: "Marketplace install provenance has an invalid source URL".to_owned(),
+        }
+    })?;
+    if source.scheme() != "https"
+        || !source.username().is_empty()
+        || source.password().is_some()
+        || source.port().is_some()
+        || source.query().is_some()
+        || source.fragment().is_some()
+        || source.host_str() != download_url.host_str()
+        || !source.path().ends_with(".brxt")
+    {
+        return Err(ExtensionManagerToolError::OperationFailed {
+            message: "Marketplace install provenance is not a trusted .brxt source".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// The configured entry a provenance record keyed `recorded_key` belongs to.
