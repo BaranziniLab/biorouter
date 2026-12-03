@@ -131,6 +131,14 @@ Extensions are standard MCP servers. You can write one in any language (Python, 
 
 Once built, add it to Biorouter as a `stdio` or `streamable_http` extension.
 
+#### Versioning and compatibility
+
+Give each extension its own manifest version and release cycle, independent of Biorouter and the libraries it wraps. Document which protocol versions and capabilities the extension supports separately from its release version.
+
+Use the negotiated MCP protocol version and the capabilities the connected peer actually advertises to decide which features can run. Keep supported features available when versions differ. If the protocol is incompatible, refuse the connection. If a feature's required capability is missing or unsupported, fail closed for that feature and preserve the existing permission scope.
+
+Test the oldest supported peer and version mismatches in both directions. Verify that supported features still work and unavailable features fail without broadening permissions.
+
 ---
 
 ## Skills (reusable instruction sets)

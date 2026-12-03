@@ -8,25 +8,32 @@
       "analysis",
       "apps",
       "bio",
+      "biomed",
       "biomedical",
       "biorouter",
       "browser",
+      "causal",
       "chemistry",
       "clinical",
       "code",
       "compute",
       "data",
+      "data-access",
+      "deliverables",
       "design",
       "desktop",
       "devops",
       "documents",
       "econ",
+      "econometrics",
       "engineering",
       "evaluation",
       "evidence",
       "extension",
       "figures",
+      "funding",
       "geo",
+      "geospatial",
       "git",
       "imaging",
       "julia",
@@ -34,10 +41,14 @@
       "knowledge-graph",
       "lab",
       "literature",
+      "materials",
+      "matlab",
+      "measurement",
       "ml",
       "modeling",
       "neuro",
       "office",
+      "operations",
       "optimization",
       "physics",
       "publishing",
@@ -45,13 +56,16 @@
       "quality",
       "r",
       "references",
+      "reporting",
       "reproducibility",
       "research",
       "shell",
       "skill",
       "social",
+      "social-science",
       "stats",
       "terminology",
+      "workflows",
       "writing"
     ]
   },
@@ -292,8 +306,8 @@
     {
       "job": "data.management-and-sharing-plan",
       "why": "NIH DMS plans",
-      "owner": null,
-      "planned": "next round, native skill"
+      "owner": "data-management-sharing-plan",
+      "planned": null
     },
     {
       "job": "evaluation.biomedical-llm-agents",
@@ -304,8 +318,8 @@
     {
       "job": "devops.containers-and-ci",
       "why": "containers and CI for research code",
-      "owner": null,
-      "planned": "next round, native skill"
+      "owner": "research-environments-and-ci",
+      "planned": null
     },
     {
       "job": "python.sql-duckdb-analytics",
@@ -549,14 +563,56 @@
     },
     {
       "job": "clinical.free-text-deidentification",
-      "why": "remove identifiers from clinical free text without the agent reading it, keeping an optional private key to restore them",
-      "owner": "clinical-text-deidentification",
-      "planned": "held off the app marketplace after its security review (landing/catalog/app-holds.json)"
+      "why": "protect identifying information in clinical notes, reports and transcripts",
+      "owner": null,
+      "planned": "Clinical Text De-identification was retired. Use your institution's approved process for clinical free text."
     },
     {
       "job": "git.sensitive-data-hygiene",
       "why": "keep credentials, patient data and raw data out of git repositories, check a project and its history for credentials, and respond when something was committed or pushed",
       "owner": "repo-sensitive-data-hygiene",
+      "planned": null
+    },
+    {
+      "job": "research.researcher-profile-management",
+      "why": "keep a person's own ORCID, OpenAlex, Semantic Scholar and NIH RePORTER records accurate and audit who cites their own papers",
+      "owner": "researcher-profile-management",
+      "planned": null
+    },
+    {
+      "job": "clinical.target-trial-emulation",
+      "why": "design an observational comparison of treatment strategies in health records as the emulation of a target trial, with a protocol table, bias table, negative controls and reporting, while leaving causal-language gating, bias analysis and trial analysis to their own skills",
+      "owner": "target-trial-emulation",
+      "planned": null
+    },
+    {
+      "job": "evidence.contested-question-map",
+      "why": "map the evidence for, against and missing on one contested question",
+      "owner": "evidence-argument-map",
+      "planned": null
+    },
+    {
+      "job": "evidence.research-integrity-forensics",
+      "why": "recompute a paper's reported statistics and screen its source data and images for inconsistencies, as a graded draft for a qualified person",
+      "owner": "research-integrity-forensics",
+      "planned": null
+    },
+    {
+      "job": "literature.single-paper-appraisal",
+      "why": "read one published paper closely and appraise it by its design",
+      "owner": "paper-reading-and-appraisal",
+      "planned": null
+    },
+    {
+      "job": "social.presence-management",
+      "why": "draft posts and profile updates for a researcher's social and professional accounts, one network at a time, never posting for the person",
+      "owner": "social-presence-manager",
+      "planned": null
+    },
+    {
+      "job": "writing.meeting-notes-and-action-items",
+      "why": "turn a research or work meeting transcript into minutes, decisions and action items with exact supporting quotes",
+      "owner": "research-meeting-notes",
       "planned": null
     }
   ]

@@ -792,15 +792,17 @@ function realCwd(dir) {
   return execFileSync(process.execPath, ['-e', 'process.stdout.write(process.cwd())'], { cwd: dir, encoding: 'utf8' });
 }
 
-test('check-catalog --skills-repo compares the rules copy at source_commit', () => {
+test('check-catalog --skills-repo compares rules and checks holds at source_commit', () => {
   const root = mkdtempSync(join(tmpdir(), 'check-catalog-rules-'));
   try {
     const { repo, commit } = skillsRepo(root);
     const landing = landingCopy(root);
     for (const f of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', f), join(landing, 'catalog', f));
-    const mirrorErrors = (sha) => {
+    const syncMirror = (sha) => {
       const s = sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
       assert.equal(s.status, 0, s.stderr);
+    };
+    const mirrorErrors = () => {
       const r = spawnSync(
         process.execPath,
         [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', join(landing, 'catalog'), '--skills-repo', repo],
@@ -810,9 +812,48 @@ test('check-catalog --skills-repo compares the rules copy at source_commit', () 
       return JSON.parse(r.stdout).errors.filter((e) => e.rule === 'mirror').map((e) => e.subject);
     };
     const same = commit({ 'catalog.json': catalogText(2), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'verbatim rules');
-    assert.deepEqual(mirrorErrors(same), []);
+    syncMirror(same);
+    assert.deepEqual(mirrorErrors(), []);
     const changed = commit({ 'scripts/lib/catalog-rules.mjs': RULES_TEXT.replace('RULES_VERSION = 1', 'RULES_VERSION = 2') }, 'changed rules');
-    assert.deepEqual(mirrorErrors(changed), ['rules']);
+    syncMirror(changed);
+    assert.deepEqual(mirrorErrors(), ['rules']);
+
+    const held = commit({
+      'catalog.json': `${JSON.stringify({ format: 2, items: [{ id: 'fixture-held' }] }, null, 2)}\n`,
+      'scripts/lib/catalog-rules.mjs': RULES_TEXT,
+    }, 'one upstream skill');
+    const holdsFile = join(landing, 'catalog/app-holds.json');
+    const setHolds = (...ids) => writeFileSync(holdsFile, JSON.stringify({
+      format: 1, held: ids.map((id) => ({ id, reason: 'Fixture' })),
+    }));
+    setHolds('fixture-held');
+    syncMirror(held);
+    assert.deepEqual(mirrorErrors(), []);
+    setHolds('fixture-held', 'fixture-typo');
+    assert.deepEqual(mirrorErrors(), ['hold:fixture-typo']);
+    setHolds();
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${held}`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('check-catalog rejects a held row in the mirror without an upstream checkout', () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-holds-'));
+  try {
+    const dir = join(root, 'catalog');
+    cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
+    const id = CATALOGS.skills.items.find((item) => item.status === 'active').id;
+    writeFileSync(join(dir, 'app-holds.json'), JSON.stringify({ format: 1, held: [{ id, reason: 'Fixture' }] }));
+
+    const run = spawnSync(
+      process.execPath,
+      [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', dir],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+    );
+    assert.equal(run.status, 1, run.stderr);
+    const errors = JSON.parse(run.stdout).errors;
+    assert.ok(errors.some((error) => error.rule === 'mirror' && error.subject === `hold:${id}`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
