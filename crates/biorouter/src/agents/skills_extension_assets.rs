@@ -17,7 +17,7 @@ const SHIPPED: &[SkillAssets] = &[SkillAssets {
     bundle: None,
     assets: &[Asset {
         name: "references/supporting-files.md",
-        text: include_str!("develop-biorouter-skill/references/supporting-files.md"),
+        text: include_str!("builtin_skills/develop-biorouter-skill/references/supporting-files.md"),
     }],
 }];
 

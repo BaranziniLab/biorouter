@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-#[path = "builtin_skills/assets.rs"]
+#[path = "skills_extension_assets.rs"]
 mod builtin_skill_assets;
 
 pub static EXTENSION_NAME: &str = "skills";
