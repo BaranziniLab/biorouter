@@ -1,4 +1,7 @@
+use crate::agents::operation_outcome::{OperationOutcome, OperationStatus, OPERATION_META_KEY};
+use crate::conversation::message::{Message, MessageContent};
 use crate::session::{Session, SessionManager};
+use crate::tool_monitor::job_status::{self, JobActivity};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,6 +10,8 @@ const STATE_KEY: &str = "verification_receipts";
 const STATE_VERSION: &str = "v1";
 const MAX_RECEIPTS: usize = 32;
 const MAX_RECEIPT_BYTES: usize = 4 * 1024;
+pub(crate) const MAX_DECLARED_INPUTS: usize = 8;
+const MAX_INPUT_ID_BYTES: usize = 128;
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct SourceCall {
@@ -21,6 +26,122 @@ pub struct VerificationReceipt {
     pub check: String,
     pub passed: bool,
     pub source_calls: Vec<SourceCall>,
+    /// Earlier current-session calls whose relationship to the artifact was declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared_input_call_ids: Vec<String>,
+}
+
+pub(crate) fn validate_input_ids(ids: &[String]) -> Result<()> {
+    ensure!(
+        ids.len() <= MAX_DECLARED_INPUTS && ids.iter().all(|id| valid_input_id(id)),
+        "invalid declared input call IDs"
+    );
+    Ok(())
+}
+
+fn valid_input_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_INPUT_ID_BYTES
+        && !id.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
+/// Eligible references from one authorized, already-read transcript snapshot.
+pub(crate) fn eligible_input_ids(messages: &[Message]) -> Vec<String> {
+    use std::collections::HashMap;
+
+    let mut pairs = HashMap::new();
+    let mut ordered = Vec::new();
+    for content in messages.iter().flat_map(|message| &message.content) {
+        match content {
+            MessageContent::ToolRequest(req) => {
+                pairs
+                    .entry(req.id.as_str())
+                    .and_modify(|entry| *entry = None)
+                    .or_insert_with(|| req.tool_call.as_ref().ok());
+            }
+            MessageContent::ToolResponse(resp) => {
+                let request = pairs.insert(resp.id.as_str(), None).flatten();
+                if request
+                    .zip(resp.tool_result.as_ref().ok())
+                    .is_some_and(|(call, result)| is_completed_input(call.name.as_ref(), result))
+                {
+                    ordered.push(&resp.id);
+                }
+            }
+            _ => {}
+        }
+    }
+    // Only unambiguous request/response pairs can be declared.
+    let mut counts = HashMap::new();
+    for content in messages.iter().flat_map(|message| &message.content) {
+        match content {
+            MessageContent::ToolRequest(req) => *counts.entry(req.id.as_str()).or_insert(0) += 1,
+            MessageContent::ToolResponse(resp) => *counts.entry(resp.id.as_str()).or_insert(0) += 1,
+            _ => {}
+        }
+    }
+    ordered
+        .into_iter()
+        .rev()
+        .filter(|id| counts.get(id.as_str()) == Some(&2) && valid_input_id(id))
+        .take(MAX_DECLARED_INPUTS * 4)
+        .cloned()
+        .collect()
+}
+
+fn completed_operation(value: &Value) -> bool {
+    OperationOutcome::from_value(value).is_some_and(|operation| {
+        operation.status == OperationStatus::Completed && operation.error.is_none()
+    })
+}
+
+fn is_completed_input(tool: &str, result: &rmcp::model::CallToolResult) -> bool {
+    if result.is_error == Some(true)
+        || crate::guardrails::secret_output::redaction_of(result).is_some()
+        || matches!(
+            tool,
+            "workspace_read_panel"
+                | "workspace__workspace_read_panel"
+                | "workspace_capture_panel"
+                | "workspace__workspace_capture_panel"
+        )
+    {
+        return false;
+    }
+    let operation = result
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get(OPERATION_META_KEY));
+    let complete = match operation {
+        Some(value) => completed_operation(value),
+        None => {
+            job_status::activity_of_result(tool, result) == JobActivity::Unknown
+                && result
+                    .content
+                    .iter()
+                    .filter_map(|content| content.as_text())
+                    .all(|text| job_status::state_word_activity(&text.text) == JobActivity::Unknown)
+        }
+    };
+    if !complete {
+        return false;
+    }
+    if !crate::agents::code_execution_extension::is_execute_code_call(tool) {
+        return true;
+    }
+    result.meta.as_ref().is_some_and(|meta| {
+        meta.get("biorouter/tool-calls-dropped").is_none()
+            && meta
+                .get("biorouter/tool-calls")
+                .and_then(Value::as_array)
+                .is_some_and(|calls| {
+                    !calls.is_empty()
+                        && calls.iter().all(|call| {
+                            call.get("status").and_then(Value::as_str) == Some("ok")
+                                && call.get("operation").is_some_and(completed_operation)
+                        })
+                })
+    })
 }
 
 fn decode(value: Option<&Value>) -> Result<Vec<VerificationReceipt>> {
@@ -58,6 +179,9 @@ pub async fn record(
             }),
         "verification requires source call references"
     );
+    validate_input_ids(&receipt.declared_input_call_ids)?;
+    receipt.declared_input_call_ids.sort_unstable();
+    receipt.declared_input_call_ids.dedup();
     receipt.source_calls.sort_unstable();
     receipt.source_calls.dedup();
     ensure!(
@@ -75,8 +199,9 @@ pub async fn record(
                     && existing.source_calls == receipt.source_calls
             }) {
                 ensure!(
-                    existing.passed == receipt.passed,
-                    "source calls already have a different verdict for this check"
+                    existing.passed == receipt.passed
+                        && existing.declared_input_call_ids == receipt.declared_input_call_ids,
+                    "source calls already have different evidence for this check"
                 );
             } else {
                 receipts.push(receipt);
@@ -121,6 +246,81 @@ mod tests {
     use super::*;
     use crate::session::SessionType;
 
+    #[test]
+    fn declared_inputs_require_an_earlier_successful_completed_pair() {
+        let request = |id: &str| {
+            Message::assistant().with_tool_request(
+                id,
+                Ok(rmcp::model::CallToolRequestParams {
+                    task: None,
+                    name: "fixture__query".into(),
+                    arguments: None,
+                    meta: None,
+                }),
+            )
+        };
+        let mut running = rmcp::model::CallToolResult::success(vec![]);
+        running.meta = Some(rmcp::model::Meta(
+            [(
+                OPERATION_META_KEY.into(),
+                serde_json::json!({
+                    "version": 1, "id": "fixture-op", "status": "running"
+                }),
+            )]
+            .into_iter()
+            .collect(),
+        ));
+        let mut completed = running.clone();
+        completed.meta.as_mut().unwrap().insert(
+            OPERATION_META_KEY.into(),
+            serde_json::json!({
+                "version": 1, "id": "fixture-op", "status": "completed"
+            }),
+        );
+        let response = |id: &str, value| Message::user().with_tool_response(id, Ok(value));
+        let messages = vec![
+            request("running"),
+            response("running", running),
+            request("completed"),
+            response("completed", completed),
+            request("failed"),
+            response("failed", rmcp::model::CallToolResult::error(vec![])),
+            request("verify"),
+            request("late"),
+            response("late", rmcp::model::CallToolResult::success(vec![])),
+        ];
+        assert_eq!(eligible_input_ids(&messages[..7]), vec!["completed"]);
+        assert_eq!(eligible_input_ids(&messages), vec!["late", "completed"]);
+        let mut ambiguous = messages;
+        ambiguous.push(request("completed"));
+        assert_eq!(eligible_input_ids(&ambiguous), vec!["late"]);
+
+        let mut nested = rmcp::model::CallToolResult::success(vec![]);
+        let records = |entry| {
+            rmcp::model::Meta(
+                [("biorouter/tool-calls".into(), serde_json::json!([entry]))]
+                    .into_iter()
+                    .collect(),
+            )
+        };
+        nested.meta = Some(records(serde_json::json!({ "status": "ok" })));
+        assert!(!is_completed_input("code_execution__execute_code", &nested));
+        nested.meta = Some(records(serde_json::json!({
+            "status": "ok", "operation": { "version": 1, "id": "nested", "status": "completed" }
+        })));
+        assert!(is_completed_input("code_execution__execute_code", &nested));
+        for status in ["running", "queued", "failed", "cancelled", "completed"] {
+            let mut untyped = rmcp::model::CallToolResult::success(vec![]);
+            untyped.structured_content = Some(serde_json::json!({ "status": status }));
+            assert!(!is_completed_input("fixture__query", &untyped));
+        }
+        let untyped =
+            rmcp::model::CallToolResult::success(vec![rmcp::model::Content::text("running")]);
+        assert!(!is_completed_input("fixture__query", &untyped));
+        assert!(validate_input_ids(&["x".repeat(MAX_INPUT_ID_BYTES + 1)]).is_err());
+        assert!(validate_input_ids(&vec!["x".into(); MAX_DECLARED_INPUTS + 1]).is_err());
+    }
+
     #[tokio::test]
     async fn verification_receipts_survive_session_reload_and_match_exact_revision() {
         let temp = tempfile::tempdir().unwrap();
@@ -144,6 +344,7 @@ mod tests {
                 session_id: id.to_owned(),
                 call_id: "call-1".into(),
             }],
+            declared_input_call_ids: Vec::new(),
         };
 
         assert!(record(&manager, id, incarnation, receipt.clone())

@@ -158,10 +158,10 @@ const RENDERED_HTML_OBSERVATION: &str = "rendered_html_guest_observed";
 const HTML_CAPTURE_FOR_REVIEW: &str = "html_screenshot_captured_for_review";
 const HTML_CAPTURE_RECEIPT_NOTE: &str =
     "The harness captured a screenshot for review at the exact HTML file revision shown. \
-     The receipt contains no visual correctness verdict or raw-data lineage.";
+     Visual correctness and input derivation remain unverified.";
 const RENDERED_HTML_RECEIPT_NOTE: &str =
     "The harness recorded guest-reported rendered text and layout for the exact file revision shown. \
-     The receipt contains no independent visual QA or input lineage.";
+     Independent visual QA and input derivation remain unverified.";
 
 tokio::task_local! {
     pub(super) static PANEL_TRANSCRIPT_CALL: SourceCall;
@@ -288,7 +288,7 @@ fn html_receipt_readiness(
         }
     };
     format!(
-        "HTML preview receipts for the current file: guest-reported rendered text and layout {}; screenshot captured for review {}. These receipts establish neither visual correctness nor raw-data lineage.",
+        "HTML preview receipts for the current file: guest-reported rendered text and layout {}; screenshot captured for review {}. Visual correctness and input derivation remain unverified.",
         state(RENDERED_HTML_OBSERVATION),
         state(HTML_CAPTURE_FOR_REVIEW),
     )
@@ -565,6 +565,10 @@ struct WorkspaceReadParams {
     /// which mechanism carries it at which size.
     #[serde(skip_serializing_if = "Option::is_none")]
     max_chars: Option<usize>,
+    /// Return an input snapshot for declared HTML lineage with the fully inline
+    /// tool_calls view of this chat. Narrow the range if the view is clipped.
+    #[serde(default)]
+    include_input_snapshot: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -1129,6 +1133,19 @@ struct WorkspacePanelParams {
     /// preview. Default false. Use separately from capture.
     #[serde(default)]
     rendered: bool,
+    /// Declare up to 8 tool call IDs actually used as inputs for this HTML
+    /// revision. Use IDs and the snapshot token returned by an authorized,
+    /// earlier workspace_read_conversation tool_calls read of this chat with
+    /// include_input_snapshot set to true.
+    /// Asynchronous inputs require typed completion. Use workspace_read_panel
+    /// with rendered or capture on this chat's panel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    declared_input_call_ids: Vec<String>,
+    /// The input_snapshot token returned alongside eligible call IDs in the
+    /// existing tool_calls view. The latest eight snapshots are retained.
+    /// Request a fresh snapshot after eviction or reconnecting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    input_snapshot: Option<uuid::Uuid>,
 }
 
 const PANEL_CAPTURE_MAX_BYTES: u64 = 16 * 1024 * 1024;
@@ -1410,15 +1427,10 @@ fn compact_summary_section(text: String, label: &str) -> String {
     format!("{head}{notice}{tail}")
 }
 
-fn read_conversation_body(
-    caller_session_id: &str,
+fn conversation_range<'a>(
     args: &WorkspaceReadParams,
-    view: &str,
-    session: &crate::session::session_manager::Session,
-    messages: &[crate::conversation::message::Message],
-) -> Result<ConversationProjection, String> {
-    // BR-45 range: slice from the named msg_uid (message ids ARE the durable
-    // uids — #41 add_message_adopting_uid), then apply `last` as a tail.
+    messages: &'a [crate::conversation::message::Message],
+) -> Result<&'a [crate::conversation::message::Message], String> {
     let from_start = match &args.from_msg_uid {
         Some(uid) => messages
             .iter()
@@ -1431,8 +1443,19 @@ fn read_conversation_body(
         Some(n) if n < ranged.len() => messages.len() - n,
         _ => from_start,
     };
-    let tail = &messages[tail_start..];
+    Ok(&messages[tail_start..])
+}
 
+fn read_conversation_body(
+    caller_session_id: &str,
+    args: &WorkspaceReadParams,
+    view: &str,
+    session: &crate::session::session_manager::Session,
+    messages: &[crate::conversation::message::Message],
+) -> Result<ConversationProjection, String> {
+    // BR-45 range: slice from the named msg_uid (message ids ARE the durable
+    // uids — #41 add_message_adopting_uid), then apply `last` as a tail.
+    let tail = conversation_range(args, messages)?;
     let projected = match view {
         "tool_calls" => ConversationProjection {
             body: project_tool_calls(tail),
@@ -1937,8 +1960,27 @@ const RETIRED_TOOL_NAMES: &[&str] = &[
     "workspace_capture_panel",
 ];
 
+const RECENT_INPUT_SNAPSHOTS: usize = 8;
+
+struct InputSnapshot {
+    token: uuid::Uuid,
+    session_id: String,
+    incarnation: i64,
+    ids: Vec<String>,
+}
+
+impl InputSnapshot {
+    fn allows(&self, caller: &str, incarnation: i64, token: uuid::Uuid, ids: &[String]) -> bool {
+        self.token == token
+            && self.session_id == caller
+            && self.incarnation == incarnation
+            && ids.iter().all(|id| self.ids.contains(id))
+    }
+}
+
 pub struct WorkspaceClient {
     info: InitializeResult,
+    input_snapshots: std::sync::Mutex<std::collections::VecDeque<InputSnapshot>>,
     pub(crate) context: PlatformExtensionContext,
     /// Answers a phase gate's questions. The process's service in production.
     decision_service: &'static crate::decision::DecisionService,
@@ -1974,6 +2016,7 @@ impl WorkspaceClient {
         };
         Ok(Self {
             info,
+            input_snapshots: std::sync::Mutex::new(std::collections::VecDeque::new()),
             context,
             decision_service: crate::decision::global(),
             #[cfg(test)]
@@ -2655,6 +2698,19 @@ impl WorkspaceClient {
         }
         self.refuse_unless_visible(cap, &args.session_id).await?;
 
+        let incarnation = if args.include_input_snapshot
+            && view == "tool_calls"
+            && caller_session_id == args.session_id
+        {
+            self.context
+                .session_manager
+                .session_incarnation(caller_session_id)
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let session = self
             .context
             .session_manager
@@ -2690,7 +2746,7 @@ impl WorkspaceClient {
         let projection =
             read_conversation_body(caller_session_id, &args, view, &session, &messages)?;
         let (body, body_fully_returned) = clip_read_conversation_body(projection.body, max_chars);
-        let rendered = format!(
+        let mut rendered = format!(
             "Session {} ({}, {:?})\n\n{}",
             session.id, session.name, session.session_type, body
         );
@@ -2706,7 +2762,56 @@ impl WorkspaceClient {
                 }
             }
         }
+        if let Some(incarnation) = incarnation.filter(|_| body_fully_returned) {
+            let tail = conversation_range(&args, &messages)?;
+            self.append_input_snapshot(&mut rendered, session.id, incarnation, tail)
+                .await;
+        }
         Ok(vec![Content::text(rendered)])
+    }
+
+    async fn append_input_snapshot(
+        &self,
+        rendered: &mut String,
+        session_id: String,
+        incarnation: i64,
+        messages: &[crate::conversation::message::Message],
+    ) {
+        let ids = completion_evidence::eligible_input_ids(messages);
+        if ids.is_empty() {
+            return;
+        }
+        // A caller can present this token only after obtaining the prior
+        // authorized view. The panel dispatch never reads transcript history.
+        let snapshot = InputSnapshot {
+            token: uuid::Uuid::new_v4(),
+            session_id,
+            incarnation,
+            ids,
+        };
+        let with_snapshot = format!(
+            "{rendered}\n\nDeclared HTML inputs available from this read: {}",
+            json!({
+                "input_snapshot": snapshot.token,
+                "eligible_input_call_ids": snapshot.ids,
+            })
+        );
+        if crate::agents::large_response_handler::text_will_remain_inline_for_tool(
+            &with_snapshot,
+            "workspace__workspace_read_conversation",
+        )
+        .await
+        {
+            let mut snapshots = self
+                .input_snapshots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            snapshots.push_back(snapshot);
+            if snapshots.len() > RECENT_INPUT_SNAPSHOTS {
+                snapshots.pop_front();
+            }
+            *rendered = with_snapshot;
+        }
     }
 
     /// PER-CALLER-SESSION cap on concurrently injected detached turns (§5
@@ -2814,29 +2919,24 @@ impl WorkspaceClient {
         }
         let session_id = args
             .session_id
+            .clone()
             .unwrap_or_else(|| caller_session_id.to_string());
 
         // Same gate, and deliberately BEFORE reaching the GUI: resolving what
         // is on a private session's screen must not itself be the way to see it.
         self.refuse_unless_visible(cap, &session_id).await?;
 
-        let observation_call = if args.rendered || capture {
-            PANEL_TRANSCRIPT_CALL
-                .try_with(|call| call.clone())
-                .ok()
-                .filter(|call| call.session_id == caller_session_id && !call.call_id.is_empty())
-        } else {
-            None
-        };
-        let incarnation = if observation_call.is_some() {
-            self.context
-                .session_manager
-                .session_incarnation(caller_session_id)
-                .await
-                .map_err(|_| "could not verify the observing session")?
-        } else {
-            None
-        };
+        if tool != "workspace_read_panel" && !args.declared_input_call_ids.is_empty() {
+            return Err("declare inputs with workspace_read_panel and capture: true".into());
+        }
+        let (observation_call, incarnation) = self
+            .panel_receipt_context(
+                caller_session_id,
+                &session_id,
+                args.rendered || capture,
+                &args,
+            )
+            .await?;
 
         let mut frame = serde_json::json!({
             "type": "workspace",
@@ -2880,6 +2980,10 @@ impl WorkspaceClient {
             None
         };
 
+        let declared = !args.declared_input_call_ids.is_empty();
+        if declared && evidence.is_none() {
+            return Err("declared inputs require a verified HTML preview revision".into());
+        }
         let mut receipt_note = None;
         if let (Some(call), Some(incarnation), Some(((artifact, revision), check, note))) =
             (observation_call, incarnation, evidence)
@@ -2894,6 +2998,7 @@ impl WorkspaceClient {
                     check: check.into(),
                     passed: true,
                     source_calls: vec![call],
+                    declared_input_call_ids: args.declared_input_call_ids,
                 },
             )
             .await
@@ -2907,10 +3012,68 @@ impl WorkspaceClient {
         if let Some(note) = receipt_note {
             metadata.push('\n');
             metadata.push_str(note);
+            if declared {
+                metadata.push_str(
+                    "\nEarlier tool calls were recorded as declared inputs for this revision.",
+                );
+            }
         }
         let mut content = vec![Content::text(metadata)];
         content.extend(image);
         Ok(content)
+    }
+
+    async fn panel_receipt_context(
+        &self,
+        caller: &str,
+        target: &str,
+        observation: bool,
+        args: &WorkspacePanelParams,
+    ) -> Result<(Option<SourceCall>, Option<i64>), String> {
+        let call = if observation {
+            PANEL_TRANSCRIPT_CALL
+                .try_with(Clone::clone)
+                .ok()
+                .filter(|call| call.session_id == caller && !call.call_id.is_empty())
+        } else {
+            None
+        };
+        let manager = &self.context.session_manager;
+        let incarnation = if call.is_some() {
+            manager
+                .session_incarnation(caller)
+                .await
+                .map_err(|_| "could not verify the observing session")?
+        } else {
+            None
+        };
+        let declared = &args.declared_input_call_ids;
+        if !declared.is_empty() {
+            let denied = || {
+                "use the eligible IDs and input snapshot from an earlier tool_calls read of this chat".to_string()
+            };
+            completion_evidence::validate_input_ids(declared).map_err(|_| denied())?;
+            let Some(((incarnation, token), verifier)) = incarnation
+                .zip(args.input_snapshot)
+                .zip(call.as_ref())
+                .filter(|_| caller == target)
+            else {
+                return Err(denied());
+            };
+            if declared.contains(&verifier.call_id) {
+                return Err(denied());
+            }
+            let allowed = self
+                .input_snapshots
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|snapshot| snapshot.allows(caller, incarnation, token, declared));
+            if !allowed {
+                return Err(denied());
+            }
+        }
+        Ok((call, incarnation))
     }
 
     async fn verify_panel_reply(
@@ -12494,6 +12657,30 @@ pub(crate) mod tests {
             .install();
         let cap =
             crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Public, true);
+        let manager = &c.context.session_manager;
+        manager
+            .add_message(
+                &session_id,
+                &crate::conversation::message::Message::assistant().with_tool_request(
+                    "input-query",
+                    Ok(rmcp::model::CallToolRequestParams {
+                        task: None,
+                        name: "fixture__query".into(),
+                        arguments: None,
+                        meta: None,
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        manager
+            .add_message(
+                &session_id,
+                &crate::conversation::message::Message::user()
+                    .with_tool_response("input-query", Ok(CallToolResult::success(vec![]))),
+            )
+            .await
+            .unwrap();
         let arguments = || {
             JsonObject::from_iter([
                 ("rendered".into(), serde_json::json!(true)),
@@ -12514,8 +12701,126 @@ pub(crate) mod tests {
             .scope(call.clone(), read())
             .await
             .is_err());
+        let history_args = || {
+            Some(JsonObject::from_iter([
+                ("session_id".into(), json!(session_id)),
+                ("view".into(), json!("tool_calls")),
+                ("include_input_snapshot".into(), json!(true)),
+            ]))
+        };
+        assert!(c
+            .handle_read_conversation(&session_id, cap, true, history_args())
+            .await
+            .is_err());
+        assert!(c.input_snapshots.lock().unwrap().is_empty());
+        let history = c
+            .handle_read_conversation(&session_id, cap, false, history_args())
+            .await
+            .unwrap();
+        let returned_token = |history: &[Content]| {
+            let (_, snapshot) = history[0]
+                .as_text()
+                .unwrap()
+                .text
+                .rsplit_once("Declared HTML inputs available from this read: ")
+                .unwrap();
+            serde_json::from_str::<serde_json::Value>(snapshot).unwrap()["input_snapshot"]
+                .as_str()
+                .unwrap()
+                .parse::<uuid::Uuid>()
+                .unwrap()
+        };
+        let token = returned_token(&history);
+        // The durable transcript can advance after the authorized snapshot.
+        manager
+            .add_message(
+                &session_id,
+                &crate::conversation::message::Message::assistant().with_tool_request(
+                    "concurrent",
+                    Ok(rmcp::model::CallToolRequestParams {
+                        task: None,
+                        name: "fixture__query".into(),
+                        arguments: None,
+                        meta: None,
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        manager
+            .add_message(
+                &session_id,
+                &crate::conversation::message::Message::user()
+                    .with_tool_response("concurrent", Ok(CallToolResult::success(vec![]))),
+            )
+            .await
+            .unwrap();
+        let mut unknown_error = None;
+        for id in ["concurrent", "unknown"] {
+            let mut attempted = arguments();
+            attempted.insert("input_snapshot".into(), json!(token));
+            attempted.insert("declared_input_call_ids".into(), json!([id]));
+            let error = PANEL_TRANSCRIPT_CALL
+                .scope(
+                    call.clone(),
+                    c.handle_panel("workspace_read_panel", &session_id, cap, Some(attempted)),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                unknown_error.get_or_insert_with(|| error.clone()).as_str(),
+                error.as_str()
+            );
+        }
+        let mut second_history_args = history_args().unwrap();
+        second_history_args.insert("last".into(), json!(2));
+        let second_history = c
+            .handle_read_conversation(&session_id, cap, false, Some(second_history_args))
+            .await
+            .unwrap();
+        let second_token = returned_token(&second_history);
+        assert_ne!(token, second_token);
+        let first = (token, "input-query");
+        let second = (second_token, "concurrent");
+        for order in [[first, second], [second, first]] {
+            for (snapshot, id) in order {
+                let args: WorkspacePanelParams = serde_json::from_value(json!({
+                    "rendered": true,
+                    "input_snapshot": snapshot,
+                    "declared_input_call_ids": [id],
+                }))
+                .unwrap();
+                let context = PANEL_TRANSCRIPT_CALL
+                    .scope(
+                        call.clone(),
+                        c.panel_receipt_context(&session_id, &session_id, true, &args),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(context.0.as_ref(), Some(&call));
+            }
+        }
+        let mismatched = serde_json::from_value(json!({
+            "rendered": true,
+            "input_snapshot": second_token,
+            "declared_input_call_ids": ["input-query"],
+        }))
+        .unwrap();
+        assert!(PANEL_TRANSCRIPT_CALL
+            .scope(
+                call.clone(),
+                c.panel_receipt_context(&session_id, &session_id, true, &mismatched),
+            )
+            .await
+            .is_err());
+        let mut declared = arguments();
+        declared.insert("declared_input_call_ids".into(), json!(["input-query"]));
+        declared.insert("input_snapshot".into(), json!(token));
         let result = PANEL_TRANSCRIPT_CALL
-            .scope(call.clone(), read())
+            .scope(
+                call.clone(),
+                c.handle_panel("workspace_read_panel", &session_id, cap, Some(declared)),
+            )
             .await
             .unwrap();
         assert!(result[0]
@@ -12534,6 +12839,7 @@ pub(crate) mod tests {
                 check: RENDERED_HTML_OBSERVATION.into(),
                 passed: true,
                 source_calls: vec![call],
+                declared_input_call_ids: vec!["input-query".into()],
             }]
         );
         assert!(
