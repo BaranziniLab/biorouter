@@ -1221,7 +1221,7 @@
       "manifest_name": "bioroffice",
       "repository": "BaranziniLab/biorouter-office",
       "group": "tools",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "status": "active",
       "aliases": [],
       "job": "office.cli-document-editing",
@@ -1278,9 +1278,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v1.2.0",
+        "tag": "v1.2.1",
         "asset": "bioroffice.brxt",
-        "sha256": "811e06d1136b12e42d9a644142c69f9cfa412dbf7a6d07cdc5390b3f78854c14"
+        "sha256": "c96d8f43687cf01331a662ed9d55dba91d84fdf5c9f94b5ebe0869ea768fc723"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1358,6 +1358,13 @@
           "version": "1.2.0",
           "date": "2026-12-03",
           "note": "Revised the Word, Excel and PowerPoint guides for local review and approved edits, added the Word Forms guide and documented the pinned OfficeCLI sources.",
+          "origin": "third-party",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.2.1",
+          "date": "2026-12-03",
+          "note": "Standardized the Baranzini Lab credit in the repository and bundled README and NOTICE.",
           "origin": "third-party",
           "licence": "Apache-2.0"
         }
