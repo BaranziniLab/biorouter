@@ -2214,6 +2214,15 @@ const REGISTRY: &[Guard] = &[
         status: Status::Wired,
         sites: &[
             Site {
+                file: "crates/biorouter/src/agents/code_execution_extension/watch/durable.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Cold watch restore checks the exact saved supplier configuration and \
+                       the current matching operator entry before opening an extension, \
+                       with no saved grant or proof override. A live watch uses its existing \
+                       extension and the ordinary dispatch gates",
+            },
+            Site {
                 file: "crates/biorouter/src/agents/extension_manager_extension.rs",
                 counts: c(2, 0, 0),
                 kind: SiteKind::Guard,

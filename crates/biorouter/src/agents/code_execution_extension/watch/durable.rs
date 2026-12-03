@@ -775,20 +775,12 @@ async fn continue_chat(
         .as_ref()
         .and_then(|m| m.id.as_deref())
         .unwrap_or(&record.id);
-    let mut text = format!(
+    let text = format!(
         "Job observation {} ended with outcome {}. Transcript notice ID: {}.",
         record.id,
         outcome.label(),
         evidence,
     );
-    if let TerminalOutcome::Matched(value) = outcome {
-        text.push_str("\nMatched status data: ");
-        text.push_str(&safe_text(value));
-    }
-    if !record.observation.note.is_empty() {
-        text.push_str("\nOriginal watch note: ");
-        text.push_str(&safe_text(&record.observation.note));
-    }
     for attempt in 0..WAKE_ATTEMPTS {
         if attempt > 0 {
             tokio::select! {
@@ -906,9 +898,7 @@ pub async fn restore_watch_agent(
         .await
         .ok()?;
     let capability = CallCapability::sample(&agent.provider).await;
-    let classification = crate::privacy::resolve_extension(module, Some(&extension));
-    if (capability.restricts_private_data() && classification.tier.is_private())
-        || manager.session_incarnation(session_id).await.ok()? != Some(incarnation)
+    if manager.session_incarnation(session_id).await.ok()? != Some(incarnation)
         || agent
             .hooks_manager
             .has_session_hooks(session_id, HookEvent::PreToolUse)
@@ -924,8 +914,83 @@ pub async fn restore_watch_agent(
         .extension_manager
         .set_working_dir(session.working_dir)
         .await;
-    agent.add_extension(extension).await.ok()?;
+    open_saved_watch_supplier(
+        &agent,
+        capability,
+        module,
+        extension,
+        tool == TRANSFER_STATUS,
+    )
+    .await?;
     Some(agent)
+}
+
+async fn open_saved_watch_supplier(
+    agent: &Agent,
+    capability: CallCapability,
+    module: &str,
+    extension: crate::agents::ExtensionConfig,
+    builtin_transfer: bool,
+) -> Option<()> {
+    let name = extension.name();
+    let stored_switch = crate::config::extensions::stored_install_switch(&name).ok()?;
+    let entry = cold_watch_entry(
+        extension,
+        crate::config::get_extension_entry_by_name(&name),
+        stored_switch,
+        builtin_transfer,
+    )?;
+    open_cold_watch_supplier(
+        capability,
+        module,
+        entry,
+        stored_switch.is_some(),
+        |config| async move { agent.add_extension(config).await.ok() },
+    )
+    .await
+}
+
+fn cold_watch_entry(
+    config: crate::agents::ExtensionConfig,
+    current: Option<crate::config::ExtensionEntry>,
+    stored_switch: Option<bool>,
+    builtin_transfer: bool,
+) -> Option<crate::config::ExtensionEntry> {
+    match current {
+        Some(entry) if entry.config == config && entry.enabled && stored_switch != Some(false) => {
+            Some(entry)
+        }
+        None if builtin_transfer && stored_switch.is_none() => {
+            Some(crate::config::ExtensionEntry {
+                enabled: true,
+                config,
+            })
+        }
+        _ => None,
+    }
+}
+
+async fn open_cold_watch_supplier<F>(
+    capability: CallCapability,
+    module: &str,
+    entry: crate::config::ExtensionEntry,
+    persisted: bool,
+    open: impl FnOnce(crate::agents::ExtensionConfig) -> F,
+) -> Option<()>
+where
+    F: Future<Output = Option<()>>,
+{
+    if crate::privacy::refusal::extension_enable_refusal(
+        capability,
+        module,
+        Some(&entry),
+        persisted,
+    )
+    .is_some()
+    {
+        return None;
+    }
+    open(entry.config).await
 }
 
 async fn authorize_poll(
@@ -1513,7 +1578,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn terminal_steer_carries_bounded_match_note_and_evidence() {
+    async fn automatic_continuation_carries_metadata_and_keeps_payload_in_notice() {
         let dir = tempfile::tempdir().unwrap();
         let manager = SessionManager::new(dir.path().to_path_buf());
         let mut record = fixture(&manager).await;
@@ -1540,30 +1605,43 @@ mod tests {
             &mut record,
             reading(json!({"state": value}), JobActivity::Active),
         );
-        record.incarnation = 7;
-        record.observation.note = "Invented watch note.".into();
-        let evidence = record
-            .observation
-            .pending
-            .as_ref()
-            .unwrap()
-            .id
-            .clone()
-            .unwrap();
-        let outcome = record.observation.outcome.as_ref().unwrap();
         assert_eq!(
-            outcome,
-            &TerminalOutcome::Matched("[matched value exceeds display limit]".into())
+            record.observation.outcome,
+            Some(TerminalOutcome::Matched(
+                "[matched value exceeds display limit]".into()
+            ))
         );
-        let host = super::super::watch_tests::FakeHost::default();
-        host.set_turn_state(true, 0);
-        continue_chat(&host, &record, outcome, &CancellationToken::new()).await;
-        let actions = host.actions();
-        assert_eq!(actions.len(), 1);
-        assert!(actions[0].starts_with("steer: "));
-        assert!(actions[0].contains("display limit"));
-        assert!(actions[0].contains("Invented watch note"));
-        assert!(actions[0].contains(&evidence));
+
+        record.incarnation = 7;
+        assert_eq!(
+            record.observation.outcome.as_ref(),
+            Some(&TerminalOutcome::Matched(
+                "[matched value exceeds display limit]".into()
+            ))
+        );
+        record.observation.note = "invented watch note".into();
+        record.finish(TerminalOutcome::Matched("invented matched value".into()));
+        let notice = record.observation.pending.as_ref().unwrap();
+        let evidence = notice.id.as_deref().unwrap();
+        assert!(notice.is_user_visible());
+        assert!(!notice.is_agent_visible());
+        let [MessageContent::SystemNotification(notification)] = notice.content.as_slice() else {
+            panic!("expected one durable watch notice");
+        };
+        for excluded in ["invented matched value", "invented watch note"] {
+            assert!(notification.msg.contains(excluded));
+        }
+
+        let outcome = record.observation.outcome.as_ref().unwrap();
+        for (active, prefix) in [(true, "steer: "), (false, "turn: ")] {
+            let host = super::super::watch_tests::FakeHost::default();
+            host.set_turn_state(active, 0);
+            continue_chat(&host, &record, outcome, &CancellationToken::new()).await;
+            assert_eq!(host.actions(), [format!(
+                "{prefix}Job observation {} ended with outcome matched. Transcript notice ID: {evidence}.",
+                record.id,
+            )]);
+        }
     }
 
     #[tokio::test]
@@ -1630,5 +1708,121 @@ mod tests {
             .unwrap();
             assert!(job_reference(&plan).is_none());
         }
+    }
+    #[tokio::test]
+    async fn cold_watch_enable_policy_refuses_before_opening_supplier() {
+        use crate::config::ExtensionEntry;
+        use crate::privacy::affiliation::{InstitutionId, ModelAffiliation};
+        use crate::privacy::ProviderTier;
+        use std::cell::Cell;
+
+        let config = |name: &str| -> crate::agents::ExtensionConfig {
+            serde_json::from_value(json!({
+                "type": "streamable_http",
+                "name": name,
+                "uri": "https://fixture.invalid/mcp"
+            }))
+            .unwrap()
+        };
+        let private = config("ucsfomopagent");
+        let public = config("fixture");
+        let same = |config, enabled| ExtensionEntry { config, enabled };
+        let stanford = CallCapability::for_test_affiliated(
+            ProviderTier::Private,
+            true,
+            Some(ModelAffiliation::institution(InstitutionId::new(
+                "stanford",
+            ))),
+        );
+        let opened = Cell::new(0);
+        for (cap, module, entry) in [
+            (
+                CallCapability::for_test_restricted(),
+                "ucsfomopagent",
+                same(private.clone(), true),
+            ),
+            (stanford, "ucsfomopagent", same(private, true)),
+            (
+                CallCapability::for_test(ProviderTier::Public, false),
+                "fixture",
+                same(public.clone(), false),
+            ),
+        ] {
+            let expected = entry.config.clone();
+            let stored_switch = Some(entry.enabled);
+            let selected = cold_watch_entry(expected, Some(entry.clone()), stored_switch, false);
+            let entry = if entry.enabled {
+                selected.expect("an exact enabled configuration reaches the privacy gate")
+            } else {
+                assert!(
+                    selected.is_none(),
+                    "a disabled current entry cannot be selected"
+                );
+                entry
+            };
+            assert_eq!(
+                open_cold_watch_supplier(cap, module, entry, true, |_| {
+                    opened.set(opened.get() + 1);
+                    std::future::ready(Some(()))
+                })
+                .await,
+                None
+            );
+        }
+        assert_eq!(opened.get(), 0);
+        assert!(cold_watch_entry(
+            public,
+            Some(same(config("different"), true)),
+            Some(true),
+            false
+        )
+        .is_none());
+
+        assert!(cold_watch_entry(config("fixture"), None, None, false).is_none());
+        assert!(cold_watch_entry(
+            config("fixture"),
+            Some(same(config("fixture"), true)),
+            Some(false),
+            false,
+        )
+        .is_none());
+
+        let builtin = crate::agents::ExtensionConfig::Platform {
+            name: "code_execution".into(),
+            description: "Fixture built-in".into(),
+            bundled: Some(true),
+            available_tools: vec![],
+        };
+        assert!(cold_watch_entry(
+            builtin.clone(),
+            Some(same(config("other"), true)),
+            None,
+            true,
+        )
+        .is_none());
+        assert!(cold_watch_entry(
+            builtin.clone(),
+            Some(same(builtin.clone(), false)),
+            None,
+            true,
+        )
+        .is_none());
+        let entry = cold_watch_entry(builtin.clone(), None, None, true).unwrap();
+        assert_eq!(
+            open_cold_watch_supplier(
+                CallCapability::for_test_restricted(),
+                "code_execution",
+                entry,
+                false,
+                |selected| {
+                    assert_eq!(selected, builtin);
+                    opened.set(opened.get() + 1);
+                    std::future::ready(Some(()))
+                },
+            )
+            .await,
+            Some(())
+        );
+        assert_eq!(opened.get(), 1);
     }
 }
