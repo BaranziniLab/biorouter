@@ -11106,6 +11106,153 @@ impl Agent {
         cancellation_token: Option<CancellationToken>,
         session: &Session,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
+        match self.take_background_option(&mut tool_call, session).await {
+            Ok(false) => {
+                return self
+                    .prepare_tool_call(tool_call, request_id, cancellation_token, session, None)
+                    .await;
+            }
+            Err(error) => return (request_id, Err(error)),
+            Ok(true) => {}
+        }
+        let name = tool_call.name.to_string();
+        let Ok(Some(incarnation)) = self
+            .config
+            .session_manager
+            .session_incarnation(&session.id)
+            .await
+        else {
+            return (
+                request_id,
+                Err(ErrorData::new(
+                    ErrorCode::INVALID_REQUEST,
+                    "Session is unavailable",
+                    None,
+                )),
+            );
+        };
+        let capability = self.call_capability(&session.id).await;
+        let turn = cancellation_token.unwrap_or_default();
+        let job = CancellationToken::new();
+        let (request_id, admitted) = tokio::select! {
+            biased;
+            () = turn.cancelled() => {
+                job.cancel();
+                return (request_id, Err(ErrorData::new(
+                    ErrorCode::INVALID_REQUEST, "Turn stopped before the background job started", None,
+                )));
+            }
+            prepared = self.prepare_tool_call(tool_call, request_id.clone(), Some(job.clone()), session, Some(capability)) => prepared,
+        };
+        let admitted = match admitted {
+            Ok(call) => call,
+            Err(error) => return (request_id, Err(error)),
+        };
+        let started = super::background_tool_job::submit(
+            Arc::clone(&self.config.session_manager),
+            super::background_tool_job::JobRequest {
+                session_id: &session.id,
+                incarnation,
+                request_id: &request_id,
+                tool_name: &name,
+                capability,
+            },
+            admitted,
+            job,
+        )
+        .await
+        .map(|receipt| ToolCallResult::from(Ok(receipt)))
+        .map_err(|error| ErrorData::new(ErrorCode::INTERNAL_ERROR, error.to_string(), None));
+        (request_id, started)
+    }
+
+    async fn take_background_option(
+        &self,
+        tool_call: &mut CallToolRequestParams,
+        session: &Session,
+    ) -> Result<bool, ErrorData> {
+        use super::reply_parts::{can_request_background, BACKGROUND_FIELD};
+
+        let has_option = tool_call
+            .arguments
+            .as_ref()
+            .is_some_and(|args| args.contains_key(BACKGROUND_FIELD));
+        if !has_option || !can_request_background(&tool_call.name) {
+            return Ok(false);
+        }
+
+        let qualified = if tool_call.name == "execute_code" {
+            "code_execution__execute_code"
+        } else {
+            tool_call.name.as_ref()
+        };
+        let (namespace, _) = qualified.split_once("__").expect("qualified tool");
+        let tools = self.list_tools(&session.id, Some(namespace.into())).await;
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == qualified)
+            .ok_or_else(|| {
+                ErrorData::new(ErrorCode::RESOURCE_NOT_FOUND, "Tool is unavailable", None)
+            })?;
+        if tool
+            .input_schema
+            .get("properties")
+            .and_then(|properties| properties.get(BACKGROUND_FIELD))
+            .is_some()
+        {
+            return Ok(false);
+        }
+
+        let background = tool_call
+            .arguments
+            .as_mut()
+            .and_then(|args| args.remove(BACKGROUND_FIELD))
+            .and_then(|value| value.as_bool());
+        if background == Some(false) {
+            return Ok(false);
+        }
+        if background != Some(true)
+            || crate::workspace_services::get().is_none()
+            || self.is_frontend_tool(&tool_call.name).await
+            || !self
+                .extension_manager
+                .is_extension_tool_available("code_execution", "tool_job")
+                .await
+        {
+            return Err(ErrorData::new(
+                ErrorCode::INVALID_REQUEST,
+                "This tool call cannot be started in the background",
+                None,
+            ));
+        }
+
+        for event in [
+            crate::hooks::HookEvent::PostToolUse,
+            crate::hooks::HookEvent::PostToolUseFailure,
+        ] {
+            if self
+                .hooks_manager
+                .has_hooks(event, Some(tool_call.name.as_ref()), &session.working_dir)
+                .await
+            {
+                return Err(ErrorData::new(
+                    ErrorCode::INVALID_REQUEST,
+                    "This tool needs to run in the current turn so its post-use hook sees the result",
+                    None,
+                ));
+            }
+        }
+        Ok(true)
+    }
+
+    async fn prepare_tool_call(
+        &self,
+        mut tool_call: CallToolRequestParams,
+        request_id: String,
+        cancellation_token: Option<CancellationToken>,
+        session: &Session,
+        capability: Option<crate::privacy::CallCapability>,
+    ) -> (String, Result<ToolCallResult, ErrorData>) {
         // The checklist sidecar: the workhorse tools' schemas carry an optional
         // `todo` field (`reply_parts::add_todo_sidecar`), so a checklist update
         // rides on a call the model makes anyway instead of costing a request
@@ -11149,6 +11296,7 @@ impl Agent {
             request_id,
             cancellation_token,
             session,
+            capability,
         ))
         .await;
         let Some(sidecar) = sidecar else {
@@ -11210,6 +11358,7 @@ impl Agent {
         request_id: String,
         cancellation_token: Option<CancellationToken>,
         session: &Session,
+        capability: Option<crate::privacy::CallCapability>,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
         // J-P03: a preset child's fixed tools, asked before every branch below,
         // because the platform tools have no other roster check: a roster is
@@ -11568,7 +11717,10 @@ impl Agent {
             // than the capability the turn started with: the turn still sends
             // this call's result to the model it pinned, so a switch to a more
             // private model applies at the next turn.
-            let cap = self.call_capability(&session.id).await;
+            let cap = match capability {
+                Some(capability) => capability,
+                None => self.call_capability(&session.id).await,
+            };
 
             // Clone the result to ensure no references to extension_manager are returned
             let result = self

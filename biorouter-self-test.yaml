@@ -1125,7 +1125,14 @@ prompt: |
      separate run, end observation and verify the job is still running. Then explicitly
      authorize provider cancellation and verify cancelled status without automatic
      replay of start or cancel. Report missing capabilities as NOT OBSERVABLE.
-  5. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
+  5. With an isolated desktop fixture, call one synthetic tool that returns only its final
+     result with `_biorouter_background: true`. Require an operation ID and one source
+     invocation. Send an independent same-chat request while the job is active. Check
+     status, read the completed result, and exercise failure, cancellation, and interruption
+     on daemon restart without replay using separate jobs. Repeat the nonblocking case
+     with a long Code Execution script. Verify that a nested call still asks for any
+     required approval. Missing fixtures must be reported as NOT OBSERVABLE.
+  6. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
      below {{ workspace_dir }}. Missing fixtures or skipped executions are not passes.
      Run sequentially with other builds and tests to respect the resource budget.
   {% endif %}

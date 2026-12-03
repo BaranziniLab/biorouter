@@ -199,6 +199,12 @@ pub fn install_workspace_services(state: Arc<AppState>) {
 
 pub async fn restore_job_watches(state: Arc<AppState>) {
     let manager = Arc::new(biorouter::session::SessionManager::instance());
+    if biorouter::agents::reconcile_background_tool_jobs(&manager)
+        .await
+        .is_err()
+    {
+        tracing::warn!("Could not reconcile interrupted background tool jobs");
+    }
     let loader: biorouter::agents::WatchAgentLoader = Arc::new({
         let manager = Arc::clone(&manager);
         move |session_id, incarnation, tool| {

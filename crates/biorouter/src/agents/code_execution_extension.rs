@@ -371,6 +371,14 @@ struct ExecuteCodeParams {
     tool_graph: Vec<ToolGraphNode>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ToolJobParams {
+    #[schemars(with = "String", extend("format" = "uuid"))]
+    operation_id: uuid::Uuid,
+    action: crate::agents::background_tool_job::JobAction,
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct ReadModuleParams {
     /// Module path format:
@@ -3199,6 +3207,33 @@ impl CodeExecutionClient {
             .collect()
     }
 
+    async fn handle_tool_job(
+        &self,
+        session_id: &str,
+        capability: crate::privacy::CallCapability,
+        arguments: Option<JsonObject>,
+    ) -> CallToolResult {
+        let failure = |kind, message: &'static str| {
+            let mut result = CallToolResult::error(vec![Content::text(message)]);
+            result.structured_content = Some(ToolError::new(kind, message).to_envelope());
+            result
+        };
+        let Ok(params) =
+            serde_json::from_value::<ToolJobParams>(Value::Object(arguments.unwrap_or_default()))
+        else {
+            return failure(ToolErrorKind::InvalidArgs, "Invalid tool job arguments.");
+        };
+        crate::agents::background_tool_job::lookup(
+            &self.context.session_manager,
+            session_id,
+            params.operation_id,
+            params.action,
+            capability,
+        )
+        .await
+        .unwrap_or_else(|_| failure(ToolErrorKind::ToolFailure, "Tool job unavailable."))
+    }
+
     /// The catalogue as MCP tools, annotations included — what
     /// [`Self::get_tool_infos`] renders into import bindings, and what a script's
     /// calls are risk-graded from (QA finding F7, `script_call_gate`).
@@ -4742,6 +4777,14 @@ impl McpClientTrait for CodeExecutionClient {
 
         Ok(ListToolsResult {
             tools: vec![
+                McpTool::new(
+                    "tool_job",
+                    "Check the status of a background tool job in this chat, retrieve its result, or request cancellation using its operation ID.",
+                    schema::<ToolJobParams>(),
+                ).annotate(ToolAnnotations {
+                    read_only_hint: Some(false),
+                    ..Default::default()
+                }),
                 McpTool::new("start_transfer", "Export a read-only structured rows.v1 page supplier to a new CSV filename in this chat's workspace. Supply immutable arguments, ordered columns, exact expected_rows, deadline_seconds and an idempotency_key. The transfer continues after this turn. Repeat the identical request to resume an interrupted transfer.", schema::<transfer::StartTransferParams>()).annotate(ToolAnnotations {
                     read_only_hint: Some(false), destructive_hint: Some(false), idempotent_hint: Some(true), ..Default::default()
                 }),
@@ -5024,6 +5067,11 @@ impl McpClientTrait for CodeExecutionClient {
         meta: McpMeta,
         cancellation_token: CancellationToken,
     ) -> Result<CallToolResult, Error> {
+        if name == "tool_job" {
+            return Ok(self
+                .handle_tool_job(&meta.session_id, meta.capability, arguments)
+                .await);
+        }
         if matches!(
             name,
             "start_transfer" | "transfer_status" | "cancel_transfer"
@@ -5547,6 +5595,22 @@ mod tests {
             .await
             .expect_err("an unknown module is still unknown");
         assert_eq!(error, "Module not found: platformish");
+    }
+
+    #[test]
+    fn tool_job_accepts_only_lifecycle_actions_and_a_job_id() {
+        let id = uuid::Uuid::new_v4().to_string();
+        for action in ["status", "result", "cancel"] {
+            let args = serde_json::json!({"operation_id": id, "action": action});
+            assert!(serde_json::from_value::<ToolJobParams>(args).is_ok());
+        }
+        for args in [
+            serde_json::json!({"operation_id": id, "action": "start"}),
+            serde_json::json!({"operation_id": "invalid", "action": "status"}),
+            serde_json::json!({"operation_id": id, "action": "result", "session_id": "other"}),
+        ] {
+            assert!(serde_json::from_value::<ToolJobParams>(args).is_err());
+        }
     }
 
     #[tokio::test]

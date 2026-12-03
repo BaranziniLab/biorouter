@@ -726,6 +726,98 @@ pub(crate) fn call_has_todo_sidecar(
         })
 }
 
+pub(super) const BACKGROUND_FIELD: &str = "_biorouter_background";
+const TOOL_JOB: &str = "code_execution__tool_job";
+
+pub(super) fn can_request_background(tool_name: &str) -> bool {
+    if tool_name == "execute_code" {
+        return true;
+    }
+    let Some((namespace, action)) = tool_name.split_once("__") else {
+        return false;
+    };
+    match namespace {
+        "platform" => false,
+        "code_execution" => action == "execute_code",
+        "workspace" => !matches!(
+            action,
+            "subagent" | "workspace_read_panel" | "workspace_watch" | "workspace_send_prompt"
+        ),
+        _ => true,
+    }
+}
+
+fn add_background_option(tools: &mut [Tool], frontend_names: &HashSet<String>) {
+    if !tools.iter().any(|tool| tool.name == TOOL_JOB) {
+        return;
+    }
+    for tool in tools {
+        if frontend_names.contains(tool.name.as_ref()) || !can_request_background(&tool.name) {
+            continue;
+        }
+        let mut schema = (*tool.input_schema).clone();
+        let Some(properties) = schema
+            .entry("properties")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+        else {
+            continue;
+        };
+        if properties.contains_key(BACKGROUND_FIELD) {
+            continue;
+        }
+        properties.insert(
+            BACKGROUND_FIELD.into(),
+            serde_json::json!({
+                "type": "boolean",
+                "description": "Set true for a script or tool call that may run for a while so the chat can continue. Returns a job ID. Use code_execution__tool_job to check status, read the result or cancel."
+            }),
+        );
+        tool.input_schema = Arc::new(schema);
+    }
+}
+
+#[cfg(test)]
+mod background_option_tests {
+    use super::*;
+
+    #[test]
+    fn background_option_preserves_the_original_tool_contract() {
+        let original = Arc::new(serde_json::Map::from_iter([
+            ("type".into(), serde_json::json!("object")),
+            ("additionalProperties".into(), serde_json::json!(false)),
+        ]));
+        let mut tools = vec![
+            Tool::new("fixture__one_shot", "one-shot call", Arc::clone(&original)),
+            Tool::new(
+                "fixture__ask_frontend",
+                "frontend call",
+                Arc::clone(&original),
+            ),
+            Tool::new(
+                "code_execution__execute_code",
+                "script",
+                Arc::clone(&original),
+            ),
+        ];
+        let frontends = HashSet::from(["fixture__ask_frontend".to_owned()]);
+        add_background_option(&mut tools, &frontends);
+        assert_eq!(tools[0].input_schema, original);
+
+        tools.push(Tool::new(TOOL_JOB, "job actions", Arc::clone(&original)));
+        add_background_option(&mut tools, &frontends);
+        for index in [0, 2] {
+            assert_eq!(
+                tools[index].input_schema["properties"][BACKGROUND_FIELD]["type"],
+                "boolean"
+            );
+            assert_eq!(tools[index].input_schema["additionalProperties"], false);
+        }
+        assert_eq!(tools[1].input_schema, original);
+        assert_eq!(tools[3].input_schema, original);
+    }
+}
+
 struct PreparedModelToolSurface {
     directly_callable_tools: Vec<Tool>,
     available_tools: Vec<Tool>,
@@ -1150,6 +1242,9 @@ impl Agent {
         // Not on a bridge surface: a coding agent's calls reach tools through
         // the relay, never through the agent's dispatch that strips the field.
         let todo_sidecar_offered = active_bridge_plan.is_none() && add_todo_sidecar(&mut tools);
+        if active_bridge_plan.is_none() && crate::workspace_services::get().is_some() {
+            add_background_option(&mut tools, &frontend_tool_names);
+        }
 
         PreparedModelToolSurface {
             directly_callable_tools: tools,

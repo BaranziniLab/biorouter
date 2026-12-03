@@ -1488,6 +1488,7 @@ pub(crate) const CODE_EXECUTION_UNPREFIXED_TOOLS: &[&str] = &[
     "search_modules",
     "wait_for",
     "watch_job",
+    "tool_job",
     "start_transfer",
     "transfer_status",
     "cancel_transfer",

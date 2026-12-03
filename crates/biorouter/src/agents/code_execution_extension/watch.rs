@@ -479,26 +479,7 @@ impl WatchHost for LiveHost {
     }
 
     async fn show_in_open_tab(&self, session_id: &str) {
-        let Some(services) = crate::workspace_services::get() else {
-            return;
-        };
-        if !services.gui_attached() {
-            return;
-        }
-        // The frame `workspace_send_prompt` sends (`reflect_in_target_tab`),
-        // routed to the window that holds the chat. It names the chat and
-        // nothing else: the tab then reads the chat through the observer
-        // route, whose own reach gate decides what it may show.
-        let _ = services
-            .gui_command_near(
-                serde_json::json!({
-                    "type": "workspace", "cmd": "observe",
-                    "session_id": session_id,
-                }),
-                false,
-                session_id,
-            )
-            .await;
+        crate::workspace_services::observe_open_tab(session_id).await;
     }
 }
 
