@@ -4,7 +4,12 @@ import { GENERATED_THEMES } from '../../styles/themes.generated';
 import { IMAGE_EXTENSIONS } from '../../utils/imageFormats';
 import { sanitizeArtifactTitle } from '../../utils/untrustedText';
 import type { ArtifactSource } from './artifactTypes';
-import { localFileBasename, parseFileLink, resolveLocalFilePath } from './artifactFileLinks';
+import {
+  localFileBasename,
+  parseFileLink,
+  parseLocalFileResourceUri,
+  resolveLocalFilePath,
+} from './artifactFileLinks';
 
 const TEXT_EXTENSIONS = new Set([
   'bash',
@@ -687,7 +692,7 @@ const PATH_ARGUMENT_KEYS = [
 
 // Shell redirections and the conventional output flags. Deliberately narrow:
 // scanning all of stdout for path-like text turns an `ls` into a dozen bogus
-// artifacts, and the panel auto-opens whatever arrived last.
+// artifacts.
 const SHELL_OUTPUT_RE =
   /(?:>>?|(?:^|\s)(?:--outfile|--output|--out|-out|-o)[=\s]+)\s*(?:"([^"]+)"|'([^']+)'|([^\s;|&>]+))/g;
 
@@ -892,7 +897,7 @@ export function fileArtifactPathsFromToolCall(
   if (!FILE_WRITING_TOOLS.has(name)) return [];
 
   // `text_editor` multiplexes read and write behind a `command` argument, so a
-  // `view` must not open a preview of a file the agent only looked at.
+  // `view` does not produce a file.
   const command = argRecord.command;
   if (typeof command === 'string' && !MUTATING_EDITOR_COMMANDS.has(command)) return [];
 
@@ -903,6 +908,79 @@ export function fileArtifactPathsFromToolCall(
     return resolved ? [resolved] : [];
   }
   return [];
+}
+
+const BUILTIN_FILE_WRITERS = new Set([
+  'developer__text_editor',
+  'webdocuments__docx_tool',
+  'webdocuments__xlsx_tool',
+]);
+
+// Matches mirror::PROVIDER_EXECUTED_KEY in the coding-agent provider.
+export const PROVIDER_EXECUTED_KEY = 'biorouterProviderExecuted';
+
+export function fileArtifactPathsFromSuccessfulToolCall(
+  toolName: string,
+  args: unknown,
+  workingDir: string | undefined,
+  toolResult: unknown,
+  ...metadata: (Record<string, unknown> | undefined)[]
+): string[] {
+  if (metadata.some((entry) => entry?.[PROVIDER_EXECUTED_KEY] === 'child')) return [];
+  const result = asRecord(toolResult);
+  if (result?.status !== 'success') return [];
+  const value = asRecord(result.value);
+  if (!value || value.isError === true || value.is_error === true) return [];
+
+  const meta = asRecord(value._meta);
+  const source = meta?.['biorouter/file-preview-source'];
+  if (toolName === 'code_execution__execute_code' && source === 'script') {
+    const records = meta?.[EXECUTED_CALLS_META_KEY];
+    if (!Array.isArray(records)) return [];
+    const paths = new Set<string>();
+    for (const candidate of records) {
+      const call = asRecord(candidate);
+      if (
+        call?.status !== 'ok' ||
+        call.builtin_file_writer !== true ||
+        typeof call.tool !== 'string' ||
+        typeof call.args !== 'string' ||
+        !BUILTIN_FILE_WRITERS.has(call.tool)
+      )
+        continue;
+
+      for (const path of executedCallPaths(
+        call.tool,
+        call.args,
+        workingDir,
+        builtinWrittenFilePaths
+      ) ?? []) {
+        paths.add(path);
+      }
+    }
+    return [...paths];
+  }
+
+  return source === 'writer' ? builtinWrittenFilePaths(toolName, args, workingDir) : [];
+}
+
+function builtinWrittenFilePaths(toolName: string, args: unknown, workingDir?: string): string[] {
+  if (!BUILTIN_FILE_WRITERS.has(toolName)) return [];
+  const fields = asRecord(args);
+  if (!fields || typeof fields.path !== 'string') return [];
+  const office = officeWritingOperations(baseToolName(toolName));
+  if (office) {
+    if (typeof fields.operation !== 'string' || !office.has(fields.operation)) return [];
+  } else if (typeof fields.command !== 'string' || !MUTATING_EDITOR_COMMANDS.has(fields.command)) {
+    return [];
+  }
+
+  // These arguments are filesystem paths. Never interpret URL syntax or decode
+  // percent escapes in a filename passed to a filesystem tool.
+  if (/^[a-z][a-z\d+.-]*:/i.test(fields.path.trimStart()) && !/^[a-z]:[\\/]/i.test(fields.path))
+    return [];
+  const path = resolveLocalFilePath(fields.path, workingDir);
+  return path ? [path] : [];
 }
 
 // Output targets named by a shell command's redirections / `-o`|`--output`
@@ -1059,7 +1137,12 @@ export function executedCallFiles(
 }
 
 /** The files one recorded call wrote: `[]` when it writes none, null when its arguments cannot say. */
-function executedCallPaths(tool: string, argsText: string, workingDir?: string): string[] | null {
+function executedCallPaths(
+  tool: string,
+  argsText: string,
+  workingDir?: string,
+  pathsFromArgs = fileArtifactPathsFromToolCall
+): string[] | null {
   const name = baseToolName(tool);
   const shell = name === 'shell' || name === 'bash';
   const office = officeWritingOperations(name);
@@ -1070,7 +1153,7 @@ function executedCallPaths(tool: string, argsText: string, workingDir?: string):
   } catch {
     // Cut at the backend's cap: read what came before the cut.
   }
-  if (args) return fileArtifactPathsFromToolCall(tool, args, workingDir);
+  if (args) return pathsFromArgs(tool, args, workingDir);
   const prefix = completeLeadingStrings(argsText);
   if (!prefix) return null;
 
@@ -1078,12 +1161,12 @@ function executedCallPaths(tool: string, argsText: string, workingDir?: string):
   if (shell) {
     if (typeof prefix.command !== 'string') return null;
     if ('working_directory' in prefix) {
-      return fileArtifactPathsFromToolCall(tool, prefix, workingDir);
+      return pathsFromArgs(tool, prefix, workingDir);
     }
     // A cut `working_directory` would move every relative target, so only an
     // answer that needs no anchor stands.
-    const unanchored = fileArtifactPathsFromToolCall(tool, prefix);
-    const anchored = fileArtifactPathsFromToolCall(tool, prefix, workingDir);
+    const unanchored = pathsFromArgs(tool, prefix);
+    const anchored = pathsFromArgs(tool, prefix, workingDir);
     return unanchored.length === anchored.length ? unanchored : null;
   }
   if (name === 'text_editor' || name === 'str_replace_editor') {
@@ -1095,7 +1178,7 @@ function executedCallPaths(tool: string, argsText: string, workingDir?: string):
     if (!office.has(prefix.operation)) return [];
   }
   if (!PATH_ARGUMENT_KEYS.some((key) => typeof prefix[key] === 'string')) return null;
-  return fileArtifactPathsFromToolCall(tool, prefix, workingDir);
+  return pathsFromArgs(tool, prefix, workingDir);
 }
 
 /**
@@ -1444,6 +1527,10 @@ export function artifactSourceFromResource(
     _meta?: Record<string, unknown>;
   };
   if (resource.uri && resource.uri.length > MAX_BROWSER_URL_BYTES) return null;
+  if (resource.uri && /^file:/i.test(resource.uri)) {
+    const path = parseLocalFileResourceUri(resource.uri);
+    return path ? { kind: 'file', title: basenameFromPath(path), path } : null;
+  }
   const title = sanitizeArtifactTitle(
     titleFromResourceUri(resource.uri) ??
       (resource.uri ? basenameFromPath(resource.uri) : fallbackTitle),
