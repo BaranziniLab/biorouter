@@ -126,14 +126,10 @@ const INSTRUCTIONS: &str = indoc! {r#"
       after starting background work; never poll workspace_read_conversation.
       A shortened completed result is not collected; follow the exact read call
       in the reply instead of watching that completed result again.
-    - workspace_read_panel: read what the preview panel shows now: document,
-      figure, file or live web page. Use it when the user says "this" or "the
-      page"; pass rendered:true for guest-reported rendered text and layout
-      from the current local HTML preview. Pass capture:true for a PNG screenshot to judge how the panel
-      looks or to review an image with no readable text. When planning visual
-      review of an HTML report, track generation, capture, and review as
-      separate steps. A current capture receipt records that a screenshot was
-      captured for review. Report input lineage only when independently established.
+    - workspace_read_panel: read the current preview for references like
+      "this page". Use rendered:true for guest-reported text and layout,
+      capture:true for a PNG. Keep report generation, capture, and review
+      separate. Declare only inputs actually used.
     - subagent: the ONLY way to delegate. A fresh agent with its own context
       window; fan-out means one call per child, with parallel calls when useful.
       It runs in the background, listed in the chat's side panel, where the
