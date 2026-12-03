@@ -1118,7 +1118,30 @@ prompt: |
      Require a distinct Operation failed notice and a successful status-lookup label, with
      the original status payload available. Inspect a script's nested-call view as well.
      Without a desktop driver, report those visual assertions NOT OBSERVABLE.
-  4. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
+  4. If a disposable app or daemon fixture offers synthetic start, status, result and cancel
+     tools, start one job with Code Execution available and keyring disabled. Use fixture
+     IDs and dummy results only, with no real PHI. Require one start, a status-only host
+     watch and return of conversational control. Send an independent user request in
+     the same chat while the watch is active and verify it is handled. Complete the
+     fixture job and verify that the watch signal leads to result collection. In a
+     separate run, end observation and verify the job is still running. Then explicitly
+     authorize provider cancellation and verify cancelled status without automatic
+     replay of start or cancel. Report missing capabilities as NOT OBSERVABLE.
+  5. With an isolated desktop fixture, call one synthetic tool that returns only its final
+     result with `_biorouter_background: true`. Require an operation ID and one source
+     invocation. Send an independent same-chat request while the job is active. Check
+     status, read the completed result, and exercise failure, cancellation, and interruption
+     on daemon restart without replay using separate jobs. Repeat the nonblocking case
+     with a long Code Execution script. Verify that a nested call still asks for any
+     required approval. Missing fixtures must be reported as NOT OBSERVABLE.
+  6. Run the one-call fixture through the daemon HTTP API and through the Biorouter
+     tool bridge using an actual Claude Code process and an actual Codex process.
+     Require an operation ID before the fixture finishes, a pending status, a responsive
+     follow-up in the same chat, and result retrieval through the same operation ID.
+     Confirm one supplier invocation in each case and that it saw only its declared
+     arguments. Use a disposable profile and report unavailable clients or fixtures
+     as NOT OBSERVABLE.
+  7. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
      below {{ workspace_dir }}. Missing fixtures or skipped executions are not passes.
      Run sequentially with other builds and tests to respect the resource budget.
   {% endif %}

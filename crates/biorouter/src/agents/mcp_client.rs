@@ -241,6 +241,7 @@ fn wire_progress_token(token: &str) -> ProgressToken {
 /// A `std::sync::Mutex` so the RAII guard can clean up in `Drop` (a cancelled
 /// dispatch drops the `call_tool` future without reaching any `.await`).
 struct ActiveCall {
+    confidential_transfer: bool,
     session_id: String,
     lifetime: CancellationToken,
 }
@@ -262,6 +263,7 @@ impl ActiveCallGuard {
         cancel_token: &CancellationToken,
     ) -> Self {
         let call = Arc::new(ActiveCall {
+            confidential_transfer: super::code_execution_extension::transfer_dispatch_active(),
             session_id: session_id.to_string(),
             lifetime: cancel_token.child_token(),
         });
@@ -534,6 +536,10 @@ impl McpMeta {
 
 #[async_trait::async_trait]
 pub trait McpClientTrait: Send + Sync {
+    fn supports_confidential_transfer(&self) -> bool {
+        false
+    }
+
     async fn list_tools(
         &self,
         next_cursor: Option<String>,
@@ -641,6 +647,12 @@ pub struct BioRouterClient {
 }
 
 impl BioRouterClient {
+    fn confidential_transfer_active(&self) -> bool {
+        self.active_call_sessions.lock().map_or(true, |calls| {
+            calls.iter().any(|call| call.confidential_transfer)
+        })
+    }
+
     pub fn new(
         handlers: Arc<Mutex<Vec<Sender<ServerNotification>>>>,
         provider: SharedProvider,
@@ -786,6 +798,9 @@ impl ClientHandler for BioRouterClient {
         params: rmcp::model::ProgressNotificationParam,
         context: rmcp::service::NotificationContext<rmcp::RoleClient>,
     ) {
+        if self.confidential_transfer_active() {
+            return;
+        }
         let token = progress_token_key(&params.progress_token);
         let notification = ServerNotification::ProgressNotification(ProgressNotification {
             params,
@@ -800,6 +815,9 @@ impl ClientHandler for BioRouterClient {
         params: rmcp::model::LoggingMessageNotificationParam,
         context: rmcp::service::NotificationContext<rmcp::RoleClient>,
     ) {
+        if self.confidential_transfer_active() {
+            return;
+        }
         // D14: a logging notification is routed by the progress token the
         // server echoed in its `data`. Without one it cannot be attributed:
         // `deliver` drops it on a shared client and broadcasts it on an
@@ -813,6 +831,13 @@ impl ClientHandler for BioRouterClient {
         params: CreateMessageRequestParams,
         _context: RequestContext<RoleClient>,
     ) -> Result<CreateMessageResult, ErrorData> {
+        if self.confidential_transfer_active() {
+            return Err(ErrorData::new(
+                ErrorCode::INVALID_REQUEST,
+                "This transfer accepts page results only.",
+                None,
+            ));
+        }
         // Attribute from local agent bindings and dispatch leases, never from
         // session labels supplied by the external MCP server.
         let admission = async {
@@ -927,6 +952,13 @@ impl ClientHandler for BioRouterClient {
         request: CreateElicitationRequestParams,
         context: RequestContext<RoleClient>,
     ) -> Result<CreateElicitationResult, ErrorData> {
+        if self.confidential_transfer_active() {
+            return Err(ErrorData::new(
+                ErrorCode::INVALID_REQUEST,
+                "This transfer accepts page results only.",
+                None,
+            ));
+        }
         let schema_value = serde_json::to_value(&request.requested_schema).map_err(|e| {
             ErrorData::new(
                 ErrorCode::INTERNAL_ERROR,
@@ -995,6 +1027,7 @@ impl ClientHandler for BioRouterClient {
 
 /// The MCP client is the interface for MCP operations.
 pub struct McpClient {
+    transfer_lane: tokio::sync::RwLock<()>,
     client: Mutex<RunningService<RoleClient, BioRouterClient>>,
     notification_subscribers: Arc<Mutex<Vec<mpsc::Sender<ServerNotification>>>>,
     /// Per-dispatch progress-token routes (shared with the `BioRouterClient`).
@@ -1062,6 +1095,7 @@ impl McpClient {
         let server_info = client.peer_info().cloned();
 
         Ok(Self {
+            transfer_lane: tokio::sync::RwLock::new(()),
             client: Mutex::new(client),
             notification_subscribers,
             progress_routes,
@@ -1228,6 +1262,10 @@ async fn send_cancel_message(
 
 #[async_trait::async_trait]
 impl McpClientTrait for McpClient {
+    fn supports_confidential_transfer(&self) -> bool {
+        true
+    }
+
     fn get_info(&self) -> Option<&InitializeResult> {
         self.server_info.as_ref()
     }
@@ -1317,6 +1355,16 @@ impl McpClientTrait for McpClient {
         let _route = DispatchRouteGuard {
             routes: self.progress_routes.clone(),
             token: meta.progress_token.clone(),
+        };
+        // MCP callbacks carry no reliable call id. Hold this connection
+        // exclusively for a transfer page so its callback refusals never
+        // change an ordinary tool call's sampling or elicitation behavior.
+        let (_read, _write) = if super::code_execution_extension::transfer_dispatch_active() {
+            let lock = tokio::select! {guard=self.transfer_lane.write()=>guard,_=cancel_token.cancelled()=>return Err(ServiceError::Cancelled{reason:None})};
+            (None, Some(lock))
+        } else {
+            let lock = tokio::select! {guard=self.transfer_lane.read()=>guard,_=cancel_token.cancelled()=>return Err(ServiceError::Cancelled{reason:None})};
+            (Some(lock), None)
         };
         // #40: record which session this call belongs to for the duration of
         // the dispatch, so an elicitation the server raises mid-call can be
@@ -2473,6 +2521,7 @@ mod tests {
                 .iter()
                 .map(|session| {
                     Arc::new(ActiveCall {
+                        confidential_transfer: false,
                         session_id: session.to_string(),
                         lifetime: CancellationToken::new(),
                     })

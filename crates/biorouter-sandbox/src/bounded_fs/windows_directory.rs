@@ -1,3 +1,5 @@
+pub(super) mod transfer_io;
+
 use std::fs::File;
 use std::io;
 use std::mem::{size_of, MaybeUninit};
@@ -52,6 +54,10 @@ fn identity(file: &File) -> io::Result<RootIdentity> {
 }
 
 fn reopen(file: &File, share_delete: bool) -> io::Result<File> {
+    reopen_with_access(file, share_delete, FILE_GENERIC_READ)
+}
+
+fn reopen_with_access(file: &File, share_delete: bool, access: u32) -> io::Result<File> {
     let share =
         FILE_SHARE_READ | FILE_SHARE_WRITE | if share_delete { FILE_SHARE_DELETE } else { 0 };
     let mut empty_name = [0u16];
@@ -74,7 +80,7 @@ fn reopen(file: &File, share_delete: bool) -> io::Result<File> {
     let status = unsafe {
         NtCreateFile(
             &mut handle,
-            FILE_GENERIC_READ,
+            access,
             &attributes,
             &mut status_block,
             std::ptr::null(),

@@ -464,6 +464,12 @@ export type BrowserUseStatus = {
 
 export type CallToolRequest = {
     arguments: unknown;
+    background?: {
+        /**
+         * Client-generated UUID. Reuse for retries of the same call in this chat.
+         */
+        request_id: string;
+    } | null;
     name: string;
     session_id: string;
 };
@@ -5508,37 +5514,14 @@ export type MessageMetadata = {
 };
 
 /**
- * Where a message came from, when it did not originate with this session's own
- * user↔agent pair. Cross-session control without provenance is
- * indistinguishable from prompt injection (BR-71 §2.4) — stamped in storage,
- * not just in the UI.
+ * Message origin, independent of the role required by the model provider.
  *
- * **The guarantee, stated as what is actually enforced.** A stamp is not
- * suppressible by anything on the normalize → compact → write-back path, which
- * is the path that decides what the model sees and what the store keeps. Three
- * sites across two stages had to be taught it, because each rebuilds or
- * replaces metadata rather than updating it — the `..self` builders inherited
- * the field for free, which is exactly why these stood out:
+ * A change of origin is a normalization boundary. Cross-session instructions
+ * also carry their attribution in the message body via
+ * [`frame_workspace_injection`]. Compaction archives the source with its
+ * original stamp and labels any reconstructed model-only copy as a replay.
  *
- * - [`crate::conversation::merge_consecutive_messages`] keeps only the first
- * message's metadata, so a change of origin is a merge boundary
- * (`is_provenance_boundary`), exactly as `pinned` is.
- * - the legacy compaction path replaces the archived original's metadata with
- * `MessageMetadata::invisible()`, and rebuilds the preserved copy from its
- * text alone; both carry the stamp across explicitly
- * (`crate::context_mgmt`).
- *
- * It is deliberately NOT a claim about anything outside that path. A caller
- * holding a `Message` can always construct an unstamped one, and a stamp whose
- * `kind` a reader does not recognise degrades to `None` rather than taking the
- * rest of the metadata down with it (see `MessageMetadata::provenance`). The
- * defence a stamp *enables* — [`frame_workspace_injection`] — is baked into
- * message content, not metadata, precisely so it cannot be undone by a metadata
- * edit.
- *
- * `Hash` is derived deliberately: this value is part of
- * [`crate::conversation::normalize`]'s per-message cache validator. See
- * `message_fingerprint` there.
+ * This is part of the normalization cache's message fingerprint.
  */
 export type MessageProvenance = {
     fromSessionId?: string | null;
@@ -6540,7 +6523,7 @@ export type ProbabilitySource = {
     reason?: string | null;
 };
 
-export type ProvenanceKind = 'agent_injection' | 'user_direct' | 'spawn_context';
+export type ProvenanceKind = 'agent_injection' | 'user_direct' | 'spawn_context' | 'harness_recovery' | 'harness_compaction' | 'harness_replay';
 
 /**
  * DR-26's third axis for one provider **instance**, in the shape a UI can
@@ -10193,7 +10176,7 @@ export type CallToolErrors = {
 
 export type CallToolResponses = {
     /**
-     * Resource read successfully
+     * Tool result or queued background job receipt
      */
     200: CallToolResponse;
 };

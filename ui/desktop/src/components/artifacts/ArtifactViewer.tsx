@@ -122,6 +122,12 @@ import type {
   ArtifactSource,
 } from './artifactTypes';
 import {
+  markRenderedHtmlLoaded,
+  registerRenderedHtmlFrame,
+  renderedHtmlId,
+  renderedHtmlInstall,
+} from './renderedHtmlReview';
+import {
   basenameFromPath,
   dirnameFromPath,
   extensionFromPath,
@@ -1822,6 +1828,9 @@ export default function ArtifactViewer({
           role === 'current' ? (annotationSnapshot?.dataUrl ?? null) : null
         }
         refreshRevision={refreshRevision}
+        renderedReviewPath={
+          sessionId && layerArtifact.kind === 'file' ? layerArtifact.path : undefined
+        }
       />
     );
     return (
@@ -1829,6 +1838,7 @@ export default function ArtifactViewer({
         key={key}
         className="br-preview-layer"
         data-preview-layer={role}
+        data-preview-file-kind={layerPreview.kind === 'file' ? layerPreview.preview.kind : undefined}
         data-enter={role === 'current' && animate ? '' : undefined}
         aria-hidden={role === 'outgoing' ? true : undefined}
         // `inert` keeps a fading layer out of the tab order and the pointer's way.
@@ -2341,6 +2351,7 @@ function ArtifactPreviewBody({
   isAnnotating = false,
   annotationSnapshotDataUrl = null,
   refreshRevision = 0,
+  renderedReviewPath,
 }: {
   preview: PreviewState;
   artifact: ArtifactSource;
@@ -2365,6 +2376,7 @@ function ArtifactPreviewBody({
   isAnnotating?: boolean;
   annotationSnapshotDataUrl?: string | null;
   refreshRevision?: number;
+  renderedReviewPath?: string;
 }) {
   if (preview.kind === 'loading') {
     // A first visit only (a tab that has been seen shows its last preview). It
@@ -2616,6 +2628,7 @@ function ArtifactPreviewBody({
         resolvedTheme={resolvedTheme}
         onOpenArtifact={onOpenArtifactInTab}
         sourceLine={artifact.kind === 'file' ? artifact.line : undefined}
+        reviewPath={renderedReviewPath}
       />
     );
   }
@@ -3260,11 +3273,13 @@ function TextFilePreview({
   resolvedTheme,
   onOpenArtifact,
   sourceLine,
+  reviewPath,
 }: {
   file: Extract<ArtifactFilePreview, { kind: 'text' | 'html' }>;
   resolvedTheme: 'light' | 'dark';
   onOpenArtifact?: (artifact: ArtifactSource) => void;
   sourceLine?: number;
+  reviewPath?: string;
 }) {
   const markdown = isMarkdownPath(file.path);
   const delimited = isDelimitedPath(file.path);
@@ -3387,24 +3402,12 @@ function TextFilePreview({
           ) : markdown ? (
             <MarkdownDocument text={file.text} path={file.path} onOpenArtifact={onOpenArtifact} />
           ) : html ? (
-            // Same sandbox + theme injection as the figure preview above. `allow-popups`
-            // is withheld so the framed HTML can't window.open() into a real BrowserWindow
-            // that would inherit the preload IPC bridge.
-            <iframe
-              name="biorouter-artifact-preview"
-              key={file.preparedHtml ?? file.text}
-              aria-label={file.title}
-              srcDoc={injectArtifactBrowserCsp(
-                withPreviewSizeReporting(
-                  withPreviewActivityTracking(
-                    withHostTheme(file.preparedHtml ?? file.text, resolvedTheme)
-                  )
-                )
-              )}
-              sandbox="allow-scripts allow-downloads"
-              data-loaded="false"
-              onLoad={markFrameLoaded}
-              className="br-preview-frame h-full w-full bg-white"
+            <LocalHtmlPreview
+              html={file.preparedHtml ?? file.text}
+              title={file.title}
+              path={reviewPath}
+              revision={file.revision}
+              theme={resolvedTheme}
             />
           ) : (
             <DelimitedTable rows={tableRows ?? []} maxRows={MAX_TABLE_ROWS} />
@@ -3412,5 +3415,55 @@ function TextFilePreview({
         </div>
       </div>
     </div>
+  );
+}
+
+function LocalHtmlPreview({
+  html,
+  title,
+  path,
+  revision,
+  theme,
+}: {
+  html: string;
+  title: string;
+  path?: string;
+  revision?: string;
+  theme: 'light' | 'dark';
+}) {
+  const { documentId, srcDoc } = useMemo(() => {
+    const documentId = path && revision ? renderedHtmlId() : null;
+    const srcDoc = injectArtifactBrowserCsp(
+      withPreviewSizeReporting(
+        withPreviewActivityTracking(withHostTheme(html, theme)),
+        documentId ? renderedHtmlInstall(documentId) : undefined
+      )
+    );
+    return { documentId, srcDoc };
+  }, [html, path, revision, theme]);
+  const register = useCallback(
+    (frame: HTMLIFrameElement | null) => {
+      if (frame && path && revision && documentId) {
+        registerRenderedHtmlFrame(frame, path, revision, documentId);
+      }
+    },
+    [documentId, path, revision]
+  );
+  return (
+    <iframe
+      name="biorouter-artifact-preview"
+      key={documentId ?? html}
+      ref={register}
+      aria-label={title}
+      srcDoc={srcDoc}
+      // Keep the HTML isolated from the renderer and its preload.
+      sandbox="allow-scripts allow-downloads"
+      data-loaded="false"
+      onLoad={(event) => {
+        markRenderedHtmlLoaded(event.currentTarget);
+        markFrameLoaded(event);
+      }}
+      className="br-preview-frame h-full w-full bg-white"
+    />
   );
 }

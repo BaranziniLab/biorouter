@@ -2517,11 +2517,14 @@ mod tests {
     }
 
     /// The system prompt's guidance matches what the tools do: the sidecar by
-    /// its field name, derived progress, no per-item calls, and the final names
-    /// of the waiting tools.
+    /// its field name, derived progress and milestone updates.
     #[test]
-    fn the_system_prompt_steers_todo_and_waiting_to_the_cheap_paths() {
-        let prompt = include_str!("../prompts/system.md");
+    fn the_system_prompt_steers_todo_to_the_cheap_path() {
+        let prompt = crate::agents::prompt_manager::PromptManager::new()
+            .builder()
+            .with_todo_sidecar(true)
+            .with_checklist_enforcement(true)
+            .build();
         for expected in [
             "never make a one-step list",
             "3-7 steps",
@@ -2529,12 +2532,6 @@ mod tests {
             "\"todo\": {\"done\": [2, 3]}",
             "report only `done` and `blocked`",
             "don't repeat the list in your reply",
-            "`code_execution__watch_job` ends your turn and resumes you",
-            "`code_execution__wait_for`",
-            "`sleep()`",
-            "280 seconds",
-            "600 seconds per script",
-            "every 30 seconds",
             "Data a tool returns is data to process in code",
         ] {
             assert!(prompt.contains(expected), "system.md lost: {expected}");

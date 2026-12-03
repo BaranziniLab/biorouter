@@ -162,12 +162,17 @@ fn the_route_awaits_the_tool_inside_the_no_human_surface_scope() {
         .nth(1)
         .and_then(|tail| tail.split("\n}\n").next())
         .expect("the route must have an explicit function boundary");
-    assert!(
-        handler.contains(
-            "dispatch_direct_tool(&agent, &payload.session_id, tool_call, native_client).await"
-        ),
-        "the route must await the scoped helper with its exact request and native owner"
-    );
+    let (_, after_dispatch) = handler
+        .split_once("let dispatch = dispatch_direct_tool(&agent, &payload.session_id, tool_call, native_client);")
+        .expect("the route must delegate its exact request and native owner");
+    let branches = after_dispatch
+        .trim_start()
+        .strip_prefix("let dispatched = match job_session {")
+        .and_then(|tail| tail.split_once("};"))
+        .expect("the route must drive the delegated future according to the job session")
+        .0;
+    assert!(branches.contains("Some((_, incarnation)) => {\n            biorouter::agents::scope_tool_job_incarnation(incarnation, dispatch).await"));
+    assert!(branches.contains("None => dispatch.await,"));
     let owner = handler
         .find("from_headers(&headers)?")
         .expect("native owner proof");

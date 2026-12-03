@@ -37,6 +37,18 @@ describe('ProvenanceChip', () => {
     expect(screen.getByText(/direct user message/i)).toBeTruthy();
   });
 
+  it.each([
+    ['harness_recovery', 'Harness recovery'],
+    ['harness_compaction', 'Harness compaction'],
+    ['harness_replay', 'Harness replay'],
+  ] as const)('labels %s as %s', (kind, label) => {
+    render(<ProvenanceChip provenance={{ kind }} />);
+    expect(screen.getByText(label).closest('[data-provenance-kind]')).toHaveAttribute(
+      'data-provenance-kind',
+      kind
+    );
+  });
+
   it('clips a long injected session name and keeps it reachable on hover and Tab', async () => {
     // The name is chosen by *another* session, so its length is not ours to
     // assume. jsdom applies no CSS, so this guard is necessarily structural:

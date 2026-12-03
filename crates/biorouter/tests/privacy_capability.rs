@@ -485,6 +485,18 @@ const EXPECTED: &[Site] = &[
         what: "`LiveHost::check_context`: one sample per background check of a job watch (`code_execution__watch_job`). A check runs minutes to hours after the turn that admitted the watch and has no turn of its own whose capability it could inherit, so it decides the pair from the chat's model bound NOW and carries it through that check's boundary refusals and its dispatch. Inheriting the admitting turn's pair would let a chat moved onto a public model keep fetching a private extension's status into its context. The judge is not re-asked; only the admitted call repeats",
     },
     Site {
+        needle: "CallCapability::sample(",
+        file: "crates/biorouter/src/agents/code_execution_extension/watch/durable.rs",
+        count: 2,
+        what: "(1) Cold restore samples the provider restored for the saved chat and \
+               incarnation before the shared extension-enable gate can open the supplier. \
+               No turn authority survives restart. (2) An individual background poll \
+               samples the chat's current binding and carries that sample through catalogue, \
+               inspection, and dispatch, including the current supplier's tier and \
+               affiliation gates. A poll has no admitting model turn. The poll's sample \
+               describes supplier admission and does not decide a continuation destination",
+    },
+    Site {
         needle: "CallCapability::public_enforced(",
         file: "crates/biorouter/src/providers/tool_turn.rs",
         count: 1,
@@ -565,6 +577,15 @@ const EXPECTED: &[Site] = &[
                reason (§13012) and only `call_tool` was migrated. The route lost \
                its last in-repo caller when MCP apps was removed, which is why \
                nothing noticed",
+    },
+    Site {
+        needle: "CallCapability::public_enforced(",
+        file: "crates/biorouter/src/agents/background_tool_job/direct.rs",
+        count: 3,
+        what: "the background path for `POST /agent/call_tool` carries the same restricted \
+               capability as the foreground route. It verifies the session's eligibility and \
+               incarnation, reads only the caller's visible tool catalogue, and applies that \
+               capability to inspection and dispatch. A session ID supplies no model authority",
     },
     Site {
         needle: "CallCapability::public_enforced(",

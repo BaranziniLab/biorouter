@@ -230,6 +230,25 @@ impl ToolInspectionManager {
                 continue;
             }
 
+            let confidential =
+                crate::agents::code_execution_extension::confidential_page_admission();
+            if confidential {
+                let inspector = inspector.as_any();
+                use crate::{agents::workspace_inspector, permission, security};
+                if !(inspector.is::<PermissionInspector>()
+                    || inspector.is::<permission::ManagedPolicyInspector>()
+                    || inspector.is::<security::security_inspector::SecurityInspector>()
+                    || inspector.is::<security::sensitive_ops::SensitiveOpsInspector>()
+                    || inspector.is::<security::global_memory::GlobalMemoryInspector>()
+                    || inspector.is::<security::session_store::SessionStoreInspector>()
+                    || inspector.is::<security::dictionary_store::DictionaryStoreInspector>()
+                    || inspector.is::<security::knowledge_delete::KnowledgeDeleteInspector>()
+                    || inspector.is::<workspace_inspector::WorkspaceMutationInspector>()
+                    || inspector.is::<workspace_inspector::WorkspaceCrossingInspector>())
+                {
+                    anyhow::bail!("an inspector requires full-input disclosure");
+                }
+            }
             tracing::debug!(
                 inspector_name = inspector.name(),
                 tool_count = tool_requests.len(),
@@ -269,6 +288,7 @@ impl ToolInspectionManager {
                     );
                     all_results.extend(results);
                 }
+                Err(_) if confidential => anyhow::bail!("confidential inspection failed"),
                 Err(e) => {
                     tracing::error!(
                         inspector_name = inspector.name(),

@@ -189,6 +189,7 @@ pub enum ExtensionOrigin {
 }
 
 struct Extension {
+    registration: uuid::Uuid,
     pub config: ExtensionConfig,
 
     client: McpClientBox,
@@ -1487,6 +1488,10 @@ pub(crate) const CODE_EXECUTION_UNPREFIXED_TOOLS: &[&str] = &[
     "search_modules",
     "wait_for",
     "watch_job",
+    "tool_job",
+    "start_transfer",
+    "transfer_status",
+    "cancel_transfer",
 ];
 
 /// Sanitizes a string by replacing invalid characters with underscores.
@@ -2374,6 +2379,25 @@ impl ExtensionManager {
         }
     }
 
+    pub(crate) async fn pin_transfer_workspace(
+        &self,
+        session: &str,
+        workspace: &Path,
+    ) -> Option<biorouter_sandbox::bounded_fs::RootIdentity> {
+        let binding = self.working_dir.lock().await;
+        if binding.directory != workspace {
+            return None;
+        }
+        let filesystem = binding.filesystem.as_ref()?;
+        let identity = filesystem.identity();
+        crate::folder_access::FolderAccessManager::global().pin_workspace_handle(
+            session,
+            workspace,
+            Arc::clone(filesystem),
+        );
+        Some(identity)
+    }
+
     /// Resolve the working directory for an extension.
     /// Uses the session's trusted binding, initially the process directory and
     /// updated by `set_working_dir` before loading the session's extensions.
@@ -2884,6 +2908,7 @@ impl ExtensionManager {
         extensions.insert(
             final_name,
             Extension {
+                registration: uuid::Uuid::new_v4(),
                 config,
                 client: entry.client(),
                 server_info,
@@ -3044,6 +3069,7 @@ impl ExtensionManager {
         extensions.insert(
             name,
             Extension {
+                registration: uuid::Uuid::new_v4(),
                 config,
                 client,
                 server_info: info,
@@ -3121,6 +3147,7 @@ impl ExtensionManager {
         extensions.insert(
             name.to_string(),
             Extension {
+                registration: uuid::Uuid::new_v4(),
                 config,
                 client: Arc::new(client),
                 server_info: info,
@@ -3969,6 +3996,89 @@ impl ExtensionManager {
         prompt_template::render_global_file("plan.md", &context).expect("Prompt should render")
     }
 
+    fn exact_operation_supplier<'a, 'b>(
+        extensions: &'a HashMap<String, Extension>,
+        full_name: &'b str,
+    ) -> Option<(&'b str, &'b str, &'a Extension)> {
+        let (key, tool) = full_name.split_once("__")?;
+        let entry = extensions.get(key)?;
+        (key == entry.config.key()
+            && entry.config.is_tool_available(tool)
+            && entry.origin != ExtensionOrigin::AutoInjected)
+            .then_some((key, tool, entry))
+    }
+
+    pub(crate) async fn watch_supplier(
+        &self,
+        full_name: &str,
+    ) -> Option<(McpClientBox, serde_json::Value)> {
+        let extensions = self.extensions.lock().await;
+        let (key, _, entry) = Self::exact_operation_supplier(&extensions, full_name)?;
+        let builtin = full_name == "code_execution__transfer_status";
+        if (builtin && !entry.trusted_bundled)
+            || (!builtin && (!entry.client.supports_confidential_transfer() || entry.inprocess))
+        {
+            return None;
+        }
+        let config =
+            super::code_execution_extension::watch_supplier_config(full_name, &entry.config)?;
+        let server = entry.server_info.as_ref().map(|info| &info.server_info)?;
+        if server.name.trim().is_empty() || server.version.trim().is_empty() {
+            return None;
+        }
+        let install = match crate::privacy::provenance::extension_provenance_for_key(key) {
+            Some(install) => serde_json::json!([
+                install.install_id?,
+                install.registry_id,
+                install.bundle_sha256
+            ]),
+            None => serde_json::Value::Null,
+        };
+        Some((
+            entry.get_client(),
+            serde_json::json!([config, install, server.name, server.version]),
+        ))
+    }
+
+    pub(crate) async fn transfer_supplier(
+        &self,
+        full_name: &str,
+    ) -> Option<(McpClientBox, [u8; 32], uuid::Uuid)> {
+        use sha2::{Digest, Sha256};
+        let extensions = self.extensions.lock().await;
+        let (key, tool, entry) = Self::exact_operation_supplier(&extensions, full_name)?;
+        if !entry.client.supports_confidential_transfer() {
+            return None;
+        }
+        // A name-only injected client or a local executable has no persistent
+        // peer identity. It can resume only against this exact registration.
+        let stable = entry
+            .server_info
+            .as_ref()
+            .is_some_and(|info| !info.server_info.name.trim().is_empty())
+            && entry._pooled.is_some()
+            && !entry.inprocess
+            && match &entry.config {
+                ExtensionConfig::StreamableHttp { uri, .. } => url::Url::parse(uri)
+                    .is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some()),
+                ExtensionConfig::Builtin { .. } | ExtensionConfig::Platform { .. } => {
+                    entry.trusted_bundled
+                }
+                _ => false,
+            };
+        let mut identity = serde_json::to_value((
+            key,
+            tool,
+            &entry.config,
+            entry.server_info.as_ref().map(|info| &info.server_info),
+            (!stable).then_some(entry.registration),
+        ))
+        .ok()?;
+        identity.sort_all_objects();
+        let digest = Sha256::digest(serde_json::to_vec(&identity).ok()?).into();
+        Some((entry.get_client(), digest, entry.registration))
+    }
+
     /// Resolve a prefixed tool name to the extension that owns it: its key, its
     /// client, and — from the SAME snapshot — the config that says whether the
     /// tool may be called at all and the privacy tier it was admitted under.
@@ -4016,6 +4126,13 @@ impl ExtensionManager {
         let keys: Vec<String> = extensions.keys().cloned().collect();
         let name = Self::resolve_extension_key(&keys, prefixed_name)?;
         let extension = extensions.get(name)?;
+        if !super::code_execution_extension::matches_transfer_route(
+            prefixed_name,
+            &extension.client,
+            extension.registration,
+        ) {
+            return None;
+        }
         if super::session_confirmation::SESSION_APPROVAL_DISPATCH
             .try_with(|()| ())
             .is_ok()
