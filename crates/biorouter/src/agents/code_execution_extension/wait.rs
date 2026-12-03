@@ -15,7 +15,8 @@
 //! permission judge, the boundary refusals, Gate C and the secret guard all
 //! apply to every check.
 
-use crate::tool_monitor::job_status::JobActivity;
+use crate::agents::operation_outcome::{OperationOutcome, OperationStatus};
+use crate::tool_monitor::job_status::{state_word_activity, JobActivity};
 use futures::future::BoxFuture;
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
@@ -120,8 +121,8 @@ pub(super) struct WaitForParams {
     #[serde(default)]
     pub until: Option<WaitUntilParam>,
     /// Seconds to wait in all before returning (default 240, at most 600).
-    /// On timeout the job is still running: call wait_for again, or
-    /// watch_job to be woken when it finishes.
+    /// On timeout, the wait condition was not met within the wait window.
+    /// Zero accepts an immediately ready check without waiting.
     #[serde(default, deserialize_with = "de_seconds")]
     #[schemars(with = "Option<f64>")]
     pub timeout_seconds: Option<f64>,
@@ -248,9 +249,130 @@ pub(super) struct CheckReading {
     pub hint_secs: Option<u64>,
 }
 
+pub(super) struct ObservedCheck {
+    pub reading: CheckReading,
+    pub job_state: Option<JobState>,
+    pub error_provenance: Option<super::ErrorProvenance>,
+}
+
 /// One status check, as the loop sees it.
 pub(super) trait StatusCheck: Send {
-    fn check(&mut self) -> BoxFuture<'_, CheckReading>;
+    fn check_observed(
+        &mut self,
+        wait_token: Option<CancellationToken>,
+    ) -> BoxFuture<'_, ObservedCheck>;
+
+    fn check(&mut self) -> BoxFuture<'_, CheckReading> {
+        Box::pin(async { self.check_observed(None).await.reading })
+    }
+}
+
+/// The last observed provider state, independent of why the wait returned.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum JobState {
+    Active,
+    Completed,
+    Failed,
+    Cancelled,
+    TimedOut,
+    #[default]
+    Unknown,
+}
+
+impl From<&OperationOutcome> for JobState {
+    fn from(operation: &OperationOutcome) -> Self {
+        match operation.status {
+            OperationStatus::Queued | OperationStatus::Running => Self::Active,
+            OperationStatus::Completed => Self::Completed,
+            OperationStatus::Failed
+                if operation
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.kind == "timeout" || error.code == "timeout") =>
+            {
+                Self::TimedOut
+            }
+            OperationStatus::Failed => Self::Failed,
+            OperationStatus::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+impl JobState {
+    fn from_legacy(tool: &str, value: &str, activity: JobActivity) -> Self {
+        if tool == "developer__shell_status" {
+            if activity == JobActivity::Active {
+                return Self::Active;
+            }
+            let exit = value.lines().next().and_then(|line| {
+                line.strip_prefix("job ")?
+                    .split_once("], status: ")?
+                    .1
+                    .strip_prefix("exited(")?
+                    .split_once(')')?
+                    .0
+                    .parse::<i32>()
+                    .ok()
+            });
+            return match (activity, exit) {
+                (JobActivity::Finished, Some(0)) => Self::Completed,
+                (JobActivity::Finished, Some(_)) => Self::Failed,
+                _ => Self::Unknown,
+            };
+        }
+        let Ok(json) = serde_json::from_str(value) else {
+            return Self::Unknown;
+        };
+        let parsed = legacy_json_state(&json).unwrap_or_default();
+        match (activity, parsed) {
+            (JobActivity::Active, Self::Active)
+            | (
+                JobActivity::Finished,
+                Self::Completed | Self::Failed | Self::Cancelled | Self::TimedOut,
+            ) => parsed,
+            _ => Self::Unknown,
+        }
+    }
+
+    fn from_legacy_field(value: &Value) -> Self {
+        let Some(word) = value.as_str() else {
+            return Self::Unknown;
+        };
+        match word.trim().to_ascii_lowercase().as_str() {
+            "complete" | "completed" | "success" | "successful" | "succeeded" | "done" => {
+                Self::Completed
+            }
+            "failed" | "failure" | "error" | "errored" | "rejected" => Self::Failed,
+            "cancelled" | "canceled" => Self::Cancelled,
+            "timed_out" | "timedout" | "timeout" | "expired" => Self::TimedOut,
+            _ if state_word_activity(word) == JobActivity::Active => Self::Active,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+fn legacy_json_state(json: &Value) -> Option<JobState> {
+    fn agree(mut states: impl Iterator<Item = JobState>) -> Option<JobState> {
+        let first = states.next()?;
+        Some(if states.all(|state| state == first) {
+            first
+        } else {
+            JobState::Unknown
+        })
+    }
+
+    match json {
+        Value::Object(object) => {
+            let direct = ["status", "state", "phase", "job_status", "jobStatus"]
+                .into_iter()
+                .filter_map(|key| object.get(key))
+                .map(JobState::from_legacy_field);
+            agree(direct.chain(object.values().filter_map(legacy_json_state)))
+        }
+        Value::Array(items) => agree(items.iter().filter_map(legacy_json_state)),
+        _ => None,
+    }
 }
 
 /// Why a wait ended.
@@ -264,7 +386,7 @@ pub(super) enum WaitEnd {
     Changed,
     /// The pointer's value is one of the values.
     Matched(Value),
-    /// The timeout passed while the job was still active.
+    /// The wait window ended before the stop condition was met.
     TimedOut,
     /// A check failed.
     Failed(String),
@@ -275,6 +397,8 @@ pub(super) enum WaitEnd {
 #[derive(Debug, Clone)]
 pub(super) struct WaitReport {
     pub end: WaitEnd,
+    job_state: JobState,
+    pub error_provenance: Option<super::ErrorProvenance>,
     pub checks: u32,
     /// In seconds, rounded up.
     pub elapsed_secs: u64,
@@ -547,49 +671,70 @@ pub(super) async fn run_wait(
     let mut first: Option<String> = None;
     let mut last: Option<String> = None;
     let mut output = DrainedOutput::default();
-    let report = |end, checks, last, output: &DrainedOutput| WaitReport {
-        end,
-        checks,
-        elapsed_secs: seconds_up(started.elapsed(), unit),
-        last,
-        earlier_output: output.earlier(),
-    };
+    let mut job_state = JobState::Unknown;
+    let check_token = cancellation_token.child_token();
+    let _check_guard = check_token.clone().drop_guard();
+    let report =
+        |end, checks, last, job_state, error_provenance, output: &DrainedOutput| WaitReport {
+            end,
+            job_state,
+            error_provenance,
+            checks,
+            elapsed_secs: seconds_up(started.elapsed(), unit),
+            last,
+            earlier_output: output.earlier(),
+        };
     loop {
-        if cancellation_token.is_cancelled() {
-            return report(WaitEnd::Cancelled, checks, last, &output);
-        }
-        let reading = tokio::select! {
+        // A zero window can still use an immediately ready first check.
+        let immediate = plan.timeout == 0 && checks == 0;
+        let observed = tokio::select! {
             biased;
             () = cancellation_token.cancelled() => {
-                return report(WaitEnd::Cancelled, checks, last, &output)
+                return report(WaitEnd::Cancelled, checks, last, job_state, None, &output)
             }
-            reading = checker.check() => reading,
+            () = tokio::time::sleep_until(deadline), if !immediate => {
+                return report(WaitEnd::TimedOut, checks, last, job_state, None, &output)
+            }
+            observed = checker.check_observed(Some(check_token.clone())) => observed,
+            () = std::future::ready(()), if immediate => {
+                return report(WaitEnd::TimedOut, checks, last, job_state, None, &output)
+            }
         };
         checks += 1;
+        let reading = observed.reading;
         let value = match reading.value {
             Ok(value) => value,
-            Err(error) => return report(WaitEnd::Failed(error), checks, last, &output),
+            Err(error) => {
+                job_state = observed.job_state.unwrap_or_default();
+                return report(
+                    WaitEnd::Failed(error),
+                    checks,
+                    last,
+                    job_state,
+                    observed.error_provenance,
+                    &output,
+                );
+            }
         };
+        job_state = observed
+            .job_state
+            .unwrap_or_else(|| JobState::from_legacy(&plan.tool, &value, reading.activity));
         output.record(&plan.tool, &value);
         last = Some(value.clone());
         if let Some(end) = end_of(&plan.until, &value, reading.activity, checks, &mut first) {
-            return report(end, checks, last, &output);
-        }
-        let now = tokio::time::Instant::now();
-        let remaining = deadline.saturating_duration_since(now);
-        // Less than a second left: the check just made was the last one.
-        // Otherwise sleep to the next check, or to the deadline for one last
-        // check there.
-        if remaining < unit {
-            return report(WaitEnd::TimedOut, checks, last, &output);
+            return report(end, checks, last, job_state, None, &output);
         }
         let interval = unit * u32::try_from(plan.interval_after(reading.hint_secs)).unwrap_or(1);
+        let next = tokio::time::Instant::now() + interval;
         tokio::select! {
             biased;
             () = cancellation_token.cancelled() => {
-                return report(WaitEnd::Cancelled, checks, last, &output)
+                return report(WaitEnd::Cancelled, checks, last, job_state, None, &output)
             }
-            () = tokio::time::sleep(interval.min(remaining)) => {}
+            () = tokio::time::sleep_until(next.min(deadline)) => {}
+        }
+        if next >= deadline || tokio::time::Instant::now() >= deadline {
+            return report(WaitEnd::TimedOut, checks, last, job_state, None, &output);
         }
     }
 }
@@ -654,14 +799,18 @@ pub(super) fn report_text(
         duration_words(report.elapsed_secs)
     );
     let headline = match &report.end {
+        WaitEnd::Finished if report.job_state == JobState::Unknown => {
+            format!("wait_for stopped without confirming the job's outcome ({over}).")
+        }
         WaitEnd::Finished => format!("wait_for: the job is no longer active ({over})."),
         WaitEnd::Changed => format!("wait_for: the result changed ({over})."),
         WaitEnd::Matched(value) => format!(
-            "wait_for: {} is {value} ({over}).",
+            "wait_for: {} is {} ({over}).",
             match &plan.until {
                 Until::Pointer { pointer, .. } => pointer.as_str(),
                 _ => "the value",
-            }
+            },
+            shown_result(&plan.tool, &value.to_string()),
         ),
         WaitEnd::NotAJob => format!(
             "wait_for stopped after one check: the result of {} does not name a job state (no \
@@ -669,6 +818,11 @@ pub(super) fn report_text(
              wait on this result, call wait_for again with until: \"changed\" or until: \
              {{\"pointer\": \"/field\", \"values\": [...]}}.",
             plan.tool
+        ),
+        WaitEnd::TimedOut if report.job_state != JobState::Active => format!(
+            "wait_for timed out after {} ({}): the wait condition was not met.",
+            duration_words(report.elapsed_secs),
+            checks_words(report.checks)
         ),
         WaitEnd::TimedOut => match watching {
             Some(id) => format!(
@@ -696,6 +850,15 @@ pub(super) fn report_text(
         WaitEnd::Cancelled => return Err("wait_for was cancelled".to_string()),
     };
     let mut text = headline;
+    let job_state = match report.job_state {
+        JobState::Active => "active",
+        JobState::Completed => "completed",
+        JobState::Failed => "failed",
+        JobState::Cancelled => "cancelled",
+        JobState::TimedOut => "timed_out",
+        JobState::Unknown => "unknown",
+    };
+    text.push_str(&format!("\nJob state: {job_state}."));
     if let Some(earlier) = &report.earlier_output {
         text.push('\n');
         text.push_str(&earlier_output_section(&plan.tool, earlier));
@@ -711,52 +874,105 @@ pub(super) fn report_text(
 }
 
 #[derive(Debug, Serialize)]
-struct ScriptReport<'a> {
-    state: &'a str,
+pub(super) struct WireReport<'a> {
+    state: &'static str,
+    job_state: JobState,
+    results_ready: bool,
     checks: u32,
     elapsed_seconds: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_truncated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_preview: Option<String>,
     last_result: Value,
-    /// What the job printed before the last check, for a status tool that
-    /// hands its output out once ([`DrainedOutput`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_result_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_result_truncated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     earlier_output: Option<&'a str>,
-    /// The live watch of the same call, on a timeout: end the script and the
-    /// turn, and the chat resumes when the job ends.
     #[serde(skip_serializing_if = "Option::is_none")]
     watch_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_error: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_error_provenance: Option<super::ErrorProvenance>,
 }
 
-/// What a script's `wait_for()` returns, as JSON. `Err` for a failed or
-/// cancelled wait, which the script receives as a thrown error.
-pub(super) fn report_json(
+pub(super) fn wire_report<'a>(
     plan: &WaitPlan,
-    report: &WaitReport,
-    watching: Option<&str>,
-) -> Result<String, String> {
+    report: &'a WaitReport,
+    watching: Option<&'a str>,
+    error: Option<&'a str>,
+    compact: bool,
+) -> WireReport<'a> {
     let (state, value) = match &report.end {
         WaitEnd::Finished => ("finished", None),
         WaitEnd::Changed => ("changed", None),
         WaitEnd::Matched(value) => ("matched", Some(value)),
         WaitEnd::NotAJob => ("not_a_job", None),
         WaitEnd::TimedOut => ("timed_out", None),
-        WaitEnd::Failed(_) | WaitEnd::Cancelled => {
-            return report_text(plan, report, None).map(|_| String::new())
-        }
+        WaitEnd::Failed(_) => ("check_failed", None),
+        WaitEnd::Cancelled => ("cancelled", None),
     };
-    let last_result = report.last.as_deref().map_or(Value::Null, |last| {
-        serde_json::from_str::<Value>(last.trim()).unwrap_or_else(|_| Value::String(last.into()))
+    let last_result_preview = report
+        .last
+        .as_deref()
+        .filter(|last| compact && last.len() > MAX_LAST_RESULT_BYTES)
+        .map(|last| shown_result(&plan.tool, last));
+    let last_result_truncated = compact.then_some(last_result_preview.is_some());
+    let last_result = match (report.last.as_deref(), &last_result_preview) {
+        (Some(last), None) => {
+            serde_json::from_str(last.trim()).unwrap_or_else(|_| Value::String(last.into()))
+        }
+        _ => Value::Null,
+    };
+    let value_preview = value.filter(|_| compact).and_then(|matched| {
+        let json = matched.to_string();
+        (json.len() > MAX_LAST_RESULT_BYTES).then(|| shown_result(&plan.tool, &json))
     });
-    serde_json::to_string(&ScriptReport {
+    let value_truncated = value_preview.is_some();
+    WireReport {
         state,
+        job_state: report.job_state,
+        results_ready: report.job_state == JobState::Completed
+            && matches!(
+                report.end,
+                WaitEnd::Finished | WaitEnd::Changed | WaitEnd::Matched(_)
+            ),
         checks: report.checks,
         elapsed_seconds: report.elapsed_secs,
-        value,
+        value: value.filter(|_| !value_truncated),
+        value_truncated: value_truncated.then_some(true),
+        value_preview,
         last_result,
+        last_result_preview,
+        last_result_truncated,
         earlier_output: report.earlier_output.as_deref(),
         watch_id: watching.filter(|_| report.end == WaitEnd::TimedOut),
-    })
+        check_error: error,
+        check_error_provenance: report.error_provenance,
+    }
+}
+
+pub(super) fn report_json(
+    plan: &WaitPlan,
+    report: &WaitReport,
+    watching: Option<&str>,
+) -> Result<String, String> {
+    let error = match report.end {
+        WaitEnd::Failed(_) | WaitEnd::Cancelled => report_text(plan, report, None).err(),
+        _ => None,
+    };
+    serde_json::to_string(&wire_report(
+        plan,
+        report,
+        watching,
+        error.as_deref(),
+        false,
+    ))
     .map_err(|error| error.to_string())
 }
 
@@ -784,11 +1000,15 @@ mod tests {
     }
 
     impl StatusCheck for Scripted {
-        fn check(&mut self) -> BoxFuture<'_, CheckReading> {
+        fn check_observed(&mut self, _: Option<CancellationToken>) -> BoxFuture<'_, ObservedCheck> {
             Box::pin(async move {
                 let index = self.calls.fetch_add(1, Ordering::SeqCst) as usize;
                 self.at.push(tokio::time::Instant::now());
-                self.readings[index.min(self.readings.len() - 1)].clone()
+                ObservedCheck {
+                    reading: self.readings[index.min(self.readings.len() - 1)].clone(),
+                    job_state: None,
+                    error_provenance: None,
+                }
             })
         }
     }
@@ -898,12 +1118,53 @@ mod tests {
         let plan = plan(Until::Inactive, 100, 30);
         let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
         assert_eq!(report.end, WaitEnd::TimedOut);
-        // Checks at 0, 30, 60 and 90, then a last one at the deadline.
-        assert_eq!(report.checks, 5);
+        // Checks at 0, 30, 60 and 90. The deadline starts no new check.
+        assert_eq!(report.checks, 4);
         assert_eq!(report.elapsed_secs, 100);
         let text = report_text(&plan, &report, None).unwrap();
         assert!(text.contains("still running"), "{text}");
         assert!(text.contains("call") || text.contains("Call"), "{text}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn wait_deadline_interrupts_an_in_flight_check_without_cancelling_its_parent() {
+        struct PendingCheck {
+            calls: usize,
+            token: Option<CancellationToken>,
+        }
+
+        impl StatusCheck for PendingCheck {
+            fn check_observed(
+                &mut self,
+                token: Option<CancellationToken>,
+            ) -> BoxFuture<'_, ObservedCheck> {
+                self.calls += 1;
+                if self.calls == 1 {
+                    return Box::pin(std::future::ready(ObservedCheck {
+                        reading: reading(json!({"state": "running"}), JobActivity::Active, None),
+                        job_state: None,
+                        error_provenance: None,
+                    }));
+                }
+                self.token = token;
+                Box::pin(std::future::pending())
+            }
+        }
+
+        let mut checker = PendingCheck {
+            calls: 0,
+            token: None,
+        };
+        let parent = CancellationToken::new();
+        let plan = plan(Until::Inactive, 15, 10);
+        let report = run_wait(&plan, &mut checker, UNIT, &parent).await;
+        assert_eq!(checker.calls, 2);
+        assert_eq!(report.checks, 1);
+        assert_eq!(report.elapsed_secs, 15);
+        assert_eq!(report.end, WaitEnd::TimedOut);
+        assert_eq!(report.job_state, JobState::Active);
+        assert!(checker.token.unwrap().is_cancelled());
+        assert!(!parent.is_cancelled());
     }
 
     #[tokio::test(start_paused = true)]
@@ -976,11 +1237,146 @@ mod tests {
         let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
         let error = report_text(&plan, &report, None).unwrap_err();
         assert!(error.contains("check 1 of cdw__status failed"), "{error}");
-        assert!(report_json(&plan, &report, None).is_err());
+        let wire: Value =
+            serde_json::from_str(&report_json(&plan, &report, None).unwrap()).unwrap();
+        assert_eq!(wire["state"], "check_failed");
+        assert_eq!(wire["job_state"], "unknown");
+        assert_eq!(wire["results_ready"], false);
+        assert_eq!(wire["check_error"], error);
     }
 
     fn params(value: Value) -> WaitForParams {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lifecycle_reports_distinguish_job_timeout_from_wait_timeout() {
+        for (value, activity, timeout, expected_state, expected_job_state, ready) in [
+            (
+                json!({"status": "timed_out"}),
+                JobActivity::Finished,
+                60,
+                "finished",
+                "timed_out",
+                false,
+            ),
+            (
+                json!({"status": "running"}),
+                JobActivity::Active,
+                0,
+                "timed_out",
+                "active",
+                false,
+            ),
+            (
+                json!({"status": "finished"}),
+                JobActivity::Finished,
+                60,
+                "finished",
+                "unknown",
+                false,
+            ),
+            (
+                json!({"status": "completed", "phase": "failed"}),
+                JobActivity::Finished,
+                60,
+                "finished",
+                "unknown",
+                false,
+            ),
+            (
+                json!({"job": {"status": "completed"}}),
+                JobActivity::Finished,
+                60,
+                "finished",
+                "completed",
+                true,
+            ),
+        ] {
+            let plan = plan(Until::Inactive, timeout, 30);
+            let mut checker = Scripted::new(vec![reading(value, activity, None)]);
+            let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+            let wire = serde_json::to_value(wire_report(&plan, &report, None, None, true)).unwrap();
+            assert_eq!(wire["state"], expected_state);
+            assert_eq!(wire["job_state"], expected_job_state);
+            assert_eq!(wire["results_ready"], ready);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pointer_match_can_return_while_the_job_is_active() {
+        let plan = plan(
+            Until::Pointer {
+                pointer: "/progress".into(),
+                values: vec![json!(50)],
+            },
+            60,
+            30,
+        );
+        let mut checker = Scripted::new(vec![reading(
+            json!({"status": "running", "progress": 50}),
+            JobActivity::Active,
+            None,
+        )]);
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let wire = serde_json::to_value(wire_report(&plan, &report, None, None, true)).unwrap();
+        assert_eq!(wire["state"], "matched");
+        assert_eq!(wire["value"], 50);
+        assert_eq!(wire["job_state"], "active");
+        assert_eq!(wire["results_ready"], false);
+    }
+
+    #[test]
+    fn typed_provider_timeout_uses_validated_error_fields() {
+        for (kind, code, expected) in [
+            ("timeout", "job_deadline", JobState::TimedOut),
+            ("tool_failure", "timeout", JobState::TimedOut),
+            ("tool_failure", "job_failed", JobState::Failed),
+        ] {
+            let wire = json!({
+                "version": 1,
+                "id": "synthetic-operation",
+                "status": "failed",
+                "error": {
+                    "kind": kind, "code": code,
+                    "message": "Synthetic operation timeout.",
+                    "retryable": false
+                }
+            });
+            let operation = OperationOutcome::from_value(&wire).unwrap();
+            assert_eq!(operation.status, OperationStatus::Failed);
+            assert_eq!(JobState::from(&operation), expected);
+        }
+    }
+
+    #[test]
+    fn legacy_readiness_requires_agreement_across_present_status_fields() {
+        for payload in [
+            json!({"status": "unrecognized", "state": "completed"}),
+            json!({"status": "completed", "phase": null}),
+            json!({"status": "completed", "job": {"phase": "running"}}),
+            json!({"status": "completed", "job": {"status": "new_provider_state"}}),
+            json!({"job": {"status": "completed", "attempts": [{"state": "failed"}]}}),
+        ] {
+            assert_eq!(
+                JobState::from_legacy(
+                    "fixture__status",
+                    &payload.to_string(),
+                    JobActivity::Finished
+                ),
+                JobState::Unknown,
+                "{payload}"
+            );
+        }
+        let agreed = json!({"status": "completed", "job": {"phase": "succeeded"}, "rows": 10});
+        assert_eq!(
+            JobState::from_legacy(
+                "fixture__status",
+                &agreed.to_string(),
+                JobActivity::Finished
+            ),
+            JobState::Completed
+        );
     }
 
     #[test]
@@ -1062,6 +1458,8 @@ mod tests {
         let plan = plan(Until::Inactive, 240, 30);
         let report = WaitReport {
             end: WaitEnd::Finished,
+            job_state: JobState::Completed,
+            error_provenance: None,
             checks: 1,
             elapsed_secs: 0,
             last: Some(format!("start{}end", "x".repeat(MAX_LAST_RESULT_BYTES * 2))),
@@ -1070,6 +1468,18 @@ mod tests {
         let text = report_text(&plan, &report, None).unwrap();
         assert!(text.len() < MAX_LAST_RESULT_BYTES + 400);
         assert!(text.contains("Call the status tool directly"), "{text}");
+        let top = serde_json::to_value(wire_report(&plan, &report, None, None, true)).unwrap();
+        assert!(top["last_result"].is_null());
+        assert_eq!(top["last_result_truncated"], true);
+        assert!(top["last_result_preview"]
+            .as_str()
+            .unwrap()
+            .contains("[...]"));
+        let script: Value =
+            serde_json::from_str(&report_json(&plan, &report, None).unwrap()).unwrap();
+        assert_eq!(script["last_result"].as_str(), report.last.as_deref());
+        assert!(script.get("last_result_preview").is_none());
+        assert!(script.get("last_result_truncated").is_none());
         // The start and the end are both kept.
         assert!(
             text.contains("Last result of cdw__status:\nstart"),

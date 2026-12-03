@@ -19,7 +19,7 @@
  * That the frame arrives at all — publish → SSE → observer — is a daemon fact,
  * held by `workspace_extension`'s bus tests and by the GUI drive-through.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message, MessageEvent, TokenState } from '../api';
 
 const mocks = vi.hoisted(() => ({
@@ -92,10 +92,13 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => vi.useRealTimers());
+
 /** Drive one observer connection to completion and stop the loop. */
-async function observeOnce(sid: string, frames: MessageEvent[]) {
+async function observeOnce(sid: string, frames: MessageEvent[], elapsedMs = 0) {
   mocks.observeSessionEvents.mockResolvedValue({ stream: streamOf(...frames) });
   const controller = new ChatStreamRegistry().getController(sid);
+  if (elapsedMs > 0) vi.setSystemTime(Date.now() + elapsedMs);
   const loop = controller.observeSession();
   await vi.waitFor(() => expect(mocks.observeSessionEvents).toHaveBeenCalled());
   await new Promise((r) => setTimeout(r, 20));
@@ -156,6 +159,31 @@ describe('a chat a job watch resumes', () => {
       token_state: tokenState,
     } as unknown as MessageEvent;
   }
+
+  it.each([
+    ['the creating turn, before the watch notice arrives', false, 'I’ll keep watching the job.'],
+    ['the resumed turn, after the watch reports an outcome', true, 'The job output is ready.'],
+  ])('notifies about a chat update for %s', async (_phase, resumed, answer) => {
+    const turnId = 'turn-14';
+    const frames: MessageEvent[] = [{ type: 'TurnStarted', turn_id: turnId }];
+    if (resumed) {
+      frames.push(messageFrame('m-wake', '[watch watch-3] cdw__status: the job is no longer active'));
+    }
+    frames.push(assistantMessage('m-answer', answer), {
+      type: 'Finish',
+      turn_id: turnId,
+      reason: 'stop',
+      token_state: tokenState,
+    });
+
+    const { state } = await observeOnce(`obs-watch-notify-${++sessionSeq}`, frames, 61_000);
+
+    expect(state).toBe(ChatState.Idle);
+    expect(window.electron.showNotification).toHaveBeenCalledExactlyOnceWith({
+      title: 'Biorouter has a chat update.',
+      body: 'Click here to expand.',
+    });
+  });
 
   it('shows the watching notice while idle, then streams the resumed turn live', async () => {
     const notice = {

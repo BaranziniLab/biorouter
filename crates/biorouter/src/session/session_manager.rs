@@ -2781,6 +2781,48 @@ impl SessionManager {
         self.storage.add_message(id, message).await
     }
 
+    pub(crate) async fn add_message_for_incarnation(
+        &self,
+        id: &str,
+        incarnation: i64,
+        message: &Message,
+    ) -> Result<bool> {
+        let uid = message
+            .id
+            .as_deref()
+            .context("Background notice needs a message ID")?;
+        match self
+            .storage
+            .insert_message(id, message, uid, Some(incarnation))
+            .await
+        {
+            Err(error) if is_msg_uid_unique_violation(&error) => {
+                let pool = self.storage.pool().await?;
+                let existing: Option<(String, String, Option<String>)> = sqlx::query_as(
+                    "SELECT role, content_json, metadata_json FROM messages
+                     JOIN sessions ON sessions.id = messages.session_id
+                     WHERE session_id = ? AND sessions.incarnation = ? AND msg_uid = ?",
+                )
+                .bind(id)
+                .bind(incarnation)
+                .bind(uid)
+                .fetch_optional(pool)
+                .await?;
+                if let Some((role, content, metadata)) = existing {
+                    let expected_metadata = serde_json::to_string(&message.metadata)?;
+                    if role != role_to_string(&message.role)
+                        || content != serde_json::to_string(&message.content)?
+                        || metadata.as_deref() != Some(expected_metadata.as_str())
+                    {
+                        return Err(error);
+                    }
+                }
+                Ok(false)
+            }
+            result => result,
+        }
+    }
+
     /// [`Self::add_message`] that also stamps the EFFECTIVE uid onto the
     /// caller's in-memory message (#41). The store mints a uid for idless
     /// messages and re-mints on a collision; a retained copy that keeps
@@ -3087,7 +3129,17 @@ impl SessionManager {
     }
 
     pub async fn delete_session(&self, id: &str) -> Result<()> {
-        self.storage.delete_session(id).await
+        if let Some(incarnation) = self.storage.delete_session(id).await? {
+            if crate::agents::background_tool_job::cancel_for_session(self, id, incarnation)
+                .is_err()
+            {
+                warn!(
+                    session_id = id,
+                    "Could not cancel background tool jobs for a deleted session"
+                );
+            }
+        }
+        Ok(())
     }
 
     pub async fn clear_all_sessions(&self) -> Result<u64> {
@@ -7960,8 +8012,11 @@ impl SessionStorage {
         // Persist the message's stable id, minting a fresh UUIDv7 when the
         // caller didn't supply one (BR-45).
         let msg_uid = message.id.clone().unwrap_or_else(new_message_id);
-        match self.insert_message(session_id, message, &msg_uid).await {
-            Ok(()) => Ok(msg_uid),
+        match self
+            .insert_message(session_id, message, &msg_uid, None)
+            .await
+        {
+            Ok(_) => Ok(msg_uid),
             Err(err) if is_msg_uid_unique_violation(&err) => {
                 // #41: an EXACT replay (same uid, identical role + content +
                 // metadata — e.g. a caller retrying a write it believes
@@ -7995,7 +8050,8 @@ impl SessionStorage {
                     "message uid already exists in this session; retrying the \
                      insert with a re-minted uid instead of failing the turn"
                 );
-                self.insert_message(session_id, message, &fresh_uid).await?;
+                self.insert_message(session_id, message, &fresh_uid, None)
+                    .await?;
                 Ok(fresh_uid)
             }
             Err(err) => Err(err),
@@ -8097,7 +8153,8 @@ impl SessionStorage {
         session_id: &str,
         message: &Message,
         msg_uid: &str,
-    ) -> Result<()> {
+        incarnation: Option<i64>,
+    ) -> Result<bool> {
         let pool = self.pool().await?;
         let mut tx = pool.begin().await?;
 
@@ -8115,7 +8172,8 @@ impl SessionStorage {
         let insert = sqlx::query(
             r#"
             INSERT INTO messages (session_id, role, content_json, created_timestamp, metadata_json, msg_uid)
-            VALUES (?, ?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?, ?
+            WHERE ? IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = ? AND incarnation = ?)
         "#,
         )
         .bind(session_id)
@@ -8124,8 +8182,14 @@ impl SessionStorage {
         .bind(message.created)
         .bind(metadata_json)
         .bind(msg_uid)
+        .bind(incarnation)
+        .bind(session_id)
+        .bind(incarnation)
         .execute(&mut *tx)
         .await?;
+        if insert.rows_affected() == 0 {
+            return Ok(false);
+        }
 
         // Same transaction as the message row: a stub can never be persisted
         // without the payload it points at.
@@ -8150,7 +8214,7 @@ impl SessionStorage {
             .await?;
 
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     /// True when the FTS5 mirror table exists (created by schema migration 15).
@@ -9041,7 +9105,7 @@ impl SessionStorage {
             .map_err(Into::into)
     }
 
-    async fn delete_session(&self, session_id: &str) -> Result<()> {
+    async fn delete_session(&self, session_id: &str) -> Result<Option<i64>> {
         let pool = self.pool().await?;
         let mut tx = pool.begin().await?;
 
@@ -9097,8 +9161,7 @@ impl SessionStorage {
         // cross-institution flows the user accepted in it.
         Self::delete_chat_side_rows(&mut tx, session_id).await?;
 
-        // `RETURNING` the row's incarnation: which chat this was, for the one store keyed
-        // by its id that lives outside this file (SCOPE-BIND, below).
+        // Use the deleted row's incarnation for cleanup outside this transaction.
         let removed: Option<i64> = sqlx::query_scalar(
             "DELETE FROM sessions WHERE id = ? RETURNING IFNULL(incarnation, 0)",
         )
@@ -9116,7 +9179,7 @@ impl SessionStorage {
         self.remove_checkpoint_repository(session_id).await;
         self.retire_crew_grants(vec![(session_id.to_string(), incarnation)])
             .await;
-        Ok(())
+        Ok((incarnation != 0).then_some(incarnation))
     }
 
     /// The incarnation of the row holding `id`; see [`SessionManager::session_incarnation`].

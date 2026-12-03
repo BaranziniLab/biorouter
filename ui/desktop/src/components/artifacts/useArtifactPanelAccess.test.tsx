@@ -5,6 +5,7 @@ import type { ArtifactSource } from './artifactTypes';
 import { panelAccessFor, resetPanelAccessRegistry } from './panelAccessRegistry';
 import type { LiveBrowserShare } from './WebPagePreview';
 import { useArtifactPanelAccess } from './useArtifactPanelAccess';
+import { markRenderedHtmlLoaded, registerRenderedHtmlFrame } from './renderedHtmlReview';
 import { ARTIFACT_PANEL_ATTR } from '../../utils/tabCycle';
 
 const pdfMocks = vi.hoisted(() => {
@@ -42,11 +43,13 @@ function Harness({
   shownArtifact = artifact,
   isOpen = true,
   fileSourceRevision = null,
+  renderedFrame = false,
 }: {
   share: LiveBrowserShare | null;
   shownArtifact?: ArtifactSource;
   isOpen?: boolean;
   fileSourceRevision?: string | null;
+  renderedFrame?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useArtifactPanelAccess({
@@ -59,9 +62,34 @@ function Harness({
   });
   return (
     <div ref={rootRef}>
-      <div {...{ [ARTIFACT_PANEL_ATTR]: '' }} />
+      <div {...{ [ARTIFACT_PANEL_ATTR]: '' }}>
+        {renderedFrame && (
+          <div data-preview-open="true">
+            <div data-preview-layer="current">
+              <iframe name="biorouter-artifact-preview" title="Report" />
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
+}
+
+/** The panel element's box. jsdom measures nothing, and a zero box never reaches the call. */
+function measurePanel() {
+  const panel = document.querySelector<HTMLElement>(`[${ARTIFACT_PANEL_ATTR}]`);
+  expect(panel).not.toBeNull();
+  vi.spyOn(panel as HTMLElement, 'getBoundingClientRect').mockReturnValue({
+    x: 900,
+    y: 44,
+    left: 900,
+    top: 44,
+    right: 1260,
+    bottom: 620,
+    width: 360,
+    height: 576,
+    toJSON: () => ({}),
+  });
 }
 
 function liveShare(url: string, title: string, sourceRevision: string): LiveBrowserShare {
@@ -424,23 +452,6 @@ describe('panel capture on a bridge without captureRegion', () => {
     html: '<h1>Hello panel</h1>',
   };
 
-  /** The panel element's box. jsdom measures nothing, and a zero box never reaches the call. */
-  function measurePanel() {
-    const panel = document.querySelector<HTMLElement>(`[${ARTIFACT_PANEL_ATTR}]`);
-    expect(panel).not.toBeNull();
-    vi.spyOn(panel as HTMLElement, 'getBoundingClientRect').mockReturnValue({
-      x: 900,
-      y: 44,
-      left: 900,
-      top: 44,
-      right: 1260,
-      bottom: 620,
-      width: 360,
-      height: 576,
-      toJSON: () => ({}),
-    });
-  }
-
   function installBridge(bridge: Record<string, unknown>) {
     Object.defineProperty(window, 'electron', { configurable: true, value: bridge });
   }
@@ -472,5 +483,130 @@ describe('panel capture on a bridge without captureRegion', () => {
     measurePanel();
 
     await expect(panelAccessFor('session-web')?.capture()).resolves.toBeNull();
+  });
+});
+
+describe('rendered local HTML panel access', () => {
+  it('discards a rendered reply when the file revision changes on disk', async () => {
+    const path = '/workspace/report.html';
+    const shownArtifact = { kind: 'file', path, title: 'Report' } as const;
+    const { getByTitle } = render(
+      <Harness
+        share={null}
+        shownArtifact={shownArtifact}
+        fileSourceRevision="old"
+        renderedFrame
+      />
+    );
+    const frame = getByTitle('Report') as HTMLIFrameElement;
+    registerRenderedHtmlFrame(frame, path, 'old', 'test-document');
+    markRenderedHtmlLoaded(frame);
+    const source = frame.contentWindow!;
+    const readFile = vi.mocked(window.electron.readArtifactFile);
+    const file = {
+      kind: 'html',
+      found: true,
+      title: 'Report',
+      path,
+      text: '<p>Source text</p>',
+      mimeType: 'text/html',
+      size: 18,
+    } as const;
+    readFile
+      .mockResolvedValueOnce({ ...file, revision: 'old' })
+      .mockResolvedValueOnce({ ...file, revision: 'new' });
+    const post = vi.spyOn(source, 'postMessage').mockImplementation(({ requestId }) => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source,
+          data: `biorouter-preview-rendered-text:${requestId}:test-document:0,200,100,200,100\nOld report`,
+        })
+      );
+    });
+    try {
+      await expect(panelAccessFor('session-web')?.readText(500, true)).resolves.toBeNull();
+      expect(post).toHaveBeenCalledOnce();
+      expect(readFile.mock.calls).toEqual([[path], [path]]);
+    } finally {
+      post.mockRestore();
+    }
+  });
+});
+
+describe('local HTML file captures', () => {
+  const path = '/workspace/report.html';
+  const revision = 'rev-1';
+  const shot = { path: '/tmp/local-html-panel.png', width: 360, height: 576 };
+
+  function showLocalHtml() {
+    const shownArtifact = { kind: 'file', path, title: 'Report' } as const;
+    const { getByTitle } = render(
+      <Harness
+        share={null}
+        shownArtifact={shownArtifact}
+        fileSourceRevision={revision}
+        renderedFrame
+      />
+    );
+    const frame = getByTitle('Report') as HTMLIFrameElement;
+    registerRenderedHtmlFrame(frame, path, revision, 'test-document');
+    markRenderedHtmlLoaded(frame);
+    measurePanel();
+    return panelAccessFor('session-web')!;
+  }
+
+  function htmlFile(diskRevision: string) {
+    return {
+      kind: 'html',
+      found: true,
+      title: 'Report',
+      path,
+      text: '<p>Report</p>',
+      mimeType: 'text/html',
+      size: 13,
+      revision: diskRevision,
+    } as const;
+  }
+
+  it('attaches a host-verified revision when the disk and preview agree', async () => {
+    const panel = showLocalHtml();
+    const readFile = vi.mocked(window.electron.readArtifactFile);
+    readFile.mockResolvedValue(htmlFile(revision));
+    vi.mocked(window.electron.captureRegion!).mockResolvedValue(shot);
+
+    await expect(panel.capture()).resolves.toEqual({ ...shot, verifiedHtmlRevision: revision });
+    expect(readFile.mock.calls).toEqual([[path], [path]]);
+    expect(window.electron.deleteTempFile).not.toHaveBeenCalled();
+  });
+
+  it('refuses capture before grabbing when the rendered HTML is already stale', async () => {
+    const panel = showLocalHtml();
+    vi.mocked(window.electron.readArtifactFile).mockResolvedValue(htmlFile('rev-2'));
+
+    await expect(panel.capture()).resolves.toBeNull();
+    expect(window.electron.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it('deletes a delayed capture if the file changes before the compositor returns', async () => {
+    const panel = showLocalHtml();
+    const readFile = vi.mocked(window.electron.readArtifactFile);
+    let diskRevision = revision;
+    readFile.mockImplementation(async () => htmlFile(diskRevision));
+    let resolveCapture!: (value: typeof shot) => void;
+    const captureResult = new Promise<typeof shot>((resolve) => {
+      resolveCapture = resolve;
+    });
+    const captureRegion = vi.mocked(window.electron.captureRegion!);
+    captureRegion.mockReturnValue(captureResult);
+
+    const pending = panel.capture();
+    await waitFor(() => expect(captureRegion).toHaveBeenCalledOnce());
+    diskRevision = 'rev-2';
+    resolveCapture(shot);
+
+    await expect(pending).resolves.toBeNull();
+    expect(readFile.mock.calls).toEqual([[path], [path]]);
+    expect(window.electron.deleteTempFile).toHaveBeenCalledWith(shot.path);
   });
 });

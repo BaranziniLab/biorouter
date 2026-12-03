@@ -25,7 +25,7 @@
 
 use crate::config::Config;
 use crate::conversation::message::SystemNotificationType;
-use crate::conversation::message::{Message, MessageContent, MessageMetadata};
+use crate::conversation::message::{Message, MessageContent, ProvenanceKind};
 use tracing::warn;
 
 /// #51: how many messages may hold the preservation marker and still be
@@ -220,16 +220,19 @@ impl PinSelection {
                      longer exempt from summarization, so rely on the summary rather than \
                      on their exact wording.",
                 ))
-                .with_metadata(MessageMetadata::agent_only()),
-            Message::assistant().with_system_notification(
-                SystemNotificationType::InlineMessage,
-                format!(
-                    "Compaction could not preserve {n} pinned {plural}: the pinned set \
-                     exceeded {reason} (at most {} messages and ~{} tokens). The oldest \
-                     pinned {plural} are no longer protected from summarization.",
-                    limits.max_messages, limits.max_tokens,
-                ),
-            ),
+                .agent_only()
+                .with_harness_provenance(ProvenanceKind::HarnessCompaction),
+            Message::assistant()
+                .with_system_notification(
+                    SystemNotificationType::InlineMessage,
+                    format!(
+                        "Compaction could not preserve {n} pinned {plural}: the pinned set \
+                         exceeded {reason} (at most {} messages and ~{} tokens). The oldest \
+                         pinned {plural} are no longer protected from summarization.",
+                        limits.max_messages, limits.max_tokens,
+                    ),
+                )
+                .with_harness_provenance(ProvenanceKind::HarnessCompaction),
         ]
     }
 }

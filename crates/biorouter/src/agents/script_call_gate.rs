@@ -390,6 +390,16 @@ impl ScriptCallGate {
             .unwrap_or_else(PoisonError::into_inner) = handle;
     }
 
+    pub(crate) fn detached(&self) -> Self {
+        Self::new(
+            Arc::clone(&self.inspections),
+            self.mode,
+            self.session.clone(),
+            Arc::clone(&self.hooks),
+            self.sessions.clone(),
+        )
+    }
+
     /// The handle, cloned out — never read across an `await`, because the lock is
     /// a `std::sync::Mutex`. Also what a script's `sleep()` and `wait_for()`
     /// hand the permit back through while they wait.
@@ -417,11 +427,15 @@ impl ScriptCallGate {
         // Minted here so every exit below — refusals included — goes through the
         // drain, because every exit ran the user's hooks.
         let request_id = format!("script_call_{}", uuid::Uuid::new_v4());
-        let verdict = self
-            .judge_one(request_id.clone(), call, capability, risks, cancel)
-            .await;
-        self.discard_staged_hook_context(&request_id);
-        verdict
+        struct Drain<'a>(&'a ScriptCallGate, &'a str);
+        impl Drop for Drain<'_> {
+            fn drop(&mut self) {
+                self.0.discard_staged_hook_context(self.1);
+            }
+        }
+        let _drain = Drain(self, &request_id);
+        self.judge_one(request_id.clone(), call, capability, risks, cancel)
+            .await
     }
 
     async fn judge_one(
@@ -433,6 +447,29 @@ impl ScriptCallGate {
         cancel: &CancellationToken,
     ) -> ScriptCallVerdict {
         let name = call.name.to_string();
+        let confidential = super::code_execution_extension::confidential_page_admission();
+        let excluded = if confidential {
+            if self
+                .hooks
+                .has_hooks(
+                    HookEvent::PreToolUse,
+                    Some(&name),
+                    &self.session.working_dir,
+                )
+                .await
+                || self
+                    .hooks
+                    .has_session_hooks(&self.session.id, HookEvent::PreToolUse)
+                    .await
+            {
+                return unjudged(&name, "this continuation would require a full-input hook");
+            }
+            // Never send the cursor to the hook runner, even if its config is
+            // reloaded between the applicability check and the inspector pass.
+            NOT_FOR_A_REWRITE
+        } else {
+            NOT_FOR_SCRIPT_CALLS
+        };
         let mut requests = vec![ToolRequest {
             id: request_id,
             tool_call: Ok(call),
@@ -443,7 +480,7 @@ impl ScriptCallGate {
         let mut inspections = match self
             .inspections
             .inspect_script_calls(
-                NOT_FOR_SCRIPT_CALLS,
+                excluded,
                 &requests,
                 &[],
                 self.mode,
@@ -489,6 +526,11 @@ impl ScriptCallGate {
         let Some(pending) = decision.needs_approval.into_iter().next() else {
             return unjudged(&name, "the call was neither allowed, denied nor put to you");
         };
+        // Approval cards, previews and escalation to a parent chat carry the exact
+        // arguments. An opaque continuation cannot enter any of those surfaces.
+        if super::code_execution_extension::confidential_page_admission() {
+            return unjudged(&name, "confidential page requires interactive approval");
+        }
         self.ask_a_person(pending, &inspections, risks, cancel)
             .await
     }

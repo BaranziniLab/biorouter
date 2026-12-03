@@ -49,7 +49,19 @@ The developer tools apply their own bounds before that:
 - **Viewing a file** returns at most 40,000 characters at a time. A larger view is refused with a line range that fits, or, when one line alone is too long, with a way to read part of it.
 - **Waiting on a background command** with `shell_status` blocks for at most 270 seconds per call, which keeps the wait inside the 300-second tool-call timeout. It used to advertise 600 seconds, and any wait past 300 failed as a timeout.
 
-To wait on an external job without a model request per check, use `code_execution__wait_for` (up to 10 minutes, the turn stays open) or `code_execution__watch_job` (the turn ends and the chat is resumed once when the job finishes); see [Waiting on jobs](waiting-on-jobs.md).
+### Background tool calls
+
+When a tool offers `_biorouter_background`, set it to `true` for a long call or a Code Execution script. After normal approval and admission, the daemon returns a job ID and runs the tool while the chat is free for another request. The extension receives its usual arguments and can use a single tool that returns the final result. Script calls still require their usual approvals.
+
+Calls that need a foreground application interaction or a matching post-use hook run in the current turn.
+
+`code_execution__tool_job` takes that ID as `operation_id` and one action, `status`, `result`, or `cancel`. The daemon records the terminal outcome and posts a notice to the chat. A cancellation request stops the host job where possible. A remote side effect may already have happened. Running calls cannot reconnect automatically after the daemon exits. The saved state reports interruption so a person or agent can verify what happened before choosing whether to retry.
+
+For a provider with separate start, status and result tools, the agent starts the job after any required opt-in and approval and keeps its job ID. For a long or uncertain run, it registers the status lookup with `code_execution__watch_job` when the tool and the Biorouter app or daemon are available. Once registered, the agent reports that the job is pending and ends the turn. You can send another request while the host watches.
+
+The watch can resume the chat or deliver a note, subject to the chat's usage and approval settings. The agent checks the outcome in the signal and calls the provider's result tool after confirmed success if the result is needed. A watch can also end because its checks failed or its time limit expired. Canceling the watch ends observation only. Canceling the job requires a separate, authorized provider action if the provider offers one. Eligible durable watches can recover after a daemon restart and revalidate their supplier and permissions. Process-local watches end on restart.
+
+A short, bounded `code_execution__wait_for` keeps the turn open and is reserved for work explicitly expected to finish quickly when the next step requires its result. If the short wait expires, the agent prefers a watch. If a watch is unavailable, it reports the job ID and last known state and returns control. A timeout or interruption must never trigger automatic replay of a start or other mutation. [Waiting on jobs](waiting-on-jobs.md).
 
 ### Automatic compaction
 
@@ -66,7 +78,7 @@ A compaction's own model calls are counted in the chat's usage, including a summ
 
 ### How the agent is asked to work
 
-The system prompt asks the agent to treat query results as data to process in code rather than text to read: return counts, schemas and a few sample rows, write bulk results to a file, select only the columns it needs, and leave long free-text fields such as clinical notes out of the chat unless you asked to read them. It also asks the agent to put independent tool calls in one message, to report checklist progress in the `todo` field of its next real tool call rather than in a call of its own (the first open item counts as in progress by itself, so it reports only what is done or blocked), and to wait on running work with one blocking wait (`code_execution__wait_for`, or `code_execution__watch_job`, which ends the turn and resumes it when the job finishes) rather than checking every few seconds. See [Todo capability](../extensions/built-in/todo.md#how-progress-reaches-the-checklist).
+The system prompt asks the agent to treat query results as data to process in code rather than text to read: return counts, schemas and a few sample rows, write bulk results to a file, select only the columns it needs, and leave long free-text fields such as clinical notes out of the chat unless you asked to read them. It also asks the agent to put independent tool calls in one message and to report checklist progress in the `todo` field of its next real tool call rather than in a call of its own (the first open item counts as in progress by itself, so it reports only what is done or blocked). See [Todo capability](../extensions/built-in/todo.md#how-progress-reaches-the-checklist).
 
 ## Related documentation
 

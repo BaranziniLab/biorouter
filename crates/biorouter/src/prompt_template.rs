@@ -20,6 +20,7 @@ const _PROMPT_RECOMPILE_TRACKERS: &[&str] = &[
     include_str!("prompts/system.md"),
     include_str!("prompts/system_tool_state.md"),
     include_str!("prompts/system_core.md"),
+    include_str!("prompts/system_async_operations.md"),
     include_str!("prompts/system_small_local.md"),
     include_str!("prompts/subagent_system.md"),
     include_str!("prompts/plan.md"),

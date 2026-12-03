@@ -2,6 +2,11 @@ pub(crate) mod agent;
 // BR-71 Task 36b: approval routing for agent-created sessions — the relay, the
 // single policy point for the two delegation bounds, and the escalation walk.
 pub mod approval_relay;
+pub(crate) mod background_tool_job;
+mod background_tool_job_store;
+pub use background_tool_job::direct::start as start_direct_background_tool;
+pub use background_tool_job::reconcile as reconcile_background_tool_jobs;
+pub use background_tool_job::scope_tool_job_incarnation;
 // BR-35: the per-reply wall-clock / token / dollar ceiling. Off unless
 // configured; the iteration caps (`max_turns`, `max_tool_calls`) bound how many
 // steps a reply takes, this bounds how long it runs and what it costs.
@@ -21,6 +26,7 @@ pub(crate) mod code_delta;
 pub(crate) mod code_execution_extension;
 /// End a chat's job watches at once (the delete route).
 pub use code_execution_extension::cancel_job_watches_for_session;
+pub use code_execution_extension::{restore_job_watches, restore_watch_agent, WatchAgentLoader};
 // Decision models: the `decide` and `decision_models` tools (a default-on
 // platform extension the delegation gate does not count).
 pub mod decisions_extension;
@@ -121,6 +127,8 @@ pub mod subagent_tool;
 pub(crate) mod todo_extension;
 pub mod tool_dispatch_limits;
 mod tool_execution;
+#[cfg(test)]
+pub(crate) use tool_execution::ToolCallResult;
 // BR-51: the structured tool-error taxonomy every failed tool result is reduced
 // to, so the model and the loop detectors can tell a retryable blip from a hard
 // failure.

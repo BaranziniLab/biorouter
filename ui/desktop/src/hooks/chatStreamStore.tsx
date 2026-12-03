@@ -2741,14 +2741,6 @@ class ChatStreamController {
       this.retireActiveTurn();
     }
 
-    const timeSinceLastInteraction = Date.now() - this.lastInteractionTime;
-    if (!error && timeSinceLastInteraction > 60000) {
-      window.electron?.showNotification({
-        title: 'biorouter finished the task.',
-        body: 'Click here to expand.',
-      });
-    }
-
     // Every completed turn can change the session's recency or generated name.
     // Session ids use a variable-width daily counter (for example
     // `20260716_1` and `20260716_27`), so gating this refresh behind a fixed
@@ -3073,6 +3065,13 @@ class ChatStreamController {
             }
             this.ambiguousRetryTurnId = null;
             this.updateTokenState(event.token_state);
+            // A detached watch can outlive this turn and announce itself later.
+            if (Date.now() - this.lastInteractionTime > 60_000) {
+              window.electron?.showNotification({
+                title: 'Biorouter has a chat update.',
+                body: 'Click here to expand.',
+              });
+            }
             await this.finishCurrentStream();
             return;
           case 'MessagesPersisted':

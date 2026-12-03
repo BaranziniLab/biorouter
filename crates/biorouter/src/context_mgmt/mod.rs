@@ -1,6 +1,7 @@
 use crate::config::Config;
-use crate::conversation::message::{ActionRequiredData, MessageMetadata};
-use crate::conversation::message::{Message, MessageContent};
+use crate::conversation::message::{
+    ActionRequiredData, Message, MessageContent, MessageMetadata, MessageProvenance, ProvenanceKind,
+};
 use crate::conversation::{merge_consecutive_messages, Conversation};
 use crate::prompt_template::render_global_file;
 use crate::providers::base::{Provider, ProviderUsage};
@@ -11,6 +12,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
+pub mod completion_evidence;
 pub mod elision;
 pub mod pins;
 pub mod prompt_fingerprint;
@@ -404,6 +406,11 @@ pub async fn compact_messages_with_recovery(
 fn is_user_prompt_turn(msg: &Message) -> bool {
     msg.is_agent_visible()
         && matches!(msg.role, Role::User)
+        && !msg
+            .metadata
+            .provenance
+            .as_ref()
+            .is_some_and(|stamp| stamp.kind.is_harness())
         && msg
             .content
             .iter()
@@ -567,10 +574,13 @@ async fn compact_messages_with_window(
         }
 
         // Summary of the older prefix (agent-only) + a continuation note.
-        let summary_msg = summary_message.with_metadata(MessageMetadata::agent_only());
+        let summary_msg = summary_message
+            .with_metadata(MessageMetadata::agent_only())
+            .with_harness_provenance(ProvenanceKind::HarnessCompaction);
         let continuation_msg = Message::assistant()
             .with_text(RECENT_WINDOW_CONTINUATION_TEXT)
-            .with_metadata(MessageMetadata::agent_only());
+            .agent_only()
+            .with_harness_provenance(ProvenanceKind::HarnessCompaction);
         let (merged_continuation, _issues) =
             merge_consecutive_messages(vec![summary_msg, continuation_msg]);
         final_messages.extend(merged_continuation);
@@ -659,16 +669,16 @@ async fn compact_messages_with_window(
     // re-appending a fresh copy would duplicate it (and the copy would carry no
     // marker, so the duplicate would then be summarized away next time).
     //
-    // Only a message the person can see qualifies. A model-only user row (a
-    // post-edit diagnostics note, a hook's context, a loop-guard warning, a
-    // stall nudge) is stored right after the tool results it follows, so it is
-    // often the newest text-only user row when this runs between tool rounds.
-    // Preserving it would show that internal text in the transcript as if the
-    // person had typed it, and hide the person's real request in the summary.
+    // A previous replay can carry the latest prompt through another compaction.
+    // Other model-only rows are instructions from the harness, not prompts.
     let (preserved_user_message, is_most_recent) = if !manual_compact {
         let found_msg = messages.iter().enumerate().rev().find(|(idx, msg)| {
             msg.is_agent_visible()
-                && msg.is_user_visible()
+                && match msg.metadata.provenance.as_ref().map(|stamp| stamp.kind) {
+                    Some(ProvenanceKind::HarnessReplay) => true,
+                    Some(kind) if kind.is_harness() => false,
+                    _ => msg.is_user_visible(),
+                }
                 && matches!(msg.role, rmcp::model::Role::User)
                 && has_text_only(msg)
                 && !pins.is_honoured(*idx)
@@ -691,7 +701,7 @@ async fn compact_messages_with_window(
         do_compact(provider, reasoning_free.messages()).await?;
 
     // Create the final message list with updated visibility metadata:
-    // 1. Original messages become user_visible but not agent_visible
+    // 1. Original messages keep their transcript visibility and become agent-invisible
     // 2. Summary message becomes agent_visible but not user_visible
     // 3. Assistant messages to continue the conversation are also agent_visible but not user_visible
     // 4. #51: an honoured pin is left exactly as it was — this is the only
@@ -701,27 +711,17 @@ async fn compact_messages_with_window(
     for (idx, msg) in messages.iter().enumerate() {
         if pins.is_honoured(idx) {
             final_messages.push(msg.clone());
-            continue;
+        } else {
+            final_messages.push(
+                msg.clone()
+                    .with_metadata(msg.metadata.clone().with_agent_invisible()),
+            );
         }
-        let updated_metadata =
-            if is_most_recent && idx == messages.len() - 1 && preserved_user_message.is_some() {
-                // This is the most recent message and we're preserving it by adding a fresh copy.
-                // BR-71: `invisible()` REPLACES the metadata rather than updating
-                // it, so the origin stamp has to be carried across explicitly —
-                // unlike the `with_agent_invisible()` branch below, which is a
-                // `..self` update and keeps it for free.
-                MessageMetadata {
-                    provenance: msg.metadata.provenance.clone(),
-                    ..MessageMetadata::invisible()
-                }
-            } else {
-                msg.metadata.clone().with_agent_invisible()
-            };
-        let updated_msg = msg.clone().with_metadata(updated_metadata);
-        final_messages.push(updated_msg);
     }
 
-    let summary_msg = summary_message.with_metadata(MessageMetadata::agent_only());
+    let summary_msg = summary_message
+        .with_metadata(MessageMetadata::agent_only())
+        .with_harness_provenance(ProvenanceKind::HarnessCompaction);
 
     let mut continuation_messages = vec![summary_msg];
 
@@ -735,7 +735,8 @@ async fn compact_messages_with_window(
 
     let continuation_msg = Message::assistant()
         .with_text(continuation_text)
-        .with_metadata(MessageMetadata::agent_only());
+        .agent_only()
+        .with_harness_provenance(ProvenanceKind::HarnessCompaction);
     continuation_messages.push(continuation_msg);
 
     let (merged_continuation, _issues) = merge_consecutive_messages(continuation_messages);
@@ -747,22 +748,16 @@ async fn compact_messages_with_window(
 
     if let Some(user_msg) = preserved_user_message {
         if let Some(text) = extract_text(&user_msg) {
-            // BR-71: this copy is rebuilt from the text alone, so it starts with
-            // default metadata. It is also the copy that keeps reaching the
-            // model, so an unstamped rebuild is the one erasure that actually
-            // changes what the model is told: text another session's agent
-            // injected would carry on as an ordinary, unattributed user
-            // instruction the moment a context overflow happened to intervene.
-            // The copy also takes the source's visibility, so it can never be
-            // shown to an audience the original was hidden from.
-            let mut preserved = Message::user().with_text(&text).with_visibility(
-                user_msg.metadata.user_visible,
-                user_msg.metadata.agent_visible,
-            );
-            preserved
-                .metadata
-                .provenance
-                .clone_from(&user_msg.metadata.provenance);
+            let mut stamp = user_msg.metadata.provenance.unwrap_or(MessageProvenance {
+                kind: ProvenanceKind::HarnessReplay,
+                from_session_id: None,
+                from_session_name: None,
+            });
+            stamp.kind = ProvenanceKind::HarnessReplay;
+            let preserved = Message::user()
+                .with_text(text)
+                .agent_only()
+                .with_provenance(stamp);
             final_messages.push(preserved);
         }
     }
@@ -1998,9 +1993,14 @@ fn format_message_for_compacting(msg: &Message) -> String {
         })
         .collect();
 
-    let role_str = match msg.role {
-        Role::User => "user",
-        Role::Assistant => "assistant",
+    let role_str = match msg.metadata.provenance.as_ref().map(|stamp| stamp.kind) {
+        Some(ProvenanceKind::HarnessCompaction) => "harness compaction",
+        Some(ProvenanceKind::HarnessRecovery) => "harness recovery",
+        Some(ProvenanceKind::HarnessReplay) => "harness replay",
+        _ => match msg.role {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        },
     };
 
     if content_parts.is_empty() {
@@ -2013,7 +2013,6 @@ fn format_message_for_compacting(msg: &Message) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::message::{MessageProvenance, ProvenanceKind};
     use crate::{
         model::ModelConfig,
         providers::{
@@ -2284,52 +2283,86 @@ mod tests {
         assert_eq!(line, "[assistant]: action_required(crew_step): sign_in");
     }
 
-    /// BR-71: `MessageProvenance` documents itself as "never suppressible", and
-    /// the legacy compaction path suppressed it twice over. With a single user
-    /// turn there is no verbatim window, so that path runs and it (a) replaces
-    /// the original's metadata wholesale with `MessageMetadata::invisible()` and
-    /// (b) rebuilds the preserved copy as `Message::user().with_text(..)`, i.e.
-    /// default metadata.
-    ///
-    /// (b) is the sharp half: the preserved copy is the one that keeps reaching
-    /// the model, so cross-session text injected by another agent would carry on
-    /// as an ordinary, unattributed user instruction the moment a context
-    /// overflow happened to intervene.
     #[tokio::test]
-    async fn compaction_does_not_strip_the_provenance_stamp() {
+    async fn compaction_keeps_original_attribution_and_marks_the_replay() {
         let provider = MockProvider::new(Message::assistant().with_text("<mock summary>"), 100_000);
         let stamp = MessageProvenance {
             kind: ProvenanceKind::AgentInjection,
             from_session_id: Some("s-parent".into()),
             from_session_name: Some("Planning chat".into()),
         };
-        // One user turn => `recent_window_split` is None => the legacy path.
-        let conversation = Conversation::new_unvalidated(vec![Message::user()
-            .with_text("please also open a PR")
-            .with_provenance(stamp.clone())]);
+        let text = "please also open a PR";
+        let original = Message::user()
+            .with_text(text)
+            .with_id("original")
+            .with_provenance(stamp.clone());
+        let conversation = Conversation::new_unvalidated(vec![original]);
 
-        let (compacted, _usage) = compact_messages(&provider, &conversation, false)
+        let (compacted, _) = compact_messages(&provider, &conversation, false)
             .await
             .unwrap();
+        let archived = &compacted.messages()[0];
+        assert_eq!(archived.id.as_deref(), Some("original"));
+        assert_eq!(archived.metadata.provenance.as_ref(), Some(&stamp));
+        assert!(archived.is_user_visible() && !archived.is_agent_visible());
 
-        let carrying: Vec<&Message> = compacted
-            .messages()
-            .iter()
-            .filter(|m| m.as_concat_text().contains("please also open a PR"))
-            .collect();
-        assert!(
-            !carrying.is_empty(),
-            "the preserved user message should still be there: {:#?}",
-            compacted.messages()
+        let generated = &compacted.messages()[1..3];
+        assert!(generated.iter().all(|message| {
+            message.metadata.provenance.as_ref().unwrap().kind == ProvenanceKind::HarnessCompaction
+        }));
+        let replay = compacted.messages().last().unwrap();
+        assert_eq!(replay.as_concat_text(), text);
+        assert!(!replay.is_user_visible() && replay.is_agent_visible());
+        assert_eq!(
+            replay.metadata.provenance,
+            Some(MessageProvenance {
+                kind: ProvenanceKind::HarnessReplay,
+                ..stamp
+            })
         );
-        for msg in carrying {
-            assert_eq!(
-                msg.metadata.provenance.as_ref(),
-                Some(&stamp),
-                "compaction dropped the BR-71 origin stamp from a copy of the \
-                 injected text: {msg:#?}"
-            );
-        }
+    }
+
+    #[tokio::test]
+    async fn identical_user_input_and_compaction_replay_have_distinct_origins() {
+        let provider = MockProvider::new(Message::assistant().with_text("<mock summary>"), 100_000);
+        let text = "continue";
+        let original = Message::user().with_text(text).with_id("first");
+        let repeated = Message::user().with_text(text).with_id("second");
+        let conversation = Conversation::new_unvalidated(vec![original, repeated.clone()]);
+
+        let (compacted, _) = compact_messages_with_recovery(
+            &provider,
+            &conversation,
+            OverflowRecovery::SummarizeAll,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            compacted
+                .messages()
+                .iter()
+                .filter(|message| message.is_user_visible())
+                .count(),
+            2
+        );
+        let replay = compacted.messages().last().unwrap();
+        assert!(!is_user_prompt_turn(replay));
+        assert!(is_user_prompt_turn(&repeated));
+        let (normalized, _) = merge_consecutive_messages(vec![replay.clone(), repeated]);
+        assert_eq!(normalized.len(), 2);
+        assert!(normalized[1].metadata.provenance.is_none());
+
+        let (compacted_again, _) =
+            compact_messages_with_recovery(&provider, &compacted, OverflowRecovery::SummarizeAll)
+                .await
+                .unwrap();
+        let replay = compacted_again.messages().last().unwrap();
+        assert_eq!(replay.as_concat_text(), text);
+        assert!(!replay.is_user_visible() && replay.is_agent_visible());
+        assert_eq!(
+            replay.metadata.provenance.as_ref().unwrap().kind,
+            ProvenanceKind::HarnessReplay
+        );
     }
 
     /// The windowed path hides the older prefix with `with_agent_invisible()`,
@@ -3099,7 +3132,7 @@ mod tests {
         }
         let preserved = compacted.messages().last().expect("the preserved prompt");
         assert_eq!(preserved.as_concat_text(), prompt);
-        assert!(preserved.is_user_visible() && preserved.is_agent_visible());
+        assert!(!preserved.is_user_visible() && preserved.is_agent_visible());
         assert!(
             compacted
                 .messages()
@@ -4713,12 +4746,10 @@ mod saved_output_tests {
         );
         // A "compaction" that kept everything visible, with a summary pair.
         let mut compacted = vec![
-            Message::user()
-                .with_text("<summary>")
-                .with_metadata(MessageMetadata::agent_only()),
+            Message::user().with_text("<summary>").agent_only(),
             Message::assistant()
                 .with_text(RECENT_WINDOW_CONTINUATION_TEXT)
-                .with_metadata(MessageMetadata::agent_only()),
+                .agent_only(),
         ];
         compacted.extend(messages);
         let compacted = Conversation::new_unvalidated(compacted);

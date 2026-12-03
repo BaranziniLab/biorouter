@@ -78,6 +78,10 @@ export function extensionFromPath(value: string): string {
   return dot > -1 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
+export function isHtmlArtifactPath(path: string): boolean {
+  return HTML_EXTENSIONS.has(extensionFromPath(path));
+}
+
 // Extension -> Prism language. Anything missing falls through to the extension
 // itself (Prism knows `r`, `sql`, `go`, `json`, …), then to plain text.
 //

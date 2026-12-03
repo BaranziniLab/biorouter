@@ -1135,6 +1135,12 @@ jobs:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test -p biorouter-sandbox --lib --locked --no-fail-fast
 
+      - name: Transfer coordinator publication on Windows
+        if: steps.suite.outputs.full != 'true'
+        env:
+          BIOROUTER_DISABLE_KEYRING: "true"
+        run: cargo test -p biorouter --lib --locked agents::code_execution_extension::transfer::tests::coordinator_publication_uses_live_sink_identity -- --exact
+
       - name: cargo test (Ollama readiness and recovery)
         if: steps.suite.outputs.full == 'true'
         env:
