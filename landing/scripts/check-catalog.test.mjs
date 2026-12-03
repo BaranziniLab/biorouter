@@ -290,17 +290,20 @@ test('the gptragent row records the rename the map holds and is superseded by th
   assert.ok(row.aliases.includes('gptr'));
   assert.equal(row.status, 'superseded_by:gptr');
   assert.equal(row.manifest_name, 'gptragent');
+  assert.equal(row.version, '1.3.1');
+  assert.equal(row.release.tag, 'v1.3.1');
   assert.equal(row.release.asset, 'gptragent.brxt');
-  assert.match(row.release.sha256, /^[0-9a-f]{64}$/);
-  // The new row says what a client installs today: the bundle on releases/latest is
-  // still the gptragent-named one, and the gptr-named one waits on its own
-  // never-latest release (docs/extensions/extension-renames.md).
+  assert.equal(row.release.sha256, '446e76bf8aa981334e6d7d0bbe4756be3e0455570b18c9fb72e97c4943b90c80');
+  // The catalog installs the named bridge from its prerelease tag.
+  // GitHub Latest continues to serve the legacy gptragent bundle.
   const next = ext(CATALOGS, 'gptr');
   assert.equal(next.status, 'active');
   assert.equal(next.manifest_name, 'gptr');
-  assert.equal(next.release.asset, 'gptragent.brxt');
-  assert.equal(next.release.sha256, row.release.sha256);
-  assert.ok(next.aliases.includes('gptragent'));
+  assert.equal(next.version, '1.4.0');
+  assert.equal(next.release.tag, 'bridge-v1.4.0');
+  assert.equal(next.release.asset, 'gptr.brxt');
+  assert.equal(next.release.sha256, 'a667a37026e20586701e3a9be311c85faff46505602c5b50bdf63e48a22def90');
+  assert.deepEqual(next.aliases, ['gptragent', 'gptr-live-r']);
   assert.equal(next.privacy, 'private');
   assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0, 'one registry row for gptr');
   assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr').length, 1);
