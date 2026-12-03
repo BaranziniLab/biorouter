@@ -192,6 +192,6 @@ reader cannot tell it was invented.
 The checkpoints and page-body patterns adapt ideas from the following sources
 for use with Biorouter Knowledge tools.
 
-- [Orchestra Research, ara-compiler](https://github.com/Orchestra-Research/AI-Research-SKILLs/tree/773a52944ba4747a18bd4ae9ade53fff041adcbc), MIT. Copyright (c) 2025 Claude AI Research Skills Contributors. The evidence guidance separates source statements from interpretation.
+- [Orchestra Research, ara-compiler](https://github.com/Orchestra-Research/AI-Research-SKILLs/blob/773a52944ba4747a18bd4ae9ade53fff041adcbc/22-agent-native-research-artifact/compiler/SKILL.md), MIT. Copyright (c) 2025 Claude AI Research Skills Contributors. The evidence guidance separates source statements from interpretation.
 - [OpenAI skills, notion-knowledge-capture](https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated/notion-knowledge-capture), MIT. Copyright 2025 Notion Labs, Inc. The capture and meeting guidance is rewritten for local Knowledge bases.
 - [Gleb Kalinin, open-knowledge-vault and learning-vault](https://github.com/glebis/claude-skills/tree/6ad40256007c8085389440616fb3bfdc63cdbe61), MIT. Copyright (c) 2025-2026 Gleb Kalinin. The checkpoint and study conventions are rewritten for OKF pages.
