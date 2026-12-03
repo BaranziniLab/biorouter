@@ -127,6 +127,8 @@ pub mod subagent_tool;
 pub(crate) mod todo_extension;
 pub mod tool_dispatch_limits;
 mod tool_execution;
+#[cfg(test)]
+pub(crate) use tool_execution::ToolCallResult;
 // BR-51: the structured tool-error taxonomy every failed tool result is reduced
 // to, so the model and the loop detectors can tell a retryable blip from a hard
 // failure.

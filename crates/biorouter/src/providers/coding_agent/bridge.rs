@@ -1649,7 +1649,7 @@ mod tests {
         };
         use crate::agents::operation_outcome::OperationOutcome;
         use crate::agents::reply_parts::{add_background_option, TOOL_JOB};
-        use crate::agents::tool_execution::ToolCallResult;
+        use crate::agents::ToolCallResult;
         use crate::session::{SessionManager, SessionType};
 
         const SUPPLIER: &str = "datasql__data_query";
