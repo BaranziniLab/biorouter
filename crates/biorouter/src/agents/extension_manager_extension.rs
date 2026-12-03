@@ -902,11 +902,10 @@ fn validate_marketplace_package_source(
     source_url: &str,
     download_url: &url::Url,
 ) -> Result<(), ExtensionManagerToolError> {
-    let source = url::Url::parse(source_url).map_err(|_| {
-        ExtensionManagerToolError::OperationFailed {
+    let source =
+        url::Url::parse(source_url).map_err(|_| ExtensionManagerToolError::OperationFailed {
             message: "Marketplace install provenance has an invalid source URL".to_owned(),
-        }
-    })?;
+        })?;
     if source.scheme() != "https"
         || !source.username().is_empty()
         || source.password().is_some()
