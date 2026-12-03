@@ -1145,6 +1145,7 @@ struct WorkspacePanelParams {
     /// existing tool_calls view. The latest eight snapshots are retained.
     /// Request a fresh snapshot after eviction or reconnecting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
     input_snapshot: Option<uuid::Uuid>,
 }
 
