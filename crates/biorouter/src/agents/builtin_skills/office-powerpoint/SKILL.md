@@ -46,6 +46,10 @@ change the system Python environment.
 
 ## Read and plan
 
+Biorouter's document tools (`webdocuments__docx_tool`, `webdocuments__pdf_tool`,
+`webdocuments__xlsx_tool`) read DOCX, PDF and XLSX files only, never a deck; use the
+Python workflow below for slides.
+
 Use `python-pptx` (`from pptx import Presentation`) for native editable slide text,
 shapes, images, tables, charts, and speaker notes. Inspect the slide count, dimensions,
 layouts, masters, and existing content before modifying a deck. Legacy `.ppt`

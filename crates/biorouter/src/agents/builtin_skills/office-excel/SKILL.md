@@ -51,6 +51,12 @@ workbook inspection (worksheets, ranges, cells, formulas) and simple cell edits.
 Read its schema; it is not a new-workbook builder or formula calculation engine.
 For richer authoring or unavailable tools, use the Python workflow below.
 
+Its read operations (`list_worksheets`, `get_columns`, `get_range`, `find_text`,
+`get_cell`) open the workbook through Biorouter's folder access: a file outside the
+working folder needs the person's approval before it is read, and the standalone
+`biorouter mcp webdocuments` server reads no workbook at all. `update_cell` and `save`
+write as they always have; there is no new way to write a workbook.
+
 Use `openpyxl` for `.xlsx` values, formulas, styles, charts, validation, and ordinary
 workbook edits. Inspect every relevant sheet, including hidden sheets, named ranges,
 and formulas. Load formulas with `data_only=False`; a separate `data_only=True`
