@@ -1917,6 +1917,14 @@ mod tests {
         assert!(out.is_err());
     }
 
+    /// The ways into the guardrail a funnel may use, each with its opening
+    /// paren so an import or a doc link is not counted as a call.
+    const GUARDRAIL_ENTRY_POINTS: [&str; 3] = [
+        "guard_tool_result(",
+        "guard_connector_tool_result(",
+        "project_tool_result_for_model(",
+    ];
+
     /// The frame is only unconditional if every choke point is.
     ///
     /// There are **two**, because a tool result reaches a model context by two
@@ -1938,14 +1946,6 @@ mod tests {
     /// reviewers. If this fails because you added a call site, the right fix is
     /// usually to route through one of the two existing funnels, not to bump a
     /// number.
-    /// The ways into the guardrail a funnel may use, each with its opening
-    /// paren so an import or a doc link is not counted as a call.
-    const GUARDRAIL_ENTRY_POINTS: [&str; 3] = [
-        "guard_tool_result(",
-        "guard_connector_tool_result(",
-        "project_tool_result_for_model(",
-    ];
-
     #[test]
     fn the_guardrail_has_one_call_site_in_each_of_its_two_funnels() {
         for (file, source, funnel, signature) in [
@@ -1972,7 +1972,7 @@ mod tests {
                 .next()
                 .expect("split always yields a first part");
             // `bridge.rs` imports the function by name and `agent.rs` spells
-            // the whole path, so each needle is the bare name — and it carries
+            // the whole path, so each needle is the bare name, and it carries
             // its opening paren, which is what keeps an import or a doc link
             // from being counted as a call.
             //
