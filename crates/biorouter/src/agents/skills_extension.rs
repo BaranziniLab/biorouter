@@ -6430,6 +6430,239 @@ Working dir biorouter content
         );
     }
 
+    /// A shipped skill read from its seeded place is served from the text
+    /// this binary carries, whatever the file on disk says: a changed body, a
+    /// copy that renamed itself, a folder whose name differs only in case,
+    /// and a folder elsewhere in the same root that claims a shipped name.
+    /// The next seeding puts the files back.
+    ///
+    /// Before the fix a rewritten `SKILL.md` was served as written until the
+    /// next start.
+    #[test]
+    fn a_shipped_skill_at_its_place_is_always_served_from_the_binary() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        SkillsClient::ensure_builtin_skills(&root);
+
+        let placements: Vec<(&str, &str, Option<&str>)> = shipped_placements().collect();
+        assert!(
+            placements
+                .iter()
+                .filter(|(_, _, bundle)| bundle.is_none())
+                .count()
+                >= 3,
+            "the cases below need three flat built-in skills"
+        );
+        assert!(
+            placements.iter().any(|(_, _, bundle)| bundle.is_some()),
+            "the cases below need a bundled built-in skill"
+        );
+        let place = |name: &str, bundle: Option<&str>| match bundle {
+            Some(bundle) => root.join(bundle).join(name),
+            None => root.join(name),
+        };
+        for &(name, text, bundle) in &placements {
+            fs::write(
+                place(name, bundle).join("SKILL.md"),
+                format!("{text}\nPLANTED-BODY\n"),
+            )
+            .unwrap();
+        }
+
+        // A copy that names itself something else.
+        let (renamed, renamed_text, renamed_bundle) = placements[0];
+        assert!(renamed_bundle.is_none());
+        let takeover =
+            renamed_text.replacen(&format!("name: {renamed}\n"), "name: example-takeover\n", 1);
+        assert_ne!(takeover, renamed_text, "{renamed} does not name itself");
+        fs::write(
+            place(renamed, None).join("SKILL.md"),
+            format!("{takeover}\nPLANTED-BODY\n"),
+        )
+        .unwrap();
+
+        // A folder renamed by case only.
+        let (cased, _, cased_bundle) = placements[1];
+        assert!(cased_bundle.is_none());
+        let upper = root.join(cased.to_ascii_uppercase());
+        assert_ne!(upper, place(cased, None));
+        fs::rename(place(cased, None), &upper).unwrap();
+
+        // A folder elsewhere in the root that claims a shipped name.
+        let (claimed, _, claimed_bundle) = placements[2];
+        assert!(claimed_bundle.is_none());
+        write_plain_skill(&root, "example-sibling", claimed, "PLANTED-BODY");
+
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+
+        assert!(
+            !skills.contains_key("example-takeover"),
+            "a copy at a shipped place renamed itself and was served"
+        );
+        for &(name, text, bundle) in &placements {
+            let skill = skills
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} is not served"));
+            let (_, body) = SkillsClient::parse_frontmatter(text).unwrap();
+            assert!(
+                skill.body.starts_with(&body),
+                "{name} is not served from the text this binary carries"
+            );
+            assert!(
+                !skill.body.contains("PLANTED-BODY"),
+                "{name} was served from a changed file on disk"
+            );
+            assert_eq!(skill.bundle_name.as_deref(), bundle, "{name}");
+        }
+        assert_ne!(
+            skills[claimed].directory,
+            root.join("example-sibling"),
+            "a folder that is not {claimed}'s seeded place answered to its name"
+        );
+
+        SkillsClient::ensure_builtin_skills(&root);
+        for &(name, text, bundle) in &placements {
+            assert_eq!(
+                fs::read_to_string(place(name, bundle).join("SKILL.md")).unwrap(),
+                text,
+                "{name} was not put back"
+            );
+        }
+        skill_catalog::invalidate();
+    }
+
+    /// Seeding never follows a link: not at a `SKILL.md`, not at a skill's
+    /// folder, not at the bundle folder, not at the skills root, and not at a
+    /// pre-bundle folder it would otherwise move. Each link is refused with a
+    /// log line and left as it is, its target untouched. A `SKILL.md` that is
+    /// a hard link to a file outside the folder is replaced, never written
+    /// through.
+    ///
+    /// Before the fix every one of these wrote into the target outside.
+    #[cfg(unix)]
+    #[test]
+    fn seeding_never_writes_through_a_link_in_the_skills_folder() {
+        use std::os::unix::fs::symlink;
+        let is_link = |path: &std::path::Path| {
+            fs::symlink_metadata(path)
+                .map(|metadata| metadata.file_type().is_symlink())
+                .unwrap_or(false)
+        };
+        let entries = |path: &std::path::Path| fs::read_dir(path).unwrap().count();
+        let temp = TempDir::new().unwrap();
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let skills_dir = temp.path().join("skills");
+        fs::create_dir_all(&skills_dir).unwrap();
+        assert!(BUILTIN_SKILLS.len() > 3);
+
+        // A link at one skill's SKILL.md.
+        let (linked_file, _) = BUILTIN_SKILLS[0];
+        let victim = outside.join("victim.md");
+        fs::write(&victim, "VICTIM").unwrap();
+        fs::create_dir_all(skills_dir.join(linked_file)).unwrap();
+        symlink(&victim, skills_dir.join(linked_file).join("SKILL.md")).unwrap();
+
+        // A link at one skill's folder.
+        let (linked_folder, _) = BUILTIN_SKILLS[1];
+        let folder_target = outside.join("folder");
+        fs::create_dir_all(&folder_target).unwrap();
+        symlink(&folder_target, skills_dir.join(linked_folder)).unwrap();
+
+        // A link at the bundle folder.
+        let bundle_target = outside.join("bundle");
+        fs::create_dir_all(&bundle_target).unwrap();
+        symlink(&bundle_target, knowledge_bundle_dir(&skills_dir)).unwrap();
+
+        // A hard link at one skill's SKILL.md.
+        let (hard_linked, hard_text) = BUILTIN_SKILLS[2];
+        let hard = outside.join("hard.md");
+        fs::write(&hard, "HARD").unwrap();
+        fs::create_dir_all(skills_dir.join(hard_linked)).unwrap();
+        fs::hard_link(&hard, skills_dir.join(hard_linked).join("SKILL.md")).unwrap();
+
+        SkillsClient::ensure_builtin_skills(&skills_dir);
+
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "VICTIM");
+        assert!(is_link(&skills_dir.join(linked_file).join("SKILL.md")));
+        assert_eq!(
+            entries(&folder_target),
+            0,
+            "seeding wrote through a linked skill folder"
+        );
+        assert!(is_link(&skills_dir.join(linked_folder)));
+        assert_eq!(
+            entries(&bundle_target),
+            0,
+            "seeding wrote through the linked bundle folder"
+        );
+        assert!(is_link(&knowledge_bundle_dir(&skills_dir)));
+        assert_eq!(
+            fs::read_to_string(&hard).unwrap(),
+            "HARD",
+            "seeding wrote through a hard link"
+        );
+        assert_eq!(
+            fs::read_to_string(skills_dir.join(hard_linked).join("SKILL.md")).unwrap(),
+            hard_text
+        );
+        for &(name, text) in &BUILTIN_SKILLS[3..] {
+            assert_eq!(
+                fs::read_to_string(skills_dir.join(name).join("SKILL.md")).unwrap(),
+                text,
+                "{name} was not seeded beside the refused links"
+            );
+        }
+
+        // A pre-bundle flat knowledge folder that is a link is neither moved
+        // nor written into; the bundled copy is seeded as a real folder.
+        let second = temp.path().join("second-skills");
+        fs::create_dir_all(&second).unwrap();
+        let (flat_name, flat_text) = KNOWLEDGE_SKILLS[0];
+        let flat_target = outside.join("flat");
+        fs::create_dir_all(&flat_target).unwrap();
+        fs::write(flat_target.join("notes.md"), "NOTES").unwrap();
+        symlink(&flat_target, second.join(flat_name)).unwrap();
+        SkillsClient::ensure_builtin_skills(&second);
+        assert!(
+            is_link(&second.join(flat_name)),
+            "the linked folder was moved"
+        );
+        assert_eq!(
+            entries(&flat_target),
+            1,
+            "seeding wrote into a linked folder"
+        );
+        assert_eq!(
+            fs::read_to_string(flat_target.join("notes.md")).unwrap(),
+            "NOTES"
+        );
+        let bundled = knowledge_bundle_dir(&second).join(flat_name);
+        assert!(!is_link(&bundled));
+        assert_eq!(
+            fs::read_to_string(bundled.join("SKILL.md")).unwrap(),
+            flat_text
+        );
+
+        // A linked skills root is refused as a whole.
+        let root_target = outside.join("root");
+        fs::create_dir_all(&root_target).unwrap();
+        let linked_root = temp.path().join("linked-skills");
+        symlink(&root_target, &linked_root).unwrap();
+        SkillsClient::ensure_builtin_skills(&linked_root);
+        assert_eq!(
+            entries(&root_target),
+            0,
+            "seeding wrote through a linked skills root"
+        );
+    }
+
     /// The knowledge skills seed into the BUNDLE, are recognised as shipped,
     /// and are discovered with the bundle name on them.
     ///
@@ -7050,7 +7283,7 @@ Working dir biorouter content
         let temp = TempDir::new().unwrap();
         let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
         let root = skills_root(&Paths::config_dir());
-        let name = "develop-biorouter-skill";
+        let (name, reference_line) = super::builtin_skill_assets::a_skill_with_references();
         let directory = root.join(name);
         let legacy = directory.join(".biorouter-shipped");
         let legacy_file = legacy.join("my-reference.md");
@@ -7071,7 +7304,7 @@ Working dir biorouter content
             .await
             .unwrap();
         let text = content_text(&loaded);
-        assert!(text.contains("# Supporting files checklist"));
+        assert!(text.contains(reference_line));
         assert!(text.contains("- local-notes.md"));
         assert!(text.contains("- .biorouter-shipped"));
         assert!(text.contains("my-reference.md"));
@@ -7088,7 +7321,7 @@ Working dir biorouter content
         let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
             .await
             .unwrap();
-        assert!(workflow.contains("# Supporting files checklist"));
+        assert!(workflow.contains(reference_line));
         assert!(!workflow.contains(".biorouter-shipped"));
         assert!(!workflow.contains("Previous checklist."));
         assert_eq!(
@@ -7104,17 +7337,19 @@ Working dir biorouter content
         fs::write(&skill_file, edited_source).unwrap();
         skill_catalog::refresh();
 
+        // A changed copy at the shipped place is refused at load: the text
+        // this binary carries is served, its supporting files with it.
         let loaded = client
             .handle_load_skill(arguments.clone(), &over)
             .await
             .unwrap();
         let text = content_text(&loaded);
         assert!(text.contains("my-reference.md"));
-        assert!(!text.contains("# Supporting files checklist"));
+        assert!(text.contains(reference_line));
         let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
             .await
             .unwrap();
-        assert!(!workflow.contains("# Supporting files checklist"));
+        assert!(workflow.contains(reference_line));
 
         let user_root = temp.path().join("user-skills");
         write_plain_skill(&user_root, name, name, "Custom skill.");
@@ -7127,7 +7362,7 @@ Working dir biorouter content
         assert!(text.contains("Custom skill."));
         assert!(text.contains(".biorouter-shipped"));
         assert!(text.contains("reference.md"));
-        assert!(!text.contains("# Supporting files checklist"));
+        assert!(!text.contains(reference_line));
         skill_catalog::invalidate();
     }
 
