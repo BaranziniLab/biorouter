@@ -1,7 +1,7 @@
 # The skill catalog
 
 > **What this is.** How BioRouter decides which skills exist, which of them are on, and how a per-chat choice differs from a machine-wide one. Reference for the daemon-served catalog introduced by issue #113.
-> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06).
+> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06). Built-in supporting files are pinned on disk, and the skills folder is read-only in a sandboxed shell, since J-P01 (2026-12).
 > **Audience:** contributors, and anyone debugging a skill that is installed but not usable.
 
 ## The one-sentence version
@@ -453,6 +453,92 @@ deleting it. The root it deletes under is chosen from
 `skill_catalog::roots()` — a path a caller invents matches nothing and is
 refused, which is what makes it safe for this handler to cover
 `~/.claude/skills` and a project directory as well as Biorouter's own.
+
+## Files a built-in skill ships, and the read-only skills folder (J-P01)
+
+A built-in skill can ship supporting files beside its `SKILL.md`. Today only
+`develop-biorouter-skill` does: `references/supporting-files.md` and
+`references/optimizing-the-description.md`. Each file is compiled into the
+binary and pinned with a SHA-256 in `SHIPPED`
+(`crates/biorouter/src/agents/skills_extension_assets.rs`), and
+`builtin_skill_assets.rs` fails when a file changes without its pin.
+
+The model gets each file in two ways:
+
+- **As text, on every platform.** `loadSkill` appends the files under
+  "Shipped supporting files". This is the version Biorouter ships, whatever is
+  on disk.
+- **As a read-only file, on macOS and Linux.** The seeder writes the files to
+  `<skills root>/.biorouter-assets/`, and `loadSkill` lists their paths under
+  "Shipped supporting files on disk", but only after the files check out.
+
+### How the copies on disk are kept honest
+
+The asset folder holds an ownership marker (`.biorouter-asset-root-v1`), a
+`current` pointer and one folder per generation (`g-<hex>`). Each generation has
+a `manifest` that records every file's SHA-256 and the device and inode the file
+had when it was written. Folders are created `0700` and files `0444`, and the
+whole tree must belong to the user running Biorouter.
+
+Before it offers a path, `loadSkill` checks the copy:
+
+1. It opens the skills folder, the asset folder, the generation and each file
+   through handles that never follow a link (`O_NOFOLLOW`, `openat`).
+2. It compares each file's bytes with the pin, and each file's device and inode
+   with the manifest.
+3. Just before it returns the paths, it compares the identity of every folder
+   and file on those paths again. So a folder swapped for a link after step 1 is
+   caught.
+
+A copy that is changed, missing or swapped gets no path. The load text says why
+in one sentence, and the text copy above it still works. A link, a folder that
+others can write to, or a folder owned by another user is refused and never
+repaired. A changed or missing file is repaired at the next start, and only when
+the ownership marker is present: the seeder writes a fresh generation and
+switches `current` to it with a rename. It keeps at most eight generations, and
+removes older ones file by file, by the names it ships. If the asset folder
+itself is read-only, the seeder logs one plain sentence and writes nothing, and the skill
+still gets its files as text. A pre-bundle flat copy of a knowledge skill moves
+into its bundle without losing a file that differs between the two.
+
+### Windows: text only, on purpose
+
+On Windows the seeder writes nothing to disk and `loadSkill` offers no path;
+`materialise` answers `Unsupported`. The checks above depend on opening a file
+relative to a folder handle and reading its identity from that handle, and the
+Windows versions of those calls are not written yet. There is also a second
+problem. `MoveFileExW` will not replace a read-only target, and clearing the
+read-only attribute by path looks the path up again, so a junction planted at
+the right moment could make Biorouter change a file it never checked. Until
+both are written with handles, Windows keeps the refusal. A `cfg(windows)` test
+pins it: nothing is created, and the store does not open.
+
+### The skills folder is read-only in a sandboxed shell
+
+`DeveloperServer::new` registers `<config>/skills` with
+`biorouter_sandbox::shell_sandbox::protect_from_writes`. Every sandbox policy
+then carries it through `SandboxPolicy::effective_read_only_roots`, even when
+the chat's working folder contains it:
+
+| Backend | How the folder stays read-only |
+|---|---|
+| Seatbelt (macOS) | Each writable root becomes `(require-all (subpath W) (require-not (subpath R)))`. |
+| Landlock (Linux) | Landlock can only add access, so the writable folder's other entries are granted one at a time. Links are never granted, because a rule on a link grants its target. |
+| bubblewrap (Linux) | The folder is mounted again with `--ro-bind-try`, after the writable binds. |
+| Local sandbox | A write inside the folder is refused with a plain sentence. |
+
+There are costs. Under Landlock, the folders between the working folder and the
+skills folder (for a working folder of `$HOME`: `$HOME`, `~/.config` and
+`~/.config/biorouter`) can no longer have entries created in them or removed
+from them directly. Everything already inside them keeps its access. Also,
+`biorouter skill install` run from a sandboxed chat shell is refused. Install
+with **Add Skill** or with the skills tool instead, because both run in the
+daemon.
+
+⚠ **The shell sandbox is off by default.** With it off, the chat shell runs with
+the person's own authority and can write to the skills folder. The shipped
+copies are then protected only by their modes and by the pin check at load,
+which refuses a changed copy but cannot stop the change.
 
 ## What the model sees, and why it carries provenance (#168)
 
