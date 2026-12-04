@@ -1,0 +1,45 @@
+# Biorouter
+
+> Biorouter is a free, open-source AI research environment for biomedical science, built by the Baranzini Lab at UCSF and released under the Apache 2.0 license. It runs as a desktop app for macOS, Windows and Linux, as the biorouter command line tool, and in a web browser through biorouter serve. It works with local models on your own computer, models your institution hosts, and commercial models. Extensions are MCP servers that give the agent tools, and skills give it written methods; both install from BAAM, the Biorouter AI Agent Marketplace. Every chat is private or public: once a chat has used a private model or private data, Biorouter keeps it away from models hosted outside your institution.
+
+These are the pages on biorouter.ucsf.edu that explain Biorouter. The documentation is one page, docs.html; the name after the # opens one of its sections.
+
+## Site
+
+- [Home](https://biorouter.ucsf.edu/): what Biorouter is, its three principles and its capabilities
+- [Download](https://biorouter.ucsf.edu/download.html): the desktop app for macOS, Windows and Linux, and command line packages for Linux servers
+- [Documentation](https://biorouter.ucsf.edu/docs.html): how to install and use Biorouter
+- [BAAM](https://biorouter.ucsf.edu/baam.html): the Biorouter AI Agent Marketplace of extensions, skills and workflows
+- [About](https://biorouter.ucsf.edu/about.html): the team, collaborators and release updates
+
+## Guides
+
+- [FAQ](https://biorouter.ucsf.edu/faq.html): cost, models, privacy, platforms and where to get help
+- [Local models](https://biorouter.ucsf.edu/local-models.html): run models on your own computer with Llama Server or Ollama
+- [MCP client](https://biorouter.ucsf.edu/mcp-client.html): add any MCP server as an extension, add skills, and install both from BAAM
+- [Browser access](https://biorouter.ucsf.edu/browser-access.html): use Biorouter in a browser tab with biorouter serve
+- [Knowledge bases](https://biorouter.ucsf.edu/knowledge-bases.html): a wiki the agent writes and reads, with typed links, sources and history
+- [R and Python](https://biorouter.ucsf.edu/r-and-python.html): an open R session through gptr, Biorouter in Jupyter AI, and R and Python skills
+
+## Documentation
+
+- [Getting started](https://biorouter.ucsf.edu/docs.html#getstarted): install the app, connect a model and start a chat
+- [The desktop app](https://biorouter.ucsf.edu/docs.html#app): chat with a model, watch the agent work and read what it makes
+- [Command line](https://biorouter.ucsf.edu/docs.html#cli): the biorouter command runs the same agent as the desktop app, from a terminal
+- [Models and providers](https://biorouter.ucsf.edu/docs.html#providers): local models, models your institution hosts, and public cloud models
+- [Private and public](https://biorouter.ucsf.edu/docs.html#privacy): how a chat that used a private model or private data stays away from models hosted outside your institution
+- [Security](https://biorouter.ucsf.edu/docs.html#vaulting): where credentials are kept, which files Biorouter refuses to read, and how much the agent may do without asking
+- [Extensions and skills](https://biorouter.ucsf.edu/docs.html#extensions): tools and written methods for the agent, installed from BAAM
+- [Workflows and scheduling](https://biorouter.ucsf.edu/docs.html#workflows): one file that starts a chat with the same instructions and tools every time, to share or to run on a schedule
+- [Knowledge bases](https://biorouter.ucsf.edu/docs.html#knowledge): linked pages the agent writes from your papers, files, links and notes
+- [Applications](https://biorouter.ucsf.edu/docs.html#apps): small web pages with their own agent, built by Application Drafter
+- [Crew](https://biorouter.ucsf.edu/docs.html#crew): channels, shared files and agent tasks for a lab, hosted on a shared Linux server
+- [The agent loop](https://biorouter.ucsf.edu/docs.html#agentloop): how model calls and tool calls run, and what the model sees
+- [Configuration](https://biorouter.ucsf.edu/docs.html#config): the settings file, the environment variables and which source wins
+- [Architecture](https://biorouter.ucsf.edu/docs.html#architecture): the interface, the agent and the extensions that give it tools
+
+## Source and data
+
+- [GitHub repository](https://github.com/BaranziniLab/biorouter): source code and issues
+- [Releases](https://github.com/BaranziniLab/biorouter/releases): release notes and every installer
+- [BAAM registry](https://biorouter.ucsf.edu/registry.json): the machine-readable catalog of the extensions and skills BAAM lists

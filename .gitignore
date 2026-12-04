@@ -32,6 +32,10 @@ ui/desktop/src/bin/
 # outputs into place. Removed in a `finally`; only a crash can leave one behind.
 landing/.registry-build.lock
 
+# The sitemap is written at deploy time by landing/scripts/build-seo.mjs
+# --sitemap, from each page's last commit; it is never committed.
+landing/sitemap.xml
+
 # Claude
 .claude
 
