@@ -217,6 +217,51 @@ mod unix {
         );
     }
 
+    /// J-P01 review: a start that stopped between creating the asset folder
+    /// and writing its marker (a crash, a kill, a full disk) leaves an empty
+    /// folder with no marker, and so does another start caught between the
+    /// two steps. Nothing in it can be lost, so the next start claims it
+    /// instead of leaving the disk copy off until someone deletes the folder.
+    #[test]
+    fn an_empty_asset_folder_without_the_marker_is_claimed() {
+        let skills = skills_folder("empty-unmarked");
+        let assets = skills.join(ASSET_DIR);
+        std::fs::create_dir(&assets).unwrap();
+        std::fs::set_permissions(&assets, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let path = materialised_path(&skills);
+
+        assert!(path.starts_with(&assets), "{}", path.display());
+        assert_eq!(std::fs::read(&path).unwrap(), shipped_bytes());
+        assert!(assets.join(OWNERSHIP_MARKER).is_file());
+        assert!(AssetStore::open(&skills).is_ok());
+    }
+
+    /// The claim covers an empty folder only. A folder without the marker
+    /// that holds anything is somebody else's: refused, and left as it was.
+    #[test]
+    fn a_marker_less_asset_folder_holding_anything_is_left_alone() {
+        let skills = skills_folder("unmarked-with-a-file");
+        let assets = skills.join(ASSET_DIR);
+        std::fs::create_dir(&assets).unwrap();
+        std::fs::set_permissions(&assets, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(assets.join("notes.txt"), "Somebody's notes.\n").unwrap();
+
+        match builtin_skill_assets::materialise(&skills) {
+            Err(AssetRefusal::NotOurs(message)) => assert!(message.ends_with('.'), "{message}"),
+            other => panic!("expected a refusal to touch the folder, got {other:?}"),
+        }
+        let names: Vec<String> = std::fs::read_dir(&assets)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["notes.txt".to_string()], "nothing was added");
+        assert_eq!(
+            std::fs::read_to_string(assets.join("notes.txt")).unwrap(),
+            "Somebody's notes.\n"
+        );
+    }
+
     #[test]
     fn a_missing_file_is_seeded_again() {
         let skills = skills_folder("missing");
