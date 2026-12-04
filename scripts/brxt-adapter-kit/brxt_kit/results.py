@@ -9,8 +9,13 @@ tool-output frame. The tool's own sentence names counts and services only: no
 body, subject, sender name or file name ever reaches it.
 
 The label functions port ``crates/biorouter-mcp/src/untrusted_text.rs`` and the
-frame close rule of ``crates/biorouter/src/guardrails/tool_output.rs``; the
-kit's tests run the Rust cases so the two cannot drift.
+frame close rule of ``crates/biorouter/src/guardrails/tool_output.rs``. The
+kit's tests do not run the Rust code: they hold hand copies of its cases, and,
+where the Rust files sit beside the kit (Biorouter's own repository), they read
+those files' framed_label test cases, invisible character ranges and close
+token and check the port against them. A vendored copy in an adapter carries
+neither, so a change to the Rust rules reaches an adapter only through a kit
+release.
 """
 
 from __future__ import annotations
