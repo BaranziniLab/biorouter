@@ -32,13 +32,19 @@
 #   * HEAD^1 resolves and the diff can be read;
 #   * the diff lists at least one path. `--no-renames`, so a file moved from
 #     crates/ into the website lists its crates/ path as well as its new one;
+#   * no path is a symbolic link or a submodule, before or after the change
+#     (mode 120000 or 160000 in `git diff --raw`). The two Rust walks of docs/
+#     follow a symbolic link through is_dir(), so a link such as
+#     docs/website/loop -> .. leads them anywhere, and a submodule's content is
+#     not in the diff at all;
 #   * every path is inside a website folder, at a folder boundary: a folder
 #     whose name only starts like a website folder's is not the website;
 #   * no path is one the Rust build or its tests read (RUST_READS). A change to
 #     one of those changes what Rust compiles or tests.
 #
 # Anything else is false, and false runs every Rust job: an answer this script
-# cannot reach costs runner time, never coverage. git quotes a path that holds
+# cannot reach costs runner time, never coverage. A line of the diff it cannot
+# read counts as code. git quotes a path that holds
 # a byte outside printable ASCII, a double quote or a backslash (the diff pins
 # core.quotePath on, so a local setting cannot change that), and a quoted path
 # is in no website folder, so it counts as code too. A space is not quoted.
@@ -62,7 +68,11 @@ docs/website/   the sources of the docs page: pages/*.html, shell.html, README.m
 # patterns (`*` matches within one folder, `**/` any number of folders, none
 # included), then the reader. Each lies inside a website folder. A change to one
 # runs every Rust job, and the push filters of rust.yml and apps-smoke.yml put
-# these back, in this order, after leaving the website out.
+# these back, in this order, after leaving the website out. A pattern with
+# `**/` is followed there by its form with no folder in that place
+# (docs/website/*.md after docs/website/**/*.md): GitHub's docs say `**/`
+# matches no folder too, and the second line holds even on another reading.
+# --check derives that line (filter_lines), so it is written nowhere by hand.
 RUST_READS='
 landing/registry.json                          compiled in: crates/biorouter/src/marketplace.rs and marketplace_credits.rs
 landing/credits.json                           compiled in: crates/biorouter/src/marketplace_credits.rs
@@ -114,6 +124,13 @@ glob_re() {
     i=$((i + 1))
   done
   printf '^%s$' "$re"
+}
+
+# The push filter lines for the RUST_READS pattern $1: the pattern, then, when
+# it has a `**/`, the pattern with every `**/` matching no folder.
+filter_lines() {
+  printf '%s\n' "$1"
+  [[ "$1" != *'**/'* ]] || printf '%s\n' "${1//'**/'/}"
 }
 
 # One path a pattern matches: `**/` as nothing, other wildcards as "probe".
@@ -197,8 +214,12 @@ walk_probes() {
   done | awk '!seen[$0]++'
 }
 
+# A line of `git diff --raw --no-renames`: the old and new modes, the two
+# objects, the status, a tab, then the one path (quoted by git when it must be).
+RAW_RE=$'^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ [A-Z][0-9]*\t(.+)$'
+
 decide_from_diff() {
-  local out event base head files f code=() site=0
+  local out event base head raw line f modes code=() site=0
   out="${GITHUB_OUTPUT:-/dev/stdout}"
   decide() {
     echo "website_only=$1" >> "$out"
@@ -217,18 +238,28 @@ decide_from_diff() {
     || decide false "the checkout holds no base commit to diff against"
   head=$(git rev-parse -q --verify "${WEBSITE_ONLY_HEAD:-HEAD}^{commit}") \
     || decide false "the head commit does not resolve"
-  files=$(git -c core.quotePath=true diff --name-only --no-renames "$base" "$head") \
+  raw=$(git -c core.quotePath=true diff --raw --no-renames --no-color "$base" "$head") \
     || decide false "the diff could not be read"
-  [ -n "$files" ] || decide false "the change lists no files"
+  [ -n "$raw" ] || decide false "the change lists no files"
 
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if in_website "$f"; then
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if ! [[ "$line" =~ $RAW_RE ]]; then
+      code+=("$line (a line of the diff this script cannot read)")
+      continue
+    fi
+    modes=" ${BASH_REMATCH[1]} ${BASH_REMATCH[2]} "
+    f=${BASH_REMATCH[3]}
+    if [[ "$modes" == *' 120000 '* ]]; then
+      code+=("$f (a symbolic link, before or after the change: a Rust walk of its folder follows it)")
+    elif [[ "$modes" == *' 160000 '* ]]; then
+      code+=("$f (a submodule, before or after the change: its content is not in the diff)")
+    elif in_website "$f"; then
       if rust_reads "$f"; then code+=("$f (the Rust build reads it)"); else site=$((site + 1)); fi
     else
       code+=("$f")
     fi
-  done <<<"$files"
+  done <<<"$raw"
 
   if [ "${#code[@]}" -gt 0 ]; then
     printf '  %s\n' "${code[@]:0:20}"
@@ -579,17 +610,19 @@ else:
         fail("the `changes` job must run on pull requests only: `if: github.event_name == 'pull_request'`")
     if not any(re.match(r"^      website_only:\s*\$\{\{\s*steps\.decide\.outputs\.website_only\s*\}\}\s*(#.*)?$", raw) for raw in body):
         fail("the `changes` job must output `website_only: ${{ steps.decide.outputs.website_only }}`")
-    runs_script = False
+    decide = []
     for step in steps_of(body):
         keys = {}
         for raw in step:
             m = re.match(r"^        ([A-Za-z-]+):(.*)$", raw)
             if m:
                 keys[m.group(1)] = uncomment(m.group(2)).strip()
-        if keys.get("id") == "decide" and keys.get("run") in (SCRIPT, "./" + SCRIPT):
-            runs_script = True
-    if not runs_script:
-        fail(f"the `changes` job must run {SCRIPT} in a step with `id: decide`")
+        if keys.get("id") == "decide":
+            decide.append(keys)
+    if not decide:
+        fail("the `changes` job must have a step with `id: decide`: its output is that step's answer")
+    elif not any(keys.get("run") in (SCRIPT, "./" + SCRIPT) for keys in decide):
+        fail(f"the `changes` job's step `decide` must run {SCRIPT}, and nothing else")
 
 # Every other job but `guards` and the gate builds or tests Rust: it needs
 # `changes`, and its `if:` joins !cancelled() and the website test with &&.
@@ -636,6 +669,79 @@ else:
     if not re.search(r"(^|\s)exit 1(\s|$)", text, re.M):
         fail(f"the gate `{GATE}` must fail unless every job it needs succeeded or was skipped; "
              "its step lacks `exit 1`")
+
+# CI_FULL_SUITE, true on every event but a pull request without the ci:full
+# label. The workflow's env sets it once: website-only.sh and
+# choose-os-suite.sh read it from the environment, and steps read it as
+# env.CI_FULL_SUITE. Removed or renamed, the label is ignored without a word.
+FULL_EXPR = ("github.event_name != 'pull_request' || "
+             "contains(github.event.pull_request.labels.*.name, 'ci:full')")
+top, env_top = None, []
+for raw in lines:
+    if raw[:1] not in ("", " ", "#"):
+        top = uncomment(raw).strip()
+        continue
+    if top == "env:":
+        env_top.append(raw)
+full = [m.group(1) for m in (re.match(r"^  CI_FULL_SUITE:(.*)$", raw) for raw in env_top) if m]
+if len(full) != 1:
+    fail("the workflow's `env:` must set CI_FULL_SUITE once: website-only.sh, choose-os-suite.sh "
+         "and the steps that read `env.CI_FULL_SUITE` take the ci:full label from it, and without "
+         "it the label is ignored")
+else:
+    expr = expression(full[0])
+    try:
+        got = tokens(expr) if expr is not None else None
+    except ValueError:
+        got = None
+    if got != tokens(FULL_EXPR):
+        fail(f"the workflow's `env:` must set `CI_FULL_SUITE: ${{{{ {FULL_EXPR} }}}}`, "
+             "true on every event but a pull request without the ci:full label")
+
+# No job puts its own value in its place: a job or step `env:` key, or an
+# assignment (a write to $GITHUB_ENV, a command's own environment).
+for key in order:
+    for raw in jobs[key]:
+        text = uncomment(raw)
+        if (re.match(r"^\s+(-\s+)?CI_FULL_SUITE\s*:", text)
+                or re.search(r"\benv:\s*\{[^}]*\bCI_FULL_SUITE\s*:", text)
+                or re.search(r"(^|[^\w.$])CI_FULL_SUITE=(?!=)", text)):
+            fail(f"job `{key}` sets its own CI_FULL_SUITE, so the scripts and steps there that "
+                 "read it no longer see the workflow's value, which carries the ci:full label")
+            break
+
+# Every env name an expression reads is one the file sets, in an `env:` at any
+# level or with a write to $GITHUB_ENV. A read of a name nothing sets is always
+# empty, so a reader of CI_FULL_SUITE renamed alone would skip its step quietly.
+env_set = set()
+for i, raw in enumerate(lines):
+    m = re.match(r"^(\s*)(-\s+)?env:\s*$", uncomment(raw))
+    if m:
+        indent = len(m.group(1)) + len(m.group(2) or "")
+        for nxt in lines[i + 1:]:
+            if not nxt.strip() or nxt.lstrip().startswith("#"):
+                continue
+            if len(nxt) - len(nxt.lstrip()) <= indent:
+                break
+            k = re.match(r"^\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", nxt)
+            if k:
+                env_set.add(k.group(1))
+    if "GITHUB_ENV" in raw:
+        env_set.update(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)=", raw))
+unset = []
+for raw in lines:
+    text = uncomment(raw)
+    exprs = re.findall(r"\$\{\{(.*?)\}\}", text)
+    m = re.match(r"^\s+(-\s+)?if:(.*)$", text)
+    if m and "${{" not in m.group(2):
+        exprs.append(m.group(2))
+    for e in exprs:
+        for name in re.findall(r"(?<![\w.])env\.([A-Za-z_][A-Za-z0-9_]*)", e):
+            if name not in env_set and name not in unset:
+                unset.append(name)
+for name in unset:
+    fail(f"an expression reads `env.{name}`, but no `env:` in the file sets {name} and no step "
+         "writes it to $GITHUB_ENV, so it is always empty and a step that waits for it never runs")
 
 for message in errors:
     print(message)
@@ -800,6 +906,47 @@ self_test() {
   [ "$(g diff --name-only HEAD^1 HEAD)" = "${site_a}a b.png" ] \
     || fail "git quoted a name with a space, so the space case proves nothing"
   expect "a name with a space, which git does not quote" true WEBSITE_ONLY_EVENT=pull_request
+
+  # A symbolic link or a submodule counts as code wherever it is. Each case
+  # changes one website path that no RUST_READS pattern matches, so its mode
+  # is the only thing that can make it code; the plain website edit above
+  # answers true through the same read of the diff.
+  mode_case() {
+    local path=$1 mode=$2
+    [ "$(g diff --name-only HEAD^1 HEAD)" = "$path" ] && in_website "$path" && ! rust_reads "$path" \
+      || fail "the $mode case does not change only $path, a website path RUST_READS leaves out, so it proves nothing"
+    { g ls-tree HEAD^1 -- "$path"; g ls-tree HEAD -- "$path"; } | cut -c1-6 | grep -qx "$mode" \
+      || fail "$path is mode $mode neither before nor after the change, so the case proves nothing"
+    expect "$3" false WEBSITE_ONLY_EVENT=pull_request
+  }
+  link_in_b() { ln -s .. "$repo/${site_b}loop"; }
+  on_base link_in_b
+  mode_case "${site_b}loop" 120000 "a symbolic link added under $site_b"
+  link_in_a() { ln -s ../crates "$repo/${site_a}crates"; }
+  on_base link_in_a
+  mode_case "${site_a}crates" 120000 "a symbolic link added under $site_a"
+  gitlink_in_a() {
+    mkdir -p "$repo/${site_a}sub"
+    g update-index --add --cacheinfo "160000,$base,${site_a}sub"
+  }
+  on_base gitlink_in_a
+  mode_case "${site_a}sub" 160000 "a submodule added under $site_a"
+  file_to_link() { rm -f -- "$repo/${site_a}index.html"; ln -s ../crates/a/src/lib.rs "$repo/${site_a}index.html"; }
+  on_base file_to_link
+  [ "$(g ls-tree HEAD^1 -- "${site_a}index.html" | cut -c1-6)" = 100644 ] \
+    || fail "${site_a}index.html was not a regular file at the base, so the type change case proves nothing"
+  mode_case "${site_a}index.html" 120000 "a website file changed into a symbolic link"
+  link_to_file() {
+    link_in_a
+    g add -A
+    g commit -q -m link
+    rm -f -- "$repo/${site_a}crates"
+    echo text > "$repo/${site_a}crates"
+  }
+  on_base link_to_file
+  [ "$(g ls-tree HEAD -- "${site_a}crates" | cut -c1-6)" = 100644 ] \
+    || fail "${site_a}crates is not a regular file at the head, so the case does not test the old mode"
+  mode_case "${site_a}crates" 120000 "a symbolic link under $site_a changed into a regular file"
 
   # The replay variables: checked out at the base, told to diff the website commit.
   g checkout -q --detach "$base"
@@ -1063,6 +1210,16 @@ self_test() {
   expect_check "apps-smoke.yml's push filter reordered" fail filter_reordered \
     ".github/workflows/apps-smoke.yml: on.push.paths must be"
 
+  # The line derived from a `**/` pattern, with no folder in that place.
+  local zero_folder=''
+  for w in "${READS[@]}"; do
+    if [[ "$w" == *'**/'* ]]; then zero_folder=$(filter_lines "$w" | sed -n 2p); break; fi
+  done
+  [ -n "$zero_folder" ] || fail "RUST_READS has no pattern with **/, so the derived filter line case cannot run"
+  filter_no_zero_folder() { rewrite apps-smoke.yml '$0 != drop' -v drop="      - '$zero_folder'"; }
+  expect_check "apps-smoke.yml's push filter without $zero_folder" fail filter_no_zero_folder \
+    ".github/workflows/apps-smoke.yml: on.push.paths must be"
+
   filter_absent() {
     rewrite rust.yml '
       /^  push:[[:space:]]*$/ { push = 1; print; next }
@@ -1110,6 +1267,22 @@ self_test() {
   w_gate_exit() { in_job test-ubuntu 'injob && /exit 1$/ { sub(/exit 1$/, "exit 0") }'; }
   expect_check "the gate's step that cannot fail" fail w_gate_exit "its step lacks \`exit 1\`"
 
+  # The gate reading no job's result: an empty object has nothing to fail on.
+  w_gate_json() {
+    in_job test-ubuntu 'injob && /^          NEEDS:/ { sub(/[$][{][{] toJSON[(]needs[)] [}][}]/, q "{}" q) }' -v q="'"
+  }
+  expect_check "the gate's step without toJSON(needs)" fail w_gate_json \
+    "its step lacks \`\${{ toJSON(needs) }}\`"
+
+  # The gate failing on a failed job only: a cancelled one would pass it.
+  w_gate_result() {
+    in_job test-ubuntu 'injob && /select[(]/ {
+        sub(/\.value\.result != "success" and \.value\.result != "skipped"/, ".value.result == \"failure\"")
+      }'
+  }
+  expect_check "the gate's result test weakened to failures only" fail w_gate_result \
+    "its step lacks \`.value.result != \"success\" and .value.result != \"skipped\"\`"
+
   w_form() {
     in_job cross-check 'injob && /^    if:/ { sub(/website_only != .true./, "website_only == " q "false" q) }' \
       -v q="'"
@@ -1146,7 +1319,37 @@ self_test() {
     in_job changes 'injob && /^        run: / { $0 = "        run: echo website_only=true >> \"$GITHUB_OUTPUT\"" }'
   }
   expect_check "changes answering without the script" fail w_changes_run \
-    "the \`changes\` job must run scripts/ci/website-only.sh"
+    "the \`changes\` job's step \`decide\` must run scripts/ci/website-only.sh"
+
+  w_changes_id() { in_job changes 'injob && $0 == "        id: decide" { $0 = "        id: choose" }'; }
+  expect_check "changes running the script in a step not named decide" fail w_changes_id \
+    "the \`changes\` job must have a step with \`id: decide\`"
+
+  w_changes_output() {
+    in_job changes 'injob && /^      website_only:/ { sub(/steps\.decide\./, "steps.choose.") }'
+  }
+  expect_check "changes outputting another step's answer" fail w_changes_output \
+    "the \`changes\` job must output \`website_only: \${{ steps.decide.outputs.website_only }}\`"
+
+  # CI_FULL_SUITE, which carries the ci:full label to the script.
+  w_full_renamed() { rewrite rust.yml '/^  CI_FULL_SUITE:/ { sub(/CI_FULL_SUITE/, "CI_FULL") } { print }'; }
+  expect_check "CI_FULL_SUITE renamed in the workflow's env" fail w_full_renamed \
+    "the workflow's \`env:\` must set CI_FULL_SUITE once"
+
+  w_full_expr() { rewrite rust.yml '/^  CI_FULL_SUITE:/ { sub(/ [|][|] contains[(].*[)]/, "") } { print }'; }
+  expect_check "CI_FULL_SUITE without the ci:full label" fail w_full_expr \
+    "the workflow's \`env:\` must set \`CI_FULL_SUITE: \${{ github.event_name != 'pull_request' || contains("
+
+  w_full_override() {
+    in_job changes 'injob && $0 == "    runs-on: ubuntu-latest" { $0 = $0 "\n    env:\n      CI_FULL_SUITE: " q "false" q }' \
+      -v q="'"
+  }
+  expect_check "the changes job setting its own CI_FULL_SUITE" fail w_full_override \
+    "job \`changes\` sets its own CI_FULL_SUITE"
+
+  w_full_reader() { rewrite rust.yml '{ gsub(/env\.CI_FULL_SUITE/, "env.CI_FULL") } { print }'; }
+  expect_check "a step reading CI_FULL_SUITE under another name" fail w_full_reader \
+    "an expression reads \`env.CI_FULL\`, but no \`env:\` in the file sets CI_FULL"
 
   w_pr_paths() { rewrite rust.yml '{ print } /^  pull_request:[[:space:]]*$/ { print "    paths: [\"crates/**\"]" }'; }
   expect_check "a path filter on pull_request" fail w_pr_paths \
@@ -1306,10 +1509,14 @@ check() {
       || errors+=("\"$s\" in $f is listed in NAMED_NOT_READ, but that file no longer has the string (or, for a folder, no longer lists files); delete the line")
   done <<<"$NAMED_NOT_READ"
 
-  # The push filters put back exactly RUST_READS after leaving the website out.
+  # The push filters put back exactly RUST_READS after leaving the website out,
+  # each `**/` pattern followed by its form with no folder there. The census
+  # above reads RUST_READS only, so that derived line is never asked for a
+  # Rust source that names it: every file it matches, the line before it
+  # matches too, and that line is the one the census holds.
   want=$( { printf '%s\n' '**'
             for w in "${SITE[@]}"; do printf '!%s**\n' "$w"; done
-            printf '%s\n' "${READS[@]}"; } )
+            for p in "${READS[@]}"; do filter_lines "$p"; done; } )
   for wf in rust.yml apps-smoke.yml; do
     got=$(push_paths "$root/.github/workflows/$wf")
     [ "$got" = "$want" ] \
