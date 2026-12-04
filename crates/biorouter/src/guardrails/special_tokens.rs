@@ -212,6 +212,53 @@ mod tests {
         }
     }
 
+    /// Gemma 4 writes its turn, tool and channel tokens with one bar
+    /// (`<|turn>` opens, `<turn|>` closes) and quotes with `<|"|>`; Gemma,
+    /// GLM and newer Mistral templates add spellings of their own.
+    #[test]
+    fn the_one_bar_and_newer_families_are_neutralised() {
+        for token in [
+            "<|\"|>",
+            "<|turn>",
+            "<turn|>",
+            "<|think|>",
+            "<|tool>",
+            "<tool|>",
+            "<|tool_call>",
+            "<tool_call|>",
+            "<|tool_response>",
+            "<tool_response|>",
+            "<|channel>",
+            "<channel|>",
+            "<|image>",
+            "<image|>",
+            "<|audio|>",
+            "<mask>",
+            "<unused0>",
+            "<unused98>",
+            "<start_of_image>",
+            "<end_of_image>",
+            "[gMASK]",
+            "[sMASK]",
+            "<sop>",
+            "<eop>",
+            "[TOOL_CONTENT]",
+            "[THINK]",
+            "[/THINK]",
+            "[ARGS]",
+            "[CALL_ID]",
+            "[/TOOL_RESULTS]",
+            "[/SYSTEM_PROMPT]",
+            "[/AVAILABLE_TOOLS]",
+        ] {
+            assert_eq!(
+                local(&format!("a{token}b")),
+                format!("a{SPECIAL_TOKEN_REPLACEMENT}b"),
+                "{token}"
+            );
+        }
+    }
+
     #[test]
     fn ordinary_text_is_left_alone() {
         for text in [
@@ -220,6 +267,11 @@ mod tests {
             "[inst] lower case is prose",
             "x || y",
             "<| not a token |>",
+            "f <$> x <|> g",
+            "f <| x |> g",
+            "a [MASK] b, as in a masked language model",
+            "<mark>marked</mark> <unused>",
+            "[img]picture[/img]",
         ] {
             assert_eq!(local(text), text);
         }
