@@ -2053,6 +2053,72 @@ mod tests {
         }
     }
 
+    /// An end tag closes what a browser closes and nothing more. An element
+    /// outside its scope stays open, a misnested formatting element is opened
+    /// again where a browser opens it again, and stray text in a table is read
+    /// where a browser moves it. Each of these once let a stray end tag turn
+    /// hidden text into visible text.
+    #[test]
+    fn end_tags_close_what_a_browser_closes() {
+        for html in [
+            // A scope boundary keeps the hidden element open.
+            "<div style=\"display:none\"><marquee></div>Hidden text",
+            "<div style=\"display:none\"><object></div>Hidden text",
+            "<div style=\"display:none\"><applet></div>Hidden text",
+            "<div style=\"display:none\"><table><tr><td></div>Hidden text",
+            "<div style=\"display:none\"><table><caption></div>Hidden text",
+            "<div style=\"display:none\"><template></div>Hidden text",
+            // An end tag that meets a special element first closes nothing.
+            "<span style=\"display:none\"><div></span>Hidden text",
+            // `</body>` and `</html>` close nothing either.
+            "<body style=\"display:none\"></body>Hidden text",
+            "<html style=\"display:none\"></html>Hidden text",
+            // A formatting element closed with its parent is opened again for
+            // the text that follows.
+            "<p><i style=\"display:none\"></p>Hidden text",
+            "<p><font color=\"#fff\"></p>Hidden text",
+            // The adoption agency keeps the block open, with the formatting
+            // element opened again inside it.
+            "<b><div style=\"display:none\">x</b>Hidden text",
+            // Text in a table outside its cells is moved before the table.
+            "<div style=\"visibility:hidden\"><table style=\"visibility:visible\">Hidden text</table></div>",
+            "<div style=\"color:#fff\"><table style=\"color:#000\"><span>Hidden text</span></table></div>",
+        ] {
+            let found = inspect_html(html);
+            assert!(
+                !found.visible_text.contains("Hidden") && !found.hidden.is_empty(),
+                "{html}: {found:?}"
+            );
+        }
+        // And what a browser does close is closed.
+        for html in [
+            "<div style=\"display:none\">x</div>Shown text",
+            "<p><b>bold</b></p>Shown text",
+            "<table><tr><td style=\"display:none\">x</td></tr></table>Shown text",
+            "<div style=\"display:none\"><table><tr><td>x</td></tr></table></div>Shown text",
+            "<object style=\"display:none\">x</object>Shown text",
+            "<p><i style=\"display:none\">x</i></p>Shown text",
+            "<b style=\"display:none\">x</b><div>Shown text</div>",
+            "<li style=\"display:none\">x<li>Shown text",
+            "<p style=\"display:none\">x<div>Shown text</div>",
+            "<p style=\"display:none\"><span>x<div>Shown text</div>",
+            "<table><tr><td><b style=\"display:none\">x</td><td>Shown text</td></tr></table>",
+        ] {
+            let found = inspect_html(html);
+            assert!(found.visible_text.contains("Shown"), "{html}: {found:?}");
+        }
+    }
+
+    /// Opening formatting elements again is bounded: past the budget the check
+    /// stops and says it is incomplete.
+    #[test]
+    fn reopening_formatting_elements_is_bounded() {
+        let opened: String = (0..300).map(|i| format!("<b id=\"k{i}\">")).collect();
+        let html = format!("<p>{opened}</p>{}", "<div>x</div>".repeat(60_000));
+        assert!(html.len() < MAX_HTML_BYTES);
+        assert!(inspect_html(&html).truncated);
+    }
+
     #[test]
     fn an_unclosed_paragraph_is_closed_by_the_next() {
         let html = "<p style=\"display:none\">hidden<p>shown";
