@@ -3417,6 +3417,120 @@ mod tests {
                 census::Use::Reference
             ]
         );
+
+        // A type is defined by `struct` or `enum`, and a function's visibility
+        // is read past its qualifiers; a pointer type defines nothing.
+        let code = census::production_code(concat!(
+            "#[derive(Debug)]\npub struct P<'a> { a: &'a str }\n",
+            "struct Q;\n",
+            "pub async fn open(p: P<'_>) {}\n",
+            "pub(crate) const fn shut() -> u8 { 0 }\n",
+            "pub unsafe extern \"C\" fn raw(q: *const Q) {}\n",
+            "fn inner(q: Q) -> u8 { 1 }\n",
+            "type F = fn(u8) -> u8;\n",
+            "trait T { fn decl(&self, p: P<'_>); }\n"
+        ));
+        let pub_type = census::Use::Definition {
+            visibility: "pub".to_string(),
+        };
+        let private_type = census::Use::Definition {
+            visibility: "private".to_string(),
+        };
+        assert_eq!(
+            census::identifier_uses(&code, "P"),
+            vec![pub_type, census::Use::Reference, census::Use::Reference]
+        );
+        assert_eq!(
+            census::identifier_uses(&code, "Q"),
+            vec![private_type, census::Use::Reference, census::Use::Reference]
+        );
+        assert_eq!(
+            census::function_signatures(&code),
+            vec![
+                ("pub", "open(p: P<'_>)"),
+                ("pub(crate)", "shut() -> u8"),
+                ("pub", "raw(q: *const Q)"),
+                ("private", "inner(q: Q) -> u8"),
+                ("private", "decl(&self, p: P<'_>)"),
+            ]
+        );
+    }
+
+    /// Connector labels reach a frame only through a [`ConnectorBinding`],
+    /// whose constructor the census above holds to reviewed dispatch. The
+    /// borrowed provenance the guard frames with must therefore stay private
+    /// to this file, and no function another module can call may take one:
+    /// otherwise any code in the workspace could hand the guard a source, an
+    /// author or an outside-sender mark of its own choosing, with no census to
+    /// pass.
+    #[test]
+    fn connector_labels_reach_a_frame_only_through_a_binding() {
+        const PROVENANCE: [&str; 2] = ["ConnectorOutputProvenance", "ConnectorFieldProvenance"];
+        const HOME: &str = "biorouter/src/guardrails/tool_output.rs";
+        let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the crate sits in the workspace's crates folder");
+        let mut definitions = Vec::new();
+        let mut elsewhere = std::collections::BTreeSet::new();
+        let mut exposed = Vec::new();
+        for file in census::rust_sources(crates_dir) {
+            let source = std::fs::read_to_string(&file)
+                .unwrap_or_else(|error| panic!("read {}: {error}", file.display()));
+            if !PROVENANCE.iter().any(|name| source.contains(name))
+                || census::is_test_only_file(&file)
+            {
+                continue;
+            }
+            let label = census::label(&file, crates_dir);
+            let code = census::production_code(&source);
+            for name in PROVENANCE {
+                for found in census::identifier_uses(&code, name) {
+                    match found {
+                        census::Use::Definition { visibility } => {
+                            definitions.push((label.clone(), name, visibility));
+                        }
+                        census::Use::Reference if label != HOME => {
+                            elsewhere.insert(label.clone());
+                        }
+                        census::Use::Reference => {}
+                    }
+                }
+            }
+            for (visibility, signature) in census::function_signatures(&code) {
+                let takes_provenance = PROVENANCE
+                    .iter()
+                    .any(|name| !census::identifier_uses(signature, name).is_empty());
+                if visibility != "private" && takes_provenance {
+                    exposed.push(format!("{label}: {visibility} fn {signature}"));
+                }
+            }
+        }
+        assert_eq!(
+            definitions,
+            vec![
+                (
+                    HOME.to_string(),
+                    "ConnectorOutputProvenance",
+                    "private".to_string()
+                ),
+                (
+                    HOME.to_string(),
+                    "ConnectorFieldProvenance",
+                    "private".to_string()
+                ),
+            ],
+            "the provenance the guard frames with must be defined once, private, in \
+             guardrails/tool_output.rs"
+        );
+        assert!(
+            elsewhere.is_empty(),
+            "only guardrails/tool_output.rs may name connector provenance, found {elsewhere:?}"
+        );
+        assert!(
+            exposed.is_empty(),
+            "a function other modules can call must not take connector provenance; build a \
+             ConnectorBinding at a reviewed dispatch instead: {exposed:?}"
+        );
     }
 
     /// A small reading of Rust source for the census below: comments go,
@@ -3429,7 +3543,8 @@ mod tests {
         /// One use of an identifier in production code.
         #[derive(Debug, PartialEq, Eq)]
         pub(super) enum Use {
-            /// `fn <ident>(`, with the visibility written before it.
+            /// `fn <ident>`, `struct <ident>` or `enum <ident>`, with the
+            /// visibility written before it.
             Definition { visibility: String },
             /// Anything else: a call, or the function named as a value.
             Reference,
@@ -3586,26 +3701,61 @@ mod tests {
                 .into_iter()
                 .map(|at| {
                     let head = code.get(..at).unwrap_or_default().trim_end();
-                    match head.strip_suffix("fn") {
-                        Some(before) if !before.chars().next_back().is_some_and(is_ident) => {
-                            let before = before.trim_end();
-                            let visibility = if before.ends_with("pub(crate)") {
-                                "pub(crate)"
-                            } else if before.ends_with("pub(super)") {
-                                "pub(super)"
-                            } else if before.ends_with(')') {
-                                "pub(in path)"
-                            } else if before.ends_with("pub") {
-                                "pub"
-                            } else {
-                                "private"
-                            };
-                            Use::Definition {
-                                visibility: visibility.to_string(),
-                            }
-                        }
-                        _ => Use::Reference,
+                    let defined = ["fn", "struct", "enum"].iter().find_map(|keyword| {
+                        head.strip_suffix(keyword)
+                            .filter(|before| !before.chars().next_back().is_some_and(is_ident))
+                    });
+                    match defined {
+                        Some(before) => Use::Definition {
+                            visibility: visibility_before(before).to_string(),
+                        },
+                        None => Use::Reference,
                     }
+                })
+                .collect()
+        }
+
+        /// The visibility written before an item's keyword, past any
+        /// `const`, `async`, `unsafe` or `extern "ABI"` qualifier.
+        fn visibility_before(before: &str) -> &'static str {
+            let mut before = before.trim_end();
+            while let Some(rest) = ["const", "async", "unsafe", "extern", "\"\""]
+                .iter()
+                .find_map(|qualifier| {
+                    before.strip_suffix(qualifier).filter(|rest| {
+                        qualifier.starts_with('"')
+                            || !rest.chars().next_back().is_some_and(is_ident)
+                    })
+                })
+            {
+                before = rest.trim_end();
+            }
+            if before.ends_with("pub(crate)") {
+                "pub(crate)"
+            } else if before.ends_with("pub(super)") {
+                "pub(super)"
+            } else if before.ends_with(')') {
+                "pub(in path)"
+            } else if before.ends_with("pub") {
+                "pub"
+            } else {
+                "private"
+            }
+        }
+
+        /// Every function defined in production code: the visibility written
+        /// before it and its signature, from the name to the body or the `;`
+        /// that ends a declaration. A `fn(..)` pointer type is not one.
+        pub(super) fn function_signatures(code: &str) -> Vec<(&'static str, &str)> {
+            identifier_positions(code, "fn")
+                .into_iter()
+                .filter_map(|at| {
+                    let rest = code.get(at + "fn".len()..)?;
+                    if !rest.trim_start().chars().next().is_some_and(is_ident) {
+                        return None;
+                    }
+                    let end = rest.find(|c| c == '{' || c == ';').unwrap_or(rest.len());
+                    Some((visibility_before(code.get(..at)?), rest.get(..end)?.trim()))
                 })
                 .collect()
         }
