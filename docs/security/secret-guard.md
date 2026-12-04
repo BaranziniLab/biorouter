@@ -20,9 +20,10 @@
 > by what they run", "Recursive readers of a store's folder" and "Output redaction" below.
 > Since 2026-12-03 (OP-P0-03) the sign-ins of the AWS, Azure, Google Cloud, Box and Proton Mail
 > Bridge command lines, OpenClaw and pybliometrics are on the floor, recursive readers above them
-> are refused, the commands that print an account's token are refused, and the output redaction
-> knows the Google, Dropbox and MSAL token shapes and OAuth fields in records and URLs; see
-> "Account sign-ins", "Readers refused by what they run" and "Output redaction" below.
+> are refused, the commands that print an account's token are refused (their words read as the
+> shell splits them), and the output redaction knows the Google, Dropbox and MSAL token shapes and
+> OAuth fields in records, URLs and parameters; see "Account sign-ins", "Readers refused by what
+> they run" and "Output redaction" below.
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -221,23 +222,49 @@ what such a command prints still passes the output redaction, which reads a `ps 
   its tool documents as printing the signed-in account's token, keys or password:
   `gcloud auth print-access-token` and `gcloud auth print-identity-token` (also with
   `application-default` between, as `gcloud auth application-default print-access-token`),
-  `aws configure export-credentials`, `az account get-access-token`, `gh auth token`,
-  `gh auth status` with `--show-token` (or `--show-token=` a true value) or `-t` (alone or in a
-  group of short options, `-at`), `box tokens:get` and `box tokens:exchange` (and `box tokens get`),
-  and Proton Mail Bridge's interactive command line (`protonmail-bridge --cli` or `-c`, and its
-  Linux binary `bridge` when its path names Proton), whose `info` prints each account's IMAP and
-  SMTP password. The program is read by its name with `.exe`, `.cmd` or `.bat` removed, so
-  `gcloud.cmd` counts. Option words and their values may sit between the steps
+  `gcloud config config-helper` (which prints the access token and the ID token with the
+  configuration), `aws configure export-credentials`, `aws configure get` of a setting whose last
+  dotted part names a secret, a password or a token (`aws_secret_access_key`, `aws_session_token`,
+  `profile.demo.aws_secret_access_key`) or cannot be known, `az account get-access-token`,
+  `gh auth token`, `gh auth status` with `--show-token` (or `--show-token=` a true value) or `-t`
+  (alone or in a group of short options, `-at`), `box tokens:get` and `box tokens:exchange` (and
+  `box tokens get`), Proton Mail Bridge's interactive command line (`protonmail-bridge --cli` or
+  `-c`, and its Linux binary `bridge` when its path names Proton), whose `info` prints each
+  account's IMAP and SMTP password, and `get` of a Docker credential helper (any program named
+  `docker-credential-…`: `-gcloud`, `-osxkeychain`, `-desktop`, `-ecr-login`, `-pass`,
+  `-secretservice`, `-wincred`), which prints the user name and secret Docker keeps for the
+  registry named on its standard input, or a token it fetches for the signed-in account. The
+  program is read by its name with `.exe`, `.cmd` or `.bat` removed, so `gcloud.cmd` counts.
+  Option words and their values may sit between the steps
   (`gcloud --project demo auth print-access-token`); a word whose value cannot be known counts as
   the step it stands for when it is the first word that is not an option or comes right after a
   step (`gcloud auth "$(…)"`), and anywhere else it is an argument
   (`gcloud compute ssh "$HOST" --command "$CMD"` stays allowed). A command line with a word that
-  is exactly `--help` is left alone. `gcloud auth list`, `aws configure list`, `az account show`,
-  `gh auth status` without the token, `box tokens:revoke`, `protonmail-bridge --noninteractive`
-  and iproute2's `bridge link show` stay allowed. The refusal names the command, says that what it
-  prints would reach the model and the chat's record, points at the tool's own commands that use
-  the sign-in without showing it (`gcloud storage ls`, `aws s3 ls`, `gh api`), and tells the model
-  to ask the person to provide the token or to run the command themselves.
+  is exactly `--help` is left alone. `gcloud auth list`, `gcloud config get-value project`,
+  `aws configure list`, `aws configure get region` (and `aws_access_key_id`, the key's public
+  half), `az account show`, `gh auth status` without the token, `box tokens:revoke`,
+  `protonmail-bridge --noninteractive`, iproute2's `bridge link show` and
+  `docker-credential-desktop list` stay allowed. The refusal names the command, says that what it
+  prints would reach the model and the chat's record, says that a word it cannot know counts as
+  one that could make it do so, points at the tool's own commands that use the sign-in without
+  showing it (`gcloud storage ls`, `aws s3 ls`, `gh api`) and at quoting a variable that is only
+  a value, and tells the model to ask the person to provide the token or to run the command
+  themselves.
+
+  The words after the program are read as the shell will pass them
+  (`Resolver::argument_lines`). A variable or a command substitution outside double quotes is
+  split into words at blanks and at each value the command gives `IFS`, so
+  `A='auth token'; gh $A`, `gcloud $(printf 'auth print-access-token')` and
+  `IFS=:; A='auth:token'; gh $A` are refused while `A=auth; gcloud $A list` is not. A brace
+  expansion is read as one word per alternative, in order (`gh {auth,token}`), and `"$@"` and an
+  expansion the guard does not emulate (`"${A[@]}"`) count as several words even in quotes. A
+  part whose value cannot be known, written without quotes, may itself be several words, so
+  `gh $SUBCOMMAND` is refused, and so is `gh auth status --hostname $HOST` when `HOST` is not set
+  where the guard can see it (its value could end in `-t`); in quotes (`"$HOST"`) it is one word
+  and stays allowed. The same reading applies to the other readers in this list
+  (`A='-p 1 eww'; ps $A`, `A='get demo-service someone'; keyring $A`). A command whose words can
+  be split more than 64 ways, or that splits a word while giving `IFS` a value the guard cannot
+  know, is refused as too complex.
 
 The refusal says what the command would have printed and tells the model to ask the person for a
 credential it needs.
@@ -281,8 +308,9 @@ three caches, the Azure CLI's token and service principal files, the Google Clou
 Mail Bridge's vault, insecure vault and gRPC configs in each of its settings folders, the Box
 CLI's environments and token caches, OpenClaw's credentials, secrets, state database and each
 agent's sign-ins, and pybliometrics' configuration. A store whose name varies (the Box CLI's
-`<environment>_token_cache.json`, Bridge's `grpcClientConfig_<id>.json`, OpenClaw's agents) is
-found by listing its folder, at most 256 entries. So `cp -r ~/.aws /tmp/x`, `tar cf - ~/.ssh | base64`,
+`<environment>_token_cache.json`, Bridge's `grpcClientConfig_<id>.json`, OpenClaw's agents, and
+the `-wal`, `-shm` and `-journal` files SQLite keeps beside OpenClaw's databases, which can exist
+without the database) is found by listing its folder, at most 256 entries. So `cp -r ~/.aws /tmp/x`, `tar cf - ~/.ssh | base64`,
 `grep -r . ~/.local/state/biorouter`, `find ~/.local/state -type f -exec base64 {} +`,
 `cp -r ~/.azure /tmp/x`, `grep -r token ~/.box` and `tar czf /tmp/o.tgz -C ~ .openclaw` are
 refused, while `cp -r ~/.openclaw/workspace /tmp/w`, `grep -r ERROR ~/.local/share/protonmail`
@@ -695,12 +723,17 @@ recognises credential material in a tool result and replaces the value with a ma
   `accessToken`, `refresh_token`, `refreshToken`, `id_token`, `idToken`, `client_secret`,
   `clientSecret`, `bearer_token`, `bearerToken`) as the quoted key of a record (JSON, Python's
   dict repr, a tool's structured content: the AWS SSO cache, the Azure CLI's legacy cache, the
-  Box CLI's token cache, Google's application default credentials) or as a parameter of a URL
-  query, fragment or form body (`#access_token=…`, `&refresh_token=…`) whose value has a digit.
-  They are not secret names anywhere else, so code that names one (`access_token =
-  self._session.access_token_value`, `f(refresh_token=value)`, `const { accessToken } = …`) is left
+  Box CLI's token cache, Google's application default credentials), as the name of a NUL-framed
+  pair (a process's `environ`), or as a parameter whose value has a digit: `name=value` at the
+  start of a line or after `?`, `&`, `#`, `;`, a quote, a blank or a NUL, so a URL query,
+  fragment or form body (`#access_token=…`, `&refresh_token=…`), a `curl -d` body, an `export`, a `ps eww` line and a log field
+  (`curl -d refresh_token=…`, `export access_token=…`, `body: client_secret=…`). A quoted value
+  loses its quotes and is read as a literal; a bare one is read as code is, so a value with code
+  punctuation (`(`, `)`, `,`, `;`, brackets, quotes) stays. They are not secret names anywhere
+  else, so code that names one (`access_token = self._session.access_token_value`,
+  `f(refresh_token=value)`, `f(a, refresh_token=value2)`, `const { accessToken } = …`) is left
   alone, and so is a reference or placeholder (`?access_token=$ACCESS_TOKEN`,
-  `refresh_token=YOUR_REFRESH_TOKEN`);
+  `refresh_token=YOUR_REFRESH_TOKEN`, `access_token=<your token>`);
 - since 2026-12-03 (OP-P0-03), the `secret` of an MSAL token cache entry (the Azure CLI's
   `msal_token_cache.json`) whose `credential_type` names a token (`AccessToken`, `RefreshToken`,
   `IdToken`), before or after it in one object, across the lines of the indented cache and in
@@ -799,18 +832,30 @@ boundary against a determined adversary — the same ruling that governs
   cache and OpenClaw's `openclaw.json`. A store a tool was told to keep elsewhere
   (`CLOUDSDK_CONFIG`, `OPENCLAW_STATE_DIR`, the AWS CLI's login cache directory setting) is
   protected only where its own file name matches a pattern, and a recursive reader above it is not
-  refused. Other commands that print a credential are not refused, among them
-  `aws sts get-session-token` and `assume-role`, `aws ecr get-login-password`,
-  `aws sso get-role-credentials`, `gcloud config config-helper` (whose documentation could not be
-  read when this was written), `gh auth git-credential` and `git credential fill`; the output
-  redaction still withholds AWS keys, `ya29.` tokens and the other shapes above from what they
-  print. A token printer started from code as a list (`subprocess.run(["gh", "auth", "token"])`)
-  is not refused, as with the other readers.
+  refused. Other commands that print a credential are not refused. `aws sts get-session-token`
+  and `assume-role` and `aws sso get-role-credentials` print JSON whose `SecretAccessKey` (or
+  `secretAccessKey`) and `SessionToken` the output redaction withholds, by name. `gh auth
+  git-credential get` prints the GitHub token, which the redaction withholds by its `gh…_`
+  shape.
+  Two print a secret the redaction does not recognise: `aws ecr get-login-password`, whose
+  registry password is a long base64 string with no name (it is normally piped to
+  `docker login --password-stdin`, where it never reaches the model), and `git credential fill`,
+  whose `password=` line is withheld only when the password has a shape the redaction knows (a
+  GitHub token). A token printer started from code as a list
+  (`subprocess.run(["gh", "auth", "token"])`) is not refused, as with the other readers, and
+  neither is one that reads its subcommand from somewhere the guard does not follow (a file
+  passed to `xargs -a`, a `read` from standard input). Variables and the shell's word splitting
+  are followed for the readers refused by what they run, not yet for the options of the
+  recursive readers: an option held in a variable (`F=-r; cp $F ~/.box /tmp/x`), or an option
+  and a folder held together in one (`A="-r $HOME/.box"; cp $A /tmp/x`), is not read as an
+  option, so the rule for a store's folder does not see the copy.
 - **Account secrets with no recognisable shape** pass the output redaction: an MSAL `secret`
   outside a cache entry that names its `credential_type`, an X (Twitter) bearer token (X documents
   no shape for one), pybliometrics' `APIKey` and `InstToken` values, and an OAuth field written as
-  a YAML or TOML key or a bare assignment (`access_token: …`, `refresh_token = "…"`), which is read
-  as code. The floor names the files that hold them instead.
+  a YAML or TOML key or an assignment with blanks around `=` (`access_token: …`,
+  `refresh_token = "…"`), right after code punctuation (`f(refresh_token=…)`,
+  `{refresh_token=…}`), or with a bare value that has no digit or has code punctuation in it,
+  all of which are read as code. The floor names the files that hold them instead.
 - **A value in a `ps eww` listing is cut at a space or punctuation**, and what is left of it is
   not withheld when it is shorter than eight characters (`DB_PASSWORD=Pa55;word` passes whole),
   because nothing marks where a value in such a listing ends; only text with NULs
@@ -880,12 +925,19 @@ found, beside the ordinary commands near each that must stay allowed; the `op_p0
 `op_p0_03_account_tests` in `secret_guard.rs` and the `op_p0_03_` tests in `secret_output.rs`)
 hold every account sign-in to the floor by name before it exists, as spelled and in lower and
 upper case, below the project too, and keep its neighbours readable; run the recursive readers
-above each store and the token printers through the dispatch scan and the resolver alone,
-beside the ordinary commands near each; check that a printer's refusal names the command and why;
-and hold the account token shapes, the OAuth fields, the MSAL cache and whole account store files
-to the redaction, each beside the ordinary text that must come back byte for byte (base64 data,
-code that names an OAuth field, a short or path-like `token`, prose) and a second pass that finds
-nothing more. The shared H1 tables gain a direct read of each store and its neighbours, so
+above each store, the glob reads of a store's folder and the token printers through the dispatch
+scan and the resolver alone, beside the ordinary commands near each, with the printers' words
+written to be split by the shell (a variable or substitution without quotes, a brace expansion, a
+separator set in `IFS`); refuse a recursive read of each store's top folder with that store alone
+in HOME (`op_p0_03_each_account_store_alone_refuses_its_top_folder`, which also keeps the
+neighbours' folders readable) and of the stores `XDG_CONFIG_HOME` and `APPDATA` put outside HOME;
+check that a printer's refusal names the command and why; and hold the account token shapes, the
+OAuth fields (in records, URLs, and parameters after a blank or a NUL), the MSAL cache and whole
+account store files to the redaction, each beside the ordinary text that must come back byte for
+byte (base64 data, code that names an OAuth field, keyword arguments, a short or path-like
+`token`, prose) and a second pass that finds nothing more.
+`a_substitution_knows_whether_it_is_quoted` in `lex.rs` holds the lexer to marking a substitution
+in double quotes. The shared H1 tables gain a direct read of each store and its neighbours, so
 `developer__shell`'s check runs them too. A fake `proc` folder under the fake HOME stands
 in for Linux's, so a glob over it is tested on every host. The fake key material is
 assembled at run time so no key-shaped literal sits in the source. None of the tests reads the
