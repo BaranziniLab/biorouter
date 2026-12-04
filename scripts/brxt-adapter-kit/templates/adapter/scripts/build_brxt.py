@@ -5,6 +5,8 @@ Writes dist/<id>.brxt, dist/<id>-X.Y.Z.brxt (the same bytes) and dist/SHA256SUMS
     uv run --frozen python scripts/build_brxt.py                  # check and build
     uv run --frozen python scripts/build_brxt.py --check          # check only
     uv run --frozen python scripts/build_brxt.py --previous old.brxt
+    uv run --frozen python scripts/build_brxt.py --previous old.brxt \
+        --approved-repository-rename OLD_URL NEW_URL     # the one release that moves the repository
 
 It refuses unless:
 
@@ -33,8 +35,13 @@ It refuses unless:
   skill path in --previous is still present (an in place update never deletes a
   file, so a dropped skill would keep its old text forever);
 * the server starts in process and lists exactly manifest.tools_count tools;
-* with --previous, the name is unchanged and the version moved forward; the
-  repository is unchanged or uses an approved rename in a patch release.
+* with --previous, the name is unchanged and the version moved forward;
+* with --previous, the repository is unchanged, unless
+  --approved-repository-rename OLD_URL NEW_URL names exactly the previous
+  release's repository and this one's, and this release is a patch release of
+  an explicitly numbered previous X.Y.Z (same major and minor version). The
+  argument is refused without --previous and on any release it does not
+  describe, so a release workflow passes it for that one release only.
 
 The bundle is built from an explicit allowlist with fixed timestamps, so the
 same tree always gives the same bytes.
@@ -62,104 +69,6 @@ ENV = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
 README_VERSION = re.compile(r"Current version: \*\*(\d+\.\d+\.\d+)\*\*")
 INIT_VERSION = re.compile(r'(?m)^__version__ = "([^"]+)"')
 ZIP_TIME = (2020, 1, 1, 0, 0, 0)
-
-# The December 2026 approved BAAM renames. The source URLs are the exact
-# values in the release manifests, which predate some GitHub renames.
-APPROVED_REPOSITORY_RENAMES = {
-    "adaptyvbiofoundryagent": (
-        "https://github.com/BaranziniLab/AdaptyvBioFoundryAgent",
-        "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry",
-    ),
-    "benchlingagent": (
-        "https://github.com/BaranziniLab/BenchlingAgent",
-        "https://github.com/BaranziniLab/biorouter-benchling",
-    ),
-    "biomcpagent": (
-        "https://github.com/BaranziniLab/BioMCPAgent",
-        "https://github.com/BaranziniLab/biorouter-biomcp",
-    ),
-    "cdwagent": (
-        "https://github.com/BaranziniLab/CDWAgent",
-        "https://github.com/BaranziniLab/biorouter-ucsf-cdw",
-    ),
-    "cellxgenecensusagent": (
-        "https://github.com/BaranziniLab/CellxGeneCensusAgent",
-        "https://github.com/BaranziniLab/biorouter-cellxgene-census",
-    ),
-    "chemoinformaticsagent": (
-        "https://github.com/BaranziniLab/ChemoinformaticsAgent",
-        "https://github.com/BaranziniLab/biorouter-chemoinformatics",
-    ),
-    "codegraphagent": (
-        "https://github.com/Broccolito/CodeGraphAgent",
-        "https://github.com/Broccolito/biorouter-codegraph",
-    ),
-    "dnanexusagent": (
-        "https://github.com/BaranziniLab/DNAnexusAgent",
-        "https://github.com/BaranziniLab/biorouter-dnanexus",
-    ),
-    "idcagent": (
-        "https://github.com/BaranziniLab/IDCAgent",
-        "https://github.com/BaranziniLab/biorouter-imaging-data-commons",
-    ),
-    "lamindbagent": (
-        "https://github.com/BaranziniLab/LaminDBAgent",
-        "https://github.com/BaranziniLab/biorouter-lamindb",
-    ),
-    "literatureagent": (
-        "https://github.com/BaranziniLab/LiteratureAgent",
-        "https://github.com/BaranziniLab/biorouter-literature",
-    ),
-    "markitdownagent": (
-        "https://github.com/BaranziniLab/MarkItDownAgent",
-        "https://github.com/BaranziniLab/biorouter-markitdown",
-    ),
-    "opentronsagent": (
-        "https://github.com/BaranziniLab/OpentronsAgent",
-        "https://github.com/BaranziniLab/biorouter-opentrons",
-    ),
-    "playwrightagent": (
-        "https://github.com/BaranziniLab/PlaywrightAgent",
-        "https://github.com/BaranziniLab/biorouter-playwright",
-    ),
-    "primekgagent": (
-        "https://github.com/BaranziniLab/PrimeKGAgent",
-        "https://github.com/BaranziniLab/biorouter-primekg",
-    ),
-    "proteinstructureagent": (
-        "https://github.com/BaranziniLab/ProteinStructureAgent",
-        "https://github.com/BaranziniLab/biorouter-protein-structure",
-    ),
-    "protocolsioagent": (
-        "https://github.com/BaranziniLab/ProtocolsIOAgent",
-        "https://github.com/BaranziniLab/biorouter-protocols-io",
-    ),
-    "rowanmolecularmodelingagent": (
-        "https://github.com/BaranziniLab/RowanMolecularModelingAgent",
-        "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling",
-    ),
-    "scientificwebresearchagent": (
-        "https://github.com/BaranziniLab/ScientificWebResearchAgent",
-        "https://github.com/BaranziniLab/biorouter-scientific-web-research",
-    ),
-    "tamarindbioagent": (
-        "https://github.com/BaranziniLab/TamarindBioAgent",
-        "https://github.com/BaranziniLab/biorouter-tamarind-bio",
-    ),
-    "ucsfomopagent": (
-        "https://github.com/BaranziniLab/UCSFOMOPAgent",
-        "https://github.com/BaranziniLab/biorouter-ucsf-omop",
-    ),
-    "unifiedpublicdatabaselookupagent": (
-        "https://github.com/BaranziniLab/UnifiedPublicDatabaseLookupAgent",
-        "https://github.com/BaranziniLab/biorouter-public-bio-databases",
-    ),
-    "zoteroagent": (
-        "https://github.com/BaranziniLab/ZoteroAgent",
-        "https://github.com/BaranziniLab/biorouter-zotero",
-    ),
-}
-
 
 class Refused(SystemExit):
     def __init__(self, message: str) -> None:
@@ -306,12 +215,30 @@ def check(
     root: Path,
     previous: Optional[Path] = None,
     *,
+    approved_repository_rename: Optional[tuple[str, str]] = None,
     count_tools: bool = True,
     warn: Optional[Callable[[str], None]] = None,
 ) -> tuple[dict[str, Any], list[Path]]:
-    """Run every rule and return the manifest and the files to bundle. Warnings go to `warn` (stderr by default)."""
+    """Run every rule and return the manifest and the files to bundle. Warnings go to `warn` (stderr by default).
+
+    `approved_repository_rename` is the (OLD_URL, NEW_URL) pair a reviewer approved for the one patch release
+    that moves the repository; see the module docstring.
+    """
 
     warn = warn or _warn
+
+    if approved_repository_rename is not None:
+        if previous is None:
+            raise Refused(
+                "--approved-repository-rename needs --previous, the release whose repository it renames."
+            )
+        if (
+            not isinstance(approved_repository_rename, tuple)
+            or len(approved_repository_rename) != 2
+            or not all(isinstance(url, str) and url.strip() and url == url.strip() for url in approved_repository_rename)
+            or approved_repository_rename[0] == approved_repository_rename[1]
+        ):
+            raise Refused("--approved-repository-rename needs two different repository URLs, OLD_URL then NEW_URL.")
 
     for filename in REQUIRED_FILES:
         if not (root / filename).is_file():
@@ -446,17 +373,30 @@ def check(
         previous_core = VERSION.match(str(previous_version))
         current_parts = _version_tuple(version)
         previous_parts = _version_tuple(previous_core.group(0)) if previous_core else ()
-        if previous_repository != repository:
-            approved_pair = APPROVED_REPOSITORY_RENAMES.get(name)
-            if approved_pair != (previous_repository, repository):
-                raise Refused("the manifest repository changed since the previous release.")
+        if approved_repository_rename is not None:
+            old_url, new_url = approved_repository_rename
+            if previous_repository != old_url or repository != new_url:
+                raise Refused(
+                    f"--approved-repository-rename {old_url} {new_url} does not match this release: the previous "
+                    f"release's repository is {previous_repository!r} and this one's is {repository!r}. Pass it "
+                    "only for the release that moves the repository."
+                )
             if (
                 "version" not in previous_manifest
                 or not isinstance(previous_version, str)
                 or not VERSION.fullmatch(previous_version)
                 or previous_parts[:2] != current_parts[:2]
             ):
-                raise Refused("an approved manifest repository change requires a patch release.")
+                raise Refused(
+                    "an approved manifest repository change requires a patch release of an explicitly numbered "
+                    f"previous X.Y.Z with the same major and minor version (previous {previous_version!r}, this "
+                    f"release {version})."
+                )
+        elif previous_repository != repository:
+            raise Refused(
+                "the manifest repository changed since the previous release. A reviewed rename is passed as "
+                "--approved-repository-rename OLD_URL NEW_URL in its patch release."
+            )
         if previous_parts and current_parts <= previous_parts:
             raise Refused(f"version {version} does not move forward from {previous_version}.")
         previous_skills = {n for n in previous_names if n.startswith("skills/") and n.endswith("/SKILL.md")}
@@ -511,9 +451,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--previous", type=Path, help="the previous release's <id>.brxt, for the skill path and identity checks")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument(
+        "--approved-repository-rename",
+        nargs=2,
+        metavar=("OLD_URL", "NEW_URL"),
+        help="the reviewed repository move this patch release makes: the previous release's manifest repository, "
+        "then this one's. Needs --previous.",
+    )
     parser.add_argument("--check", action="store_true", help="run the checks and write nothing")
     args = parser.parse_args(argv)
-    manifest, files = check(ROOT, args.previous)
+    rename = tuple(args.approved_repository_rename) if args.approved_repository_rename is not None else None
+    manifest, files = check(ROOT, args.previous, approved_repository_rename=rename)
     if args.check:
         print(f"{manifest['name']} {manifest['version']}: every release check passed ({len(files)} files).")
         return 0
