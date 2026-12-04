@@ -154,8 +154,10 @@ const OTHER_SECRET_NAMES: &[&str] = &[
 /// The OAuth fields that hold a token or a client secret, in the lower-case and camel-case
 /// spellings OAuth responses, SDK caches and the AWS, Azure and Box CLIs' files use. These
 /// count as a secret's name only as a quoted key of a record (JSON, Python's dict repr,
-/// structured content) or as a URL or form parameter ([`is_record_secret_name`]), because code
-/// spells them the same way (`access_token = self._session.access_token_value`).
+/// structured content), a NUL-framed `name=value` (a process's `environ`), or a parameter
+/// (`name=value` after a URL's `?`, `&`, `#` or `;`, a quote, a blank or a NUL;
+/// [`is_record_secret_name`]), because code spells them the same way
+/// (`access_token = self._session.access_token_value`).
 const OAUTH_SECRET_NAMES: &[&str] = &[
     "access_token",
     "accessToken",
@@ -187,7 +189,7 @@ fn is_secret_name(name: &str) -> bool {
     })
 }
 
-/// A secret's name as the quoted key of a record or a URL or form parameter: a
+/// A secret's name as the quoted key of a record, a parameter or a NUL-framed pair: a
 /// [`is_secret_name`] name or one of the [`OAUTH_SECRET_NAMES`].
 fn is_record_secret_name(name: &str) -> bool {
     is_secret_name(name) || OAUTH_SECRET_NAMES.contains(&name)
@@ -287,9 +289,10 @@ enum Check {
     /// As [`Check::SecretName`], for the quoted key of a record, where an OAuth field's name
     /// counts too ([`is_record_secret_name`]).
     RecordName,
-    /// The `value` group of an OAuth URL or form parameter looks like a credential, read as
-    /// code is (no code punctuation), with a digit in it: `access_token=YOUR_ACCESS_TOKEN`
-    /// and `refresh_token={token}` stay.
+    /// The `value` group of an OAuth parameter looks like a credential, with a digit in it.
+    /// A bare value is read as code is (no code punctuation), so `access_token=YOUR_TOKEN`,
+    /// `refresh_token={token}` and `f(a, refresh_token=value2)` stay; a quoted one loses its
+    /// quotes and is read as a literal.
     UrlParameter,
     /// The value group is a literal credential, not a reference, a placeholder or a marker
     /// this module wrote ([`is_credential_value`] of a quoted value).
@@ -383,13 +386,16 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             2,
             Check::RecordName,
         ),
-        // An OAuth token in a URL's query or fragment or a form body (OP-P0-03): an implicit
-        // grant's redirect (`#access_token=…`), a token request (`refresh_token=…`). The
-        // parameter starts the text or a line or follows `?`, `&`, `#`, `;` or a quote, so a
-        // keyword argument in code (`f(refresh_token=value)`) is not read here.
+        // An OAuth token as a parameter (OP-P0-03): an implicit grant's redirect
+        // (`#access_token=…`), a token request (`refresh_token=…`), a `curl -d` body, an
+        // `export`, a `ps eww` line, a process's `environ`. The parameter starts the text or
+        // a line or follows `?`, `&`, `#`, `;`, a quote, a blank or a NUL, in either spelling
+        // of [`OAUTH_SECRET_NAMES`], and its value may be quoted. A keyword argument in code
+        // (`f(refresh_token=value)`) follows a bracket and is not read here; one after a comma
+        // and a space (`f(a, refresh_token=value2)`) is, and [`Check::UrlParameter`] keeps it.
         d(
             "secret-value",
-            r#"(?m)(?:^|[?&#;"'])(?P<name>access_token|refresh_token|id_token|client_secret|bearer_token)=(?P<value>[^&\s#"'<>;]+)"#,
+            oauth_parameter_pattern().as_str(),
             2,
             Check::UrlParameter,
         ),
@@ -663,7 +669,18 @@ fn nul_secret_pair(field: &str) -> Option<&str> {
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    (is_name && is_secret_name(name)).then_some(value)
+    (is_name && is_record_secret_name(name)).then_some(value)
+}
+
+/// The pattern of [`Check::UrlParameter`]'s detector: an [`OAUTH_SECRET_NAMES`] name after
+/// the start of a line, `?`, `&`, `#`, `;`, a quote, a blank or a NUL, then `=` and a value
+/// in double quotes, in single quotes, or bare up to the next `&`, blank, `#`, quote, `<`,
+/// `>`, `;` or NUL.
+fn oauth_parameter_pattern() -> String {
+    format!(
+        r#"(?m)(?:^|[?&#;"' \t\x00])(?P<name>{})=(?P<value>"[^"\n\x00]*"|'[^'\n\x00]*'|[^&\s#"'<>;\x00]+)"#,
+        OAUTH_SECRET_NAMES.join("|")
+    )
 }
 
 /// One pass that says which detectors can match at all, so ordinary output
@@ -809,8 +826,14 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
                 }
                 Check::UrlParameter => {
                     if !caps.name("value").is_some_and(|m| {
-                        is_credential_value(m.as_str(), false)
-                            && m.as_str().chars().any(|c| c.is_ascii_digit())
+                        let raw = m.as_str();
+                        let inner = raw
+                            .strip_prefix('"')
+                            .and_then(|v| v.strip_suffix('"'))
+                            .or_else(|| raw.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')));
+                        let (value, quoted) = inner.map_or((raw, false), |inner| (inner, true));
+                        is_credential_value(value, quoted)
+                            && value.chars().any(|c| c.is_ascii_digit())
                     }) {
                         continue;
                     }
