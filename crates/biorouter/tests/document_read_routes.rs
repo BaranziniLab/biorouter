@@ -262,8 +262,8 @@ async fn a_script_reads_documents_through_the_same_admission() {
     let session = uuid::Uuid::new_v4().to_string();
     let script = |path: &Path| {
         format!(
-            r#"import {{ pdf_tool }} from "webdocuments";
-            const result = pdf_tool({{ operation: "extract_text", path: {path:?} }});
+            r#"import * as webdocuments from "webdocuments";
+            const result = webdocuments["pdf_tool"]({{ operation: "extract_text", path: {path:?} }});
             record_result(result);"#,
             path = path.display().to_string(),
         )
