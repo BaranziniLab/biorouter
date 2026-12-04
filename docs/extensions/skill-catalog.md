@@ -524,16 +524,29 @@ pins it: nothing is created, and the store does not open.
 `biorouter_sandbox::shell_sandbox::protect_from_writes`. Two things read that
 registry, and they differ in when they apply.
 
-**The text editor, in every mode.** Before any read or write, every mutating
-`text_editor` command (`write`, `str_replace` with or without a diff, `insert`,
-`undo_edit`) checks the path as asked, the bound path and every file a diff
-names (`refuse_writes_into_protected_folders` in `rmcp_developer.rs`). Each is
-judged as written and as resolved, so a link in the working folder that leads
-into the skills folder is refused too. The refusal is one plain sentence that
-says how a person replaces an installed skill. It holds whatever the shell
-sandbox setting, and whether the working folder or a folder grant contains the
-skills folder. One window remains: the check resolves a path and the write binds
-it again, so a link changed by another process between the two is not caught.
+**The text editor, in every mode.** Every mutating `text_editor` command
+(`write`, `str_replace` with or without a diff, `insert`, `undo_edit`) is checked
+twice by `refuse_writes_into_protected_folders` in `rmcp_developer.rs`: first on
+the path as asked and every file a diff names, before the path is bound, and
+again on the bound path and the diff's files, before anything is read or written.
+Each is judged as written and as resolved, so a link in the working folder that
+leads into the skills folder is refused too. Checking before the bind matters
+when the working folder does not contain the skills folder: binding first
+answered `authorization_required`, which asks the person to grant the folder,
+for a write the editor would refuse anyway. The refusal is one plain sentence
+that says how to proceed. It holds whatever the shell sandbox setting, and
+whether the working folder or a folder grant contains the skills folder. One
+window remains: the check resolves a path and the write binds it again, so a
+link changed by another process between the two is not caught.
+
+The refusal covers the whole skills folder, not only the shipped skills: a skill
+a person installed there cannot be edited in place either. That is deliberate.
+The folder holds shipped and installed skills side by side, and the model loads
+whatever is in it, so a write the model makes there would change what every
+later chat loads. To write or change a skill, work on a copy in the working
+folder, then install it with **Add Skill** or `biorouter skill install`
+(`--force` replaces an installed copy). Both run outside the editor, and the
+`develop-biorouter-skill` skill says the same.
 
 **The chat shell, only when the shell sandbox is on.** Every sandbox policy
 carries the folder through `SandboxPolicy::effective_read_only_roots`, even when
@@ -541,9 +554,9 @@ the chat's working folder contains it:
 
 | Backend | How the folder stays read-only |
 |---|---|
-| Seatbelt (macOS) | Each writable root becomes `(require-all (subpath W) (require-not (subpath R)) (require-not (literal E))...)`. `E` is every folder on the way to the skills folder, and every link there both as the link and as its target (`SeatbeltPolicy::read_only_entries`). A `subpath` rule alone only covers paths under the folder: renaming a folder above it, editing the file under its new name and renaming it back changed a shipped file (measured with `sandbox-exec`, 2026-12-03), and so did replacing a link on the way. |
-| Landlock (Linux) | Landlock can only add access, so the writable folder's other entries are granted one at a time. Links are never granted, because a rule on a link grants its target. The folders on the way get no right to create or remove entries, so they cannot be renamed. |
-| bubblewrap (Linux) | The folder is mounted again with `--ro-bind-try`, after the writable binds. Not yet measured: whether a folder above the read-only mount can be renamed and replaced from inside the sandbox. Linux allows renaming a folder that has a mount beneath it, so treat this backend as unproven for that case until a live test says otherwise. |
+| Seatbelt (macOS) | Each writable root becomes `(require-all (subpath W) (require-not (subpath R)) (require-not (literal E))...)`. `E` is every folder on the way to the skills folder, and every link there both as the link and as its target (`SeatbeltPolicy::read_only_entries`). A `subpath` rule alone only covers paths under the folder: renaming a folder above it, editing the file under its new name and renaming it back changed a shipped file (measured with `sandbox-exec`, 2026-12-03), and so did replacing a link on the way. A hard link made in the writable folder to a file in the skills folder is refused: Seatbelt judges a link against the file it links to as well as the new name (measured with `sandbox-exec`, 2026-12-03; `seatbelt_refuses_a_hard_link_to_a_file_in_a_read_only_root`). |
+| Landlock (Linux) | Landlock can only add access, so the writable folder's other entries are granted one at a time. Links are never granted, because a rule on a link grants its target. The folders on the way get no right to create or remove entries, so they cannot be renamed. A link on the way (a `~/.config` that is a link to a folder outside the working folder) is carved out as the link itself (`landlock_protected`), so the folder holding it is not granted whole and the link cannot be replaced; before this, such a link left the whole working folder granted. Hard links and renames into or out of the skills folder need rights there that it never gets, and Landlock ABI 1 refuses a link or rename between folders in any case (argued from the rules, not yet measured). |
+| bubblewrap (Linux) | After the writable binds, `read_only_mounts` adds, in order: `--dir` for a skills folder that does not exist yet (the old `--ro-bind-try` skipped it, which left it creatable); `--bind A A` for every folder between the working folder and the skills folder, so each is a mountpoint, which Linux refuses to rename or remove (`EBUSY`); `--ro-bind` of the skills folder itself; and `--ro-bind` of the folder holding any link on the way, because a link cannot be a mountpoint (this fails closed: with a linked `~/.config` and a working folder of `$HOME`, all of `$HOME` turns read-only). A hard link out of the read-only mount crosses mounts and fails with `EXDEV`. Argued from `rename(2)` and `link(2)`; the live test `bubblewrap_refuses_moving_a_folder_a_read_only_root_hangs_from` covers the rename, the write and the link, but has not yet run on a Linux machine, so treat this backend as unproven until it has. |
 | Local sandbox | A write inside the folder is refused with a plain sentence. |
 
 There are costs. Under Seatbelt, the folders on the way to the skills folder
@@ -551,14 +564,28 @@ There are costs. Under Seatbelt, the folders on the way to the skills folder
 cannot themselves be renamed, removed, re-permissioned or have their times
 changed. Under Landlock, the same folders can no longer have entries created in
 them or removed from them directly. Under both, everything already inside them
-keeps its access. Also, `biorouter skill install` run from a sandboxed chat shell
-is refused. Install with **Add Skill** or with the skills tool instead, because
-both run in the daemon.
+keeps its access. Under bubblewrap, the folders on the way are mountpoints and
+cannot be renamed or removed, but their other entries stay writable. Also,
+`biorouter skill install` run from a sandboxed chat shell is refused. Install
+with **Add Skill** or with the skills tool instead, because both run in the
+daemon.
+
+**What does not read the registry.** The registry lives in the Developer
+process, and only that process's text editor and sandboxed shells consult it.
+The document tools of Web & Documents run in a process of their own and never
+see it: `docx_tool` (`update_doc`), `xlsx_tool` (`update_cell`, `save`) and
+`pdf_tool` (`extract_images`) can write into the skills folder when given a path
+there. Two things limit that. Every such write asks the person first, in every
+permission mode that runs tools (`permission_inspector::document_verdict`), and what
+they write is a Word or Excel file or an image, not a `SKILL.md` the catalog
+would load. Moving the refusal into one place every writer passes is left to
+the folder access work (jp02).
 
 ⚠ **The shell sandbox is off by default** (`BIOROUTER_SHELL_SANDBOX` unset is
-`SandboxMode::Off`). With it off, the chat shell runs with the person's own
-authority and can change anything in the skills folder; only the text editor
-still refuses. The pinned supporting files are then protected only by their
+`SandboxMode::Off`), and this is a residual risk, not a gap this work closes.
+With it off, the chat shell runs with the person's own authority and can change
+anything in the skills folder, shipped or installed; only the text editor still
+refuses. The pinned supporting files are then protected only by their
 modes and by the pin check at load, which refuses a changed copy but cannot stop
 the change. A shipped `SKILL.md` is not pinned: a changed one is served as it is
 on disk, without the shipped supporting files appended (they are appended only to
