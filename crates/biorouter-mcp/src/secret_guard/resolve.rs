@@ -62,6 +62,9 @@ const MAX_WALK_DIRS: usize = 256;
 const MAX_WALK_ENTRIES: usize = 8192;
 const MAX_WALK_DEPTH: usize = 8;
 const MAX_CODE_LITERALS: usize = 2048;
+/// The fields one word the shell splits may have before it is refused as too complex
+/// ([`Resolver::split_fields`]). A list of file names in a variable stays well under it.
+const MAX_FIELDS: usize = 1024;
 
 /// The lexical grammars one input has to be judged under, most likely first.
 ///
@@ -1746,7 +1749,14 @@ impl<'a> Resolver<'a> {
     /// path when it holds a separator: a bare name is looked up on `PATH`.
     fn word_paths(&mut self, word: &Word, state: &State, program: bool) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        for template in self.expand(word, state, false) {
+        let templates = self.expand(word, state, false);
+        // Each field of a word the shell splits is a path of its own (`A="/tmp/x $HOME/.box";
+        // cp -r $A /dest`). A split the guard cannot know leaves the word whole here;
+        // [`Self::check_word`] refuses such a word among a command's arguments.
+        let fields = self
+            .split_fields(word, &templates, state)
+            .unwrap_or_default();
+        for template in templates.into_iter().chain(fields) {
             if matches!(template.first(), Some(Atom::Ch('-', _))) {
                 continue;
             }
@@ -2696,7 +2706,17 @@ impl<'a> Resolver<'a> {
     fn check_word(&mut self, word: &Word, state: &State, shown: &str) -> Scan {
         // Substitutions are commands in their own right: `cat $(echo ~/.aws/credentials)`.
         self.walk_substitutions(word, state)?;
-        for template in self.expand(word, state, false) {
+        let templates = self.expand(word, state, false);
+        // Each field of a word the shell splits reaches the program as an argument of its own:
+        // `A="$HOME/.aws/credentials /dev/null"; cat $A` reads the credentials.
+        let Some(fields) = self.split_fields(word, &templates, state) else {
+            return Err(self.finding(shown, None, Reason::TooComplex));
+        };
+        let readings = templates
+            .iter()
+            .map(|template| (template, true))
+            .chain(fields.iter().map(|field| (field, false)));
+        for (template, whole) in readings {
             if template.is_empty() {
                 continue;
             }
@@ -2711,12 +2731,61 @@ impl<'a> Resolver<'a> {
                 }
                 continue;
             }
-            self.check_template(&template, state, shown)?;
-            if has_code_chars(&template) {
-                self.scan_code_in(&expand::render(&template), state)?;
+            self.check_template(template, state, shown)?;
+            // A field is part of a whole reading, whose code has been read already.
+            if whole && has_code_chars(template) {
+                self.scan_code_in(&expand::render(template), state)?;
             }
         }
         Ok(())
+    }
+
+    /// The fields the shell may cut the readings of `word` into before a program sees them
+    /// (OP-P0-03, third review round). For a word the shell splits ([`WordShape`]: a variable
+    /// or a substitution outside double quotes, `"$@"`, an expansion the guard does not
+    /// emulate), each of `templates` is cut at blanks and at each value the command gives
+    /// `IFS` ([`Self::field_separators`]), and every field that is not already one of
+    /// `templates` is returned, unknown parts kept as holes. Each is a path to the program, so
+    /// [`Self::check_word`] and [`Self::word_paths`] judge it as one, beside the whole reading.
+    /// Nothing when the word does not split. `None` when the word splits, a value of `IFS`
+    /// cannot be known and a reading holds a character the guard knows (a reading that is only
+    /// an unknown value is a hole however it splits), or the word has more than
+    /// [`MAX_FIELDS`] fields.
+    fn split_fields(
+        &self,
+        word: &Word,
+        templates: &[Template],
+        state: &State,
+    ) -> Option<Vec<Template>> {
+        if !WordShape::of(word).splits {
+            return Some(Vec::new());
+        }
+        let Some(separators) = self.field_separators(state) else {
+            let known = templates
+                .iter()
+                .any(|template| template.iter().any(|atom| matches!(atom, Atom::Ch(..))));
+            return (!known).then(Vec::new);
+        };
+        let mut fields: Vec<Template> = Vec::new();
+        for template in templates {
+            for set in &separators {
+                let cut = template
+                    .split(|atom| matches!(atom, Atom::Ch(c, _) if set.contains(*c)))
+                    .filter(|field| !field.is_empty());
+                for field in cut {
+                    if templates.iter().any(|whole| whole.as_slice() == field)
+                        || fields.iter().any(|seen| seen.as_slice() == field)
+                    {
+                        continue;
+                    }
+                    if fields.len() >= MAX_FIELDS {
+                        return None;
+                    }
+                    fields.push(field.to_vec());
+                }
+            }
+        }
+        Some(fields)
     }
 
     fn extend_readings(&self, out: &mut Vec<String>, readings: impl IntoIterator<Item = String>) {

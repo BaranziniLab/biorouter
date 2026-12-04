@@ -549,6 +549,18 @@ fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Result<Vec<Template>, Ex
             None => values.push(vec![Atom::Unknown]),
         },
         "PWD" => values.extend(ctx.pwd.iter().cloned()),
+        // A shell starts with `IFS` set to a blank, a tab and a newline when its environment
+        // has none (POSIX lets one start with it unset, which reads as empty). Both readings
+        // keep `OLD=$IFS; …; IFS=$OLD` a separator the guard knows, where a hole would make
+        // every later split unknowable ([`super::resolve`]'s field splitting).
+        "IFS" => match ctx.env.get("IFS") {
+            Some(value) => values.push(as_template(value)),
+            None if values.is_empty() => {
+                values.push(Vec::new());
+                values.push(as_template(" \t\n"));
+            }
+            None => {}
+        },
         name if name.len() == 1 && !name.chars().all(|c| c.is_ascii_alphabetic() || c == '_') => {
             values.push(vec![Atom::Unknown]);
         }
