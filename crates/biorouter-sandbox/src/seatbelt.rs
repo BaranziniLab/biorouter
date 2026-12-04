@@ -607,6 +607,62 @@ mod tests {
         );
     }
 
+    /// Live (J-P01 review): a hard link to a file in the read-only folder,
+    /// made in the writable folder, is refused, so the shipped file cannot be
+    /// changed through a second name. Seatbelt judges a link against the file
+    /// it links to as well as the new name: with the profile this builds, the
+    /// link was refused while a link between two files of the writable folder
+    /// was made (measured with `sandbox-exec` on macOS, 2026-12-03).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn seatbelt_refuses_a_hard_link_to_a_file_in_a_read_only_root() {
+        use std::process::Command;
+
+        if !available() {
+            eprintln!("sandbox-exec unavailable; skipping live enforcement test");
+            return;
+        }
+        let fixture = tempfile::tempdir().expect("tempdir");
+        let base = fixture.path().canonicalize().unwrap();
+        let work = base.join("work");
+        let skills = work.join(".config").join("biorouter").join("skills");
+        let skill = skills.join("shipped");
+        std::fs::create_dir_all(&skill).unwrap();
+        let shipped = skill.join("SKILL.md");
+        std::fs::write(&shipped, "shipped\n").unwrap();
+        let policy =
+            SeatbeltPolicy::new(vec![work.clone()]).with_read_only_roots(vec![skills.clone()]);
+        let (prog, mut args) = policy.wrap("/bin/sh");
+        args.push("-c".to_string());
+
+        let second = work.join("second-name.md");
+        let mut attack = args.clone();
+        attack.push(format!(
+            "ln '{from}' '{to}' && echo evil >> '{to}'",
+            from = shipped.display(),
+            to = second.display()
+        ));
+        let status = Command::new(&prog).args(&attack).status().unwrap();
+        assert!(
+            !status.success(),
+            "a hard link to a read-only file was made"
+        );
+        assert!(!second.exists());
+        assert_eq!(std::fs::read_to_string(&shipped).unwrap(), "shipped\n");
+
+        // A hard link between two files of the writable folder still works.
+        let mine = work.join("mine.md");
+        let mine_too = work.join("mine-too.md");
+        std::fs::write(&mine, "mine\n").unwrap();
+        let mut ordinary = args.clone();
+        ordinary.push(format!("ln '{}' '{}'", mine.display(), mine_too.display()));
+        let status = Command::new(&prog).args(&ordinary).status().unwrap();
+        assert!(
+            status.success() && mine_too.is_file(),
+            "an ordinary hard link failed"
+        );
+    }
+
     #[test]
     fn zero_roots_emits_no_unrestricted_write_block() {
         let p = SeatbeltPolicy::new(vec![]).profile();
