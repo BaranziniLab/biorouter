@@ -17,6 +17,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::shell_sandbox::resolve_existing_prefix;
+
 /// Absolute path to the macOS Seatbelt front-end. It ships with the OS.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
@@ -95,7 +97,8 @@ pub struct SeatbeltPolicy {
     /// Directories the sandboxed process may write to (subpaths included).
     pub writable_roots: Vec<PathBuf>,
     /// Directories that stay read-only even inside a writable root (J-P01),
-    /// carved out of each writable root with `require-not`.
+    /// carved out of each writable root with `require-not`. The folders each
+    /// one hangs from are kept in place too; see [`Self::read_only_entries`].
     pub read_only_roots: Vec<PathBuf>,
     /// When true, re-allow outbound network (off by default = Codex's deny).
     pub allow_network: bool,
@@ -125,6 +128,40 @@ impl SeatbeltPolicy {
 
     /// The full SBPL profile string to pass via `sandbox-exec -p`.
     pub fn profile(&self) -> String {
+        self.profile_with_entries(self.read_only_entries().len())
+    }
+
+    /// The directory entries the read-only roots are reached through (J-P01),
+    /// each spelled the way Seatbelt matches it.
+    ///
+    /// For every folder on the way to a read-only root, as written and as
+    /// resolved, two spellings: the entry with only its parent resolved, which
+    /// is what renaming or removing that entry is checked against (so a link
+    /// on the way is named as the link), and the entry fully resolved (the
+    /// folder a link leads to). The root itself is left to its `subpath` rule,
+    /// and `/` is left out.
+    pub fn read_only_entries(&self) -> Vec<PathBuf> {
+        let mut entries: Vec<PathBuf> = Vec::new();
+        for root in &self.read_only_roots {
+            let resolved = resolve_existing_prefix(root);
+            for path in root.ancestors().chain(resolved.ancestors()) {
+                if path.file_name().is_none() {
+                    continue;
+                }
+                for entry in [entry_path(path), resolve_existing_prefix(path)] {
+                    if entry != resolved && entry.file_name().is_some() && !entries.contains(&entry)
+                    {
+                        entries.push(entry);
+                    }
+                }
+            }
+        }
+        entries
+    }
+
+    /// [`Self::profile`] with `entries` folders on the way to the read-only
+    /// roots, which [`Self::wrap`] passes as `READ_ONLY_ENTRY_<k>`.
+    fn profile_with_entries(&self, entries: usize) -> String {
         let mut p = String::from(BASE_POLICY);
 
         // Writable roots, referenced as parameters so paths stay data, not SBPL.
@@ -150,6 +187,18 @@ impl SeatbeltPolicy {
                         "\n    (require-not (subpath (param \"READ_ONLY_ROOT_{j}\")))"
                     ));
                 }
+                // A `subpath` rule only covers paths under the read-only
+                // folder. Renaming a folder it hangs from moves it without
+                // naming such a path, so the edit that follows and the rename
+                // back were allowed (measured with sandbox-exec, 2026-12-03).
+                // Each folder on the way, and each link, is excluded by
+                // `literal`: it cannot be renamed, removed, re-permissioned or
+                // re-timed, while everything inside it stays writable.
+                for k in 0..entries {
+                    p.push_str(&format!(
+                        "\n    (require-not (literal (param \"READ_ONLY_ENTRY_{k}\")))"
+                    ));
+                }
                 p.push(')');
             }
             p.push(')');
@@ -169,9 +218,13 @@ impl SeatbeltPolicy {
     /// is `["-p", <profile>, "-DWRITABLE_ROOT_0=…", …, "--", program]`, ready to
     /// have the program's own arguments appended by the caller.
     pub fn wrap(&self, program: &str) -> (String, Vec<String>) {
-        let mut args = Vec::with_capacity(self.writable_roots.len() + 4);
+        // Computed once, so the profile names exactly the parameters passed.
+        let entries = self.read_only_entries();
+        let mut args = Vec::with_capacity(
+            self.writable_roots.len() + self.read_only_roots.len() + entries.len() + 4,
+        );
         args.push("-p".to_string());
-        args.push(self.profile());
+        args.push(self.profile_with_entries(entries.len()));
         for (i, root) in self.writable_roots.iter().enumerate() {
             // Seatbelt matches `subpath` against the *canonical* (symlink-
             // resolved) path, so a root like `/tmp` or macOS's `/var/folders/…`
@@ -187,12 +240,25 @@ impl SeatbeltPolicy {
             // Resolved through its longest existing prefix, so a folder that
             // does not exist yet under `/var/folders/...` is still matched by
             // its `/private/...` path and the carve-out cannot silently miss.
-            let resolved = crate::shell_sandbox::resolve_existing_prefix(root);
+            let resolved = resolve_existing_prefix(root);
             args.push(format!("-DREAD_ONLY_ROOT_{j}={}", resolved.display()));
+        }
+        for (k, entry) in entries.iter().enumerate() {
+            args.push(format!("-DREAD_ONLY_ENTRY_{k}={}", entry.display()));
         }
         args.push("--".to_string());
         args.push(program.to_string());
         (SANDBOX_EXEC.to_string(), args)
+    }
+}
+
+/// `path` with its parent resolved and its last component kept as written:
+/// the spelling Seatbelt checks a rename or removal of that entry against, so
+/// a link there is named as the link rather than as what it leads to.
+fn entry_path(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => resolve_existing_prefix(parent).join(name),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -290,13 +356,19 @@ mod tests {
             assert!(
                 profile.contains(&format!(
                     "(require-all\n    (subpath (param \"WRITABLE_ROOT_{i}\"))\n    \
-                     (require-not (subpath (param \"READ_ONLY_ROOT_0\"))))"
+                     (require-not (subpath (param \"READ_ONLY_ROOT_0\")))\n    \
+                     (require-not (literal (param \"READ_ONLY_ENTRY_0\"))))"
                 )),
                 "{profile}"
             );
         }
         let (_, args) = policy.wrap("/bin/zsh");
         assert!(args.contains(&format!("-DREAD_ONLY_ROOT_0={}", skills.display())));
+        // The one folder it hangs from (`/` is left out) travels the same way.
+        assert_eq!(
+            read_only_entry_params(&args),
+            vec![absent_a.display().to_string()]
+        );
     }
 
     /// No read-only roots: the profile is exactly what BR-64 shipped.
@@ -310,6 +382,7 @@ mod tests {
         assert_eq!(plain, empty);
         assert!(!plain.contains("require-not"));
         assert!(!plain.contains("READ_ONLY_ROOT"));
+        assert!(!plain.contains("READ_ONLY_ENTRY"));
     }
 
     /// Live: inside a writable folder, the read-only one refuses an overwrite,
