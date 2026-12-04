@@ -68,10 +68,25 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   dispatch on a throwaway branch at that commit, never re-run the cancelled `main` run (it would
   cancel the current one). `docs/testing/continuous-integration.md` has the commands. The nightly,
   dispatches, releases and the website deploy are never cancelled by a push.
+- **A change to the website only runs no Rust** (owner's rule, 2026-12-03). Website only means
+  every changed path is under `landing/` or `docs/website/` and none is one of the five site files
+  the Rust build reads (`landing/registry.json`, `landing/credits.json`, the Baseten fixture, the
+  feed builder and `landing/marketplace-search.js`: `RUST_READS` in `scripts/ci/website-only.sh`).
+  On such a pull request the `Changed paths` job answers true and every Rust job in `rust.yml` is
+  skipped; `guards` and the gate still run, and the five required checks still report, because a
+  job skipped by its own `if:` counts as passing. On such a push to `main`, `rust.yml` and
+  `apps-smoke.yml` start no run (`on.push.paths`), so they cancel no older `main` run; `Frontend`
+  (the site's checks, no Rust) and the deploy still run, and the deploy now carries the
+  retired-name guard. It fails closed: the Rust jobs skip only on an answer of exactly `true`, so
+  a failed `Changed paths` or an unreadable diff runs everything. Never give `rust.yml`'s
+  `pull_request` trigger a path filter: a workflow that never starts leaves its required checks
+  pending forever.
+  Rust code that reads a new site file adds it to `RUST_READS` and to both push filters, or
+  `website-only.sh --check` in `guards` fails.
 - **Required checks** are gate jobs that fail unless every job they name passed:
-  `test (ubuntu-latest)` (guards, cross-check, socket gate, lib tests, the three shards) and
-  `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the registry
-  generator checks), plus
+  `test (ubuntu-latest)` (`Changed paths`, guards, cross-check, socket gate, lib tests, the three
+  shards) and `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the
+  registry generator checks), plus
   `test (macos-latest)`, `test (windows-latest)` and `no-ai-coauthor`. Those five names are what
   branch protection requires: renaming one blocks every merge.
 - Before 2026-09, `rust.yml` ran only the sandbox's integration target, so a green run said
