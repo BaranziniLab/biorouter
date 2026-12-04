@@ -47,10 +47,11 @@
 //!   positive offset, text drawn under another element, `<details>` that is
 //!   closed, `-webkit-text-fill-color`, filters, blend modes and a scale undone
 //!   by a descendant are not recognised.
-//! * Input is read up to [`MAX_HTML_BYTES`], [`MAX_DEPTH`] open elements and a
-//!   bounded number of `<style>` rules and rule matches; past any of them,
-//!   [`HtmlInspection::truncated`] is set and the caller says the check was
-//!   incomplete.
+//! * Input is read up to [`MAX_HTML_BYTES`], [`MAX_DEPTH`] open elements, CSS
+//!   values of up to 4 KiB and 32 functions, and a bounded number of `<style>`
+//!   rules and of rule work, charged by the length of what each match applies;
+//!   past any of them, [`HtmlInspection::truncated`] is set and the caller says
+//!   the check was incomplete.
 //!
 //! The preheader of a marketing email (preview text in a `display:none` or
 //! `max-height:0` box) is flagged, and so is text that only some mail clients
@@ -58,6 +59,7 @@
 //! same mechanism, and the flag is a note, never a block.
 
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -71,10 +73,24 @@ pub const MAX_DEPTH: usize = 512;
 /// says so.
 const MAX_STYLE_RULES: usize = 4096;
 
-/// How much work matching `<style>` rules to elements may take (one unit per
-/// candidate rule and per declaration applied) before the check stops
-/// applying rules and says so.
+/// How much work matching `<style>` rules to elements may take before the
+/// check stops applying rules and says so: one unit per candidate rule, and
+/// one per declaration applied plus one per [`RULE_WORK_BYTES`] of its value,
+/// so a long value costs what its length costs to read.
 const MAX_RULE_WORK: usize = 1 << 20;
+
+/// The bytes of a declaration's value that cost one more unit of rule work.
+const RULE_WORK_BYTES: usize = 32;
+
+/// The longest CSS value the check reads. A longer one is left out and the
+/// check says it is incomplete, so no value costs more than this to read,
+/// however many elements a rule applies it to.
+const MAX_CSS_VALUE_BYTES: usize = 4096;
+
+/// The most functions (`name(...)`) a CSS value the check reads may hold. A
+/// value with more is left out and the check says it is incomplete: ordinary
+/// values hold a few, and each one is a separate argument list to read.
+const MAX_CSS_FUNCTIONS: usize = 32;
 
 /// Why a span of text would not be seen by a person reading the rendered page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -257,9 +273,9 @@ impl Context {
 
     /// The context of an element opened inside this one. `rules` are the
     /// declarations of the `<style>` rules that match it, in source order;
-    /// they sit between the presentational attributes and the inline style,
-    /// where a browser's cascade puts them.
-    fn child(&self, tag: &Tag, rules: &[&[(String, String)]]) -> Self {
+    /// they sit between the presentational attributes and `inline`, the
+    /// element's own style, where a browser's cascade puts them.
+    fn child(&self, tag: &Tag, rules: &[&[(String, String)]], inline: &[(String, String)]) -> Self {
         let mut ctx = *self;
         if tag.name == "template" {
             ctx.hide(HiddenTextReason::NotRendered);
@@ -278,9 +294,7 @@ impl Context {
         for rule in rules {
             ctx.apply_declarations(rule);
         }
-        if let Some(style) = tag.attr("style") {
-            ctx.apply_declarations(&declarations(style));
-        }
+        ctx.apply_declarations(inline);
         ctx
     }
 
@@ -606,12 +620,14 @@ impl<'a> Reader<'a> {
         };
         self.close_implied(&tag.name);
         let parent = self.context();
+        let inline = tag.attr("style").map(declarations).unwrap_or_default();
+        self.truncated |= inline.overlong;
         let ctx = match self.sheet.matching(&tag, &mut self.rule_work) {
-            Some(rules) => parent.child(&tag, &rules),
+            Some(rules) => parent.child(&tag, &rules, &inline.pairs),
             None => {
                 // Past the rule budget: read on without rules, and say so.
                 self.truncated = true;
-                parent.child(&tag, &[])
+                parent.child(&tag, &[], &inline.pairs)
             }
         };
         let name = tag.name.as_str();
@@ -939,7 +955,11 @@ impl Selector {
 #[derive(Debug)]
 struct StyleRule {
     selector: Selector,
-    declarations: Vec<(String, String)>,
+    /// Shared by every selector of one block, so a long selector list does
+    /// not copy the block once per selector.
+    declarations: Rc<[(String, String)]>,
+    /// What applying the declarations costs, in units of rule work.
+    cost: usize,
 }
 
 /// The rules of the input's `<style>` blocks that this check applies.
@@ -948,7 +968,8 @@ struct StyleSheet {
     rules: Vec<StyleRule>,
     /// Rule positions by [`Selector::key`].
     by_key: HashMap<String, Vec<usize>>,
-    /// More rules than [`MAX_STYLE_RULES`].
+    /// More rules than [`MAX_STYLE_RULES`], or a value longer than
+    /// [`MAX_CSS_VALUE_BYTES`].
     truncated: bool,
 }
 
@@ -1005,10 +1026,18 @@ impl StyleSheet {
                 .unwrap_or(prelude);
             if !prelude.trim_start().starts_with('@') {
                 let body = declarations(rest.get(open + 1..close).unwrap_or_default());
+                self.truncated |= body.overlong;
+                let cost = body
+                    .pairs
+                    .iter()
+                    .map(|(_, value)| 1 + value.len() / RULE_WORK_BYTES)
+                    .sum();
+                let shared: Rc<[(String, String)]> = body.pairs.into();
                 for selector in prelude.split(',').filter_map(Selector::parse) {
                     self.push(StyleRule {
                         selector,
-                        declarations: body.clone(),
+                        declarations: Rc::clone(&shared),
+                        cost,
                     });
                 }
             }
@@ -1068,10 +1097,8 @@ impl StyleSheet {
             if !rule.selector.matches(&tag.name, &classes, id.as_deref()) {
                 continue;
             }
-            *work = work
-                .checked_sub(rule.declarations.len())
-                .unwrap_or_default();
-            matched.push(rule.declarations.as_slice());
+            *work = work.checked_sub(rule.cost).unwrap_or_default();
+            matched.push(&rule.declarations[..]);
         }
         (*work > 0).then_some(matched)
     }
@@ -1097,18 +1124,37 @@ fn closing_brace(text: &str, open: usize) -> usize {
 
 // ── CSS values ──
 
-/// `property: value` pairs of a declaration block, lower-cased and trimmed,
-/// with comments and `!important` removed and CSS escapes resolved.
-fn declarations(style: &str) -> Vec<(String, String)> {
-    unescape_css(&strip_css_comments(style))
-        .split(';')
-        .filter_map(|declaration| {
-            let (property, value) = declaration.split_once(':')?;
-            let value = value.trim().to_ascii_lowercase();
-            let value = value.trim_end_matches("!important").trim().to_string();
-            Some((property.trim().to_ascii_lowercase(), value))
-        })
-        .collect()
+/// A declaration block as the check reads it.
+#[derive(Debug, Default)]
+struct Declarations {
+    /// `property: value` pairs, lower-cased and trimmed.
+    pairs: Vec<(String, String)>,
+    /// A value longer than [`MAX_CSS_VALUE_BYTES`], or with more than
+    /// [`MAX_CSS_FUNCTIONS`] functions, was left out.
+    overlong: bool,
+}
+
+/// The `property: value` pairs of a declaration block, lower-cased and
+/// trimmed, with comments and `!important` removed and CSS escapes resolved.
+/// A value longer than [`MAX_CSS_VALUE_BYTES`], or with more than
+/// [`MAX_CSS_FUNCTIONS`] functions, is left out and said.
+fn declarations(style: &str) -> Declarations {
+    let mut read = Declarations::default();
+    for declaration in unescape_css(&strip_css_comments(style)).split(';') {
+        let Some((property, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if value.len() > MAX_CSS_VALUE_BYTES || value.matches('(').count() > MAX_CSS_FUNCTIONS {
+            read.overlong = true;
+            continue;
+        }
+        let value = value.to_ascii_lowercase();
+        let value = value.trim_end_matches("!important").trim().to_string();
+        read.pairs
+            .push((property.trim().to_ascii_lowercase(), value));
+    }
+    read
 }
 
 /// `css` without its `/* ... */` comments.
@@ -1170,25 +1216,41 @@ fn unescape_css(css: &str) -> String {
     out
 }
 
-/// Every `name(arguments)` in a value, nested ones included, with the
-/// arguments up to the first `)`.
+/// Every `name(arguments)` in a value, nested ones included, read in one
+/// pass. A function's arguments run from its `(` to the next `)`, or to the
+/// name of the next function opened inside it, so a nested function's
+/// arguments are listed under its own name and no byte of the value is
+/// handed on twice, however the brackets nest.
 fn css_functions(value: &str) -> Vec<(&str, &str)> {
     let mut found = Vec::new();
-    let mut rest = value;
-    while let Some(open) = rest.find('(') {
-        let head = rest.get(..open).unwrap_or_default();
-        let name_start = head
-            .char_indices()
-            .rev()
-            .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '-'))
-            .map_or(0, |(at, c)| at + c.len_utf8());
-        let tail = rest.get(open + 1..).unwrap_or_default();
-        let close = tail.find(')').unwrap_or(tail.len());
+    // Where the name before the next `(` would start, and the open function's
+    // name and the start of its arguments.
+    let mut name_start = 0;
+    let mut open: Option<(usize, usize)> = None;
+    for (at, c) in value.char_indices() {
+        match c {
+            '(' | ')' => {
+                let end = if c == '(' { name_start } else { at };
+                if let Some((name, args)) = open.take() {
+                    found.push((
+                        value.get(name..args - 1).unwrap_or_default(),
+                        value.get(args..end.max(args)).unwrap_or_default(),
+                    ));
+                }
+                if c == '(' {
+                    open = Some((name_start, at + 1));
+                }
+                name_start = at + 1;
+            }
+            c if c.is_ascii_alphanumeric() || c == '-' => {}
+            c => name_start = at + c.len_utf8(),
+        }
+    }
+    if let Some((name, args)) = open {
         found.push((
-            head.get(name_start..).unwrap_or_default(),
-            tail.get(..close).unwrap_or_default(),
+            value.get(name..args - 1).unwrap_or_default(),
+            value.get(args..).unwrap_or_default(),
         ));
-        rest = tail;
     }
     found
 }

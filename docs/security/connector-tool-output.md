@@ -166,8 +166,10 @@ What it does not recognise:
 - Anything that needs layout: text pushed out of a small clipped box by a
   positive offset, text drawn under another element, a closed `<details>`,
   `-webkit-text-fill-color`, filters and blend modes.
-- The check reads up to 1 MiB, 512 nested elements, 4,096 `<style>` rules and
-  a bounded amount of rule matching. Past any of them it writes "HTML check
+- The check reads up to 1 MiB, 512 nested elements, 4,096 `<style>` rules,
+  CSS values of up to 4 KiB and 32 functions, and a bounded amount of rule
+  matching, charged by the length of each value a match applies. A longer or
+  more crowded value is left out. Past any of these it writes "HTML check
   incomplete" above the frame.
 
 A marketing email's preheader (preview text in a hidden box) is noted, and
