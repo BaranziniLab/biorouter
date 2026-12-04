@@ -4,7 +4,7 @@
 
 # UCSF Biorouter
 
-**A secure AI-native biomedical research environment**
+**A free, open-source AI research environment for biomedical science, built for protected health data**
 
 <p>
   <a href="https://opensource.org/licenses/Apache-2.0"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="Apache 2.0 License"></a>
@@ -18,13 +18,15 @@
 
 </div>
 
+Biorouter is a free, open-source (Apache 2.0) AI research environment for biomedical science, available as a desktop app for macOS, Windows and Linux, a command line tool, and a browser interface (`biorouter serve`). It works with local models (the bundled Llama Server or Ollama), institutional models and commercial APIs, and connects tools through Model Context Protocol (MCP) extensions and skills from the BAAM marketplace. Once a chat has used a private model or private data, Biorouter keeps it off public models while privacy protection is on; this helps prevent accidental disclosure and is not a compliance certification. Used with local models or models your institution hosts and has approved, Biorouter can be part of a HIPAA-compliant workflow; compliance depends on your institution's setup and agreements, and Biorouter itself is not certified. It is built at UCSF, and anyone can download and use it.
+
 Biomedical research asks two things of AI at once. Research is iterative, and an agent can help at every step from idea to report. Patient records, identifiable data and unpublished results must stay inside a secure institutional environment. Existing tools meet one need or the other: commercial agents such as Claude Code and Codex send work to outside servers, while institutional chatbots and model APIs keep data inside but offer no agent. Biorouter is one environment for both: a single interface to local, institutional and public models that keeps private work private.
 
 - **Private work stays private.** The models and connections a chat uses decide whether it is private or public, and private chats are routed only to private models.
 - **Share workflows, not data.** A workflow records the models, extensions, prompts and skills behind an analysis, but not its data, so each site reruns it on its own records.
 - **Biomedical connectors.** Connectors for electronic health records, the SPOKE knowledge graph, literature, omics and lab systems install with a click or a sentence.
 
-Use Biorouter as an agent in JupyterLab through the Agent Client Protocol (ACP), in a terminal, in the desktop app, or served from a terminal and opened in a browser, with the same agents and privacy settings in each. It is built at the [Baranzini Lab](https://baranzinilab.ucsf.edu/) at UCSF.
+Use Biorouter as an agent in JupyterLab through the Agent Client Protocol (ACP), in a terminal, in the desktop app, or served from a terminal and opened in a browser, with the same agents and privacy settings in each. It is built by Wanjun Gu in the [Baranzini Lab](https://baranzinilab.ucsf.edu/) at UCSF.
 
 ## Choose your model
 
