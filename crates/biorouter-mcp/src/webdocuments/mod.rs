@@ -371,6 +371,11 @@ pub struct WebDocumentsServer {
     tool_router: ToolRouter<Self>,
     document_read_mode: DocumentReadMode,
     cache_dir: PathBuf,
+    /// Whether `cache_dir` is Biorouter's own cache folder. When this machine
+    /// has none Biorouter can find, the cache falls back to a fixed name in
+    /// the shared temporary folder, which another account on the computer
+    /// could have created first.
+    cache_is_own: bool,
     active_resources: Arc<Mutex<HashMap<String, ResourceContents>>>,
     /// Built on first use. It reaches public internet addresses only
     /// (`crate::safe_fetch`), because the URL is the model's choice.
@@ -446,14 +451,16 @@ impl WebDocumentsServer {
     }
 
     fn with_document_read_mode(document_read_mode: DocumentReadMode) -> Self {
-        let cache_dir = crate::paths::platform_dirs()
-            .map(|dirs| dirs.cache.join("computer_controller"))
-            .unwrap_or_else(|_| std::env::temp_dir().join("biorouter-webdocuments"));
+        let (cache_dir, cache_is_own) = match crate::paths::platform_dirs() {
+            Ok(dirs) => (dirs.cache.join("computer_controller"), true),
+            Err(_) => (std::env::temp_dir().join("biorouter-webdocuments"), false),
+        };
         let _ = fs::create_dir_all(&cache_dir);
         Self {
             tool_router: Self::tool_router(),
             document_read_mode,
             cache_dir,
+            cache_is_own,
             active_resources: Arc::new(Mutex::new(HashMap::new())),
             http_client: Arc::new(Mutex::new(None)),
             web_scrape_timeout: std::time::Duration::from_secs(WEB_SCRAPE_TIMEOUT_SECS),
