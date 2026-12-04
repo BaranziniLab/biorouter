@@ -30,9 +30,11 @@ import * as fs from 'fs/promises';
 import { readFileSync, existsSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import { setImmediate as nextEventLoopTurn } from 'node:timers/promises';
+import { EventEmitter } from 'node:events';
 import AdmZip from 'adm-zip';
 import { createHash } from 'node:crypto';
 import { runProbe } from './dependencyChecker';
+import { readBoundedResponse } from './boundedDownload';
 
 const immediateFilesystem = vi.hoisted(() => ({ enabled: false }));
 
@@ -1542,10 +1544,15 @@ describe('which release the updater installs, and what it checks first', () => {
       ],
     };
 
-    /** A fixture daemon that installs nothing itself: `update` only records the call. */
+    /**
+     * A fixture daemon that installs nothing itself: `update` only records the
+     * call. `pinned`: the installed version's packages are pinned, so a bundle
+     * with no uv.lock (like `BYTES`) is held for a person (OP-P0-11).
+     */
     function quitHost(
       updater: Awaited<ReturnType<typeof loadUpdater>>,
-      onEvent: (event: Record<string, unknown>) => void = () => {}
+      onEvent: (event: Record<string, unknown>) => void = () => {},
+      pinned = false
     ) {
       const inventorySignals: Array<AbortSignal | undefined> = [];
       updater.setExtensionUpdateHost(() => ({
@@ -1561,7 +1568,7 @@ describe('which release the updater installs, and what it checks first', () => {
               folderName: 'quit-notes',
               manifest: QUIT_MANIFEST,
               hasRenamedSibling: false,
-              dependenciesPinned: false,
+              dependenciesPinned: pinned,
             },
           ];
         },
@@ -1570,6 +1577,38 @@ describe('which release the updater installs, and what it checks first', () => {
         },
       }));
       return inventorySignals;
+    }
+
+    /** A `fetch` whose requests settle only by aborting, as fetch does: with the signal's reason. */
+    function hangingFetch() {
+      const signals: AbortSignal[] = [];
+      const reached = deferred();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+          const signal = init!.signal!;
+          signals.push(signal);
+          reached.resolve();
+          return new Promise<Response>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        })
+      );
+      return { signals, reached: reached.promise };
+    }
+
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    /** Run a check that holds the release for a person, and return its handle. */
+    async function heldRelease(updater: Awaited<ReturnType<typeof loadUpdater>>) {
+      github({ [LATEST]: RELEASE }, { [DOWNLOAD]: BYTES });
+      quitHost(updater, () => {}, true);
+      await updater.runExtensionUpdateCheck();
+      const heldId = sentEvents.find((event) => event.type === 'update-held')?.heldId;
+      expect(heldId).toMatch(/^[0-9a-f]{64}$/);
+      expect(updateInputs).toEqual([]);
+      sentEvents.length = 0;
+      return String(heldId);
     }
 
     /** One promise and the function that settles it. */
@@ -1604,10 +1643,10 @@ describe('which release the updater installs, and what it checks first', () => {
       });
     }
 
-    it('does nothing when no update run is underway', async () => {
+    it('is safe with nothing running, and no check starts after it', async () => {
       const requested = github({ [LATEST]: RELEASE }, { [DOWNLOAD]: BYTES });
       const updater = await loadUpdater();
-      quitHost(updater);
+      const inventorySignals = quitHost(updater);
       const log = await updaterLog();
 
       expect(() => {
@@ -1616,11 +1655,171 @@ describe('which release the updater installs, and what it checks first', () => {
       }).not.toThrow();
       expect(log.info).not.toHaveBeenCalled();
 
-      // A check started afterwards runs, and installs, as before.
+      // The app is quitting: neither the menu's check nor a scheduled one starts.
       await updater.runExtensionUpdateCheck();
+      updater.scheduleExtensionUpdateCheck(10);
+      await pause(60);
+      expect(inventorySignals).toEqual([]);
+      expect(requested).toEqual([]);
+      expect(sentEvents).toEqual([]);
+    });
+
+    it('stops at will-quit, and a quit that is deferred or cancelled leaves updates on', async () => {
+      const requested = github({ [LATEST]: RELEASE }, { [DOWNLOAD]: BYTES });
+      const updater = await loadUpdater();
+      const inventorySignals = quitHost(updater);
+      const app = new EventEmitter();
+      updater.stopExtensionUpdatesAtQuit(app);
+      updater.scheduleExtensionUpdateCheck(10);
+
+      // A quit that is asked for and then cancelled: before-quit fires, will-quit never does.
+      app.emit('before-quit', { preventDefault: () => {} });
+      await pause(60);
+      // The startup check still ran, and the menu's check still runs.
       expect(requested).toEqual([LATEST, DOWNLOAD]);
-      expect(updateInputs).toHaveLength(1);
-      expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 1 });
+      await updater.runExtensionUpdateCheck();
+      expect(inventorySignals).toHaveLength(2);
+      expect(updateInputs).toHaveLength(2);
+
+      // A check started while a quit waits (before-quit deferred it) is stopped at will-quit.
+      const log = await updaterLog();
+      sentEvents.length = 0;
+      const { signals, reached } = hangingFetch();
+      app.emit('before-quit', { preventDefault: () => {} });
+      const run = updater.runExtensionUpdateCheck();
+      await reached;
+      app.emit('will-quit');
+      await expect(run).resolves.toBeUndefined();
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(true);
+      expect(sentEvents).toEqual([]);
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+
+      // And none starts after it.
+      await updater.runExtensionUpdateCheck();
+      updater.scheduleExtensionUpdateCheck(10);
+      await pause(60);
+      expect(inventorySignals).toHaveLength(3);
+      expect(signals).toHaveLength(1);
+      expect(updateInputs).toHaveLength(2);
+    });
+
+    it('main.ts stops updates at will-quit through the hook, and not at before-quit', () => {
+      const mainPath = [
+        path.join(process.cwd(), 'src', 'main.ts'),
+        path.join(process.cwd(), 'ui', 'desktop', 'src', 'main.ts'),
+      ].find((candidate) => existsSync(candidate));
+      const main = readFileSync(mainPath!, 'utf-8');
+      expect(main).toMatch(/^stopExtensionUpdatesAtQuit\(app\);$/m);
+      // The hook is the one caller: a before-quit handler that aborted would end
+      // updates for a quit that is then cancelled.
+      expect(main).not.toMatch(/abortExtensionUpdates/);
+    });
+
+    it('an acceptance stopped while it waits for a check claims nothing and stays held', async () => {
+      const updater = await loadUpdater();
+      const heldId = await heldRelease(updater);
+      // A second check hangs on its release request; the acceptance waits for it.
+      const { signals, reached } = hangingFetch();
+      const check = updater.runExtensionUpdateCheck();
+      await reached;
+      const log = await updaterLog();
+
+      const answer = updater.acceptUnpinnedExtensionUpdate(heldId);
+      updater.abortExtensionUpdates();
+
+      await expect(check).resolves.toBeUndefined();
+      await expect(answer).resolves.toEqual({ stopped: true });
+      expect(signals).toHaveLength(1);
+      expect(updateInputs).toEqual([]);
+      expect(sentEvents).toEqual([]);
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+      // Still held: asking again says the app is quitting, not that the update is gone.
+      await expect(updater.acceptUnpinnedExtensionUpdate(heldId)).resolves.toEqual({
+        stopped: true,
+      });
+      expect(updateInputs).toEqual([]);
+    });
+
+    it('an acceptance stopped during its download installs nothing and stays held', async () => {
+      const updater = await loadUpdater();
+      const heldId = await heldRelease(updater);
+      const stalled = deferred();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string | URL | Request) => {
+          if (String(input) !== DOWNLOAD) throw new Error(`unexpected fixture request: ${input}`);
+          return new Response(stalledBody(new Uint8Array(BYTES.subarray(0, 16)), stalled.resolve), {
+            status: 200,
+            headers: { 'content-length': String(BYTES.length) },
+          });
+        })
+      );
+      const log = await updaterLog();
+
+      const answer = updater.acceptUnpinnedExtensionUpdate(heldId);
+      await stalled.promise;
+      updater.abortExtensionUpdates();
+
+      await expect(answer).resolves.toEqual({ stopped: true });
+      expect(updateInputs).toEqual([]);
+      const types = sentEvents.map((event) => event.type);
+      expect(types).not.toContain('update-error');
+      expect(types).not.toContain('update-done');
+      expect(types).not.toContain('all-done');
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+      await expect(updater.acceptUnpinnedExtensionUpdate(heldId)).resolves.toEqual({
+        stopped: true,
+      });
+    });
+
+    it('reads with a signal: each chunk is reported, and a stop is never a short body', async () => {
+      // onData once per chunk.
+      let chunks = 0;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(3));
+          controller.enqueue(new Uint8Array(5));
+          controller.close();
+        },
+      });
+      await expect(
+        readBoundedResponse(new Response(body), 64, undefined, { onData: () => chunks++ })
+      ).resolves.toHaveLength(8);
+      expect(chunks).toBe(2);
+
+      // Stopped mid-read, with a body that ignores the stop: the reason, not the 4 bytes read.
+      const stop = new AbortController();
+      const stalled = deferred();
+      const reading = readBoundedResponse(
+        new Response(stalledBody(new Uint8Array(4), stalled.resolve)),
+        64,
+        undefined,
+        { signal: stop.signal }
+      );
+      await stalled.promise;
+      stop.abort(new Error('stopped mid-read'));
+      await expect(reading).rejects.toThrow('stopped mid-read');
+
+      // Stopped before reading: rejects at once and cancels the body.
+      let cancelled = false;
+      const early = new AbortController();
+      early.abort(new Error('stopped first'));
+      const untouched = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(new Uint8Array(4));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      await expect(
+        readBoundedResponse(new Response(untouched), 64, undefined, { signal: early.signal })
+      ).rejects.toThrow('stopped first');
+      expect(cancelled).toBe(true);
     });
 
     it('cancels the startup check that has not started yet', async () => {

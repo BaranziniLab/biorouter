@@ -160,6 +160,18 @@ describe('ExtensionUpdateReporter', () => {
     expect(toastError.mock.calls[0][0].msg).toContain('no longer waiting');
   });
 
+  it('says nothing when the app quit before an acceptance was applied', async () => {
+    acceptUnpinned.mockResolvedValue({ stopped: true });
+    render(<ExtensionUpdateReporter />);
+    emit({ type: 'update-held', ext: 'x', displayName: 'X', to: '2.0.0', heldId: 'held-3' });
+
+    await toastWarning.mock.calls[0][0].action.onClick();
+
+    expect(acceptUnpinned).toHaveBeenCalledWith('held-3');
+    expect(toastError).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+  });
+
   it('ignores the progress chatter', () => {
     render(<ExtensionUpdateReporter />);
     emit({ type: 'update-found', ext: 'x' });

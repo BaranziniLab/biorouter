@@ -207,13 +207,13 @@ import {
   SPAWN_ENV,
 } from './utils/dependencyChecker';
 import {
-  abortExtensionUpdates,
   acceptUnpinnedExtensionUpdate,
   runExtensionUpdateCheck,
   setExtensionUpdateHost,
   type PackageUpdateHost,
   scheduleExtensionUpdateCheck,
   setExtensionUpdateRegistry,
+  stopExtensionUpdatesAtQuit,
 } from './utils/extensionUpdater';
 import {
   isAllowedArtifactFrameNavigation,
@@ -1605,6 +1605,11 @@ setExtensionUpdateHost(() => {
     },
   };
 });
+
+// A background extension update check must not hold network requests open while the app exits,
+// and none starts once it is quitting. Stopped at `will-quit`, because a `before-quit` can still be
+// deferred or cancelled.
+stopExtensionUpdatesAtQuit(app);
 
 // OP-P0-11: the person's answer to a held update notice. The updater keeps what it held; the
 // renderer names it and nothing else.
@@ -10312,9 +10317,6 @@ async function getAllowList(): Promise<string[]> {
 
 let waitingForDictationQuit = false;
 app.on('before-quit', (event) => {
-  // A background extension update check must not hold network requests open while the app
-  // exits. Safe to repeat, and quiet: a stopped check reports no error.
-  abortExtensionUpdates();
   if (waitingForDictationQuit) {
     event.preventDefault();
     return;

@@ -138,6 +138,9 @@ async function loadUpdateRegistry(signal: AbortSignal): Promise<unknown> {
  */
 const activeRuns = new Set<AbortController>();
 
+/** Set once the app is really quitting; from then on no run starts. */
+let quitting = false;
+
 /** Scheduled checks' timers, each until it fires. */
 const scheduledChecks = new Set<ReturnType<typeof setTimeout>>();
 
@@ -150,12 +153,15 @@ class UpdateRunStopped extends Error {
 }
 
 /**
- * Stop every update run underway, and the startup check if it has not started.
- * Called when the app quits. Safe with nothing running. A stopped run reports no
- * error, and nothing is written or installed after it stops; an update the
- * daemon was already applying is left to the daemon, which owns its rollback.
+ * The app is really quitting: stop every update run underway and every
+ * scheduled check, and start none for the rest of this process. Safe with
+ * nothing running, and safe to repeat. A stopped run reports no error, and
+ * nothing is written or installed after it stops. An update the daemon was
+ * already applying is left to the daemon, which owns its rollback; if that
+ * request then fails, the failure is not reported, and if it succeeds, it is.
  */
 export function abortExtensionUpdates(): void {
+  quitting = true;
   for (const timer of scheduledChecks) clearTimeout(timer);
   scheduledChecks.clear();
   if (activeRuns.size === 0) return;
@@ -165,10 +171,25 @@ export function abortExtensionUpdates(): void {
   for (const run of runs) run.abort(new UpdateRunStopped());
 }
 
-/** A new run's controller, registered until `finish` is called. */
+/**
+ * Call {@link abortExtensionUpdates} when the app is really quitting. That is
+ * `will-quit`, not `before-quit`: `before-quit` also fires for a quit that is
+ * then deferred (main.ts waits there for dictation to restore the clipboard) or
+ * cancelled (a window that refuses to close), and a cancelled quit must leave
+ * updates on. `will-quit` comes once every window has closed, and no handler
+ * in this app cancels it.
+ */
+export function stopExtensionUpdatesAtQuit(app: {
+  on(event: 'will-quit', listener: () => void): unknown;
+}): void {
+  app.on('will-quit', () => abortExtensionUpdates());
+}
+
+/** A new run's controller, registered until `finish` is called. Already stopped once quitting. */
 function startRun(): { signal: AbortSignal; finish: () => void } {
   const run = new AbortController();
-  activeRuns.add(run);
+  if (quitting) run.abort(new UpdateRunStopped());
+  else activeRuns.add(run);
   return { signal: run.signal, finish: () => activeRuns.delete(run) };
 }
 
@@ -517,7 +538,8 @@ async function applyUpdate(
     });
     dependenciesUnpinned = result?.dependenciesUnpinned === true;
   } catch (err) {
-    // The app is quitting: no error notice, nothing held, nothing recorded.
+    // The app is quitting: no error notice, and nothing held or recorded as
+    // refused. This includes a daemon request that failed after the quit.
     if (signal.aborted) throw err;
     if (err instanceof HeldForUnpinning) {
       const heldId = heldIdFor(info);
@@ -570,6 +592,7 @@ export function setExtensionUpdateHost(resolve: () => PackageUpdateHost | undefi
 }
 
 export function runExtensionUpdateCheck(): Promise<void> {
+  if (quitting) return Promise.resolve();
   const host = selectedHost?.();
   if (!host) return Promise.resolve();
   const key = host.id;
@@ -578,7 +601,8 @@ export function runExtensionUpdateCheck(): Promise<void> {
   const run = startRun();
   const check: Promise<void> = checkInstalledExtensionUpdates(host, run.signal)
     .catch((err) => {
-      // A run stopped at quit ends quietly; `abortExtensionUpdates` said so once.
+      // A run stopped at quit ends quietly, whatever ended it; the app is
+      // closing, and `abortExtensionUpdates` said so once.
       if (!run.signal.aborted) throw err;
     })
     .finally(() => {
@@ -640,15 +664,20 @@ async function checkInstalledExtensionUpdates(
 }
 
 /**
+ * The answer to an acceptance. `stopped`: the app is quitting, so nothing was
+ * applied and the update is still held; it is neither a success nor an error,
+ * and the window shows nothing for it.
+ */
+export type AcceptUnpinnedResult = { ok: true } | { stopped: true } | { error: string };
+
+/**
  * OP-P0-11. A person accepted a held release (`update-held`): apply it, its
  * packages resolved during the update, and report it like any other update.
  * Sent once per acceptance; the release must still be the one held (the same
  * bytes, by digest) and the install still the one it was held over, which the
  * daemon checks again.
  */
-export async function acceptUnpinnedExtensionUpdate(
-  heldId: string
-): Promise<{ ok: true } | { error: string }> {
+export async function acceptUnpinnedExtensionUpdate(heldId: string): Promise<AcceptUnpinnedResult> {
   const held = heldUpdates.get(heldId);
   if (!held) {
     return {
@@ -666,9 +695,12 @@ export async function acceptUnpinnedExtensionUpdate(
         'The window that found this update is not the one in front. Open it and choose Check for Extension Updates.',
     };
   }
+  // Quitting: nothing is applied and the update stays held.
+  if (quitting) return { stopped: true };
   heldUpdates.delete(heldId);
   const underway = checks.get(host.id);
   const run = startRun();
+  let stopped = false;
   const accepted = (async () => {
     await underway?.catch(() => undefined);
     run.signal.throwIfAborted();
@@ -683,6 +715,7 @@ export async function acceptUnpinnedExtensionUpdate(
   })()
     .catch((err) => {
       if (!run.signal.aborted) throw err;
+      stopped = true;
     })
     .finally(() => {
       run.finish();
@@ -690,6 +723,12 @@ export async function acceptUnpinnedExtensionUpdate(
     });
   checks.set(host.id, accepted);
   await accepted;
+  if (stopped) {
+    // Stopped by the quit before the daemon was asked: hold it again, and
+    // claim neither success nor an error.
+    if (!heldUpdates.has(heldId)) heldUpdates.set(heldId, held);
+    return { stopped: true };
+  }
   return { ok: true };
 }
 
@@ -699,6 +738,7 @@ export async function acceptUnpinnedExtensionUpdate(
  * `utils/startupSchedule.ts`.
  */
 export function scheduleExtensionUpdateCheck(delayMs = 15_000): void {
+  if (quitting) return;
   const timer = setTimeout(() => {
     scheduledChecks.delete(timer);
     runExtensionUpdateCheck().catch((err) => log.error('[ExtensionUpdater] Unhandled error:', err));
