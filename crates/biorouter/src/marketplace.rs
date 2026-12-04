@@ -1042,6 +1042,75 @@ mod tests {
         assert_ne!(approved, current);
     }
 
+    /// The registry ids of the rows that carry a `min_biorouter` while the
+    /// agent's uninstall door (`preflight_marketplace_deletions`, whose file's
+    /// source is `manager_source`) has no call to the removal resolver. Such a
+    /// door resolves rows through the install resolver, which refuses a row
+    /// above the running build, so a floor on a published row would stop a
+    /// person on an older build from uninstalling it.
+    fn floored_rows_the_uninstall_door_would_block(
+        catalog: &MarketplaceCatalog,
+        manager_source: &str,
+    ) -> Vec<String> {
+        let removal_door_wired = manager_source.lines().any(|line| {
+            line.split("//")
+                .next()
+                .unwrap_or_default()
+                .contains(".resolve_extension_for_removal(")
+        });
+        if removal_door_wired {
+            return Vec::new();
+        }
+        catalog
+            .extensions
+            .values()
+            .filter(|entry| entry.min_biorouter.is_some())
+            .map(|entry| entry.registry_id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_floor_gate_holds_a_floored_row_until_the_uninstall_door_resolves_for_removal() {
+        let floored = MarketplaceCatalog::from_bytes(&registry_with_floor(json!("0.1.0"))).unwrap();
+        let plain = MarketplaceCatalog::from_bytes(&registry("public")).unwrap();
+        let unwired = "let entry = catalog.resolve_extension_for_install(id, caller);";
+        let commented =
+            "// a door that removes calls catalog.resolve_extension_for_removal(id, caller)";
+        let wired = "Removal => catalog.resolve_extension_for_removal(id, caller),";
+        assert_eq!(
+            floored_rows_the_uninstall_door_would_block(&floored, unwired),
+            vec!["public-agent".to_owned()]
+        );
+        assert_eq!(
+            floored_rows_the_uninstall_door_would_block(&floored, commented),
+            vec!["public-agent".to_owned()]
+        );
+        assert!(floored_rows_the_uninstall_door_would_block(&floored, wired).is_empty());
+        assert!(floored_rows_the_uninstall_door_would_block(&plain, unwired).is_empty());
+    }
+
+    /// The gate on the registry this build ships (`landing/registry.json`). It
+    /// fails while a row there carries `min_biorouter` and the agent's
+    /// uninstall door still resolves rows through the install resolver, and
+    /// it lets floors through by itself once that door calls
+    /// `resolve_extension_for_removal`.
+    #[test]
+    fn no_shipped_row_carries_a_floor_before_the_uninstall_door_can_remove_it() {
+        let shipped = MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).unwrap();
+        let blocked = floored_rows_the_uninstall_door_would_block(
+            &shipped,
+            include_str!("agents/extension_manager_extension.rs"),
+        );
+        assert!(
+            blocked.is_empty(),
+            "landing/registry.json gives {blocked:?} a min_biorouter, but \
+             preflight_marketplace_deletions (agents/extension_manager_extension.rs) still \
+             resolves rows through the install resolver, which refuses a row above the running \
+             build: a person on an older build could not uninstall it. Move that door to \
+             resolve_extension_for_removal first, then publish the floor."
+        );
+    }
+
     #[test]
     fn an_unreadable_floor_rejects_the_registry() {
         for floor in [
