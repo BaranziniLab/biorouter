@@ -2065,6 +2065,68 @@ mod tests {
         assert!(!inspect_html(&format!("<style>{rules}</style><p class=\"a\">x</p>")).truncated);
     }
 
+    /// A CSS value is read in one pass whatever its brackets hold. Each
+    /// function's arguments end at the next bracket of either kind, so a
+    /// nested function's arguments are listed under its own name and no byte
+    /// is handed to the checks that read arguments twice.
+    #[test]
+    fn css_functions_read_each_byte_once() {
+        assert_eq!(
+            css_functions("scale(0) rotate(calc(1deg + 2deg)) rgb(1,2,3"),
+            vec![
+                ("scale", "0"),
+                ("rotate", ""),
+                ("calc", "1deg + 2deg"),
+                ("rgb", "1,2,3")
+            ]
+        );
+        let value = "(".repeat(200_000);
+        let found = css_functions(&value);
+        assert_eq!(found.len(), 200_000);
+        let read: usize = found
+            .iter()
+            .map(|(name, args)| name.len() + args.len())
+            .sum();
+        assert!(
+            read <= value.len(),
+            "{read} bytes handed on from a {}-byte value",
+            value.len()
+        );
+    }
+
+    /// A CSS value longer than the check reads (4 KiB) is left out, and the
+    /// check says it is incomplete, in an inline style and in a rule alike.
+    #[test]
+    fn an_overlong_css_value_is_left_out_and_said() {
+        let long = format!("scale(0){}", " translate(0)".repeat(400));
+        let inline = inspect_html(&format!("<p style=\"transform:{long}\">x y</p>"));
+        assert!(inline.truncated, "{inline:?}");
+        let rule = inspect_html(&format!(
+            "<style>.a{{transform:{long}}}</style><p class=\"a\">x y</p>"
+        ));
+        assert!(rule.truncated, "{rule:?}");
+        let short = inspect_html(&format!(
+            "<p style=\"transform:scale(0){}\">x y</p>",
+            " translate(0)".repeat(8)
+        ));
+        assert!(!short.truncated);
+        assert_eq!(short.hidden, vec![HiddenTextReason::ZeroSize]);
+    }
+
+    /// Applying a rule costs in proportion to the length of what it applies,
+    /// so one long value matched by many elements runs the budget out as many
+    /// short declarations would.
+    #[test]
+    fn rule_work_is_charged_by_value_length() {
+        let value = "0 ".repeat(2000);
+        let elements = "<p class=\"a\">x</p>".repeat(MAX_RULE_WORK / 32);
+        let long = format!("<style>.a{{padding:{value}}}</style>{elements}");
+        assert!(long.len() < MAX_HTML_BYTES);
+        assert!(inspect_html(&long).truncated);
+        let short = format!("<style>.a{{padding:0}}</style>{elements}");
+        assert!(!inspect_html(&short).truncated);
+    }
+
     #[test]
     fn colours_are_read_as_a_browser_reads_them() {
         assert!(NAMED_COLORS.windows(2).all(|pair| pair[0].0 < pair[1].0));
