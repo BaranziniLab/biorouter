@@ -775,6 +775,17 @@ mod tests {
         assert!(write_grants(std::path::Path::new("/work"), &[PathBuf::from("/work")]).is_empty());
     }
 
+    /// A working folder inside a protected folder gets no write access at all:
+    /// the whole folder sits under the read-only one.
+    #[test]
+    fn write_grants_are_empty_for_a_root_inside_a_protected_folder() {
+        let grants = write_grants(
+            std::path::Path::new("/config/biorouter/skills/my-skill"),
+            &[PathBuf::from("/config/biorouter/skills")],
+        );
+        assert!(grants.is_empty(), "{grants:?}");
+    }
+
     /// Live enforcement: only runs when the host actually reaches `Full`
     /// (Landlock in `lsm=` or bubblewrap present) AND the helper marker is wired
     /// into this test binary. The sandbox crate's test binary does NOT wire the
