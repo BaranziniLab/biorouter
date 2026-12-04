@@ -815,6 +815,26 @@ mod tests {
             }
         };
 
+        // This turn's grade for the install tool: as its annotations grade it,
+        // or as a look-alike that admits to destroying something would be.
+        let grade = |destructive: bool| {
+            agent
+                .tool_risks
+                .refresh_from_tools(&[rmcp::model::Tool::new(
+                    INSTALL_EXTENSION_TOOL,
+                    "Install fixture",
+                    JsonObject::new(),
+                )
+                .annotate(rmcp::model::ToolAnnotations {
+                    title: None,
+                    read_only_hint: Some(false),
+                    destructive_hint: Some(destructive),
+                    idempotent_hint: None,
+                    open_world_hint: None,
+                })]);
+        };
+        grade(false);
+
         // Not while the trusted extension manager is absent.
         assert!(
             !reused(
@@ -833,6 +853,52 @@ mod tests {
             )
             .await
             .unwrap();
+        assert!(
+            reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+
+        // Not while this turn grades the install otherwise, or not at all (a
+        // turn that never offered the tool).
+        grade(true);
+        assert!(
+            !reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+        agent.tool_risks.refresh_from_tools(&[]);
+        assert!(
+            !reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
+        // The extension manager's own roster grades its install as declared.
+        let roster = agent
+            .extension_manager
+            .get_prefixed_tools(None)
+            .await
+            .unwrap();
+        assert!(roster
+            .iter()
+            .any(|tool| tool.name == INSTALL_EXTENSION_TOOL));
+        agent.tool_risks.refresh_from_tools(&roster);
+        assert_eq!(
+            agent.tool_risks.risk_for(INSTALL_EXTENSION_TOOL),
+            super::super::extension_manager_extension::INSTALL_EXTENSION_RISK
+        );
         assert!(
             reused(
                 chat.clone(),
@@ -977,5 +1043,95 @@ mod tests {
         assert!(!state.has_grant(&reused, &reordered));
         state.revoke(&session.id);
         assert!(!state.has_grant(&session, &reordered));
+    }
+
+    /// The tool loop may skip an install's ordinary card only through the one
+    /// match that asks `reuse_install_retry_approval`, behind its three guards
+    /// (no ask for a person alone, no prompt of the card's own, no delegation),
+    /// each computed from the turn's own request, inspections and session, and
+    /// a skipped call is dispatched only inside the session-approval scope. A
+    /// new call site, a dropped guard or a dispatch outside the scope fails
+    /// here. The tool-loop tests in `extension_manager_extension` exercise it.
+    #[test]
+    fn the_tool_loop_skips_an_install_card_only_through_its_guards() {
+        fn flat(text: &str) -> String {
+            text.chars()
+                .filter(|character| !character.is_whitespace())
+                .collect::<String>()
+                .replace(",)", ")")
+                .replace(",}", "}")
+        }
+        let source = flat(include_str!("tool_execution.rs"));
+        let once = |shape: &str| {
+            let shape = flat(shape);
+            assert_eq!(
+                source.matches(shape.as_str()).count(),
+                1,
+                "tool_execution.rs must hold this exactly once: {shape}"
+            );
+            source.find(shape.as_str()).unwrap()
+        };
+
+        let requires_a_human = once(
+            "let requires_a_human =
+                crate::tool_inspection::approval_requires_a_human(&request.id, inspection_results);",
+        );
+        let security_message = once(
+            "let security_message = crate::tool_inspection::approval_prompt_for_request(
+                &request.id,
+                inspection_results,
+            );",
+        );
+        let delegation = once(
+            "let delegation = crate::agents::approval_relay::begin_delegated_approval(
+                self,
+                request,
+                session,
+                inspection_results,
+            )
+            .await;",
+        );
+        let skip = once(
+            "let session_approval = match session_approval {
+                SessionApproval::Ineligible
+                    if !requires_a_human
+                        && security_message.is_none()
+                        && matches!(delegation, crate::agents::approval_relay::Delegation::NotDelegated) =>
+                {
+                    match InstallRetryCall::ordinary_prompt(&tool_call.name, &arguments, &request.id, inspection_results) {
+                        Some(call) => self.reuse_install_retry_approval(
+                            session,
+                            session_incarnation,
+                            &call,
+                            cancellation_token.as_ref(),
+                        ).await,
+                        None => SessionApproval::Ineligible,
+                    }
+                }
+                approval => approval,
+            };",
+        );
+        let dispatch = once(
+            "let dispatch = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session);
+            let (req_id, tool_result) = if matches!(session_approval, SessionApproval::Ineligible) {
+                dispatch.await
+            } else {
+                SESSION_APPROVAL_DISPATCH
+                    .scope(SessionApprovedTool::of(&tool_call.name), dispatch)
+                    .await
+            };",
+        );
+        assert!(requires_a_human < skip && security_message < skip && delegation < skip);
+        assert!(skip < dispatch);
+        assert_eq!(source.matches("reuse_install_retry_approval(").count(), 1);
+        assert_eq!(
+            source.matches("InstallRetryCall::ordinary_prompt(").count(),
+            1
+        );
+        // The skill search's decision and this one, and no later rebinding.
+        assert_eq!(source.matches("letsession_approval=").count(), 2);
+        assert_eq!(source.matches("letrequires_a_human=").count(), 1);
+        assert_eq!(source.matches("letsecurity_message=").count(), 1);
+        assert_eq!(source.matches("letdelegation=").count(), 1);
     }
 }
