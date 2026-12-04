@@ -1442,9 +1442,15 @@ impl<'a> Resolver<'a> {
     /// ([`Self::refuse_store_folder_read`]), each as written and with its links resolved, that
     /// exist now: the files on the floor that sit in a folder of their own below the home folder
     /// (the AWS keys, SSH private keys, the Kubernetes and Docker configs, the GitHub CLI's
-    /// hosts, the Zotero MCP config, the coding agents' sign-ins, Biorouter's `secrets.yaml`)
-    /// and the shared daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`
-    /// and `BIOROUTER_PATH_ROOT` put it.
+    /// hosts, the Zotero MCP config, the coding agents' sign-ins, Biorouter's `secrets.yaml`),
+    /// the shared daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and
+    /// `BIOROUTER_PATH_ROOT` put it, and the account sign-ins (OP-P0-03): the AWS, Azure and
+    /// Google Cloud CLIs' token caches, the Google Workspace CLI and himalaya, Proton Mail
+    /// Bridge's vault and gRPC configs, the Box CLI's files, OpenClaw's credentials, secrets,
+    /// state database and agents' sign-ins, and pybliometrics' configuration. A folder that is
+    /// a store itself (`.aws/sso/cache`) counts as one; a store whose name varies (the Box CLI's
+    /// `<environment>_token_cache.json`, Bridge's `grpcClientConfig_<id>.json`, OpenClaw's
+    /// agents) is found by listing its folder, at most [`MAX_STORE_LISTING`] entries.
     fn store_files(&self) -> Vec<(PathBuf, PathBuf)> {
         const BELOW_HOME: &[&str] = &[
             ".aws/credentials",
@@ -1460,10 +1466,55 @@ impl<'a> Resolver<'a> {
             ".claude/.credentials.json",
             ".config/biorouter/secrets.yaml",
             ".local/state/biorouter/daemon/user-action-key.json",
+            // OP-P0-03: account sign-ins.
+            ".aws/sso/cache",
+            ".aws/cli/cache",
+            ".aws/login/cache",
+            ".azure/msal_token_cache.json",
+            ".azure/msal_token_cache.bin",
+            ".azure/service_principal_entries.json",
+            ".azure/service_principal_entries.bin",
+            ".azure/accessTokens.json",
+            ".config/gcloud/credentials.db",
+            ".config/gcloud/access_tokens.db",
+            ".config/gcloud/application_default_credentials.json",
+            ".config/gcloud/legacy_credentials",
+            ".config/gws",
+            ".config/himalaya/config.toml",
+            ".box/box_environments.json",
+            ".openclaw/credentials",
+            ".openclaw/secrets.json",
+            ".openclaw/state/openclaw.sqlite",
+            ".config/pybliometrics.cfg",
+            ".pybliometrics/Scopus/config.ini",
+            ".scopus/config.ini",
+        ];
+        // Google Cloud's sign-ins, below its configuration folder.
+        const GCLOUD: &[&str] = &[
+            "credentials.db",
+            "access_tokens.db",
+            "application_default_credentials.json",
+            "legacy_credentials",
         ];
         let mut files: Vec<PathBuf> = Vec::new();
+        // Proton Mail Bridge's settings folders, which hold its vault and gRPC configs.
+        let mut bridges: Vec<PathBuf> = Vec::new();
         if let Some(home) = self.env.home() {
             files.extend(BELOW_HOME.iter().map(|rel| home.join(rel)));
+            files.extend(listed(&home.join(".box"), |name| {
+                name.ends_with("_token_cache.json")
+            }));
+            for agent in listed(&home.join(".openclaw/agents"), |_| true) {
+                for rel in [
+                    "agent/auth.json",
+                    "agent/auth-profiles.json",
+                    "agent/openclaw-agent.sqlite",
+                ] {
+                    files.push(agent.join(rel));
+                }
+            }
+            bridges.push(home.join(".config/protonmail/bridge-v3"));
+            bridges.push(home.join("Library/Application Support/protonmail/bridge-v3"));
         }
         let var = |name: &str| {
             self.env
@@ -1476,6 +1527,7 @@ impl<'a> Resolver<'a> {
         }
         if let Some(config_home) = var("XDG_CONFIG_HOME") {
             files.push(config_home.join("biorouter/secrets.yaml"));
+            bridges.push(config_home.join("protonmail/bridge-v3"));
         }
         if let Some(root) = var("BIOROUTER_PATH_ROOT") {
             files.push(root.join("state/daemon/user-action-key.json"));
@@ -1484,6 +1536,16 @@ impl<'a> Resolver<'a> {
         if let Some(app_data) = var("APPDATA") {
             files.push(app_data.join("UCSF/biorouter/config/secrets.yaml"));
             files.push(app_data.join("UCSF/biorouter/data/daemon/user-action-key.json"));
+            files.extend(GCLOUD.iter().map(|rel| app_data.join("gcloud").join(rel)));
+            bridges.push(app_data.join("protonmail/bridge-v3"));
+        }
+        for bridge in bridges {
+            for rel in ["vault.enc", "insecure", "grpcServerConfig.json"] {
+                files.push(bridge.join(rel));
+            }
+            files.extend(listed(&bridge, |name| {
+                name.starts_with("grpcclientconfig_") && name.ends_with(".json")
+            }));
         }
         files
             .into_iter()
@@ -5472,6 +5534,23 @@ fn word_text(word: &Word) -> String {
             Piece::Subst { source } => format!("$({source})"),
             Piece::Unknown => UNKNOWN.to_string(),
         })
+        .collect()
+}
+
+/// How many entries [`listed`] reads from one folder.
+const MAX_STORE_LISTING: usize = 256;
+
+/// The entries of `dir` whose lower-case name `keep` accepts, reading at most
+/// [`MAX_STORE_LISTING`] entries. A folder that cannot be read lists nothing.
+fn listed(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .take(MAX_STORE_LISTING)
+        .filter_map(Result::ok)
+        .filter(|entry| keep(&entry.file_name().to_string_lossy().to_lowercase()))
+        .map(|entry| entry.path())
         .collect()
 }
 

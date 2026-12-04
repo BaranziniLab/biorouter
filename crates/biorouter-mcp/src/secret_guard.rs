@@ -71,13 +71,23 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/*.p12",
     "**/*.pfx",
     "**/.aws/credentials",
+    // OP-P0-03: account sign-ins a command line tool keeps in a file of its own. Every entry is
+    // lower case, because a name is matched as spelled and then in lower case, so a lower-case
+    // entry refuses every spelling of the name on a case-insensitive disk. Where each comes
+    // from, and its neighbours, are in docs/security/secret-guard.md ("Account sign-ins").
+    //
+    // AWS CLI: IAM Identity Center, the role credential cache and `aws login` (2.32.0+).
     "**/.aws/sso/cache",
     "**/.aws/sso/cache/**",
     "**/.aws/cli/cache",
     "**/.aws/cli/cache/**",
+    "**/.aws/login/cache",
+    "**/.aws/login/cache/**",
+    // Azure CLI: MSAL's token cache, service principal secrets and the legacy ADAL tokens.
     "**/.azure/msal_token_cache.*",
     "**/.azure/service_principal_entries.*",
-    "**/.azure/accessTokens.json",
+    "**/.azure/accesstokens.json",
+    // Google Cloud CLI.
     "**/gcloud/credentials.db",
     "**/gcloud/access_tokens.db",
     "**/gcloud/application_default_credentials.json",
@@ -88,6 +98,34 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/.config/gws",
     "**/.config/gws/**",
     "**/.config/himalaya/config.toml",
+    // Proton Mail Bridge v3's settings folder (`~/.config`, `~/Library/Application Support`
+    // or `%APPDATA%`, then `protonmail/bridge-v3`): the encrypted vault, the vault Bridge keeps
+    // in the clear when no keychain is available, and the gRPC server and client configs, which
+    // hold the token its interface connects with. Its logs and mail cache are elsewhere.
+    "**/protonmail/bridge-v3/vault.enc",
+    "**/protonmail/bridge-v3/insecure",
+    "**/protonmail/bridge-v3/insecure/**",
+    "**/protonmail/bridge-v3/grpcserverconfig.json",
+    "**/protonmail/bridge-v3/grpcclientconfig_*.json",
+    // Box CLI, when it keeps its environments (with their client secrets) and each
+    // environment's tokens in files rather than the system's secure storage.
+    "**/.box/box_environments.json",
+    "**/.box/*_token_cache.json",
+    // OpenClaw (`$OPENCLAW_STATE_DIR`, by default `~/.openclaw`): channel and OAuth
+    // credentials, its secrets file, the state database that holds MCP OAuth tokens, and each
+    // agent's model sign-ins. `openclaw.json`, the workspace and the logs stay readable.
+    "**/.openclaw/credentials",
+    "**/.openclaw/credentials/**",
+    "**/.openclaw/secrets.json",
+    "**/.openclaw/state/openclaw.sqlite*",
+    "**/.openclaw/agents/*/agent/auth.json",
+    "**/.openclaw/agents/*/agent/auth-profiles.json",
+    "**/.openclaw/agents/*/agent/openclaw-agent.sqlite*",
+    // pybliometrics' configuration, which holds the Scopus API key and institution token:
+    // the current file and the two legacy ones it still reads first.
+    "**/.config/pybliometrics.cfg",
+    "**/.pybliometrics/scopus/config.ini",
+    "**/.scopus/config.ini",
     "**/.codex/auth.json",
     "**/.claude/.credentials.json",
     // Q4-56: the long tail of well-known credential stores. Each holds a password or token in
