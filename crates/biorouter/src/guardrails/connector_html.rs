@@ -2178,6 +2178,40 @@ mod tests {
         }
     }
 
+    /// Forms and tables are built the way a browser builds them: `</form>`
+    /// takes the form alone out of the stack, a form in a table holds
+    /// nothing, a table opened among a table's parts closes the open table,
+    /// a row or cell opens the section and row it implies, and what the
+    /// adoption agency moves out of a table's direct content is moved before
+    /// the table.
+    #[test]
+    fn forms_and_tables_are_built_as_a_browser_builds_them() {
+        for html in [
+            "<form style=\"display:none\"><div></form>Hidden text",
+            "<div style=\"color:#fff\"><form><p style=\"color:#000\"></form>Hidden text",
+            "<div style=\"color:#fff\"><table style=\"color:#000\"><form>Hidden text",
+            "<style>tr{display:none}</style><table><td>Hidden text</td></table>",
+            "<style>tbody{visibility:hidden}</style><table><tr><td>Hidden text</td></tr></table>",
+            "<div style=\"color:#fff\"><table style=\"color:#000\"><table><tr><td>Hidden text",
+            "<div style=\"color:#fff\"><table style=\"color:#000\"><b><p>x</b>Hidden text",
+        ] {
+            let found = inspect_html(html);
+            assert!(
+                !found.visible_text.contains("Hidden") && !found.hidden.is_empty(),
+                "{html}: {found:?}"
+            );
+        }
+        for html in [
+            "<form><form style=\"display:none\">Shown text",
+            "<table style=\"display:none\"><tr><td>x</td></tr><table><tr><td>Shown text",
+            "<table><tr><td><table style=\"display:none\"><tr><td>x</td></tr></table>\
+             Shown text</td></tr></table>",
+        ] {
+            let found = inspect_html(html);
+            assert!(found.visible_text.contains("Shown"), "{html}: {found:?}");
+        }
+    }
+
     #[test]
     fn an_unclosed_paragraph_is_closed_by_the_next() {
         let html = "<p style=\"display:none\">hidden<p>shown";
