@@ -63,9 +63,12 @@ This release brokers reads only. The tools' writes (`update_doc`, `update_cell`,
 before, and folder access does not ask for them. The permission check asks for approval before
 each one instead, even when the tool is set to always allow: on a chat's own calls in every
 permission mode that runs tools, on its Code Execution scripts, on its subagents (whose ask goes
-on to a person, because the agent that started one holds no approval for a document write) and
+on to a person, because the agent that started one answers with its own check, which holds no
+approval for a document write) and
 on a coding agent's bridge. `POST /agent/call_tool`, which runs a call for whoever holds the
-daemon's secret key, has no permission check, so a document write sent there shows no card. A
+daemon's secret key, has no permission check, so a document write sent there to run at once shows no card. One sent
+there to run in the background is judged by the script gate first and refused, because nobody
+can approve it there. A
 read's approval never authorizes a write. Bringing writes under folder access needs a held write
 route, which is not part of this release. The working folder's info icon says shell commands and
 document tools do not ask; for the document tools that now holds only for their writes.
@@ -268,13 +271,20 @@ through a Code Execution script; the coding-agent bridge driven with a forged `_
 put to a person and its unknown operation refused; the permission check asking before every
 document write in every mode that runs tools, even under always allow; and a census that only
 folder admission mints a read token, only the MCP client attaches one, and `POST /agent/call_tool`
-and ACP reach tools only through the manager or the agent loop. ACP has no behavioural test of
-its own. `cargo test -p biorouter --lib -- tool_risk` holds a Code Execution script's document
+and ACP reach tools only through the manager or the agent loop. The census reads each handler's
+own code with comments and string literals set aside: the route builds its call with no `_meta`,
+hands it only to the manager's dispatch, and judges a background call with the script gate before
+it dispatches. `POST /agent/call_tool` and ACP have no behavioural test of their own; one belongs
+in `biorouter-server` and `biorouter-acp`. The same binary drives a subagent's document write
+through the delegation policy in each mode that runs tools and finds it escalated past the agent
+that started it, never granted there. `cargo test -p biorouter --lib -- tool_risk` holds a Code Execution script's document
 calls to the same rule through the script gate. `cargo test -p biorouter --lib -- subagent_presets`
 holds a `read_only` or `only_extensions` subagent's document reads to folder admission and
 refuses a `read_only` subagent every operation that is not a known read, and
 `cargo test -p biorouter-mcp --lib webdocuments` covers the standalone server's refusal, a read
-token never writing, and the anchored image cache.
+token never writing, the anchored image cache, and image extraction refused when Biorouter has no
+cache folder of its own. The anchored cache's junction tests (`pdf_tool` and
+`cargo test -p biorouter-sandbox --test bounded_fs`) run only on Windows.
 UI tests verify a refused key remains retryable, duplicate clicks produce one decision, and a
 failed revocation remains visible. `bottom_menu/FolderAccessCard.test.tsx` and, in Chromium,
 `bottom_menu/footerCard.browser.test.tsx` cover how the card writes a folder (the `~` form, the
