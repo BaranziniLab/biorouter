@@ -5141,9 +5141,11 @@ mod tests {
             "http://10.0.0.5:11434",
             "https://inference.example.org",
         ] {
-            let provider =
-                OllamaProvider::from_custom_config(ModelConfig::new_or_fail("qwen3"), config(host))
-                    .expect("test Ollama provider should construct");
+            let provider = OllamaProvider::from_custom_config(
+                ModelConfig::new_or_fail("example-model"),
+                config(host),
+            )
+            .expect("the provider should construct");
             assert!(provider.reads_chat_template_tokens_from_text(), "{host}");
         }
     }
