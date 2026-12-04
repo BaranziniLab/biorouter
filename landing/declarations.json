@@ -21,9 +21,27 @@
       ],
       "stores": [
         "**/.config/gws",
-        "**/.config/gws/**"
+        "**/.config/gws/**",
+        "**/Library/Application Support/gws",
+        "**/Library/Application Support/gws/**",
+        "**/AppData/Roaming/gws",
+        "**/AppData/Roaming/gws/**"
       ],
-      "token_commands": []
+      "token_commands": [
+        {
+          "programs": [
+            "gws"
+          ],
+          "path": [
+            [
+              "auth"
+            ],
+            [
+              "export"
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "himalaya",
@@ -31,7 +49,8 @@
         "email-inbox-triage"
       ],
       "stores": [
-        "**/.config/himalaya/config.toml"
+        "**/himalaya/config.toml",
+        "**/.himalayarc"
       ],
       "token_commands": []
     },
@@ -43,7 +62,27 @@
       "stores": [
         "**/.modal.toml"
       ],
-      "token_commands": []
+      "token_commands": [
+        {
+          "programs": [
+            "modal"
+          ],
+          "path": [
+            [
+              "config"
+            ],
+            [
+              "show"
+            ]
+          ],
+          "flag": {
+            "names": [
+              "no-redact"
+            ],
+            "boolean": true
+          }
+        }
+      ]
     },
     {
       "id": "openclaw",
@@ -56,9 +95,11 @@
         "**/.openclaw/credentials/**",
         "**/.openclaw/secrets.json",
         "**/.openclaw/state/openclaw.sqlite*",
-        "**/.openclaw/agents/*/agent/auth.json",
-        "**/.openclaw/agents/*/agent/auth-profiles.json",
-        "**/.openclaw/agents/*/agent/openclaw-agent.sqlite*"
+        "**/.openclaw/agents/*/agent/auth.json*",
+        "**/.openclaw/agents/*/agent/auth-profiles.json*",
+        "**/.openclaw/agents/*/agent/openclaw-agent.sqlite*",
+        "**/.openclaw/agent/auth.json*",
+        "**/.openclaw/agent/auth-profiles.json*"
       ],
       "token_commands": []
     },
@@ -79,7 +120,11 @@
           "programs": [
             "protonmail-bridge",
             "proton-bridge",
-            "**/protonmail/bridge/bridge"
+            "**/protonmail/bridge/bridge",
+            "**/Proton Mail Bridge.app/Contents/MacOS/bridge",
+            "**/Proton Mail Bridge/bridge",
+            "**/protonmail/bridge-v3/updates/*/bridge",
+            "**/proton-mail/bridge"
           ],
           "path": [],
           "flag": {
@@ -113,7 +158,18 @@
         "**/.xurl",
         "**/.xurl/**"
       ],
-      "token_commands": []
+      "token_commands": [
+        {
+          "programs": [
+            "xurl"
+          ],
+          "path": [
+            [
+              "token"
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "zotero-mcp",
