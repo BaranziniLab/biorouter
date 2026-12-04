@@ -1,7 +1,7 @@
 # Search visibility owner checklist
 
 > **What this is.** Every search-visibility action that happens outside the website's source or inside an account the project owner controls, each with what it is, why, the exact steps, the risk and a line for the owner's approval.
-> **Status:** Current. Written on 2026-12-03 and extended the same evening (US Pacific time) with the item for right after the deploy; no item had been approved or done as of then. Tick an item and fill in its approval line when it is decided.
+> **Status:** Current. Written on 2026-12-03 and extended the same evening (US Pacific time) with the item for right after the deploy. The site changes deployed on 2026-12-04; no item had been approved or done as of 2026-12-04. Tick an item and fill in its approval line when it is decided.
 > **Audience:** the Biorouter project owner, and whoever carries out an item once it is approved.
 
 None of these actions is taken without an explicit approval on its line, because each one publishes something under the lab's or a person's name, changes a public repository, or connects an account to a third-party service. The reasons behind each item are in the [strategy](strategy.md), the findings in the [research report](research-report.md) (cited by claim identifier, for example M4-02), and the text each item needs in [off-site drafts](offsite-drafts.md). Repository facts below were re-read with `gh` on 2026-12-03.
