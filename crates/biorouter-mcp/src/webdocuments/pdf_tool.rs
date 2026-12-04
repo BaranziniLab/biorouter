@@ -593,7 +593,7 @@ mod tests {
 
         let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
 
-        assert!(result.is_err(), "{result:?}");
+        assert_cache_refused(result);
         assert!(names_in(&outside).is_empty());
     }
 
@@ -613,7 +613,64 @@ mod tests {
 
         let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
 
-        assert!(result.is_err(), "{result:?}");
+        assert_cache_refused(result);
+        assert!(names_in(&outside).is_empty());
+    }
+
+    /// The refusal a link or junction at the cache or the image folder gets:
+    /// the cache cannot be made, so nothing is extracted.
+    fn assert_cache_refused(result: Result<Vec<Content>, ErrorData>) {
+        let error = result.expect_err("extraction followed a link out of the cache");
+        assert!(
+            error
+                .message
+                .starts_with("Failed to create image cache directory"),
+            "{}",
+            error.message
+        );
+    }
+
+    /// Make `link` a directory junction to `target`, which needs no
+    /// administrator rights, unlike a symbolic link.
+    #[cfg(windows)]
+    fn junction(link: &Path, target: &Path) {
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// Windows: a junction planted at the image folder, or as the cache
+    /// folder itself, is refused the way a link is on Unix, and nothing is
+    /// written where it points.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_junction_at_the_image_folder_or_the_cache_is_refused() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"Im0", &pdf);
+        let outside = root.join("outside");
+        fs::create_dir(&outside).unwrap();
+
+        let cache = root.join("cache");
+        fs::create_dir(&cache).unwrap();
+        junction(&cache.join(PDF_IMAGE_DIRECTORY), &outside);
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
+        assert_cache_refused(result);
+        assert!(names_in(&outside).is_empty());
+
+        let linked_cache = root.join("linked-cache");
+        junction(&linked_cache, &outside);
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &linked_cache).await;
+        assert_cache_refused(result);
         assert!(names_in(&outside).is_empty());
     }
 

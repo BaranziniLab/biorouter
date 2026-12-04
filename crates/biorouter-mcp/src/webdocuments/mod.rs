@@ -1445,6 +1445,47 @@ mod tests {
         assert!(!cache.join("pdf_images").exists());
     }
 
+    /// J-P02: with no cache folder of Biorouter's own, the cache falls back to
+    /// a fixed name in the shared temporary folder, which another account on
+    /// the computer could create first. Image extraction saves nothing there
+    /// and says why; with Biorouter's own cache the same call runs.
+    #[tokio::test]
+    async fn image_extraction_refuses_a_cache_that_is_not_biorouters_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let pdf = folder.path().join("figures.pdf");
+        fs::write(&pdf, include_bytes!("tests/data/test_image.pdf")).unwrap();
+        let cache = folder.path().join("cache");
+        let mut server = WebDocumentsServer::new_app_brokered();
+        server.cache_dir = cache.clone();
+        async fn extract_images(
+            server: &WebDocumentsServer,
+            pdf: &std::path::Path,
+        ) -> Result<CallToolResult, ErrorData> {
+            server
+                .pdf_tool(Parameters(PdfToolParams {
+                    path: pdf.to_string_lossy().into_owned(),
+                    operation: PdfOperation::ExtractImages,
+                }))
+                .await
+        }
+
+        server.cache_is_own = false;
+        let error = extract_images(&server, &pdf)
+            .await
+            .expect_err("images were saved into a cache that is not Biorouter's own");
+        assert_eq!(
+            error.message,
+            "Images are saved only into Biorouter's own cache folder, and Biorouter could not find one on this computer."
+        );
+        assert!(!cache.join("pdf_images").exists());
+
+        server.cache_is_own = true;
+        extract_images(&server, &pdf)
+            .await
+            .expect("extraction runs with Biorouter's own cache");
+        assert!(cache.join("pdf_images").is_dir());
+    }
+
     /// P3: all seven workbook operations are refused on the standalone
     /// server, and the two that write leave the workbook's bytes alone.
     #[tokio::test]

@@ -11,17 +11,25 @@
 //! The routes, and where each is shown:
 //!
 //! * the bundled server itself, with no key and with a forged one: here;
-//! * the agent loop and `POST /agent/call_tool`, which both end in
-//!   `ExtensionManager::dispatch_tool_call` (the route inside
-//!   `without_human_surface` with `CallCapability::public_enforced()`, exactly
-//!   as [`dispatch`] calls it, which the census pins): dispatched here;
+//! * the agent loop, which ends in `ExtensionManager::dispatch_tool_call`:
+//!   dispatched here, inside `without_human_surface` with
+//!   `CallCapability::public_enforced()`, as [`dispatch`] calls it;
+//! * `POST /agent/call_tool`, census only: it lives in `biorouter-server`,
+//!   which this binary cannot drive. The census pins its handler building the
+//!   call with no `_meta` of the caller's and `dispatch_direct_tool` handing
+//!   that call, unchanged, to the same dispatch the same way, so the manager
+//!   test is that route's behaviour; and its background form being judged by
+//!   the script gate before that dispatch. A behavioural test of the route
+//!   belongs in `biorouter-server`'s own tests;
 //! * a Code Execution script with no judge above it, the shape
 //!   `POST /agent/call_tool` gives one: run here through `execute_code`;
 //! * the coding-agent bridge: driven here through `BridgeGrant::call`, with
 //!   the manager as its dispatcher and a forged `_meta` on the child's call;
 //! * a subagent under the `read_only` and `only_extensions` presets: the
 //!   preset unit tests in `agents/subagent_presets_unit_tests.rs`, because
-//!   sealing a manager is crate-private;
+//!   sealing a manager is crate-private; a subagent's document write is put to
+//!   the agent that started it, which escalates it: asked here through
+//!   `DelegationPolicy::ask_ancestor`;
 //! * ACP: the census below only (it runs the agent loop and calls no tool
 //!   itself). A behavioural ACP test belongs in `biorouter-acp`'s own tests.
 //!
@@ -46,9 +54,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use biorouter::agents::approval_relay::{AskClass, DelegationPolicy};
+use biorouter::agents::approval_relay::{AskClass, DelegatedVerdict, DelegationPolicy};
 use biorouter::agents::extension::ExtensionConfig;
 use biorouter::agents::extension_manager::ExtensionManager;
+use biorouter::agents::{Agent, AgentConfig};
 use biorouter::config::permission::PermissionLevel;
 use biorouter::config::{BioRouterMode, PermissionManager};
 use biorouter::conversation::message::ToolRequest;
@@ -380,6 +389,14 @@ const DOCUMENT_TOOLS: [&str; 3] = [
     "webdocuments__xlsx_tool",
 ];
 
+/// Every document write the three tools have.
+const DOCUMENT_WRITES: [(&str, &str); 4] = [
+    ("webdocuments__docx_tool", "update_doc"),
+    ("webdocuments__pdf_tool", "extract_images"),
+    ("webdocuments__xlsx_tool", "update_cell"),
+    ("webdocuments__xlsx_tool", "save"),
+];
+
 /// A person who set the document tools to always allow, so the only thing
 /// left that can ask is the document rule itself.
 fn always_allowing_document_tools(config: &Path) -> Arc<PermissionManager> {
@@ -396,22 +413,15 @@ fn always_allowing_document_tools(config: &Path) -> Arc<PermissionManager> {
 /// back. Chat mode runs no tools at all.
 ///
 /// The write's ask is one an ancestor agent may be consulted on
-/// ([`AskClass::Delegable`]), and the ancestor answers it with this same check
-/// in its own mode, always Auto for a chat that delegates, where the write
-/// still needs approval: `ask_ancestor` turns that into an escalation, so a
-/// subagent's document write reaches a person too.
+/// ([`AskClass::Delegable`]); what the ancestor then answers is
+/// [`a_subagents_document_write_is_escalated_past_the_agent_that_started_it`].
 #[tokio::test]
 async fn the_permission_check_asks_before_every_document_write_in_every_mode() {
     let config = tempfile::tempdir().unwrap();
     let inspections = permission_check(&always_allowing_document_tools(config.path()));
     let session = Session::default();
 
-    let writes = [
-        ("webdocuments__docx_tool", "update_doc"),
-        ("webdocuments__pdf_tool", "extract_images"),
-        ("webdocuments__xlsx_tool", "update_cell"),
-        ("webdocuments__xlsx_tool", "save"),
-    ];
+    let writes = DOCUMENT_WRITES;
     let unknown = [
         serde_json::json!({"path": "report.pdf", "operation": "render"}),
         serde_json::json!({"path": "report.pdf", "operation": "EXTRACT_TEXT"}),
@@ -471,6 +481,79 @@ async fn the_permission_check_asks_before_every_document_write_in_every_mode() {
                 DelegationPolicy::class_of(&format!("write-{index}"), &results),
                 AskClass::Delegable,
                 "{mode:?}"
+            );
+        }
+    }
+}
+
+/// A subagent's document write is put to the agent that started it
+/// (`DelegationPolicy::ask_ancestor`), which answers with its own check in its
+/// own mode, always Auto for a chat that delegates. That check holds no
+/// approval for a document write even with the tools set to always allow, so
+/// the ask is escalated towards a person and no agent decides it. The same
+/// ancestor refuses an operation it does not know and, in Auto mode, grants a
+/// read, which shows its own check is the one consulted.
+#[tokio::test]
+async fn a_subagents_document_write_is_escalated_past_the_agent_that_started_it() {
+    let folders = Folders::new();
+    let config = tempfile::tempdir().unwrap();
+    let permissions = always_allowing_document_tools(config.path());
+    let sessions = Arc::new(biorouter::session::SessionManager::new(
+        config.path().join("sessions"),
+    ));
+    let child = Session {
+        working_dir: folders.workspace.clone(),
+        ..Session::default()
+    };
+
+    for mode in [
+        BioRouterMode::Auto,
+        BioRouterMode::Approve,
+        BioRouterMode::SmartApprove,
+    ] {
+        let ancestor = Agent::with_config(
+            AgentConfig::new(Arc::clone(&sessions), Arc::clone(&permissions), None, mode)
+                .with_project_hooks(false),
+        );
+        for (index, (tool, operation)) in DOCUMENT_WRITES.iter().enumerate() {
+            let write = tool_request(
+                &format!("write-{index}"),
+                tool,
+                serde_json::json!({"path": "report", "operation": operation}),
+            );
+            let verdict =
+                DelegationPolicy::ask_ancestor(&ancestor, &write, &child, AskClass::Delegable)
+                    .await;
+            assert!(
+                matches!(verdict, DelegatedVerdict::Escalate(_)),
+                "{mode:?}: the agent that started a subagent decided its {tool} {operation}: {verdict:?}"
+            );
+            assert_eq!(DelegationPolicy::agent_decision(&verdict), None, "{mode:?}");
+        }
+
+        let unknown = tool_request(
+            "unknown",
+            "webdocuments__pdf_tool",
+            serde_json::json!({"path": "report.pdf", "operation": "render"}),
+        );
+        let verdict =
+            DelegationPolicy::ask_ancestor(&ancestor, &unknown, &child, AskClass::Delegable).await;
+        assert!(
+            matches!(verdict, DelegatedVerdict::Refuse(_)),
+            "{mode:?}: {verdict:?}"
+        );
+
+        if mode == BioRouterMode::Auto {
+            let read = tool_request(
+                "read",
+                "webdocuments__pdf_tool",
+                serde_json::json!({"path": "report.pdf", "operation": "extract_text"}),
+            );
+            let verdict =
+                DelegationPolicy::ask_ancestor(&ancestor, &read, &child, AskClass::Delegable).await;
+            assert!(
+                matches!(verdict, DelegatedVerdict::Grant(_)),
+                "an Auto-mode ancestor that always allows the tool refused its read: {verdict:?}"
             );
         }
     }
@@ -659,16 +742,114 @@ fn set(files: &[&str]) -> BTreeSet<String> {
     files.iter().map(|file| file.to_string()).collect()
 }
 
-/// The text of the top-level function that starts at `signature`, up to its
-/// closing brace in column zero.
-fn top_level_fn<'a>(text: &'a str, signature: &str) -> &'a str {
-    let start = text
-        .find(signature)
-        .unwrap_or_else(|| panic!("{signature} is gone"));
-    let end = text[start..]
-        .find("\n}\n")
-        .unwrap_or_else(|| panic!("{signature} has no end"));
-    &text[start..start + end]
+/// The byte length of the string or character literal `rest` starts with, or
+/// `None` when it starts with neither. A lifetime has no closing quote, so it
+/// is not a literal.
+fn literal_len(rest: &str, at_word_start: bool) -> Option<usize> {
+    let raw_prefix = if !at_word_start {
+        0
+    } else if rest.starts_with("br") {
+        2
+    } else if rest.starts_with('r') {
+        1
+    } else {
+        0
+    };
+    if raw_prefix > 0 {
+        let hashes = rest[raw_prefix..]
+            .bytes()
+            .take_while(|byte| *byte == b'#')
+            .count();
+        if !rest[raw_prefix + hashes..].starts_with('"') {
+            return None;
+        }
+        let body = raw_prefix + hashes + 1;
+        let close = format!("\"{}", "#".repeat(hashes));
+        return Some(body + rest[body..].find(&close)? + close.len());
+    }
+    let bytes = rest.as_bytes();
+    match *bytes.first()? {
+        b'"' => {
+            let mut at = 1;
+            while bytes[at] != b'"' {
+                at += if bytes[at] == b'\\' { 2 } else { 1 };
+            }
+            Some(at + 1)
+        }
+        b'\'' if rest[1..].starts_with('\\') => Some(3 + rest[3..].find('\'')? + 1),
+        b'\'' => {
+            let width = rest[1..].chars().next()?.len_utf8();
+            rest[1 + width..].starts_with('\'').then_some(width + 2)
+        }
+        _ => None,
+    }
+}
+
+/// The code of the item whose header starts at `header`, through the brace
+/// that closes its body, with its comments left out. Braces are counted
+/// outside comments, string literals and character literals, so the cut does
+/// not depend on how the file is laid out. The header must occur exactly once
+/// in the file.
+fn item_code(text: &str, header: &str) -> String {
+    assert_eq!(
+        text.matches(header).count(),
+        1,
+        "`{header}` must occur exactly once"
+    );
+    let start = text.find(header).unwrap();
+    let bytes = text.as_bytes();
+    let ident = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut code = String::new();
+    let mut depth = 0usize;
+    let mut at = start;
+    while at < text.len() {
+        let rest = &text[at..];
+        if rest.starts_with("//") {
+            at += rest.find('\n').unwrap_or(rest.len());
+            continue;
+        }
+        if let Some(comment) = rest.strip_prefix("/*") {
+            at += 2 + comment.find("*/").expect("an unclosed block comment") + 2;
+            continue;
+        }
+        let at_word_start = at == 0 || !ident(bytes[at - 1]);
+        if let Some(length) = literal_len(rest, at_word_start) {
+            code.push_str(&rest[..length]);
+            at += length;
+            continue;
+        }
+        let next = rest.chars().next().unwrap();
+        code.push(next);
+        at += next.len_utf8();
+        match next {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return code;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("`{header}` has no end");
+}
+
+/// `code` with every space and line break taken out, so a shape can be
+/// matched whatever the layout.
+fn squeezed(code: &str) -> String {
+    code.split_whitespace().collect()
+}
+
+/// How many times `word` occurs in `code` as a whole word.
+fn word_count(code: &str, word: &str) -> usize {
+    let ident = |next: char| next.is_alphanumeric() || next == '_';
+    code.match_indices(word)
+        .filter(|(at, _)| {
+            !code[..*at].chars().next_back().is_some_and(ident)
+                && !code[*at + word.len()..].chars().next().is_some_and(ident)
+        })
+        .count()
 }
 
 /// The backstop's premises, across every crate's source: only folder
@@ -725,26 +906,84 @@ fn only_folder_admission_can_hand_the_document_server_a_read() {
 }
 
 /// The routes this binary cannot drive end to end reach documents only
-/// through the manager's dispatch or the agent loop. `POST /agent/call_tool`
-/// dispatches exactly as [`dispatch`] does here, with no `_meta` of the
-/// caller's, so the manager test above is that route's behaviour.
+/// through the manager's dispatch or the agent loop.
+///
+/// `POST /agent/call_tool` is census only. Its handler builds the call with no
+/// `_meta` of the caller's, and `dispatch_direct_tool` hands that call,
+/// unchanged, to the manager's dispatch inside `without_human_surface` with
+/// `CallCapability::public_enforced()`, as [`dispatch`] does here, so the
+/// manager test above is that route's behaviour. Its background form is judged
+/// by the script gate before it reaches the same dispatch.
 #[test]
 fn every_other_route_reaches_documents_through_the_admitting_dispatch() {
     let routes = source("../biorouter-server/src/routes/agent.rs");
-    let direct_call = top_level_fn(&routes, "async fn dispatch_direct_tool(");
-    for shape in [
-        "without_human_surface(",
-        ".dispatch_tool_call(",
-        "CallCapability::public_enforced()",
+
+    let handler = item_code(&routes, "async fn call_tool(");
+    let handler_shape = squeezed(&handler);
+    let (_, built) = handler_shape
+        .split_once("lettool_call=CallToolRequestParams{")
+        .expect("POST /agent/call_tool no longer builds the call it dispatches");
+    let built = &built[..built.find("};").expect("the call's end")];
+    assert!(
+        built.contains("meta:None"),
+        "POST /agent/call_tool passes a caller's _meta on: {built}"
+    );
+    for hand_off in [
+        "dispatch_direct_tool(&agent,&payload.session_id,tool_call,",
+        "start_direct_background_tool(",
     ] {
         assert!(
-            direct_call.contains(shape),
+            handler_shape.contains(hand_off),
+            "POST /agent/call_tool no longer hands its call to {hand_off}"
+        );
+    }
+    assert_eq!(
+        word_count(&handler, "tool_call"),
+        3,
+        "POST /agent/call_tool uses its call somewhere new: built, then handed to the \
+         foreground or the background dispatch, and nothing else"
+    );
+
+    let direct_call = item_code(&routes, "async fn dispatch_direct_tool(");
+    let direct_shape = squeezed(&direct_call);
+    for shape in [
+        "tool_call:CallToolRequestParams",
+        "without_human_surface(",
+        ".dispatch_tool_call(session_id,tool_call,biorouter::privacy::CallCapability::public_enforced(),",
+    ] {
+        assert!(
+            direct_shape.contains(shape),
             "POST /agent/call_tool no longer dispatches the way this test does: {shape}"
         );
     }
+    assert_eq!(
+        word_count(&direct_call, "tool_call"),
+        2,
+        "dispatch_direct_tool changes the call before it dispatches it"
+    );
+
+    let background = squeezed(&item_code(
+        &source("src/agents/background_tool_job/direct.rs"),
+        "pub async fn start(",
+    ));
+    for shape in [
+        "letcapability=CallCapability::public_enforced();",
+        "letScriptCallVerdict::Run(approved)=verdictelse{returnErr(refused());};",
+    ] {
+        assert!(
+            background.contains(shape),
+            "a background call through POST /agent/call_tool is no longer judged first: {shape}"
+        );
+    }
+    let judged = background
+        .find("gate.judge(")
+        .expect("a background call is no longer judged by the script gate");
+    let dispatched = background
+        .find(".dispatch_tool_call(&session.id,approved,capability,")
+        .expect("a background call no longer dispatches what the gate approved");
     assert!(
-        !direct_call.contains("file_access") && !direct_call.contains("Meta"),
-        "POST /agent/call_tool attaches its own meta"
+        judged < dispatched,
+        "a background call is dispatched before it is judged"
     );
 
     for (route, relative) in [
