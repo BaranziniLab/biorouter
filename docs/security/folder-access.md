@@ -77,8 +77,8 @@ daemon's secret key, has no permission check, so a document write sent there to 
 there to run in the background is judged by the script gate first and refused, because nobody
 can approve it there. A
 read's approval never authorizes a write. Bringing writes under folder access needs a held write
-route, which is not part of this release. The working folder's info icon says shell commands and
-document tools do not ask; for the document tools that now holds only for their writes.
+route, which is not part of this release. The working folder's info icon says so: the document
+readers ask, and document writes do not.
 
 The standalone `biorouter mcp webdocuments` server has no folder access and refuses every document
 operation. See [Web & Documents](../extensions/built-in/web-documents.md#how-the-document-tools-reach-a-file).
@@ -103,8 +103,8 @@ The card has two sections:
 
 - **Working folder** shows where the folder is and says it is fixed once the chat has messages.
   The info icon beside the **Working folder** label says what folder approval covers: the file
-  editor, file analysis and image tools ask before they use another folder, and shell commands
-  and document tools do not ask.
+  editor, file analysis and image tools, and the document readers, ask before they use another
+  folder, and shell commands and document writes do not ask.
 - **Other approved folders** lists every other folder allowed for this session. Each one shows
   its access (read only, or read and write), whether it includes subfolders, and a **Revoke**
   button. The info icon beside its label says when a session grant ends, and that folders
