@@ -31,7 +31,11 @@
 > outer pair's `=` began to be withheld; see "What happens now", "Readers refused by what they
 > run" and "Output redaction". When the stores and token commands of single tools moved out of
 > the guard's code into declared rows, a glob character assigned inside quotes began to count as
-> a glob where the variable is used without them; see "What happens now".
+> a glob where the variable is used without them; see "What happens now". In that change's next
+> review round a value assigned without quotes stopped globbing where the variable is used in
+> quotes, a declared program glob began to be tested under every program a row lists, and each
+> row's sources began to be recorded beside it; see "What happens now" and "Declared credential
+> rows".
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -159,6 +163,13 @@ memoised for a folder (`SecretGuard::cached_for_dir`) or the application exporte
 is rebuilt at its next use. A built-in extension's subprocess holds the embedded rows and the last
 good copy from its start, and a row loaded after it started reaches it at its next start. The
 daemon's dispatch scan, which sees every load, stays the authority.
+
+Every row's sources sit beside it in
+[`landing/catalog/credentials-sources.json`](../../landing/catalog/credentials-sources.json): the
+project and commit read, the files or pages, the date, what they show, and what no source shows.
+No script reads it. A program name holding a blank (a macOS app's launcher named after the app)
+cannot be a row yet, since a program must be a bare name or end in one; such a launcher is covered
+only by the other programs a row lists.
 
 A declared store glob is matched as the floor's patterns are: at any depth after `**/`, as spelled
 and in lower case, before the file exists, and a folder that is a store is refused whole. For the
@@ -539,12 +550,17 @@ A command is read the way the shell will read it, by the resolver under
   and values assigned earlier in the same command (`H=$HOME; cat $H/.aws/credentials`). A value
   that cannot be known yet — a command substitution, a variable nothing set — is kept as an
   explicit hole rather than guessed. Whether a glob character in a variable's value is live is
-  decided where the variable is used, as the shell decides it: since 2026-12-03 (OP-P0-03)
-  `A="$HOME/.aws/cred*"; cat $A` is refused, because the `*` assigned inside quotes still globs
-  when `$A` is used without them, while `A="$HOME/.aws/cred*"; cat "$A"` reads a file literally
-  named `cred*`. Until then the quotes at the assignment were kept, and the first command was read
-  as that literal name. A `for` list's glob (`for f in ~/.aws/*; do cat "$f"; done`) stays a glob
-  however the body quotes the variable, since the shell expanded it before the loop began.
+  decided where the variable is used, as the shell decides it. No shell globs a scalar
+  assignment, so a value is stored as text, however it was quoted: since 2026-12-03 (OP-P0-03)
+  `A="$HOME/.aws/cred*"; cat $A` and `F=cred*; cd ~/.aws; cat $F` are refused, because the `*`
+  globs when the variable is used without quotes, while `A="$HOME/.aws/cred*"; cat "$A"` and
+  `F=cred*; cd ~/.aws; cat "$F"` read a file literally named `cred*`. Until then the quotes at
+  the assignment were kept, and the first command was read as that literal name. A `for` list's
+  glob (`for f in ~/.aws/*; do cat "$f"; done`) and a script's arguments stay a glob however they
+  are quoted later, since the shell expanded them before the loop or the script began, and so
+  does a copy of one (`G=$f`), which holds the names the pattern matched. An assigned value is
+  also judged at the assignment as a path with its unquoted characters globbing, which no shell
+  does there but which can only refuse more (`A=$HOME/.aws/cred*` is refused by itself).
 - **Word splitting** (`resolve.rs`, since 2026-12-03, OP-P0-03). A variable or a command
   substitution outside double quotes reaches a program as one argument per field, so each field
   of such a word is judged as a path of its own, beside the whole reading
@@ -865,6 +881,10 @@ This is a safety net against mistakes and against a cooperative model being stee
 boundary against a determined adversary — the same ruling that governs
 [privacy tiers](privacy-tiers.md).
 
+- **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
+  parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,
+  though bash and zsh glob them and `$A` names the first. Found by reading on 2026-12-03, not yet
+  fixed.
 - **A path a program assembles while it runs** — `python -c` joining `".aws"` and
   `"credentials"`, base64, a script written a turn earlier — is invisible to a text scan. Only
   the output redaction stands behind it, and only for the formats above.
@@ -1076,7 +1096,11 @@ rows moved out of the guard appearing in its source. `secret_guard/declared/test
 floor's rows, the program glob, the example path and command a test derives from a row, and a
 row's round trip through its document form; the `marketplace_declarations` tests in
 `crates/biorouter` hold a row absent from the embedded copy arriving from the live document and
-every embedded store refused after a load.
+every embedded store refused after a load. Both embedded-rows tests run each token command under
+every program it lists (`declared::example_commands`, which writes a program glob whose folders
+hold blanks as one shell word), and the invented rows include such a glob and one with a wildcard
+folder. `a_value_copied_from_a_for_variable_keeps_its_glob` holds a `for` variable's pattern live
+through a copy, beside the ordinary H1 row `F=cred*; cd ~/.aws; cat "$F"`.
 
 ## Related documentation
 
