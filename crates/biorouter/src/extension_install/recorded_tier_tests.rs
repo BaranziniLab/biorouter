@@ -1,0 +1,280 @@
+//! Brief 11: a marketplace install resolves its row before anything is
+//! downloaded, and records the row's tier in the install receipt.
+//!
+//! Every id here is invented and carries a fresh suffix, because these runs
+//! write into the lib test binary's one sandbox, which other tests share.
+//! The registry is handed to the transaction through a fake fetcher; the
+//! download host in each row is only what the registry parser requires.
+
+use std::path::{Path, PathBuf};
+
+use crate::config::extensions::{get_extension_entry_by_name, name_to_key, remove_extension};
+use crate::marketplace::FakeFetcher;
+use crate::privacy::affiliation::{ExtensionAffiliation, InstitutionId};
+use crate::privacy::provenance::{
+    extension_provenance_for_key, remove_extension_provenance_if_matches, with_store_at,
+    ExtensionProvenance, PROVENANCE_FILE,
+};
+use crate::privacy::ProviderTier;
+
+use super::brxt::extensions_root;
+use super::{CredentialPolicy, ExtensionInstallTransaction, InstallSource, InstallState};
+
+const INSTITUTION: &str = "example-institution";
+
+fn invented(prefix: &str) -> String {
+    format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
+}
+
+fn row_url(id: &str) -> String {
+    format!("https://github.com/example/{id}/releases/download/v0.0.1/{id}.brxt")
+}
+
+/// A registry listing `public` as public rows and `private` as private rows
+/// under one invented institution.
+fn listing(public: &[&str], private: &[&str]) -> Vec<u8> {
+    let row = |id: &str, private: bool| {
+        let privacy = if private { "private" } else { "public" };
+        let mut row = serde_json::json!({
+            "id": id,
+            "name": "Example",
+            "organization": "Example",
+            "version": "v0.0.1",
+            "description": "An invented row",
+            "tags": ["example"],
+            "github": format!("https://github.com/example/{id}"),
+            "download": row_url(id),
+            "filename": format!("{id}.brxt"),
+            "license": "Apache-2.0",
+            "privacy": privacy,
+        });
+        if private {
+            row["extension_name"] = serde_json::json!(id);
+            row["affiliation"] = serde_json::json!([INSTITUTION]);
+        }
+        row
+    };
+    let extensions: Vec<_> = public
+        .iter()
+        .map(|id| row(id, false))
+        .chain(private.iter().map(|id| row(id, true)))
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "version": 2,
+        "source": "https://biorouter.ucsf.edu/baam",
+        "institutions": { "example-institution": "Example Institution" },
+        "extensions": extensions,
+        "skills": [],
+    }))
+    .unwrap()
+}
+
+/// A minimal `.brxt` declaring extension `name`, written into `dir`.
+fn bundle_for(dir: &Path, name: &str) -> PathBuf {
+    use std::io::Write as _;
+    let path = dir.join(format!("{name}.brxt"));
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let options = zip::write::FileOptions::default();
+    let manifest = serde_json::json!({
+        "name": name,
+        "display_name": "Example",
+        "description": "An invented extension",
+        "version": "0.0.1",
+        "entry_point": "src/main.py",
+        "repository": "https://example.invalid/example",
+        "env_vars": [],
+    });
+    for (entry, body) in [
+        ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
+        ("README.md", b"# Example\n".to_vec()),
+        (
+            "pyproject.toml",
+            b"[project]\nname = \"example\"\nversion = \"0.0.1\"\n".to_vec(),
+        ),
+        ("src/main.py", b"pass\n".to_vec()),
+    ] {
+        zip.start_file(entry, options).unwrap();
+        zip.write_all(&body).unwrap();
+    }
+    zip.finish().unwrap();
+    path
+}
+
+/// A marketplace install of `registry_id` that reads its registry from
+/// `live` (or from nothing, when `None`), then the last good copy at `cache`,
+/// then the copy the app embeds.
+fn marketplace(
+    registry_id: &str,
+    url: &str,
+    live: Option<Vec<u8>>,
+    cache: &Path,
+) -> ExtensionInstallTransaction {
+    let fetcher = match live {
+        Some(bytes) => FakeFetcher::bytes(bytes),
+        None => FakeFetcher::offline(),
+    };
+    ExtensionInstallTransaction::new(InstallSource::Marketplace {
+        registry_id: registry_id.to_owned(),
+        url: url.to_owned(),
+    })
+    .read_registry_from(fetcher, cache.to_owned())
+}
+
+/// The reviewed-bytes route builds nothing in a unit test.
+async fn no_build(_: PathBuf, _: super::pinning::BundleLock) -> anyhow::Result<()> {
+    Ok(())
+}
+
+fn failed_reason(state: &InstallState) -> &str {
+    match state {
+        InstallState::Failed { reason } => reason,
+        other => panic!("the install did not fail: {other:?}"),
+    }
+}
+
+/// A receipt store whose folder is a file, so every write to it fails with
+/// a real I/O error.
+fn unwritable_store(scratch: &Path) -> PathBuf {
+    let blocker = scratch.join("not-a-folder");
+    std::fs::write(&blocker, b"").unwrap();
+    blocker.join(PROVENANCE_FILE)
+}
+
+fn forget(id: &str, receipt: Option<&ExtensionProvenance>) {
+    let key = name_to_key(id);
+    remove_extension(&key);
+    if let Some(receipt) = receipt {
+        let _ = remove_extension_provenance_if_matches(&key, receipt);
+    }
+    let _ = std::fs::remove_dir_all(extensions_root().join(id));
+}
+
+#[tokio::test]
+async fn an_install_from_an_uncompiled_private_row_is_private() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("registry-last-good.json");
+
+    // The daemon route: `routes/shell.rs` installs the reviewed bytes with a
+    // marketplace source.
+    let id = invented("example-private");
+    let report = marketplace(&id, &row_url(&id), Some(listing(&[], &[&id])), &cache)
+        .run_reviewed_file(bundle_for(scratch.path(), &id), no_build)
+        .await;
+    assert_eq!(report.state, InstallState::Installed, "{report:?}");
+    let key = name_to_key(&id);
+    let receipt = extension_provenance_for_key(&key).expect("the install wrote a receipt");
+    assert_eq!(receipt.registry_id, id);
+    assert!(receipt.private, "{receipt:?}");
+    assert_eq!(receipt.institutions, vec![INSTITUTION.to_owned()]);
+    let entry = get_extension_entry_by_name(&id).expect("the install registered the entry");
+    let classification = crate::privacy::resolve_extension(&key, Some(&entry.config));
+    assert_eq!(classification.tier, ProviderTier::Private);
+    assert_eq!(
+        classification.affiliation,
+        ExtensionAffiliation::institutions([InstitutionId::new(INSTITUTION)])
+    );
+    forget(&id, Some(&receipt));
+
+    // The terminal's source: `commands/extension.rs` resumes a marketplace
+    // claim with `run`, which reads the registry before the download. This
+    // branch has no download stand-in, so the run stops at the download (or
+    // at a missing `uv`), after it has learned the row's tier.
+    let id = invented("example-private");
+    let report = marketplace(
+        &id,
+        "http://example.invalid/refused-before-any-request.brxt",
+        Some(listing(&[], &[&id])),
+        &cache,
+    )
+    .run(CredentialPolicy::Refuse, None)
+    .await;
+    let reason = failed_reason(&report.state);
+    assert!(!reason.contains("cannot be known"), "{reason}");
+    let learned = crate::privacy::resolve_extension(&id, None);
+    assert_eq!(learned.tier, ProviderTier::Private);
+    assert!(extension_provenance_for_key(&name_to_key(&id)).is_none());
+}
+
+#[tokio::test]
+async fn an_install_whose_row_no_copy_lists_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    let other = invented("example-public");
+    // A live copy that lists another row; then, offline, the last good copy
+    // that live copy left; then, with no last good copy, the embedded one.
+    let shared_cache = scratch.path().join("registry-last-good.json");
+    let empty_cache = scratch.path().join("never-written.json");
+    let copies = [
+        (Some(listing(&[&other], &[])), &shared_cache),
+        (None, &shared_cache),
+        (None, &empty_cache),
+    ];
+    for (live, cache) in copies {
+        let id = invented("example-unlisted");
+        let reviewed = marketplace(&id, &row_url(&id), live.clone(), cache)
+            .run_reviewed_file(bundle_for(scratch.path(), &id), no_build)
+            .await;
+        let terminal = marketplace(&id, &row_url(&id), live.clone(), cache)
+            .run(CredentialPolicy::Refuse, None)
+            .await;
+        for report in [reviewed, terminal] {
+            let reason = failed_reason(&report.state);
+            assert!(
+                reason.contains("cannot be known") && reason.contains(&id),
+                "{reason}"
+            );
+            assert!(get_extension_entry_by_name(&id).is_none());
+            assert!(!extensions_root().join(&id).exists());
+            assert!(extension_provenance_for_key(&name_to_key(&id)).is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_private_install_fails_when_its_receipt_cannot_be_written() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("registry-last-good.json");
+    let id = invented("example-private");
+    let run = marketplace(&id, &row_url(&id), Some(listing(&[], &[&id])), &cache)
+        .run_reviewed_file(bundle_for(scratch.path(), &id), no_build);
+    let report = with_store_at(unwritable_store(scratch.path()), run).await;
+    failed_reason(&report.state);
+    assert!(
+        get_extension_entry_by_name(&id).is_none(),
+        "a failed install left an entry in the configuration"
+    );
+    assert!(!extensions_root().join(&id).exists());
+    assert!(extension_provenance_for_key(&name_to_key(&id)).is_none());
+}
+
+/// The receipt is written before the configuration entry. A reinstall whose
+/// receipt cannot be written must leave the earlier entry exactly as it was;
+/// had the entry been written first, the rollback would have removed it.
+#[tokio::test]
+async fn the_receipt_is_written_before_the_configuration_entry() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("registry-last-good.json");
+    let id = invented("example-private");
+    let bundle = bundle_for(scratch.path(), &id);
+
+    let first = marketplace(&id, &row_url(&id), Some(listing(&[], &[&id])), &cache)
+        .run_reviewed_file(bundle.clone(), no_build)
+        .await;
+    assert_eq!(first.state, InstallState::Installed, "{first:?}");
+    let entry = get_extension_entry_by_name(&id).expect("the first install registered");
+    let receipt = extension_provenance_for_key(&name_to_key(&id)).expect("the first receipt");
+
+    let again = marketplace(&id, &row_url(&id), Some(listing(&[], &[&id])), &cache)
+        .run_reviewed_file(bundle, no_build);
+    let report = with_store_at(unwritable_store(scratch.path()), again).await;
+    failed_reason(&report.state);
+    assert_eq!(
+        get_extension_entry_by_name(&id),
+        Some(entry),
+        "the reinstall touched the configuration before its receipt was written"
+    );
+    assert_eq!(
+        extension_provenance_for_key(&name_to_key(&id)),
+        Some(receipt.clone())
+    );
+    forget(&id, Some(&receipt));
+}

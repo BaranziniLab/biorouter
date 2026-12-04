@@ -1809,6 +1809,77 @@ mod tests {
         );
         assert_eq!(read_store_at(&path), store_before);
     }
+
+    /// Brief 11. A receipt now carries the row's tier, and an app that
+    /// predates the two fields reads it unchanged: the struct denies no unknown
+    /// field, and each field is written only when it says something, so a
+    /// public row's receipt is the shape it always was.
+    #[test]
+    fn an_older_receipt_reader_ignores_the_new_fields() {
+        /// The receipt as an app before Brief 11 declared it.
+        #[derive(Debug, Deserialize)]
+        struct OlderReceipt {
+            #[serde(default)]
+            install_id: Option<String>,
+            registry_id: String,
+            #[serde(default)]
+            install_dir: Option<String>,
+            #[serde(default)]
+            source_url: Option<String>,
+            #[serde(default)]
+            bundle_sha256: Option<String>,
+            #[serde(default)]
+            recorded_at: Option<String>,
+        }
+
+        let private = ExtensionProvenance {
+            install_id: Some("example-install".to_owned()),
+            registry_id: "example-private".to_owned(),
+            install_dir: Some("/fixtures/brief-eleven/example-private".to_owned()),
+            source_url: Some("https://example.invalid/example-private.brxt".to_owned()),
+            private: true,
+            institutions: vec!["example-institution".to_owned()],
+            ..Default::default()
+        };
+        let written = serde_json::to_value(&private).unwrap();
+        assert_eq!(written["private"], serde_json::json!(true));
+        assert_eq!(
+            written["institutions"],
+            serde_json::json!(["example-institution"])
+        );
+        let older: OlderReceipt = serde_json::from_value(written).unwrap();
+        assert_eq!(older.registry_id, "example-private");
+        assert_eq!(older.install_id, private.install_id);
+        assert_eq!(older.install_dir, private.install_dir);
+        assert_eq!(older.source_url, private.source_url);
+        assert!(older.bundle_sha256.is_none() && older.recorded_at.is_none());
+
+        // A public row's receipt writes neither key.
+        let public = ExtensionProvenance {
+            registry_id: "example-public".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&public).unwrap(),
+            serde_json::json!({ "registry_id": "example-public" })
+        );
+
+        // A receipt an older app wrote reads as recording no tier.
+        let read: ExtensionProvenance = serde_json::from_str(
+            r#"{"registry_id":"example-public","install_dir":"/fixtures/brief-eleven/x"}"#,
+        )
+        .unwrap();
+        assert!(!read.private && read.institutions.is_empty());
+
+        // Through the journal and back, the fields survive.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PROVENANCE_FILE);
+        record_at(&path, "example-private", private.clone()).unwrap();
+        assert_eq!(
+            read_store_at(&path).extensions.get("example-private"),
+            Some(&private)
+        );
+    }
 }
 
 #[cfg(test)]

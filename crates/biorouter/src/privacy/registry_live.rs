@@ -165,4 +165,72 @@ mod tests {
             Some(BTreeSet::from(["ucsf".to_owned()]))
         );
     }
+
+    /// Brief 11. A daemon loads the authority once, and another process (a
+    /// second daemon, the terminal) may raise an entry after that. A write
+    /// that replaced the file with this process's memory dropped that raise;
+    /// the write now merges over the file as it stands, by the same
+    /// raise-only rule, and this process adopts the merged answer.
+    #[test]
+    fn a_daemon_persist_keeps_a_raise_another_process_wrote() {
+        let set =
+            |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|id| (*id).to_owned()).collect() };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("marketplace")
+            .join("private-authority.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let theirs = PrivateAuthority {
+            extensions: BTreeMap::from([
+                ("example-private".to_owned(), None),
+                (
+                    "example-private-shared".to_owned(),
+                    Some(set(&["example-institution-a", "example-institution-b"])),
+                ),
+            ]),
+        };
+        std::fs::write(&path, serde_json::to_vec(&theirs).unwrap()).unwrap();
+
+        let mut ours = PrivateAuthority {
+            extensions: BTreeMap::from([
+                ("example-private-ours".to_owned(), None),
+                (
+                    "example-private-shared".to_owned(),
+                    Some(set(&["example-institution-b", "example-institution-c"])),
+                ),
+            ]),
+        };
+        persist_at(&path, &mut ours).unwrap();
+
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let expected = BTreeMap::from([
+            ("example-private".to_owned(), None),
+            ("example-private-ours".to_owned(), None),
+            (
+                "example-private-shared".to_owned(),
+                Some(set(&["example-institution-b"])),
+            ),
+        ]);
+        assert_eq!(
+            written.extensions, expected,
+            "the other process's raise was dropped"
+        );
+        assert_eq!(
+            ours.extensions, expected,
+            "this process did not adopt the merge"
+        );
+
+        // A corrupt file holds nothing to keep; the write still lands.
+        std::fs::write(&path, b"not json").unwrap();
+        let mut only_ours = PrivateAuthority {
+            extensions: BTreeMap::from([("example-private-ours".to_owned(), None)]),
+        };
+        persist_at(&path, &mut only_ours).unwrap();
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written.extensions, only_ours.extensions);
+    }
 }
