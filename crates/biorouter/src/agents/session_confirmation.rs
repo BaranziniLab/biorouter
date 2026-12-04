@@ -1076,53 +1076,184 @@ mod tests {
         assert!(!state.has_grant(&session, &reordered));
     }
 
-    /// The tool loop may skip an install's ordinary card only through the one
-    /// match that asks `reuse_install_retry_approval`, behind its three guards
-    /// (no ask for a person alone, no prompt of the card's own, no delegation),
-    /// each computed from the turn's own request, inspections and session, and
-    /// a skipped call is dispatched only inside the session-approval scope. A
-    /// new call site, a dropped guard or a dispatch outside the scope fails
-    /// here. The tool-loop tests in `extension_manager_extension` exercise it.
+    /// The tool loop guards its install skip three ways (no ask for a person
+    /// alone, no prompt of the card's own, no delegation), and none of the three
+    /// can be isolated by a behavioural test, because the skip already implies
+    /// each one. A person-only ask or a prompt of the card's own is a second
+    /// ask beside the plain permission ask, so `InstallRetryCall::ordinary_prompt`
+    /// names no call. A delegated ask needs a parent chat, which
+    /// `may_hold_session_approvals`, the first check in
+    /// `reuse_install_retry_approval`, refuses. This proves both implications
+    /// over every combination of the asks a call can carry, so the guards in
+    /// `tool_execution.rs` are defence in depth: removing one changes no
+    /// outcome, and the census below is what keeps them in place.
+    #[test]
+    fn each_install_guard_in_the_tool_loop_is_implied_by_the_skip() {
+        use super::super::install_retry_approval::{fixture_call, InstallRetryCall};
+        use crate::tool_inspection::{
+            approval_prompt_for_request, approval_requires_a_human,
+            NON_DELEGABLE_APPROVAL_INSPECTORS,
+        };
+
+        let arguments = object!({"registry_id": "retry-fixture", "enable": true});
+        let on = |request: &str, name: &str, action: InspectionAction| InspectionResult {
+            tool_request_id: request.into(),
+            ..inspection(name, action)
+        };
+        let mut asks = vec![
+            on(
+                "request-a",
+                "permission",
+                InspectionAction::RequireApproval(None),
+            ),
+            on(
+                "request-a",
+                "permission",
+                InspectionAction::RequireApproval(Some("Always confirm".into())),
+            ),
+            on("request-a", "permission", InspectionAction::Allow),
+            on("request-a", "loop_guard", InspectionAction::Warn),
+            on("request-a", "permission", InspectionAction::Deny),
+            on(
+                "request-b",
+                "managed",
+                InspectionAction::RequireApproval(None),
+            ),
+        ];
+        for name in NON_DELEGABLE_APPROVAL_INSPECTORS {
+            asks.push(on(
+                "request-a",
+                *name,
+                InspectionAction::RequireApproval(None),
+            ));
+            asks.push(on(
+                "request-a",
+                *name,
+                InspectionAction::RequireApproval(Some(format!("{name} asks"))),
+            ));
+        }
+        assert!(asks.len() < 20, "the subsets below are enumerated whole");
+
+        let (mut guarded, mut skippable) = (0, 0);
+        for subset in 0..1u32 << asks.len() {
+            let results: Vec<InspectionResult> = asks
+                .iter()
+                .enumerate()
+                .filter(|(bit, _)| subset & (1 << bit) != 0)
+                .map(|(_, ask)| ask.clone())
+                .collect();
+            let call = InstallRetryCall::ordinary_prompt(
+                INSTALL_EXTENSION_TOOL,
+                &arguments,
+                "request-a",
+                &results,
+            );
+            if approval_requires_a_human("request-a", &results)
+                || approval_prompt_for_request("request-a", &results).is_some()
+            {
+                guarded += 1;
+                assert_eq!(call, None, "a guarded call reached the skip: {results:?}");
+            } else if call.is_some() {
+                skippable += 1;
+                assert_eq!(call, Some(fixture_call()));
+            }
+        }
+        // Neither side of the implication is empty.
+        assert!(guarded > 0 && skippable > 0);
+
+        // Delegation: only a chat with a parent delegates its asks, and no such
+        // chat, nor a subagent's, may hold a chat-scoped approval.
+        let person = Session {
+            session_type: SessionType::User,
+            ..Session::default()
+        };
+        assert!(may_hold_session_approvals(&person));
+        let delegated = Session {
+            parent_session_id: Some("parent".into()),
+            ..person.clone()
+        };
+        assert!(!may_hold_session_approvals(&delegated));
+        let subagent = Session {
+            session_type: SessionType::SubAgent,
+            ..person
+        };
+        assert!(!may_hold_session_approvals(&subagent));
+        let relay = include_str!("approval_relay.rs");
+        let begin = relay
+            .find("pub async fn begin_delegated_approval(")
+            .expect("the delegation walk");
+        let body = &relay[begin..];
+        let parentless = body
+            .find("if session.parent_session_id.is_none() {\n        return Delegation::NotDelegated;")
+            .expect("a chat with no parent never delegates");
+        for outcome in [
+            "Delegation::DecidedByAncestor(",
+            "Delegation::AwaitingHuman {",
+        ] {
+            assert!(parentless < body.find(outcome).expect("a delegated outcome"));
+        }
+    }
+
+    /// The census that keeps the install skip behind its guards, since no
+    /// behavioural test can (see above). It reads `tool_execution.rs` up to its
+    /// first test module and anchors on names, not layout: one call of
+    /// `reuse_install_retry_approval`, reached only through
+    /// `InstallRetryCall::ordinary_prompt` inside the arm that names all three
+    /// guards, each bound once before it, and one dispatch under the
+    /// session-approval scope after it. A new call site, a dropped guard or a
+    /// dispatch outside the scope fails here; reformatting does not. The
+    /// tool-loop tests in `extension_manager_extension` exercise the skip, and
+    /// the extension honours a grant only for a call the skip admitted.
     #[test]
     fn the_tool_loop_skips_an_install_card_only_through_its_guards() {
+        // Whitespace never decides a match, so rustfmt cannot break the census.
         fn flat(text: &str) -> String {
             text.chars()
                 .filter(|character| !character.is_whitespace())
-                .collect::<String>()
-                .replace(",)", ")")
-                .replace(",}", "}")
+                .collect()
         }
-        let source = flat(include_str!("tool_execution.rs"));
-        let once = |shape: &str| {
-            let shape = flat(shape);
+        let file = include_str!("tool_execution.rs");
+        let source = &file[..file.find("\n#[cfg(test)]").expect("a test module")];
+        let once = |marker: &str| {
             assert_eq!(
-                source.matches(shape.as_str()).count(),
+                source.matches(marker).count(),
                 1,
-                "tool_execution.rs must hold this exactly once: {shape}"
+                "tool_execution.rs must hold this exactly once outside its tests: {marker}"
             );
-            source.find(shape.as_str()).unwrap()
+            source.find(marker).unwrap()
         };
+        let opens = |at: usize, prefix: &str| flat(&source[at..]).starts_with(&flat(prefix));
 
-        let requires_a_human = once(
-            "let requires_a_human =
-                crate::tool_inspection::approval_requires_a_human(&request.id, inspection_results);",
+        // Each guard is bound once, from this request, before the skip.
+        let requires_a_human = once("let requires_a_human =");
+        let security_message = once("let security_message =");
+        let delegation = once("let delegation =");
+        let decision = once("let session_approval = match session_approval {");
+        let ordinary = once("InstallRetryCall::ordinary_prompt(");
+        let reuse = once(".reuse_install_retry_approval(");
+        assert!(opens(
+            requires_a_human,
+            "let requires_a_human = crate::tool_inspection::approval_requires_a_human(&request.id, inspection_results"
+        ));
+        assert!(opens(
+            security_message,
+            "let security_message = crate::tool_inspection::approval_prompt_for_request(&request.id, inspection_results"
+        ));
+        assert!(opens(
+            delegation,
+            "let delegation = crate::agents::approval_relay::begin_delegated_approval(self, request, session, inspection_results"
+        ));
+        assert!(
+            requires_a_human < decision && security_message < decision && delegation < decision
         );
-        let security_message = once(
-            "let security_message = crate::tool_inspection::approval_prompt_for_request(
-                &request.id,
-                inspection_results,
-            );",
-        );
-        let delegation = once(
-            "let delegation = crate::agents::approval_relay::begin_delegated_approval(
-                self,
-                request,
-                session,
-                inspection_results,
-            )
-            .await;",
-        );
-        let skip = once(
+        // The skill search's decision and this one, and no later rebinding.
+        assert_eq!(source.matches("let session_approval =").count(), 2);
+
+        // The install skip is one arm that requires all three guards, and it
+        // is the only way to the install's reuse.
+        assert!(decision < ordinary && ordinary < reuse);
+        assert!(opens(
+            decision,
             "let session_approval = match session_approval {
                 SessionApproval::Ineligible
                     if !requires_a_human
@@ -1130,39 +1261,29 @@ mod tests {
                         && matches!(delegation, crate::agents::approval_relay::Delegation::NotDelegated) =>
                 {
                     match InstallRetryCall::ordinary_prompt(&tool_call.name, &arguments, &request.id, inspection_results) {
-                        Some(call) => self.reuse_install_retry_approval(
-                            session,
-                            session_incarnation,
-                            &call,
-                            cancellation_token.as_ref(),
-                        ).await,
-                        None => SessionApproval::Ineligible,
-                    }
-                }
-                approval => approval,
-            };",
-        );
-        let dispatch = once(
-            "let dispatch = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session);
-            let (req_id, tool_result) = if matches!(session_approval, SessionApproval::Ineligible) {
-                dispatch.await
-            } else {
-                SESSION_APPROVAL_DISPATCH
-                    .scope(SessionApprovedTool::of(&tool_call.name), dispatch)
-                    .await
-            };",
-        );
-        assert!(requires_a_human < skip && security_message < skip && delegation < skip);
-        assert!(skip < dispatch);
-        assert_eq!(source.matches("reuse_install_retry_approval(").count(), 1);
+                        Some(call) => self.reuse_install_retry_approval("
+        ));
+
+        // A call the skip covered is dispatched only inside the scope that
+        // resolves it to the trusted bundled extension alone.
+        let dispatch = once("let dispatch = self.dispatch_tool_call(");
         assert_eq!(
-            source.matches("InstallRetryCall::ordinary_prompt(").count(),
-            1
+            source.matches("SESSION_APPROVAL_DISPATCH").count(),
+            2,
+            "its import and its one scope"
         );
-        // The skill search's decision and this one, and no later rebinding.
-        assert_eq!(source.matches("letsession_approval=").count(), 2);
-        assert_eq!(source.matches("letrequires_a_human=").count(), 1);
-        assert_eq!(source.matches("letsecurity_message=").count(), 1);
-        assert_eq!(source.matches("letdelegation=").count(), 1);
+        assert!(source.find("SESSION_APPROVAL_DISPATCH").unwrap() < requires_a_human);
+        let scoped = dispatch
+            + source[dispatch..]
+                .find("SESSION_APPROVAL_DISPATCH")
+                .expect("the scope after the dispatch");
+        assert!(reuse < dispatch);
+        assert!(flat(&source[dispatch..scoped]).contains(&flat(
+            "if matches!(session_approval, SessionApproval::Ineligible) { dispatch.await } else {"
+        )));
+        assert!(opens(
+            scoped,
+            "SESSION_APPROVAL_DISPATCH.scope(SessionApprovedTool::of(&tool_call.name), dispatch)"
+        ));
     }
 }
