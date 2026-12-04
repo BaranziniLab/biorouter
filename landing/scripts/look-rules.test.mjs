@@ -21,7 +21,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const landing = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PAGE_CSS = ['site.css', 'home.css', 'download.css', 'docs.css', 'baam.css', 'about.css'];
+const PAGE_CSS = ['site.css', 'home.css', 'download.css', 'docs.css', 'baam.css', 'about.css', 'guides.css'];
 const ART_CSS = readdirSync(join(landing, 'art')).filter((f) => f.endsWith('.css')).map((f) => `art/${f}`);
 const read = (f) => readFileSync(join(landing, f), 'utf8');
 
@@ -426,6 +426,7 @@ const mutants = {
   'a literal colour inside a dark block': ['art/apps.css', (s) => s.replace('{ background: var(--strong); }', '{ background: #3a3a36; }')],
   'a colour token with no dark value': ['about.css', (s) => s + '\n.team { --av-9-bg: #ffcbc5; }'],
   'the knowledge hues lose their dark block': ['art/knowledge.css', (s) => s.replace('@media (prefers-color-scheme: dark) {\n  [data-art="knowledge"] .kn {', '@media (min-width: 99999px) {\n  [data-art="knowledge"] .kn {')],
+  'a literal ink in a guide table': ['guides.css', (s) => s + '\n.guide th { color: #6e6760; }'],
 };
 for (const [name, [file, edit]] of Object.entries(mutants)) {
   test(`mutant caught: ${name}`, () => {
@@ -436,7 +437,9 @@ for (const [name, [file, edit]] of Object.entries(mutants)) {
 }
 
 // What a dark block cannot reach: a colour in a page's markup or written by an animation's script.
-const PAGES = ['index.html', 'download.html', 'about.html', 'baam.html', 'docs.html', 'skills.html', 'intro.html'];
+// The six guide pages (guides.css) and the 404 page, which GitHub Pages serves at any missing address.
+const GUIDES = ['faq.html', 'local-models.html', 'mcp-client.html', 'browser-access.html', 'knowledge-bases.html', 'r-and-python.html'];
+const PAGES = ['index.html', 'download.html', 'about.html', 'baam.html', 'docs.html', 'skills.html', 'intro.html', ...GUIDES, '404.html'];
 const SCRIPTS = ['site.js', 'home.js', 'download.js', 'baam.js', 'baam-details.js', 'marketplace-search.js',
   ...readdirSync(join(landing, 'art')).filter((f) => f.endsWith('.js')).map((f) => `art/${f}`)];
 const markup = () => Object.fromEntries([...PAGES, ...SCRIPTS].map((f) => [f, read(f)]));
@@ -446,7 +449,7 @@ test('no page or animation paints a literal colour', () => {
 });
 
 test('every page names its own ground as the browser theme colour in both schemes', () => {
-  const pages = Object.fromEntries(['index.html', 'download.html', 'about.html', 'baam.html', 'docs.html'].map((f) => [f, read(f)]));
+  const pages = Object.fromEntries(['index.html', 'download.html', 'about.html', 'baam.html', 'docs.html', ...GUIDES, '404.html'].map((f) => [f, read(f)]));
   assert.deepEqual(themeColourViolations(pages, read('site.css')), []);
 });
 
@@ -454,6 +457,7 @@ const markupMutants = {
   'a dark SVG fill in a page': ['index.html', (s) => s.replace('</body>', '<svg><path fill="#2a2520" d="M0 0h1"/></svg>\n</body>')],
   'a named SVG stroke in a page': ['download.html', (s) => s.replace('</body>', '<svg><path stroke="black" d="M0 0h1"/></svg>\n</body>')],
   'an inline style with a white ground': ['about.html', (s) => s.replace('</body>', '<div style="background: white"></div>\n</body>')],
+  'a white note on a guide page': ['faq.html', (s) => s.replace('</body>', '<div class="note" style="background: #ffffff"></div>\n</body>')],
   'an animation that writes a hex': ['art/hub.js', (s) => s + "\nvar x = '#ffffff';"],
   'an animation that writes an SVG fill into its markup': ['art/crew.js', (s) => s + "\nvar y = '<path fill=\"#41397d\"/>';"],
   'an animation that writes rgba()': ['art/wall.js', (s) => s + "\nel.style.background = 'rgba(0, 0, 0, 0.5)';"],
