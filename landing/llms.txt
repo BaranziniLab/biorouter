@@ -1,6 +1,6 @@
 # Biorouter
 
-> Biorouter is a free, open-source AI research environment for biomedical science, built by the Baranzini Lab at UCSF and released under the Apache 2.0 license. It runs as a desktop app for macOS, Windows and Linux, as the biorouter command line tool, and in a web browser through biorouter serve. It works with local models on your own computer, models your institution hosts, and commercial models. Extensions are MCP servers that give the agent tools, and skills give it written methods; both install from BAAM, the Biorouter AI Agent Marketplace. Every chat is private or public: once a chat has used a private model or private data, Biorouter keeps it away from models hosted outside your institution.
+> Biorouter is an open-source AI research environment for biomedical science, built at UCSF and released under the Apache 2.0 license. It runs as a desktop app for macOS, Windows and Linux, as the biorouter command line tool, and in a web browser through biorouter serve. It works with local models on your own computer, models your institution hosts, and commercial models. Extensions are MCP servers that give the agent tools, and skills give it written methods; both install from BAAM, the Biorouter AI Agent Marketplace. Every chat is private or public. Once a chat has used a private model or private data, Biorouter keeps it off public models while privacy protection is on; this helps prevent accidental disclosure and is not a compliance certification.
 
 These are the pages on biorouter.ucsf.edu that explain Biorouter. The documentation is one page, docs.html; the name after the # opens one of its sections.
 
@@ -27,7 +27,7 @@ These are the pages on biorouter.ucsf.edu that explain Biorouter. The documentat
 - [The desktop app](https://biorouter.ucsf.edu/docs.html#app): chat with a model, watch the agent work and read what it makes
 - [Command line](https://biorouter.ucsf.edu/docs.html#cli): the biorouter command runs the same agent as the desktop app, from a terminal
 - [Models and providers](https://biorouter.ucsf.edu/docs.html#providers): local models, models your institution hosts, and public cloud models
-- [Private and public](https://biorouter.ucsf.edu/docs.html#privacy): how a chat that used a private model or private data stays away from models hosted outside your institution
+- [Private and public](https://biorouter.ucsf.edu/docs.html#privacy): how a chat that used a private model or private data is kept off public models, and what that does not protect
 - [Security](https://biorouter.ucsf.edu/docs.html#vaulting): where credentials are kept, which files Biorouter refuses to read, and how much the agent may do without asking
 - [Extensions and skills](https://biorouter.ucsf.edu/docs.html#extensions): tools and written methods for the agent, installed from BAAM
 - [Workflows and scheduling](https://biorouter.ucsf.edu/docs.html#workflows): one file that starts a chat with the same instructions and tools every time, to share or to run on a schedule
