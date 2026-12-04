@@ -288,8 +288,11 @@ impl Agent {
 
     /// Whether the ordinary card for this `install_extension` call may be
     /// skipped: the person allowed retries of an archive for the same registry
-    /// entry and operation in this chat incarnation. The extension then checks
-    /// the whole binding and the archive itself, and asks again on any change.
+    /// entry and operation in this chat incarnation. When it may, the call is
+    /// admitted for one attempt on this turn, and that admission is the only
+    /// thing that lets the extension skip its own card under the grant. The
+    /// extension then checks the whole binding and the archive itself, and
+    /// asks again on any change.
     pub(super) async fn reuse_install_retry_approval(
         &self,
         session: &Session,
@@ -297,11 +300,12 @@ impl Agent {
         call: &super::install_retry_approval::InstallRetryCall,
         cancellation: Option<&CancellationToken>,
     ) -> SessionApproval {
-        if !may_hold_session_approvals(session)
-            || cancellation.is_none_or(CancellationToken::is_cancelled)
-        {
+        if !may_hold_session_approvals(session) {
             return SessionApproval::Ineligible;
         }
+        let Some(turn) = cancellation.filter(|turn| !turn.is_cancelled()) else {
+            return SessionApproval::Ineligible;
+        };
         let tool = SessionApprovedTool::InstallExtension;
         // As a search's grant needs the search graded `Low`, this one needs the
         // install graded this turn as the trusted extension declares it. A tool
@@ -331,7 +335,7 @@ impl Agent {
         if self
             .extension_manager
             .install_retry_approvals()
-            .has_grant_for_call(&key, call)
+            .admit(&key, call, turn)
         {
             SessionApproval::Reused
         } else {
@@ -870,6 +874,10 @@ mod tests {
             )
             .await
         );
+        // A skipped card admits exactly one attempt at that call, which the
+        // extension spends; a call that was not reused admits nothing.
+        assert!(approvals.take_admission(&key, &fixture_call()));
+        assert!(!approvals.take_admission(&key, &fixture_call()));
 
         // Not while this turn grades the install otherwise, or not at all (a
         // turn that never offered the tool).
@@ -979,8 +987,23 @@ mod tests {
             .await
         );
 
-        // Stop revokes it.
+        // Every refusal above admitted nothing; the one reuse since then
+        // admitted one attempt.
+        assert!(approvals.take_admission(&key, &fixture_call()));
+        assert!(!approvals.take_admission(&key, &fixture_call()));
+
+        // Stop revokes it, with any admission it made.
+        assert!(
+            reused(
+                chat.clone(),
+                Some(key.incarnation),
+                fixture_call(),
+                Some(live.clone())
+            )
+            .await
+        );
         agent.revoke_session_approvals(&chat.id);
+        assert!(!approvals.take_admission(&key, &fixture_call()));
         assert!(
             !reused(
                 chat.clone(),

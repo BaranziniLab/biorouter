@@ -2798,17 +2798,35 @@ impl ExtensionManagerClient {
         Some((key, manager))
     }
 
+    /// Whether the agent's tool loop let this exact call past its ordinary card
+    /// under a retry grant, behind the loop's own guards
+    /// (`Agent::reuse_install_retry_approval`). One admission covers one
+    /// attempt and is spent here, so the caller asks this once, first.
+    async fn take_loop_admission(&self, params: &InstallExtensionParams, session_id: &str) -> bool {
+        use super::install_retry_approval::InstallRetryCall;
+        match self.install_retry_context(session_id).await {
+            Some((session, manager)) => manager
+                .install_retry_approvals()
+                .take_admission(&session, &InstallRetryCall::of(params)),
+            None => false,
+        }
+    }
+
     /// Ask for an install on its proof-backed card, or reuse a retry grant.
     ///
     /// A retry of an install whose archive an earlier attempt in this chat read
     /// is pinned to those bytes, and its card may offer retries of exactly that
     /// install for the rest of the chat. Only a person's own top-level chat,
-    /// where a person can be asked, holds such a pin.
+    /// where a person can be asked, holds such a pin. A standing grant skips
+    /// the card only when `admitted`: the agent's tool loop skipped its own
+    /// ordinary card for this call, behind the guards that live there. Any
+    /// other granted call asks on the pinned card, held to the same bytes.
     async fn approve_install(
         &self,
         approved: &crate::marketplace::MarketplaceExtensionDescriptor,
         params: &InstallExtensionParams,
         session_id: &str,
+        admitted: bool,
         cancel: &CancellationToken,
     ) -> Result<Option<InstallRetry>, ExtensionManagerToolError> {
         use super::install_retry_approval::{InstallApproval, InstallRetryCall, InstallRetryScope};
@@ -2831,14 +2849,20 @@ impl ExtensionManagerClient {
             });
         let actions = crate::pending_user_action::PendingUserActions::global();
         match &retry {
-            // The person allowed retries of this exact install in this chat.
-            Some((InstallApproval::Granted { .. }, _)) if cancel.is_cancelled() => {
+            // The person allowed retries of this exact install in this chat,
+            // and the tool loop admitted this call behind its guards.
+            Some((InstallApproval::Granted { .. }, _)) if admitted && cancel.is_cancelled() => {
                 return Err(ExtensionManagerToolError::OperationFailed {
                     message: "The extension change was cancelled; nothing was changed".to_owned(),
                 });
             }
-            Some((InstallApproval::Granted { .. }, _)) => {}
-            Some((InstallApproval::Pinned { sha256 }, retry)) => {
+            Some((InstallApproval::Granted { .. }, _)) if admitted => {}
+            // A pinned retry, or a granted one the loop did not admit: the
+            // pinned card, and only the pinned bytes.
+            Some((
+                InstallApproval::Pinned { sha256 } | InstallApproval::Granted { sha256 },
+                retry,
+            )) => {
                 let approvals = retry.manager.install_retry_approvals();
                 let token = uuid::Uuid::new_v4();
                 let offered = approvals.offer(token, &retry.ticket, cancel);
@@ -2900,12 +2924,16 @@ impl ExtensionManagerClient {
         let params: InstallExtensionParams =
             serde_json::from_value(serde_json::Value::Object(arguments))?;
 
+        // Spent before anything else, so the tool loop's admission ends with
+        // this attempt whatever happens next.
+        let admitted = self.take_loop_admission(&params, &session_id).await;
+
         // This preflight deliberately ignores the diagnostic master switch.
         // Public model capability never authorizes a private marketplace entry.
         let approved = trusted_marketplace_extension(&params.registry_id, cap.tier()).await?;
 
         let retry = self
-            .approve_install(&approved, &params, &session_id, &cancel)
+            .approve_install(&approved, &params, &session_id, admitted, &cancel)
             .await?;
 
         // Approval binds the exact daemon-owned descriptor, not merely its id.
@@ -7747,7 +7775,7 @@ mod proof_gated_roster_tests {
 mod install_retry_wiring_tests {
     use super::*;
     use crate::agents::agent::ToolStreamItem;
-    use crate::agents::install_retry_approval::fixture_descriptor;
+    use crate::agents::install_retry_approval::{fixture_descriptor, InstallRetryCall};
     use crate::agents::session_confirmation::INSTALL_EXTENSION_TOOL;
     use crate::agents::{Agent, AgentConfig, ConfirmationOutcome};
     use crate::config::{permission::PermissionManager, BioRouterMode};
@@ -7967,14 +7995,15 @@ mod install_retry_wiring_tests {
         let (approved, card) = tokio::join!(
             daemon
                 .client
-                .approve_install(entry, &params, session_id, &cancel),
+                .approve_install(entry, &params, session_id, false, &cancel),
             answer_card(daemon, session_id, answer)
         );
         let retry = approved.expect("an answered card lets the attempt proceed");
         (card, retry)
     }
 
-    /// An attempt the chat's grant covers: it proceeds with no card at all.
+    /// An attempt the chat's grant covers, admitted by the tool loop: it
+    /// proceeds with no card at all.
     async fn granted(
         daemon: &Daemon,
         session_id: &str,
@@ -7986,7 +8015,7 @@ mod install_retry_wiring_tests {
             Duration::from_secs(10),
             daemon
                 .client
-                .approve_install(entry, &params, session_id, &cancel),
+                .approve_install(entry, &params, session_id, true, &cancel),
         )
         .await
         .expect("a granted retry shows no card")
@@ -8069,6 +8098,14 @@ mod install_retry_wiring_tests {
             Some(FIRST)
         );
 
+        // Granted, but not admitted by the tool loop: the pinned card again,
+        // and still only the pinned bytes. The grant stands.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        assert_eq!(card.pinned.as_deref(), Some(FIRST));
+        assert_eq!(card.prompt, None);
+        assert_eq!(retry.expect("held").ticket.pinned(), Some(FIRST));
+        granted(&daemon, &chat, &entry).await;
+
         // The grant covers nothing else: the other operation, another entry,
         // and another chat of the same agent each get the ordinary card.
         for (session, unrelated, attach) in [
@@ -8086,7 +8123,7 @@ mod install_retry_wiring_tests {
         cancel.cancel();
         assert!(daemon
             .client
-            .approve_install(&entry, &params(&entry, true), &chat, &cancel)
+            .approve_install(&entry, &params(&entry, true), &chat, true, &cancel)
             .await
             .is_err());
         assert!(install_card(&chat).is_none());
@@ -8174,7 +8211,7 @@ mod install_retry_wiring_tests {
             Duration::from_secs(10),
             daemon
                 .client
-                .approve_install(&entry, &params(&entry, true), &chat, &cancel),
+                .approve_install(&entry, &params(&entry, true), &chat, true, &cancel),
         )
         .await
         .expect("a granted retry shows no card")
@@ -8303,7 +8340,7 @@ mod install_retry_wiring_tests {
         let (stopped, ()) = tokio::join!(
             daemon
                 .client
-                .approve_install(&entry, &asked, &chat, &cancel),
+                .approve_install(&entry, &asked, &chat, false, &cancel),
             async {
                 let card = parked_card(&chat).await;
                 let token = card.offer.expect("the pinned card offers the grant");
@@ -8451,7 +8488,8 @@ mod install_retry_wiring_tests {
 
         /// One `install_extension` call, as the chat's model makes it, through
         /// the real handler. With `answer`, the person answers the card the
-        /// call parks; with none, the call must finish without parking one.
+        /// call parks. With none, the tool loop admitted the call under the
+        /// chat's grant, and it must finish without parking a card.
         async fn call(
             &self,
             answer: Option<Answer>,
@@ -8484,7 +8522,46 @@ mod install_retry_wiring_tests {
                 .await
         }
 
-        /// [`Self::call`], on a turn the test may stop.
+        /// What the agent's tool loop does when it skips its ordinary card for
+        /// this call under a grant (`Agent::reuse_install_retry_approval`):
+        /// admit one attempt on `turn`. `false` when no grant stands.
+        async fn admit_on(&self, turn: &CancellationToken) -> bool {
+            let (session, manager) = self
+                .daemon
+                .client
+                .install_retry_context(&self.chat)
+                .await
+                .expect("a person's own chat holds its retries");
+            manager
+                .install_retry_approvals()
+                .admit(&session, &self.retry_call(), turn)
+        }
+
+        /// Spend an admission the tool loop left for this call, as the
+        /// handler does first. `false` when none stands.
+        async fn take_admission(&self) -> bool {
+            self.daemon
+                .client
+                .take_loop_admission(
+                    &InstallExtensionParams {
+                        registry_id: self.entry.registry_id.clone(),
+                        enable: false,
+                    },
+                    &self.chat,
+                )
+                .await
+        }
+
+        /// This row's call, as the handler reads its arguments.
+        fn retry_call(&self) -> InstallRetryCall {
+            InstallRetryCall::of(&InstallExtensionParams {
+                registry_id: self.entry.registry_id.clone(),
+                enable: false,
+            })
+        }
+
+        /// [`Self::call`], on a turn the test may stop. A call with no answer
+        /// is one the tool loop admitted under the chat's grant.
         async fn call_on(
             &self,
             answer: Option<Answer>,
@@ -8493,6 +8570,12 @@ mod install_retry_wiring_tests {
             Option<Card>,
             Result<Vec<Content>, ExtensionManagerToolError>,
         ) {
+            if answer.is_none() {
+                assert!(
+                    self.admit_on(&turn).await,
+                    "the tool loop admits only a granted call"
+                );
+            }
             let call = self.run(turn);
             match answer {
                 Some(answer) => {
@@ -8995,11 +9078,15 @@ mod install_retry_wiring_tests {
         let mut subagent = session.clone();
         subagent.session_type = SessionType::SubAgent;
         asks_in_the_tool_loop(&installs, &subagent, incarnation, plain_ask).await;
+        // The loop admitted none of those calls, so none can skip the
+        // extension's card either.
+        assert!(!installs.take_admission().await);
 
         // The granted retry: no card in the loop or in the extension, and the
-        // pinned bytes installed.
+        // pinned bytes installed. No admission is left behind.
         let looped = through_the_tool_loop(&installs, &session, incarnation, plain_ask).await;
         assert_eq!(looped.cards, 0);
+        assert!(!installs.take_admission().await);
         let result = looped.result.expect("the granted retry was dispatched");
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let report = result

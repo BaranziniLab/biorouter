@@ -15,14 +15,23 @@
 //!    card, and only that one, offers "Allow for this session". A person's
 //!    proven answer there allows later retries of exactly that binding.
 //! 4. A retry under the grant shows no card and still installs only the pinned
-//!    bytes.
+//!    bytes, but only when the agent's tool loop let that call past its
+//!    ordinary card. The loop's skip (`Agent::reuse_install_retry_approval`)
+//!    is the one place that checks a managed ask, an always-confirm rule, a
+//!    security finding, a delegated or subagent chat and the tool's grade, and
+//!    the one place that admits a call ([`InstallRetryApprovals::admit`]). The
+//!    extension spends one admission per attempt and honours the grant only
+//!    with one. A call that reaches it any other way (the coding-agent bridge,
+//!    a script, or the loop's Auto-mode path, which shows no ordinary card)
+//!    holds none, so it asks on the pinned card. `POST /agent/call_tool` runs
+//!    a tool with no person to ask, where a chat holds no grant at all.
 //!
 //! The grant ends with success, a cancelled credential card or a changed
 //! archive, and with Stop, the chat's deletion or a restart: it is held in
 //! memory only and never written to the permission store. A changed entry,
-//! destination or local installation is another binding, which asks afresh. It
-//! never lifts a managed deny, an always-confirm rule or a privacy gate: those
-//! decide before the install runs, and the attach is still gated as before.
+//! destination or local installation is another binding, which asks afresh.
+//! It never lifts a deny, a privacy gate or the attach's own gate, and it
+//! lifts the extension's card only behind the loop's guards above.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -47,6 +56,10 @@ use super::session_confirmation::{
 
 /// The most pinned installs one chat keeps. Dropping one only means asking again.
 const PINS_PER_CHAT: usize = 16;
+
+/// The most unspent tool-loop admissions one chat keeps. Dropping one only
+/// means that attempt asks on the pinned card.
+const ADMISSIONS_PER_CHAT: usize = 16;
 
 /// An `install_extension` call, read by the same parser the extension uses: the
 /// registry id as asked, and whether to attach to this chat.
@@ -247,10 +260,33 @@ struct Pin {
     granted: bool,
 }
 
+/// One call the agent's tool loop let past its ordinary card under a grant,
+/// for one attempt, while the turn that admitted it is live.
+#[derive(Debug)]
+struct Admission {
+    call: InstallRetryCall,
+    turn: CancellationToken,
+}
+
 #[derive(Debug, Default)]
 struct ChatPins {
     incarnation: i64,
     pins: Vec<Pin>,
+    admissions: Vec<Admission>,
+}
+
+impl ChatPins {
+    fn grants(&self, call: &InstallRetryCall) -> bool {
+        self.pins
+            .iter()
+            .any(|pin| pin.granted && pin.scope.requested == *call)
+    }
+
+    /// Spend nothing a grant no longer stands behind: an admission for `call`
+    /// ends with its grant.
+    fn end_admissions(&mut self, call: &InstallRetryCall) {
+        self.admissions.retain(|admission| admission.call != *call);
+    }
 }
 
 struct Offer {
@@ -295,11 +331,13 @@ impl State {
         if chat.incarnation != session.incarnation {
             chat.incarnation = session.incarnation;
             chat.pins.clear();
+            chat.admissions.clear();
         }
         if let Some(pin) = chat.pins.iter_mut().find(|pin| pin.scope == *scope) {
             if !pin.sha256.eq_ignore_ascii_case(sha256) {
                 pin.sha256 = sha256.to_owned();
                 pin.granted = false;
+                chat.end_admissions(&scope.requested);
             }
             return;
         }
@@ -317,6 +355,9 @@ impl State {
         if let Some(chat) = self.chats.get_mut(&session.id) {
             if chat.incarnation == session.incarnation {
                 chat.pins.retain(|pin| pin.scope != *scope);
+                if !chat.grants(&scope.requested) {
+                    chat.end_admissions(&scope.requested);
+                }
             }
         }
     }
@@ -477,20 +518,79 @@ impl InstallRetryApprovals {
         }
     }
 
-    /// Whether the ordinary card for `call` may be skipped: a retry grant for
-    /// the same registry id and operation stands in this chat incarnation. The
-    /// extension then checks the whole binding and asks again on any change.
+    /// Whether a retry grant for the same registry id and operation stands in
+    /// this chat incarnation.
+    #[cfg(test)]
     pub(super) fn has_grant_for_call(&self, session: &SessionKey, call: &InstallRetryCall) -> bool {
         let Ok(state) = self.state.lock() else {
             return false;
         };
-        state.chats.get(&session.id).is_some_and(|chat| {
-            chat.incarnation == session.incarnation
-                && chat
-                    .pins
-                    .iter()
-                    .any(|pin| pin.granted && pin.scope.requested == *call)
-        })
+        state
+            .chats
+            .get(&session.id)
+            .is_some_and(|chat| chat.incarnation == session.incarnation && chat.grants(call))
+    }
+
+    /// The agent's tool loop skips the ordinary card for `call` on `turn`: when
+    /// a retry grant for the same registry id and operation stands in this chat
+    /// incarnation, admit one attempt at it and say so. Only the loop's skip,
+    /// behind its own guards, calls this. The extension then spends the
+    /// admission, checks the whole binding and the archive itself, and asks
+    /// again on any change.
+    pub(super) fn admit(
+        &self,
+        session: &SessionKey,
+        call: &InstallRetryCall,
+        turn: &CancellationToken,
+    ) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        let Some(chat) = state.chats.get_mut(&session.id) else {
+            return false;
+        };
+        if chat.incarnation != session.incarnation || turn.is_cancelled() || !chat.grants(call) {
+            return false;
+        }
+        chat.admissions
+            .retain(|admission| !admission.turn.is_cancelled());
+        if chat.admissions.len() >= ADMISSIONS_PER_CHAT {
+            chat.admissions.remove(0);
+        }
+        chat.admissions.push(Admission {
+            call: call.clone(),
+            turn: turn.clone(),
+        });
+        true
+    }
+
+    /// Spend one tool-loop admission for `call` in this chat incarnation, if
+    /// one stands and its turn is live. The extension asks this once per
+    /// attempt, before anything else, so an admission ends with the attempt it
+    /// was made for.
+    pub(super) fn take_admission(&self, session: &SessionKey, call: &InstallRetryCall) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        let Some(chat) = state.chats.get_mut(&session.id) else {
+            return false;
+        };
+        if chat.incarnation != session.incarnation {
+            return false;
+        }
+        chat.admissions
+            .retain(|admission| !admission.turn.is_cancelled());
+        match chat
+            .admissions
+            .iter()
+            .position(|admission| admission.call == *call)
+        {
+            Some(index) => {
+                chat.admissions.remove(index);
+                true
+            }
+            None => false,
+        }
     }
 
     /// End every pin, grant and offer of `session_id`: Stop, deletion or the
@@ -906,6 +1006,112 @@ mod tests {
             approvals.plan(&session, scope.clone()).0,
             InstallApproval::Fresh
         );
+    }
+
+    /// The tool loop admits an attempt only behind a standing grant for the
+    /// same call, in the same chat incarnation, on a live turn, and the
+    /// extension spends each admission once. An admission ends with its turn,
+    /// its grant, Stop or a new incarnation of the chat, and a chat keeps a
+    /// bounded number of them.
+    #[tokio::test]
+    async fn an_admission_covers_one_attempt_behind_a_standing_grant() {
+        let destination = tempfile::tempdir().unwrap();
+        let scope = scope_at(destination.path());
+        let session = key("admission-chat", 4);
+        let approvals = InstallRetryApprovals::default();
+        let actions = Arc::new(PendingUserActions::default());
+        let turn = CancellationToken::new();
+        let grant = || {
+            let (token, _parked) = pinned_offer(&approvals, &actions, &session, &scope, &turn);
+            assert!(
+                !approvals.admit(&session, &call(true), &turn),
+                "a pin alone"
+            );
+            assert_eq!(
+                approvals.approve_offer(
+                    &actions,
+                    &session,
+                    &token,
+                    DecisionAuthority::for_test_proven()
+                ),
+                Some(ConfirmationOutcome::Delivered)
+            );
+        };
+
+        // No grant, no admission.
+        assert!(!approvals.admit(&session, &call(true), &turn));
+        grant();
+
+        // Never for the other operation, another incarnation or a stopped turn.
+        assert!(!approvals.admit(&session, &call(false), &turn));
+        assert!(!approvals.admit(&key("admission-chat", 5), &call(true), &turn));
+        let stopped = CancellationToken::new();
+        stopped.cancel();
+        assert!(!approvals.admit(&session, &call(true), &stopped));
+        assert!(!approvals.take_admission(&session, &call(true)));
+
+        // One admission is one attempt, at that call in that chat incarnation.
+        assert!(approvals.admit(&session, &call(true), &turn));
+        assert!(!approvals.take_admission(&session, &call(false)));
+        assert!(!approvals.take_admission(&key("admission-chat", 5), &call(true)));
+        assert!(!approvals.take_admission(&key("another-chat", 4), &call(true)));
+        assert!(approvals.take_admission(&session, &call(true)));
+        assert!(!approvals.take_admission(&session, &call(true)));
+        // Two admitted calls are two attempts.
+        assert!(approvals.admit(&session, &call(true), &turn));
+        assert!(approvals.admit(&session, &call(true), &turn));
+        assert!(approvals.take_admission(&session, &call(true)));
+        assert!(approvals.take_admission(&session, &call(true)));
+        assert!(!approvals.take_admission(&session, &call(true)));
+
+        // It ends with its turn.
+        let ended = CancellationToken::new();
+        assert!(approvals.admit(&session, &call(true), &ended));
+        ended.cancel();
+        assert!(!approvals.take_admission(&session, &call(true)));
+
+        // With its grant: success ends both.
+        assert!(approvals.admit(&session, &call(true), &turn));
+        let (granted, ticket) = approvals.plan(&session, scope.clone());
+        assert_eq!(
+            granted,
+            InstallApproval::Granted {
+                sha256: FIRST.into()
+            }
+        );
+        approvals.settle(
+            &ticket,
+            &report(InstallState::Installed, Some(FIRST)),
+            false,
+        );
+        assert!(!approvals.take_admission(&session, &call(true)));
+
+        // With Stop.
+        grant();
+        assert!(approvals.admit(&session, &call(true), &turn));
+        approvals.revoke(&session.id);
+        assert!(!approvals.take_admission(&session, &call(true)));
+
+        // With a new incarnation of the chat.
+        grant();
+        assert!(approvals.admit(&session, &call(true), &turn));
+        let reissued = key("admission-chat", 5);
+        let (_, ticket) = approvals.plan(&reissued, scope.clone());
+        approvals.settle(&ticket, &failed(Some(FIRST)), false);
+        assert!(!approvals.take_admission(&session, &call(true)));
+        assert!(!approvals.take_admission(&reissued, &call(true)));
+
+        // Bounded: past the limit, the oldest goes first.
+        approvals.revoke(&session.id);
+        grant();
+        for _ in 0..ADMISSIONS_PER_CHAT + 2 {
+            assert!(approvals.admit(&session, &call(true), &turn));
+        }
+        let mut spent = 0;
+        while approvals.take_admission(&session, &call(true)) {
+            spent += 1;
+        }
+        assert_eq!(spent, ADMISSIONS_PER_CHAT);
     }
 
     #[tokio::test]
