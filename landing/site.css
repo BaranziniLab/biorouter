@@ -285,6 +285,10 @@ code, kbd, pre, samp { font-family: var(--mono); }
   .nav a { font-size: var(--fs-h3); padding: 14px 0; color: var(--ink); }
   .nav a[aria-current="page"]::after { display: none; }
   .nav a[aria-current="page"] { color: var(--coral); }
+  /* With scripts off, the menu is written out under the brand. The `js` class
+     that turns this off is set by one line in every page's head, before the
+     first paint: set from site.js at the end of the body, it came after a paint
+     of this taller header, and the page jumped up under it as it loaded. */
   html:not(.js) .site-header { position: static; }
   html:not(.js) .site-header .wrap { height: auto; padding-top: 16px; flex-wrap: wrap; }
   html:not(.js) .menu-btn, html:not(.js) .header-slack { display: none; }
@@ -468,12 +472,17 @@ table.plain tr > :last-child { padding-right: 0; }
 }
 
 /* ── Reveal on scroll ───────────────────────────────────── */
-.js .reveal { opacity: 0; transform: translateY(8px); transition: opacity var(--dur-slow) var(--ease), transform var(--dur-slow) var(--ease); }
-.js .reveal.visible { opacity: 1; transform: none; }
+/* site.js marks what is already on screen as shown, then sets .reveals, so only
+   what is still below the fold waits for its fade. The first screen is never
+   hidden: keyed on .js, which the head sets before the first paint, the hero
+   would start invisible and fade in only once every script had run, and the
+   largest paint would wait for the end of that fade. */
+.reveals .reveal { opacity: 0; transform: translateY(8px); transition: opacity var(--dur-slow) var(--ease), transform var(--dur-slow) var(--ease); }
+.reveals .reveal.visible { opacity: 1; transform: none; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .js .reveal { opacity: 1; transform: none; transition: none; }
+  .reveals .reveal { opacity: 1; transform: none; transition: none; }
 }
 
 /* ── Community (Slack) band, shared by pages ───────────────── */

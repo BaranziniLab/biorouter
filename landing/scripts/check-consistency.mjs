@@ -302,7 +302,9 @@ for (const ext of bundled) {
 includes(docs, '--schedule-id review-weekly', 'scheduler docs should use named schedule ID argument');
 includes(docs, '--workflow-source ./review.yaml', 'scheduler docs should show workflow source argument');
 includes(docs, "history.replaceState(null, '', '#' + name)", 'docs navigation should keep URL hash in sync');
-const baamBeforeScript = baam.split('<script>')[0];
+// The cards before the body's first inline script. The head has one too (the line
+// that sets the `js` class before the first paint), so the count starts at <body>.
+const baamBeforeScript = baam.slice(baam.indexOf('<body')).split('<script>')[0];
 check(registry.extensions.length === (baamBeforeScript.match(/<div[^>]*class="ext-card(?:\s|")/g) || []).length, 'registry extension count should match BAAM fallback cards');
 
 // ---- Every animation a page shows is loaded on that page -------------------

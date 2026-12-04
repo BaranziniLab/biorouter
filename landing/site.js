@@ -4,6 +4,8 @@
    are on screen. No dependencies. */
 (function () {
   'use strict';
+  // Every page's head sets this class before the first paint, because a layout
+  // that changes when it lands moves the page. This line covers a page without it.
   document.documentElement.classList.add('js');
 
   var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -71,7 +73,8 @@
       });
     }
 
-    // Reveal on scroll
+    // Reveal on scroll. What is on screen now was painted visible and stays so;
+    // the rest fades in as it scrolls into view, once .reveals turns the fade on.
     var reveals = document.querySelectorAll('.reveal');
     if (reduced || !('IntersectionObserver' in window)) {
       reveals.forEach(function (el) { el.classList.add('visible'); });
@@ -79,7 +82,11 @@
       var rio = new IntersectionObserver(function (entries) {
         entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('visible'); rio.unobserve(e.target); } });
       }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
-      reveals.forEach(function (el) { rio.observe(el); });
+      reveals.forEach(function (el) {
+        if (el.getBoundingClientRect().top < window.innerHeight) el.classList.add('visible');
+        else rio.observe(el);
+      });
+      document.documentElement.classList.add('reveals');
     }
 
     // Copy buttons: <button class="copy-btn" data-copy="#id or literal">

@@ -66,7 +66,7 @@ GitHub: https://github.com/BaranziniLab/biorouter
 ### Hero
 - Eyebrow: "Baranzini Lab · UCSF"
 - Headline: "The AI-native biomedical research environment."
-- Lede: Biorouter combines local, institutional and commercial models in one place; private data stays private, inside your institution, and shared workflows carry the method, never the data
+- Lede: Biorouter is free and open source, and anyone can use it; it works with local, institutional and commercial models in one place; private data stays private, inside your institution, and shared workflows carry the method, never the data
 - Download button, which names the visitor's platform (`home.js`), and "Read the docs"
 - Meta line: "Free and open source · macOS, Windows, Linux · v1.94.7", the version refreshed from GitHub releases
 - "New" line: the headline of the newest row in the About page's Updates list, read by `home.js`, linking to that list. Its fallback text names no version ("Latest Biorouter updates"), because `scripts/release.sh landing` replaces every copy of the old version in `index.html`

@@ -13,6 +13,10 @@
 .hero-news .arrow { color: var(--coral); }
 /* An optional second phrase from the update's data-hero-note, one step quieter. */
 .hero-news .sep, .hero-news .note { color: var(--muted); }
+/* On a phone the newest headline takes two lines. home.js writes it over the
+   one-line fallback after the page has painted, so the line keeps room for two
+   from the start and the art under it does not move down. */
+@media (max-width: 560px) { .hero-news { min-height: calc(var(--lh-sm) * 2); } }
 .hero-art { margin: 48px 0 0; }
 .art-hub { width: 100%; height: clamp(360px, 46vw, 470px); }
 @media (max-width: 760px) {

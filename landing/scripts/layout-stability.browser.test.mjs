@@ -25,6 +25,11 @@
 //      tiles no text is cut except by an ellipsis, no line is cut in half where nothing fades it,
 //      and the two tool rows (the desktop app's and Jupyter AI's) are one line each.
 //
+//   4. A page does not move as it loads. The header and the docs columns change with the `js`
+//      class on <html>, which every head now sets before the first paint (site.js set it after
+//      one, and Lighthouse measured CLS 0.42 on a phone, 1.4 on docs.html). site.js is held back
+//      so the first paint comes before it; with scripts off the written-out layout still shows.
+//
 // Playwright is resolved out of ui/desktop/node_modules, as the other browser tests here do.
 // LANDING_ROOT points the test at another copy of the site, which is how it was shown red
 // against the stylesheets from before the fix.
@@ -32,7 +37,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -471,4 +476,107 @@ if (!existsSync(PLAYWRIGHT)) {
       await close();
     });
   }
+
+  /* ── 4. A page does not move as it loads ─────────────────────────────── */
+  // The header (and the docs page's columns) are laid out one way with scripts off and another
+  // with them on, keyed on the `js` class on <html>. site.js used to set that class at the end of
+  // the body, after the browser had painted the scripts-off layout, so on a phone <main> jumped
+  // up 379px as the written-out menu folded into the 64px header (Lighthouse CLS 0.424 on every
+  // page), and the docs column dropped fifteen of its sixteen pages (1.4). Every head now sets the
+  // class before the first paint, and the docs column shows its first page until the page script
+  // picks one. Lighthouse blamed the shift on the web font; it is the same 0.424 with the font
+  // refused. The site's scripts are held back here so the first paint always comes before them,
+  // as on a slow network, and other hosts (the font, the GitHub API) are refused so the numbers
+  // do not depend on the network. download.html is not listed: download.js picks the installer
+  // for the visitor's system after the first paint, and the offer's height depends on it.
+
+  // Google's bound for a good page is 0.1. These pages measure 0, but for the hero's "New" line
+  // on a phone, whose arrow reflows when home.js writes the newest headline in (about 0.006).
+  const LOAD_SHIFT = 0.02;
+
+  async function loadShifts(path, width) {
+    const ctx = await browser.newContext({ viewport: { width, height: width <= 500 ? 844 : 900 } });
+    const page = await ctx.newPage();
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1[:/])/, (route) => route.abort());
+    await page.route(/\.js(\?|$)/, async (route) => {
+      await new Promise((r) => setTimeout(r, 400));
+      await route.continue();
+    });
+    await page.addInitScript(() => {
+      window.__shifts = [];
+      const name = (n) => (n && n.nodeType === 1 ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (n.classList.length ? '.' + [...n.classList].join('.') : '') : '#text');
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          if (!e.hadRecentInput) window.__shifts.push({ value: e.value, nodes: (e.sources || []).map((s) => name(s.node)) });
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+    await page.goto(`${BASE}/${path}`, { waitUntil: 'load' });
+    await page.waitForTimeout(1200);
+    const out = await page.evaluate(() => ({
+      shifts: window.__shifts,
+      firstPaint: performance.getEntriesByName('first-paint')[0]?.startTime ?? Infinity,
+      siteJs: performance.getEntriesByType('resource').find((r) => /\/site\.js$/.test(r.name))?.responseEnd ?? 0,
+      shownDocs: [...document.querySelectorAll('.doc-page')].filter((p) => getComputedStyle(p).display !== 'none').map((p) => p.id),
+    }));
+    await ctx.close();
+    return out;
+  }
+
+  // The loads below cover a few pages; this covers every page that loads site.js. The line
+  // goes before the stylesheets, since an inline script after a stylesheet waits for it to load.
+  const JS_CLASS_LINE = "<script>document.documentElement.classList.add('js');</script>";
+  test('every page that loads site.js sets the js class in its head, before its stylesheets', () => {
+    const pages = readdirSync(ROOT).filter((name) => name.endsWith('.html'));
+    const missing = [];
+    for (const name of pages) {
+      const html = readFileSync(join(ROOT, name), 'utf8');
+      if (!/<script src="\/?site\.js"><\/script>/.test(html)) continue;
+      const head = html.slice(0, html.indexOf('</head>'));
+      const at = head.indexOf(JS_CLASS_LINE);
+      const sheet = head.search(/<link rel="stylesheet"/);
+      if (at === -1 || (sheet !== -1 && sheet < at)) missing.push(name);
+    }
+    assert.ok(pages.includes('index.html') && pages.includes('docs.html'), 'the landing pages were found');
+    assert.deepEqual(missing, [], 'these pages set the js class late, or not at all');
+  });
+
+  const LOADS = [
+    ['index.html'], ['about.html'], ['faq.html'], ['local-models.html'], ['404.html'],
+    ['docs.html', 'doc-getstarted'], ['docs.html#crew', 'doc-crew'], ['docs.html#app-dictation', 'doc-app'],
+  ];
+  for (const [path, docPage] of LOADS) {
+    for (const width of [390, 1440]) {
+      test(`${path} does not move as it loads at ${width}px`, async () => {
+        const r = await loadShifts(path, width);
+        assert.ok(r.firstPaint < r.siteJs, `the first paint (${r.firstPaint}ms) must come before site.js arrives (${r.siteJs}ms), or this measures nothing`);
+        const cls = r.shifts.reduce((sum, s) => sum + s.value, 0);
+        const moved = r.shifts.map((s) => `${s.value.toFixed(3)} ${s.nodes.join(', ')}`).join('; ');
+        assert.ok(cls < LOAD_SHIFT, `layout shift ${cls.toFixed(3)} while loading: ${moved}`);
+        if (docPage) assert.deepEqual(r.shownDocs, [docPage], 'the docs show one page, the one the address names');
+      });
+    }
+  }
+
+  test('with scripts off the menu is written out and the docs show every page', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+    const page = await ctx.newPage();
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1[:/])/, (route) => route.abort());
+    await page.goto(`${BASE}/about.html`);
+    const header = await page.evaluate(() => ({
+      js: document.documentElement.classList.contains('js'),
+      position: getComputedStyle(document.querySelector('.site-header')).position,
+      links: [...document.querySelectorAll('.nav a')].filter((a) => a.getBoundingClientRect().height > 0 && getComputedStyle(a).visibility === 'visible').length,
+    }));
+    assert.equal(header.js, false);
+    assert.equal(header.position, 'static', 'the header is not sticky without the menu button');
+    assert.ok(header.links >= 6, `the menu's links are written out (${header.links} shown)`);
+    await page.goto(`${BASE}/docs.html`);
+    const docs = await page.evaluate(() => {
+      const pages = [...document.querySelectorAll('.doc-page')];
+      return { all: pages.length, shown: pages.filter((p) => getComputedStyle(p).display !== 'none').length };
+    });
+    assert.ok(docs.all > 1 && docs.shown === docs.all, `without the page script every docs page shows, one after another (${docs.shown} of ${docs.all})`);
+    await ctx.close();
+  });
 }
