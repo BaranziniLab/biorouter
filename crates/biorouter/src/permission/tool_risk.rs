@@ -218,14 +218,25 @@ impl ToolRiskRegistry {
             .unwrap_or(ToolRisk::Unknown)
     }
 
+    /// The grade for one call. For the three Web & Documents tools the grade
+    /// depends on the operation (J-P02):
+    ///
+    /// * a read keeps the tool's own grade. It is never lowered by name,
+    ///   because this sees only a name and a configured extension can reuse
+    ///   the `webdocuments` key; the bundled tools publish no annotation, so
+    ///   their reads grade [`ToolRisk::Unknown`]. A read's safety comes from
+    ///   folder admission at dispatch, not from this grade.
+    /// * every other operation is a write and grades [`ToolRisk::High`]: the
+    ///   known writes, and an operation this build does not know, a missing
+    ///   one or one of the wrong type. `Unknown` would let a person who opted
+    ///   out of confirming ungraded tools skip it.
     pub fn risk_for_call(&self, tool_name: &str, arguments: Option<&JsonObject>) -> ToolRisk {
         let Some(tool) = DocumentTool::from_prefixed_name(tool_name) else {
             return self.risk_for(tool_name);
         };
         match tool.access(arguments) {
             Some(DocumentAccess::Read) => self.risk_for(tool_name),
-            Some(DocumentAccess::Write) => ToolRisk::High,
-            None => ToolRisk::Unknown,
+            Some(DocumentAccess::Write) | None => ToolRisk::High,
         }
     }
 
