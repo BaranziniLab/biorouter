@@ -102,8 +102,10 @@ interface, test-fix and cost pull requests to the subsets.
 The owner's rule (2026-12-03): a change that touches only the website runs nothing Rust related.
 The website is `landing/` (biorouter.ucsf.edu) and `docs/website/` (the docs page's sources). A
 change is **website only** when every path it changes is under one of those two folders, at a
-folder boundary (`landing-x/` and `docs/websites/` do not count), and none of them is a website
-file the Rust build reads.
+folder boundary (`landing-x/` and `docs/websites/` do not count), none of them is a website
+file the Rust build reads, and none is a symbolic link or a submodule, before or after the
+change. The two Rust tests that walk `docs/` follow a symbolic link, so a link such as
+`docs/website/loop -> ..` would lead them anywhere, and a submodule's content is not in the diff.
 
 Some website files are inputs to the Rust build or its tests, so a change to one of them is a
 change to Rust and runs everything:
@@ -115,7 +117,7 @@ change to Rust and runs everything:
 | `landing/scripts/fixtures/baseten-catalog.json` | the live catalog tests (`providers/live_catalog.rs`, `tests/baseten_live_catalog.rs`) |
 | `landing/scripts/build-provider-catalog.mjs` | a test in `providers/live_catalog.rs` that reads its bounds |
 | `landing/marketplace-search.js` | `tests/catalog_search_mirrors.rs`, which reads its thresholds |
-| `docs/website/**/*.md` (every Markdown file under `docs/website/`, such as `README.md`) | two lib tests that walk every `.md` file under `docs/`: `every_link_to_a_serve_decision_names_a_heading_that_exists` in `crates/biorouter-server/src/routes/reply.rs`, and `no_living_doc_names_a_removed_coding_agent_timeout_constant` in `crates/biorouter/src/providers/coding_agent/mod.rs` |
+| `docs/website/**/*.md` (every Markdown file under `docs/website/`, such as `README.md`; the push filters list `docs/website/*.md` beside it) | two lib tests that walk every `.md` file under `docs/`: `every_link_to_a_serve_decision_names_a_heading_that_exists` in `crates/biorouter-server/src/routes/reply.rs`, and `no_living_doc_names_a_removed_coding_agent_timeout_constant` in `crates/biorouter/src/providers/coding_agent/mod.rs` |
 
 The pages themselves (`docs/website/pages/*.html`, `docs/website/shell.html`) and the rest of
 `landing/` stay website only: no Rust code reads them.
@@ -147,14 +149,27 @@ fixtures are all derived from them:
   spells the extension its pattern names;
 - a line in any list names something no Rust source names or walks any more;
 - the push filters of `rust.yml` and `apps-smoke.yml` are not exactly `'**'`, the website folders
-  left out, then `RUST_READS` in order;
+  left out, then `RUST_READS` in order, each pattern with `**/` followed by its form with no
+  folder there (`docs/website/*.md` after `docs/website/**/*.md`);
 - the wiring in `rust.yml` that makes the rule fail closed is missing (see below).
 
-`--check` cannot read a walk's filter, only check that the file spells the pattern's extension,
-so a walk that starts reading `.html` too must say so in `RUST_WALKS`. It also does not see a
-walk that starts at the repository root. A search on 2026-12-03 found none that reaches the
-website: the tests that start from the root walk folders such as `crates/`, `scripts/`,
-`.github/workflows/` and `ui/desktop/src/`.
+GitHub's documentation says `**/` matches no folder as well, so the `docs/website/*.md` line only
+guards against another reading of it. The script derives that line from the `RUST_READS` line
+before it, so it is written by hand nowhere else. It is not a `RUST_READS` entry, so the census
+never asks a Rust source to name it: every file it matches, the line before it matches too.
+
+The census has limits:
+
+- It reads only Rust sources (files ending in `.rs`, `build.rs` included) and `Cargo.toml` files.
+  It does not read the shell, Python or JavaScript under `scripts/`, the desktop UI build in
+  `ui/desktop/`, or the workflows, so a website file one of those reads is not held to the rule.
+- It finds a walk only where the folder's name and the call that lists files sit in the same
+  file. A walk helper defined in another file, called with the folder's name, defeats it.
+- It cannot read a walk's filter, only check that the file spells the pattern's extension, so a
+  walk that starts reading `.html` too must say so in `RUST_WALKS`.
+- It does not see a walk that starts at the repository root. A search on 2026-12-03 found none
+  that reaches the website: the tests that start from the root walk folders such as `crates/`,
+  `scripts/`, `.github/workflows/` and `ui/desktop/src/`.
 
 On a website only pull request:
 
@@ -175,8 +190,11 @@ pending forever, and every merge waits on them.
 
 On a push to `main` whose every path is website only, `rust.yml` and `apps-smoke.yml` start no
 run at all. Their `on.push.paths` lists `'**'`, leaves out `landing/**` and `docs/website/**`,
-and then puts back the files and the pattern above. A run that never starts cannot cancel an
-older `main` run either.
+and then puts back the files and the pattern above, the Markdown pattern as
+`docs/website/**/*.md` and again as `docs/website/*.md`. A run that never starts cannot cancel an
+older `main` run either. A path filter cannot see a path's mode, so a push of only a symbolic link
+under a website folder starts no run either. The pull request that brought it ran every Rust job,
+and the nightly runs them whatever the pushes did.
 
 `'**'` matches dotted paths such as `.github/` and `.cargo/` as well. That rests on GitHub's
 documentation, not on a run of ours. Its filter pattern cheat sheet defines `**` as zero or more
@@ -203,14 +221,24 @@ merge.
 `--check` holds this wiring. It reads `rust.yml` by line with the Python standard library, so the
 runner needs no YAML module, and fails unless:
 
-- `changes` exists, runs only on a pull request (`if: github.event_name == 'pull_request'`), and
-  outputs the answer of a step that runs the script;
+- `changes` exists, runs only on a pull request (`if: github.event_name == 'pull_request'`), has
+  a step with `id: decide` that runs the script and nothing else, and outputs
+  `website_only: ${{ steps.decide.outputs.website_only }}`;
 - every job but `changes`, `guards` and the gate, which is every job that builds or tests Rust,
   needs `changes`, and its `if:` joins `!cancelled()` and
   `needs.changes.outputs.website_only != 'true'` to the rest with `&&`;
 - the gate `test (ubuntu-latest)` asks `!cancelled()`, needs `changes`, `guards` and every ubuntu
-  job that builds or tests Rust on a pull request, and its step fails unless each of them
-  succeeded or was skipped;
+  job that builds or tests Rust on a pull request, and its step reads `${{ toJSON(needs) }}`,
+  tests `.value.result != "success" and .value.result != "skipped"` and has an `exit 1`, so it
+  fails unless each of them succeeded or was skipped;
+- the workflow's `env:` sets `CI_FULL_SUITE` once, to
+  `${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}`;
+  no job sets its own, in an `env:` or by an assignment such as a write to `$GITHUB_ENV`; and
+  every `env.NAME` an expression reads is a name some `env:` in the file sets, or a step writes
+  to `$GITHUB_ENV`. `website-only.sh` and `choose-os-suite.sh` read `CI_FULL_SUITE` from the
+  environment, and the ubuntu socket gate and host clippy steps read `env.CI_FULL_SUITE`, so
+  without it the `ci:full` label is ignored with no error. That `website-only.sh` itself reads it is held by its self
+  test's `ci:full` case;
 - the `pull_request` trigger has no path filter.
 
 The nightly `cross-build-nightly` and `windows-native-dictation` take the same wiring, with no
@@ -228,21 +256,32 @@ at a time:
 - in the lists: a line no Rust source names or walks any more, a copy of the script whose
   `RUST_READS` lacks the Markdown pattern the two walks need, and a `RUST_READS` line outside the
   website;
-- in the push filters: a missing line, a reordered line, no filter at all;
+- in the push filters: a missing line, a reordered line, the derived `docs/website/*.md` line
+  dropped, no filter at all;
 - in the wiring: `needs: changes` dropped from a Rust job and from a nightly one, `!cancelled()`
   dropped from a Rust job's `if:`, the website test written another way or put inside an `||`, a
   Rust job and `changes` each dropped from the gate's needs, the gate's `!cancelled()` and its
-  `exit 1` removed, `changes` running on every event or answering without the script, a new job
-  with none of the wiring, and a path filter on `pull_request`.
+  `exit 1` removed, its `${{ toJSON(needs) }}` replaced by an empty object, its result test
+  weakened to failures only (so a cancelled job would pass), `changes` running on every event,
+  answering without the script, running it in a step not named `decide` or outputting another
+  step's answer, a new job with none of the wiring, and a path filter on `pull_request`;
+- in `CI_FULL_SUITE`: renamed in the workflow's `env:`, its `ci:full` half dropped, set again by
+  the `changes` job, and read by the steps under another name.
 
 `--check` must fail on each, with the matching message, and pass on the unseeded copy. A seeded
 edit that changes nothing fails the self test too, so no case can pass by proving nothing.
 
 The script answers `false` for any event but a pull request, a pull request labelled `ci:full`,
-a base commit it cannot resolve, a diff it cannot read, an empty diff, and a path git has to
-quote (a byte outside printable ASCII, a double quote or a backslash; a space is not quoted). It
-diffs with `--no-renames`, so a file moved from `crates/` into `landing/` lists its old path too.
-Its self test, in `guards`, holds each of these rules.
+a base commit it cannot resolve, a diff it cannot read, an empty diff, a line of the diff it
+cannot parse, a path git has to quote (a byte outside printable ASCII, a double quote or a
+backslash; a space is not quoted), and a symbolic link or a submodule anywhere in the change.
+It reads the diff with `git diff --raw --no-renames`: `--no-renames`, so a file moved from
+`crates/` into `landing/` lists its old path too, and `--raw`, so it sees each path's mode before
+and after the change. Mode `120000` (a symbolic link) or `160000` (a submodule) on either side
+makes the path code, with a reason line in the log. Its self test, in `guards`, holds each of
+these rules. For the modes it adds a symbolic link under `docs/website/` and under `landing/`, a
+submodule under `landing/`, changes a website file into a symbolic link and a symbolic link into
+a file, and each must answer `false`, while a plain website edit still answers `true`.
 
 The `ci:full` label works as it does on any pull request: label, then push, and every Rust job
 runs.
