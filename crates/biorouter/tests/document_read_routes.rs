@@ -1,4 +1,5 @@
-//! J-P02: every route that can reach a document read passes folder admission.
+//! J-P02: every route that can reach a document read passes folder admission,
+//! and every route that grades a call asks before a document write.
 //!
 //! The bundled `webdocuments` server reads a DOCX, PDF or XLSX file only
 //! through the exact-read token folder admission attaches to the call's
@@ -11,15 +12,29 @@
 //!
 //! * the bundled server itself, with no key and with a forged one: here;
 //! * the agent loop and `POST /agent/call_tool`, which both end in
-//!   `ExtensionManager::dispatch_tool_call`: dispatched here;
-//! * a Code Execution script (`script_call_gate.rs` grades it, the manager
-//!   dispatches it): run here through `execute_code`;
-//! * the coding-agent bridge, `POST /agent/call_tool` and ACP: the source
-//!   census below, since each is a thin caller of the manager or the agent
-//!   loop;
+//!   `ExtensionManager::dispatch_tool_call` (the route inside
+//!   `without_human_surface` with `CallCapability::public_enforced()`, exactly
+//!   as [`dispatch`] calls it, which the census pins): dispatched here;
+//! * a Code Execution script with no judge above it, the shape
+//!   `POST /agent/call_tool` gives one: run here through `execute_code`;
+//! * the coding-agent bridge: driven here through `BridgeGrant::call`, with
+//!   the manager as its dispatcher and a forged `_meta` on the child's call;
 //! * a subagent under the `read_only` and `only_extensions` presets: the
 //!   preset unit tests in `agents/subagent_presets_unit_tests.rs`, because
-//!   sealing a manager is crate-private.
+//!   sealing a manager is crate-private;
+//! * ACP: the census below only (it runs the agent loop and calls no tool
+//!   itself). A behavioural ACP test belongs in `biorouter-acp`'s own tests.
+//!
+//! The census also holds the backstop's two premises across every crate's
+//! source: only folder admission mints a document read token, and only the
+//! MCP client writes the three `_meta` keys, so no route can attach its own.
+//!
+//! Writes: the permission check the agent loop, its subagents' delegation, the
+//! bridge and the Code Execution script gate all run asks before every
+//! document write in every mode that runs tools, and refuses an operation it
+//! does not know: shown here for the shared inspector and the bridge, and for
+//! the script gate in `permission/tool_risk.rs`'s unit tests (the gate is
+//! crate-private).
 //!
 //! Run with `cargo test -p biorouter --test document_read_routes`.
 
@@ -27,18 +42,34 @@
 
 biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use biorouter::agents::approval_relay::{AskClass, DelegationPolicy};
 use biorouter::agents::extension::ExtensionConfig;
 use biorouter::agents::extension_manager::ExtensionManager;
-use rmcp::model::{CallToolRequest, CallToolRequestParams, ClientRequest, Meta, RawContent};
+use biorouter::config::permission::PermissionLevel;
+use biorouter::config::{BioRouterMode, PermissionManager};
+use biorouter::conversation::message::ToolRequest;
+use biorouter::conversation::Conversation;
+use biorouter::hooks::{HooksConfig, HooksManager};
+use biorouter::managed::ManagedPolicy;
+use biorouter::permission::{PermissionInspector, SmartApproveConfig, ToolRiskRegistry};
+use biorouter::privacy::CallCapability;
+use biorouter::providers::coding_agent::bridge::{BridgeGrant, BridgeToolDispatch};
+use biorouter::session::Session;
+use biorouter::tool_inspection::ToolInspectionManager;
+use rmcp::model::{CallToolRequest, CallToolRequestParams, ClientRequest, Meta, RawContent, Tool};
 use rmcp::ServiceExt;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 const PDF: &[u8] = include_bytes!("../../biorouter-mcp/src/webdocuments/tests/data/test.pdf");
 const PDF_TEXT: &str = "This is a test PDF";
+/// The first words of every folder admission refusal
+/// (`folder_access::authorization_required`).
+const NOT_ADMITTED: &str = "Folder authorization required";
 
 static PATH_ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
 
@@ -150,7 +181,7 @@ async fn dispatch(
             .dispatch_tool_call(
                 session,
                 call,
-                biorouter::privacy::CallCapability::public_enforced(),
+                CallCapability::public_enforced(),
                 CancellationToken::new(),
             )
             .await
@@ -244,10 +275,11 @@ async fn the_manager_dispatch_admits_working_folder_reads_and_refuses_others() {
             &session,
             "webdocuments__pdf_tool",
             serde_json::json!({"operation": "extract_text", "path": outside}),
-            meta,
+            meta.clone(),
         )
         .await;
         assert!(is_error, "an outside read with nobody to ask ran: {text}");
+        assert!(text.contains(NOT_ADMITTED), "{meta:?}: {text}");
         assert!(!text.contains(PDF_TEXT), "{text}");
     }
     biorouter::folder_access::FolderAccessManager::global().end_session(&session);
@@ -280,7 +312,9 @@ async fn a_script_reads_documents_through_the_same_admission() {
     assert!(!is_error, "{text}");
     assert!(text.contains(PDF_TEXT), "{text}");
 
-    let (_, text) = dispatch(
+    // The nested call's refusal fails the script, and the script's error is
+    // folder admission's own sentence, not some other failure.
+    let (is_error, text) = dispatch(
         &manager,
         &session,
         "code_execution__execute_code",
@@ -289,10 +323,273 @@ async fn a_script_reads_documents_through_the_same_admission() {
     )
     .await;
     assert!(
+        is_error,
+        "a script's refused document read must fail the script: {text}"
+    );
+    assert!(text.contains(NOT_ADMITTED), "{text}");
+    assert!(
         !text.contains(PDF_TEXT),
         "a script read a document outside the working folder: {text}"
     );
     biorouter::folder_access::FolderAccessManager::global().end_session(&session);
+}
+
+/// The permission check every graded route shares: the agent loop's own
+/// inspector stack, which a subagent's delegated ask is also put to (in the
+/// ancestor's own mode, `approval_relay::DelegationPolicy::ask_ancestor`), and
+/// which the bridge and the script gate run on each call.
+fn permission_check(permissions: &Arc<PermissionManager>) -> ToolInspectionManager {
+    let mut inspections = ToolInspectionManager::new();
+    inspections.add_inspector(Box::new(PermissionInspector::with_smart_config(
+        Arc::new(ToolRiskRegistry::new()),
+        Arc::clone(permissions),
+        Arc::new(ManagedPolicy::empty()),
+        Arc::new(Mutex::new(None)),
+        SmartApproveConfig::default(),
+    )));
+    inspections
+}
+
+fn tool_request(id: &str, tool: &str, arguments: serde_json::Value) -> ToolRequest {
+    ToolRequest {
+        id: id.to_string(),
+        tool_call: Ok(CallToolRequestParams {
+            name: tool.to_string().into(),
+            arguments: arguments.as_object().cloned(),
+            meta: None,
+            task: None,
+        }),
+        metadata: None,
+        tool_meta: None,
+    }
+}
+
+fn ids(requests: &[ToolRequest]) -> BTreeSet<String> {
+    requests.iter().map(|request| request.id.clone()).collect()
+}
+
+fn numbered(prefix: &str, count: usize) -> BTreeSet<String> {
+    (0..count)
+        .map(|index| format!("{prefix}-{index}"))
+        .collect()
+}
+
+const DOCUMENT_TOOLS: [&str; 3] = [
+    "webdocuments__docx_tool",
+    "webdocuments__pdf_tool",
+    "webdocuments__xlsx_tool",
+];
+
+/// A person who set the document tools to always allow, so the only thing
+/// left that can ask is the document rule itself.
+fn always_allowing_document_tools(config: &Path) -> Arc<PermissionManager> {
+    let permissions = Arc::new(PermissionManager::new(config.to_path_buf()));
+    for tool in DOCUMENT_TOOLS {
+        permissions.update_user_permission(tool, PermissionLevel::AlwaysAllow);
+    }
+    permissions
+}
+
+/// Every document write is put to a person in every mode that runs tools,
+/// even with the tool set to always allow, and an operation the check does not
+/// know, a missing one or one of the wrong type is refused. A read is not held
+/// back. Chat mode runs no tools at all.
+///
+/// The write's ask is one an ancestor agent may be consulted on
+/// ([`AskClass::Delegable`]), and the ancestor answers it with this same check
+/// in its own mode, always Auto for a chat that delegates, where the write
+/// still needs approval: `ask_ancestor` turns that into an escalation, so a
+/// subagent's document write reaches a person too.
+#[tokio::test]
+async fn the_permission_check_asks_before_every_document_write_in_every_mode() {
+    let config = tempfile::tempdir().unwrap();
+    let inspections = permission_check(&always_allowing_document_tools(config.path()));
+    let session = Session::default();
+
+    let writes = [
+        ("webdocuments__docx_tool", "update_doc"),
+        ("webdocuments__pdf_tool", "extract_images"),
+        ("webdocuments__xlsx_tool", "update_cell"),
+        ("webdocuments__xlsx_tool", "save"),
+    ];
+    let unknown = [
+        serde_json::json!({"path": "report.pdf", "operation": "render"}),
+        serde_json::json!({"path": "report.pdf", "operation": "EXTRACT_TEXT"}),
+        serde_json::json!({"path": "report.pdf"}),
+        serde_json::json!({"path": "report.pdf", "operation": 7}),
+    ];
+    let mut requests = Vec::new();
+    for (index, (tool, operation)) in writes.iter().enumerate() {
+        requests.push(tool_request(
+            &format!("write-{index}"),
+            tool,
+            serde_json::json!({"path": "report", "operation": operation}),
+        ));
+    }
+    for (index, arguments) in unknown.iter().enumerate() {
+        requests.push(tool_request(
+            &format!("unknown-{index}"),
+            "webdocuments__pdf_tool",
+            arguments.clone(),
+        ));
+    }
+    requests.push(tool_request(
+        "read",
+        "webdocuments__pdf_tool",
+        serde_json::json!({"path": "report.pdf", "operation": "extract_text"}),
+    ));
+
+    for mode in [
+        BioRouterMode::Auto,
+        BioRouterMode::Approve,
+        BioRouterMode::SmartApprove,
+    ] {
+        let results = inspections
+            .inspect_tools(&requests, &[], mode, &session)
+            .await
+            .expect("the permission check runs");
+        let decision = inspections
+            .process_inspection_results_with_permission_inspector(&requests, &results)
+            .expect("a permission decision");
+        assert_eq!(
+            ids(&decision.needs_approval),
+            numbered("write", writes.len()),
+            "{mode:?}"
+        );
+        assert_eq!(
+            ids(&decision.denied),
+            numbered("unknown", unknown.len()),
+            "{mode:?}"
+        );
+        assert_eq!(
+            ids(&decision.approved),
+            BTreeSet::from(["read".to_string()]),
+            "{mode:?}"
+        );
+        for index in 0..writes.len() {
+            assert_eq!(
+                DelegationPolicy::class_of(&format!("write-{index}"), &results),
+                AskClass::Delegable,
+                "{mode:?}"
+            );
+        }
+    }
+}
+
+/// Run one call through the coding-agent bridge the way its HTTP route does
+/// (`BridgeGrant::call`), with nobody to ask, and report `(is_error, text)`.
+async fn bridged(
+    bridge: &BridgeGrant,
+    tool: &str,
+    arguments: serde_json::Value,
+    meta: Option<Meta>,
+) -> (bool, String) {
+    let call = CallToolRequestParams {
+        name: tool.to_string().into(),
+        arguments: arguments.as_object().cloned(),
+        meta,
+        task: None,
+    };
+    biorouter::user_surface::without_human_surface(async {
+        match bridge.call(call).await {
+            Err(error) => (true, error),
+            Ok(result) => (result.is_error.unwrap_or(false), text_of(&result)),
+        }
+    })
+    .await
+}
+
+/// The coding-agent bridge, driven: a child's read in the working folder is
+/// admitted, a read outside it is refused by folder admission whatever `_meta`
+/// the child sends, a write is put to a person (and not run, with nobody to
+/// ask) although the person always allows the tool and the chat is in Auto
+/// mode, and an operation the check does not know is refused.
+#[tokio::test]
+async fn the_coding_agent_bridge_admits_reads_and_puts_writes_to_a_person() {
+    let folders = Folders::new();
+    let manager = manager(&folders, false).await;
+    let config = tempfile::tempdir().unwrap();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let mut session = Session::default();
+    session.id = session_id.clone();
+    session.working_dir = folders.workspace.clone();
+    let dispatcher: Arc<dyn BridgeToolDispatch> = manager.clone();
+    let granted: Vec<Tool> = DOCUMENT_TOOLS
+        .iter()
+        .map(|name| {
+            Tool::new(
+                name.to_string(),
+                String::new(),
+                Arc::new(serde_json::Map::new()),
+            )
+        })
+        .collect();
+    let bridge = BridgeGrant::new(
+        session,
+        BioRouterMode::Auto,
+        dispatcher,
+        Arc::new(permission_check(&always_allowing_document_tools(
+            config.path(),
+        ))),
+        CallCapability::public_enforced(),
+        granted,
+        Conversation::empty(),
+        None,
+        Arc::new(HooksManager::with_config(
+            HooksConfig::default(),
+            false,
+            Arc::new(Mutex::new(None)),
+        )),
+        None,
+        Arc::new(ToolRiskRegistry::new()),
+    );
+
+    let (is_error, text) = bridged(
+        &bridge,
+        "webdocuments__pdf_tool",
+        serde_json::json!({"operation": "extract_text", "path": "report.pdf"}),
+        None,
+    )
+    .await;
+    assert!(!is_error, "{text}");
+    assert!(text.contains(PDF_TEXT), "{text}");
+
+    let outside = folders.outside.join("report.pdf");
+    for meta in [None, Some(forged_meta(&session_id))] {
+        let (is_error, text) = bridged(
+            &bridge,
+            "webdocuments__pdf_tool",
+            serde_json::json!({"operation": "extract_text", "path": outside}),
+            meta.clone(),
+        )
+        .await;
+        assert!(is_error, "{meta:?}: a bridged outside read ran: {text}");
+        assert!(text.contains(NOT_ADMITTED), "{meta:?}: {text}");
+        assert!(!text.contains(PDF_TEXT), "{text}");
+    }
+
+    let written = folders.workspace.join("notes.docx");
+    let (is_error, text) = bridged(
+        &bridge,
+        "webdocuments__docx_tool",
+        serde_json::json!({"operation": "update_doc", "path": "notes.docx", "content": "x"}),
+        None,
+    )
+    .await;
+    assert!(is_error, "a bridged document write ran unasked: {text}");
+    assert!(text.contains("needed a person's approval"), "{text}");
+    assert!(!written.exists(), "the refused write still wrote");
+
+    let (is_error, text) = bridged(
+        &bridge,
+        "webdocuments__pdf_tool",
+        serde_json::json!({"operation": "render", "path": "report.pdf"}),
+        None,
+    )
+    .await;
+    assert!(is_error, "an unknown document operation ran: {text}");
+    assert!(text.contains("was denied"), "{text}");
+    biorouter::folder_access::FolderAccessManager::global().end_session(&session_id);
 }
 
 fn source(relative: &str) -> String {
@@ -300,20 +597,160 @@ fn source(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+/// Every Rust file under `crates/<member>/src`, as its path relative to
+/// `crates/` and its text. Test binaries under `crates/<member>/tests` are not
+/// routes and are left out.
+fn workspace_sources() -> Vec<(String, String)> {
+    fn walk(dir: &Path, crates: &Path, out: &mut Vec<(String, String)>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, crates, out);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let relative = path
+                    .strip_prefix(crates)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                out.push((relative, text));
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the crates folder")
+        .to_path_buf();
+    let mut members: Vec<PathBuf> = std::fs::read_dir(&crates)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    members.sort();
+    let mut out = Vec::new();
+    for member in members {
+        let src = member.join("src");
+        if src.is_dir() {
+            walk(&src, &crates, &mut out);
+        }
+    }
+    assert!(
+        out.iter()
+            .any(|(relative, _)| relative == "biorouter/src/folder_access.rs"),
+        "the walk found no source"
+    );
+    out
+}
+
+/// The files, relative to `crates/`, whose text contains `needle`.
+fn files_naming(sources: &[(String, String)], needle: &str) -> BTreeSet<String> {
+    sources
+        .iter()
+        .filter(|(_, text)| text.contains(needle))
+        .map(|(relative, _)| relative.clone())
+        .collect()
+}
+
+fn set(files: &[&str]) -> BTreeSet<String> {
+    files.iter().map(|file| file.to_string()).collect()
+}
+
+/// The text of the top-level function that starts at `signature`, up to its
+/// closing brace in column zero.
+fn top_level_fn<'a>(text: &'a str, signature: &str) -> &'a str {
+    let start = text
+        .find(signature)
+        .unwrap_or_else(|| panic!("{signature} is gone"));
+    let end = text[start..]
+        .find("\n}\n")
+        .unwrap_or_else(|| panic!("{signature} has no end"));
+    &text[start..start + end]
+}
+
+/// The backstop's premises, across every crate's source: only folder
+/// admission mints a document read token, and only the MCP client writes the
+/// three `_meta` keys the bundled server reads. A route that attached its own
+/// keys, minted its own token or built a document server of its own fails this
+/// census, which is the moment to give it a test of its own.
+#[test]
+fn only_folder_admission_can_hand_the_document_server_a_read() {
+    let sources = workspace_sources();
+
+    // Minting: the definition, folder admission, and the server's own unit
+    // tests.
+    assert_eq!(
+        files_naming(&sources, "register_exact_read("),
+        set(&[
+            "biorouter-mcp/src/webdocuments/mod.rs",
+            "biorouter-sandbox/src/bounded_fs.rs",
+            "biorouter/src/folder_access.rs",
+        ])
+    );
+    // The keys: the server reading them (and its tests), the shared file
+    // access module, and the MCP client writing what admission minted.
+    for key in [
+        "biorouter-file-access-token",
+        "biorouter-file-access-action",
+    ] {
+        assert_eq!(
+            files_naming(&sources, key),
+            set(&[
+                "biorouter-mcp/src/file_access.rs",
+                "biorouter-mcp/src/webdocuments/mod.rs",
+                "biorouter/src/agents/mcp_client.rs",
+            ]),
+            "{key}"
+        );
+    }
+    // The servers: the module itself, the bundled registry, and the two
+    // standalone commands, which refuse every document call.
+    let servers = files_naming(&sources, "WebDocumentsServer");
+    for file in &servers {
+        assert!(
+            file.starts_with("biorouter-mcp/src/webdocuments/")
+                || [
+                    "biorouter-mcp/src/lib.rs",
+                    "biorouter-cli/src/cli.rs",
+                    "biorouter-server/src/commands/mod.rs",
+                ]
+                .contains(&file.as_str()),
+            "{file} builds a document server of its own"
+        );
+    }
+    assert!(servers.contains("biorouter-mcp/src/lib.rs"), "{servers:?}");
+}
+
 /// The routes this binary cannot drive end to end reach documents only
-/// through the manager's dispatch or the agent loop, and none of them builds
-/// a document server of its own. The census fails when a route gains a second
-/// way in, which is the moment to give it a test of its own.
+/// through the manager's dispatch or the agent loop. `POST /agent/call_tool`
+/// dispatches exactly as [`dispatch`] does here, with no `_meta` of the
+/// caller's, so the manager test above is that route's behaviour.
 #[test]
 fn every_other_route_reaches_documents_through_the_admitting_dispatch() {
+    let routes = source("../biorouter-server/src/routes/agent.rs");
+    let direct_call = top_level_fn(&routes, "async fn dispatch_direct_tool(");
+    for shape in [
+        "without_human_surface(",
+        ".dispatch_tool_call(",
+        "CallCapability::public_enforced()",
+    ] {
+        assert!(
+            direct_call.contains(shape),
+            "POST /agent/call_tool no longer dispatches the way this test does: {shape}"
+        );
+    }
+    assert!(
+        !direct_call.contains("file_access") && !direct_call.contains("Meta"),
+        "POST /agent/call_tool attaches its own meta"
+    );
+
     for (route, relative) in [
         (
             "coding-agent bridge",
             "src/providers/coding_agent/bridge.rs",
-        ),
-        (
-            "POST /agent/call_tool",
-            "../biorouter-server/src/routes/agent.rs",
         ),
         (
             "Code Execution script",
@@ -324,10 +761,6 @@ fn every_other_route_reaches_documents_through_the_admitting_dispatch() {
         assert!(
             text.contains(".dispatch_tool_call("),
             "{route} no longer dispatches through the manager"
-        );
-        assert!(
-            !text.contains("WebDocumentsServer"),
-            "{route} builds a document server of its own"
         );
     }
 
