@@ -3135,7 +3135,7 @@ mod tests {
             "<HTML><Body BGCOLOR=\"#FFFFFF\"><P STYLE=\"Color: #333333; FONT-SIZE: 14px\">",
             "Caf\u{00E9} Z\u{00FC}rich, \u{6771}\u{4EAC}, na\u{00EF}ve r\u{00E9}sum\u{00E9}: ",
             "the <B>Meeting</B> starts at noon &amp; ends at one.</P>",
-            "<!-- tracking comment --><style>.x{display:none}</style>",
+            "<!--[if mso]><table><tr><td><![endif]--><style>.x{display:none}</style>",
             "<script>var hidden = 'not text';</script></Body></HTML>"
         );
         let plain = "Caf\u{00E9} Z\u{00FC}rich, \u{6771}\u{4EAC}, na\u{00EF}ve r\u{00E9}sum\u{00E9}: the Meeting starts at noon & ends at one.";
