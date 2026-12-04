@@ -2971,6 +2971,20 @@ pub(crate) mod h1_fixtures {
                 "gh by a split variable and a separator it sets",
                 "IFS=:; A='auth:token'; gh $A".into(),
             ),
+            (
+                "gh by an array expanded in quotes",
+                "A=(auth token); gh \"${A[@]}\"".into(),
+            ),
+            (
+                "gh by a separator it cannot know",
+                "IFS=$SEP; A='auth token'; gh $A".into(),
+            ),
+            // Without quotes a value the guard cannot see may be several words, and so may
+            // end in `-t`.
+            (
+                "gh status with a host it cannot see, without quotes",
+                "gh auth status --hostname $HOST".into(),
+            ),
         ]
     }
 
