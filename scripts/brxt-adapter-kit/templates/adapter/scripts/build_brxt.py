@@ -5,6 +5,8 @@ Writes dist/<id>.brxt, dist/<id>-X.Y.Z.brxt (the same bytes) and dist/SHA256SUMS
     uv run --frozen python scripts/build_brxt.py                  # check and build
     uv run --frozen python scripts/build_brxt.py --check          # check only
     uv run --frozen python scripts/build_brxt.py --previous old.brxt
+    uv run --frozen python scripts/build_brxt.py --previous old.brxt \
+        --approved-repository-rename OLD_URL NEW_URL     # the one release that moves the repository
 
 It refuses unless:
 
@@ -52,8 +54,13 @@ It refuses unless:
   skill path in --previous is still present (an in place update never deletes a
   file, so a dropped skill would keep its old text forever);
 * the server starts in process and lists exactly manifest.tools_count tools;
-* with --previous, the name and repository are unchanged and the version moved
-  forward.
+* with --previous, the name is unchanged and the version moved forward;
+* with --previous, the repository is unchanged, unless
+  --approved-repository-rename OLD_URL NEW_URL names exactly the previous
+  release's repository and this one's, and this release is a patch release of
+  an explicitly numbered previous X.Y.Z (same major and minor version). The
+  argument is refused without --previous and on any release it does not
+  describe, so a release workflow passes it for that one release only.
 
 The bundle is built from an explicit allowlist with fixed timestamps, so the
 same tree always gives the same bytes.
@@ -473,12 +480,30 @@ def check(
     root: Path,
     previous: Optional[Path] = None,
     *,
+    approved_repository_rename: Optional[tuple[str, str]] = None,
     count_tools: bool = True,
     warn: Optional[Callable[[str], None]] = None,
 ) -> tuple[dict[str, Any], list[Path]]:
-    """Run every rule and return the manifest and the files to bundle. Warnings go to `warn` (stderr by default)."""
+    """Run every rule and return the manifest and the files to bundle. Warnings go to `warn` (stderr by default).
+
+    `approved_repository_rename` is the (OLD_URL, NEW_URL) pair a reviewer approved for the one patch release
+    that moves the repository; see the module docstring.
+    """
 
     warn = warn or _warn
+
+    if approved_repository_rename is not None:
+        if previous is None:
+            raise Refused(
+                "--approved-repository-rename needs --previous, the release whose repository it renames."
+            )
+        if (
+            not isinstance(approved_repository_rename, tuple)
+            or len(approved_repository_rename) != 2
+            or not all(isinstance(url, str) and url.strip() and url == url.strip() for url in approved_repository_rename)
+            or approved_repository_rename[0] == approved_repository_rename[1]
+        ):
+            raise Refused("--approved-repository-rename needs two different repository URLs, OLD_URL then NEW_URL.")
 
     for filename in REQUIRED_FILES:
         if not (root / filename).is_file():
@@ -636,11 +661,37 @@ def check(
             previous_manifest = json.loads(archive.read("manifest.json"))
         if previous_manifest.get("name") != name:
             raise Refused("the manifest name changed since the previous release.")
-        if previous_manifest.get("repository") != manifest["repository"]:
-            raise Refused("the manifest repository changed since the previous release.")
-        previous_version = str(previous_manifest.get("version", "0.0.0"))
-        previous_core = re.match(r"\d+\.\d+\.\d+", previous_version)
-        if previous_core and _version_tuple(version) <= _version_tuple(previous_core.group(0)):
+        previous_repository = previous_manifest.get("repository")
+        repository = manifest["repository"]
+        previous_version = previous_manifest.get("version", "0.0.0")
+        previous_core = VERSION.match(str(previous_version))
+        current_parts = _version_tuple(version)
+        previous_parts = _version_tuple(previous_core.group(0)) if previous_core else ()
+        if approved_repository_rename is not None:
+            old_url, new_url = approved_repository_rename
+            if previous_repository != old_url or repository != new_url:
+                raise Refused(
+                    f"--approved-repository-rename {old_url} {new_url} does not match this release: the previous "
+                    f"release's repository is {previous_repository!r} and this one's is {repository!r}. Pass it "
+                    "only for the release that moves the repository."
+                )
+            if (
+                "version" not in previous_manifest
+                or not isinstance(previous_version, str)
+                or not VERSION.fullmatch(previous_version)
+                or previous_parts[:2] != current_parts[:2]
+            ):
+                raise Refused(
+                    "an approved manifest repository change requires a patch release of an explicitly numbered "
+                    f"previous X.Y.Z with the same major and minor version (previous {previous_version!r}, this "
+                    f"release {version})."
+                )
+        elif previous_repository != repository:
+            raise Refused(
+                "the manifest repository changed since the previous release. A reviewed rename is passed as "
+                "--approved-repository-rename OLD_URL NEW_URL in its patch release."
+            )
+        if previous_parts and current_parts <= previous_parts:
             raise Refused(f"version {version} does not move forward from {previous_version}.")
         previous_skills = {n for n in previous_names if n.startswith("skills/") and n.endswith("/SKILL.md")}
         current_skills = {f"skills/{s}/SKILL.md" for s in found}
@@ -694,9 +745,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--previous", type=Path, help="the previous release's <id>.brxt, for the skill path and identity checks")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument(
+        "--approved-repository-rename",
+        nargs=2,
+        metavar=("OLD_URL", "NEW_URL"),
+        help="the reviewed repository move this patch release makes: the previous release's manifest repository, "
+        "then this one's. Needs --previous.",
+    )
     parser.add_argument("--check", action="store_true", help="run the checks and write nothing")
     args = parser.parse_args(argv)
-    manifest, files = check(ROOT, args.previous)
+    rename = tuple(args.approved_repository_rename) if args.approved_repository_rename is not None else None
+    manifest, files = check(ROOT, args.previous, approved_repository_rename=rename)
     if args.check:
         print(f"{manifest['name']} {manifest['version']}: every release check passed ({len(files)} files).")
         return 0
