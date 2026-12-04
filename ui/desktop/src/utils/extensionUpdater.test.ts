@@ -1521,6 +1521,328 @@ describe('which release the updater installs, and what it checks first', () => {
     expect(await packageFiles(installed.dir)).toEqual(before);
     expect(sentEvents).toEqual([{ type: 'all-done', updatedCount: 0 }]);
   });
+
+  describe('stopping at quit, and a stalled download', () => {
+    const QUIT_MANIFEST = {
+      name: 'quit-notes',
+      display_name: 'Quit notes',
+      description: '',
+      entry_point: 'notes',
+      version: '1.0.0',
+      repository: 'https://github.com/quit-fixtures/quit-notes',
+    };
+    const LATEST = 'https://api.github.com/repos/quit-fixtures/quit-notes/releases/latest';
+    const DOWNLOAD =
+      'https://github.com/quit-fixtures/quit-notes/releases/download/v1.1.0/quit-notes.brxt';
+    const BYTES = bundleOf({ ...QUIT_MANIFEST, version: '1.1.0' }, 'quit');
+    const RELEASE = {
+      tag_name: 'v1.1.0',
+      assets: [
+        { name: 'quit-notes.brxt', browser_download_url: DOWNLOAD, digest: digestOf(BYTES) },
+      ],
+    };
+
+    /** A fixture daemon that installs nothing itself: `update` only records the call. */
+    function quitHost(
+      updater: Awaited<ReturnType<typeof loadUpdater>>,
+      onEvent: (event: Record<string, unknown>) => void = () => {}
+    ) {
+      const inventorySignals: Array<AbortSignal | undefined> = [];
+      updater.setExtensionUpdateHost(() => ({
+        id: 'quit-fixture',
+        notify: (event) => {
+          sentEvents.push({ ...event });
+          onEvent({ ...event });
+        },
+        inventory: async (signal) => {
+          inventorySignals.push(signal);
+          return [
+            {
+              folderName: 'quit-notes',
+              manifest: QUIT_MANIFEST,
+              hasRenamedSibling: false,
+              dependenciesPinned: false,
+            },
+          ];
+        },
+        update: async (_bytes, input) => {
+          updateInputs.push({ ...input });
+        },
+      }));
+      return inventorySignals;
+    }
+
+    /** One promise and the function that settles it. */
+    function deferred() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => (resolve = r));
+      return { promise, resolve };
+    }
+
+    /** The logger the freshly loaded updater imported (mocked at the top of this file). */
+    async function updaterLog() {
+      const log = (await import('./logger')).default;
+      vi.mocked(log.info).mockClear();
+      vi.mocked(log.warn).mockClear();
+      vi.mocked(log.error).mockClear();
+      return log;
+    }
+
+    /** A body that delivers `first`, then nothing, until it is cancelled. */
+    function stalledBody(first: Uint8Array, stalled: () => void) {
+      let delivered = false;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!delivered) {
+            delivered = true;
+            controller.enqueue(first);
+            return;
+          }
+          stalled();
+          return new Promise<void>(() => {});
+        },
+      });
+    }
+
+    it('does nothing when no update run is underway', async () => {
+      const requested = github({ [LATEST]: RELEASE }, { [DOWNLOAD]: BYTES });
+      const updater = await loadUpdater();
+      quitHost(updater);
+      const log = await updaterLog();
+
+      expect(() => {
+        updater.abortExtensionUpdates();
+        updater.abortExtensionUpdates();
+      }).not.toThrow();
+      expect(log.info).not.toHaveBeenCalled();
+
+      // A check started afterwards runs, and installs, as before.
+      await updater.runExtensionUpdateCheck();
+      expect(requested).toEqual([LATEST, DOWNLOAD]);
+      expect(updateInputs).toHaveLength(1);
+      expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 1 });
+    });
+
+    it('cancels the startup check that has not started yet', async () => {
+      const requested = github({ [LATEST]: RELEASE }, { [DOWNLOAD]: BYTES });
+      const updater = await loadUpdater();
+      const inventorySignals = quitHost(updater);
+
+      updater.scheduleExtensionUpdateCheck(20);
+      updater.abortExtensionUpdates();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+
+      expect(inventorySignals).toEqual([]);
+      expect(requested).toEqual([]);
+      expect(sentEvents).toEqual([]);
+    });
+
+    it('stops a release request in flight, quietly, and goes no further', async () => {
+      const signals: AbortSignal[] = [];
+      const reached = deferred();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+          const signal = init!.signal!;
+          signals.push(signal);
+          reached.resolve();
+          // As fetch does: an aborted request rejects with the signal's reason.
+          return new Promise<Response>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          });
+        })
+      );
+      const updater = await loadUpdater();
+      const inventorySignals = quitHost(updater);
+      const log = await updaterLog();
+
+      const run = updater.runExtensionUpdateCheck();
+      await reached.promise;
+      updater.abortExtensionUpdates();
+      await expect(run).resolves.toBeUndefined();
+
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(true);
+      expect(inventorySignals[0]?.aborted).toBe(true);
+      // No notice of any kind, and no all-done either: the run stopped.
+      expect(sentEvents).toEqual([]);
+      expect(updateInputs).toEqual([]);
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+      expect(log.info).toHaveBeenCalledTimes(1);
+      expect(String(vi.mocked(log.info).mock.calls[0][0])).toMatch(/quitting/);
+      // The run is over: aborting again has nothing left to stop.
+      updater.abortExtensionUpdates();
+      expect(log.info).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops a bundle download in flight, even when the body ignores the signal', async () => {
+      const downloadSignals: AbortSignal[] = [];
+      const stalled = deferred();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const url = String(input);
+          if (url === LATEST) return new Response(JSON.stringify(RELEASE), { status: 200 });
+          if (url !== DOWNLOAD) throw new Error(`unexpected fixture request: ${url}`);
+          downloadSignals.push(init!.signal!);
+          // The worst case: a body that never errors when the request is aborted.
+          return new Response(stalledBody(new Uint8Array(BYTES.subarray(0, 16)), stalled.resolve), {
+            status: 200,
+            headers: { 'content-length': String(BYTES.length) },
+          });
+        })
+      );
+      const updater = await loadUpdater();
+      quitHost(updater);
+      const log = await updaterLog();
+
+      const run = updater.runExtensionUpdateCheck();
+      await stalled.promise;
+      // The stream asks for the next chunk before the first one is handed over.
+      await nextEventLoopTurn();
+      expect(sentEvents.map((event) => event.type)).toEqual([
+        'update-found',
+        'update-start',
+        'update-progress',
+      ]);
+      updater.abortExtensionUpdates();
+      await expect(run).resolves.toBeUndefined();
+
+      expect(downloadSignals).toHaveLength(1);
+      expect(downloadSignals[0].aborted).toBe(true);
+      // Nothing after the progress the download had made: no error, no done.
+      expect(sentEvents.map((event) => event.type)).toEqual([
+        'update-found',
+        'update-start',
+        'update-progress',
+      ]);
+      expect(updateInputs).toEqual([]);
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+    });
+
+    it('installs nothing when the quit lands after the bundle has arrived', async () => {
+      // No stated size, so the only progress notice is the one sent after the
+      // download returned: the quit lands between the download and the install.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string | URL | Request) => {
+          const url = String(input);
+          if (url === LATEST) return new Response(JSON.stringify(RELEASE), { status: 200 });
+          if (url === DOWNLOAD) return new Response(new Uint8Array(BYTES), { status: 200 });
+          throw new Error(`unexpected fixture request: ${url}`);
+        })
+      );
+      const updater = await loadUpdater();
+      quitHost(updater, (event) => {
+        if (event.type === 'update-progress' && event.percent === 100) {
+          updater.abortExtensionUpdates();
+        }
+      });
+      const log = await updaterLog();
+
+      await expect(updater.runExtensionUpdateCheck()).resolves.toBeUndefined();
+
+      expect(updateInputs).toEqual([]);
+      expect(sentEvents.map((event) => event.type)).toEqual([
+        'update-found',
+        'update-start',
+        'update-progress',
+      ]);
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+    });
+
+    it('gives up a download when nothing arrives for the idle bound', async () => {
+      const { downloadBytes, DOWNLOAD_IDLE_TIMEOUT_MS } = await loadUpdater();
+      expect(DOWNLOAD_IDLE_TIMEOUT_MS).toBe(60_000);
+      vi.useFakeTimers();
+      try {
+        // A response that never comes.
+        vi.stubGlobal(
+          'fetch',
+          vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+            const signal = init!.signal!;
+            return new Promise<Response>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            });
+          })
+        );
+        let settled = false;
+        const silent = downloadBytes(DOWNLOAD, () => {}, 1024, { idleTimeoutMs: 1000 });
+        silent.catch(() => {}).finally(() => (settled = true));
+        await vi.advanceTimersByTimeAsync(999);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(silent).rejects.toThrow(/stalled: nothing arrived for 1 seconds/);
+
+        // A body that delivers once and then stalls, with a body that ignores the signal.
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(
+            async () =>
+              new Response(
+                stalledBody(new Uint8Array(8), () => {}),
+                {
+                  status: 200,
+                  headers: { 'content-length': '64' },
+                }
+              )
+          )
+        );
+        settled = false;
+        const stalledDownload = downloadBytes(DOWNLOAD, () => {}, 1024, { idleTimeoutMs: 1000 });
+        stalledDownload.catch(() => {}).finally(() => (settled = true));
+        await vi.advanceTimersByTimeAsync(999);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(stalledDownload).rejects.toThrow(/stalled/);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('lets a slow download that keeps delivering run past the idle bound', async () => {
+      const { downloadBytes } = await loadUpdater();
+      vi.useFakeTimers();
+      try {
+        // Ten chunks, one every 600 ms: six seconds in all, never idle for one.
+        let sent = 0;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(
+            async () =>
+              new Response(
+                new ReadableStream<Uint8Array>({
+                  pull(controller) {
+                    return new Promise<void>((resolve) =>
+                      setTimeout(() => {
+                        controller.enqueue(new Uint8Array(8).fill(sent));
+                        if (++sent === 10) controller.close();
+                        resolve();
+                      }, 600)
+                    );
+                  },
+                }),
+                { status: 200, headers: { 'content-length': '80' } }
+              )
+          )
+        );
+        const progress: number[] = [];
+        const slow = downloadBytes(DOWNLOAD, (percent) => progress.push(percent), 1024, {
+          idleTimeoutMs: 1000,
+        });
+        slow.catch(() => {});
+        await vi.advanceTimersByTimeAsync(10 * 600 + 100);
+        const bytes = await slow;
+        expect(bytes).toHaveLength(80);
+        expect(progress[progress.length - 1]).toBe(100);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });
 
 describe('extension updater directory resolution (#146)', () => {

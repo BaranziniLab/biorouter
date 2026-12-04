@@ -85,7 +85,9 @@ export interface ExtensionUpdateEvent {
  * before the startup check is scheduled; the menu's own checks call
  * `runExtensionUpdateCheck()` with no argument and read the same loader.
  */
-export type ExtensionUpdateRegistryLoader = () => Promise<RegistryFetchResult | null | undefined>;
+export type ExtensionUpdateRegistryLoader = (
+  signal?: AbortSignal
+) => Promise<RegistryFetchResult | null | undefined>;
 
 let registryLoader: ExtensionUpdateRegistryLoader | undefined;
 
@@ -104,16 +106,19 @@ export function setExtensionUpdateRegistry(
  * exists to prevent. A stale snapshot can never move an install backwards,
  * because only a newer version is ever installed.
  */
-async function loadUpdateRegistry(): Promise<unknown> {
+async function loadUpdateRegistry(signal: AbortSignal): Promise<unknown> {
   if (registryLoader) {
     try {
-      const result = await registryLoader();
+      const result = await registryLoader(signal);
+      signal.throwIfAborted();
       if (result && isRegistryDocument(result.registry)) return result.registry;
       log.warn(
         '[ExtensionUpdater] The marketplace catalog could not be read; using the one bundled with the app.',
         result?.error ?? ''
       );
     } catch (err) {
+      // The app is quitting: the run ends here, with nothing to warn about.
+      if (signal.aborted) throw err;
       log.warn(
         '[ExtensionUpdater] The marketplace catalog could not be read; using the one bundled with the app.',
         (err as Error).message
@@ -123,9 +128,66 @@ async function loadUpdateRegistry(): Promise<unknown> {
   return bundledRegistry;
 }
 
-/** Fetch with a timeout and a User-Agent header (GitHub requires it). */
-async function fetchJson<T>(url: string, timeoutMs = 15000): Promise<T> {
+// ─── Stopping at quit ─────────────────────────────────────────────────────────
+
+/**
+ * One controller per update run underway (a check, or an update a person
+ * accepted). Every network request of the run carries its signal, so quitting
+ * the app ({@link abortExtensionUpdates}) ends them instead of leaving a stalled
+ * request open while the app exits.
+ */
+const activeRuns = new Set<AbortController>();
+
+/** Scheduled checks' timers, each until it fires. */
+const scheduledChecks = new Set<ReturnType<typeof setTimeout>>();
+
+/** What a run's signal carries when the app quits. */
+class UpdateRunStopped extends Error {
+  constructor() {
+    super('The extension update check stopped because Biorouter is quitting.');
+    this.name = 'AbortError';
+  }
+}
+
+/**
+ * Stop every update run underway, and the startup check if it has not started.
+ * Called when the app quits. Safe with nothing running. A stopped run reports no
+ * error, and nothing is written or installed after it stops; an update the
+ * daemon was already applying is left to the daemon, which owns its rollback.
+ */
+export function abortExtensionUpdates(): void {
+  for (const timer of scheduledChecks) clearTimeout(timer);
+  scheduledChecks.clear();
+  if (activeRuns.size === 0) return;
+  log.info('[ExtensionUpdater] Stopping the extension update check: Biorouter is quitting.');
+  const runs = [...activeRuns];
+  activeRuns.clear();
+  for (const run of runs) run.abort(new UpdateRunStopped());
+}
+
+/** A new run's controller, registered until `finish` is called. */
+function startRun(): { signal: AbortSignal; finish: () => void } {
+  const run = new AbortController();
+  activeRuns.add(run);
+  return { signal: run.signal, finish: () => activeRuns.delete(run) };
+}
+
+/** A controller that aborts with `parent`. `dispose` detaches it when the request ends. */
+function childOf(parent: AbortSignal | undefined): {
+  controller: AbortController;
+  dispose: () => void;
+} {
   const controller = new AbortController();
+  if (!parent) return { controller, dispose: () => {} };
+  const onAbort = () => controller.abort(parent.reason);
+  if (parent.aborted) onAbort();
+  else parent.addEventListener('abort', onAbort, { once: true });
+  return { controller, dispose: () => parent.removeEventListener('abort', onAbort) };
+}
+
+/** Fetch with a timeout and a User-Agent header (GitHub requires it). */
+async function fetchJson<T>(url: string, signal?: AbortSignal, timeoutMs = 15000): Promise<T> {
+  const { controller, dispose } = childOf(signal);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -136,6 +198,7 @@ async function fetchJson<T>(url: string, timeoutMs = 15000): Promise<T> {
     return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
+    dispose();
   }
 }
 
@@ -148,21 +211,60 @@ async function fetchJson<T>(url: string, timeoutMs = 15000): Promise<T> {
 export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 
 /**
+ * How long a bundle download may go with nothing arriving (no response, then
+ * no bytes) before it is given up as stalled. An idle bound, not a total one:
+ * a slow download that keeps delivering runs as long as it needs. A healthy
+ * link, however slow, delivers something every few seconds, while TCP's
+ * retransmission backoff during a brief outage can hold delivery for about
+ * half a minute; one minute rides that out and still frees a dead connection.
+ */
+export const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
+
+/**
  * Download a URL into memory, tracking progress, refusing more than `maxBytes`:
  * by the stated size before reading, and by the bytes received while reading,
- * since the stated size is the server's word.
+ * since the stated size is the server's word. Stops when `signal` aborts (with
+ * its reason), or when nothing arrives for `idleTimeoutMs`.
  */
 export async function downloadBytes(
   url: string,
   onProgress: (percent: number) => void,
-  maxBytes = MAX_BUNDLE_BYTES
+  maxBytes = MAX_BUNDLE_BYTES,
+  {
+    signal,
+    idleTimeoutMs = DOWNLOAD_IDLE_TIMEOUT_MS,
+  }: { signal?: AbortSignal; idleTimeoutMs?: number } = {}
 ): Promise<Buffer> {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'Biorouter-ExtensionUpdater/1.0' },
-  });
-  if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
+  const { controller, dispose } = childOf(signal);
+  const stalled = new Error(
+    `The download stalled: nothing arrived for ${Math.round(idleTimeoutMs / 1000)} seconds. Nothing was changed.`
+  );
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const awaitData = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => controller.abort(stalled), idleTimeoutMs);
+  };
+  awaitData();
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Biorouter-ExtensionUpdater/1.0' },
+    });
+    if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
+    awaitData();
 
-  return readBoundedResponse(res, maxBytes, onProgress);
+    return await readBoundedResponse(res, maxBytes, onProgress, {
+      signal: controller.signal,
+      onData: awaitData,
+    });
+  } catch (err) {
+    // The stall or the quit, not the fetch implementation's own abort error.
+    if (controller.signal.aborted) throw controller.signal.reason;
+    throw err;
+  } finally {
+    clearTimeout(idle);
+    dispose();
+  }
 }
 
 /**
@@ -225,7 +327,8 @@ export interface PackageUpdateResult {
 export interface PackageUpdateHost {
   id: string;
   notify: (event: ExtensionUpdateEvent) => void;
-  inventory: () => Promise<
+  /** `signal` aborts when the app quits ({@link abortExtensionUpdates}). */
+  inventory: (signal?: AbortSignal) => Promise<
     Array<{
       manifest: ExtensionManifest;
       folderName: string;
@@ -267,7 +370,8 @@ interface InstalledExtension {
 
 async function checkExtensionUpdate(
   { manifest, installKey, folderName, hasRenamedSibling, dependenciesPinned }: InstalledExtension,
-  registry: unknown
+  registry: unknown,
+  signal: AbortSignal
 ): Promise<ExtensionUpdateInfo | null> {
   let decision;
   try {
@@ -276,15 +380,17 @@ async function checkExtensionUpdate(
       hasRenamedSibling,
       manifest,
       registry,
-      fetchJson: (url) => fetchJson<unknown>(url),
+      fetchJson: (url) => fetchJson<unknown>(url, signal),
     });
   } catch (err) {
+    if (signal.aborted) throw err;
     log.warn(
       `[ExtensionUpdater] Cannot fetch release for ${manifest.name}:`,
       (err as Error).message
     );
     return null;
   }
+  signal.throwIfAborted();
 
   switch (decision.kind) {
     case 'up-to-date':
@@ -343,6 +449,7 @@ async function applyUpdate(
   info: ExtensionUpdateInfo,
   send: (e: ExtensionUpdateEvent) => void,
   host: PackageUpdateHost,
+  signal: AbortSignal,
   acceptUnpinned = false
 ): Promise<{ dependenciesUnpinned: boolean } | null> {
   let dependenciesUnpinned = false;
@@ -356,9 +463,15 @@ async function applyUpdate(
     });
 
     // Download
-    const bytes = await downloadBytes(info.downloadUrl, (percent) => {
-      send({ type: 'update-progress', ext: info.name, percent });
-    });
+    const bytes = await downloadBytes(
+      info.downloadUrl,
+      (percent) => {
+        send({ type: 'update-progress', ext: info.name, percent });
+      },
+      MAX_BUNDLE_BYTES,
+      { signal }
+    );
+    signal.throwIfAborted();
     send({ type: 'update-progress', ext: info.name, percent: 100 });
 
     // Every check below runs before the install is touched, so a refused bundle
@@ -391,6 +504,10 @@ async function applyUpdate(
       throw new HeldForUnpinning();
     }
 
+    // The last point at which a stopped run leaves the install untouched. The
+    // request below is not aborted once sent: the daemon owns the update and
+    // its rollback from there.
+    signal.throwIfAborted();
     const result = await host.update(bytes, {
       folderName: info.folderName,
       installed: info.installed,
@@ -400,6 +517,8 @@ async function applyUpdate(
     });
     dependenciesUnpinned = result?.dependenciesUnpinned === true;
   } catch (err) {
+    // The app is quitting: no error notice, nothing held, nothing recorded.
+    if (signal.aborted) throw err;
     if (err instanceof HeldForUnpinning) {
       const heldId = heldIdFor(info);
       heldUpdates.set(heldId, { hostId: host.id, info });
@@ -456,24 +575,35 @@ export function runExtensionUpdateCheck(): Promise<void> {
   const key = host.id;
   const underway = checks.get(key);
   if (underway) return underway;
-  const check: Promise<void> = checkInstalledExtensionUpdates(host).finally(() => {
-    // An acceptance that started meanwhile registered itself after this check.
-    if (checks.get(key) === check) checks.delete(key);
-  });
+  const run = startRun();
+  const check: Promise<void> = checkInstalledExtensionUpdates(host, run.signal)
+    .catch((err) => {
+      // A run stopped at quit ends quietly; `abortExtensionUpdates` said so once.
+      if (!run.signal.aborted) throw err;
+    })
+    .finally(() => {
+      run.finish();
+      // An acceptance that started meanwhile registered itself after this check.
+      if (checks.get(key) === check) checks.delete(key);
+    });
   checks.set(key, check);
   return check;
 }
 
-async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<void> {
-  const installed: InstalledExtension[] = (await host.inventory()).map((row) => ({
+async function checkInstalledExtensionUpdates(
+  host: PackageUpdateHost,
+  signal: AbortSignal
+): Promise<void> {
+  const installed: InstalledExtension[] = (await host.inventory(signal)).map((row) => ({
     ...row,
     installKey: JSON.stringify([host.id, row.folderName]),
   }));
+  signal.throwIfAborted();
   if (installed.length === 0) {
     log.info('[ExtensionUpdater] No installed extensions found.');
     return;
   }
-  const registry = await loadUpdateRegistry();
+  const registry = await loadUpdateRegistry(signal);
 
   const send = host.notify;
 
@@ -482,8 +612,9 @@ async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<
   for (const extension of installed) {
     let updateInfo: ExtensionUpdateInfo | null = null;
     try {
-      updateInfo = await checkExtensionUpdate(extension, registry);
+      updateInfo = await checkExtensionUpdate(extension, registry, signal);
     } catch (err) {
+      if (signal.aborted) throw err;
       // Network/parse error — skip silently (offline fallback)
       log.warn(`[ExtensionUpdater] Skipping ${extension.manifest.name}:`, (err as Error).message);
       continue;
@@ -498,7 +629,7 @@ async function checkInstalledExtensionUpdates(host: PackageUpdateHost): Promise<
       from: updateInfo.currentVersion,
       to: updateInfo.latestVersion,
     });
-    const applied = await applyUpdate(updateInfo, send, host);
+    const applied = await applyUpdate(updateInfo, send, host, signal);
     if (!applied) continue;
     updatedCount++;
     if (applied.dependenciesUnpinned) unpinned.push(updateInfo.displayName || updateInfo.name);
@@ -537,19 +668,26 @@ export async function acceptUnpinnedExtensionUpdate(
   }
   heldUpdates.delete(heldId);
   const underway = checks.get(host.id);
+  const run = startRun();
   const accepted = (async () => {
     await underway?.catch(() => undefined);
+    run.signal.throwIfAborted();
     const { info } = held;
-    const applied = await applyUpdate(info, host.notify, host, true);
+    const applied = await applyUpdate(info, host.notify, host, run.signal, true);
     if (!applied) return;
     host.notify({
       type: 'all-done',
       updatedCount: 1,
       ...(applied.dependenciesUnpinned ? { unpinned: [info.displayName || info.name] } : {}),
     });
-  })().finally(() => {
-    if (checks.get(host.id) === accepted) checks.delete(host.id);
-  });
+  })()
+    .catch((err) => {
+      if (!run.signal.aborted) throw err;
+    })
+    .finally(() => {
+      run.finish();
+      if (checks.get(host.id) === accepted) checks.delete(host.id);
+    });
   checks.set(host.id, accepted);
   await accepted;
   return { ok: true };
@@ -561,7 +699,9 @@ export async function acceptUnpinnedExtensionUpdate(
  * `utils/startupSchedule.ts`.
  */
 export function scheduleExtensionUpdateCheck(delayMs = 15_000): void {
-  setTimeout(() => {
+  const timer = setTimeout(() => {
+    scheduledChecks.delete(timer);
     runExtensionUpdateCheck().catch((err) => log.error('[ExtensionUpdater] Unhandled error:', err));
   }, delayMs);
+  scheduledChecks.add(timer);
 }

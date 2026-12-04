@@ -207,6 +207,7 @@ import {
   SPAWN_ENV,
 } from './utils/dependencyChecker';
 import {
+  abortExtensionUpdates,
   acceptUnpinnedExtensionUpdate,
   runExtensionUpdateCheck,
   setExtensionUpdateHost,
@@ -1585,12 +1586,12 @@ setExtensionUpdateHost(() => {
         }
       }
     },
-    async inventory() {
+    async inventory(signal) {
       const { data } = await client.get<
         { 200: { installed: Awaited<ReturnType<PackageUpdateHost['inventory']>> } },
         unknown,
         true
-      >({ url: '/headless/brxt/installed', throwOnError: true });
+      >({ url: '/headless/brxt/installed', throwOnError: true, signal });
       return data.installed;
     },
     async update(bytes, input) {
@@ -9592,11 +9593,12 @@ async function appMain() {
   // document and last-good cache `registry:fetch` serves (the updater falls back to the bundled
   // snapshot). Registered here rather than passed to the schedule call so the menu's own
   // `runExtensionUpdateCheck()` reads the same catalog.
-  setExtensionUpdateRegistry(() =>
+  setExtensionUpdateRegistry((signal) =>
     fetchRegistryWithLastGood({
       url: REGISTRY_URL,
       cachePath: registryCachePath(),
       onWriteError: (err) => log.warn('Could not write the last-good registry cache:', err),
+      signal,
     })
   );
   scheduleExtensionUpdateCheck(STARTUP_EXTENSION_CHECK_DELAY_MS);
@@ -10310,6 +10312,9 @@ async function getAllowList(): Promise<string[]> {
 
 let waitingForDictationQuit = false;
 app.on('before-quit', (event) => {
+  // A background extension update check must not hold network requests open while the app
+  // exits. Safe to repeat, and quiet: a stopped check reports no error.
+  abortExtensionUpdates();
   if (waitingForDictationQuit) {
     event.preventDefault();
     return;
