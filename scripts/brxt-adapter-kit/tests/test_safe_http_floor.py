@@ -11,10 +11,14 @@
 * A route may name the query parameters it accepts.
 * Every redirect hop is held to the rules of the first request.
 * Requests to one target are paced, and one short Retry-After is honoured on a read.
-* Downloads carry no credential and are written by a safe file writer.
+* Downloads carry no credential, reach only a declared host and port, and are
+  written by a safe file writer.
+* The runtime honours no test hook: what a test needs it passes in, or patches
+  from the testing half, which no bundle carries.
 """
 
 import hashlib
+import inspect
 import ipaddress
 import json
 import os
@@ -25,6 +29,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -177,6 +182,40 @@ class NoEnvironmentTrust(EchoTestCase):
         with mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(self.fleet.ca.ca_file), "SSL_CERT_DIR": str(self.fleet.ca.ca_file.parent)}):
             with self.assertRaises(UpstreamError):
                 http.read("t", "/x")
+
+
+class NoTestHookInTheRuntime(EchoTestCase):
+    """A released adapter honours no test hook.
+
+    Kit 1.2.0 first read a module a test planted in sys.modules and, when a
+    client was built with neither a network policy nor a certificate context,
+    trusted that module's certificate file and allowed loopback. Anything that
+    could plant the module in an adapter's process turned both floors off. The
+    runtime now reads nothing of the kind: a test passes ``network`` and
+    ``verify``, or the child process it starts loads the patch that
+    ``brxt_kit_testing.echo_server.write_network_hook`` writes, which lives in
+    the testing half and never in a bundle.
+    """
+
+    def test_a_planted_hook_module_leaves_the_floor_and_the_certificates_alone(self):
+        hook = types.ModuleType("brxt_kit_test_network")
+        hook.ca_file = str(self.fleet.ca.ca_file)
+        hook.allow_loopback = True
+        target = Target(name="t", base_url=self.origin("a"))
+        with mock.patch.dict(sys.modules, {"brxt_kit_test_network": hook}):
+            http = SafeHttpClient([target], user_agent="t/1", environ={})
+            error = self.assertRefused(http.read, "t", "/x")
+        self.assertIn("loopback", str(error))
+
+    def test_no_runtime_module_reads_a_hook(self):
+        self.assertFalse(hasattr(safe_http, "TEST_NETWORK_HOOK"))
+        runtime = Path(safe_http.__file__).parent
+        for path in sorted(runtime.glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(module=path.name):
+                self.assertNotIn("sys.modules", text)
+                self.assertNotIn("brxt_kit_test_network", text)
+                self.assertNotIn("sitecustomize", text)
 
 
 class HeaderEncoding(EchoTestCase):
@@ -403,12 +442,13 @@ class Downloads(EchoTestCase):
         super().setUp()
         self.dest = Path(tempfile.mkdtemp(prefix="brxt-dl-", dir=self.workdir))
 
-    def http(self):
+    def http(self, *hosts):
+        # Server c is the download host; a, on the same address, is another port.
         target = Target(
             name="files",
             base_url=self.origin("a") + "/api",
             credential=Credential(env="A_TOKEN", scheme="bearer"),
-            download_hosts=("127.0.0.1",),
+            download_hosts=hosts or (f"127.0.0.1:{self.fleet['c'].port}",),
         )
         return self.client([target])
 
@@ -450,6 +490,25 @@ class Downloads(EchoTestCase):
         self.assertEqual([r.server for r in self.sent()], ["c"])
         self.assertEqual(list(self.dest.iterdir()), [])
 
+    def test_a_plain_host_entry_admits_the_https_port_only(self):
+        # "127.0.0.1" means port 443; server c listens elsewhere, so nothing is sent.
+        error = self.assertRefused(self.http("127.0.0.1").download, "files", f"{self.origin('c')}/x.csv?__bytes=10", self.dest)
+        self.assertIn(f"127.0.0.1:{self.fleet['c'].port}", str(error))
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_a_host_and_port_entry_admits_that_port_only(self):
+        self.assertRefused(self.http().download, "files", f"{self.origin('a')}/x.csv?__bytes=10", self.dest)
+        self.assertEqual(list(self.dest.iterdir()), [])
+        saved = self.http().download("files", f"{self.origin('c')}/x.csv?__bytes=10", self.dest)
+        self.assertEqual(saved["bytes"], 10)
+
+    def test_a_redirect_to_another_port_of_the_same_host_is_not_followed(self):
+        query = urllib.parse.urlencode({"__redirect_to": f"{self.origin('a')}/x.csv", "__redirect_code": "302"})
+        with self.assertRaises(RequestRefused):
+            self.http().download("files", f"{self.origin('c')}/x.csv?{query}", self.dest)
+        self.assertEqual([r.server for r in self.sent()], ["c"])
+        self.assertEqual(list(self.dest.iterdir()), [])
+
     def test_a_download_over_its_cap_leaves_no_file(self):
         with self.assertRaises(safe_http.KitError):
             self.http().download("files", f"{self.origin('c')}/big.bin?__bytes=5000", self.dest, max_bytes=1000)
@@ -474,10 +533,18 @@ class Downloads(EchoTestCase):
             self.http().download("files", f"{self.origin('c')}/x.csv?__bytes=10", link)
         self.assertEqual(list(self.dest.iterdir()), [])
 
-    def test_download_hosts_are_plain_host_names(self):
-        for bad in ("https://example.org", "example.org/x", "*.example.org", "", "EXAMPLE.ORG:443"):
+    def test_download_hosts_are_host_names_with_an_optional_port(self):
+        for bad in (
+            "https://example.org", "example.org/x", "*.example.org", "", "EXAMPLE.ORG:443", "example.org:",
+            "example.org:0", "example.org:65536", "example.org:08443", "example.org:+443", ":443",
+            "example.org:443:1", "example.org: 443", "example.org:٣",
+        ):
             with self.subTest(bad=bad), self.assertRaises(SpecError):
                 Target(name="t", base_url="https://api.example.org", download_hosts=(bad,))
+        target = Target(
+            name="t", base_url="https://api.example.org", download_hosts=("files.example.org", "dl.example.org:8443")
+        )
+        self.assertEqual(target.download_hosts, ("files.example.org", "dl.example.org:8443"))
 
 
 class SafeFileNames(unittest.TestCase):

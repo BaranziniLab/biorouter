@@ -1018,6 +1018,23 @@ mod tests {
             .is_err());
     }
 
+    /// The floor is one of the fields an approval compares: an install approved
+    /// against a row whose floor then changes is refused as a changed entry
+    /// (`ensure_descriptor_unchanged` compares whole descriptors) instead of
+    /// running against a row the person never saw.
+    #[test]
+    fn a_rows_floor_is_part_of_the_descriptor_an_approval_compares() {
+        let plain = MarketplaceCatalog::from_bytes(&registry("public")).unwrap();
+        let floored = MarketplaceCatalog::from_bytes(&registry_with_floor(json!("0.1.0"))).unwrap();
+        let approved = plain
+            .resolve_extension_for_install("public-agent", ProviderTier::Public)
+            .unwrap();
+        let current = floored
+            .resolve_extension_for_install("public-agent", ProviderTier::Public)
+            .unwrap();
+        assert_ne!(approved, current);
+    }
+
     #[test]
     fn an_unreadable_floor_rejects_the_registry() {
         for floor in [

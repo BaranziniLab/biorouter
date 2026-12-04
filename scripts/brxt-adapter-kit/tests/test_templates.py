@@ -49,6 +49,28 @@ def load_script(root: Path, name: str):
     return module
 
 
+_CONTRACT_RUNS = iter(range(1_000_000))
+
+
+def run_contract(root: Path, *names: str) -> unittest.TestResult:
+    """Run the named methods of a rendered adapter's contract test in this process."""
+
+    before = list(sys.path)
+    spec = importlib.util.spec_from_file_location(
+        f"adapter_contract_{next(_CONTRACT_RUNS)}", root / "tests" / "test_adapter_contract.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        result = unittest.TestResult()
+        unittest.TestSuite(module.AdapterContract(name) for name in names).run(result)
+        return result
+    finally:
+        sys.path[:] = before
+        for name in [m for m in sys.modules if m == "kit_testing" or m.startswith("kit_testing.")]:
+            del sys.modules[name]
+
+
 class Rendered(unittest.TestCase):
     fixture = "sample-adapter.json"
 
@@ -223,6 +245,97 @@ class BuildRules(Rendered):
         self.assertEqual(build_main(["--check"]), 0)
         self.assertEqual(build_main(["--out", str(self.tmp / "cli-dist")]), 0)
         self.assertTrue((self.tmp / "cli-dist" / "SHA256SUMS").is_file())
+
+
+class NetworkFloorBuild(Rendered):
+    """The adapter's own code cannot turn the kit's network floor off (kit 1.2.0 review).
+
+    Only make_client builds a client, from adapter.json: adapter code may not name
+    NetworkPolicy, allow_loopback, allow_private_network or the client's private
+    parts, may not pass resolver=, may not construct a SafeHttpClient, and may not
+    import the testing half. There is no opt-out line for these. A target that
+    sets allow_private_network must be a service the provenance record names in
+    data_and_services. The build refuses both, and the contract test runs the same
+    two checks.
+    """
+
+    FLOOR = "test_adapter_code_keeps_the_network_floor"
+    PRIVATE = "test_private_network_targets_are_named_in_the_record"
+    MUTANTS = {
+        "policy": "from sampleagent._kit.safe_http import NetworkPolicy\n",
+        "policy-attribute": "def f(kit):\n    return kit.safe_http.NetworkPolicy\n",
+        "client": "def f(kit, targets):\n    return kit.SafeHttpClient (targets, user_agent='x')\n",
+        "resolver": "def f(make):\n    return make(\n        resolver=lambda host, port: ['127.0.0.1'],\n    )\n",
+        "loopback": "def f(make):\n    return make(allow_loopback=True)\n",
+        "private": "def f(make):\n    return make(allow_private_network=True)\n",
+        "private-attribute": "def f(http):\n    http._network = None\n",
+        "by-name": "def f(http):\n    return getattr(http, '_verify')\n",
+        "testing-half": "from kit_testing import echo_server\n",
+        "opted-out": "# brxt-kit: allow-direct-network reviewed\nfrom sampleagent._kit.safe_http import NetworkPolicy\n",
+    }
+
+    def write_extra(self, text):
+        (self.root / "src" / "sampleagent" / "extra.py").write_text(text, encoding="utf-8")
+
+    def set_private(self, target_name):
+        path = self.root / "src" / "sampleagent" / "adapter.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for target in data["targets"]:
+            if target["name"] == target_name:
+                target["allow_private_network"] = True
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    def test_a_clean_adapter_passes_both_checks(self):
+        self.check()
+        result = run_contract(self.root, self.FLOOR, self.PRIVATE, "test_adapter_code_uses_only_the_kit_for_network_and_commands")
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_adapter_code_cannot_turn_the_floor_off(self):
+        for label, text in self.MUTANTS.items():
+            with self.subTest(mutant=label):
+                self.write_extra(text)
+                self.assertRefused("network floor")
+                result = run_contract(self.root, self.FLOOR)
+                self.assertEqual(len(result.failures), 1, result.errors)
+                self.assertIn("extra.py", result.failures[0][1])
+
+    def test_ordinary_names_are_not_mistaken_for_floor_knobs(self):
+        self.write_extra(
+            '"""NetworkPolicy and allow_loopback in a docstring are words, not code."""\n'
+            "# SafeHttpClient( in a comment\n"
+            "resolver = object()\n"
+            "network, verify = 1, 2\n"
+            "def f(http: 'SafeHttpClient'):\n"
+            "    return 'resolver=', resolver\n"
+        )
+        self.check()
+        result = run_contract(self.root, self.FLOOR)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_a_private_network_target_needs_its_service_in_the_record(self):
+        # beta ("Beta tenant API") is not among the record's data_and_services.
+        self.set_private("beta")
+        self.assertRefused("allow_private_network")
+        result = run_contract(self.root, self.PRIVATE)
+        self.assertEqual(len(result.failures), 1, result.errors)
+        self.assertIn("beta", result.failures[0][1])
+
+    def test_a_private_network_target_the_record_names_builds(self):
+        # alpha's title, "Alpha REST API", is a data_and_services entry of the record.
+        self.set_private("alpha")
+        self.check()
+        result = run_contract(self.root, self.PRIVATE)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_without_a_record_no_target_may_serve_a_private_network(self):
+        (self.root / "provenance.json").unlink()
+        self.set_private("alpha")
+        result = run_contract(self.root, self.PRIVATE)
+        self.assertEqual(len(result.failures), 1, result.errors)
+        refusal = self.build.private_network_refusal(
+            json.loads((self.root / "src" / "sampleagent" / "adapter.json").read_text(encoding="utf-8")), None
+        )
+        self.assertIn("alpha", refusal)
 
 
 class VersionScript(Rendered):
