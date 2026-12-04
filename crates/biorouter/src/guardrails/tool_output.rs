@@ -3280,4 +3280,519 @@ mod tests {
         // The one header is ours and sits above the frame, never inside it.
         assert!(tool_errors::is_annotated(block_text(&result.content[0])));
     }
+
+    // ── who builds a connector binding (OP-P0-04) ──
+    //
+    // A binding's labels reach the frame as the host's own word: the source, the
+    // author and the outside-sender mark. The type holds that against a tool
+    // result (private fields, no serde derive), but no type can say where a
+    // `String` came from, so a caller that built a binding out of response data
+    // would launder a stranger's chosen labels into the frame. The constructor is
+    // therefore crate-visible only, and every production use of it anywhere in
+    // the workspace is counted here against a reviewed list.
+
+    /// Workspace files, relative to `crates/`, whose production code may build a
+    /// binding, each from what the host's own dispatch knows about the call.
+    /// Empty: no account connector's dispatch supplies one yet. A file is added
+    /// here together with that dispatch's own security review, never to quiet
+    /// the census.
+    const TRUSTED_DISPATCH_CALLERS: &[&str] = &[];
+
+    /// The constructor is defined once, crate-visible, and production code
+    /// reaches it only from a reviewed dispatch file. Test code (an item under
+    /// a test-only `cfg`, or a module file opened with `#![cfg(test)]` or
+    /// declared under `#[cfg(test)]`) is not counted.
+    #[test]
+    fn only_reviewed_dispatch_builds_a_connector_binding() {
+        const CONSTRUCTOR: &str = "from_trusted_dispatch";
+        let crates_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("the crate sits in the workspace's crates folder");
+        let sources = census::rust_sources(crates_dir);
+        assert!(
+            sources
+                .iter()
+                .any(|file| file.ends_with("guardrails/tool_output.rs")),
+            "the census must read the workspace's sources, found {} files",
+            sources.len()
+        );
+        let mut definitions = Vec::new();
+        let mut callers = std::collections::BTreeSet::new();
+        for file in &sources {
+            let source = std::fs::read_to_string(file)
+                .unwrap_or_else(|error| panic!("read {}: {error}", file.display()));
+            // A use has to spell the name, so a file that never does is skipped
+            // before it is read as code.
+            if !source.contains(CONSTRUCTOR) || census::is_test_only_file(file) {
+                continue;
+            }
+            let label = census::label(file, crates_dir);
+            for found in census::identifier_uses(&census::production_code(&source), CONSTRUCTOR) {
+                match found {
+                    census::Use::Definition { visibility } => {
+                        definitions.push((label.clone(), visibility));
+                    }
+                    census::Use::Reference => {
+                        callers.insert(label.clone());
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            definitions,
+            vec![(
+                "biorouter/src/guardrails/tool_output.rs".to_string(),
+                "pub(crate)".to_string()
+            )],
+            "ConnectorBinding::from_trusted_dispatch must be defined once, crate-visible, in \
+             guardrails/tool_output.rs: a wider constructor would let code outside this crate \
+             label a frame without passing this census"
+        );
+        let reviewed: std::collections::BTreeSet<String> = TRUSTED_DISPATCH_CALLERS
+            .iter()
+            .map(|file| file.to_string())
+            .collect();
+        assert_eq!(
+            callers, reviewed,
+            "production code that builds a connector binding must be a reviewed dispatch path. \
+             A new caller needs its own security review and an entry in \
+             TRUSTED_DISPATCH_CALLERS; test code belongs under a test-only cfg"
+        );
+    }
+
+    /// The census reads code the way a build does: comments and literals
+    /// cannot hide or fake a use, test items are cut, production items around
+    /// them are kept, and a definition is told from a use.
+    #[test]
+    fn the_binding_census_reads_code_the_way_a_build_does() {
+        let code = census::code_text(concat!(
+            "let a = \"{ from_x( }\"; // from_x(\n",
+            "/* from_x( /* nested */ */ let b = r#\"from_x(\"#;",
+            " let c = '{'; let d = '\\u{7B}'; fn e<'a>(x: &'a str) {}"
+        ));
+        assert!(!code.contains("from_x"), "{code}");
+        assert_eq!(
+            code.matches('{').count(),
+            code.matches('}').count(),
+            "{code}"
+        );
+        assert!(code.contains("<'a>"), "{code}");
+
+        let code = census::production_code(concat!(
+            "fn keep() { from_x(); }\n",
+            "#[cfg(test)]\nmod tests { fn t() { from_x(); let s = \"}\"; } }\n",
+            "fn also_keep() { from_x(); }\n",
+            "#[cfg(test)]\n#[allow(dead_code)]\nfn helper(a: [u8; 4]) { from_x(); }\n",
+            "struct S { #[cfg(test)] f: u8, g: u8 }\n",
+            "fn last() { from_x(); }"
+        ));
+        assert_eq!(census::identifier_uses(&code, "from_x").len(), 3, "{code}");
+        assert!(code.contains("g: u8"), "{code}");
+
+        assert!(census::production_code("//! doc\n#![cfg(test)]\nfn x() { from_x(); }").is_empty());
+        assert!(!census::production_code("#![allow(unused)]\nfn x() { from_x(); }").is_empty());
+
+        let code = census::production_code(concat!(
+            "impl B { pub(crate) fn from_x(a: u8) -> Self { Self } }\n",
+            "fn y() { let f = B::from_x; B::from_x(1); not_from_x(); from_x_more(); }"
+        ));
+        assert_eq!(
+            census::identifier_uses(&code, "from_x"),
+            vec![
+                census::Use::Definition {
+                    visibility: "pub(crate)".to_string()
+                },
+                census::Use::Reference,
+                census::Use::Reference
+            ]
+        );
+    }
+
+    /// A small reading of Rust source for the census below: comments go,
+    /// string and character literals keep their quotes and lose their
+    /// contents, and items under a test-only `cfg` are cut out, so what is
+    /// left is the code a production build compiles.
+    mod census {
+        use std::path::{Path, PathBuf};
+
+        /// One use of an identifier in production code.
+        #[derive(Debug, PartialEq, Eq)]
+        pub(super) enum Use {
+            /// `fn <ident>(`, with the visibility written before it.
+            Definition { visibility: String },
+            /// Anything else: a call, or the function named as a value.
+            Reference,
+        }
+
+        /// Every `.rs` file under each workspace crate's `src/`.
+        pub(super) fn rust_sources(crates_dir: &Path) -> Vec<PathBuf> {
+            let mut found = Vec::new();
+            let Ok(entries) = std::fs::read_dir(crates_dir) else {
+                return found;
+            };
+            for entry in entries.flatten() {
+                walk(&entry.path().join("src"), &mut found);
+            }
+            found.sort();
+            found
+        }
+
+        fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+
+        /// `path` relative to `base`, with `/` separators on every platform.
+        pub(super) fn label(path: &Path, base: &Path) -> String {
+            path.strip_prefix(base)
+                .unwrap_or(path)
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/")
+        }
+
+        /// What a production build compiles of `source`: nothing when the
+        /// file opens with `#![cfg(test)]`, else the code outside test items.
+        pub(super) fn production_code(source: &str) -> String {
+            let code = code_text(source);
+            if opens_with_test_cfg(&code) {
+                return String::new();
+            }
+            strip_test_items(&code)
+        }
+
+        /// Whether a production build leaves `file` out: it opens with
+        /// `#![cfg(test)]`, or the file that declares it does so under a
+        /// test-only `cfg`, or that file is itself left out.
+        pub(super) fn is_test_only_file(file: &Path) -> bool {
+            is_test_only_file_at(file, 0)
+        }
+
+        fn is_test_only_file_at(file: &Path, depth: usize) -> bool {
+            let Ok(source) = std::fs::read_to_string(file) else {
+                return false;
+            };
+            let code = code_text(&source);
+            if opens_with_test_cfg(&code) {
+                return true;
+            }
+            if depth > 32 {
+                return false;
+            }
+            let Some((name, declaring_dir)) = module_name_and_dir(file) else {
+                return false;
+            };
+            for parent in declaring_files(&declaring_dir) {
+                let Ok(parent_source) = std::fs::read_to_string(&parent) else {
+                    continue;
+                };
+                let parent_code = code_text(&parent_source);
+                if !declares_module(&parent_code, &name) {
+                    continue;
+                }
+                if !declares_module(&strip_test_items(&parent_code), &name) {
+                    return true;
+                }
+                return is_test_only_file_at(&parent, depth + 1);
+            }
+            false
+        }
+
+        /// The module a file holds, and the directory of the file that
+        /// declares it. A crate root has no declaring file.
+        fn module_name_and_dir(file: &Path) -> Option<(String, PathBuf)> {
+            let stem = file.file_stem()?.to_str()?;
+            let dir = file.parent()?;
+            match stem {
+                "lib" | "main" if dir.file_name().is_some_and(|name| name == "src") => None,
+                "mod" => Some((
+                    dir.file_name()?.to_str()?.to_string(),
+                    dir.parent()?.to_path_buf(),
+                )),
+                _ => Some((stem.to_string(), dir.to_path_buf())),
+            }
+        }
+
+        /// The files that may declare a module living in `dir`.
+        fn declaring_files(dir: &Path) -> Vec<PathBuf> {
+            let mut files = vec![dir.join("mod.rs"), dir.join("lib.rs"), dir.join("main.rs")];
+            if let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {
+                let mut sibling = name.to_os_string();
+                sibling.push(".rs");
+                files.push(parent.join(sibling));
+            }
+            files.into_iter().filter(|file| file.is_file()).collect()
+        }
+
+        /// Whether `code` holds `mod <name>;`.
+        fn declares_module(code: &str, name: &str) -> bool {
+            identifier_positions(code, "mod").into_iter().any(|at| {
+                let rest = code.get(at + "mod".len()..).unwrap_or_default();
+                let trimmed = rest.trim_start();
+                trimmed.len() < rest.len()
+                    && trimmed.starts_with(name)
+                    && trimmed
+                        .get(name.len()..)
+                        .is_some_and(|after| after.trim_start().starts_with(';'))
+                    && !trimmed
+                        .get(name.len()..)
+                        .and_then(|after| after.chars().next())
+                        .is_some_and(is_ident)
+            })
+        }
+
+        fn is_ident(c: char) -> bool {
+            c.is_alphanumeric() || c == '_'
+        }
+
+        /// Byte offsets of `ident` where it stands as a whole identifier.
+        fn identifier_positions(code: &str, ident: &str) -> Vec<usize> {
+            code.match_indices(ident)
+                .map(|(at, _)| at)
+                .filter(|at| {
+                    let before = code.get(..*at).and_then(|head| head.chars().next_back());
+                    let after = code
+                        .get(at + ident.len()..)
+                        .and_then(|tail| tail.chars().next());
+                    !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+                })
+                .collect()
+        }
+
+        /// Every use of `ident` in production code, definitions apart.
+        pub(super) fn identifier_uses(code: &str, ident: &str) -> Vec<Use> {
+            identifier_positions(code, ident)
+                .into_iter()
+                .map(|at| {
+                    let head = code.get(..at).unwrap_or_default().trim_end();
+                    match head.strip_suffix("fn") {
+                        Some(before) if !before.chars().next_back().is_some_and(is_ident) => {
+                            let before = before.trim_end();
+                            let visibility = if before.ends_with("pub(crate)") {
+                                "pub(crate)"
+                            } else if before.ends_with("pub(super)") {
+                                "pub(super)"
+                            } else if before.ends_with(')') {
+                                "pub(in path)"
+                            } else if before.ends_with("pub") {
+                                "pub"
+                            } else {
+                                "private"
+                            };
+                            Use::Definition {
+                                visibility: visibility.to_string(),
+                            }
+                        }
+                        _ => Use::Reference,
+                    }
+                })
+                .collect()
+        }
+
+        /// `source` with comments removed and the contents of string and
+        /// character literals blanked, so neither can hold a brace, a `cfg`
+        /// or a name that reads as code.
+        pub(super) fn code_text(source: &str) -> String {
+            let chars: Vec<char> = source.chars().collect();
+            let mut out = String::with_capacity(source.len());
+            let mut i = 0;
+            while i < chars.len() {
+                let c = chars[i];
+                let next = chars.get(i + 1).copied();
+                if c == '/' && next == Some('/') {
+                    while i < chars.len() && chars[i] != '\n' {
+                        i += 1;
+                    }
+                    continue;
+                }
+                if c == '/' && next == Some('*') {
+                    let mut depth = 0usize;
+                    while i < chars.len() {
+                        if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                            depth += 1;
+                            i += 2;
+                        } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                            depth = depth.saturating_sub(1);
+                            i += 2;
+                            if depth == 0 {
+                                break;
+                            }
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    out.push(' ');
+                    continue;
+                }
+                let after_ident = i > 0 && is_ident(chars[i - 1]);
+                if !after_ident && (c == 'r' || (matches!(c, 'b' | 'c') && next == Some('r'))) {
+                    let start = if c == 'r' { i + 1 } else { i + 2 };
+                    let mut quote = start;
+                    while chars.get(quote) == Some(&'#') {
+                        quote += 1;
+                    }
+                    if chars.get(quote) == Some(&'"') {
+                        let hashes = quote - start;
+                        let mut k = quote + 1;
+                        while k < chars.len() {
+                            if chars[k] == '"'
+                                && (1..=hashes).all(|h| chars.get(k + h) == Some(&'#'))
+                            {
+                                k += 1 + hashes;
+                                break;
+                            }
+                            k += 1;
+                        }
+                        out.push_str("\"\"");
+                        i = k;
+                        continue;
+                    }
+                }
+                if c == '"' {
+                    let mut k = i + 1;
+                    while k < chars.len() {
+                        match chars[k] {
+                            '\\' => k += 2,
+                            '"' => {
+                                k += 1;
+                                break;
+                            }
+                            _ => k += 1,
+                        }
+                    }
+                    out.push_str("\"\"");
+                    i = k;
+                    continue;
+                }
+                if c == '\'' {
+                    if next == Some('\\') {
+                        let mut k = i + 3;
+                        while k < chars.len() && chars[k] != '\'' {
+                            k += 1;
+                        }
+                        out.push_str("' '");
+                        i = k + 1;
+                        continue;
+                    }
+                    if chars.get(i + 2) == Some(&'\'') {
+                        out.push_str("' '");
+                        i += 3;
+                        continue;
+                    }
+                }
+                out.push(c);
+                i += 1;
+            }
+            out
+        }
+
+        /// The index of the bracket that closes the one at `open`.
+        fn matching(chars: &[char], open: usize, opener: char, closer: char) -> Option<usize> {
+            let mut depth = 0usize;
+            for (offset, c) in chars.get(open..)?.iter().enumerate() {
+                if *c == opener {
+                    depth += 1;
+                } else if *c == closer {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(open + offset);
+                    }
+                }
+            }
+            None
+        }
+
+        fn is_test_cfg(attribute: &str) -> bool {
+            let attribute: String = attribute.chars().filter(|c| !c.is_whitespace()).collect();
+            attribute == "cfg(test)" || attribute.starts_with("cfg(all(test,")
+        }
+
+        /// Whether the file's leading inner attributes include a test-only
+        /// `cfg`.
+        fn opens_with_test_cfg(code: &str) -> bool {
+            let chars: Vec<char> = code.chars().collect();
+            let mut i = 0;
+            loop {
+                while chars.get(i).is_some_and(|c| c.is_whitespace()) {
+                    i += 1;
+                }
+                if chars.get(i) != Some(&'#')
+                    || chars.get(i + 1) != Some(&'!')
+                    || chars.get(i + 2) != Some(&'[')
+                {
+                    return false;
+                }
+                let Some(end) = matching(&chars, i + 2, '[', ']') else {
+                    return false;
+                };
+                let attribute: String = chars[i + 3..end].iter().collect();
+                if is_test_cfg(&attribute) {
+                    return true;
+                }
+                i = end + 1;
+            }
+        }
+
+        /// `code` without the items a test-only `cfg` attribute applies to.
+        pub(super) fn strip_test_items(code: &str) -> String {
+            let chars: Vec<char> = code.chars().collect();
+            let mut out = String::with_capacity(code.len());
+            let mut i = 0;
+            while i < chars.len() {
+                if chars[i] == '#' && chars.get(i + 1) == Some(&'[') {
+                    if let Some(end) = matching(&chars, i + 1, '[', ']') {
+                        let attribute: String = chars[i + 2..end].iter().collect();
+                        if is_test_cfg(&attribute) {
+                            i = item_end(&chars, end + 1);
+                            out.push(' ');
+                            continue;
+                        }
+                    }
+                }
+                out.push(chars[i]);
+                i += 1;
+            }
+            out
+        }
+
+        /// Where the item starting at `from` ends: after its block, after its
+        /// `;` or `,`, or before the `}` that closes the block holding it.
+        fn item_end(chars: &[char], from: usize) -> usize {
+            let mut depth = 0i64;
+            let mut i = from;
+            while i < chars.len() {
+                match chars[i] {
+                    '#' if depth == 0 && chars.get(i + 1) == Some(&'[') => {
+                        match matching(chars, i + 1, '[', ']') {
+                            Some(end) => {
+                                i = end + 1;
+                                continue;
+                            }
+                            None => return chars.len(),
+                        }
+                    }
+                    '(' | '[' => depth += 1,
+                    ')' | ']' => depth -= 1,
+                    ';' | ',' if depth <= 0 => return i + 1,
+                    '}' if depth <= 0 => return i,
+                    '{' => {
+                        return matching(chars, i, '{', '}').map_or(chars.len(), |end| end + 1);
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            chars.len()
+        }
+    }
 }
