@@ -60,7 +60,7 @@ author or sender in `_meta` is projected exactly as an unbound result.
 
 The type cannot tell where a label's text came from, so a caller that built a
 binding out of response data would pass a stranger's labels off as the host's.
-Two things hold that line:
+Three things hold that line:
 
 - The constructor is crate-visible (`pub(crate)`). No other crate, and no
   integration test, can build a binding.
@@ -71,6 +71,12 @@ Two things hold that line:
   `TRUSTED_DISPATCH_CALLERS` list. The list is empty today. A dispatch file
   is added to it together with that dispatch's own security review, never to
   quiet the test.
+- The binding is the only way labels reach a frame. The borrowed provenance
+  the guard frames with is private to `guardrails/tool_output.rs`, and the
+  census test `connector_labels_reach_a_frame_only_through_a_binding` fails if
+  either provenance type is defined anywhere else or with any visibility, if
+  another file names one, or if a function another module can call takes
+  one. There is no public "frame this as a connector" entry point.
 
 ## The projection
 

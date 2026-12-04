@@ -403,20 +403,24 @@ pub fn frame_tool_output(tool: Option<&str>, body: &str) -> String {
     frame_with_provenance(tool, body, None)
 }
 
-/// Display provenance for one field of a connector result. The dispatch layer
-/// supplies the labels separately from the MCP body and metadata.
+/// Display provenance for one field of a connector result, borrowed from a
+/// [`ConnectorBinding`]. Private to this file, like
+/// [`ConnectorOutputProvenance`]: labels reach a frame only through a binding,
+/// whose constructor is held to reviewed dispatch
+/// (`connector_labels_reach_a_frame_only_through_a_binding`).
 #[derive(Debug, Clone, Copy)]
-pub struct ConnectorFieldProvenance<'a> {
-    pub source: &'a str,
-    pub author: Option<&'a str>,
-    pub outside_sender: bool,
+struct ConnectorFieldProvenance<'a> {
+    source: &'a str,
+    author: Option<&'a str>,
+    outside_sender: bool,
 }
 
-/// Provenance supplied by the account connector's dispatch boundary.
+/// The provenance of one connector result, borrowed from a
+/// [`ConnectorBinding`] for the guard.
 #[derive(Debug, Clone, Copy)]
-pub struct ConnectorOutputProvenance<'a> {
-    pub source: &'a str,
-    pub fields: &'a [Option<ConnectorFieldProvenance<'a>>],
+struct ConnectorOutputProvenance<'a> {
+    source: &'a str,
+    fields: &'a [Option<ConnectorFieldProvenance<'a>>],
 }
 
 impl<'a> ConnectorOutputProvenance<'a> {
@@ -758,30 +762,11 @@ pub fn guard_tool_result(
     guard_result(output, tool, mode, None, SpecialTokenPolicy::Preserve, &[])
 }
 
-/// Frame the text delivered to the model by an account connector, including
-/// embedded text and transport error messages, even when scanning is off.
-/// Align field provenance with `CallToolResult::content`, including non-text
-/// entries. The default source labels errors and blocks without a field label.
-/// Call after any error classification that reads the original message. Keep
-/// the raw response for consumers that render resources or use MCP fields.
-pub fn guard_connector_tool_result(
-    output: ToolResult<CallToolResult>,
-    tool: Option<&str>,
-    mode: ToolOutputGuardrailMode,
-    provenance: ConnectorOutputProvenance<'_>,
-) -> (ToolResult<CallToolResult>, Option<String>) {
-    guard_result(
-        output,
-        tool,
-        mode,
-        Some(provenance),
-        SpecialTokenPolicy::Preserve,
-        &[],
-    )
-}
-
-/// The guard both entry points share. `notes` is indexed by original content
-/// position, like a connector's field provenance.
+/// The guard behind [`guard_tool_result`] and
+/// [`project_tool_result_for_model`]. `notes` is indexed by original content
+/// position, like a connector's field provenance. Connector provenance comes
+/// only from a [`ConnectorBinding`], through the projection: no function
+/// another module can call takes it.
 fn guard_result(
     output: ToolResult<CallToolResult>,
     tool: Option<&str>,
@@ -891,7 +876,10 @@ fn guard_result(
 // tool result, `_meta` or structured content can produce one. The type cannot
 // say where a label's `String` came from, so the constructor is crate-visible
 // only and a census test (`only_reviewed_dispatch_builds_a_connector_binding`)
-// holds its production callers to a reviewed list, empty today.
+// holds its production callers to a reviewed list, empty today. The binding is
+// the only way in: the borrowed provenance the guard frames with is private to
+// this file and no function another module can call takes it
+// (`connector_labels_reach_a_frame_only_through_a_binding`).
 
 /// Whether a field's author is someone outside the account holder's
 /// organisation, as the connector's own account data says.
@@ -1846,14 +1834,16 @@ mod tests {
             Content::text("The meeting starts at noon.").with_audience(vec![Role::Assistant]),
             Content::embedded_text("memo://calendar", "The venue opens at eleven."),
         ];
-        let (guarded, summary) = guard_connector_tool_result(
+        let (guarded, summary) = guard_result(
             Ok(CallToolResult::success(blocks)),
             Some("calendar__read"),
             ToolOutputGuardrailMode::Off,
-            ConnectorOutputProvenance {
+            Some(ConnectorOutputProvenance {
                 source: "Calendar",
                 fields: &fields,
-            },
+            }),
+            SpecialTokenPolicy::Preserve,
+            &[],
         );
         assert!(summary.is_none());
         let result = guarded.unwrap();
@@ -1890,14 +1880,16 @@ mod tests {
             "The calendar service is unavailable.".to_owned(),
             Some(serde_json::json!({ "status": 503 })),
         );
-        let (guarded, summary) = guard_connector_tool_result(
+        let (guarded, summary) = guard_result(
             Err(error.clone()),
             Some("calendar__read"),
             ToolOutputGuardrailMode::Off,
-            ConnectorOutputProvenance {
+            Some(ConnectorOutputProvenance {
                 source: "Calendar",
                 fields: &[],
-            },
+            }),
+            SpecialTokenPolicy::Preserve,
+            &[],
         );
         assert!(summary.is_none());
         let guarded = guarded.unwrap_err();
@@ -1930,11 +1922,8 @@ mod tests {
 
     /// The ways into the guardrail a funnel may use, each with its opening
     /// paren so an import or a doc link is not counted as a call.
-    const GUARDRAIL_ENTRY_POINTS: [&str; 3] = [
-        "guard_tool_result(",
-        "guard_connector_tool_result(",
-        "project_tool_result_for_model(",
-    ];
+    const GUARDRAIL_ENTRY_POINTS: [&str; 2] =
+        ["guard_tool_result(", "project_tool_result_for_model("];
 
     /// The frame is only unconditional if every choke point is.
     ///
