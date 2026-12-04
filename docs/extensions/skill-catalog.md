@@ -1,7 +1,7 @@
 # The skill catalog
 
 > **What this is.** How BioRouter decides which skills exist, which of them are on, and how a per-chat choice differs from a machine-wide one. Reference for the daemon-served catalog introduced by issue #113.
-> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06). Built-in supporting files are pinned on disk, and the skills folder is read-only in a sandboxed shell, since J-P01 (2026-12).
+> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06). Built-in supporting files are pinned on disk since J-P01 (2026-12). The skills folder is read-only to the text editor in every mode, and to the chat shell only when the shell sandbox is on, which is not the default.
 > **Audience:** contributors, and anyone debugging a skill that is installed but not usable.
 
 ## The one-sentence version
@@ -495,7 +495,12 @@ in one sentence, and the text copy above it still works. A link, a folder that
 others can write to, or a folder owned by another user is refused and never
 repaired. A changed or missing file is repaired at the next start, and only when
 the ownership marker is present: the seeder writes a fresh generation and
-switches `current` to it with a rename. It keeps at most eight generations, and
+switches `current` to it with a rename. An asset folder without the marker is
+refused too, with one exception: an empty one. The seeder creates the folder
+before it writes the marker, so a start that stops in between (a crash, a kill, a
+full disk) leaves an empty folder with no marker, and the next start claims it
+with an exclusive create of the marker. A folder without the marker that holds
+anything is never written to. It keeps at most eight generations, and
 removes older ones file by file, by the names it ships. If the asset folder
 itself is read-only, the seeder logs one plain sentence and writes nothing, and the skill
 still gets its files as text. A pre-bundle flat copy of a knowledge skill moves
@@ -513,32 +518,52 @@ the right moment could make Biorouter change a file it never checked. Until
 both are written with handles, Windows keeps the refusal. A `cfg(windows)` test
 pins it: nothing is created, and the store does not open.
 
-### The skills folder is read-only in a sandboxed shell
+### Who cannot write to the skills folder
 
 `DeveloperServer::new` registers `<config>/skills` with
-`biorouter_sandbox::shell_sandbox::protect_from_writes`. Every sandbox policy
-then carries it through `SandboxPolicy::effective_read_only_roots`, even when
+`biorouter_sandbox::shell_sandbox::protect_from_writes`. Two things read that
+registry, and they differ in when they apply.
+
+**The text editor, in every mode.** Before any read or write, every mutating
+`text_editor` command (`write`, `str_replace` with or without a diff, `insert`,
+`undo_edit`) checks the path as asked, the bound path and every file a diff
+names (`refuse_writes_into_protected_folders` in `rmcp_developer.rs`). Each is
+judged as written and as resolved, so a link in the working folder that leads
+into the skills folder is refused too. The refusal is one plain sentence that
+says how a person replaces an installed skill. It holds whatever the shell
+sandbox setting, and whether the working folder or a folder grant contains the
+skills folder. One window remains: the check resolves a path and the write binds
+it again, so a link changed by another process between the two is not caught.
+
+**The chat shell, only when the shell sandbox is on.** Every sandbox policy
+carries the folder through `SandboxPolicy::effective_read_only_roots`, even when
 the chat's working folder contains it:
 
 | Backend | How the folder stays read-only |
 |---|---|
-| Seatbelt (macOS) | Each writable root becomes `(require-all (subpath W) (require-not (subpath R)))`. |
-| Landlock (Linux) | Landlock can only add access, so the writable folder's other entries are granted one at a time. Links are never granted, because a rule on a link grants its target. |
-| bubblewrap (Linux) | The folder is mounted again with `--ro-bind-try`, after the writable binds. |
+| Seatbelt (macOS) | Each writable root becomes `(require-all (subpath W) (require-not (subpath R)) (require-not (literal E))...)`. `E` is every folder on the way to the skills folder, and every link there both as the link and as its target (`SeatbeltPolicy::read_only_entries`). A `subpath` rule alone only covers paths under the folder: renaming a folder above it, editing the file under its new name and renaming it back changed a shipped file (measured with `sandbox-exec`, 2026-12-03), and so did replacing a link on the way. |
+| Landlock (Linux) | Landlock can only add access, so the writable folder's other entries are granted one at a time. Links are never granted, because a rule on a link grants its target. The folders on the way get no right to create or remove entries, so they cannot be renamed. |
+| bubblewrap (Linux) | The folder is mounted again with `--ro-bind-try`, after the writable binds. Not yet measured: whether a folder above the read-only mount can be renamed and replaced from inside the sandbox. Linux allows renaming a folder that has a mount beneath it, so treat this backend as unproven for that case until a live test says otherwise. |
 | Local sandbox | A write inside the folder is refused with a plain sentence. |
 
-There are costs. Under Landlock, the folders between the working folder and the
-skills folder (for a working folder of `$HOME`: `$HOME`, `~/.config` and
-`~/.config/biorouter`) can no longer have entries created in them or removed
-from them directly. Everything already inside them keeps its access. Also,
-`biorouter skill install` run from a sandboxed chat shell is refused. Install
-with **Add Skill** or with the skills tool instead, because both run in the
-daemon.
+There are costs. Under Seatbelt, the folders on the way to the skills folder
+(for a working folder of `$HOME`: `$HOME`, `~/.config` and `~/.config/biorouter`)
+cannot themselves be renamed, removed, re-permissioned or have their times
+changed. Under Landlock, the same folders can no longer have entries created in
+them or removed from them directly. Under both, everything already inside them
+keeps its access. Also, `biorouter skill install` run from a sandboxed chat shell
+is refused. Install with **Add Skill** or with the skills tool instead, because
+both run in the daemon.
 
-⚠ **The shell sandbox is off by default.** With it off, the chat shell runs with
-the person's own authority and can write to the skills folder. The shipped
-copies are then protected only by their modes and by the pin check at load,
-which refuses a changed copy but cannot stop the change.
+⚠ **The shell sandbox is off by default** (`BIOROUTER_SHELL_SANDBOX` unset is
+`SandboxMode::Off`). With it off, the chat shell runs with the person's own
+authority and can change anything in the skills folder; only the text editor
+still refuses. The pinned supporting files are then protected only by their
+modes and by the pin check at load, which refuses a changed copy but cannot stop
+the change. A shipped `SKILL.md` is not pinned: a changed one is served as it is
+on disk, without the shipped supporting files appended (they are appended only to
+the exact shipped text), until the seeder rewrites it from the binary at the next
+start.
 
 ## What the model sees, and why it carries provenance (#168)
 

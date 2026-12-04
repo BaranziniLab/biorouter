@@ -148,6 +148,10 @@ static PROTECTED: ProtectedRoots = ProtectedRoots::new();
 
 /// Keep `path` read-only inside every sandboxed shell this process starts,
 /// even when the shell's working folder contains it.
+///
+/// `LocalProcessSandbox::write` and the Developer text editor read the same
+/// registry and refuse writes beneath `path` in every mode. A shell started
+/// with the sandbox off is not covered: it runs with the person's authority.
 pub fn protect_from_writes(path: impl Into<PathBuf>) {
     PROTECTED.protect(path.into());
 }
