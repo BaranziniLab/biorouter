@@ -397,7 +397,8 @@ async fn a_declaration_absent_from_the_embedded_copy_arrives_from_the_live_docum
 }
 
 /// Brief 1: every store and token command the embedded declarations carry is refused once
-/// they are loaded and declared, read from the data, naming no row.
+/// they are loaded and declared, each command under every program it lists, read from the
+/// data, naming no row.
 #[tokio::test]
 async fn every_store_in_the_embedded_declarations_is_refused_after_load() {
     use biorouter_mcp::secret_guard::SecretGuard;
@@ -422,13 +423,14 @@ async fn every_store_in_the_embedded_declarations_is_refused_after_load() {
             }
         }
         for command in &row.token_commands {
-            let line = declared::example_command(command);
-            let arguments = json!({ "command": line });
-            if guard
-                .find_denied_access(arguments.as_object().unwrap())
-                .is_none()
-            {
-                missed.push(format!("  {}: {line}", row.id));
+            for line in declared::example_commands(command) {
+                let arguments = json!({ "command": line });
+                if guard
+                    .find_denied_access(arguments.as_object().unwrap())
+                    .is_none()
+                {
+                    missed.push(format!("  {}: {line}", row.id));
+                }
             }
         }
     }

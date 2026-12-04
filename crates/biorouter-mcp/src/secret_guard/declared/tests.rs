@@ -318,6 +318,34 @@ fn the_example_path_and_command_are_named_by_their_row() {
         example_command(&command),
         "/opt/example-vendor/bin/run auth print-token -c"
     );
+    // One line per program, in the row's order; a program glob whose folders hold a blank or
+    // a quote is written as one shell word, and a wildcard folder as `x`.
+    let command = TokenCommand {
+        programs: vec![
+            "example-vault-bridge".to_string(),
+            "**/Example Vault.app/Contents/MacOS/bridge".to_string(),
+            "**/example-vault/settings-v3/updates/*/bridge".to_string(),
+            "**/Example's Vault/bridge".to_string(),
+        ],
+        path: vec![],
+        flag: Some(Flag {
+            names: vec!["cli".to_string(), "c".to_string()],
+            boolean: true,
+        }),
+    };
+    assert_eq!(
+        example_commands(&command),
+        [
+            "example-vault-bridge --cli",
+            "'/opt/Example Vault.app/Contents/MacOS/bridge' --cli",
+            "/opt/example-vault/settings-v3/updates/x/bridge --cli",
+            "'/opt/Example'\\''s Vault/bridge' --cli",
+        ]
+    );
+    assert_eq!(example_command(&command), "example-vault-bridge --cli");
+    for program in &command.programs {
+        assert_eq!(program_refusal(program), None, "{program}");
+    }
 }
 
 /// A row written back out reads in as the same row, so the set in force can check every row

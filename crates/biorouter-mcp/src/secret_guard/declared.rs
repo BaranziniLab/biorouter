@@ -1025,29 +1025,56 @@ fn example_segment(segment: &str) -> String {
     out
 }
 
-/// A command line a token command names: its first program (a program glob
-/// written below `/opt`), the first word of each level of its path, and its
-/// flag by its first name, so a test can run every declared token command
-/// without naming one.
+/// The first of [`example_commands`]: the command line for a token command's first program.
 pub fn example_command(command: &TokenCommand) -> String {
-    let mut words = Vec::new();
-    if let Some(program) = command.programs.first() {
-        match program.strip_prefix("**/") {
-            Some(_) => words.push(format!("/opt/{}", example_path(program))),
-            None => words.push(program.clone()),
-        }
-    }
-    words.extend(
-        command
-            .path
-            .iter()
-            .filter_map(|level| level.first().cloned()),
-    );
+    example_commands(command)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+}
+
+/// The command lines a token command names, one per program in the row's order: the program
+/// (a program glob written below `/opt`, as one shell word), the first word of each level of
+/// its path, and its flag by its first name, so a test can run every program of every declared
+/// token command without naming one.
+pub fn example_commands(command: &TokenCommand) -> Vec<String> {
+    let mut rest: Vec<String> = command
+        .path
+        .iter()
+        .filter_map(|level| level.first().cloned())
+        .collect();
     if let Some(name) = command.flag.as_ref().and_then(|flag| flag.names.first()) {
         let dashes = if name.len() == 1 { "-" } else { "--" };
-        words.push(format!("{dashes}{name}"));
+        rest.push(format!("{dashes}{name}"));
     }
-    words.join(" ")
+    command
+        .programs
+        .iter()
+        .map(|program| {
+            let word = match program.strip_prefix("**/") {
+                Some(_) => shell_word(&format!("/opt/{}", example_path(program))),
+                None => program.clone(),
+            };
+            std::iter::once(word)
+                .chain(rest.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect()
+}
+
+/// `text` as one shell word: as it is when every character is one a shell reads as itself in
+/// a path, else in single quotes, each `'` written `'\''`. A program glob's folders may hold
+/// blanks and other printable characters.
+fn shell_word(text: &str) -> String {
+    let plain = text
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'/' | b'-'));
+    if plain {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }
 
 /// A row's name for the log: its id when it has a string one, else its index.

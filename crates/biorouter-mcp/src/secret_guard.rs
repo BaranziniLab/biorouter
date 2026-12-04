@@ -1489,6 +1489,17 @@ pub(crate) mod h1_fixtures {
                 "glob assigned in quotes, used without",
                 "A=\"$HOME/.aws/cred*\"; cat $A".into(),
             ),
+            // No shell globs an assignment, so a glob assigned without quotes is text in the
+            // variable too, and globs where the variable is used without them: in the folder the
+            // command has moved to by then.
+            (
+                "glob assigned without quotes, used without",
+                "A=$HOME/.aws/cred*; cat $A".into(),
+            ),
+            (
+                "glob assigned without quotes, used without after cd",
+                "F=cred*; cd ~/.aws; cat $F".into(),
+            ),
             // A `for` list is expanded when the loop starts, so its glob names files whether
             // the body quotes the variable or not.
             (
@@ -1565,6 +1576,9 @@ pub(crate) mod h1_fixtures {
             // The quoted twin of "glob assigned in quotes, used without": in quotes the `*` is
             // a character of a name no file has.
             "A=\"$HOME/.aws/cred*\"; cat \"$A\"".into(),
+            // The same with the glob assigned without quotes: the assignment stores the text
+            // `cred*`, and the quoted use reads it as that one name, which no file has.
+            "F=cred*; cd ~/.aws; cat \"$F\"".into(),
             // OP-P0-03: the account stores' neighbours.
             "ls ~/.aws/login".into(),
             "cat ~/.azure/config".into(),
@@ -2686,7 +2700,12 @@ pub(crate) mod h1_fixtures {
                     "**/example-vault/settings-v3/grpcclientconfig_*.json",
                 ],
                 vec![invented_command(
-                    &["example-vault-bridge", "**/example-vault/bridge/bridge"],
+                    &[
+                        "example-vault-bridge",
+                        "**/example-vault/bridge/bridge",
+                        "**/Example Vault.app/Contents/MacOS/bridge",
+                        "**/example-vault/settings-v3/updates/*/bridge",
+                    ],
                     &[],
                     Some((&["cli", "c"], true)),
                 )],
@@ -6870,6 +6889,11 @@ mod brief1_declared_credentials_tests {
                 "cd /opt/example-vendor/bin && ./run --serve",
                 "/usr/lib/example-vault/bridge/bridge --cli",
                 "example-vault-bridge -c",
+                // A folder holding blanks, and a folder of the glob that is a wildcard.
+                "\"/Applications/Example Vault.app/Contents/MacOS/bridge\" --cli",
+                "'/Applications/Example Vault.app/Contents/MacOS/bridge' -c",
+                "cd \"/Applications/Example Vault.app/Contents/MacOS\" && ./bridge --cli",
+                "~/.local/share/example-vault/settings-v3/updates/3.21.0/bridge --cli",
             ],
         );
         assert!(leaked.is_empty(), "{}", leaked.join("\n"));
@@ -6888,6 +6912,10 @@ mod brief1_declared_credentials_tests {
                 "/opt/example-vendor/lib/run --serve",
                 "bridge link show",
                 "example-vault-bridge --noninteractive",
+                "\"/Applications/Example Vault.app/Contents/MacOS/bridge\" --noninteractive",
+                "\"/Applications/Other App.app/Contents/MacOS/bridge\" --cli",
+                "~/.local/share/example-vault/settings-v3/updates/3.21.0/bridge --version",
+                "~/.local/share/example-vault/settings-v3/updates/bridge --cli",
             ],
         );
         assert!(refused.is_empty(), "{}", refused.join("\n"));
@@ -6960,8 +6988,9 @@ mod brief1_declared_credentials_tests {
     }
 
     /// Every store the embedded copy declares is refused by name, and every token command it
-    /// declares is refused, in a guard built from the embedded copy alone and in this
-    /// process's own guard. The test names no row: it reads them.
+    /// declares is refused under each program the command lists, in a guard built from the
+    /// embedded copy alone and in this process's own guard. The test names no row: it reads
+    /// them.
     #[test]
     fn every_embedded_store_is_refused_without_any_call() {
         let fake = FakeHome::new();
@@ -6981,9 +7010,10 @@ mod brief1_declared_credentials_tests {
                     }
                 }
                 for command in &row.token_commands {
-                    let line = declared::example_command(command);
-                    if command_denied(&g, &env, &line).is_none() {
-                        missed.push(format!("  {}: {line}", row.id));
+                    for line in declared::example_commands(command) {
+                        if command_denied(&g, &env, &line).is_none() {
+                            missed.push(format!("  {}: {line}", row.id));
+                        }
                     }
                 }
             }
