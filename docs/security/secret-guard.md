@@ -23,7 +23,11 @@
 > are refused, the commands that print an account's token are refused (their words read as the
 > shell splits them), and the output redaction knows the Google, Dropbox and MSAL token shapes and
 > OAuth fields in records, URLs and parameters; see "Account sign-ins", "Readers refused by what
-> they run" and "Output redaction" below.
+> they run" and "Output redaction" below. In that change's third review round each field of a word
+> the shell splits began to be judged as a path, a token printer's subcommand began to be read
+> where the tool reads it, and an OAuth parameter after an option's dash, a colon, a slash or an
+> outer pair's `=` began to be withheld; see "What happens now", "Readers refused by what they
+> run" and "Output redaction".
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -223,7 +227,8 @@ what such a command prints still passes the output redaction, which reads a `ps 
   `gcloud auth print-access-token` and `gcloud auth print-identity-token` (also with
   `application-default` between, as `gcloud auth application-default print-access-token`),
   `gcloud config config-helper` (which prints the access token and the ID token with the
-  configuration), `aws configure export-credentials`, `aws configure get` of a setting whose last
+  configuration), each also on the `alpha`, `beta` or `preview` release track
+  (`gcloud beta auth print-access-token`), `aws configure export-credentials`, `aws configure get` of a setting whose last
   dotted part names a secret, a password or a token (`aws_secret_access_key`, `aws_session_token`,
   `profile.demo.aws_secret_access_key`) or cannot be known, `az account get-access-token`,
   `gh auth token`, `gh auth status` with `--show-token` (or `--show-token=` a true value) or `-t`
@@ -235,12 +240,20 @@ what such a command prints still passes the output redaction, which reads a `ps 
   `-secretservice`, `-wincred`), which prints the user name and secret Docker keeps for the
   registry named on its standard input, or a token it fetches for the signed-in account. The
   program is read by its name with `.exe`, `.cmd` or `.bat` removed, so `gcloud.cmd` counts.
-  Option words and their values may sit between the steps
-  (`gcloud --project demo auth print-access-token`); a word whose value cannot be known counts as
-  the step it stands for when it is the first word that is not an option or comes right after a
-  step (`gcloud auth "$(…)"`), and anywhere else it is an argument
-  (`gcloud compute ssh "$HOST" --command "$CMD"` stays allowed). A command line with a word that
-  is exactly `--help` is left alone. `gcloud auth list`, `gcloud config get-value project`,
+  Each step is the next word that is not an option, where the tool reads its subcommand, so a
+  printer's words elsewhere on the line do not count: `gh search issues auth token`,
+  `gh issue list --search auth token` and `aws s3 cp configure get` stay allowed. Option words
+  may sit before and between the steps, and a word right after an option written without `=` may
+  be its value (`gcloud --project demo auth print-access-token`,
+  `gcloud auth --account demo@example.org print-access-token`). A word whose value cannot be known
+  may be the step in its place, an option or an option's value, and each reading is followed
+  (`gcloud auth "$(…)"`, `gcloud --project "$P" auth print-access-token`,
+  `aws configure "$FLAG" get aws_secret_access_key`); so may an option with such a part written
+  without quotes (`gcloud --project=$P`), since that part may hold a blank and the steps after
+  it. A variable that may hold several values is read once for each, so one that is an option on
+  one branch and a word on another is read both ways. A word in a step's place that is none of
+  these ends the reading, so `gcloud compute ssh "$HOST" --command "$CMD"` stays allowed. A
+  command line with a word that is exactly `--help` is left alone. `gcloud auth list`, `gcloud config get-value project`,
   `aws configure list`, `aws configure get region` (and `aws_access_key_id`, the key's public
   half), `az account show`, `gh auth status` without the token, `box tokens:revoke`,
   `protonmail-bridge --noninteractive`, iproute2's `bridge link show` and
@@ -483,6 +496,19 @@ A command is read the way the shell will read it, by the resolver under
   and values assigned earlier in the same command (`H=$HOME; cat $H/.aws/credentials`). A value
   that cannot be known yet — a command substitution, a variable nothing set — is kept as an
   explicit hole rather than guessed.
+- **Word splitting** (`resolve.rs`, since 2026-12-03, OP-P0-03). A variable or a command
+  substitution outside double quotes reaches a program as one argument per field, so each field
+  of such a word is judged as a path of its own, beside the whole reading
+  (`Resolver::split_fields`): `A="$HOME/.aws/credentials /dev/null"; cat $A` and
+  `A="/etc/hosts $HOME/.aws/credentials"; cat $A` are refused, and so is a recursive reader whose
+  folder is one field (`A="/tmp/none $HOME/.box"; cp -r $A /tmp/x`). Fields are cut at blanks and
+  at each value the command or the environment gives `IFS`. An `IFS` nothing sets reads as the
+  value a shell starts with and as empty, never as a hole, so saving and restoring it
+  (`OLD=$IFS; …; IFS=$OLD`) keeps a separator the guard knows. A word that splits while `IFS`
+  holds a value the guard cannot know is refused as too complex when it holds anything the guard
+  knows, as is a word of more than 1024 fields; a value that cannot be known on its own stays a
+  hole. `FILES="data.csv src/main.py"; cat $FILES` and
+  `A="$HOME/.aws/config $HOME/.ssh/id_ed25519.pub"; cat $A` stay allowed.
 - **Where the command is** (`resolve.rs`). The set of directories the command may be in is
   tracked through `cd`, `cd` with no argument, `pushd`, `CDPATH`, and a sibling
   `working_directory` argument, and, since the OP-P0-03a review, through the folder a wrapper or
@@ -725,9 +751,12 @@ recognises credential material in a tool result and replaces the value with a ma
   dict repr, a tool's structured content: the AWS SSO cache, the Azure CLI's legacy cache, the
   Box CLI's token cache, Google's application default credentials), as the name of a NUL-framed
   pair (a process's `environ`), or as a parameter whose value has a digit: `name=value` at the
-  start of a line or after `?`, `&`, `#`, `;`, a quote, a blank or a NUL, so a URL query,
-  fragment or form body (`#access_token=…`, `&refresh_token=…`), a `curl -d` body, an `export`, a `ps eww` line and a log field
-  (`curl -d refresh_token=…`, `export access_token=…`, `body: client_secret=…`). A quoted value
+  start of a line or after `?`, `&`, `#`, `;`, a quote, a blank, a NUL, an option's dash, a
+  colon, a slash or an outer pair's `=`, so a URL query, fragment or form body
+  (`#access_token=…`, `&refresh_token=…`), a `curl -d` body, an `export`, a `ps eww` line, a
+  command line option, a labelled value and a log field (`curl -d refresh_token=…`,
+  `export access_token=…`, `--refresh_token=…`, `-accessToken=…`, `env:refresh_token=…`,
+  `--env=access_token=…`, `body: client_secret=…`). A quoted value
   loses its quotes and is read as a literal; a bare one is read as code is, so a value with code
   punctuation (`(`, `)`, `,`, `;`, brackets, quotes) stays. They are not secret names anywhere
   else, so code that names one (`access_token = self._session.access_token_value`,
@@ -845,16 +874,18 @@ boundary against a determined adversary — the same ruling that governs
   (`subprocess.run(["gh", "auth", "token"])`) is not refused, as with the other readers, and
   neither is one that reads its subcommand from somewhere the guard does not follow (a file
   passed to `xargs -a`, a `read` from standard input). Variables and the shell's word splitting
-  are followed for the readers refused by what they run, not yet for the options of the
-  recursive readers: an option held in a variable (`F=-r; cp $F ~/.box /tmp/x`), or an option
-  and a folder held together in one (`A="-r $HOME/.box"; cp $A /tmp/x`), is not read as an
-  option, so the rule for a store's folder does not see the copy.
+  are followed for the readers refused by what they run and for the paths every command reads,
+  not yet for the options and operands of the recursive readers: an option held in a variable
+  (`F=-r; cp $F ~/.box /tmp/x`), or an option and a folder held together in one
+  (`A="-r $HOME/.box"; cp $A /tmp/x`), is not read as an option, and a variable that holds both
+  the folder and the destination (`A="$HOME/.box /tmp/x"; cp -r $A`) is taken whole as the
+  destination, so the rule for a store's folder does not see the copy.
 - **Account secrets with no recognisable shape** pass the output redaction: an MSAL `secret`
   outside a cache entry that names its `credential_type`, an X (Twitter) bearer token (X documents
   no shape for one), pybliometrics' `APIKey` and `InstToken` values, and an OAuth field written as
   a YAML or TOML key or an assignment with blanks around `=` (`access_token: …`,
   `refresh_token = "…"`), right after code punctuation (`f(refresh_token=…)`,
-  `{refresh_token=…}`), or with a bare value that has no digit or has code punctuation in it,
+  `{refresh_token=…}`, an attribute's dot in `self.refresh_token=…`), or with a bare value that has no digit or has code punctuation in it,
   all of which are read as code. The floor names the files that hold them instead.
 - **A value in a `ps eww` listing is cut at a space or punctuation**, and what is left of it is
   not withheld when it is shorter than eight characters (`DB_PASSWORD=Pa55;word` passes whole),
@@ -931,13 +962,19 @@ written to be split by the shell (a variable or substitution without quotes, a b
 separator set in `IFS`); refuse a recursive read of each store's top folder with that store alone
 in HOME (`op_p0_03_each_account_store_alone_refuses_its_top_folder`, which also keeps the
 neighbours' folders readable) and of the stores `XDG_CONFIG_HOME` and `APPDATA` put outside HOME;
-check that a printer's refusal names the command and why; and hold the account token shapes, the
-OAuth fields (in records, URLs, and parameters after a blank or a NUL), the MSAL cache and whole
+check that a printer's refusal names the command and why; judge each field of a split word as a
+path (`op_p0_03_split_words_are_judged_field_by_field` beside
+`op_p0_03_split_word_ordinary_commands_are_not_refused`, and
+`op_p0_03_a_split_word_refusal_names_the_field`); read a printer's subcommand only where the tool
+reads it (the `gh search` and `aws s3 cp` rows of the ordinary table); and hold the account token
+shapes, the OAuth fields (in records, URLs, and parameters after a blank, a NUL, an option's dash,
+a colon, a slash or an outer pair's `=`), the MSAL cache and whole
 account store files to the redaction, each beside the ordinary text that must come back byte for
 byte (base64 data, code that names an OAuth field, keyword arguments, a short or path-like
 `token`, prose) and a second pass that finds nothing more.
 `a_substitution_knows_whether_it_is_quoted` in `lex.rs` holds the lexer to marking a substitution
-in double quotes. The shared H1 tables gain a direct read of each store and its neighbours, so
+in double quotes, and `an_unset_ifs_reads_as_empty_and_as_the_default` in `expand.rs` holds an
+`IFS` nothing sets to the two values a shell may start with. The shared H1 tables gain a direct read of each store and its neighbours, so
 `developer__shell`'s check runs them too. A fake `proc` folder under the fake HOME stands
 in for Linux's, so a glob over it is tested on every host. The fake key material is
 assembled at run time so no key-shaped literal sits in the source. None of the tests reads the
