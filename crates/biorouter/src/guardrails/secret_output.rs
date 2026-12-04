@@ -2240,6 +2240,56 @@ mod tests {
         }
     }
 
+    /// An OAuth parameter after a space or a tab (a `curl -d` body, an `export`, a `ps eww`
+    /// line, a log field) or a NUL (a process's `environ`) goes too, quoted or not, in either
+    /// spelling; a keyword argument, a reference and a placeholder stay.
+    #[test]
+    fn op_p0_03_oauth_parameters_after_a_space_are_withheld() {
+        let token = "SyntheticFixture0123456789abc";
+        for (text, kept) in [
+            (
+                format!("curl -d refresh_token={token} https://oauth2.example.org/token\n"),
+                "https://oauth2.example.org/token",
+            ),
+            (format!("export access_token={token}\n"), "export"),
+            (format!("export access_token=\"{token}\"\n"), "export"),
+            (
+                format!(
+                    "  4242 ??  S  0:00.01 /usr/bin/python3 sync.py client_secret={token} PATH=/usr/bin\n"
+                ),
+                "PATH=/usr/bin",
+            ),
+            (format!("body: client_secret={token}\n"), "body:"),
+            (format!("export accessToken={token}\n"), "export"),
+            (format!("2026-12-03 INFO\tid_token={token}\n"), "INFO"),
+            (
+                format!("PATH=/usr/bin\0refresh_token={token}\0HOME=/home/demo\0"),
+                "HOME=/home/demo",
+            ),
+        ] {
+            let out = redacted(&text);
+            assert!(!out.contains(token), "{out:?}");
+            assert!(out.contains("[REDACTED:secret-value]"), "{out:?}");
+            assert!(out.contains(kept), "{out:?}");
+            assert_eq!(redact_text(&out), None, "{out:?}");
+        }
+        for text in [
+            "x = foo(refresh_token=value)\n",
+            "f(client_secret=client_secret_from_settings)\n",
+            "    client_secret=settings.CLIENT_SECRET,\n",
+            "    client_secret=settings.CLIENT_SECRET\n",
+            "def refresh(self, refresh_token=None):\n",
+            "foo(a, refresh_token=value2)\n",
+            "foo(a, refresh_token=stored_value_0123)\n",
+            "curl -d refresh_token=$REFRESH_TOKEN https://oauth2.example.org/token\n",
+            "export access_token=YOUR_ACCESS_TOKEN\n",
+            "export access_token=\"${ACCESS_TOKEN}\"\n",
+            "Set access_token=<your token> before running.\n",
+        ] {
+            assert_eq!(redact_text(text), None, "{text}");
+        }
+    }
+
     /// Every secret a built-in provider asks the store for is a name this
     /// module recognises — the pin on [`STORE_KEY_NAMES`] and the suffix rule.
     #[test]

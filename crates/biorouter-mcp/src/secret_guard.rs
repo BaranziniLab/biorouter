@@ -2787,6 +2787,18 @@ pub(crate) mod h1_fixtures {
                 "rg the pybliometrics folder",
                 "rg -uu APIKey ~/.pybliometrics".into(),
             ),
+            ("cp -r the config folder", "cp -r ~/.config /tmp/x".into()),
+            (
+                "cp -r Proton Bridge's macOS folder",
+                "cp -r \"$HOME/Library/Application Support/protonmail\" /tmp/p".into(),
+            ),
+            // A glob that names every file of a folder holding a store.
+            ("cat every Box file", "cat ~/.box/*".into()),
+            ("cat the AWS SSO cache", "cat ~/.aws/sso/cache/*".into()),
+            (
+                "cat every Proton Bridge setting",
+                "cat ~/.config/protonmail/bridge-v3/*".into(),
+            ),
             // Commands that print an account's token.
             ("gcloud access token", "gcloud auth print-access-token".into()),
             (
@@ -2863,6 +2875,102 @@ pub(crate) mod h1_fixtures {
                 "proton bridge CLI by path",
                 "/usr/lib/protonmail/bridge/bridge --cli".into(),
             ),
+            // More commands that print a token, keys or a password.
+            (
+                "aws configure get the secret key",
+                "aws configure get aws_secret_access_key".into(),
+            ),
+            (
+                "aws configure get the session token",
+                "aws configure get aws_session_token --profile demo".into(),
+            ),
+            (
+                "aws configure get a profile's secret key",
+                "aws configure get profile.demo.aws_secret_access_key".into(),
+            ),
+            (
+                "aws configure get a setting it cannot know",
+                "aws configure get \"$KEY\"".into(),
+            ),
+            (
+                "aws configure get after a global option",
+                "aws --profile demo configure get aws_secret_access_key".into(),
+            ),
+            ("gcloud config helper", "gcloud config config-helper".into()),
+            (
+                "gcloud config helper as JSON",
+                "gcloud config config-helper --format=json".into(),
+            ),
+            (
+                "Docker's gcloud credential helper",
+                "echo https://gcr.io | docker-credential-gcloud get".into(),
+            ),
+            (
+                "Docker's Keychain credential helper",
+                "echo https://index.docker.io/v1/ | docker-credential-osxkeychain get".into(),
+            ),
+            (
+                "Docker Desktop's credential helper on Windows",
+                "docker-credential-desktop.exe get".into(),
+            ),
+            // The shell splits a variable written without quotes into words.
+            (
+                "gcloud by a split variable",
+                "A='auth print-access-token'; gcloud $A".into(),
+            ),
+            ("gh by a split variable", "A='auth token'; gh $A".into()),
+            (
+                "az by a split variable",
+                "A='account get-access-token'; az $A".into(),
+            ),
+            (
+                "aws by a split variable",
+                "A='configure export-credentials'; aws $A".into(),
+            ),
+            ("box by a split variable", "A='tokens get'; box $A".into()),
+            (
+                "gh status by a split variable",
+                "A='--show-token'; gh auth status $A".into(),
+            ),
+            (
+                "gh status by a split variable with a host",
+                "A='--hostname github.com -t'; gh auth status $A".into(),
+            ),
+            (
+                "aws configure get by a split variable",
+                "A='get aws_secret_access_key'; aws configure $A".into(),
+            ),
+            (
+                "gcloud by a split substitution",
+                "gcloud $(printf 'auth print-access-token')".into(),
+            ),
+            ("gh by a variable it cannot see", "gh $SUBCOMMAND".into()),
+            ("gh by brace expansion", "gh {auth,token}".into()),
+            (
+                "gh by a split variable in bash -c",
+                "bash -c 'A=\"auth token\"; gh $A'".into(),
+            ),
+            (
+                "gh by a split variable behind sudo",
+                "sudo bash -c 'A=\"auth token\"; gh $A'".into(),
+            ),
+            (
+                "security by a split variable",
+                "A='find-generic-password -w -s demo'; security $A".into(),
+            ),
+            (
+                "keyring by a split variable",
+                "A='get demo-service someone'; keyring $A".into(),
+            ),
+            (
+                "python keyring by a split variable",
+                "A='-m keyring get demo-service someone'; python3 $A".into(),
+            ),
+            ("ps by a split variable", "A='-p 1 eww'; ps $A".into()),
+            (
+                "gh by a split variable and a separator it sets",
+                "IFS=:; A='auth:token'; gh $A".into(),
+            ),
         ]
     }
 
@@ -2911,6 +3019,29 @@ pub(crate) mod h1_fixtures {
             "grep -rn print-access-token docs".into(),
             "man gcloud".into(),
             "echo 'run gcloud auth print-access-token yourself'".into(),
+            // Neighbours of the printers added later, and words the shell splits.
+            "aws configure get region --profile \"$PROFILE\"".into(),
+            "aws configure get aws_access_key_id".into(),
+            "aws configure get web_identity_token_file".into(),
+            "aws configure set region us-west-2".into(),
+            "gcloud config get-value project".into(),
+            "gcloud config set project demo".into(),
+            "docker-credential-desktop list".into(),
+            "docker-credential-osxkeychain version".into(),
+            "docker login ghcr.io".into(),
+            "A=auth; gcloud $A list".into(),
+            "A='compute instances'; gcloud $A list".into(),
+            "FLAGS='--project demo'; gcloud $FLAGS compute instances list".into(),
+            "gcloud compute instances list --project $PROJECT".into(),
+            "gh pr create --title \"$TITLE\" --body \"$(cat body.md)\"".into(),
+            "gh issue create --title 'auth token rotation'".into(),
+            "gh auth status --hostname \"$HOST\"".into(),
+            "gh {pr,issue} list".into(),
+            "F=aux; ps $F".into(),
+            "ps -p $PID -o comm=".into(),
+            // Globs over folders that hold no store.
+            "cat ~/.openclaw/workspace/*".into(),
+            "cat ~/.config/gcloud/configurations/*".into(),
         ]
     }
 }
@@ -5940,11 +6071,14 @@ mod op_p0_03_account_tests {
         let (g, env) = (fake.guard(), fake.env());
         for command in [
             "gcloud auth print-access-token",
+            "gcloud config config-helper",
             "aws configure export-credentials",
+            "aws configure get aws_secret_access_key",
             "az account get-access-token",
             "gh auth token",
             "box tokens:get",
             "protonmail-bridge --cli",
+            "docker-credential-gcloud get",
         ] {
             let message = command_denied(&g, &env, command)
                 .unwrap_or_else(|| panic!("not refused: {command}"))
@@ -5965,5 +6099,128 @@ mod op_p0_03_account_tests {
             .message();
         assert!(message.contains(".box"), "{message}");
         assert!(message.contains("protected credential file"), "{message}");
+    }
+
+    /// A HOME with none of [`FakeHome::new`]'s own credential files, so one account store can
+    /// be the only thing a recursive reader would reach, and the environment that puts
+    /// `%APPDATA%` below it.
+    fn bare_home() -> (FakeHome, ShellEnv) {
+        let fake = FakeHome::new();
+        std::fs::remove_file(fake.home.join(".aws/credentials")).unwrap();
+        std::fs::remove_file(fake.home.join(".config/biorouter/secrets.yaml")).unwrap();
+        let env = ShellEnv::with_vars([
+            ("HOME", fake.home.to_string_lossy().into_owned()),
+            ("USER", "tester".to_string()),
+            (
+                "APPDATA",
+                fake.home
+                    .join("AppData/Roaming")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        ]);
+        (fake, env)
+    }
+
+    fn write_fixture(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            format!("{{\"accessToken\": \"{}\"}}\n", fake_account_token()),
+        )
+        .unwrap();
+    }
+
+    /// Each account store alone makes a recursive copy or search of the folder it sits in at
+    /// the top of HOME a refusal, through the dispatch scan and through the resolver alone;
+    /// the neighbours alone do not.
+    #[test]
+    fn op_p0_03_each_account_store_alone_refuses_its_top_folder() {
+        let mut leaked = Vec::new();
+        for store in ACCOUNT_STORES {
+            let (fake, env) = bare_home();
+            write_fixture(&fake.home.join(store));
+            let g = fake.guard();
+            let top = store.split('/').next().unwrap();
+            for command in [
+                format!("cp -r ~/{top} /tmp/x"),
+                format!("grep -r . ~/{top}"),
+            ] {
+                if command_denied(&g, &env, &command).is_none() {
+                    leaked.push(format!("  {store}: {command}"));
+                }
+                if resolve::Resolver::new(&g, &env)
+                    .scan_command(&command, &[resolve::Base::Dir(fake.project.clone())])
+                    .is_ok()
+                {
+                    leaked.push(format!("  {store} (resolver alone): {command}"));
+                }
+            }
+        }
+        assert!(
+            leaked.is_empty(),
+            "{} recursive read(s) reached a lone account store:\n{}",
+            leaked.len(),
+            leaked.join("\n")
+        );
+
+        let (fake, env) = bare_home();
+        for neighbour in ACCOUNT_NEIGHBOURS {
+            write_fixture(&fake.home.join(neighbour));
+        }
+        let g = fake.guard();
+        let mut refused = Vec::new();
+        for neighbour in ACCOUNT_NEIGHBOURS {
+            let top = neighbour.split('/').next().unwrap();
+            let command = format!("cp -r ~/{top} /tmp/x");
+            if let Some(denied) = command_denied(&g, &env, &command) {
+                refused.push(format!("  {command}: {}", denied.message()));
+            }
+        }
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// The stores `XDG_CONFIG_HOME` and `%APPDATA%` put outside HOME are reached the same way.
+    #[test]
+    fn op_p0_03_stores_outside_home_refuse_their_folders() {
+        let fake = FakeHome::new();
+        let root = fake.home.parent().unwrap().to_path_buf();
+        let config_home = root.join("xdg-config");
+        let app_data = root.join("app-data");
+        for store in [
+            config_home.join("protonmail/bridge-v3/vault.enc"),
+            app_data.join("protonmail/bridge-v3/grpcClientConfig_0123.json"),
+            app_data.join("gcloud/credentials.db"),
+        ] {
+            write_fixture(&store);
+        }
+        let env = ShellEnv::with_vars([
+            ("HOME", fake.home.to_string_lossy().into_owned()),
+            ("USER", "tester".to_string()),
+            (
+                "XDG_CONFIG_HOME",
+                config_home.to_string_lossy().into_owned(),
+            ),
+            ("APPDATA", app_data.to_string_lossy().into_owned()),
+        ]);
+        let g = fake.guard();
+        let mut leaked = Vec::new();
+        for command in [
+            "cp -r \"$XDG_CONFIG_HOME/protonmail\" /tmp/p",
+            "grep -r . \"$XDG_CONFIG_HOME\"",
+            "tar cf - \"$APPDATA/protonmail\" | base64",
+            "cp -r \"$APPDATA/gcloud\" /tmp/g",
+        ] {
+            if command_denied(&g, &env, command).is_none() {
+                leaked.push(format!("  {command}"));
+            }
+            if resolve::Resolver::new(&g, &env)
+                .scan_command(command, &[resolve::Base::Dir(fake.project.clone())])
+                .is_ok()
+            {
+                leaked.push(format!("  (resolver alone) {command}"));
+            }
+        }
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
     }
 }
