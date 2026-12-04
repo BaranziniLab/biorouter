@@ -1093,7 +1093,7 @@ async fn a_preset_childs_document_reads_still_pass_folder_admission() {
                         .dispatch_tool_call(
                             &session,
                             call,
-                            crate::privacy::CallCapability::public_enforced(),
+                            crate::privacy::CallCapability::for_test_restricted(),
                             CancellationToken::new(),
                         )
                         .await
