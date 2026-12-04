@@ -321,21 +321,21 @@ Google's [Software App structured data guide](https://developers.google.com/sear
 
 ### Consistency of the short descriptions
 
-Each short description of Biorouter, tested with fixed case-insensitive patterns, so the result needs no judgement. It must contain all of `free`, `open source` (or `open-source`), `biomedical` and `UCSF`; it must contain none of `secure`, `security`, `HIPAA`, `certified`, `compliant`, or `complian` outside the phrase "not a compliance certification"; and a description that mentions privacy must carry the agreed privacy sentence word for word.
+Each short description of Biorouter, tested with fixed case-insensitive patterns, so the result needs no judgement. It must contain all of `open source` (or `open-source`), `biomedical` and `UCSF`; it must contain none of `secure`, `security`, `HIPAA`, `certified`, `compliant`, or `complian` outside the phrase "not a compliance certification", except inside the approved HIPAA sentence word for word on the README and `llms.txt`; and a description that mentions privacy must carry the agreed privacy sentence word for word.
 
-On 2026-12-04 the owner chose the wording these patterns test. The one-line description is "Biorouter is a free, open-source AI research environment for biomedical science, built at UCSF.", so the lab's name is no longer one of the required words. The privacy sentence is "Once a chat has used a private model or private data, Biorouter keeps it off public models while privacy protection is on; this helps prevent accidental disclosure and is not a compliance certification." Other parts of the wording still wait on the owner ([owner checklist](owner-checklist.md)).
+On 2026-12-04 the owner chose the wording these patterns test. The one-line description is "Biorouter is an open-source AI research environment for biomedical science, built at UCSF.", so the lab's name is no longer one of the required words. The owner also dropped "free", because open source already implies it, so it is not required either. The privacy sentence is "Once a chat has used a private model or private data, Biorouter keeps it off public models while privacy protection is on; this helps prevent accidental disclosure and is not a compliance certification." Later the same day the owner chose the README tagline "An open-source AI research environment for biomedical science, built for protected health data" in place of "A secure AI-native biomedical research environment", and a HIPAA sentence for the README, the FAQ and the site, so HIPAA is stated with its limit rather than left out: "Used with local models or models your institution hosts and has approved, Biorouter can be part of a HIPAA-compliant workflow; compliance depends on your institution's setup and agreements, and Biorouter itself is not certified." The patterns allow HIPAA, compliant, compliance and certified inside that sentence, word for word, on the README and `llms.txt` only, and nowhere else. It goes live only once UCSF's privacy office has read the exact wording or the owner decides that check is not needed. Other parts of the wording still wait on the owner ([owner checklist](owner-checklist.md)).
 
-Read on 2026-12-04 at 22:47 UTC, after that choice: the live site, the repository files at `origin/main` `dd385a323`, and the GitHub About and release pages:
+Read on 2026-12-04 at 23:46 UTC, after those choices: the live site, the repository files at `origin/main` `a1bec930e`, and the GitHub About and release pages:
 
 | Surface | Missing | Forbidden word | Privacy sentence | Result |
 |---|---|---|---|---|
 | Home page meta description | open-source | none | not mentioned | Fail |
 | Home page JSON-LD `SoftwareApplication.description` | UCSF | none | not mentioned | Fail |
 | `llms.txt` summary | none | none | mentions privacy without the sentence | Fail |
-| README tagline and opening paragraph | free, open-source, UCSF | secure | mentions privacy without the sentence | Fail |
-| GitHub About | free, open-source, UCSF | secure | not mentioned | Fail |
-| Newest release notes (v1.94.9), first paragraph | all four | none | not mentioned | Fail |
-| GitHub release v1.94.8, first paragraph | all four | none | not mentioned | Fail |
+| README tagline and opening paragraph | open-source, UCSF | secure | mentions privacy without the sentence | Fail |
+| GitHub About | open-source, UCSF | secure | not mentioned | Fail |
+| Newest release notes (v1.94.9), first paragraph | all three | none | not mentioned | Fail |
+| GitHub release v1.94.9, first paragraph | all three | none | not mentioned | Fail |
 
 The home page rows change only in the January batch, because the page text stays as it is until the four-week reading. The other rows change as the owner approves each surface.
 
