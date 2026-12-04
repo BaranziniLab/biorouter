@@ -46,6 +46,17 @@ pub enum MarketplaceError {
     ExtensionUnavailableForCaller { id: String },
     #[error("skill `{id}` is not in the trusted marketplace registry")]
     UnknownSkill { id: String },
+    /// The row's `min_biorouter` is above this build. The words are the ones
+    /// `extension_install::brxt::check_host_version` gives for the manifest's own
+    /// floor after a download, so a person reads one refusal whichever check
+    /// stops the install; this one stops it before anything is downloaded.
+    #[error(
+        "This extension requires Biorouter {floor} or later. You are running Biorouter {running}."
+    )]
+    RequiresNewerBiorouter {
+        floor: semver::Version,
+        running: semver::Version,
+    },
     #[error("marketplace registry fetch failed: {0}")]
     Fetch(String),
     #[error("marketplace cache failed: {0}")]
@@ -90,6 +101,10 @@ pub struct MarketplaceSkillDescriptor {
 pub struct MarketplaceCatalog {
     extensions: BTreeMap<String, MarketplaceExtensionDescriptor>,
     skills: BTreeMap<String, MarketplaceSkillDescriptor>,
+    /// `min_biorouter` of the rows that declare one, by registry id. Kept beside
+    /// the descriptors rather than in them, so a descriptor stays the install's
+    /// own fields and code that builds one is unchanged.
+    extension_floors: BTreeMap<String, semver::Version>,
 }
 
 impl MarketplaceCatalog {
@@ -221,7 +236,45 @@ impl MarketplaceCatalog {
         if !caller.is_private() && entry.privacy.is_private() {
             return Err(MarketplaceError::ExtensionUnavailableForCaller { id: id.to_owned() });
         }
+        // The catalog's floor (OP-P0-07) is checked here, before any download:
+        // an install that cannot run on this build is refused with the words the
+        // manifest check would give once the bundle had been fetched.
+        if let Some(floor) = self.extension_floors.get(&entry.registry_id) {
+            let running = running_biorouter_version();
+            if running.cmp_precedence(floor).is_lt() {
+                return Err(MarketplaceError::RequiresNewerBiorouter {
+                    floor: floor.clone(),
+                    running,
+                });
+            }
+        }
         Ok(entry)
+    }
+
+    /// Resolve a row to remove what it installed. Removal never downloads, so a
+    /// row whose `min_biorouter` is above this build still names its extension:
+    /// a person can uninstall what an older catalog let them install.
+    pub fn resolve_extension_for_removal(
+        &self,
+        id: &str,
+        caller: ProviderTier,
+    ) -> Result<&MarketplaceExtensionDescriptor, MarketplaceError> {
+        match self.resolve_extension_for_install(id, caller) {
+            Err(MarketplaceError::RequiresNewerBiorouter { .. }) => {
+                let entry = self.extensions.get(id).or_else(|| {
+                    let key = id.split_whitespace().collect::<String>().to_lowercase();
+                    let rename = crate::config::extension_renames::rename_of(&key)?;
+                    self.extensions.get(rename.to.as_str())
+                });
+                entry.ok_or_else(|| MarketplaceError::UnknownExtension { id: id.to_owned() })
+            }
+            other => other,
+        }
+    }
+
+    /// The `min_biorouter` a row declares, when it declares one.
+    pub fn extension_floor(&self, id: &str) -> Option<&semver::Version> {
+        self.extension_floors.get(id)
     }
 
     pub(crate) fn matches_extension_receipt(&self, recorded: &str, registry_id: &str) -> bool {
@@ -297,6 +350,9 @@ struct RawExtension {
     privacy: ProviderTier,
     extension_name: Option<String>,
     affiliation: Option<Vec<String>>,
+    /// The oldest Biorouter the row's release runs on (semver, no leading `v`).
+    #[serde(default)]
+    min_biorouter: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -322,11 +378,16 @@ impl RawRegistry {
 
         let mut extensions = BTreeMap::new();
         let mut extension_names = BTreeSet::new();
-        for raw in self.extensions {
+        let mut extension_floors = BTreeMap::new();
+        for mut raw in self.extensions {
             let id = raw.id.clone();
+            let floor = validate_floor(&id, raw.min_biorouter.take())?;
             let entry = validate_extension(raw, &institutions, &mut extension_names)?;
             if extensions.insert(id.clone(), entry).is_some() {
                 return invalid(format!("duplicate extension id `{id}`"));
+            }
+            if let Some(floor) = floor {
+                extension_floors.insert(id, floor);
             }
         }
 
@@ -339,7 +400,11 @@ impl RawRegistry {
             }
         }
 
-        Ok(MarketplaceCatalog { extensions, skills })
+        Ok(MarketplaceCatalog {
+            extensions,
+            skills,
+            extension_floors,
+        })
     }
 
     fn validate_metadata(&self) -> Result<(), MarketplaceError> {
@@ -357,6 +422,31 @@ impl RawRegistry {
         }
         Ok(())
     }
+}
+
+/// A row's `min_biorouter`: a plain semver version, or the registry is invalid.
+///
+/// Strict on purpose: `v1.95.0` or `1.95` is a typo in the catalog, and reading
+/// it loosely would either refuse every install or none.
+fn validate_floor(
+    extension_id: &str,
+    floor: Option<String>,
+) -> Result<Option<semver::Version>, MarketplaceError> {
+    let Some(floor) = floor else {
+        return Ok(None);
+    };
+    match semver::Version::parse(&floor) {
+        Ok(version) if version.to_string() == floor => Ok(Some(version)),
+        _ => invalid(format!(
+            "extension `{extension_id}` has a min_biorouter that is not a version such as 1.95.0"
+        )),
+    }
+}
+
+/// This build's version, the one `check_host_version` compares a manifest with.
+fn running_biorouter_version() -> semver::Version {
+    semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("the workspace version is a semver version")
 }
 
 fn validate_institutions(
@@ -859,7 +949,8 @@ mod tests {
 
     #[test]
     fn an_install_above_the_catalog_floor_is_refused_before_any_download() {
-        let catalog = MarketplaceCatalog::from_bytes(&registry_with_floor(json!("99.0.0"))).unwrap();
+        let catalog =
+            MarketplaceCatalog::from_bytes(&registry_with_floor(json!("99.0.0"))).unwrap();
         let running = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
         for caller in [ProviderTier::Public, ProviderTier::Private] {
             let refusal = catalog
@@ -890,7 +981,8 @@ mod tests {
     #[test]
     fn a_floor_at_or_below_the_running_version_resolves() {
         for floor in ["0.1.0", env!("CARGO_PKG_VERSION")] {
-            let catalog = MarketplaceCatalog::from_bytes(&registry_with_floor(json!(floor))).unwrap();
+            let catalog =
+                MarketplaceCatalog::from_bytes(&registry_with_floor(json!(floor))).unwrap();
             assert!(
                 catalog
                     .resolve_extension_for_install("public-agent", ProviderTier::Public)
@@ -906,8 +998,35 @@ mod tests {
     }
 
     #[test]
+    fn removal_still_names_a_row_above_its_floor() {
+        let catalog =
+            MarketplaceCatalog::from_bytes(&registry_with_floor(json!("99.0.0"))).unwrap();
+        let entry = catalog
+            .resolve_extension_for_removal("public-agent", ProviderTier::Public)
+            .unwrap();
+        assert_eq!(entry.registry_id, "public-agent");
+        assert_eq!(
+            catalog
+                .extension_floor("public-agent")
+                .map(ToString::to_string),
+            Some("99.0.0".to_owned())
+        );
+        assert_eq!(catalog.extension_floor("private-agent"), None);
+        // A private row stays hidden from a public caller on removal too.
+        assert!(catalog
+            .resolve_extension_for_removal("private-agent", ProviderTier::Public)
+            .is_err());
+    }
+
+    #[test]
     fn an_unreadable_floor_rejects_the_registry() {
-        for floor in [json!("1.95"), json!("v1.95.0"), json!(""), json!(195), json!(["1.95.0"])] {
+        for floor in [
+            json!("1.95"),
+            json!("v1.95.0"),
+            json!(""),
+            json!(195),
+            json!(["1.95.0"]),
+        ] {
             assert!(
                 MarketplaceCatalog::from_bytes(&registry_with_floor(floor.clone())).is_err(),
                 "{floor}"
