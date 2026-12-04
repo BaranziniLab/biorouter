@@ -36,8 +36,12 @@
 //!     Python's `{'NAME': 'value'}`, a `NAME=value` pair anywhere on a line (a
 //!     `ps eww` listing, `docker inspect`'s `"Env"`), and in NUL-separated text
 //!     (`/proc/*/environ`) a value that runs to its NUL whatever it holds;
-//!   * provider token prefixes, OAuth response fields, signed JWT shapes, and
-//!     explicitly labeled XOAUTH2 initial responses;
+//!   * provider token prefixes; Google (`ya29.`, `1//0`, `GOCSPX-`), Slack
+//!     (`xoxe`, `xapp-`) and Dropbox (`sl.`) account tokens; OAuth fields
+//!     (`access_token`, `refreshToken`, `client_secret`, …) as the quoted key of
+//!     a record or a URL or form parameter, never as a name in code; the
+//!     `secret` of an MSAL token cache entry; signed JWT shapes; and explicitly
+//!     labeled XOAUTH2 initial responses;
 //!   * the password in a URL's user information (`https://user:token@host`);
 //!   * the token of a private reviewer or embargo link
 //!     (`biorouter_mcp::secret_guard::REVIEW_LINK_PATTERNS`);
@@ -147,6 +151,11 @@ const OTHER_SECRET_NAMES: &[&str] = &[
     "RCLONE_CONFIG_PASS",
 ];
 
+/// The OAuth fields that hold a token or a client secret, in the lower-case and camel-case
+/// spellings OAuth responses, SDK caches and the AWS, Azure and Box CLIs' files use. These
+/// count as a secret's name only as a quoted key of a record (JSON, Python's dict repr,
+/// structured content) or as a URL or form parameter ([`is_record_secret_name`]), because code
+/// spells them the same way (`access_token = self._session.access_token_value`).
 const OAUTH_SECRET_NAMES: &[&str] = &[
     "access_token",
     "accessToken",
@@ -161,10 +170,7 @@ const OAUTH_SECRET_NAMES: &[&str] = &[
 ];
 
 fn is_secret_name(name: &str) -> bool {
-    if STORE_KEY_NAMES.contains(&name)
-        || OTHER_SECRET_NAMES.contains(&name)
-        || OAUTH_SECRET_NAMES.contains(&name)
-    {
+    if STORE_KEY_NAMES.contains(&name) || OTHER_SECRET_NAMES.contains(&name) {
         return true;
     }
     if !name
@@ -179,6 +185,32 @@ fn is_secret_name(name: &str) -> bool {
                 .strip_suffix(suffix)
                 .is_some_and(|head| head.ends_with('_'))
     })
+}
+
+/// A secret's name as the quoted key of a record or a URL or form parameter: a
+/// [`is_secret_name`] name or one of the [`OAUTH_SECRET_NAMES`].
+fn is_record_secret_name(name: &str) -> bool {
+    is_secret_name(name) || OAUTH_SECRET_NAMES.contains(&name)
+}
+
+/// Whether the text at `start..end` does not continue a run of base64 on either side: no
+/// letter, digit, `+` or `/` before it, and none of those, `_` or `-` after it. A Google
+/// refresh token (`1//0…`) stands alone; a `1//0` inside base64 data (`…+1//0…`) does not.
+fn stands_alone(text: &str, start: usize, end: usize) -> bool {
+    let base64 = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/');
+    let before = text.get(..start).and_then(|head| head.chars().next_back());
+    let after = text.get(end..).and_then(|tail| tail.chars().next());
+    !before.is_some_and(base64) && !after.is_some_and(|c| base64(c) || matches!(c, '_' | '-'))
+}
+
+/// A value worth withholding as a Dropbox token: one with a digit, an upper-case and a
+/// lower-case letter after its `sl.` prefix, which a long identifier after `sl.` (a module
+/// alias's attribute) does not have.
+fn is_mixed_token(token: &str) -> bool {
+    let body = token.split_once('.').map_or("", |(_, body)| body);
+    body.chars().any(|c| c.is_ascii_digit())
+        && body.chars().any(|c| c.is_ascii_uppercase())
+        && body.chars().any(|c| c.is_ascii_lowercase())
 }
 
 /// A value that is unambiguously a **filesystem path**, and therefore not a
@@ -252,6 +284,21 @@ enum Check {
     /// The `name` group is a secret name and the `value` group looks like a literal
     /// credential ([`is_secret_name`], [`is_credential_value`]).
     SecretName,
+    /// As [`Check::SecretName`], for the quoted key of a record, where an OAuth field's name
+    /// counts too ([`is_record_secret_name`]).
+    RecordName,
+    /// The `value` group of an OAuth URL or form parameter looks like a credential, read as
+    /// code is (no code punctuation), with a digit in it: `access_token=YOUR_ACCESS_TOKEN`
+    /// and `refresh_token={token}` stay.
+    UrlParameter,
+    /// The value group is a literal credential, not a reference, a placeholder or a marker
+    /// this module wrote ([`is_credential_value`] of a quoted value).
+    Literal,
+    /// The whole match is a token with a digit, an upper-case and a lower-case letter after
+    /// its prefix ([`is_mixed_token`]).
+    MixedToken,
+    /// The match does not continue a run of base64 on either side ([`stands_alone`]).
+    Standalone,
     /// The value group is a password in a URL, not a placeholder ([`is_url_password`]).
     UrlPassword,
 }
@@ -320,12 +367,13 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             2,
             Check::SecretName,
         ),
-        // `"NAME": "value"` — the keyring blob, JSON configs.
+        // `"NAME": "value"`: the keyring blob, JSON configs, an OAuth response or token
+        // cache (`"refresh_token": "…"`, `"accessToken": "…"`).
         d(
             "secret-value",
             r#""(?P<name>[A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"(?P<value>(?:[^"\\\n]|\\.)*)""#,
             2,
-            Check::SecretName,
+            Check::RecordName,
         ),
         // `'NAME': 'value'` — Python's repr of a dict (`print(os.environ)`,
         // `psutil.Process(pid).environ()`).
@@ -333,7 +381,33 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "secret-value",
             r#"'(?P<name>[A-Za-z_][A-Za-z0-9_]*)'\s*:\s*'(?P<value>(?:[^'\\\n]|\\.)*)'"#,
             2,
-            Check::SecretName,
+            Check::RecordName,
+        ),
+        // An OAuth token in a URL's query or fragment or a form body (OP-P0-03): an implicit
+        // grant's redirect (`#access_token=…`), a token request (`refresh_token=…`). The
+        // parameter starts the text or a line or follows `?`, `&`, `#`, `;` or a quote, so a
+        // keyword argument in code (`f(refresh_token=value)`) is not read here.
+        d(
+            "secret-value",
+            r#"(?m)(?:^|[?&#;"'])(?P<name>access_token|refresh_token|id_token|client_secret|bearer_token)=(?P<value>[^&\s#"'<>;]+)"#,
+            2,
+            Check::UrlParameter,
+        ),
+        // A token in an MSAL token cache (the Azure CLI's `msal_token_cache.json`, OP-P0-03):
+        // the `secret` of an entry whose `credential_type` names a token (`AccessToken`,
+        // `RefreshToken`, `IdToken`), before or after it in one object, across lines, since
+        // MSAL writes the cache indented.
+        d(
+            "secret-value",
+            r#""credential_type"\s*:\s*"[A-Za-z_]*Token[A-Za-z_]*"[^{}]*?"secret"\s*:\s*"([^"\\\s]+)""#,
+            1,
+            Check::Literal,
+        ),
+        d(
+            "secret-value",
+            r#""secret"\s*:\s*"([^"\\\s]+)"[^{}]*?"credential_type"\s*:\s*"[A-Za-z_]*Token[A-Za-z_]*""#,
+            1,
+            Check::Literal,
         ),
         // The shared daemon's user-action key record (`daemon_runtime::UserActionKeyRecord`,
         // written compact by `write_private`), recognised by its own fields so a recursive
@@ -408,9 +482,21 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             0,
             Check::Always,
         ),
+        // Google: an OAuth access token (`ya29.`, with dots in a service account's,
+        // `ya29.c.…`), a refresh token (`1//0…`) and an OAuth client secret (`GOCSPX-`). A
+        // refresh token's `1//0` must not continue a run of base64 on either side (`…+1//0…`,
+        // `…/1//0…`), which is checked beside the match rather than matched, so two tokens one
+        // space apart are each found.
         d(
             "api-token",
-            r"\b(?:ya29\.|1//0|GOCSPX-)[A-Za-z0-9_-]{20,}",
+            r"\bya29\.[A-Za-z0-9_-][A-Za-z0-9._-]{18,}[A-Za-z0-9_-]",
+            0,
+            Check::Always,
+        ),
+        d("api-token", r"1//0[A-Za-z0-9_-]{20,}", 0, Check::Standalone),
+        d(
+            "api-token",
+            r"\bGOCSPX-[A-Za-z0-9_-]{20,}",
             0,
             Check::Always,
         ),
@@ -420,7 +506,14 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             0,
             Check::Always,
         ),
-        d("api-token", r"\bsl\.[A-Za-z0-9_-]{32,}", 0, Check::Always),
+        // Dropbox's short-lived access token (`sl.…`, and `sl.u.…` with dots in it), with a
+        // digit, an upper-case and a lower-case letter, unlike an identifier after `sl.`.
+        d(
+            "api-token",
+            r"\bsl\.[A-Za-z0-9_-][A-Za-z0-9._-]{30,}[A-Za-z0-9_-]",
+            0,
+            Check::MixedToken,
+        ),
         d(
             "jwt",
             r"\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,})(?:[^A-Za-z0-9_-]|$)",
@@ -693,7 +786,36 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
             };
             match detector.check {
                 Check::Always => {}
-                Check::SecretName => {
+                Check::Literal => {
+                    if !caps
+                        .get(detector.group)
+                        .is_some_and(|m| is_credential_value(m.as_str(), true))
+                    {
+                        continue;
+                    }
+                }
+                Check::MixedToken => {
+                    if !caps
+                        .get(detector.group)
+                        .is_some_and(|m| is_mixed_token(m.as_str()))
+                    {
+                        continue;
+                    }
+                }
+                Check::Standalone => {
+                    if !stands_alone(text, whole.start(), whole.end()) {
+                        continue;
+                    }
+                }
+                Check::UrlParameter => {
+                    if !caps.name("value").is_some_and(|m| {
+                        is_credential_value(m.as_str(), false)
+                            && m.as_str().chars().any(|c| c.is_ascii_digit())
+                    }) {
+                        continue;
+                    }
+                }
+                Check::SecretName | Check::RecordName => {
                     let (Some(name), Some(value)) = (caps.name("name"), caps.name("value")) else {
                         continue;
                     };
@@ -714,7 +836,12 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
                     } else {
                         raw.trim_matches(|c| c == '"' || c == '\'')
                     };
-                    if !is_secret_name(name.as_str()) || !is_credential_value(unquoted, quoted) {
+                    let named = if detector.check == Check::RecordName {
+                        is_record_secret_name(name.as_str())
+                    } else {
+                        is_secret_name(name.as_str())
+                    };
+                    if !named || !is_credential_value(unquoted, quoted) {
                         // A pair whose name is no secret's may hold one in its value.
                         if raw.contains('=') {
                             if let Some((start, end)) =
@@ -855,6 +982,20 @@ fn redact_value(value: &mut Value, redaction: &mut Redaction) {
             }
         }
         Value::Object(map) => {
+            // An MSAL token cache entry (OP-P0-03): its `secret` is the token when its
+            // `credential_type` names one.
+            if map
+                .get("credential_type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.contains("Token"))
+            {
+                if let Some(Value::String(secret)) = map.get_mut("secret") {
+                    if is_credential_value(secret, true) {
+                        *secret = "[REDACTED:secret-value]".to_string();
+                        redaction.absorb(&["secret-value"]);
+                    }
+                }
+            }
             if map.get("instance_id").is_some_and(Value::is_string) {
                 if let Some(Value::String(key)) = map.get_mut("key") {
                     if key.len() == 64
@@ -872,7 +1013,7 @@ fn redact_value(value: &mut Value, redaction: &mut Redaction) {
                 // arrives here as a bare string value, without the quotes the
                 // text detector keys on.
                 if let Value::String(s) = item {
-                    if is_secret_name(key) && is_credential_value(s, true) {
+                    if is_record_secret_name(key) && is_credential_value(s, true) {
                         *s = "[REDACTED:secret-value]".to_string();
                         redaction.absorb(&["secret-value"]);
                         continue;
@@ -1855,6 +1996,18 @@ mod tests {
             assert!(!out.contains(&token), "{out}");
             assert_eq!(redact_text(&out), None, "{out}");
         }
+    }
+
+    /// Two refresh tokens one space apart are each withheld: the check beside a match does not
+    /// consume the space the next one needs.
+    #[test]
+    fn op_p0_03_refresh_tokens_one_space_apart_are_each_withheld() {
+        let first = format!("1//0{}", "SyntheticFixtureFirst0123456789");
+        let second = format!("1//0{}", "SyntheticFixtureSecond0123456789");
+        let text = format!("{first} {second}\n");
+        let (out, kinds) = redact_text(&text).expect("both tokens are withheld");
+        assert_eq!(out, "[REDACTED:api-token] [REDACTED:api-token]\n");
+        assert_eq!(kinds, ["api-token", "api-token"]);
     }
 
     /// A long identifier after `sl.` is not a Dropbox token: one has a digit, an upper-case
