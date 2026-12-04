@@ -71,11 +71,12 @@ Kit 1.2.0 adds a network floor under every request:
 12. Requests to one target are spaced by its ``min_interval_s``, and one
     ``Retry-After`` of at most 10 seconds is honoured on a read answered 429 or
     503. A write is never retried.
-13. ``download`` fetches a file from a declared ``download_hosts`` host with no
-    credential, no cookie and no target header, under the same address floor,
-    and writes it through ``safe_files``: a new file only (never an existing
-    file or a link), a sanitised name, a size cap and the platform's quarantine
-    mark.
+13. ``download`` fetches a file from a declared ``download_hosts`` entry with
+    no credential, no cookie and no target header, under the same address floor.
+    An entry is a host, which admits port 443 only, or ``host:port``, which
+    admits that port only. The file is written through ``safe_files``: a new
+    file only (never an existing file or a link), a sanitised name, a size cap
+    and the platform's quarantine mark.
 """
 
 from __future__ import annotations
@@ -142,6 +143,8 @@ _ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
 _TARGET_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _DNS_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+# ASCII digits only (``[0-9]``, never ``\d``), no sign and no leading zero.
+_PORT = re.compile(r"[1-9][0-9]{0,4}")
 _HEADER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 _QUERY_PARAM = re.compile(r"[A-Za-z0-9_.\-\[\]]{1,64}")
 # Spaces and tabs only: \s would also admit CR, LF and other line breaks.
@@ -408,6 +411,24 @@ class ResolvedBase:
         return f"{self.origin}{self.path}"
 
 
+def _download_host(entry: Any) -> Optional[tuple[str, int]]:
+    """Read a ``download_hosts`` entry as (host, port), or None when it is malformed.
+
+    ``host`` admits port 443 only; ``host:port`` admits that port only.
+    """
+
+    if not isinstance(entry, str):
+        return None
+    host, colon, port = entry.partition(":")
+    if not _HOST.fullmatch(host) or ".." in host:
+        return None
+    if not colon:
+        return host, 443
+    if not _PORT.fullmatch(port) or int(port) > 65535:
+        return None
+    return host, int(port)
+
+
 @dataclass(frozen=True)
 class Target:
     """One service endpoint an adapter may call, and the only one its credential reaches."""
@@ -511,10 +532,11 @@ class Target:
         if isinstance(self.download_hosts, str):
             raise SpecError(f"{self.name}: download_hosts is a list of host names.")
         for host in self.download_hosts:
-            if not isinstance(host, str) or not _HOST.fullmatch(host) or ".." in host:
+            if _download_host(host) is None:
                 raise SpecError(
-                    f"{self.name}: download host {host!r} must be a plain lower case host name, with no scheme, "
-                    "port, path or wildcard."
+                    f"{self.name}: download host {host!r} must be a lower case host name, optionally followed by "
+                    "a colon and a port from 1 to 65535 (a host alone admits port 443 only), with no scheme, path "
+                    "or wildcard."
                 )
         read_patterns = set(self.get_routes) | set(self.read_post_routes)
         allowlist: list[tuple[str, tuple[str, ...]]] = []
@@ -1774,9 +1796,12 @@ class SafeHttpClient:
         if "@" in parts.netloc or parsed.userinfo:
             raise RequestRefused(f"{target.name}: {what} an address with a user name or password.")
         host = parsed.raw_host.decode("ascii", errors="replace").lower()
-        if host not in target.download_hosts:
+        # httpx reports the https default port as None.
+        port = parsed.port or 443
+        if (host, port) not in {_download_host(entry) for entry in target.download_hosts}:
             hosts = ", ".join(target.download_hosts)
-            raise RequestRefused(f"{target.name}: {what} {host or 'no host'}, which is not one of its download hosts ({hosts}).")
+            shown = (host if port == 443 else f"{host}:{port}") if host else "no host"
+            raise RequestRefused(f"{target.name}: {what} {shown}, which is not one of its download hosts ({hosts}).")
         return parsed.copy_with(fragment=None)
 
     def _display_url(self, target: Target, url: httpx.URL) -> str:
