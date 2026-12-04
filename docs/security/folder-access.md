@@ -60,8 +60,8 @@ nothing.
 
 This release brokers reads only. The tools' writes (`update_doc`, `update_cell`, `save`, and
 `extract_images`, which saves into Biorouter's own cache) still use the path the call names, as
-before, and folder access does not ask for them; the permission mode does. A read's approval
-never authorizes a write. Bringing writes under folder access needs a held write route, which is
+before, and folder access does not ask for them; the approval every document write needs does.
+A read's approval never authorizes a write. Bringing writes under folder access needs a held write route, which is
 not part of this release. The working folder's info icon says shell commands and document tools
 do not ask; for the document tools that now holds only for their writes.
 
