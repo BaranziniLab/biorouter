@@ -626,10 +626,22 @@ pub async fn load_marketplace_catalog() -> Result<MarketplaceCatalogLoad, Market
     // builds them, so a temporary path would not live long enough.
     let cache = Paths::in_state_dir("marketplace/registry-last-good.json");
     let (catalog, _declarations) = tokio::join!(
-        load_with(&fetcher, &cache, EMBEDDED_REGISTRY, true),
+        load_marketplace_catalog_from(&fetcher, &cache),
         crate::marketplace_declarations::refresh(),
     );
     catalog
+}
+
+/// The registry through `fetcher`, with its last good copy at `cache_path`,
+/// loaded by the same rule as [`load_marketplace_catalog`] (live, then last
+/// good, then embedded) and raising the private authority the same way. The
+/// install transaction reads its row through this, so a test can hand it a
+/// registry without the network.
+pub(crate) async fn load_marketplace_catalog_from(
+    fetcher: &dyn RegistryFetcher,
+    cache_path: &Path,
+) -> Result<MarketplaceCatalogLoad, MarketplaceError> {
+    load_with(fetcher, cache_path, EMBEDDED_REGISTRY, true).await
 }
 
 /// Fetches one published document. The registry and its sibling `credits.json`
