@@ -81,6 +81,11 @@ pub struct MarketplaceExtensionDescriptor {
     pub license: String,
     pub privacy: ProviderTier,
     pub affiliation: ExtensionAffiliation,
+    /// The row's `min_biorouter` (OP-P0-07): the oldest Biorouter its release
+    /// runs on. It lives in the descriptor so an approval that compares whole
+    /// descriptors (`ensure_descriptor_unchanged`) sees a floor that changed
+    /// between the card and the click as a changed entry.
+    pub min_biorouter: Option<semver::Version>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,10 +106,6 @@ pub struct MarketplaceSkillDescriptor {
 pub struct MarketplaceCatalog {
     extensions: BTreeMap<String, MarketplaceExtensionDescriptor>,
     skills: BTreeMap<String, MarketplaceSkillDescriptor>,
-    /// `min_biorouter` of the rows that declare one, by registry id. Kept beside
-    /// the descriptors rather than in them, so a descriptor stays the install's
-    /// own fields and code that builds one is unchanged.
-    extension_floors: BTreeMap<String, semver::Version>,
 }
 
 impl MarketplaceCatalog {
@@ -206,7 +207,51 @@ impl MarketplaceCatalog {
         })
     }
 
+    /// Resolve a row to install it: the caller may see it, and this build is at
+    /// or above the row's `min_biorouter`.
     pub fn resolve_extension_for_install(
+        &self,
+        id: &str,
+        caller: ProviderTier,
+    ) -> Result<&MarketplaceExtensionDescriptor, MarketplaceError> {
+        let entry = self.resolve_extension_entry(id, caller)?;
+        // The catalog's floor (OP-P0-07) is checked here, before any download:
+        // an install that cannot run on this build is refused with the words the
+        // manifest check would give once the bundle had been fetched.
+        if let Some(floor) = &entry.min_biorouter {
+            let running = running_biorouter_version();
+            if running.cmp_precedence(floor).is_lt() {
+                return Err(MarketplaceError::RequiresNewerBiorouter {
+                    floor: floor.clone(),
+                    running,
+                });
+            }
+        }
+        Ok(entry)
+    }
+
+    /// Resolve a row to remove what it installed. Removal never downloads, so a
+    /// row whose `min_biorouter` is above this build still names its extension:
+    /// a person can uninstall what an older catalog let them install. The
+    /// caller check is the install's, so a private row stays hidden from a
+    /// public caller here too.
+    ///
+    /// ⚠ A door that removes must call this one, never the install resolver:
+    /// the agent's uninstall preflight (`preflight_marketplace_deletions`) still
+    /// resolved through the install resolver when this was written, so a floor
+    /// raised above a running build would have blocked the uninstall. The
+    /// handoff for that file is recorded in the platform campaign's handoff
+    /// folder (`lane-594-removal-resolver`).
+    pub fn resolve_extension_for_removal(
+        &self,
+        id: &str,
+        caller: ProviderTier,
+    ) -> Result<&MarketplaceExtensionDescriptor, MarketplaceError> {
+        self.resolve_extension_entry(id, caller)
+    }
+
+    /// The row an id names, through the rename map, if the caller may see it.
+    fn resolve_extension_entry(
         &self,
         id: &str,
         caller: ProviderTier,
@@ -236,45 +281,14 @@ impl MarketplaceCatalog {
         if !caller.is_private() && entry.privacy.is_private() {
             return Err(MarketplaceError::ExtensionUnavailableForCaller { id: id.to_owned() });
         }
-        // The catalog's floor (OP-P0-07) is checked here, before any download:
-        // an install that cannot run on this build is refused with the words the
-        // manifest check would give once the bundle had been fetched.
-        if let Some(floor) = self.extension_floors.get(&entry.registry_id) {
-            let running = running_biorouter_version();
-            if running.cmp_precedence(floor).is_lt() {
-                return Err(MarketplaceError::RequiresNewerBiorouter {
-                    floor: floor.clone(),
-                    running,
-                });
-            }
-        }
         Ok(entry)
-    }
-
-    /// Resolve a row to remove what it installed. Removal never downloads, so a
-    /// row whose `min_biorouter` is above this build still names its extension:
-    /// a person can uninstall what an older catalog let them install.
-    pub fn resolve_extension_for_removal(
-        &self,
-        id: &str,
-        caller: ProviderTier,
-    ) -> Result<&MarketplaceExtensionDescriptor, MarketplaceError> {
-        match self.resolve_extension_for_install(id, caller) {
-            Err(MarketplaceError::RequiresNewerBiorouter { .. }) => {
-                let entry = self.extensions.get(id).or_else(|| {
-                    let key = id.split_whitespace().collect::<String>().to_lowercase();
-                    let rename = crate::config::extension_renames::rename_of(&key)?;
-                    self.extensions.get(rename.to.as_str())
-                });
-                entry.ok_or_else(|| MarketplaceError::UnknownExtension { id: id.to_owned() })
-            }
-            other => other,
-        }
     }
 
     /// The `min_biorouter` a row declares, when it declares one.
     pub fn extension_floor(&self, id: &str) -> Option<&semver::Version> {
-        self.extension_floors.get(id)
+        self.extensions
+            .get(id)
+            .and_then(|entry| entry.min_biorouter.as_ref())
     }
 
     pub(crate) fn matches_extension_receipt(&self, recorded: &str, registry_id: &str) -> bool {
@@ -378,16 +392,11 @@ impl RawRegistry {
 
         let mut extensions = BTreeMap::new();
         let mut extension_names = BTreeSet::new();
-        let mut extension_floors = BTreeMap::new();
-        for mut raw in self.extensions {
+        for raw in self.extensions {
             let id = raw.id.clone();
-            let floor = validate_floor(&id, raw.min_biorouter.take())?;
             let entry = validate_extension(raw, &institutions, &mut extension_names)?;
             if extensions.insert(id.clone(), entry).is_some() {
                 return invalid(format!("duplicate extension id `{id}`"));
-            }
-            if let Some(floor) = floor {
-                extension_floors.insert(id, floor);
             }
         }
 
@@ -400,11 +409,7 @@ impl RawRegistry {
             }
         }
 
-        Ok(MarketplaceCatalog {
-            extensions,
-            skills,
-            extension_floors,
-        })
+        Ok(MarketplaceCatalog { extensions, skills })
     }
 
     fn validate_metadata(&self) -> Result<(), MarketplaceError> {
@@ -473,6 +478,7 @@ fn validate_extension(
     validate_text(&raw.description, "extension description")?;
     validate_text(&raw.license, "extension license")?;
     validate_text_list(&raw.tags, "extension tags")?;
+    let min_biorouter = validate_floor(&raw.id, raw.min_biorouter)?;
     validate_https_url(&raw.github, None)?;
     if !raw.filename.ends_with(".brxt") {
         return invalid(format!(
@@ -528,6 +534,7 @@ fn validate_extension(
         license: raw.license,
         privacy,
         affiliation,
+        min_biorouter,
     })
 }
 
