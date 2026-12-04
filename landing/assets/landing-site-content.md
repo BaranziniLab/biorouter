@@ -61,12 +61,12 @@ GitHub: https://github.com/BaranziniLab/biorouter
 
 ### Header and footer (every page)
 - Header: the Biorouter mark and wordmark, then Introduction, Download, Docs, BAAM, About, GitHub, and a Slack link
-- Footer: the mark and "A research environment for biomedical AI, from the Baranzini Lab at UCSF."; three columns, Product (Download, Docs, BAAM, Release notes), Community (About, Updates, Slack, GitHub) and UCSF (Baranzini Lab, Bakar Institute, Academic Research Services); "© 2026 Baranzini Lab, UCSF" and the Apache 2.0 license
+- Footer: the mark and "A research environment for biomedical AI, from the Baranzini Lab at UCSF."; four columns, Product (Download, Docs, BAAM, Release notes), Guides (FAQ, Local models, MCP client, Browser access, Knowledge bases, R and Python), Community (About, Updates, Slack, GitHub) and UCSF (Baranzini Lab, Bakar Institute, Academic Research Services); "© 2026 Baranzini Lab, UCSF" and the Apache 2.0 license
 
 ### Hero
 - Eyebrow: "Baranzini Lab · UCSF"
 - Headline: "The AI-native biomedical research environment."
-- Lede: Biorouter combines local, institutional and commercial models in one place; private data stays private, inside your institution, and shared workflows carry the method, never the data
+- Lede: Biorouter is free and open source, and anyone can use it within the acceptable use policy (linked to `ACCEPTABLE_USAGE.md` on GitHub, the same target as the FAQ); it works with local, institutional and commercial models in one place; private data stays private, inside your institution, and shared workflows carry the method, never the data
 - Download button, which names the visitor's platform (`home.js`), and "Read the docs"
 - Meta line: "Free and open source · macOS, Windows, Linux · v1.94.8", the version refreshed from GitHub releases
 - "New" line: the headline of the newest row in the About page's Updates list, read by `home.js`, linking to that list. Its fallback text names no version ("Latest Biorouter updates"), because `scripts/release.sh landing` replaces every copy of the old version in `index.html`

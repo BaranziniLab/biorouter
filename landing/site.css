@@ -285,10 +285,17 @@ code, kbd, pre, samp { font-family: var(--mono); }
   .nav a { font-size: var(--fs-h3); padding: 14px 0; color: var(--ink); }
   .nav a[aria-current="page"]::after { display: none; }
   .nav a[aria-current="page"] { color: var(--coral); }
+  /* With scripts off, the menu is written out under the brand. The `js` class
+     that turns this off is set by one line in every page's head, before the
+     first paint: set from site.js at the end of the body, it came after a paint
+     of this taller header, and the page jumped up under it as it loaded. The
+     same line takes the class back at the load event unless site.js has marked
+     the page `site-ready`, so if site.js never runs this layout returns (at
+     once: the menu's fade does not run) and the menu stays reachable. */
   html:not(.js) .site-header { position: static; }
   html:not(.js) .site-header .wrap { height: auto; padding-top: 16px; flex-wrap: wrap; }
   html:not(.js) .menu-btn, html:not(.js) .header-slack { display: none; }
-  html:not(.js) .nav { position: static; width: 100%; margin: 0; padding: 0 0 16px; visibility: visible; opacity: 1; transform: none; }
+  html:not(.js) .nav { position: static; width: 100%; margin: 0; padding: 0 0 16px; visibility: visible; opacity: 1; transform: none; transition: none; }
   html:not(.js) .nav .slack-link { display: inline-flex; align-self: flex-start; margin-top: 12px; }
 }
 
@@ -451,7 +458,7 @@ table.plain tr > :last-child { padding-right: 0; }
 
 /* ── Footer ─────────────────────────────────────────────── */
 .site-footer { border-top: 1px solid var(--line); }
-.site-footer .wrap { display: grid; grid-template-columns: 1.6fr repeat(3, 1fr); gap: 32px; padding-top: 48px; padding-bottom: 36px; font-size: var(--fs-md); }
+.site-footer .wrap { display: grid; grid-template-columns: 1.6fr repeat(4, 1fr); gap: 32px; padding-top: 48px; padding-bottom: 36px; font-size: var(--fs-md); }
 .site-footer .foot-brand { display: flex; flex-direction: column; gap: 14px; color: var(--muted); max-width: 300px; line-height: 1.6; }
 .site-footer .foot-brand .brand img { width: 26px; height: 26px; }
 .site-footer .foot-brand .brand .word { font-size: var(--fs-md); }
@@ -460,18 +467,25 @@ table.plain tr > :last-child { padding-right: 0; }
 .site-footer a { color: var(--ink-2); }
 .site-footer .legal { grid-column: 1 / -1; border-top: 1px solid var(--line); margin-top: 16px; padding-top: 22px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; color: var(--subtle); font-size: var(--fs-xs); }
 .site-footer .legal a { color: var(--subtle); }
-@media (max-width: 760px) {
+/* Four link columns (Product, Guides, Community, UCSF) stay on one row down to
+   861px, where each is still wider than "Knowledge bases"; below that, two. */
+@media (max-width: 860px) {
   .site-footer .wrap { grid-template-columns: 1fr 1fr; gap: 28px 20px; }
   .site-footer .foot-brand { grid-column: 1 / -1; }
 }
 
 /* ── Reveal on scroll ───────────────────────────────────── */
-.js .reveal { opacity: 0; transform: translateY(8px); transition: opacity var(--dur-slow) var(--ease), transform var(--dur-slow) var(--ease); }
-.js .reveal.visible { opacity: 1; transform: none; }
+/* site.js marks what is already on screen as shown, then sets .reveals, so only
+   what is still below the fold waits for its fade. The first screen is never
+   hidden: keyed on .js, which the head sets before the first paint, the hero
+   would start invisible and fade in only once every script had run, and the
+   largest paint would wait for the end of that fade. */
+.reveals .reveal { opacity: 0; transform: translateY(8px); transition: opacity var(--dur-slow) var(--ease), transform var(--dur-slow) var(--ease); }
+.reveals .reveal.visible { opacity: 1; transform: none; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .js .reveal { opacity: 1; transform: none; transition: none; }
+  .reveals .reveal { opacity: 1; transform: none; transition: none; }
 }
 
 /* ── Community (Slack) band, shared by pages ───────────────── */

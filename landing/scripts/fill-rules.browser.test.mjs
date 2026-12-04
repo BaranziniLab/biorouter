@@ -64,6 +64,8 @@ const CLEAR = /^(transparent|rgba\(\d+, \d+, \d+, 0\))$/;
 // page added there is covered with no edit here.
 const DOC_PAGES = [...readFileSync(join(ROOT, 'docs.html'), 'utf8').matchAll(/class="docs-nav-item"[^>]*data-page="([a-z0-9-]+)"/g)]
   .map((m) => `docs.html#${m[1]}`);
+// The six guide pages (guides.css) and the 404 page, which GitHub Pages serves at any missing address.
+const GUIDE_PAGES = ['faq.html', 'local-models.html', 'mcp-client.html', 'browser-access.html', 'knowledge-bases.html', 'r-and-python.html', '404.html'];
 
 // What may still draw a full outline: a floating surface the animations show, the
 // schedule's ring marker, Crew's recipes (the app has not converted Crew), and the
@@ -370,7 +372,7 @@ if (!existsSync(PLAYWRIGHT)) {
     // The colour scheme moves no box, so the page width is measured once. Every docs page in the
     // nav is measured (decisions and orchestration among them), not only the privacy page.
     if (scheme === 'light') test(`no page scrolls sideways at ${width}px`, async () => {
-      for (const path of ['index.html', 'download.html', 'about.html', 'baam.html', ...DOC_PAGES]) {
+      for (const path of ['index.html', 'download.html', 'about.html', 'baam.html', ...GUIDE_PAGES, ...DOC_PAGES]) {
         const { page, close } = await at(path, width);
         const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
         assert.ok(sw <= iw, `${path}: scrollWidth ${sw} > ${iw}`);
@@ -389,7 +391,7 @@ if (!existsSync(PLAYWRIGHT)) {
   const LIGHT_OK = /btn-dark|^a\.skip /;
   test('no box on a dark page paints a light ground', async () => {
     assert.ok(DOC_PAGES.length >= 10, `the docs nav lists ${DOC_PAGES.length} pages`);
-    const pages = ['index.html', 'download.html', 'about.html', 'baam.html', ...DOC_PAGES];
+    const pages = ['index.html', 'download.html', 'about.html', 'baam.html', ...GUIDE_PAGES, ...DOC_PAGES];
     const lit = new Map();
     for (const path of pages) {
       const { page, close } = await open(path, 1440, { colorScheme: 'dark' });
@@ -419,7 +421,7 @@ if (!existsSync(PLAYWRIGHT)) {
   });
 
   test('no box on any page still draws an outline, beyond the floating surfaces and Crew', async () => {
-    const pages = ['index.html', 'download.html', 'about.html', 'baam.html', ...DOC_PAGES];
+    const pages = ['index.html', 'download.html', 'about.html', 'baam.html', ...GUIDE_PAGES, ...DOC_PAGES];
     const outlined = new Map();
     for (const path of pages) {
       const { page, close } = await open(path, 1440);
