@@ -256,11 +256,12 @@ fn wrap_helper(
     })
 }
 
-/// `bwrap --ro-bind / / --proc /proc --dev /dev [--bind R R]* [--ro-bind-try P P]*
+/// `bwrap --ro-bind / / --proc /proc --dev /dev [--bind R R]* [read-only mounts]
 /// [--unshare-net] -- program`.
 /// Bubblewrap is a pure argv wrapper (no helper), so it drops straight into
 /// [`Wrapped`]. Full-filesystem read via `--ro-bind / /`; writable roots punch
-/// read-write holes; `--unshare-net` denies network when the policy asks.
+/// read-write holes; the read-only roots are put back on top of them (see
+/// [`read_only_mounts`]); `--unshare-net` denies network when the policy asks.
 fn wrap_bubblewrap(policy: &SandboxPolicy, program: &str) -> Wrapped {
     let mut args: Vec<String> = vec![
         "--unshare-user".to_string(),
@@ -280,15 +281,10 @@ fn wrap_bubblewrap(policy: &SandboxPolicy, program: &str) -> Wrapped {
         args.push(p.clone());
         args.push(p);
     }
-    // J-P01: a later mount wins, so each read-only folder mounted again,
-    // read-only, after the writable binds stays read-only inside them. `-try`
-    // skips a folder that does not exist yet instead of failing the command.
-    for root in policy.effective_read_only_roots() {
-        let p = root.display().to_string();
-        args.push("--ro-bind-try".to_string());
-        args.push(p.clone());
-        args.push(p);
-    }
+    args.extend(read_only_mounts(
+        &policy.writable_roots,
+        &policy.effective_read_only_roots(),
+    ));
     if !policy.allow_network {
         args.push("--unshare-net".to_string());
     }
@@ -298,6 +294,106 @@ fn wrap_bubblewrap(policy: &SandboxPolicy, program: &str) -> Wrapped {
         program: "bwrap".to_string(),
         prefix_args: args,
     }
+}
+
+/// The bubblewrap arguments, placed after the writable binds, that keep every
+/// read-only root read-only where a writable root overlaps it (J-P01).
+///
+/// A later mount wins, so the read-only root is mounted again, read-only, on
+/// top of the writable binds. That alone is not enough (J-P01 review): Linux
+/// lets a folder be renamed when a mount sits beneath it, so renaming a folder
+/// on the way (`mv ~/.config/biorouter b2`) and creating a new
+/// `~/.config/biorouter/skills` would put a folder of the shell's own where
+/// Biorouter looks. A mountpoint itself cannot be renamed or removed (`EBUSY`),
+/// so the arguments, in this order, are:
+///
+/// 1. `--dir R` for a read-only root inside a writable root that does not
+///    exist yet, so that it, and every folder on the way to it, exists before
+///    anything is mounted (`--ro-bind-try` used to skip it, which left it
+///    creatable);
+/// 2. `--bind A A` for every folder strictly between a writable root and the
+///    read-only root, shallowest first, so each becomes a mountpoint;
+/// 3. `--ro-bind R R` for every read-only root a writable root contains or is
+///    contained in;
+/// 4. `--ro-bind P P` for the folder holding each link on the way that lies
+///    inside a writable root. A link cannot be made a mountpoint, so its whole
+///    folder turns read-only: this fails closed, at the price of that folder's
+///    other entries (for a working folder of `$HOME` and a linked `~/.config`,
+///    all of `$HOME`).
+///
+/// Paths are resolved through their longest existing prefix, the way the
+/// kernel will meet them. A read-only root no writable root overlaps is left
+/// alone: `--ro-bind / /` already keeps it read-only.
+fn read_only_mounts(writable_roots: &[PathBuf], read_only_roots: &[PathBuf]) -> Vec<String> {
+    let writable: Vec<PathBuf> = writable_roots
+        .iter()
+        .map(|root| super::resolve_existing_prefix(root.as_path()))
+        .collect();
+    let resolved: Vec<PathBuf> = read_only_roots
+        .iter()
+        .map(|root| super::resolve_existing_prefix(root.as_path()))
+        .collect();
+
+    let mut created: Vec<PathBuf> = Vec::new();
+    let mut ancestors: Vec<PathBuf> = Vec::new();
+    let mut read_only: Vec<PathBuf> = Vec::new();
+    let mut link_folders: Vec<PathBuf> = Vec::new();
+    for (spelled, root) in read_only_roots.iter().zip(&resolved) {
+        for link in super::links_on_the_way(spelled) {
+            if let Some(folder) = link.parent() {
+                if writable.iter().any(|w| folder.starts_with(w)) {
+                    push_once(&mut link_folders, folder.to_path_buf());
+                }
+            }
+        }
+        let containing: Vec<&PathBuf> = writable.iter().filter(|w| root.starts_with(w)).collect();
+        let contained = writable.iter().any(|w| w.starts_with(root));
+        if containing.is_empty() && !contained {
+            continue;
+        }
+        if !containing.is_empty() && !root.exists() {
+            push_once(&mut created, root.clone());
+        }
+        for w in containing {
+            for ancestor in root.ancestors().skip(1) {
+                if ancestor == w.as_path() || !ancestor.starts_with(w) {
+                    break;
+                }
+                // Already read-only under another read-only root.
+                if resolved.iter().any(|r| ancestor.starts_with(r)) {
+                    continue;
+                }
+                push_once(&mut ancestors, ancestor.to_path_buf());
+            }
+        }
+        push_once(&mut read_only, root.clone());
+    }
+    ancestors.sort_by_key(|path| path.components().count());
+
+    let mut args: Vec<String> = Vec::new();
+    for root in &created {
+        push_mount(&mut args, "--dir", root, false);
+    }
+    for ancestor in &ancestors {
+        push_mount(&mut args, "--bind", ancestor, true);
+    }
+    for root in &read_only {
+        push_mount(&mut args, "--ro-bind", root, true);
+    }
+    for folder in &link_folders {
+        push_mount(&mut args, "--ro-bind", folder, true);
+    }
+    args
+}
+
+/// `flag path`, or `flag path path` for a bind of a folder onto itself.
+fn push_mount(args: &mut Vec<String>, flag: &str, path: &Path, twice: bool) {
+    let p = path.display().to_string();
+    args.push(flag.to_string());
+    if twice {
+        args.push(p.clone());
+    }
+    args.push(p);
 }
 
 // ---------------------------------------------------------------------------
@@ -550,12 +646,30 @@ fn parse_helper_args(args: impl Iterator<Item = String>) -> Result<HelperArgs, S
 }
 
 /// What [`write_grants`] carves out of each writable root: every read-only
-/// root, resolved.
+/// root, resolved, plus every link on the way to one, named as the link
+/// (J-P01 review).
+///
+/// The links matter when a configured path such as `~/.config` is a link to a
+/// folder outside the writable root. The resolved read-only root then lies
+/// outside it too, and without the link here the whole writable root would be
+/// granted, so the link could be renamed and a folder of the shell's own put
+/// where the configured path points. A link is never a prefix of a resolved
+/// path, so naming it only takes its folder's right to change entries away.
 fn landlock_protected(read_only_roots: &[PathBuf]) -> Vec<PathBuf> {
-    read_only_roots
-        .iter()
-        .map(|root| super::resolve_existing_prefix(root.as_path()))
-        .collect()
+    let mut protected: Vec<PathBuf> = Vec::new();
+    for root in read_only_roots {
+        let resolved = super::resolve_existing_prefix(root.as_path());
+        for path in std::iter::once(resolved).chain(super::links_on_the_way(root)) {
+            push_once(&mut protected, path);
+        }
+    }
+    protected
+}
+
+fn push_once(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !paths.contains(&path) {
+        paths.push(path);
+    }
 }
 
 /// Upper bound on the entries one folder contributes while a protected folder

@@ -192,6 +192,30 @@ pub fn resolve_existing_prefix(path: &Path) -> PathBuf {
     }
 }
 
+/// Every link on the way to `root`, `root` included, each named as the link:
+/// its parent resolved, its own name kept (J-P01).
+///
+/// A rule on the folder a link leads to does not stop the link itself being
+/// renamed, removed or replaced. Whoever can do that in the link's own folder
+/// can point the configured path at a folder of their own, so a backend keeps
+/// each link here in place by giving its folder no right to change entries.
+pub fn links_on_the_way(root: &Path) -> Vec<PathBuf> {
+    let mut links: Vec<PathBuf> = Vec::new();
+    for path in root.ancestors() {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            continue;
+        };
+        let entry = resolve_existing_prefix(parent).join(name);
+        let is_link = std::fs::symlink_metadata(&entry)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_link && !links.contains(&entry) {
+            links.push(entry);
+        }
+    }
+    links
+}
+
 /// Which enforcement mechanism actually took effect. Reported to the user so a
 /// "sandbox on" claim can never overstate what the kernel is enforcing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -497,6 +521,27 @@ mod tests {
             std::os::unix::fs::symlink(&skills, &link).unwrap();
             assert!(is_beneath(&link.join("file.md"), &skills));
         }
+    }
+
+    /// J-P01 review: a link on the way to a read-only folder is found and
+    /// named as the link, not as the folder it leads to; real folders on the
+    /// way are not listed.
+    #[cfg(unix)]
+    #[test]
+    fn links_on_the_way_name_each_link_as_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let real = base.join("real-config");
+        std::fs::create_dir_all(real.join("biorouter").join("skills")).unwrap();
+        let home = base.join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::os::unix::fs::symlink(&real, home.join(".config")).unwrap();
+
+        let skills = home.join(".config").join("biorouter").join("skills");
+        assert_eq!(links_on_the_way(&skills), vec![home.join(".config")]);
+        let plain = real.join("biorouter").join("skills");
+        assert!(links_on_the_way(&plain).is_empty());
+        assert!(links_on_the_way(&home.join("not-yet").join("skills")).is_empty());
     }
 
     #[test]
