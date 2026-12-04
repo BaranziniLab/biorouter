@@ -296,13 +296,25 @@ LINUX_DESKTOP_SMOKE="$ROOT/scripts/smoke-linux-desktop.sh"
 # growth, with the same 1 MiB of slack. The other legs were measured again [M]: Linux
 # x86_64 206,634,424 B and 200,151,560 B, macOS x86_64 195,498,944 B and 189,181,584 B,
 # each still more than 24 MiB under its ceiling, so they keep their 32 MiB of slack.
+#
+# Re-measured 2026-12-03 on the 1.94.8 release build, whose verify would have failed
+# here: the shipped, signed macOS arm64 binaries were 190,017,216 B (biorouter) and
+# 188,559,712 B (biorouterd), +25,627,456 B and +33,784,048 B over v1.94.1's shipped
+# binaries [M], past the 2026-12-02 lines by 2,460,976 B and 7,335,248 B. The growth is
+# the Rust work merged since 1.94.7 (#603 to #606, #608, #609); #609, the agent operation
+# lifecycle (background tool jobs, transfers, durable watches), is by far the largest.
+# No speech model, which would be 264 MB or more. The arm64 lines take the new growth,
+# with the same 1 MiB of slack. The other legs were measured on this release's local
+# builds [M], the Intel macOS ones before signing: Linux x86_64 211,038,136 B and
+# 209,691,720 B, macOS x86_64 197,645,632 B and 196,325,124 B, each still more than
+# 14 MiB under its ceiling, so they keep their 32 MiB of slack.
 dictation_size_ceiling() { # <platform> <binary>
   local slack=1048576 inferred=$((32 << 20)) more_cli=13079876 more_daemon=12565784
   case "$1/$2" in
     linux-x64/biorouter) echo $((187413248 + 2170000 + more_cli + inferred)) ;;
     linux-x64/biorouterd) echo $((176920720 + 2170000 + more_daemon + inferred)) ;;
-    darwin-arm64/biorouter) echo $((164389760 + 22117904 + slack)) ;;
-    darwin-arm64/biorouterd) echo $((154775664 + 25400224 + slack)) ;;
+    darwin-arm64/biorouter) echo $((164389760 + 25627456 + slack)) ;;
+    darwin-arm64/biorouterd) echo $((154775664 + 33784048 + slack)) ;;
     darwin-x64/biorouter) echo $((176538336 + 1690000 + more_cli + inferred)) ;;
     darwin-x64/biorouterd) echo $((166285184 + 1690000 + more_daemon + inferred)) ;;
     *) die "no dictation size ceiling for $1/$2" ;;

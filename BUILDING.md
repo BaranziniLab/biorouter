@@ -272,7 +272,7 @@ just copy-binary
 
 ## Step 7 — Build macOS DMG Installers
 
-DMG files provide a standard macOS drag-to-install experience (open DMG → drag app to Applications). Both builds are signed and notarized.
+DMG files provide a standard macOS drag-to-install experience (open DMG → drag app to Applications). The app inside each one is signed and notarized. The dmg these npm commands write is not itself signed: `scripts/release.sh mac-arm64` and `mac-intel` sign, notarize and staple the release dmgs (since v1.94.8), and a dmg made by hand needs the same steps (`sign_notarize_staple_dmg` in that script) before it is distributed.
 
 ### Apple Silicon DMG
 
