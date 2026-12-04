@@ -205,9 +205,19 @@ and not the other, a note says the two versions of the same content differ.
 A local model server renders the chat template into one string and tokenises
 it, so a spelling such as `<|im_start|>` inside a tool result can come out as
 the control token itself. With `SpecialTokenPolicy::NeutralizeForLocalModel`
-those spellings (ChatML, Llama, Gemma, Mistral, DeepSeek, sentencepiece and
+those spellings (ChatML, Llama, Gemma, including Gemma 4's one-bar tokens
+such as `<|turn>` and `<turn|>`, Mistral, GLM, DeepSeek, sentencepiece and
 the Qwen tool and reasoning tags) are replaced with
 `[special token removed]` (`guardrails/special_tokens.rs`).
+
+The policy follows where the text goes, not whether the result is bound or
+framed. For a local model it neutralises every text the model reads from a
+result: each text block, the text of each embedded text resource, and a
+transport error's message, in every guardrail mode, `Off` included, with a
+binding or without one. Without a binding those texts are neutralised and
+otherwise left as they were: no frame is added that was not there before.
+Under `Preserve` nothing changes, so generic `Off` mode stays a byte-for-byte
+pass-through for every hosted provider.
 
 **It is off today.** The agent loop runs the guard with no special-token step,
 so the parent model receives every tool result's bytes unchanged. It turns on
@@ -250,6 +260,12 @@ What it does not catch:
 - A local decision model reading a chat whose language model is hosted. The
   policy follows the chat's language model, and the decision-bound wrapper's
   folded affiliation is local only when every model it folds is.
+- Spellings a template uses only as placeholders for images or
+  fill-in-the-middle (`[IMG]`, `[PREFIX]`), and a bare `[MASK]`, which is
+  ordinary prose about masked language models. None of them opens or closes a
+  turn.
+- A family added to a template after this list was written. The list is a
+  list of spellings, and it is kept by hand.
 
 ## Where it runs
 

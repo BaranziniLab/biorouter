@@ -776,7 +776,7 @@ fn guard_result(
     notes: &[Vec<FieldNote>],
 ) -> (ToolResult<CallToolResult>, Option<String>) {
     if mode == ToolOutputGuardrailMode::Off && connector.is_none() {
-        return (output, None);
+        return (neutralize_result(output, special_tokens), None);
     }
     match output {
         Ok(mut result) => {
@@ -790,12 +790,17 @@ fn guard_result(
                 let provenance = connector.map(|connector| connector.field(index));
                 let body = match &mut content.raw {
                     RawContent::Text(raw) => &mut raw.text,
-                    RawContent::Resource(embedded) if provenance.is_some() => {
+                    RawContent::Resource(embedded) => {
                         let ResourceContents::TextResourceContents { text, .. } =
                             &mut embedded.resource
                         else {
                             continue;
                         };
+                        if provenance.is_none() {
+                            // Not framed for a generic tool, and still read.
+                            neutralize_in_place(text, special_tokens);
+                            continue;
+                        }
                         text
                     }
                     _ => continue,
@@ -832,6 +837,7 @@ fn guard_result(
         }
         Err(mut error) => {
             let Some(provenance) = connector.map(ConnectorOutputProvenance::default_field) else {
+                neutralize_message(&mut error, special_tokens);
                 return (Err(error), None);
             };
             let extras = BodyExtras {
@@ -847,6 +853,60 @@ fn guard_result(
             }
         }
     }
+}
+
+/// `output` with the special tokens in every text a model reads from it
+/// neutralised under `policy`: text blocks, the text of embedded text
+/// resources, and a transport error's message. Nothing else changes, and
+/// under [`SpecialTokenPolicy::Preserve`] nothing changes at all.
+fn neutralize_result(
+    output: ToolResult<CallToolResult>,
+    policy: SpecialTokenPolicy,
+) -> ToolResult<CallToolResult> {
+    if policy == SpecialTokenPolicy::Preserve {
+        return output;
+    }
+    match output {
+        Ok(mut result) => {
+            for content in &mut result.content {
+                match &mut content.raw {
+                    RawContent::Text(raw) => neutralize_in_place(&mut raw.text, policy),
+                    RawContent::Resource(embedded) => {
+                        if let ResourceContents::TextResourceContents { text, .. } =
+                            &mut embedded.resource
+                        {
+                            neutralize_in_place(text, policy);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(result)
+        }
+        Err(mut error) => {
+            neutralize_message(&mut error, policy);
+            Err(error)
+        }
+    }
+}
+
+/// Neutralise `text` in place, writing only when a token was found.
+fn neutralize_in_place(text: &mut String, policy: SpecialTokenPolicy) {
+    let neutralized = match special_tokens::neutralize_special_tokens(text, policy) {
+        Cow::Borrowed(_) => return,
+        Cow::Owned(neutralized) => neutralized,
+    };
+    *text = neutralized;
+}
+
+/// Neutralise a transport error's message, which a model reads as the tool's
+/// answer. Its code and data are left alone.
+fn neutralize_message(error: &mut rmcp::model::ErrorData, policy: SpecialTokenPolicy) {
+    let neutralized = match special_tokens::neutralize_special_tokens(&error.message, policy) {
+        Cow::Borrowed(_) => return,
+        Cow::Owned(neutralized) => neutralized,
+    };
+    error.message = neutralized.into();
 }
 
 // ── the model projection (OP-P0-04) ──
@@ -866,6 +926,11 @@ fn guard_result(
 //   transport error message are framed, in every guardrail mode, labelled from
 //   the binding and never from the response;
 // * a close token in any spelling a model would read as one is neutralised;
+// * chat-template special tokens are neutralised when the policy says the
+//   text is bound for a local model. That one follows the destination, not
+//   the binding: without a binding, and in every mode, every text block, every
+//   embedded text resource and the transport error's message are neutralised
+//   for a local model too, unframed, because a local model reads all of them;
 // * hidden HTML and an HTML part that disagrees with its plain-text twin are
 //   flagged in the guardrail's voice, above the frame (not in `Off` mode);
 // * the error header goes above the frame, quotes none of the connector's text,
@@ -1037,7 +1102,11 @@ impl ModelProjection {
 /// With no `binding` this is the guard followed by the error annotator, byte
 /// for byte what the funnels did before; `policy.special_tokens` is the one
 /// addition, and with [`SpecialTokenPolicy::Preserve`] it changes nothing.
-/// With a binding, see the section comment above.
+/// With [`SpecialTokenPolicy::NeutralizeForLocalModel`] it neutralises every
+/// text the model reads (text blocks, embedded text resources and the
+/// transport error's message) in every guardrail mode, `Off` included, and
+/// frames nothing more than before. With a binding, see the section comment
+/// above.
 pub fn project_tool_result_for_model(
     original: ToolResult<CallToolResult>,
     tool: Option<&str>,

@@ -29,10 +29,14 @@
 //! `<|reserved_special_token_N|>` family) at commit
 //! 6ea542fd97e2876aa4c871ccc494ed5419a03c5c, MIT License, Copyright (c) 2026
 //! OpenClaw Foundation. The licence text is in this repository's `NOTICE`.
-//! Biorouter generalises the `<|name|>` family, and adds DeepSeek's fullwidth
-//! bar tokens, Mistral's tool and system brackets, sentencepiece's `<bos>`
-//! family, and the `<tool_call>`, `<tool_response>` and `<think>` tags the
-//! catalog's Qwen models treat as special.
+//! Biorouter generalises the `<|name|>` family, and adds Gemma 4's one-bar
+//! tokens (`<|turn>`, `<turn|>`) and `<|"|>`, DeepSeek's fullwidth bar tokens,
+//! Mistral's tool, system and reasoning brackets, GLM's `[gMASK]` and `<sop>`,
+//! sentencepiece's `<bos>` family with Gemma's `<mask>` and `<unusedN>`, and
+//! the `<tool_call>`, `<tool_response>` and `<think>` tags the catalog's Qwen
+//! models treat as special. Placeholders a template uses for images and
+//! fill-in-the-middle, and a bare `[MASK]`, which is ordinary prose about
+//! masked language models, are left alone.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -139,25 +143,33 @@ fn names_a_template_rendering_engine(name: &str) -> bool {
     )
 }
 
-static SPECIAL_TOKEN: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(concat!(
-        // ChatML, Llama 3 and 4, GPT-OSS harmony, Phi, and the reserved family.
-        r"<\|[A-Za-z0-9_.:\-]{1,64}\|>",
-        // DeepSeek, with fullwidth vertical bars.
-        r"|<\x{FF5C}[^\x{FF5C}<>\s]{1,64}\x{FF5C}>",
-        // Mistral.
-        r"|\[/?(?:INST|AVAILABLE_TOOLS|TOOL_CALLS|TOOL_RESULTS|SYSTEM_PROMPT)\]",
-        r"|<</?SYS>>",
-        // Sentencepiece-style templates.
-        r"|</?s>",
-        r"|<(?:bos|eos|pad|unk)>",
-        // Gemma.
-        r"|<(?:start|end)_of_turn>",
-        // Qwen and Hermes-style tool and reasoning tags.
-        r"|</?(?:tool_call|tool_response|think)>",
-    ))
-    .expect("valid special token pattern")
-});
+static SPECIAL_TOKEN: Lazy<Regex> =
+    Lazy::new(|| Regex::new(SPECIAL_TOKEN_PATTERN).expect("valid special token pattern"));
+
+/// Every special-token spelling the neutraliser replaces.
+const SPECIAL_TOKEN_PATTERN: &str = concat!(
+    // ChatML, Llama 3 and 4, GPT-OSS harmony, Phi, GLM, the reserved family,
+    // and Gemma 4's `<|think|>` and its `<|"|>` string delimiter.
+    r"<\|[^\s<>|]{1,64}\|>",
+    // Gemma 4's one-bar tokens: `<|turn>` opens, `<turn|>` closes.
+    r"|<\|[A-Za-z][A-Za-z0-9_.:\-]{0,63}>",
+    r"|<[A-Za-z][A-Za-z0-9_.:\-]{0,63}\|>",
+    // DeepSeek, with fullwidth vertical bars.
+    r"|<\x{FF5C}[^\x{FF5C}<>\s]{1,64}\x{FF5C}>",
+    // Mistral and Magistral.
+    r"|\[/?(?:INST|AVAILABLE_TOOLS|TOOL_CALLS|TOOL_RESULTS|TOOL_CONTENT|SYSTEM_PROMPT|THINK|ARGS|CALL_ID)\]",
+    r"|<</?SYS>>",
+    // GLM.
+    r"|\[[gs]MASK\]|<[se]op>",
+    // Sentencepiece-style templates, Gemma's mask and unused tokens.
+    r"|</?s>",
+    r"|<(?:bos|eos|pad|unk|mask)>",
+    r"|<unused[0-9]{1,4}>",
+    // Gemma.
+    r"|<(?:start|end)_of_(?:turn|image)>",
+    // Qwen and Hermes-style tool and reasoning tags.
+    r"|</?(?:tool_call|tool_response|think)>",
+);
 
 /// `text` with every special-token spelling replaced when `policy` says the
 /// text is bound for a local model, and borrowed unchanged otherwise.
