@@ -3015,6 +3015,16 @@ pub(crate) mod h1_fixtures {
                 "aws with two global options",
                 "aws --region us-west-2 --profile demo configure export-credentials".into(),
             ),
+            // A word it cannot know may be an option before `get`, not only `get` itself.
+            (
+                "aws configure get after a word it cannot know",
+                "aws configure \"$FLAG\" get aws_secret_access_key".into(),
+            ),
+            // Each value a variable may hold is read on its own: here an option or a word.
+            (
+                "gcloud with a variable that is an option on one branch",
+                "F=demo; [ -n \"$QUIET\" ] && F=--quiet; gcloud $F auth print-access-token".into(),
+            ),
         ]
     }
 
