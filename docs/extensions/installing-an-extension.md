@@ -66,6 +66,20 @@ A refused start is that extension's load result, never the chat's: the chat's ot
 
 Why a bundle without a lock is still installed: some published bundles carry none (BiorOffice's `extension/` as of 2026-11-30), and refusing them would make a marketplace extension impossible to install or update. Making the lock required is one change in `BundleLock::sync_args` once every listed bundle ships one. `--locked` and `--frozen` need uv 0.3 or later; an older uv fails the install with its own message.
 
+### Version floors
+
+An extension can say which Biorouter it needs in three places, and each one stops a different step with the same words: "This extension requires Biorouter X or later. You are running Biorouter Y."
+
+| Where the floor is | Who reads it | What it stops |
+| --- | --- | --- |
+| `min_biorouter` on the extension's row in the BAAM registry | `MarketplaceCatalog::resolve_extension_for_install` (`crates/biorouter/src/marketplace.rs`), which the agent's install tool calls | The install, before anything is downloaded. Removal resolves the row with `resolve_extension_for_removal`, which ignores the floor, so a person can always uninstall what an older catalog let them install. |
+| `minimum_biorouter_version` in the bundle's `manifest.json` | `extension_install::brxt::check_host_version`, on every surface | The install or update, after the download and before anything is extracted. |
+| `minimum_biorouter_version` in a kit adapter's `adapter.json` (kit 1.2.0) | The adapter itself, on every tool call | Every tool call whose `_meta` does not carry `biorouter-host-version` at or above the floor. A Biorouter that sends no version is refused, so the check fails closed on every build older than the one that sends it. See [the BRXT adapter kit](brxt-adapter-kit.md#tool-shapes). |
+
+The kit writes the adapter's floor into the bundle's manifest and refuses a build whose two values differ, and the registry row should name the same version.
+
+⚠ **A released Biorouter rejects a registry row it does not know.** The registry's rows are read with `deny_unknown_fields`, so a published `registry.json` that carries `min_biorouter` is invalid to every Biorouter released before the field, which then falls back to its last good or embedded catalog. Publish the key only once the supported releases read it, or the marketplace freezes for everyone on an older build. The desktop's own marketplace download (`/headless/registry/download` in `routes/shell.rs`) does not read the row's floor yet, so on the desktop the manifest floor is the one that stops such an install.
+
 ### The archive entry rule
 
 Every installer that extracts a `.brxt` applies one rule to the archive before it reads or writes any entry, and refuses the whole bundle when the archive breaks it. The rule and its cases are stated once, in [`crates/biorouter/src/extension_install/archive_entry_cases.json`](../../crates/biorouter/src/extension_install/archive_entry_cases.json). It has two implementations, `check_layout` and `check_entry_names` in [`extension_install/archive.rs`](../../crates/biorouter/src/extension_install/archive.rs), and `checkZipLayout` and `checkZipEntryNames` in [`ui/desktop/src/utils/safeZip.ts`](../../ui/desktop/src/utils/safeZip.ts). Both readers parse the archive themselves from its bytes, by the same steps, rather than trusting a zip library to say where the entries are, and both test suites read the one table and pin its number of cases and archives, so a case the two answer differently fails CI.
