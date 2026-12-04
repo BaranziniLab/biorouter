@@ -58,6 +58,20 @@ has private fields and no serde derive, so no tool result, `_meta` entry or
 structured content can produce one. A result that names its own source,
 author or sender in `_meta` is projected exactly as an unbound result.
 
+The type cannot tell where a label's text came from, so a caller that built a
+binding out of response data would pass a stranger's labels off as the host's.
+Two things hold that line:
+
+- The constructor is crate-visible (`pub(crate)`). No other crate, and no
+  integration test, can build a binding.
+- The census test `only_reviewed_dispatch_builds_a_connector_binding` in
+  `guardrails/tool_output.rs` reads every Rust source under `crates/*/src`,
+  leaves out test code, and fails unless the constructor is defined once,
+  crate-visible, and called only from the files in its
+  `TRUSTED_DISPATCH_CALLERS` list. The list is empty today. A dispatch file
+  is added to it together with that dispatch's own security review, never to
+  quiet the test.
+
 ## The projection
 
 `project_tool_result_for_model(original, tool, binding, policy)` is the one
@@ -187,9 +201,13 @@ because `agent.rs` belongs to another lane.
 
 ## Tests
 
-- `cargo test -p biorouter --lib -- tool_output tool_errors guardrails`
+- `cargo test -p biorouter --lib -- tool_output tool_errors guardrails`. The
+  bound projection, as the two funnels reach it, is tested in
+  `guardrails/connector_envelope_tests.rs`, inside the crate, because only the
+  crate may build a binding.
 - `cargo test -p biorouter --lib providers::coding_agent`
-- `cargo test -p biorouter --test connector_envelope`
+- `cargo test -p biorouter --test connector_envelope`, which checks the public
+  API without a binding.
 
 ## Related documentation
 

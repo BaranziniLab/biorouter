@@ -888,7 +888,10 @@ fn guard_result(
 //
 // Provenance comes only from the binding, and a binding is only ever built by
 // the host's own dispatch: it has no serde derive and private fields, so no
-// tool result, `_meta` or structured content can produce one.
+// tool result, `_meta` or structured content can produce one. The type cannot
+// say where a label's `String` came from, so the constructor is crate-visible
+// only and a census test (`only_reviewed_dispatch_builds_a_connector_binding`)
+// holds its production callers to a reviewed list, empty today.
 
 /// Whether a field's author is someone outside the account holder's
 /// organisation, as the connector's own account data says.
@@ -940,7 +943,15 @@ pub struct ConnectorBinding {
 impl ConnectorBinding {
     /// Build a binding from what the host's dispatch boundary knows about the
     /// call. Never call this with values read out of a tool result.
-    pub fn from_trusted_dispatch(
+    ///
+    /// Crate-visible only, and every production use in the workspace is held
+    /// to a reviewed list by `only_reviewed_dispatch_builds_a_connector_binding`:
+    /// the type keeps a tool result from producing a binding, and the census
+    /// keeps a caller from building one out of response data.
+    // No production code builds a binding until an account connector's
+    // dispatch supplies one, so outside tests the constructor has no caller.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn from_trusted_dispatch(
         source: impl Into<String>,
         fields: Vec<Option<ConnectorField>>,
     ) -> Self {

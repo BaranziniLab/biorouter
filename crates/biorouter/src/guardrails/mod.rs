@@ -7,6 +7,10 @@
 //! (prompt-injection / groundedness / moderation), the staged pipeline, and the
 //! wiring into the agent loop land in Phase 2b.
 
+/// The connector envelope as the two funnels reach it with a binding. In the
+/// crate because only the crate may build a binding (OP-P0-04).
+#[cfg(test)]
+mod connector_envelope_tests;
 /// Fold-aware detection of a spoofed `</tool-output` close inside a connector
 /// field: look-alike angle brackets, fullwidth letters, tag characters and
 /// invisible separators are folded before the match (OP-P0-04).
