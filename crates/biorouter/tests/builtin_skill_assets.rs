@@ -88,6 +88,28 @@ fn the_supporting_files_checklist_keeps_its_recorded_pin() {
     );
 }
 
+/// The authoring skill tells authors to keep a body under about 500 lines, so
+/// its own body does too, with room for the evaluation section (J-87) to grow.
+/// Detail it moves out ships as a pinned reference file.
+#[test]
+fn the_authoring_skill_keeps_its_own_line_budget() {
+    let body = include_str!("../src/agents/builtin_skills/develop-biorouter-skill/SKILL.md");
+    let lines = body.lines().count();
+    assert!(
+        lines <= 480,
+        "develop-biorouter-skill/SKILL.md has {lines} lines"
+    );
+    assert!(
+        body.contains("references/optimizing-the-description.md"),
+        "the body points at the moved description procedure"
+    );
+    assert!(builtin_skill_assets::pinned_sha256(
+        "develop-biorouter-skill",
+        "references/optimizing-the-description.md"
+    )
+    .is_some());
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
