@@ -7,17 +7,10 @@
 //! (prompt-injection / groundedness / moderation), the staged pipeline, and the
 //! wiring into the agent loop land in Phase 2b.
 
-/// The connector envelope as the two funnels reach it with a binding. In the
-/// crate because only the crate may build a binding (OP-P0-04).
-#[cfg(test)]
-mod connector_envelope_tests;
-/// Fold-aware detection of a spoofed `</tool-output` close inside a connector
-/// field: look-alike angle brackets, fullwidth letters, tag characters and
+/// Fold-aware detection of a spoofed `</tool-output` close inside any tool's
+/// output: look-alike angle brackets, fullwidth letters, tag characters and
 /// invisible separators are folded before the match (OP-P0-04).
 pub mod connector_fold;
-/// Hidden-text and representation checks for a connector's HTML field. Read
-/// only: it reports what a person would not see and never rewrites the field.
-pub mod connector_html;
 pub mod pii;
 pub mod run_state;
 /// Credential redaction in tool output — the second line behind
@@ -25,7 +18,7 @@ pub mod run_state;
 /// every tool result, in every chat.
 pub mod secret_output;
 /// Chat-template special tokens in tool text, neutralised by policy when the
-/// text is bound for a model whose template is rendered locally.
+/// text goes to a provider that reads them out of the text it is sent.
 pub mod special_tokens;
 /// Main-loop tool-*output* guardrail: scans returned tool content for
 /// prompt-injection markers and PII/PHI and (by default) annotates it as
