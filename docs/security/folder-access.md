@@ -48,6 +48,26 @@ in force. Folder approval does not grant shell execution, desktop control, or a 
 ability to bypass another tool's permissions. An unattended route returns a structured
 `authorization_required` response instead of waiting for a decision it cannot display.
 
+## Document tools
+
+The Web & Documents readers ask for folders the way the file editor does. A read by `docx_tool`
+(`extract_text`), `pdf_tool` (`extract_text`) or `xlsx_tool` (`list_worksheets`, `get_columns`,
+`get_range`, `find_text`, `get_cell`) of a file outside the working folder raises the same card,
+for read-only access. Once admitted, the read is bound to that one file: the app passes the
+bundled server a token for it with the call, and the server opens only the file the token was
+issued for, so a call that skipped folder access, or carries a forged or expired token, reads
+nothing.
+
+This release brokers reads only. The tools' writes (`update_doc`, `update_cell`, `save`, and
+`extract_images`, which saves into Biorouter's own cache) still use the path the call names, as
+before, and folder access does not ask for them; the permission mode does. A read's approval
+never authorizes a write. Bringing writes under folder access needs a held write route, which is
+not part of this release. The working folder's info icon says shell commands and document tools
+do not ask; for the document tools that now holds only for their writes.
+
+The standalone `biorouter mcp webdocuments` server has no folder access and refuses every document
+operation. See [Web & Documents](../extensions/built-in/web-documents.md#how-the-document-tools-reach-a-file).
+
 ## Seeing and revoking a chat's folders
 
 In the desktop app, and in a browser served by `biorouter serve`, the name of the chat's
@@ -235,6 +255,13 @@ subagent's card shown and answered in the parent, the denial and expiry sentence
 person-given session grant covering its direct subagent, no other chat inheriting one, and a
 subagent at another tier not inheriting. `a_subagents_file_call_uses_its_parents_person_given_session_grant`
 (`agents/extension_manager.rs`) holds the dispatch path to it.
+`cargo test -p biorouter --test document_read_routes` covers the document readers: the bundled
+server refusing a read with no token or a forged one, the manager's dispatch admitting a read in
+the working folder and refusing one outside it with nobody to ask, the same through a Code
+Execution script, and a census of the coding-agent bridge, `POST /agent/call_tool` and ACP.
+`cargo test -p biorouter --lib -- subagent_presets` holds a `read_only` or `only_extensions`
+subagent's document reads to folder admission, and `cargo test -p biorouter-mcp --lib webdocuments`
+covers the standalone server's refusal, a read token never writing, and the anchored image cache.
 UI tests verify a refused key remains retryable, duplicate clicks produce one decision, and a
 failed revocation remains visible. `bottom_menu/FolderAccessCard.test.tsx` and, in Chromium,
 `bottom_menu/footerCard.browser.test.tsx` cover how the card writes a folder (the `~` form, the

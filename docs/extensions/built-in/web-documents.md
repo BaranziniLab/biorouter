@@ -14,6 +14,22 @@ Enable it in Settings → Chat → Capabilities or `biorouter configure`. Use th
 
 The tools now use `webdocuments__` names (or the `webdocuments` JavaScript module). The former `computercontroller__` names do not forward. [Biorouter Copilot](computer-controller.md) handles native application interaction and screenshots; [Developer](developer.md) handles code and ordinary files.
 
+## How the document tools reach a file
+
+This release brokers document **reads** only. The document tools read a file through Biorouter's [folder access](../../security/folder-access.md#document-tools), and write as they did before.
+
+| Tool | Reads, through folder access | Writes, unchanged |
+| --- | --- | --- |
+| `docx_tool` | `extract_text` | `update_doc` |
+| `pdf_tool` | `extract_text` | `extract_images` (saves into Biorouter's own cache) |
+| `xlsx_tool` | `list_worksheets`, `get_columns`, `get_range`, `find_text`, `get_cell` | `update_cell`, `save` |
+
+- **A read** of a file in the chat's working folder needs no folder approval. A file in another folder needs the person's approval on the folder card first, and a route with nobody to ask gets `authorization_required`. The server reads only through a token the app attaches for that one call and that one file, and refuses a read without it, so no route reaches a document around folder access. The secret guard and the machine-wide memory store's refusal still apply.
+- **A write** uses the path the call names, as before, and is graded as a write: in Smart Approve every operation of these tools that is not a read, including one Biorouter does not know, needs confirmation. A read's approval never authorizes a write. Bringing writes under folder access needs a held write route, which this release does not add. `extract_images` also reads its PDF from the path the call names.
+- **Images from a PDF** are saved under Biorouter's cache in `pdf_images`. The cache folder and that folder are opened without following a link planted at either name, and an image's file name keeps only the letters, digits, `-` and `_` of the name the PDF gives it, so nothing is written outside the cache.
+- **The standalone server** (`biorouter mcp webdocuments`, which another MCP client can run) has no folder access, so it refuses every document operation, read or write, with "Document files are opened only through Biorouter's folder access, and this standalone server has none." Its `web_scrape` and `cache` work as before.
+- **A `read_only` subagent** keeps the three document tools for their reads alone; each read still passes folder access in the subagent's own chat.
+
 ## Which addresses `web_scrape` reaches
 
 The model chooses the URL `web_scrape` fetches, so it reaches public internet addresses only. Before anything is sent, it refuses:
