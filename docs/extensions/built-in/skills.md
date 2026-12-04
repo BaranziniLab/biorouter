@@ -71,10 +71,6 @@ You can write skills yourself, or install ready-made ones. Most users do the lat
 
 > **Note.** A skill's identity comes from the `name` in its frontmatter, not from its directory name. BioRouter parses each `SKILL.md` and keys the skill by `metadata.name`, so a skill stored in `run-gwas/` but declaring `name: gwas-pipeline` is known to BioRouter as `gwas-pipeline`. Keeping the two the same avoids confusion, but the frontmatter is what wins.
 
-## Files that come with a built-in skill
-
-Some skills that ship with BioRouter come with extra files, such as the checklists of `develop-biorouter-skill`. BioRouter gives these files to the agent as text every time the skill loads. On macOS and Linux it also keeps a read-only copy in `~/.config/biorouter/skills/.biorouter-assets/`. Each copy is checked against the version BioRouter ships, and a copy that was changed is not used. You do not need to touch that folder. If you remove it, BioRouter writes it again at the next start. The agent's text editor refuses to change anything in `~/.config/biorouter/skills/`, including skills you installed there, so the agent cannot edit an installed skill in place: it writes the skill in the working folder, and you install it from there. The agent's shell is kept out of that folder only when the shell sandbox (`BIOROUTER_SHELL_SANDBOX`) is on, and it is **off by default**. With it off, the agent's shell can change files there: a changed supporting file is then refused when the skill loads, and a changed built-in `SKILL.md` is used as changed until BioRouter puts it back at the next start. The Word, Excel and PDF tools of Web & Documents do not check this folder either, but they ask you before every file they write. To add or replace a skill, use **Add Skill** on the Skills page, or run `biorouter skill install` in your own terminal (`--force` replaces an installed copy). The details are in [The skill catalog](../skill-catalog.md#files-a-built-in-skill-ships-and-the-read-only-skills-folder-j-p01).
-
 ## Example usage
 
 Suppose BioRouter discovers this skill on startup at `~/.config/agents/skills/run-gwas/SKILL.md`:

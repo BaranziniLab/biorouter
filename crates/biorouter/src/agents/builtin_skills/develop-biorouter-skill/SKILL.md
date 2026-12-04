@@ -84,10 +84,6 @@ Biorouter auto-discovers skills at session start from several locations
 - Project-local: `.biorouter/skills/`, `.claude/skills/`, `.agents/skills/`
 - Bundled inside an installed extension: `extensions/<name>/skills/<slug>/`
 
-Do not write into `~/.config/biorouter/skills/` directly: the text editor refuses
-it, and so does a sandboxed shell. Write the skill in the working folder, then
-install it as shown under "Packaging & installing" (`--force` replaces a copy).
-
 A project-local skill overrides a global one of the same slug. Enable/disable
 per skill from the **Skills** page or with `biorouter skill enable|disable
 <name>` in the CLI (or in `biorouter configure` → Toggle Extensions for the

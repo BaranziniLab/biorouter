@@ -41,7 +41,7 @@
 //! the bubblewrap fallback or `None`, never a wrapper that would exec a normal
 //! CLI startup).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use super::{SandboxPolicy, SandboxReport, SandboxTier, ShellSandbox, ShellSandboxError, Wrapped};
@@ -225,8 +225,7 @@ impl ShellSandbox for LinuxSandbox {
     }
 }
 
-/// `(current_exe, ["__br-sandbox", "--writable-root", R, …, "--read-only-root", P, …,
-/// "--deny-net", "--", program])`.
+/// `(current_exe, ["__br-sandbox", "--writable-root", R, …, "--deny-net", "--", program])`.
 /// `deny_net` is decided by the caller from the effective tier, not just the
 /// policy — a WriteOnly host cannot install seccomp, so it must never be asked.
 fn wrap_helper(
@@ -241,10 +240,6 @@ fn wrap_helper(
         args.push("--writable-root".to_string());
         args.push(root.display().to_string());
     }
-    for root in policy.effective_read_only_roots() {
-        args.push("--read-only-root".to_string());
-        args.push(root.display().to_string());
-    }
     if deny_net {
         args.push("--deny-net".to_string());
     }
@@ -256,12 +251,10 @@ fn wrap_helper(
     })
 }
 
-/// `bwrap --ro-bind / / --proc /proc --dev /dev [--bind R R]* [read-only mounts]
-/// [--unshare-net] -- program`.
+/// `bwrap --ro-bind / / --proc /proc --dev /dev [--bind R R]* [--unshare-net] -- program`.
 /// Bubblewrap is a pure argv wrapper (no helper), so it drops straight into
 /// [`Wrapped`]. Full-filesystem read via `--ro-bind / /`; writable roots punch
-/// read-write holes; the read-only roots are put back on top of them (see
-/// [`read_only_mounts`]); `--unshare-net` denies network when the policy asks.
+/// read-write holes; `--unshare-net` denies network when the policy asks.
 fn wrap_bubblewrap(policy: &SandboxPolicy, program: &str) -> Wrapped {
     let mut args: Vec<String> = vec![
         "--unshare-user".to_string(),
@@ -281,10 +274,6 @@ fn wrap_bubblewrap(policy: &SandboxPolicy, program: &str) -> Wrapped {
         args.push(p.clone());
         args.push(p);
     }
-    args.extend(read_only_mounts(
-        &policy.writable_roots,
-        &policy.effective_read_only_roots(),
-    ));
     if !policy.allow_network {
         args.push("--unshare-net".to_string());
     }
@@ -294,106 +283,6 @@ fn wrap_bubblewrap(policy: &SandboxPolicy, program: &str) -> Wrapped {
         program: "bwrap".to_string(),
         prefix_args: args,
     }
-}
-
-/// The bubblewrap arguments, placed after the writable binds, that keep every
-/// read-only root read-only where a writable root overlaps it (J-P01).
-///
-/// A later mount wins, so the read-only root is mounted again, read-only, on
-/// top of the writable binds. That alone is not enough (J-P01 review): Linux
-/// lets a folder be renamed when a mount sits beneath it, so renaming a folder
-/// on the way (`mv ~/.config/biorouter b2`) and creating a new
-/// `~/.config/biorouter/skills` would put a folder of the shell's own where
-/// Biorouter looks. A mountpoint itself cannot be renamed or removed (`EBUSY`),
-/// so the arguments, in this order, are:
-///
-/// 1. `--dir R` for a read-only root inside a writable root that does not
-///    exist yet, so that it, and every folder on the way to it, exists before
-///    anything is mounted (`--ro-bind-try` used to skip it, which left it
-///    creatable);
-/// 2. `--bind A A` for every folder strictly between a writable root and the
-///    read-only root, shallowest first, so each becomes a mountpoint;
-/// 3. `--ro-bind R R` for every read-only root a writable root contains or is
-///    contained in;
-/// 4. `--ro-bind P P` for the folder holding each link on the way that lies
-///    inside a writable root. A link cannot be made a mountpoint, so its whole
-///    folder turns read-only: this fails closed, at the price of that folder's
-///    other entries (for a working folder of `$HOME` and a linked `~/.config`,
-///    all of `$HOME`).
-///
-/// Paths are resolved through their longest existing prefix, the way the
-/// kernel will meet them. A read-only root no writable root overlaps is left
-/// alone: `--ro-bind / /` already keeps it read-only.
-fn read_only_mounts(writable_roots: &[PathBuf], read_only_roots: &[PathBuf]) -> Vec<String> {
-    let writable: Vec<PathBuf> = writable_roots
-        .iter()
-        .map(|root| super::resolve_existing_prefix(root.as_path()))
-        .collect();
-    let resolved: Vec<PathBuf> = read_only_roots
-        .iter()
-        .map(|root| super::resolve_existing_prefix(root.as_path()))
-        .collect();
-
-    let mut created: Vec<PathBuf> = Vec::new();
-    let mut ancestors: Vec<PathBuf> = Vec::new();
-    let mut read_only: Vec<PathBuf> = Vec::new();
-    let mut link_folders: Vec<PathBuf> = Vec::new();
-    for (spelled, root) in read_only_roots.iter().zip(&resolved) {
-        for link in super::links_on_the_way(spelled) {
-            if let Some(folder) = link.parent() {
-                if writable.iter().any(|w| folder.starts_with(w)) {
-                    push_once(&mut link_folders, folder.to_path_buf());
-                }
-            }
-        }
-        let containing: Vec<&PathBuf> = writable.iter().filter(|w| root.starts_with(w)).collect();
-        let contained = writable.iter().any(|w| w.starts_with(root));
-        if containing.is_empty() && !contained {
-            continue;
-        }
-        if !containing.is_empty() && !root.exists() {
-            push_once(&mut created, root.clone());
-        }
-        for w in containing {
-            for ancestor in root.ancestors().skip(1) {
-                if ancestor == w.as_path() || !ancestor.starts_with(w) {
-                    break;
-                }
-                // Already read-only under another read-only root.
-                if resolved.iter().any(|r| ancestor.starts_with(r)) {
-                    continue;
-                }
-                push_once(&mut ancestors, ancestor.to_path_buf());
-            }
-        }
-        push_once(&mut read_only, root.clone());
-    }
-    ancestors.sort_by_key(|path| path.components().count());
-
-    let mut args: Vec<String> = Vec::new();
-    for root in &created {
-        push_mount(&mut args, "--dir", root, false);
-    }
-    for ancestor in &ancestors {
-        push_mount(&mut args, "--bind", ancestor, true);
-    }
-    for root in &read_only {
-        push_mount(&mut args, "--ro-bind", root, true);
-    }
-    for folder in &link_folders {
-        push_mount(&mut args, "--ro-bind", folder, true);
-    }
-    args
-}
-
-/// `flag path`, or `flag path path` for a bind of a folder onto itself.
-fn push_mount(args: &mut Vec<String>, flag: &str, path: &Path, twice: bool) {
-    let p = path.display().to_string();
-    args.push(flag.to_string());
-    if twice {
-        args.push(p.clone());
-    }
-    args.push(p);
 }
 
 // ---------------------------------------------------------------------------
@@ -412,24 +301,47 @@ pub fn run_helper_if_invoked() {
         return; // normal startup
     }
 
-    let HelperArgs {
-        writable_roots,
-        read_only_roots,
-        deny_net,
-        selftest,
-        program,
-    } = match parse_helper_args(args) {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            eprintln!("br-sandbox: {error}");
-            std::process::exit(64);
+    // Parse: [--writable-root PATH]* [--deny-net] [--selftest] -- program args…
+    // A tiny hand-rolled state machine (no external arg parser in this leaf
+    // crate). `expect_root` remembers that the previous token was
+    // `--writable-root` and this one is its value.
+    let mut writable_roots: Vec<PathBuf> = Vec::new();
+    let mut deny_net = false;
+    let mut selftest = false;
+    let mut program: Vec<String> = Vec::new();
+    let mut after_sep = false;
+    let mut expect_root = false;
+    for a in args {
+        if after_sep {
+            program.push(a);
+            continue;
         }
-    };
+        if expect_root {
+            writable_roots.push(PathBuf::from(a));
+            expect_root = false;
+            continue;
+        }
+        match a.as_str() {
+            "--writable-root" => expect_root = true,
+            "--deny-net" => deny_net = true,
+            "--selftest" => selftest = true,
+            "--" => after_sep = true,
+            other => {
+                eprintln!("br-sandbox: unexpected argument {other:?}");
+                std::process::exit(64);
+            }
+        }
+    }
+    if expect_root {
+        eprintln!("br-sandbox: --writable-root without a value");
+        std::process::exit(64);
+    }
 
     if selftest {
         // The self-test always probes both Landlock AND seccomp so probe() can
         // tell Full from WriteOnly, regardless of the `--deny-net` flag on this
         // particular invocation.
+        let _ = deny_net;
         std::process::exit(selftest_exit_code());
     }
 
@@ -438,7 +350,7 @@ pub fn run_helper_if_invoked() {
         eprintln!("br-sandbox: PR_SET_NO_NEW_PRIVS failed: {e}");
         std::process::exit(65);
     }
-    if let Err(e) = apply_landlock(&writable_roots, &read_only_roots) {
+    if let Err(e) = apply_landlock(&writable_roots) {
         eprintln!("br-sandbox: landlock enforcement failed: {e}");
         std::process::exit(66);
     }
@@ -463,7 +375,7 @@ fn selftest_exit_code() -> i32 {
     if set_no_new_privs().is_err() {
         return SELFTEST_NO_LANDLOCK; // cannot enforce anything unprivileged
     }
-    if apply_landlock(&[], &[]).is_err() {
+    if apply_landlock(&[]).is_err() {
         return SELFTEST_NO_LANDLOCK;
     }
     // Landlock enforced. Probe seccomp too so probe() can distinguish Full
@@ -484,13 +396,11 @@ fn set_no_new_privs() -> Result<(), String> {
     Ok(())
 }
 
-/// Confine writes to `writable_roots` (read/exec stay allowed everywhere),
-/// minus every `read_only_roots` folder inside them (J-P01, see
-/// [`write_grants`]).
+/// Confine writes to `writable_roots` (read/exec stay allowed everywhere).
 /// Zero roots ⇒ writes denied everywhere — the generalized BR-64 zero-roots
 /// invariant. Returns `Err` when Landlock is not actually enforced by the
 /// kernel, so the helper exits non-zero rather than `execve`ing unconfined.
-fn apply_landlock(writable_roots: &[PathBuf], read_only_roots: &[PathBuf]) -> Result<(), String> {
+fn apply_landlock(writable_roots: &[PathBuf]) -> Result<(), String> {
     use landlock::{
         Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
         RulesetCreatedAttr, RulesetStatus, ABI,
@@ -507,28 +417,17 @@ fn apply_landlock(writable_roots: &[PathBuf], read_only_roots: &[PathBuf]) -> Re
         .create()
         .map_err(|e| format!("create: {e}"))?;
 
-    let protected = landlock_protected(read_only_roots);
     for root in writable_roots {
-        let root = super::resolve_existing_prefix(root.as_path());
-        for grant in write_grants(&root, &protected) {
-            // A carved-out grant may be a single file, which takes only the
-            // rights a file can hold.
-            let access = if grant.is_dir() {
-                AccessFs::from_all(abi)
-            } else {
-                AccessFs::from_file(abi)
-            };
-            match PathFd::new(&grant) {
-                Ok(fd) => {
-                    ruleset = ruleset
-                        .add_rule(PathBeneath::new(fd, access))
-                        .map_err(|e| format!("add_rule({}): {e}", grant.display()))?;
-                }
-                // A writable root that does not exist yet cannot be opened;
-                // skip it rather than fail the whole sandbox (matches
-                // Seatbelt's tolerant canonicalize() fallback).
-                Err(_) => continue,
+        match PathFd::new(root) {
+            Ok(fd) => {
+                ruleset = ruleset
+                    .add_rule(PathBeneath::new(fd, AccessFs::from_all(abi)))
+                    .map_err(|e| format!("add_rule({}): {e}", root.display()))?;
             }
+            // A writable root that does not exist yet cannot be opened; skip it
+            // rather than fail the whole sandbox (matches Seatbelt's tolerant
+            // canonicalize() fallback).
+            Err(_) => continue,
         }
     }
 
@@ -599,130 +498,6 @@ fn apply_seccomp_net_deny() -> Result<(), String> {
     Ok(())
 }
 
-/// What the helper was asked to do.
-#[derive(Debug, Default)]
-struct HelperArgs {
-    writable_roots: Vec<PathBuf>,
-    read_only_roots: Vec<PathBuf>,
-    deny_net: bool,
-    selftest: bool,
-    program: Vec<String>,
-}
-
-/// Parse `[--writable-root PATH]* [--read-only-root PATH]* [--deny-net]
-/// [--selftest] -- program args…`. A tiny hand-rolled state machine (no
-/// external arg parser in this leaf crate): `expect` remembers which flag the
-/// next token is the value of.
-fn parse_helper_args(args: impl Iterator<Item = String>) -> Result<HelperArgs, String> {
-    let mut parsed = HelperArgs::default();
-    let mut after_sep = false;
-    let mut expect: Option<&'static str> = None;
-    for a in args {
-        if after_sep {
-            parsed.program.push(a);
-            continue;
-        }
-        if let Some(flag) = expect.take() {
-            if flag == "--writable-root" {
-                parsed.writable_roots.push(PathBuf::from(a));
-            } else {
-                parsed.read_only_roots.push(PathBuf::from(a));
-            }
-            continue;
-        }
-        match a.as_str() {
-            "--writable-root" => expect = Some("--writable-root"),
-            "--read-only-root" => expect = Some("--read-only-root"),
-            "--deny-net" => parsed.deny_net = true,
-            "--selftest" => parsed.selftest = true,
-            "--" => after_sep = true,
-            other => return Err(format!("unexpected argument {other:?}")),
-        }
-    }
-    if let Some(flag) = expect {
-        return Err(format!("{flag} without a value"));
-    }
-    Ok(parsed)
-}
-
-/// What [`write_grants`] carves out of each writable root: every read-only
-/// root, resolved, plus every link on the way to one, named as the link
-/// (J-P01 review).
-///
-/// The links matter when a configured path such as `~/.config` is a link to a
-/// folder outside the writable root. The resolved read-only root then lies
-/// outside it too, and without the link here the whole writable root would be
-/// granted, so the link could be renamed and a folder of the shell's own put
-/// where the configured path points. A link is never a prefix of a resolved
-/// path, so naming it only takes its folder's right to change entries away.
-fn landlock_protected(read_only_roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut protected: Vec<PathBuf> = Vec::new();
-    for root in read_only_roots {
-        let resolved = super::resolve_existing_prefix(root.as_path());
-        for path in std::iter::once(resolved).chain(super::links_on_the_way(root)) {
-            push_once(&mut protected, path);
-        }
-    }
-    protected
-}
-
-fn push_once(paths: &mut Vec<PathBuf>, path: PathBuf) {
-    if !paths.contains(&path) {
-        paths.push(path);
-    }
-}
-
-/// Upper bound on the entries one folder contributes while a protected folder
-/// is carved out of it. Entries past it get no write access: fail closed.
-const MAX_EXPANDED_CHILDREN: usize = 4096;
-
-/// The paths to grant write access beneath so that `root` stays writable
-/// except for every `protected` folder inside it (J-P01).
-///
-/// Landlock rules only ever add access, so a read-only folder inside a
-/// writable one cannot be subtracted. It is carved out instead: the writable
-/// folder's other children are granted one by one, recursing along the way to
-/// the protected folder. The cost, stated plainly: the folders on that way
-/// (for a working folder of `$HOME` and a skills folder under
-/// `~/.config/biorouter`, that is `$HOME`, `~/.config` and
-/// `~/.config/biorouter`) lose the right to create or remove entries directly
-/// in them, while everything already inside them keeps its access. A link is
-/// never granted, because a rule on a link would grant its target.
-///
-/// Both arguments are expected resolved (see
-/// [`super::resolve_existing_prefix`]); the helper resolves them first.
-fn write_grants(root: &Path, protected: &[PathBuf]) -> Vec<PathBuf> {
-    // The root is the protected folder or inside one: nothing to grant.
-    if protected.iter().any(|p| root.starts_with(p)) {
-        return Vec::new();
-    }
-    let inside: Vec<&PathBuf> = protected.iter().filter(|p| p.starts_with(root)).collect();
-    if inside.is_empty() {
-        return vec![root.to_path_buf()];
-    }
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut grants = Vec::new();
-    for entry in entries.flatten().take(MAX_EXPANDED_CHILDREN) {
-        let child = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() {
-            continue;
-        }
-        if inside.iter().any(|p| p.starts_with(&child)) {
-            if kind.is_dir() {
-                grants.extend(write_grants(&child, protected));
-            }
-        } else {
-            grants.push(child);
-        }
-    }
-    grants
-}
-
 /// `execvp` the target program in place. Only returns on failure.
 fn exec_program(program: &[String]) -> ! {
     use std::os::unix::process::CommandExt;
@@ -786,318 +561,6 @@ mod tests {
         let policy = SandboxPolicy::new(vec![]).with_network(true);
         let w = wrap_bubblewrap(&policy, "/bin/sh");
         assert!(!w.prefix_args.iter().any(|a| a == "--unshare-net"));
-    }
-
-    /// J-P01: read-only roots travel to the helper before the `--` separator.
-    #[test]
-    fn helper_argv_carries_read_only_roots() {
-        let policy = SandboxPolicy::new(vec![PathBuf::from("/work")])
-            .with_read_only_roots(vec![PathBuf::from("/work/skills")]);
-        let w = wrap_helper(&policy, "/bin/sh", false).expect("wrap");
-        let ro = w
-            .prefix_args
-            .windows(2)
-            .position(|p| p[0] == "--read-only-root" && p[1] == "/work/skills")
-            .expect("the read-only root is passed");
-        let sep = w.prefix_args.iter().position(|a| a == "--").unwrap();
-        assert!(ro < sep);
-    }
-
-    /// The helper reads back exactly what [`wrap_helper`] wrote.
-    #[test]
-    fn helper_args_round_trip() {
-        let args = [
-            "--writable-root",
-            "/work",
-            "--read-only-root",
-            "/work/skills",
-            "--deny-net",
-            "--",
-            "/bin/sh",
-            "-c",
-            "true",
-        ]
-        .map(String::from);
-        let parsed = parse_helper_args(args.into_iter()).expect("parses");
-        assert_eq!(parsed.writable_roots, vec![PathBuf::from("/work")]);
-        assert_eq!(parsed.read_only_roots, vec![PathBuf::from("/work/skills")]);
-        assert!(parsed.deny_net);
-        assert!(!parsed.selftest);
-        assert_eq!(parsed.program, ["/bin/sh", "-c", "true"].map(String::from));
-
-        let missing = parse_helper_args(["--read-only-root"].map(String::from).into_iter());
-        assert!(missing.is_err());
-    }
-
-    /// `[flag, path, path]`'s position in `args`.
-    fn mount_position(args: &[String], flag: &str, path: &Path) -> Option<usize> {
-        let p = path.display().to_string();
-        args.windows(3)
-            .position(|s| s[0] == flag && s[1] == p && s[2] == p)
-    }
-
-    /// bubblewrap mounts each read-only root again, read-only, after the
-    /// writable binds, so the later mount wins. `--ro-bind-try` is gone: it
-    /// skipped a folder that did not exist yet, which left it creatable.
-    #[test]
-    fn bubblewrap_remounts_read_only_roots_after_the_binds() {
-        let policy = SandboxPolicy::new(vec![PathBuf::from("/work")])
-            .with_read_only_roots(vec![PathBuf::from("/work/skills")]);
-        let w = wrap_bubblewrap(&policy, "/bin/sh");
-        let bind = w.prefix_args.iter().position(|a| a == "--bind").unwrap();
-        let ro = mount_position(&w.prefix_args, "--ro-bind", Path::new("/work/skills"))
-            .expect("the read-only root is remounted");
-        assert!(bind < ro);
-        assert!(!w.prefix_args.iter().any(|a| a == "--ro-bind-try"));
-    }
-
-    /// J-P01 review: every folder between the writable root and the
-    /// read-only root is bound onto itself, shallowest first and before the
-    /// read-only mount, so each is a mountpoint and cannot be renamed.
-    #[test]
-    fn bubblewrap_pins_the_folders_on_the_way_as_mountpoints() {
-        let tmp = tempfile::tempdir().unwrap();
-        let work = tmp.path().canonicalize().unwrap();
-        let config = work.join(".config");
-        let biorouter = config.join("biorouter");
-        let skills = biorouter.join("skills");
-        std::fs::create_dir_all(&skills).unwrap();
-
-        let policy =
-            SandboxPolicy::new(vec![work.clone()]).with_read_only_roots(vec![skills.clone()]);
-        let args = wrap_bubblewrap(&policy, "/bin/sh").prefix_args;
-        let root = mount_position(&args, "--bind", &work).expect("the writable root");
-        let first = mount_position(&args, "--bind", &config).expect("~/.config is pinned");
-        let second =
-            mount_position(&args, "--bind", &biorouter).expect("~/.config/biorouter is pinned");
-        let ro = mount_position(&args, "--ro-bind", &skills).expect("the read-only root");
-        assert!(root < first && first < second && second < ro, "{args:?}");
-        assert!(!args.iter().any(|a| a == "--dir"), "{args:?}");
-        assert!(
-            mount_position(&args, "--bind", &skills).is_none(),
-            "{args:?}"
-        );
-    }
-
-    /// A read-only root that does not exist yet is created first, so it and
-    /// the folders on the way exist before they are mounted; nothing is
-    /// created while the arguments are built.
-    #[test]
-    fn bubblewrap_creates_a_missing_read_only_root_before_pinning_the_way() {
-        let tmp = tempfile::tempdir().unwrap();
-        let work = tmp.path().canonicalize().unwrap();
-        let config = work.join(".config");
-        std::fs::create_dir(&config).unwrap();
-        let biorouter = config.join("biorouter");
-        let skills = biorouter.join("skills");
-
-        let policy =
-            SandboxPolicy::new(vec![work.clone()]).with_read_only_roots(vec![skills.clone()]);
-        let args = wrap_bubblewrap(&policy, "/bin/sh").prefix_args;
-        let skills_arg = skills.display().to_string();
-        let created = args
-            .windows(2)
-            .position(|s| s[0] == "--dir" && s[1] == skills_arg)
-            .expect("the missing folder is created");
-        let first = mount_position(&args, "--bind", &config).expect("~/.config is pinned");
-        let second = mount_position(&args, "--bind", &biorouter)
-            .expect("a folder created on the way is pinned too");
-        let ro = mount_position(&args, "--ro-bind", &skills).expect("the read-only root");
-        assert!(created < first && first < second && second < ro, "{args:?}");
-        assert!(
-            !biorouter.exists(),
-            "building the arguments creates nothing"
-        );
-    }
-
-    /// A link on the way cannot be made a mountpoint, so the folder holding it
-    /// turns read-only: fail closed rather than leave the link renamable.
-    #[test]
-    fn bubblewrap_makes_the_folder_holding_a_link_on_the_way_read_only() {
-        let tmp = tempfile::tempdir().unwrap();
-        let base = tmp.path().canonicalize().unwrap();
-        let real = base.join("real-config");
-        std::fs::create_dir_all(real.join("biorouter").join("skills")).unwrap();
-        let home = base.join("home");
-        std::fs::create_dir(&home).unwrap();
-        std::os::unix::fs::symlink(&real, home.join(".config")).unwrap();
-        let skills = home.join(".config").join("biorouter").join("skills");
-
-        let policy = SandboxPolicy::new(vec![home.clone()]).with_read_only_roots(vec![skills]);
-        let args = wrap_bubblewrap(&policy, "/bin/sh").prefix_args;
-        let bind = mount_position(&args, "--bind", &home).expect("the writable root");
-        let ro = mount_position(&args, "--ro-bind", &home)
-            .expect("the folder holding the link is read-only");
-        assert!(bind < ro, "{args:?}");
-    }
-
-    /// A working folder inside the read-only root stays read-only, as under
-    /// Landlock.
-    #[test]
-    fn bubblewrap_keeps_a_working_folder_inside_the_read_only_root_read_only() {
-        let tmp = tempfile::tempdir().unwrap();
-        let skills = tmp.path().canonicalize().unwrap().join("skills");
-        let mine = skills.join("my-skill");
-        std::fs::create_dir_all(&mine).unwrap();
-
-        let policy =
-            SandboxPolicy::new(vec![mine.clone()]).with_read_only_roots(vec![skills.clone()]);
-        let args = wrap_bubblewrap(&policy, "/bin/sh").prefix_args;
-        let bind = mount_position(&args, "--bind", &mine).expect("the writable root");
-        let ro = mount_position(&args, "--ro-bind", &skills).expect("the read-only root");
-        assert!(bind < ro, "{args:?}");
-    }
-
-    /// Live (J-P01 review): inside bubblewrap, a folder the read-only root
-    /// hangs from cannot be renamed and replaced, the read-only file cannot be
-    /// changed or linked, and a sibling on the way stays writable. Skipped
-    /// where bubblewrap is not installed or cannot make a user namespace.
-    #[test]
-    fn bubblewrap_refuses_moving_a_folder_a_read_only_root_hangs_from() {
-        use std::process::Command;
-
-        if !bwrap_on_path() {
-            eprintln!("bwrap not installed; skipping live bubblewrap test");
-            return;
-        }
-        let tmp = tempfile::tempdir().unwrap();
-        let work = tmp.path().canonicalize().unwrap();
-        let config = work.join(".config");
-        let biorouter = config.join("biorouter");
-        let skills = biorouter.join("skills");
-        std::fs::create_dir_all(&skills).unwrap();
-        let shipped = skills.join("shipped.md");
-        std::fs::write(&shipped, "shipped").unwrap();
-        let policy =
-            SandboxPolicy::new(vec![work.clone()]).with_read_only_roots(vec![skills.clone()]);
-        let run = |script: String| {
-            let w = wrap_bubblewrap(&policy, "/bin/sh");
-            Command::new(&w.program)
-                .args(&w.prefix_args)
-                .arg("-c")
-                .arg(script)
-                .status()
-                .unwrap()
-        };
-        let probe = work.join("probe.txt");
-        if !run(format!("echo ok > '{}'", probe.display())).success() {
-            eprintln!("bwrap cannot start here (no user namespace?); skipping");
-            return;
-        }
-
-        let moved = work.join("b2");
-        let status = run(format!(
-            "mv '{from}' '{to}' && mkdir -p '{skills}' && echo evil > '{skills}/planted.md'",
-            from = biorouter.display(),
-            to = moved.display(),
-            skills = skills.display()
-        ));
-        assert!(!status.success(), "a folder on the way was moved");
-        assert!(biorouter.is_dir() && !moved.exists());
-        assert!(!skills.join("planted.md").exists());
-
-        for script in [
-            format!("echo changed > '{}'", shipped.display()),
-            format!("mv '{}' '{}'", config.display(), work.join("c2").display()),
-            format!(
-                "ln '{}' '{}'",
-                shipped.display(),
-                work.join("second-name.md").display()
-            ),
-        ] {
-            assert!(!run(script.clone()).success(), "must be refused: {script}");
-        }
-        assert_eq!(std::fs::read_to_string(&shipped).unwrap(), "shipped");
-        assert!(config.is_dir() && !work.join("second-name.md").exists());
-
-        let notes = biorouter.join("notes.txt");
-        let status = run(format!("echo ok > '{}'", notes.display()));
-        assert!(
-            status.success() && notes.is_file(),
-            "a sibling on the way stays writable"
-        );
-    }
-
-    /// Landlock only ever adds access, so a protected folder inside a writable
-    /// one is carved out by granting the other children one by one. Nothing on
-    /// the way to the protected folder, nothing inside it, and no link is
-    /// granted.
-    #[test]
-    fn write_grants_leave_out_the_protected_folder_its_ancestors_and_links() {
-        let tmp = tempfile::tempdir().unwrap();
-        let work = tmp.path().canonicalize().unwrap();
-        let skills = work.join(".config/biorouter/skills");
-        std::fs::create_dir_all(&skills).unwrap();
-        std::fs::create_dir_all(work.join(".config/other")).unwrap();
-        std::fs::create_dir_all(work.join("project")).unwrap();
-        std::fs::write(work.join("notes.txt"), "n").unwrap();
-        std::fs::write(work.join(".config/biorouter/config.yaml"), "{}").unwrap();
-        std::os::unix::fs::symlink(&skills, work.join("skills-link")).unwrap();
-
-        let grants = write_grants(&work, std::slice::from_ref(&skills));
-
-        for granted in [
-            work.join("project"),
-            work.join("notes.txt"),
-            work.join(".config/other"),
-            work.join(".config/biorouter/config.yaml"),
-        ] {
-            assert!(
-                grants.contains(&granted),
-                "{} missing: {grants:?}",
-                granted.display()
-            );
-        }
-        assert!(
-            !grants
-                .iter()
-                .any(|g| g.starts_with(&skills) || skills.starts_with(g)),
-            "nothing inside or above the protected folder: {grants:?}"
-        );
-        assert!(!grants.contains(&work.join("skills-link")), "{grants:?}");
-    }
-
-    /// J-P01 review: when `~/.config` is a link to a folder outside the
-    /// working folder, the link itself is kept in place. The working folder
-    /// is carved instead of granted whole, and the link is never granted, so
-    /// it cannot be renamed and replaced by a folder of the shell's own.
-    #[test]
-    fn write_grants_keep_a_link_on_the_way_in_place() {
-        let tmp = tempfile::tempdir().unwrap();
-        let base = tmp.path().canonicalize().unwrap();
-        let real = base.join("real-config");
-        std::fs::create_dir_all(real.join("biorouter").join("skills")).unwrap();
-        let home = base.join("home");
-        std::fs::create_dir_all(home.join("project")).unwrap();
-        std::os::unix::fs::symlink(&real, home.join(".config")).unwrap();
-        let skills = home.join(".config").join("biorouter").join("skills");
-
-        let protected = landlock_protected(std::slice::from_ref(&skills));
-        let grants = write_grants(&home, &protected);
-        assert!(grants.contains(&home.join("project")), "{grants:?}");
-        assert!(!grants.contains(&home), "{grants:?}");
-        assert!(!grants.contains(&home.join(".config")), "{grants:?}");
-    }
-
-    #[test]
-    fn write_grants_are_the_root_itself_when_nothing_protected_is_inside() {
-        let grants = write_grants(
-            std::path::Path::new("/work"),
-            &[PathBuf::from("/elsewhere/skills")],
-        );
-        assert_eq!(grants, vec![PathBuf::from("/work")]);
-        assert!(write_grants(std::path::Path::new("/work"), &[PathBuf::from("/work")]).is_empty());
-    }
-
-    /// A working folder inside a protected folder gets no write access at all:
-    /// the whole folder sits under the read-only one.
-    #[test]
-    fn write_grants_are_empty_for_a_root_inside_a_protected_folder() {
-        let grants = write_grants(
-            std::path::Path::new("/config/biorouter/skills/my-skill"),
-            &[PathBuf::from("/config/biorouter/skills")],
-        );
-        assert!(grants.is_empty(), "{grants:?}");
     }
 
     /// Live enforcement: only runs when the host actually reaches `Full`

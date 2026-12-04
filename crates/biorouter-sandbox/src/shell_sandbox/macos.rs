@@ -32,12 +32,10 @@ impl ShellSandbox for SeatbeltSandbox {
     }
 
     fn wrap(&self, policy: &SandboxPolicy, program: &str) -> Result<Wrapped, ShellSandboxError> {
-        // SandboxPolicy IS SeatbeltPolicy's fields. Same constructor, same
-        // `wrap()`, same argv, so macOS is byte-for-byte unchanged while no
-        // folder is kept read-only (J-P01 adds the `require-not` carve-out).
-        let p = SeatbeltPolicy::new(policy.writable_roots.clone())
-            .with_network(policy.allow_network)
-            .with_read_only_roots(policy.effective_read_only_roots());
+        // SandboxPolicy IS SeatbeltPolicy's two fields. Same constructor, same
+        // `wrap()`, same argv — this is what makes macOS byte-for-byte unchanged.
+        let p =
+            SeatbeltPolicy::new(policy.writable_roots.clone()).with_network(policy.allow_network);
         let (program, prefix_args) = p.wrap(program);
         Ok(Wrapped {
             program,
@@ -61,7 +59,6 @@ mod tests {
 
         let (want_prog, want_args) = SeatbeltPolicy::new(roots)
             .with_network(false)
-            .with_read_only_roots(policy.effective_read_only_roots())
             .wrap("/bin/zsh");
         let got = SeatbeltSandbox.wrap(&policy, "/bin/zsh").unwrap();
 
@@ -80,23 +77,9 @@ mod tests {
         let policy = SandboxPolicy::new(vec![PathBuf::from("/work")]).with_network(true);
         let (_p, want) = SeatbeltPolicy::new(vec![PathBuf::from("/work")])
             .with_network(true)
-            .with_read_only_roots(policy.effective_read_only_roots())
             .wrap("/bin/sh");
         let got = SeatbeltSandbox.wrap(&policy, "/bin/sh").unwrap();
         assert_eq!(got.prefix_args, want);
-    }
-
-    /// J-P01: a read-only root on the policy reaches Seatbelt as a parameter.
-    #[test]
-    fn read_only_roots_thread_through() {
-        let skills = PathBuf::from("/biorouter-test-absent-root-a/skills");
-        let policy = SandboxPolicy::new(vec![PathBuf::from("/biorouter-test-absent-root-a")])
-            .with_read_only_roots(vec![skills.clone()]);
-        let got = SeatbeltSandbox.wrap(&policy, "/bin/sh").unwrap();
-        assert!(got
-            .prefix_args
-            .contains(&format!("-DREAD_ONLY_ROOT_0={}", skills.display())));
-        assert!(got.prefix_args[1].contains("require-not"));
     }
 
     #[cfg(target_os = "macos")]

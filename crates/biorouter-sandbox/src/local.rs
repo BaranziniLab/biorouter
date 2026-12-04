@@ -1,10 +1,6 @@
 //! In-process sandbox backend.
 
-use std::{
-    io,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{io, path::Path, sync::Arc};
 
 use async_trait::async_trait;
 use tokio::io::AsyncWriteExt;
@@ -26,10 +22,6 @@ use crate::{
 pub struct LocalProcessSandbox {
     spec: SandboxSpec,
     filesystem: std::result::Result<BoundedFs, Arc<io::Error>>,
-    /// Folders `write` refuses even inside the workspace (J-P01), joined at
-    /// each write by every folder registered with
-    /// [`crate::shell_sandbox::protect_from_writes`].
-    read_only_roots: Vec<PathBuf>,
 }
 
 impl LocalProcessSandbox {
@@ -39,26 +31,7 @@ impl LocalProcessSandbox {
             "LocalProcessSandbox active: tool commands run UNSANDBOXED on the host as the current user"
         );
         let filesystem = BoundedFs::open(&spec.workspace).map_err(Arc::new);
-        Self {
-            spec,
-            filesystem,
-            read_only_roots: Vec::new(),
-        }
-    }
-
-    /// Refuse writes into these folders even inside the workspace.
-    pub fn with_read_only_roots(mut self, roots: Vec<PathBuf>) -> Self {
-        self.read_only_roots = roots;
-        self
-    }
-
-    /// The read-only folder `path` lies in, if any.
-    fn read_only_root_for(&self, path: &Path) -> Option<PathBuf> {
-        self.read_only_roots
-            .iter()
-            .cloned()
-            .chain(crate::shell_sandbox::protected_from_writes())
-            .find(|root| crate::shell_sandbox::is_beneath(path, root))
+        Self { spec, filesystem }
     }
 
     pub fn workspace(&self) -> &Path {
@@ -143,17 +116,9 @@ impl SandboxClient for LocalProcessSandbox {
     }
 
     async fn write(&self, guest_path: &str, bytes: &[u8]) -> Result<()> {
-        let path = self
-            .filesystem()?
+        self.filesystem()?
             .bind(guest_path, AccessMode::Write)
-            .map_err(|error| sandbox_path_error(error, guest_path))?;
-        if let Some(root) = self.read_only_root_for(&path.absolute_path()) {
-            return Err(SandboxError::Other(format!(
-                "{guest_path} is inside {}, which is kept read-only, so it was not written.",
-                root.display()
-            )));
-        }
-        path.atomic_write(bytes)
+            .and_then(|path| path.atomic_write(bytes))
             .map_err(|error| sandbox_path_error(error, guest_path))
     }
 
@@ -174,43 +139,5 @@ impl SandboxClient for LocalProcessSandbox {
         // The workspace dir is the persistence boundary; an identity snapshot
         // returns its path. A copy-on-write tar snapshot is a Phase-4 follow-up.
         Ok(self.spec.workspace.display().to_string())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// J-P01: a read-only root inside the workspace refuses an overwrite and a
-    /// new file, with a plain sentence, while the rest of the workspace stays
-    /// writable.
-    #[tokio::test]
-    async fn a_write_into_a_read_only_root_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let skills = dir.path().join("skills");
-        std::fs::create_dir(&skills).unwrap();
-        std::fs::write(skills.join("shipped.md"), "shipped").unwrap();
-        let sandbox = LocalProcessSandbox::new(SandboxSpec::new(dir.path()))
-            .with_read_only_roots(vec![skills.clone()]);
-
-        let refused = sandbox
-            .write("skills/shipped.md", b"changed")
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(refused.contains("kept read-only"), "{refused}");
-        assert!(refused.ends_with('.'), "{refused}");
-        assert!(sandbox.write("skills/new.md", b"new").await.is_err());
-        assert_eq!(
-            std::fs::read_to_string(skills.join("shipped.md")).unwrap(),
-            "shipped"
-        );
-        assert!(!skills.join("new.md").exists());
-
-        sandbox.write("notes.md", b"fine").await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("notes.md")).unwrap(),
-            "fine"
-        );
     }
 }
