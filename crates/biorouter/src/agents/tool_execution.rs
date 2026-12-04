@@ -512,9 +512,11 @@ impl Agent {
                     SessionApproval::Ineligible
                 };
                 // A retry of one pinned install the person allowed for this chat.
-                // Only this ordinary card is skipped here: the extension checks the
-                // whole binding and the archive's bytes, and asks again on any change.
-                let session_approval = match session_approval {
+                // Only this ordinary card is skipped here, for this request alone:
+                // its admission rides this request's dispatch below, and the
+                // extension checks the whole binding and the archive's bytes, and
+                // asks again on any change.
+                let install_admission = match session_approval {
                     SessionApproval::Ineligible
                         if !requires_a_human
                             && security_message.is_none()
@@ -525,12 +527,17 @@ impl Agent {
                                 session,
                                 session_incarnation,
                                 &call,
+                                &request.id,
                                 cancellation_token.as_ref(),
                             ).await,
-                            None => SessionApproval::Ineligible,
+                            None => None,
                         }
                     }
-                    approval => approval,
+                    _ => None,
+                };
+                let session_approval = match install_admission {
+                    Some(_) => SessionApproval::Reused,
+                    None => session_approval,
                 };
 
                 // No hook decision: notify hooks that a permission prompt is
@@ -699,6 +706,9 @@ impl Agent {
                 }
 
                 if confirmation.permission == Permission::AllowOnce || confirmation.permission == Permission::AlwaysAllow {
+                    // An install admission is carried on this dispatch's own result
+                    // the moment it returns, and on nothing else: a refused dispatch
+                    // drops it, and the result ends it.
                     let dispatch = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session);
                     let (req_id, tool_result) = if matches!(session_approval, SessionApproval::Ineligible) {
                         dispatch.await
@@ -706,6 +716,10 @@ impl Agent {
                         SESSION_APPROVAL_DISPATCH
                             .scope(SessionApprovedTool::of(&tool_call.name), dispatch)
                             .await
+                    };
+                    let tool_result = match install_admission {
+                        Some(admission) => admission.carry(tool_result),
+                        None => tool_result,
                     };
                     let mut futures = tool_futures.lock().await;
 

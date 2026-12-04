@@ -286,26 +286,26 @@ impl Agent {
             .revoke(session_id);
     }
 
-    /// Whether the ordinary card for this `install_extension` call may be
-    /// skipped: the person allowed retries of an archive for the same registry
-    /// entry and operation in this chat incarnation. When it may, the call is
-    /// admitted for one attempt on this turn, and that admission is the only
-    /// thing that lets the extension skip its own card under the grant. The
-    /// extension then checks the whole binding and the archive itself, and
-    /// asks again on any change.
+    /// The admission that lets the ordinary card for this `install_extension`
+    /// call, the tool request `request_id`, be skipped: the person allowed
+    /// retries of an archive for the same registry entry and operation in this
+    /// chat incarnation. `None` asks as before. The admission covers this one
+    /// attempt on this turn, and the caller carries it on this request's own
+    /// dispatch; it is the only thing that lets the extension skip its own card
+    /// under the grant. The extension then checks the whole binding and the
+    /// archive itself, and asks again on any change.
     pub(super) async fn reuse_install_retry_approval(
         &self,
         session: &Session,
         expected_incarnation: Option<i64>,
         call: &super::install_retry_approval::InstallRetryCall,
+        request_id: &str,
         cancellation: Option<&CancellationToken>,
-    ) -> SessionApproval {
+    ) -> Option<super::install_retry_approval::InstallRetryAdmission> {
         if !may_hold_session_approvals(session) {
-            return SessionApproval::Ineligible;
+            return None;
         }
-        let Some(turn) = cancellation.filter(|turn| !turn.is_cancelled()) else {
-            return SessionApproval::Ineligible;
-        };
+        let turn = cancellation.filter(|turn| !turn.is_cancelled())?;
         let tool = SessionApprovedTool::InstallExtension;
         // As a search's grant needs the search graded `Low`, this one needs the
         // install graded this turn as the trusted extension declares it. A tool
@@ -313,34 +313,23 @@ impl Agent {
         if self.tool_risks.risk_for(tool.prefixed())
             != super::extension_manager_extension::INSTALL_EXTENSION_RISK
         {
-            return SessionApproval::Ineligible;
+            return None;
         }
-        let Some(manager) = super::extension_manager::resolve_bundled_extension(tool.extension())
-        else {
-            return SessionApproval::Ineligible;
-        };
+        let manager = super::extension_manager::resolve_bundled_extension(tool.extension())?;
         if !self
             .extension_manager
             .is_bundled_target_tool_available(&manager, tool.tool())
             .await
         {
-            return SessionApproval::Ineligible;
+            return None;
         }
-        let Some(key) = self.session_key(&session.id).await else {
-            return SessionApproval::Ineligible;
-        };
+        let key = self.session_key(&session.id).await?;
         if Some(key.incarnation) != expected_incarnation {
-            return SessionApproval::Ineligible;
+            return None;
         }
-        if self
-            .extension_manager
+        self.extension_manager
             .install_retry_approvals()
-            .admit(&key, call, turn)
-        {
-            SessionApproval::Reused
-        } else {
-            SessionApproval::Ineligible
-        }
+            .admit(&key, call, request_id, turn)
     }
 
     pub async fn approve_tool_for_session(

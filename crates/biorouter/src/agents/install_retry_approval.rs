@@ -15,16 +15,22 @@
 //!    card, and only that one, offers "Allow for this session". A person's
 //!    proven answer there allows later retries of exactly that binding.
 //! 4. A retry under the grant shows no card and still installs only the pinned
-//!    bytes, but only when the agent's tool loop let that call past its
-//!    ordinary card. The loop's skip (`Agent::reuse_install_retry_approval`)
+//!    bytes, but only inside the one dispatch the agent's tool loop let past
+//!    its ordinary card. The loop's skip (`Agent::reuse_install_retry_approval`)
 //!    is the one place that checks a managed ask, an always-confirm rule, a
 //!    security finding, a delegated or subagent chat and the tool's grade, and
-//!    the one place that admits a call ([`InstallRetryApprovals::admit`]). The
-//!    extension spends one admission per attempt and honours the grant only
-//!    with one. A call that reaches it any other way (the coding-agent bridge,
-//!    a script, or the loop's Auto-mode path, which shows no ordinary card)
-//!    holds none, so it asks on the pinned card. `POST /agent/call_tool` runs
-//!    a tool with no person to ask, where a chat holds no grant at all.
+//!    the one place that admits a call ([`InstallRetryApprovals::admit`]).
+//!    Nothing is stored: the admission names its tool request, and the loop
+//!    carries it on that request's own dispatch ([`InstallRetryAdmission::carry`]).
+//!    It ends when that dispatch is refused before its handler, or when its
+//!    result returns or is dropped, so a normally finished turn leaves none.
+//!    The extension spends it once, first ([`InstallRetryAdmission::take`]),
+//!    and honours the grant only with it, on a live turn, for the same call in
+//!    the same chat incarnation. A call that reaches the extension any other
+//!    way (another request, the coding-agent bridge, a script, or the loop's
+//!    Auto-mode path, which shows no ordinary card) holds none, so it asks on
+//!    the pinned card. `POST /agent/call_tool` runs a tool with no person to
+//!    ask, where a chat holds no grant at all.
 //!
 //! The grant ends with success, a cancelled credential card or a changed
 //! archive, and with Stop, the chat's deletion or a restart: it is held in
@@ -34,11 +40,15 @@
 //! lifts the extension's card only behind the loop's guards above.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use rmcp::model::JsonObject;
+use futures::FutureExt;
+use rmcp::model::{ErrorData, JsonObject};
 use serde_json::Value;
+use tokio::task::futures::TaskLocalFuture;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -53,13 +63,10 @@ use super::extension_manager_extension::InstallExtensionParams;
 use super::session_confirmation::{
     only_the_plain_permission_ask, SessionKey, INSTALL_EXTENSION_TOOL,
 };
+use super::tool_execution::ToolCallResult;
 
 /// The most pinned installs one chat keeps. Dropping one only means asking again.
 const PINS_PER_CHAT: usize = 16;
-
-/// The most unspent tool-loop admissions one chat keeps. Dropping one only
-/// means that attempt asks on the pinned card.
-const ADMISSIONS_PER_CHAT: usize = 16;
 
 /// An `install_extension` call, read by the same parser the extension uses: the
 /// registry id as asked, and whether to attach to this chat.
@@ -260,19 +267,10 @@ struct Pin {
     granted: bool,
 }
 
-/// One call the agent's tool loop let past its ordinary card under a grant,
-/// for one attempt, while the turn that admitted it is live.
-#[derive(Debug)]
-struct Admission {
-    call: InstallRetryCall,
-    turn: CancellationToken,
-}
-
 #[derive(Debug, Default)]
 struct ChatPins {
     incarnation: i64,
     pins: Vec<Pin>,
-    admissions: Vec<Admission>,
 }
 
 impl ChatPins {
@@ -281,11 +279,80 @@ impl ChatPins {
             .iter()
             .any(|pin| pin.granted && pin.scope.requested == *call)
     }
+}
 
-    /// Spend nothing a grant no longer stands behind: an admission for `call`
-    /// ends with its grant.
-    fn end_admissions(&mut self, call: &InstallRetryCall) {
-        self.admissions.retain(|admission| admission.call != *call);
+tokio::task_local! {
+    /// The admission the dispatch being polled holds. Set only around that
+    /// dispatch's own result ([`InstallRetryAdmission::carry`]).
+    static LOOP_ADMISSION: InstallRetryAdmission;
+}
+
+/// One call the agent's tool loop let past its ordinary card under a grant:
+/// one attempt, by one tool request. It is never stored. It lives in the
+/// dispatch of the request it names and ends with it, so nothing another door
+/// or another request runs can spend it.
+#[derive(Debug)]
+pub(super) struct InstallRetryAdmission {
+    session: SessionKey,
+    call: InstallRetryCall,
+    /// The tool request whose dispatch carries it.
+    request_id: String,
+    turn: CancellationToken,
+    spent: AtomicBool,
+}
+
+impl InstallRetryAdmission {
+    /// Run `dispatch` holding this admission, so the extension handler polled
+    /// inside it can spend it. A future polled beside it, in the same task or
+    /// another, holds none.
+    pub(super) fn scope<F: Future>(self, dispatch: F) -> TaskLocalFuture<Self, F> {
+        LOOP_ADMISSION.scope(self, dispatch)
+    }
+
+    /// Put this admission on the result of the dispatch it was made for, the
+    /// moment that dispatch returns. A dispatch refused before its handler
+    /// drops it here; otherwise it ends when the result returns or is dropped.
+    pub(super) fn carry(
+        self,
+        dispatched: Result<ToolCallResult, ErrorData>,
+    ) -> Result<ToolCallResult, ErrorData> {
+        let ToolCallResult {
+            result,
+            notification_stream,
+        } = dispatched?;
+        Ok(ToolCallResult {
+            result: Box::new(self.scope(result).boxed()),
+            notification_stream,
+        })
+    }
+
+    /// Spend the admission the running dispatch holds, if it is for `call` in
+    /// this chat incarnation and its turn is live. Once: the extension asks
+    /// this first in each attempt, so a later ask finds nothing. Outside an
+    /// admitted dispatch it is always `false`. The grant itself is read again
+    /// afterwards: an admission whose grant has ended skips no card.
+    pub(super) fn take(session: &SessionKey, call: &InstallRetryCall) -> bool {
+        LOOP_ADMISSION
+            .try_with(|admission| {
+                let spent = admission.session == *session
+                    && admission.call == *call
+                    && !admission.turn.is_cancelled()
+                    && !admission.spent.swap(true, Ordering::SeqCst);
+                if spent {
+                    tracing::debug!(
+                        request_id = %admission.request_id,
+                        "install retry admission spent by its own dispatch"
+                    );
+                }
+                spent
+            })
+            .unwrap_or(false)
+    }
+
+    /// The tool request this admission was made for.
+    #[cfg(test)]
+    pub(super) fn request_id(&self) -> &str {
+        &self.request_id
     }
 }
 
@@ -331,13 +398,11 @@ impl State {
         if chat.incarnation != session.incarnation {
             chat.incarnation = session.incarnation;
             chat.pins.clear();
-            chat.admissions.clear();
         }
         if let Some(pin) = chat.pins.iter_mut().find(|pin| pin.scope == *scope) {
             if !pin.sha256.eq_ignore_ascii_case(sha256) {
                 pin.sha256 = sha256.to_owned();
                 pin.granted = false;
-                chat.end_admissions(&scope.requested);
             }
             return;
         }
@@ -355,9 +420,6 @@ impl State {
         if let Some(chat) = self.chats.get_mut(&session.id) {
             if chat.incarnation == session.incarnation {
                 chat.pins.retain(|pin| pin.scope != *scope);
-                if !chat.grants(&scope.requested) {
-                    chat.end_admissions(&scope.requested);
-                }
             }
         }
     }
@@ -531,66 +593,33 @@ impl InstallRetryApprovals {
             .is_some_and(|chat| chat.incarnation == session.incarnation && chat.grants(call))
     }
 
-    /// The agent's tool loop skips the ordinary card for `call` on `turn`: when
-    /// a retry grant for the same registry id and operation stands in this chat
-    /// incarnation, admit one attempt at it and say so. Only the loop's skip,
-    /// behind its own guards, calls this. The extension then spends the
-    /// admission, checks the whole binding and the archive itself, and asks
-    /// again on any change.
+    /// The agent's tool loop skips the ordinary card for `call`, made by the
+    /// tool request `request_id` on `turn`: when a retry grant for the same
+    /// registry id and operation stands in this chat incarnation, admit that
+    /// one attempt. Nothing is stored. The loop carries the admission on that
+    /// request's own dispatch ([`InstallRetryAdmission::carry`]), where the
+    /// extension spends it, checks the whole binding and the archive itself,
+    /// and asks again on any change. Only the loop's skip, behind its own
+    /// guards, calls this.
     pub(super) fn admit(
         &self,
         session: &SessionKey,
         call: &InstallRetryCall,
+        request_id: &str,
         turn: &CancellationToken,
-    ) -> bool {
-        let Ok(mut state) = self.state.lock() else {
-            return false;
-        };
-        let Some(chat) = state.chats.get_mut(&session.id) else {
-            return false;
-        };
+    ) -> Option<InstallRetryAdmission> {
+        let state = self.state.lock().ok()?;
+        let chat = state.chats.get(&session.id)?;
         if chat.incarnation != session.incarnation || turn.is_cancelled() || !chat.grants(call) {
-            return false;
+            return None;
         }
-        chat.admissions
-            .retain(|admission| !admission.turn.is_cancelled());
-        if chat.admissions.len() >= ADMISSIONS_PER_CHAT {
-            chat.admissions.remove(0);
-        }
-        chat.admissions.push(Admission {
+        Some(InstallRetryAdmission {
+            session: session.clone(),
             call: call.clone(),
+            request_id: request_id.to_owned(),
             turn: turn.clone(),
-        });
-        true
-    }
-
-    /// Spend one tool-loop admission for `call` in this chat incarnation, if
-    /// one stands and its turn is live. The extension asks this once per
-    /// attempt, before anything else, so an admission ends with the attempt it
-    /// was made for.
-    pub(super) fn take_admission(&self, session: &SessionKey, call: &InstallRetryCall) -> bool {
-        let Ok(mut state) = self.state.lock() else {
-            return false;
-        };
-        let Some(chat) = state.chats.get_mut(&session.id) else {
-            return false;
-        };
-        if chat.incarnation != session.incarnation {
-            return false;
-        }
-        chat.admissions
-            .retain(|admission| !admission.turn.is_cancelled());
-        match chat
-            .admissions
-            .iter()
-            .position(|admission| admission.call == *call)
-        {
-            Some(index) => {
-                chat.admissions.remove(index);
-                true
-            }
-            None => false,
-        }
+            spent: AtomicBool::new(false),
+        })
     }
 
     /// End every pin, grant and offer of `session_id`: Stop, deletion or the

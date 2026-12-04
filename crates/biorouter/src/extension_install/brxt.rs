@@ -235,7 +235,10 @@ impl BrxtBundle {
         Self::from_archive(CheckedArchive::read(path)?)
     }
 
-    /// [`Self::open`]'s checks, over an archive already read.
+    /// The one place a bundle's checks run, over an archive already read.
+    /// [`Self::open`] reads a path into it and [`BrxtFile::open`] the bytes it
+    /// hashed; neither checks anything of its own, so a check added here holds
+    /// for both.
     fn from_archive(archive: CheckedArchive) -> Result<Self> {
         let names: Vec<&str> = archive
             .entries()

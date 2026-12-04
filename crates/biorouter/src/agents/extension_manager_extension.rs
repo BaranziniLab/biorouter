@@ -2798,16 +2798,18 @@ impl ExtensionManagerClient {
         Some((key, manager))
     }
 
-    /// Whether the agent's tool loop let this exact call past its ordinary card
-    /// under a retry grant, behind the loop's own guards
-    /// (`Agent::reuse_install_retry_approval`). One admission covers one
-    /// attempt and is spent here, so the caller asks this once, first.
+    /// Whether this attempt runs inside the one dispatch the agent's tool loop
+    /// let past its ordinary card under a retry grant, behind the loop's own
+    /// guards (`Agent::reuse_install_retry_approval`), for this exact call in
+    /// this chat incarnation. The admission rides that dispatch and is spent
+    /// here, once, so the caller asks this first. A call from any other door,
+    /// or made by another request, holds none.
     async fn take_loop_admission(&self, params: &InstallExtensionParams, session_id: &str) -> bool {
-        use super::install_retry_approval::InstallRetryCall;
+        use super::install_retry_approval::{InstallRetryAdmission, InstallRetryCall};
         match self.install_retry_context(session_id).await {
-            Some((session, manager)) => manager
-                .install_retry_approvals()
-                .take_admission(&session, &InstallRetryCall::of(params)),
+            Some((session, _)) => {
+                InstallRetryAdmission::take(&session, &InstallRetryCall::of(params))
+            }
             None => false,
         }
     }
@@ -2818,9 +2820,10 @@ impl ExtensionManagerClient {
     /// is pinned to those bytes, and its card may offer retries of exactly that
     /// install for the rest of the chat. Only a person's own top-level chat,
     /// where a person can be asked, holds such a pin. A standing grant skips
-    /// the card only when `admitted`: the agent's tool loop skipped its own
-    /// ordinary card for this call, behind the guards that live there. Any
-    /// other granted call asks on the pinned card, held to the same bytes.
+    /// the card only when `admitted`: this attempt runs inside the dispatch the
+    /// agent's tool loop admitted when it skipped its own ordinary card for
+    /// this call, behind the guards that live there. Any other granted call
+    /// asks on the pinned card, held to the same bytes.
     async fn approve_install(
         &self,
         approved: &crate::marketplace::MarketplaceExtensionDescriptor,
