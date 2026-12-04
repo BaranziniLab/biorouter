@@ -2313,6 +2313,54 @@ mod tests {
         }
     }
 
+    /// Third review round: an OAuth parameter written as a command line option (a `ps eww`
+    /// listing's `--refresh_token=…`), after a label's colon, a path's slash or an outer
+    /// pair's `=` goes too, for a token with no prefix the redaction knows; an attribute, a
+    /// keyword argument, a reference and a placeholder stay.
+    #[test]
+    fn op_p0_03_oauth_parameters_after_an_option_are_withheld() {
+        let token = "SyntheticFixture0123456789abc";
+        for (text, kept) in [
+            (
+                format!(
+                    "  4242 ??  S  0:00.01 /usr/bin/node sync.js --refresh_token={token} --verbose\n"
+                ),
+                "--verbose",
+            ),
+            (
+                format!("box-sync --client_secret={token} --once\n"),
+                "--once",
+            ),
+            (
+                format!("sso-helper --access_token=\"{token}\"\n"),
+                "sso-helper",
+            ),
+            (format!("tool -accessToken={token}\n"), "tool"),
+            (format!("env:refresh_token={token}\n"), "env:"),
+            (format!("/run/secrets/id_token={token}\n"), "/run/secrets/"),
+            (
+                format!("docker run --env=access_token={token} image\n"),
+                "image",
+            ),
+        ] {
+            let out = redacted(&text);
+            assert!(!out.contains(token), "{out:?}");
+            assert!(out.contains("[REDACTED:secret-value]"), "{out:?}");
+            assert!(out.contains(kept), "{out:?}");
+            assert_eq!(redact_text(&out), None, "{out:?}");
+        }
+        for text in [
+            "node sync.js --refresh_token=$REFRESH_TOKEN\n",
+            "node sync.js --access_token=YOUR_ACCESS_TOKEN\n",
+            "node sync.js --client_secret=<your secret>\n",
+            "self.refresh_token=stored_value_0123\n",
+            "x = foo(refresh_token=stored_value_0123)\n",
+            "f(refresh_token=value2)\n",
+        ] {
+            assert_eq!(redact_text(text), None, "{text}");
+        }
+    }
+
     /// Every secret a built-in provider asks the store for is a name this
     /// module recognises — the pin on [`STORE_KEY_NAMES`] and the suffix rule.
     #[test]

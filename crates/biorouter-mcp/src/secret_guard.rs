@@ -2989,6 +2989,32 @@ pub(crate) mod h1_fixtures {
                 "gh status with a host it cannot see, without quotes",
                 "gh auth status --hostname $HOST".into(),
             ),
+            // Each step is read where the tool reads it: after options, their values and a
+            // release track, and a word it cannot know may be an option or its value.
+            (
+                "gcloud on a release track",
+                "gcloud beta auth print-access-token".into(),
+            ),
+            (
+                "gcloud application default on a release track",
+                "gcloud alpha auth application-default print-access-token".into(),
+            ),
+            (
+                "gcloud with an option value it cannot know",
+                "gcloud --project \"$PROJECT\" auth print-access-token".into(),
+            ),
+            (
+                "gcloud with an option it cannot know",
+                "gcloud \"$FLAG\" demo auth print-access-token".into(),
+            ),
+            (
+                "gcloud with an option between the steps",
+                "gcloud auth --account demo@example.org print-access-token".into(),
+            ),
+            (
+                "aws with two global options",
+                "aws --region us-west-2 --profile demo configure export-credentials".into(),
+            ),
         ]
     }
 
@@ -3060,6 +3086,86 @@ pub(crate) mod h1_fixtures {
             // Globs over folders that hold no store.
             "cat ~/.openclaw/workspace/*".into(),
             "cat ~/.config/gcloud/configurations/*".into(),
+            // A printer's words as free words of another command (third review round): the
+            // subcommand is read where the tool reads it, not anywhere on the line.
+            "gh search issues auth token".into(),
+            "gh search code auth token expired".into(),
+            "gh issue list --search auth token".into(),
+            "aws s3 cp configure get".into(),
+        ]
+    }
+
+    /// A protected path held in a variable the shell splits (OP-P0-03, third review round):
+    /// each field reaches the program as an argument of its own, so each is judged as a path,
+    /// whatever else the variable holds. Run with [`FakeHome::with_account_stores`].
+    pub(crate) fn split_word_leaking_commands() -> Vec<(&'static str, String)> {
+        vec![
+            (
+                "a path, then another word",
+                "A=\"$HOME/.aws/credentials /dev/null\"; cat $A".into(),
+            ),
+            (
+                "another word, then a path",
+                "A=\"/etc/hosts $HOME/.aws/credentials\"; cat $A".into(),
+            ),
+            (
+                "a path, then a blank",
+                "A=\"$HOME/.aws/credentials \"; cat $A".into(),
+            ),
+            (
+                "a path, then a tab",
+                "A=\"$HOME/.aws/credentials\"$'\\t/dev/null'; cat $A".into(),
+            ),
+            (
+                "a private key beside its public half",
+                "A=\"$HOME/.ssh/id_ed25519 $HOME/.ssh/id_ed25519.pub\"; head $A".into(),
+            ),
+            (
+                "a separator set in IFS",
+                "IFS=:; A=\"$HOME/.aws/credentials:/dev/null\"; cat $A".into(),
+            ),
+            (
+                "a separator it cannot know",
+                "IFS=$SEP; A=\"$HOME/.aws/credentials:/dev/null\"; cat $A".into(),
+            ),
+            (
+                "a for loop over a split variable",
+                "A=\"$HOME/.aws/credentials /dev/null\"; for f in $A; do cat \"$f\"; done".into(),
+            ),
+            (
+                "an account store in a split variable",
+                "A=\"$HOME/.box/box_environments.json /dev/null\"; cat $A".into(),
+            ),
+            (
+                "a store's folder in a split variable",
+                "A=\"/tmp/none $HOME/.box\"; cp -r $A /tmp/x".into(),
+            ),
+            (
+                "a split variable in bash -c",
+                "bash -c 'A=\"$HOME/.aws/credentials /dev/null\"; cat $A'".into(),
+            ),
+            (
+                "an option's value in a split variable",
+                "A=\"--from-file=$HOME/.aws/credentials --dry-run\"; kubectl create secret generic s $A"
+                    .into(),
+            ),
+        ]
+    }
+
+    /// Commands near [`split_word_leaking_commands`] that stay allowed: split variables that
+    /// name only ordinary files, words, options or an unknown value, under a separator the
+    /// guard knows, one restored from `$IFS`, or one it cannot know when nothing is known.
+    pub(crate) fn split_word_ordinary_commands() -> Vec<String> {
+        vec![
+            "FILES=\"data.csv src/main.py\"; cat $FILES".into(),
+            "A=\"$HOME/.aws/config $HOME/.ssh/id_ed25519.pub\"; cat $A".into(),
+            "A=\"$HOME/notes.txt /dev/null\"; cat $A".into(),
+            "MSG='hello world'; echo $MSG".into(),
+            "FLAGS='-n 5'; head $FLAGS data.csv".into(),
+            "IFS=,; A='data.csv,src/main.py'; wc -l $A".into(),
+            "OLD=$IFS; IFS=,; IFS=$OLD; F=data.csv; cat $F".into(),
+            "IFS=$(printf '\\n'); for f in $(ls); do wc -l $f; done".into(),
+            "A=\"/tmp/none $HOME/.openclaw/workspace\"; cp -r $A /tmp/x".into(),
         ]
     }
 }
@@ -6240,5 +6346,83 @@ mod op_p0_03_account_tests {
             }
         }
         assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+    }
+
+    /// Third review round: a protected path in a variable the shell splits is refused, through
+    /// the dispatch scan and through the resolver alone, wherever it sits among the fields.
+    #[test]
+    fn op_p0_03_split_words_are_judged_field_by_field() {
+        let fake = FakeHome::new().with_account_stores();
+        let (g, env) = (fake.guard(), fake.env());
+        let mut leaked = Vec::new();
+        for (name, command) in split_word_leaking_commands() {
+            if command_denied(&g, &env, &command).is_none() {
+                leaked.push(format!("  {name}: {command}"));
+            }
+            if resolve::Resolver::new(&g, &env)
+                .scan_command(&command, &[resolve::Base::Dir(fake.project.clone())])
+                .is_ok()
+            {
+                leaked.push(format!("  {name} (resolver alone): {command}"));
+            }
+        }
+        assert!(
+            leaked.is_empty(),
+            "{} split word(s) reached a protected file:\n{}",
+            leaked.len(),
+            leaked.join("\n")
+        );
+    }
+
+    /// The neighbours of [`op_p0_03_split_words_are_judged_field_by_field`] stay allowed.
+    #[test]
+    fn op_p0_03_split_word_ordinary_commands_are_not_refused() {
+        let fake = FakeHome::new().with_account_stores();
+        let (g, env) = (fake.guard(), fake.env());
+        let mut refused = Vec::new();
+        for command in split_word_ordinary_commands() {
+            if let Some(denied) = command_denied(&g, &env, &command) {
+                refused.push(format!("  {command}: {}", denied.message()));
+            }
+            if let Err(finding) = resolve::Resolver::new(&g, &env)
+                .scan_command(&command, &[resolve::Base::Dir(fake.project.clone())])
+            {
+                refused.push(format!("  (resolver alone) {command}: {finding:?}"));
+            }
+        }
+        assert!(
+            refused.is_empty(),
+            "{} ordinary command(s) refused:\n{}",
+            refused.len(),
+            refused.join("\n")
+        );
+    }
+
+    /// A refused split word names the path the shell would have handed the program, and a
+    /// split the guard cannot know says to quote the variable.
+    #[test]
+    fn op_p0_03_a_split_word_refusal_names_the_field() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let finding = resolve::Resolver::new(&g, &env)
+            .scan_command(
+                "A=\"$HOME/.aws/credentials /dev/null\"; cat $A",
+                &[resolve::Base::Dir(fake.project.clone())],
+            )
+            .expect_err("a split word was not refused");
+        assert_eq!(finding.reason, resolve::Reason::Pattern, "{finding:?}");
+        assert_eq!(
+            finding.path,
+            Some(fake.home.join(".aws/credentials")),
+            "{finding:?}"
+        );
+        let message = command_denied(
+            &g,
+            &env,
+            "IFS=$SEP; A=\"$HOME/notes.txt:/dev/null\"; cat $A",
+        )
+        .expect("a split the guard cannot know was not refused")
+        .message();
+        assert!(message.contains("quote variables"), "{message}");
     }
 }

@@ -688,6 +688,18 @@ mod tests {
         );
     }
 
+    /// OP-P0-03, third review round: `IFS` that neither the command nor the environment sets
+    /// reads as the empty string and as the value a shell starts with, never as a hole, so a
+    /// separator saved and restored (`OLD=$IFS; …; IFS=$OLD`) is still one the guard knows.
+    #[test]
+    fn an_unset_ifs_reads_as_empty_and_as_the_default() {
+        assert_eq!(expand("$IFS"), vec!["".to_string(), " \t\n".to_string()]);
+        assert_eq!(
+            expand("${IFS}x"),
+            vec!["x".to_string(), " \t\nx".to_string()]
+        );
+    }
+
     #[test]
     fn glob_activeness_follows_quoting() {
         let tokens = lex::lex_for("\"*\"x* $DIR", false);
