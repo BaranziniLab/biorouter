@@ -6,11 +6,12 @@
 # notarized, multi-platform release reproducibly. Each phase is a separate
 # subcommand so a workflow can run/verify them independently and resume.
 #
-# What is signed and notarized on macOS is the APP: the pipeline signs, notarizes
-# and staples Biorouter.app and the app zip, and the dmg that carries the app is a
-# plain disk image. The dmg container itself is neither code-signed nor notarized,
-# and no phase here or in forge.config.ts does either (measured on v1.94.7 only).
-# Gatekeeper checks the app after it is dragged out of the dmg.
+# What is signed and notarized on macOS: forge (ui/desktop/forge.config.ts) signs,
+# notarizes and staples Biorouter.app, which the app zip carries. Since v1.94.8 the
+# mac phases also sign the dmg that carries the app with the same Developer ID,
+# notarize it and staple its ticket (sign_notarize_staple_dmg), before the dmg's
+# bytes are recorded, and verify checks the app and both dmgs. Through v1.94.7 the
+# dmg container was a plain disk image, neither code-signed nor notarized.
 #
 #   scripts/release.sh <command> <version>
 #
@@ -23,8 +24,10 @@
 #                     adopt-ci for Linux and Windows packages from the same SHA.
 #   linux-backend <ver>
 #                     Rebuild just the linux x86_64 backend from scratch.
-#   mac-arm64 <ver>   Package the Apple Silicon .dmg, with its app signed + NOTARIZED.
-#   mac-intel <ver>   Package the Intel .dmg, with its app signed + NOTARIZED.
+#   mac-arm64 <ver>   Package the Apple Silicon .dmg; its app and the dmg itself
+#                     are signed, NOTARIZED and stapled.
+#   mac-intel <ver>   Package the Intel .dmg; its app and the dmg itself are
+#                     signed, NOTARIZED and stapled.
 #   adopt-ci <ver>    Take the 4 Linux + 2 Windows assets from the successful
 #                     linux-gui-packages.yml / windows-gui-packages.yml runs
 #                     at this release's source commit.
@@ -34,7 +37,8 @@
 #   cli-linux <ver>   Build the CLI-only .deb + .rpm locally (retired; adopt-ci).
 #   mac-manifest <ver>
 #                     Generate latest-mac.yml for electron-updater.
-#   verify <ver>      Verify all release artifacts (arch, app notarization and stapling, dmg format).
+#   verify <ver>      Verify all release artifacts (arch, app and dmg signing,
+#                     notarization and stapling, dmg format).
 #   draft <ver>       Create a draft GitHub release with assets + notes.
 #   publish <ver>     Publish a verified draft after native Windows smoke passes.
 #   landing <ver>     Point the landing site at a PUBLISHED release.
@@ -66,8 +70,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 DESK="$ROOT/ui/desktop"
 NOTARY="$ROOT/notarization"
-SIGN_IDENTITY="Developer ID Application: University of California at San Francisco (F3YYBXAFJ8)"
+# The Developer ID that signs every macOS artifact this script signs: the
+# Biorouter Copilot helpers and the dmg containers. forge.config.ts signs the app
+# with the same identity and notarizes under the same team; keep the two in step.
 TEAM_ID="F3YYBXAFJ8"
+SIGN_IDENTITY="Developer ID Application: University of California at San Francisco ($TEAM_ID)"
 RELEASE_REPOSITORY="${BIOROUTER_RELEASE_REPOSITORY:-BaranziniLab/biorouter}"
 RELEASE_PROVENANCE_SCHEMA=1
 
@@ -561,13 +568,140 @@ stage_crew_broker() { # <version> <dest dir>
   log "staged the linux Crew broker ($want) at ${dest#"$ROOT"/}"
 }
 
-# ── mac packaging (the app inside each dmg is signed + notarized; Node 24 via hermit) ──
+# ── dmg containers: signed, notarized and stapled (since v1.94.8) ─────────────
+# forge signs, notarizes and staples Biorouter.app, and its dmg maker then wraps
+# that app in a disk image it does not sign. Through v1.94.7 the dmg shipped as
+# that plain disk image. Since v1.94.8 (owner ruling) the mac phases sign the dmg
+# with SIGN_IDENTITY and a secure timestamp, notarize it under TEAM_ID, staple the
+# ticket and check the result, all BEFORE record_release_asset reads the dmg, so
+# the provenance manifest, and the uploaded digests publish compares with it,
+# describe the final signed and stapled bytes.
+
+# Runs `xcrun notarytool <arguments>` with the Apple ID, app-specific password and
+# team that load_apple_creds exported. The password reaches notarytool as a
+# `--password` argument, so it is in this machine's process list while notarytool
+# runs. notarytool (1.1.4 measured) has no unattended alternative: without the
+# flag it prompts on a terminal, which an agent or CI run does not have, and a
+# `--keychain-profile` would be a second store for the credential that
+# load_apple_creds does not read. @electron/notarize, which notarizes the app in
+# forge, passes it the same way. xtrace is suspended around the call so a
+# `bash -x` run never prints the command line; nothing here echoes it.
+notarytool_with_creds() { # <notarytool subcommand and its arguments>...
+  local restore_xtrace=0 rc=0
+  case $- in *x*) restore_xtrace=1; { set +x; } 2>/dev/null ;; esac
+  xcrun notarytool "$@" \
+    --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$TEAM_ID" || rc=$?
+  [ "$restore_xtrace" = 0 ] || set -x
+  return "$rc"
+}
+
+# Checks that a release dmg is signed by SIGN_IDENTITY of TEAM_ID with a secure
+# timestamp, carries a valid stapled notarization ticket, and is accepted by
+# Gatekeeper's open-context assessment. Prints each problem and returns 1, or logs
+# one line and returns 0. Run right after signing and again by verify.
+check_release_dmg() { # <dmg>
+  local dmg="$1" name info authority team assessment bad=0
+  name="$(basename "$dmg")"
+  if ! info="$(codesign --verify --strict --verbose=2 "$dmg" 2>&1)"; then
+    printf '%s: codesign --verify --strict failed:\n%s\n' "$name" "$info"
+    bad=1
+  fi
+  info="$(codesign -dv --verbose=2 "$dmg" 2>&1)" || true
+  authority="$(awk 'index($0, "Authority=") == 1 { print substr($0, 11); exit }' <<<"$info")"
+  team="$(awk 'index($0, "TeamIdentifier=") == 1 { print substr($0, 16); exit }' <<<"$info")"
+  if [ "$authority" != "$SIGN_IDENTITY" ]; then
+    printf '%s is signed by "%s", expected "%s"\n' "$name" "${authority:-no one}" "$SIGN_IDENTITY"
+    bad=1
+  fi
+  if [ "$team" != "$TEAM_ID" ]; then
+    printf '%s has TeamIdentifier "%s", expected "%s"\n' "$name" "${team:-none}" "$TEAM_ID"
+    bad=1
+  fi
+  # A secure timestamp reads `Timestamp=`; a signature without one reads `Signed Time=`.
+  if ! grep -q '^Timestamp=' <<<"$info"; then
+    printf '%s carries no secure timestamp\n' "$name"
+    bad=1
+  fi
+  if ! assessment="$(xcrun stapler validate "$dmg" 2>&1)"; then
+    printf '%s has no valid stapled notarization ticket:\n%s\n' "$name" "$assessment"
+    bad=1
+  fi
+  # The source spctl names is checked as well as its exit status. Where Gatekeeper
+  # assessments are turned off (`spctl --status` reads "assessments disabled", as
+  # on the release Mac, measured 2026-12-03), spctl answers "accepted" with
+  # "override=security disabled" for any file, an unsigned dmg included, but it
+  # still names the real source, and only a notarized Developer ID passes here.
+  if ! assessment="$(spctl -a -t open --context context:primary-signature -v "$dmg" 2>&1)" \
+     || ! grep -q '^source=Notarized Developer ID$' <<<"$assessment"; then
+    printf '%s is not accepted by Gatekeeper as a notarized Developer ID dmg (spctl -a -t open --context context:primary-signature):\n%s\n' \
+      "$name" "$assessment"
+    bad=1
+  fi
+  [ "$bad" = 0 ] || return 1
+  log "$name: signed by team $TEAM_ID with a secure timestamp, ticket stapled, Gatekeeper: $(tr '\n' ' ' <<<"$assessment")✓"
+}
+
+sign_notarize_staple_dmg() { # <dmg>
+  local dmg="$1" name force="" out rc=0 parsed id status
+  name="$(basename "$dmg")"
+  [ -f "$dmg" ] || die "no dmg to sign at $dmg"
+  # `:+set`, so even a `bash -x` trace of this test shows no credential.
+  [ -n "${APPLE_ID:+set}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:+set}" ] \
+    || die "Apple notarization credentials are not loaded; run load_apple_creds before signing $name"
+  # forge writes a fresh, unsigned dmg on every run, so --force is passed only to
+  # replace a signature an earlier run of this function left on the same file.
+  if codesign -d "$dmg" >/dev/null 2>&1; then
+    log "$name already carries a signature from an earlier run; replacing it"
+    force="--force"
+  fi
+  log "signing $name with $SIGN_IDENTITY"
+  codesign ${force:+"$force"} --sign "$SIGN_IDENTITY" --timestamp "$dmg" \
+    || die "codesign could not sign $name"
+  log "notarizing $name (waits for Apple, usually minutes)"
+  out="$(notarytool_with_creds submit "$dmg" --wait --timeout 3h --output-format json)" || rc=$?
+  # The JSON names the submission and its final status. Only an id made of hex
+  # digits and hyphens is passed back to notarytool.
+  parsed="$(python3 -I -c '
+import json, re, sys
+text = sys.stdin.read().strip()
+data = None
+for candidate in [text] + [line.strip() for line in reversed(text.splitlines())]:
+    try:
+        data = json.loads(candidate)
+    except ValueError:
+        continue
+    if isinstance(data, dict):
+        break
+    data = None
+if data is None:
+    sys.exit(1)
+submission = data.get("id") if isinstance(data.get("id"), str) else ""
+print(submission if re.fullmatch(r"[0-9A-Fa-f-]+", submission) else "")
+print(data.get("status") if isinstance(data.get("status"), str) else "")
+' <<<"$out")" || parsed=""
+  id="$(sed -n 1p <<<"$parsed")"
+  status="$(sed -n 2p <<<"$parsed")"
+  if [ "$rc" -ne 0 ] || [ "$status" != "Accepted" ]; then
+    printf '%s\n' "$out" >&2
+    if [ -n "$id" ]; then
+      log "notarytool log for submission $id:"
+      notarytool_with_creds log "$id" >&2 || log "could not fetch the notarytool log for submission $id"
+    fi
+    die "notarization of $name did not succeed (status: ${status:-unknown}, notarytool exit $rc${id:+, submission $id})"
+  fi
+  log "$name notarized (submission $id, $status)"
+  xcrun stapler staple "$dmg" || die "could not staple the notarization ticket to $name"
+  check_release_dmg "$dmg" \
+    || die "$name was signed, notarized and stapled but does not pass the dmg checks (above)"
+}
+
+# ── mac packaging (app and dmg signed + notarized + stapled; Node 24 via hermit) ──
 cmd_mac-arm64() {
   local v="$1"; assert_release_source "$v"; activate_hermit; load_apple_creds; ensure_mac_dmg_deps
   ls /Volumes/Biorouter* >/dev/null 2>&1 && { umount /Volumes/Biorouter* 2>/dev/null || true; }
   python3 "$ROOT/scripts/computer-use-runtime.py" verify darwin-arm64 --require-signed
   stage_bin "$ROOT/target/release" "$v"
-  log "building macOS arm64 dmg (its app is signed and notarized, the dmg container is not)"
+  log "building macOS arm64 dmg (forge signs and notarizes its app; the dmg itself is signed, notarized and stapled next)"
   ( cd "$DESK" && APPLE_ID="$APPLE_ID" APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD" \
       BIOROUTER_REQUIRE_CREW_BROKER=1 npm run bundle:default )
   # ⚠ Assert, do not announce. `bundle:default` used to end in `|| echo …`, which
@@ -577,6 +711,7 @@ cmd_mac-arm64() {
   local dmg="$DESK/out/make/Biorouter-$v-arm64.dmg"
   local updater_zip="$DESK/out/make/$ARM64_ZIP_REL/Biorouter-darwin-arm64-$v.zip"
   [ -f "$dmg" ] || die "mac-arm64 reported success but produced no dmg at $dmg"
+  sign_notarize_staple_dmg "$dmg"
   record_release_asset "$v" "$dmg" "darwin-arm64"
   record_release_asset "$v" "$updater_zip" "darwin-arm64"
   log "arm64 dmg: $dmg"
@@ -587,12 +722,13 @@ cmd_mac-intel() {
   ls /Volumes/Biorouter* >/dev/null 2>&1 && { umount /Volumes/Biorouter* 2>/dev/null || true; }
   python3 "$ROOT/scripts/computer-use-runtime.py" verify darwin-x64 --require-signed
   stage_bin "$ROOT/target/x86_64-apple-darwin/release" "$v"
-  log "building macOS Intel dmg (its app is signed and notarized, the dmg container is not)"
+  log "building macOS Intel dmg (forge signs and notarizes its app; the dmg itself is signed, notarized and stapled next)"
   ( cd "$DESK" && APPLE_ID="$APPLE_ID" APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD" \
       BIOROUTER_REQUIRE_CREW_BROKER=1 npm run bundle:intel )
   local dmg="$DESK/out/make/Biorouter-$v-x64.dmg"
   local updater_zip="$DESK/out/make/$X64_ZIP_REL/Biorouter-darwin-x64-$v.zip"
   [ -f "$dmg" ] || die "mac-intel reported success but produced no dmg at $dmg"
+  sign_notarize_staple_dmg "$dmg"
   record_release_asset "$v" "$dmg" "darwin-x64"
   record_release_asset "$v" "$updater_zip" "darwin-x64"
   log "x64 dmg: $dmg"
@@ -1090,6 +1226,13 @@ cmd_verify() {
     file "$DESK/out/Biorouter-darwin-x64/Biorouter.app/Contents/Resources/bin/biorouterd" | grep -q x86_64 && log "intel bundled binary is x86_64 ✓" || { echo "intel binary WRONG ARCH"; ok=0; }
     xcrun stapler validate "$DESK/out/Biorouter-darwin-x64/Biorouter.app" >/dev/null 2>&1 && log "intel app stapled ✓" || { echo "intel NOT stapled"; ok=0; }
   fi
+  # ── dmg containers (since v1.94.8): signed by this team, stapled, Gatekeeper-accepted ──
+  # A missing dmg is already reported MISSING above. See check_release_dmg.
+  for f in "$arm" "$x64"; do
+    if [ -f "$f" ]; then
+      check_release_dmg "$f" || { echo "$(basename "$f") is not a signed, notarized and stapled dmg"; ok=0; }
+    fi
+  done
   "$ROOT/scripts/smoke-test-release-artifacts.sh" "$v" || ok=0
   [ "$ok" = 1 ] || die "verification failed"
   log "all artifacts verified"
