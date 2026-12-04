@@ -21,10 +21,10 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from support import load_source
+from support import HOST_VERSION, load_source
 import new_adapter
 from brxt_kit_testing import leak_suite, stdio_probe
-from brxt_kit_testing.echo_server import EchoFleet
+from brxt_kit_testing.echo_server import EchoFleet, write_network_hook
 
 ENABLED = os.environ.get("BRXT_KIT_INTEGRATION") == "1"
 BIOROUTER = os.environ.get("BRXT_KIT_BIOROUTER")
@@ -82,12 +82,17 @@ class RealUvPath(unittest.TestCase):
 
     def battery(self, install_dir: Path, label: str):
         log = self.tmp / f"{label}.log"
-        env = uv_env({**self.values, "SSL_CERT_FILE": str(self.fleet.ca.ca_file), "SAMPLE_LOG_LEVEL": "DEBUG"})
-        found = stdio_probe.probe(["uv", "run", "--frozen", "--directory", str(install_dir), "sampleagent"], env=env, log_file=log)
+        # Kit 1.2.0 trusts no SSL_CERT_FILE and refuses loopback; the hook is the test's way in.
+        hook = write_network_hook(self.tmp / f"{label}-hook", self.fleet.ca.ca_file)
+        env = uv_env({**self.values, "PYTHONPATH": str(hook), "SAMPLE_LOG_LEVEL": "DEBUG"})
+        found = stdio_probe.probe(
+            ["uv", "run", "--frozen", "--directory", str(install_dir), "sampleagent"], env=env, log_file=log,
+            host_version=HOST_VERSION,
+        )
         self.assertEqual(found["tools"], ["sample_get", "sample_status", "sample_write"])
         report = leak_suite.run_over_stdio(
             self.spec_data, self.fleet, "uv", ["run", "--frozen", "--directory", str(install_dir), "sampleagent"],
-            kit_package="brxt_kit", env=env, values=self.values, log_file=log,
+            kit_package="brxt_kit", env=env, values=self.values, log_file=log, host_version=HOST_VERSION,
         )
         report.assert_clean()
         text = log.read_text(encoding="utf-8", errors="replace")

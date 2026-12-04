@@ -12,6 +12,7 @@
   },
   "adapter": {
     "kit_spec": 1,
+    "minimum_biorouter_version": "1.95.0",
     "service": "single",
     "service_title": "Single API",
     "kind": "adapter",

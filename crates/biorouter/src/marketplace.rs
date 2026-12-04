@@ -850,6 +850,71 @@ mod tests {
         .unwrap()
     }
 
+    /// The fixture registry with `min_biorouter` set on its public row.
+    fn registry_with_floor(floor: serde_json::Value) -> Vec<u8> {
+        let mut value: serde_json::Value = serde_json::from_slice(&registry("public")).unwrap();
+        value["extensions"][0]["min_biorouter"] = floor;
+        serde_json::to_vec(&value).unwrap()
+    }
+
+    #[test]
+    fn an_install_above_the_catalog_floor_is_refused_before_any_download() {
+        let catalog = MarketplaceCatalog::from_bytes(&registry_with_floor(json!("99.0.0"))).unwrap();
+        let running = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        for caller in [ProviderTier::Public, ProviderTier::Private] {
+            let refusal = catalog
+                .resolve_extension_for_install("public-agent", caller)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                refusal,
+                format!(
+                    "This extension requires Biorouter 99.0.0 or later. You are running Biorouter {running}."
+                )
+            );
+            // Word for word the sentence the manifest check gives after a download, so a
+            // person reads one refusal whichever door they came through.
+            let manifest = crate::extension_install::brxt::check_host_version(
+                br#"{"minimum_biorouter_version":"99.0.0"}"#,
+            )
+            .unwrap_err()
+            .to_string();
+            assert_eq!(refusal, manifest);
+        }
+        // A floor on one row leaves the others alone.
+        assert!(catalog
+            .resolve_extension_for_install("private-agent", ProviderTier::Private)
+            .is_ok());
+    }
+
+    #[test]
+    fn a_floor_at_or_below_the_running_version_resolves() {
+        for floor in ["0.1.0", env!("CARGO_PKG_VERSION")] {
+            let catalog = MarketplaceCatalog::from_bytes(&registry_with_floor(json!(floor))).unwrap();
+            assert!(
+                catalog
+                    .resolve_extension_for_install("public-agent", ProviderTier::Public)
+                    .is_ok(),
+                "{floor}"
+            );
+        }
+        let build = format!("{}+build.7", env!("CARGO_PKG_VERSION"));
+        let catalog = MarketplaceCatalog::from_bytes(&registry_with_floor(json!(build))).unwrap();
+        assert!(catalog
+            .resolve_extension_for_install("public-agent", ProviderTier::Public)
+            .is_ok());
+    }
+
+    #[test]
+    fn an_unreadable_floor_rejects_the_registry() {
+        for floor in [json!("1.95"), json!("v1.95.0"), json!(""), json!(195), json!(["1.95.0"])] {
+            assert!(
+                MarketplaceCatalog::from_bytes(&registry_with_floor(floor.clone())).is_err(),
+                "{floor}"
+            );
+        }
+    }
+
     #[test]
     fn exact_id_resolution_binds_registry_owned_install_fields() {
         let catalog = MarketplaceCatalog::from_bytes(&registry("public")).unwrap();
