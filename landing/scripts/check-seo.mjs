@@ -6,6 +6,9 @@
 //
 // Exits 1 with one line per problem. The rules:
 //   - every landing/*.html is in seo-pages.mjs, and every page there exists;
+//     the one exception is a search engine's site verification file, named
+//     exactly in SITE_VERIFICATION_FILES, which must exist and hold the one line
+//     the search engine gave, unchanged;
 //   - every SEO block is what build-seo.mjs writes (it reuses that renderer);
 //   - an indexed page has exactly one title, description and canonical; the
 //     canonical is an absolute https://biorouter.ucsf.edu URL and names the page
@@ -40,6 +43,14 @@ export const DESCRIPTION_MAX = 160;
 export const SITEMAP_LINE = `Sitemap: ${SITE}/sitemap.xml`;
 const BANNED_TYPES = ['FAQPage', 'HowTo', 'SearchAction', 'AggregateRating', 'Review'];
 const BANNED_KEYS = ['aggregateRating', 'review', 'softwareVersion'];
+// Site verification files: the search engine names the file and fixes its one
+// line, so it is not a page and carries no SEO block. Exact names only, never a
+// pattern. Keep each file after verification, or the verification lapses.
+// google4be095823cb5a1f9.html: Google Search Console, https://biorouter.ucsf.edu/
+// (URL-prefix property, added 2026-12-04).
+export const SITE_VERIFICATION_FILES = new Map([
+  ['google4be095823cb5a1f9.html', 'google-site-verification: google4be095823cb5a1f9.html'],
+]);
 // Spelled in two pieces so this file does not trip its own rule.
 const DASHBOARD = 'biorouter-usage-' + 'dashboard';
 
@@ -165,7 +176,11 @@ export function checkSeo(root = DEFAULT_ROOT, pages = PAGES) {
 
   // The manifest and the folder agree.
   for (const name of readdirSync(root).filter((n) => n.endsWith('.html')).sort()) {
-    if (!manifestFiles.has(name)) add(name, 'is not in landing/scripts/seo-pages.mjs');
+    if (!manifestFiles.has(name) && !SITE_VERIFICATION_FILES.has(name)) add(name, 'is not in landing/scripts/seo-pages.mjs');
+  }
+  for (const [name, line] of SITE_VERIFICATION_FILES) {
+    if (!exists(name)) add(name, 'is a site verification file and is missing (the verification lapses without it)');
+    else if (readFileSync(join(root, name), 'utf8').replace(/\r?\n$/, '') !== line) add(name, `is a site verification file and no longer holds exactly ${JSON.stringify(line)}`);
   }
   const missingPages = new Set(pages.filter((p) => !exists(p.file)).map((p) => p.file));
   for (const file of missingPages) add(file, 'is in seo-pages.mjs but the page does not exist', file);
