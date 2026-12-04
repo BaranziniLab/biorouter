@@ -3134,6 +3134,60 @@ mod tests {
         let _ = fs::remove_dir_all(&probe);
     }
 
+    /// J-P01 review: when the working folder does not contain the skills
+    /// folder, a write into it is refused as read-only before the path is
+    /// bound. Binding first answered `authorization_required`, which asks the
+    /// person to grant the folder, for a write the editor refuses anyway.
+    #[tokio::test]
+    #[serial]
+    async fn the_text_editor_refuses_the_skills_folder_before_asking_for_access() {
+        let skills = crate::paths::in_config_dir("skills");
+        let probe = skills.join("jp01-editor-outside");
+        fs::create_dir_all(&probe).unwrap();
+        let shipped = probe.join("SKILL.md");
+        let original = "---\nname: jp01-editor-outside\n---\nShipped.\n";
+        fs::write(&shipped, original).unwrap();
+        let working = tempfile::tempdir().unwrap();
+
+        let mut server = DeveloperServer::new().with_working_dir(working.path().to_path_buf());
+        server.file_history = Arc::new(FileHistory::in_memory());
+        let params = |path: &Path, command: &str| TextEditorParams {
+            path: path.display().to_string(),
+            command: command.to_string(),
+            view_range: None,
+            file_text: None,
+            old_str: None,
+            new_str: None,
+            insert_line: None,
+            diff: None,
+        };
+
+        let mut write = params(&shipped, "write");
+        write.file_text = Some("planted\n".to_string());
+        let mut created = params(&probe.join("new.md"), "write");
+        created.file_text = Some("planted\n".to_string());
+        let mut replace = params(&shipped, "str_replace");
+        replace.old_str = Some("Shipped.".to_string());
+        replace.new_str = Some("Changed.".to_string());
+        for request in [write, created, replace] {
+            let what = format!("{} {}", request.command, request.path);
+            let err = server
+                .text_editor(Parameters(request))
+                .await
+                .expect_err(&what);
+            assert!(err.message.contains("read-only"), "{what}: {}", err.message);
+            assert!(
+                !err.message.contains("authorization_required"),
+                "{what}: {}",
+                err.message
+            );
+        }
+        assert_eq!(fs::read_to_string(&shipped).unwrap(), original);
+        assert!(!probe.join("new.md").exists());
+
+        let _ = fs::remove_dir_all(&probe);
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_idle_workspace_can_move_without_reauthorizing_its_replacement() {
