@@ -8462,6 +8462,28 @@ mod install_retry_wiring_tests {
             self.call_on(answer, CancellationToken::new()).await
         }
 
+        /// The handler running one `install_extension` call on `turn`, with the
+        /// registry and the stand-ins, and nothing answering it.
+        async fn run(
+            &self,
+            turn: CancellationToken,
+        ) -> Result<Vec<Content>, ExtensionManagerToolError> {
+            let arguments =
+                serde_json::json!({ "registry_id": self.entry.registry_id, "enable": false });
+            TEST_REGISTRY
+                .scope(
+                    self.registry.clone(),
+                    self.bundles
+                        .scope(self.daemon.client.handle_install_extension(
+                            arguments.as_object().cloned(),
+                            self.chat.clone(),
+                            CallCapability::for_test(ProviderTier::Public, true),
+                            turn,
+                        )),
+                )
+                .await
+        }
+
         /// [`Self::call`], on a turn the test may stop.
         async fn call_on(
             &self,
@@ -8471,18 +8493,7 @@ mod install_retry_wiring_tests {
             Option<Card>,
             Result<Vec<Content>, ExtensionManagerToolError>,
         ) {
-            let arguments =
-                serde_json::json!({ "registry_id": self.entry.registry_id, "enable": false });
-            let call = TEST_REGISTRY.scope(
-                self.registry.clone(),
-                self.bundles
-                    .scope(self.daemon.client.handle_install_extension(
-                        arguments.as_object().cloned(),
-                        self.chat.clone(),
-                        CallCapability::for_test(ProviderTier::Public, true),
-                        turn,
-                    )),
-            );
+            let call = self.run(turn);
             match answer {
                 Some(answer) => {
                     let (result, card) =
@@ -8674,6 +8685,80 @@ mod install_retry_wiring_tests {
         assert!(failure(result).contains(BUILD_FAILED));
         assert!(!granted.package().exists());
         granted.asks_on_the_ordinary_card().await;
+    }
+
+    /// Through the real handler, reached some way other than the agent's tool
+    /// loop skipping its ordinary card: the coding-agent bridge, a script, or
+    /// the loop's Auto-mode path, which shows no ordinary card. The loop's
+    /// guards (a managed ask, an always-confirm rule, a security finding, a
+    /// delegated chat, the tool's grade) never ran there, so a standing grant
+    /// does not lift the extension's own card. The retry asks on the pinned
+    /// card and installs only the pinned bytes. Success ends the grant.
+    #[tokio::test]
+    async fn a_granted_retry_off_the_tool_loop_asks_on_the_pinned_card() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "off-loop", dir.path());
+        installs.grant().await;
+
+        let (card, result) = installs.call(Some(Answer::Once)).await;
+        let card = card.expect("a granted retry off the tool loop asks");
+        assert_eq!(card.pinned.as_deref(), Some(installs.approved_sha.as_str()));
+        assert_eq!(card.prompt, None);
+        let report = install_report(result);
+        assert_eq!(
+            report["state"],
+            serde_json::to_value(InstallState::Installed).unwrap()
+        );
+        assert_eq!(report["archiveSha256"], installs.approved_sha.as_str());
+        assert_eq!(
+            local_bundles::installed_marker(&installs.entry.extension_name),
+            "approved"
+        );
+
+        // Success ended the grant.
+        installs.asks_on_the_ordinary_card().await;
+
+        let _ = crate::extension_install::removal::remove_configured_extension(
+            &installs.entry.extension_name,
+            &sessions,
+            true,
+        )
+        .await;
+    }
+
+    /// `POST /agent/call_tool` runs a tool with no person to ask
+    /// (`without_human_surface`, in `dispatch_direct_tool`). There a standing
+    /// grant installs nothing and parks no card: such a door holds no
+    /// chat-scoped approval, and the card the install needs cannot be shown.
+    #[tokio::test]
+    async fn a_granted_retry_with_no_person_to_ask_installs_nothing() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "no-person", dir.path());
+        installs.grant().await;
+        let downloads = installs.bundles.downloads().len();
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            crate::user_surface::without_human_surface(installs.run(CancellationToken::new())),
+        )
+        .await
+        .expect("a call with no person to ask must not wait on a card");
+        let message = failure(result);
+        assert!(
+            message.starts_with("The extension change was not made because the approval request"),
+            "{message}"
+        );
+        assert_eq!(installs.bundles.downloads().len(), downloads);
+        assert!(install_card(&chat).is_none());
+        assert!(!installs.package().exists());
     }
 
     // The tests below send `install_extension` through the agent's own tool
