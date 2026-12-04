@@ -34,8 +34,10 @@ pub(crate) enum Piece {
         quoted: bool,
     },
     /// `$(…)`, `` `…` ``, `$((…))`, `<(…)`, `>(…)`: the value is unknown, and
-    /// the text is itself a command that has to be scanned.
-    Subst { source: String },
+    /// the text is itself a command that has to be scanned. `quoted` means it sits
+    /// inside double quotes, so the shell keeps its output one word rather than
+    /// splitting it into several.
+    Subst { source: String, quoted: bool },
     /// See [`UNKNOWN`].
     Unknown,
 }
@@ -442,7 +444,10 @@ impl Lexer {
                         flush(&mut lit, &mut pieces);
                         self.i += 2;
                         let source = self.take_until_close_paren();
-                        pieces.push(Piece::Subst { source });
+                        pieces.push(Piece::Subst {
+                            source,
+                            quoted: false,
+                        });
                     } else {
                         break;
                     }
@@ -487,7 +492,10 @@ impl Lexer {
                     flush(&mut lit, &mut pieces);
                     self.i += 1;
                     let source = self.take_backtick();
-                    pieces.push(Piece::Subst { source });
+                    pieces.push(Piece::Subst {
+                        source,
+                        quoted: false,
+                    });
                 }
                 UNKNOWN => {
                     flush(&mut lit, &mut pieces);
@@ -548,7 +556,10 @@ impl Lexer {
                     produced = true;
                     self.i += 1;
                     let source = self.take_backtick();
-                    pieces.push(Piece::Subst { source });
+                    pieces.push(Piece::Subst {
+                        source,
+                        quoted: true,
+                    });
                 }
                 UNKNOWN => {
                     flush(&mut text, pieces);
@@ -581,7 +592,7 @@ impl Lexer {
                 // is scanned like any other substitution.
                 self.i += 1;
                 let source = self.take_until_close_paren();
-                pieces.push(Piece::Subst { source });
+                pieces.push(Piece::Subst { source, quoted });
             }
             Some('{') => {
                 self.i += 1;
@@ -1003,17 +1014,46 @@ mod tests {
         assert_eq!(
             w[3],
             vec![Piece::Subst {
-                source: "echo hi".into()
+                source: "echo hi".into(),
+                quoted: false,
             }]
         );
         assert_eq!(
             w[4],
             vec![Piece::Subst {
-                source: "id".into()
+                source: "id".into(),
+                quoted: false,
             }]
         );
         assert_eq!(w[5], vec![lit("c", true)]);
         assert!(matches!(&w[6][0], Piece::Param { name, .. } if name == "1"));
+    }
+
+    /// A substitution inside double quotes stays one word; one outside them is split by the
+    /// shell, so the resolver has to know which it is (OP-P0-03).
+    #[test]
+    fn a_substitution_knows_whether_it_is_quoted() {
+        let w = words(r#""$(echo a b)" "`id`" $(echo a b) <(id)"#);
+        assert!(
+            matches!(&w[0][0], Piece::Subst { quoted: true, .. }),
+            "{:?}",
+            w[0]
+        );
+        assert!(
+            matches!(&w[1][0], Piece::Subst { quoted: true, .. }),
+            "{:?}",
+            w[1]
+        );
+        assert!(
+            matches!(&w[2][0], Piece::Subst { quoted: false, .. }),
+            "{:?}",
+            w[2]
+        );
+        assert!(
+            matches!(&w[3][0], Piece::Subst { quoted: false, .. }),
+            "{:?}",
+            w[3]
+        );
     }
 
     #[test]

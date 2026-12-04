@@ -1002,7 +1002,7 @@ impl<'a> Resolver<'a> {
             // script. When it is `echo` or `printf`, their words are.
             for argument in after {
                 for piece in argument {
-                    if let Piece::Subst { source } = piece {
+                    if let Piece::Subst { source, .. } = piece {
                         for script in self.printed_scripts(source, state) {
                             self.nested(&script, state)?;
                         }
@@ -1127,7 +1127,8 @@ impl<'a> Resolver<'a> {
     /// The program is the one behind wrappers ([`Self::program_at`]), and the commands a
     /// runner starts are read the same way ([`Self::runner_children`]: `xargs`, `find -exec`,
     /// `fd -x`, `gdb --args`, `lldb --`, `runuser -u`). Each word is read with its variables
-    /// expanded, so `F=eww; ps $F` is refused, and a program word read through a variable or a
+    /// expanded and split as the shell splits it ([`Self::argument_lines`]), so `F=eww; ps $F`
+    /// and `A='-p 1 eww'; ps $A` are refused, and a program word read through a variable or a
     /// glob is read as each program it may be, split into words as the shell splits it
     /// ([`Self::program_lines`]: `GREP=grep; $GREP -r …`, `X='ps eww'; $X`, `/bin/?s eww`). A
     /// word whose value cannot be known is not refused (`ps "$(…)"`), as elsewhere in the scan,
@@ -1453,7 +1454,8 @@ impl<'a> Resolver<'a> {
     /// state database and agents' sign-ins, and pybliometrics' configuration. A folder that is
     /// a store itself (`.aws/sso/cache`) counts as one; a store whose name varies (the Box CLI's
     /// `<environment>_token_cache.json`, Bridge's `grpcClientConfig_<id>.json`, OpenClaw's
-    /// agents) is found by listing its folder, at most [`MAX_STORE_LISTING`] entries.
+    /// agents and the `-wal`, `-shm` and `-journal` files of its databases) is found by
+    /// listing its folder, at most [`MAX_STORE_LISTING`] entries.
     fn store_files(&self) -> Vec<(PathBuf, PathBuf)> {
         const BELOW_HOME: &[&str] = &[
             ".aws/credentials",
@@ -1507,6 +1509,11 @@ impl<'a> Resolver<'a> {
             files.extend(listed(&home.join(".box"), |name| {
                 name.ends_with("_token_cache.json")
             }));
+            // SQLite keeps the newest pages of a database in `-wal` and `-shm` files beside it
+            // (and `-journal` during a write), which can exist when the database does not.
+            files.extend(listed(&home.join(".openclaw/state"), |name| {
+                name.starts_with("openclaw.sqlite-")
+            }));
             for agent in listed(&home.join(".openclaw/agents"), |_| true) {
                 for rel in [
                     "agent/auth.json",
@@ -1515,6 +1522,9 @@ impl<'a> Resolver<'a> {
                 ] {
                     files.push(agent.join(rel));
                 }
+                files.extend(listed(&agent.join("agent"), |name| {
+                    name.starts_with("openclaw-agent.sqlite-")
+                }));
             }
             bridges.push(home.join(".config/protonmail/bridge-v3"));
             bridges.push(home.join("Library/Application Support/protonmail/bridge-v3"));
@@ -1585,19 +1595,85 @@ impl<'a> Resolver<'a> {
         let Some(reader) = reader else {
             return Ok(());
         };
-        let words: Vec<Vec<String>> = rest
-            .iter()
-            .map(|word| self.readings_as_text(word, state))
-            .collect();
-        if let Some(reason) = reader.prints_a_secret(&words) {
-            let shown = std::iter::once(program)
+        let shown = || {
+            std::iter::once(program)
                 .chain(rest)
                 .map(word_text)
                 .collect::<Vec<_>>()
-                .join(" ");
-            return Err(self.finding(&shown, None, reason));
+                .join(" ")
+        };
+        let Some(lines) = self.argument_lines(rest, state) else {
+            return Err(self.finding(&shown(), None, Reason::TooComplex));
+        };
+        for words in &lines {
+            if let Some(reason) = reader.prints_a_secret(words) {
+                return Err(self.finding(&shown(), None, reason));
+            }
         }
         Ok(())
+    }
+
+    /// The argument lists the words after a program may become once the shell has expanded
+    /// them (OP-P0-03): each list a run of words, each word every reading it may have. A word
+    /// the shell splits ([`WordShape`]: a variable or a substitution outside double quotes)
+    /// becomes the fields of each reading, cut at blanks and at each value the command gives
+    /// `IFS` ([`Self::field_separators`]), so `A='auth token'; gh $A` reads as `gh auth token`;
+    /// a field holding a value that cannot be known is followed by one more such word, since
+    /// that value may itself be several words (`gh $SUBCOMMAND`); and a brace expansion is also
+    /// read as one word per alternative, in order (`gh {auth,token}`). `None` when there are
+    /// more than [`expand::MAX_TEMPLATES`] lists, or a word splits while a value of `IFS`
+    /// cannot be known.
+    fn argument_lines(&self, words: &[Word], state: &State) -> Option<Vec<Vec<Vec<String>>>> {
+        let separators = self.field_separators(state);
+        let mut lines: Vec<Vec<Vec<String>>> = vec![Vec::new()];
+        for word in words {
+            let readings = self.readings_as_text(word, state);
+            let variants = word_variants(&readings, WordShape::of(word), separators.as_deref())?;
+            if let [only] = variants.as_slice() {
+                for line in &mut lines {
+                    line.extend(only.iter().cloned());
+                }
+                continue;
+            }
+            let mut grown = Vec::with_capacity(lines.len() * variants.len());
+            for line in &lines {
+                for variant in &variants {
+                    if grown.len() >= expand::MAX_TEMPLATES {
+                        return None;
+                    }
+                    let mut next = line.clone();
+                    next.extend(variant.iter().cloned());
+                    grown.push(next);
+                }
+            }
+            lines = grown;
+        }
+        Some(lines)
+    }
+
+    /// The sets of characters the shell may split an unquoted expansion at: blanks (space,
+    /// tab, newline), and each value the command gives `IFS` or the environment holds for it.
+    /// `None` when a value of `IFS` cannot be known.
+    fn field_separators(&self, state: &State) -> Option<Vec<String>> {
+        let mut sets = vec![" \t\n".to_string()];
+        let values: Vec<String> = match state.vars.get("IFS") {
+            Some(templates) => templates.iter().map(|t| expand::render(t)).collect(),
+            None => self
+                .env
+                .get("IFS")
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        };
+        for value in values {
+            if value.contains(UNKNOWN) {
+                return None;
+            }
+            if !value.is_empty() && !sets.contains(&value) {
+                sets.push(value);
+            }
+        }
+        Some(sets)
     }
 
     // ---- extension apps ---------------------------------------------------
@@ -2599,7 +2675,7 @@ impl<'a> Resolver<'a> {
     fn walk_substitutions(&mut self, pieces: &[Piece], state: &State) -> Scan {
         for piece in pieces {
             match piece {
-                Piece::Subst { source } => {
+                Piece::Subst { source, .. } => {
                     let mut nested = State {
                         cwds: state.cwds.clone(),
                         vars: state.vars.clone(),
@@ -4171,6 +4247,14 @@ const KNOWN_PROGRAMS: &[&str] = &[
     "box",
     "protonmail-bridge",
     "proton-bridge",
+    "docker-credential-desktop",
+    "docker-credential-ecr-login",
+    "docker-credential-gcloud",
+    "docker-credential-gcr",
+    "docker-credential-osxkeychain",
+    "docker-credential-pass",
+    "docker-credential-secretservice",
+    "docker-credential-wincred",
     // Recursive readers.
     "grep",
     "egrep",
@@ -4733,9 +4817,12 @@ enum Reader {
     /// A Python interpreter, which runs `keyring` as `-m keyring`.
     Python,
     /// The Google Cloud CLI: `auth print-access-token`, `auth print-identity-token` and
-    /// `auth application-default print-access-token` print the signed-in account's token.
+    /// `auth application-default print-access-token` print the signed-in account's token, and
+    /// `config config-helper` prints it with the account's ID token.
     Gcloud,
-    /// The AWS CLI: `configure export-credentials` prints the session's keys.
+    /// The AWS CLI: `configure export-credentials` prints the session's keys, and
+    /// `configure get` prints the value of a setting, the secret key or session token among
+    /// them.
     Aws,
     /// The Azure CLI: `account get-access-token` prints an access token.
     Az,
@@ -4746,6 +4833,10 @@ enum Reader {
     /// Proton Mail Bridge in its interactive command line (`--cli`), whose `info` prints each
     /// account's IMAP and SMTP password.
     ProtonBridge,
+    /// A Docker credential helper (`docker-credential-gcloud`, `-osxkeychain`, `-desktop`,
+    /// `-ecr-login` and the like): `get` prints the user name and secret Docker keeps for the
+    /// registry named on its standard input, or a token it fetches for the signed-in account.
+    DockerCredential,
 }
 
 impl Reader {
@@ -4770,6 +4861,7 @@ impl Reader {
             "protonmail-bridge" | "proton-bridge" | "proton mail bridge" | "protonmail bridge" => {
                 Self::ProtonBridge
             }
+            name if name.starts_with("docker-credential-") => Self::DockerCredential,
             _ => return None,
         })
     }
@@ -4807,9 +4899,13 @@ impl Reader {
             }),
             Self::Keyring => keyring_cli_reads(words),
             Self::Python => python_keyring_reads(words),
-            Self::Gcloud | Self::Aws | Self::Az | Self::Gh | Self::BoxCli | Self::ProtonBridge => {
-                false
-            }
+            Self::Gcloud
+            | Self::Aws
+            | Self::Az
+            | Self::Gh
+            | Self::BoxCli
+            | Self::ProtonBridge
+            | Self::DockerCredential => false,
         };
         reads_store.then_some(Reason::CredentialStore)
     }
@@ -4819,11 +4915,16 @@ impl Reader {
     /// readers.
     fn prints_an_account_token(self, words: &[Vec<String>]) -> Option<bool> {
         Some(match self {
-            Self::Gcloud => runs_subcommand(
-                words,
-                &[&["auth"], &["print-access-token", "print-identity-token"]],
-            ),
-            Self::Aws => runs_subcommand(words, &[&["configure"], &["export-credentials"]]),
+            Self::Gcloud => {
+                runs_subcommand(
+                    words,
+                    &[&["auth"], &["print-access-token", "print-identity-token"]],
+                ) || runs_subcommand(words, &[&["config"], &["config-helper"]])
+            }
+            Self::Aws => {
+                runs_subcommand(words, &[&["configure"], &["export-credentials"]])
+                    || aws_configure_get_prints_a_secret(words)
+            }
             Self::Az => runs_subcommand(words, &[&["account"], &["get-access-token"]]),
             Self::Gh => {
                 runs_subcommand(words, &[&["auth"], &["token"]])
@@ -4835,9 +4936,101 @@ impl Reader {
                     || runs_subcommand(words, &[&["tokens"], &["get", "exchange"]])
             }
             Self::ProtonBridge => proton_bridge_runs_its_cli(words),
+            Self::DockerCredential => runs_subcommand(words, &[&["get"]]),
             _ => return None,
         })
     }
+}
+
+/// What the shell may do to one word beyond giving it a value ([`Resolver::argument_lines`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WordShape {
+    /// The shell splits its value into words: it holds a variable or a substitution outside
+    /// double quotes, `"$@"`, an expansion the guard does not emulate (`"${A[@]}"`, which is
+    /// one word per element even in quotes), or text the guard cannot know.
+    splits: bool,
+    /// It holds a brace expansion, which the shell writes as one word per alternative.
+    spreads: bool,
+}
+
+impl WordShape {
+    fn of(word: &Word) -> Self {
+        let mut shape = Self {
+            splits: false,
+            spreads: false,
+        };
+        for piece in word {
+            match piece {
+                Piece::Lit { text, quoted } => {
+                    shape.splits |= text.contains(UNKNOWN);
+                    shape.spreads |= !quoted && text.contains('{');
+                }
+                Piece::Param { name, op, quoted } => {
+                    shape.splits |= !quoted || name == "@" || matches!(op, lex::ParamOp::Opaque);
+                }
+                Piece::Subst { quoted, .. } => shape.splits |= !quoted,
+                Piece::Unknown => shape.splits = true,
+            }
+        }
+        shape
+    }
+}
+
+/// The ways one word, read as `readings`, may reach the program: each a run of words, each
+/// word every reading it may have ([`Resolver::argument_lines`]). A word that neither splits
+/// nor spreads, or that splits into one field whatever its value, stays one word with every
+/// reading, as it was read before the shell's splitting was followed. `None` when the word
+/// splits and `separators` cannot be known, or it has more than [`expand::MAX_TEMPLATES`]
+/// ways.
+fn word_variants(
+    readings: &[String],
+    shape: WordShape,
+    separators: Option<&[String]>,
+) -> Option<Vec<Vec<Vec<String>>>> {
+    // Each form is a run of words with one reading each.
+    let mut forms: Vec<Vec<String>> = Vec::new();
+    if shape.splits {
+        for reading in readings {
+            for set in separators? {
+                let mut form = Vec::new();
+                for field in reading
+                    .split(|c: char| set.contains(c))
+                    .filter(|f| !f.is_empty())
+                {
+                    form.push(field.to_string());
+                    // A value that cannot be known may be several words; every subcommand
+                    // the readers look for is at most two.
+                    if field.contains(UNKNOWN) {
+                        form.push(UNKNOWN.to_string());
+                    }
+                }
+                if !forms.contains(&form) {
+                    forms.push(form);
+                }
+            }
+        }
+    } else {
+        forms = readings.iter().map(|r| vec![r.clone()]).collect();
+    }
+    let mut variants: Vec<Vec<Vec<String>>> = Vec::new();
+    if forms.iter().all(|form| form.len() == 1) {
+        let mut word: Vec<String> = Vec::new();
+        for mut form in forms {
+            let reading = form.remove(0);
+            if !word.contains(&reading) {
+                word.push(reading);
+            }
+        }
+        variants.push(vec![word]);
+    } else {
+        for form in forms {
+            variants.push(form.into_iter().map(|w| vec![w]).collect());
+        }
+    }
+    if shape.spreads && readings.len() > 1 {
+        variants.push(readings.iter().map(|r| vec![r.clone()]).collect());
+    }
+    (variants.len() <= expand::MAX_TEMPLATES).then_some(variants)
 }
 
 /// Whether a word of the command line is exactly `--help`, which every account tool above
@@ -4856,13 +5049,20 @@ fn asks_for_help(words: &[Vec<String>]) -> bool {
 /// would (`gcloud auth "$(…)"`); anywhere else it is an option's value or an argument
 /// (`gcloud compute ssh "$HOST"`).
 fn runs_subcommand(words: &[Vec<String>], path: &[&[&str]]) -> bool {
+    subcommand_end(words, path).is_some()
+}
+
+/// Where the subcommand `path` ends in `words`, as [`runs_subcommand`] reads it: the index of
+/// the word after its last step, or `None` when the words do not run it.
+fn subcommand_end(words: &[Vec<String>], path: &[&[&str]]) -> Option<usize> {
+    if path.is_empty() {
+        return Some(0);
+    }
     let mut step = 0;
     let mut first_word = true;
     let mut after_step = false;
-    for readings in words {
-        let Some(wanted) = path.get(step) else {
-            break;
-        };
+    for (index, readings) in words.iter().enumerate() {
+        let wanted = path[step];
         if !readings.is_empty() && readings.iter().all(|r| r.starts_with('-')) {
             continue;
         }
@@ -4870,13 +5070,68 @@ fn runs_subcommand(words: &[Vec<String>], path: &[&[&str]]) -> bool {
         let unknown = readings.iter().any(|r| r.contains(UNKNOWN));
         if named || (unknown && (first_word || after_step)) {
             step += 1;
+            if step == path.len() {
+                return Some(index + 1);
+            }
             after_step = true;
         } else {
             after_step = false;
         }
         first_word = false;
     }
-    step >= path.len()
+    None
+}
+
+/// Whether `aws configure get` prints a secret: the setting it reads (the first word after
+/// `get` that is neither an option nor the value of one) is the secret key, the session
+/// token or any other setting whose last dotted part names a secret, a password or a token
+/// (`aws_secret_access_key`, `profile.demo.aws_session_token`), or cannot be known. The key
+/// ID, the region and a file's path (`web_identity_token_file`) stay allowed.
+fn aws_configure_get_prints_a_secret(words: &[Vec<String>]) -> bool {
+    // The AWS CLI's global options that take a value.
+    const TAKES_VALUE: &[&str] = &[
+        "--profile",
+        "--region",
+        "--output",
+        "--endpoint-url",
+        "--query",
+        "--color",
+        "--ca-bundle",
+        "--cli-read-timeout",
+        "--cli-connect-timeout",
+        "--cli-binary-format",
+    ];
+    let Some(end) = subcommand_end(words, &[&["configure"], &["get"]]) else {
+        return false;
+    };
+    let mut skip_next = false;
+    for readings in &words[end..] {
+        if std::mem::take(&mut skip_next) {
+            continue;
+        }
+        if !readings.is_empty() && readings.iter().all(|r| r.starts_with('-')) {
+            skip_next = readings.iter().any(|r| TAKES_VALUE.contains(&r.as_str()));
+            continue;
+        }
+        return readings
+            .iter()
+            .any(|setting| aws_setting_is_secret(setting));
+    }
+    false
+}
+
+/// Whether an AWS CLI setting's name (`aws_secret_access_key`, `profile.demo.region`) names
+/// a secret, a password or a token, or cannot be known.
+fn aws_setting_is_secret(setting: &str) -> bool {
+    if setting.contains(UNKNOWN) {
+        return true;
+    }
+    let last = setting
+        .rsplit('.')
+        .next()
+        .unwrap_or(setting)
+        .to_ascii_lowercase();
+    last.contains("secret") || last.contains("password") || last.ends_with("token")
 }
 
 /// Whether `gh auth status` shows the token: `--show-token` (or `--show-token=` a true value,
@@ -5714,7 +5969,7 @@ fn word_text(word: &Word) -> String {
         .map(|piece| match piece {
             Piece::Lit { text, .. } => text.clone(),
             Piece::Param { name, .. } => format!("${name}"),
-            Piece::Subst { source } => format!("$({source})"),
+            Piece::Subst { source, .. } => format!("$({source})"),
             Piece::Unknown => UNKNOWN.to_string(),
         })
         .collect()

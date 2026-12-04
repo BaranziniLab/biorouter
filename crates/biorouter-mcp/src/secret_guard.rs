@@ -1060,8 +1060,9 @@ impl DeniedAccess {
             ),
             resolve::Reason::TooComplex => format!(
                 "The command is blocked: the secret guard could not verify which files {target} \
-                 reads, because the command nests shells too deeply or names more links than it \
-                 can follow. Split it into simpler commands."
+                 reads, because the command nests shells too deeply, names more links than it \
+                 can follow, or has more ways to split its words than it can read. Split it \
+                 into simpler commands, and quote variables that hold one value."
             ),
             resolve::Reason::BrowserKeyHelper
             | resolve::Reason::CopilotEngine
@@ -1098,11 +1099,14 @@ impl DeniedAccess {
             resolve::Reason::AccountToken => format!(
                 "The command is blocked: {target} prints the token, keys or password of an \
                  account the person signed in to with a command line tool (the Google Cloud, \
-                 AWS, Azure, GitHub or Box command line, or Proton Mail Bridge's), and what it \
-                 prints would reach the model and the chat's record. Use the tool's own commands, \
-                 which use the sign-in without showing it (`gcloud storage ls`, `aws s3 ls`, \
-                 `gh api`). If the task needs the token itself, ask the person to provide it or \
-                 to run the command themselves."
+                 AWS, Azure, GitHub or Box command line, Proton Mail Bridge's, or a Docker \
+                 credential helper), and what it prints would reach the model and the chat's \
+                 record. A word the guard cannot know (a variable it cannot see, or a command's \
+                 output, without quotes) counts as one that could make it do so. Use the tool's \
+                 own commands, which use the sign-in without showing it (`gcloud storage ls`, \
+                 `aws s3 ls`, `gh api`), and quote a variable that is only a value. If the task \
+                 needs the token itself, ask the person to provide it or to run the command \
+                 themselves."
             ),
             resolve::Reason::ReviewLink => format!(
                 "The call is blocked: it names a private reviewer or embargo link ({target}), a \
