@@ -3020,6 +3020,11 @@ pub(crate) mod h1_fixtures {
                 "aws configure get after a word it cannot know",
                 "aws configure \"$FLAG\" get aws_secret_access_key".into(),
             ),
+            // Without quotes the part it cannot see may hold a blank and the subcommand.
+            (
+                "gcloud with an option value it cannot know, without quotes",
+                "gcloud --project=$PROJECT".into(),
+            ),
             // Each value a variable may hold is read on its own: here an option or a word.
             (
                 "gcloud with a variable that is an option on one branch",
