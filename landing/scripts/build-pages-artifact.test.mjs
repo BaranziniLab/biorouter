@@ -28,6 +28,9 @@ const NOT_THE_WEBSITE = [
   'catalog/extensions.json', 'catalog/skills.json', 'docs/superpowers/specs/spec.md',
   'withdrawn-cards/card.html', 'assets/og/og-card.html', 'assets/landing-site-content.md',
   '.gitignore', 'assets/.DS_Store',
+  // One per rule that the folder rules above would otherwise cover: a name, an extension
+  // and node_modules, each outside an excluded folder.
+  'CLAUDE.md', 'AGENTS.md', 'assets/helper.mjs', 'art/build.sh', 'art/node_modules/pkg/index.js',
 ];
 
 /** The site's files linked into a temporary landing/, plus files that are not the website. */
@@ -112,6 +115,16 @@ test('the contract: what a deploy may never go without', () => {
   assert.deepEqual(WHEN_PRESENT, ['provider-catalogs/baseten.json']);
   assert.deepEqual(GENERATED, ['sitemap.xml']);
   for (const rel of NOT_THE_WEBSITE) assert.ok(excludedReason(rel), `${rel} is not excluded`);
+  // Each rule on its own, so removing one is caught even where another would also exclude the file.
+  assert.equal(excludedReason('CLAUDE.md'), 'CLAUDE.md is never published');
+  assert.equal(excludedReason('art/AGENTS.md'), 'AGENTS.md is never published');
+  assert.equal(excludedReason('assets/helper.mjs'), '.mjs files are never published');
+  assert.equal(excludedReason('art/build.sh'), '.sh files are never published');
+  assert.equal(excludedReason('assets/notes.md'), '.md files are never published');
+  assert.equal(excludedReason('art/node_modules/pkg/index.js'), 'nothing under node_modules/ is published');
+  assert.equal(excludedReason('assets/og/og-card.html'), 'assets/og/og-card.html is a working file, not a page');
+  assert.equal(excludedReason('catalog/jobs.json'), 'nothing under catalog/ is published');
+  assert.equal(excludedReason('art/hub.js'), null);
 });
 
 // ── An excluded file that slips onto the list ────────────────────────────────
@@ -311,6 +324,56 @@ test('a script that writes an image of a file kept off the list fails', () => {
   try {
     f.edit('art/hub.js', (js) => `${js}\nvar img = '<img src="icon-new.svg" alt="">';\n`);
     assertProblem(f.list(), 'art/hub.js names icon-new.svg', 'not a file of the site');
+  } finally {
+    f.done();
+  }
+});
+
+test('a page whose srcset names an unlisted image fails', () => {
+  const f = fixture();
+  try {
+    f.edit('about.html', (html) => replaceOnce(html, '</body>', '<img src="icon.png" srcset="icon.png 1x, art/team-2x.png 2x" alt="">\n</body>'));
+    assertProblem(f.list(), 'about.html names art/team-2x.png', 'not a file of the site');
+  } finally {
+    f.done();
+  }
+});
+
+test('a video poster nobody put on the list fails', () => {
+  const f = fixture();
+  try {
+    f.edit('index.html', (html) => replaceOnce(html, '</body>', '<video poster="assets/videos/posters/new.jpg"></video>\n</body>'));
+    assertProblem(f.list(), 'index.html names assets/videos/posters/new.jpg', 'not a file of the site');
+  } finally {
+    f.done();
+  }
+});
+
+test('a page whose inline style loads a missing image fails', () => {
+  const f = fixture();
+  try {
+    f.edit('faq.html', (html) => replaceOnce(html, '</body>', '<div style="background:url(art/wave.svg)"></div>\n</body>'));
+    assertProblem(f.list(), 'faq.html names art/wave.svg', 'not a file of the site');
+  } finally {
+    f.done();
+  }
+});
+
+test('a stylesheet that imports a file kept off the site fails', () => {
+  const f = fixture();
+  try {
+    f.edit('site.css', (css) => `@import "shared.css";\n${css}`);
+    assertProblem(f.list(), 'site.css names shared.css', 'not published');
+  } finally {
+    f.done();
+  }
+});
+
+test('a script that fetches an excluded file with a template string fails', () => {
+  const f = fixture();
+  try {
+    f.edit('baam.js', (js) => js + '\nfetch(`catalog/skills.json`);\n');
+    assertProblem(f.list(), 'baam.js names catalog/skills.json', 'nothing under catalog/');
   } finally {
     f.done();
   }

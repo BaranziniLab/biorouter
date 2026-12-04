@@ -153,8 +153,11 @@ export function walk(root, rel = '') {
 
 const ORIGIN_URL = new RegExp(`${SITE.replace(/[.]/g, '\\.')}/([^"'\\s<>()\\\\]*)`, 'g');
 const ATTRIBUTE = /\b(?:src|href|poster)\s*=\s*["']([^"'\\]*)["']/gi;
+// A srcset lists candidates, each a URL and an optional width or density.
+const SRCSET = /\b(?:srcset|imagesrcset)\s*=\s*["']([^"']*)["']/gi;
 const CSS_URL = /url\(\s*["']?([^"')]+)["']?\s*\)/gi;
-const FETCH = /\bfetch\(\s*["']([^"']+)["']/g;
+const CSS_IMPORT = /@import\s+["']([^"']+)["']/gi;
+const FETCH = /\bfetch\(\s*["'`]([^"'`]+)["'`]/g;
 
 const textKind = (rel) => {
   if (rel.endsWith('.html')) return 'html';
@@ -187,9 +190,17 @@ export function references(rel, text) {
   for (const match of text.matchAll(ORIGIN_URL)) add(`/${match[1]}`, '');
   if (kind === 'html' || kind === 'js') {
     for (const match of text.matchAll(ATTRIBUTE)) add(match[1], '');
+    for (const match of text.matchAll(SRCSET)) {
+      for (const candidate of match[1].split(',')) add(candidate.trim().split(/\s+/)[0], '');
+    }
   }
   if (kind === 'js') for (const match of text.matchAll(FETCH)) add(match[1], '');
-  if (kind === 'css') for (const match of text.matchAll(CSS_URL)) add(match[1], posix.dirname(rel));
+  // A page's inline styles resolve against the page; a stylesheet's against its own folder.
+  if (kind === 'html' || kind === 'css') {
+    const base = kind === 'css' ? posix.dirname(rel) : '';
+    for (const match of text.matchAll(CSS_URL)) add(match[1], base);
+    for (const match of text.matchAll(CSS_IMPORT)) add(match[1], base);
+  }
   return found;
 }
 
