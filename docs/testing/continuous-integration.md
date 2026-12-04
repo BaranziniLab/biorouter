@@ -115,7 +115,7 @@ change to Rust and runs everything:
 | `landing/scripts/fixtures/baseten-catalog.json` | the live catalog tests (`providers/live_catalog.rs`, `tests/baseten_live_catalog.rs`) |
 | `landing/scripts/build-provider-catalog.mjs` | a test in `providers/live_catalog.rs` that reads its bounds |
 | `landing/marketplace-search.js` | `tests/catalog_search_mirrors.rs`, which reads its thresholds |
-| `docs/website/**/*.md` (today only `docs/website/README.md`) | two lib tests that walk every `.md` file under `docs/`: `every_link_to_a_serve_decision_names_a_heading_that_exists` in `crates/biorouter-server/src/routes/reply.rs`, and `no_living_doc_names_a_removed_coding_agent_timeout_constant` in `crates/biorouter/src/providers/coding_agent/mod.rs` |
+| `docs/website/**/*.md` (every Markdown file under `docs/website/`, such as `README.md`) | two lib tests that walk every `.md` file under `docs/`: `every_link_to_a_serve_decision_names_a_heading_that_exists` in `crates/biorouter-server/src/routes/reply.rs`, and `no_living_doc_names_a_removed_coding_agent_timeout_constant` in `crates/biorouter/src/providers/coding_agent/mod.rs` |
 
 The pages themselves (`docs/website/pages/*.html`, `docs/website/shell.html`) and the rest of
 `landing/` stay website only: no Rust code reads them.
