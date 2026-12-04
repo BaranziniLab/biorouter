@@ -389,6 +389,10 @@ pub struct WebDocumentsServer {
 /// a write it made would skip the approval the app asks for.
 pub const STANDALONE_DOCUMENT_REFUSAL: &str = "Document files are opened only through Biorouter's folder access, and this standalone server has none.";
 
+/// What `extract_images` answers when the cache is the shared temporary
+/// fallback rather than Biorouter's own cache folder.
+pub const NO_OWN_CACHE_IMAGE_REFUSAL: &str = "Images are saved only into Biorouter's own cache folder, and Biorouter could not find one on this computer.";
+
 fn extract_authorized_document(
     meta: &Meta,
     tool: DocumentTool,
@@ -949,6 +953,13 @@ impl WebDocumentsServer {
             })
             .await
             .map(CallToolResult::success);
+        }
+        // J-P02: images are written only into Biorouter's own cache. The
+        // shared temporary fallback has a fixed name another account could
+        // create first, so extraction is refused there rather than writing
+        // into a folder Biorouter does not own.
+        if !self.cache_is_own {
+            return Err(crate::file_access::file_error(NO_OWN_CACHE_IMAGE_REFUSAL));
         }
 
         let path = &params.path;
