@@ -45,7 +45,9 @@ pub enum MarketplaceError {
     ExtensionUnavailableForCaller { id: String },
     #[error("skill `{id}` is not in the trusted marketplace registry")]
     UnknownSkill { id: String },
-    /// The row's `min_biorouter` is above this build. The words are the ones
+    /// The catalog floor declared for the row (`extensions.<id>.min_biorouter`
+    /// in the declarations channel, `crate::marketplace_declarations`) is above
+    /// this build. The words are the ones
     /// `extension_install::brxt::check_host_version` gives for the manifest's own
     /// floor after a download, so a person reads one refusal whichever check
     /// stops the install; this one stops it before anything is downloaded.
@@ -80,11 +82,6 @@ pub struct MarketplaceExtensionDescriptor {
     pub license: String,
     pub privacy: ProviderTier,
     pub affiliation: ExtensionAffiliation,
-    /// The row's `min_biorouter` (OP-P0-07): the oldest Biorouter its release
-    /// runs on. It lives in the descriptor so an approval that compares whole
-    /// descriptors (`ensure_descriptor_unchanged`) sees a floor that changed
-    /// between the card and the click as a changed entry.
-    pub min_biorouter: Option<semver::Version>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +102,11 @@ pub struct MarketplaceSkillDescriptor {
 pub struct MarketplaceCatalog {
     extensions: BTreeMap<String, MarketplaceExtensionDescriptor>,
     skills: BTreeMap<String, MarketplaceSkillDescriptor>,
+    /// Declarations a test pins to this catalog in place of the loaded ones.
+    /// Outside tests every floor comes from the declarations channel's loaded
+    /// document (`crate::marketplace_declarations::min_biorouter`).
+    #[cfg(test)]
+    declarations: Option<std::sync::Arc<crate::marketplace_declarations::Declarations>>,
 }
 
 impl MarketplaceCatalog {
@@ -207,40 +209,33 @@ impl MarketplaceCatalog {
     }
 
     /// Resolve a row to install it: the caller may see it, and this build is at
-    /// or above the row's `min_biorouter`.
+    /// or above the row's catalog floor.
+    ///
+    /// The floor (OP-P0-07) is read from the declarations channel each time a
+    /// row is resolved here, never carried in the descriptor: registry v2 is
+    /// parsed strictly, so a floor in `registry.json` would make every released
+    /// app reject the live registry. It is checked before any download, with
+    /// the words the manifest check (`check_host_version`, which stays
+    /// authoritative) gives once a bundle has been fetched. Because an install
+    /// resolves its row again after the person approves it, a floor that
+    /// appears between the card and the click still refuses the install.
     pub fn resolve_extension_for_install(
         &self,
         id: &str,
         caller: ProviderTier,
     ) -> Result<&MarketplaceExtensionDescriptor, MarketplaceError> {
         let entry = self.resolve_extension_entry(id, caller)?;
-        // The catalog's floor (OP-P0-07) is checked here, before any download:
-        // an install that cannot run on this build is refused with the words the
-        // manifest check would give once the bundle had been fetched.
-        if let Some(floor) = &entry.min_biorouter {
-            let running = running_biorouter_version();
-            if running.cmp_precedence(floor).is_lt() {
-                return Err(MarketplaceError::RequiresNewerBiorouter {
-                    floor: floor.clone(),
-                    running,
-                });
-            }
-        }
+        validate_floor(self.extension_floor(&entry.registry_id))?;
         Ok(entry)
     }
 
     /// Resolve a row to remove what it installed. Removal never downloads, so a
-    /// row whose `min_biorouter` is above this build still names its extension:
+    /// row whose catalog floor is above this build still names its extension:
     /// a person can uninstall what an older catalog let them install. The
     /// caller check is the install's, so a private row stays hidden from a
-    /// public caller here too.
-    ///
-    /// ⚠ A door that removes must call this one, never the install resolver:
-    /// the agent's uninstall preflight (`preflight_marketplace_deletions`) still
-    /// resolved through the install resolver when this was written, so a floor
-    /// raised above a running build would have blocked the uninstall. The
-    /// handoff for that file is recorded in the platform campaign's handoff
-    /// folder (`lane-594-removal-resolver`).
+    /// public caller here too. Every door that removes resolves through this
+    /// one, the agent's uninstall preflight (`preflight_marketplace_deletions`)
+    /// included.
     pub fn resolve_extension_for_removal(
         &self,
         id: &str,
@@ -283,11 +278,26 @@ impl MarketplaceCatalog {
         Ok(entry)
     }
 
-    /// The `min_biorouter` a row declares, when it declares one.
-    pub fn extension_floor(&self, id: &str) -> Option<&semver::Version> {
-        self.extensions
-            .get(id)
-            .and_then(|entry| entry.min_biorouter.as_ref())
+    /// The catalog floor declared for a registry id
+    /// (`extensions.<id>.min_biorouter` in the declarations channel), when one
+    /// is declared.
+    pub fn extension_floor(&self, id: &str) -> Option<semver::Version> {
+        #[cfg(test)]
+        if let Some(declarations) = &self.declarations {
+            return declarations.min_biorouter(id).cloned();
+        }
+        crate::marketplace_declarations::min_biorouter(id)
+    }
+
+    /// Pin `declarations` to this catalog in place of the loaded ones, so a
+    /// test reads a floor it chose rather than the process's loaded document.
+    #[cfg(test)]
+    pub(crate) fn with_declarations(
+        mut self,
+        declarations: crate::marketplace_declarations::Declarations,
+    ) -> Self {
+        self.declarations = Some(std::sync::Arc::new(declarations));
+        self
     }
 
     pub(crate) fn matches_extension_receipt(&self, recorded: &str, registry_id: &str) -> bool {
@@ -363,9 +373,6 @@ struct RawExtension {
     privacy: ProviderTier,
     extension_name: Option<String>,
     affiliation: Option<Vec<String>>,
-    /// The oldest Biorouter the row's release runs on (semver, no leading `v`).
-    #[serde(default)]
-    min_biorouter: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -408,7 +415,12 @@ impl RawRegistry {
             }
         }
 
-        Ok(MarketplaceCatalog { extensions, skills })
+        Ok(MarketplaceCatalog {
+            extensions,
+            skills,
+            #[cfg(test)]
+            declarations: None,
+        })
     }
 
     fn validate_metadata(&self) -> Result<(), MarketplaceError> {
@@ -428,23 +440,19 @@ impl RawRegistry {
     }
 }
 
-/// A row's `min_biorouter`: a plain semver version, or the registry is invalid.
-///
-/// Strict on purpose: `v1.95.0` or `1.95` is a typo in the catalog, and reading
-/// it loosely would either refuse every install or none.
-fn validate_floor(
-    extension_id: &str,
-    floor: Option<String>,
-) -> Result<Option<semver::Version>, MarketplaceError> {
+/// Refuse an install whose catalog floor is above this build. The floor is
+/// already a plain semver version: the declarations reader drops a row whose
+/// `min_biorouter` is anything else (the shared case table,
+/// `landing/scripts/lib/declarations-cases.json`).
+fn validate_floor(floor: Option<semver::Version>) -> Result<(), MarketplaceError> {
     let Some(floor) = floor else {
-        return Ok(None);
+        return Ok(());
     };
-    match semver::Version::parse(&floor) {
-        Ok(version) if version.to_string() == floor => Ok(Some(version)),
-        _ => invalid(format!(
-            "extension `{extension_id}` has a min_biorouter that is not a version such as 1.95.0"
-        )),
+    let running = running_biorouter_version();
+    if running.cmp_precedence(&floor).is_lt() {
+        return Err(MarketplaceError::RequiresNewerBiorouter { floor, running });
     }
+    Ok(())
 }
 
 /// This build's version, the one `check_host_version` compares a manifest with.
@@ -477,7 +485,6 @@ fn validate_extension(
     validate_text(&raw.description, "extension description")?;
     validate_text(&raw.license, "extension license")?;
     validate_text_list(&raw.tags, "extension tags")?;
-    let min_biorouter = validate_floor(&raw.id, raw.min_biorouter)?;
     validate_https_url(&raw.github, None)?;
     if !raw.filename.ends_with(".brxt") {
         return invalid(format!(
@@ -533,7 +540,6 @@ fn validate_extension(
         license: raw.license,
         privacy,
         affiliation,
-        min_biorouter,
     })
 }
 
@@ -1177,82 +1183,6 @@ mod tests {
                 .extension_floor("example-notes")
                 .map(|floor| floor.to_string()),
             Some("99.0.0".to_owned())
-        );
-    }
-
-    /// The fixture registry with `min_biorouter` set on its public row.
-    fn registry_with_floor(floor: serde_json::Value) -> Vec<u8> {
-        let mut value: serde_json::Value = serde_json::from_slice(&registry("public")).unwrap();
-        value["extensions"][0]["min_biorouter"] = floor;
-        serde_json::to_vec(&value).unwrap()
-    }
-
-    /// The registry ids of the rows that carry a `min_biorouter` while the
-    /// agent's uninstall door (`preflight_marketplace_deletions`, whose file's
-    /// source is `manager_source`) has no call to the removal resolver. Such a
-    /// door resolves rows through the install resolver, which refuses a row
-    /// above the running build, so a floor on a published row would stop a
-    /// person on an older build from uninstalling it.
-    fn floored_rows_the_uninstall_door_would_block(
-        catalog: &MarketplaceCatalog,
-        manager_source: &str,
-    ) -> Vec<String> {
-        let removal_door_wired = manager_source.lines().any(|line| {
-            line.split("//")
-                .next()
-                .unwrap_or_default()
-                .contains(".resolve_extension_for_removal(")
-        });
-        if removal_door_wired {
-            return Vec::new();
-        }
-        catalog
-            .extensions
-            .values()
-            .filter(|entry| entry.min_biorouter.is_some())
-            .map(|entry| entry.registry_id.clone())
-            .collect()
-    }
-
-    #[test]
-    fn the_floor_gate_holds_a_floored_row_until_the_uninstall_door_resolves_for_removal() {
-        let floored = MarketplaceCatalog::from_bytes(&registry_with_floor(json!("0.1.0"))).unwrap();
-        let plain = MarketplaceCatalog::from_bytes(&registry("public")).unwrap();
-        let unwired = "let entry = catalog.resolve_extension_for_install(id, caller);";
-        let commented =
-            "// a door that removes calls catalog.resolve_extension_for_removal(id, caller)";
-        let wired = "Removal => catalog.resolve_extension_for_removal(id, caller),";
-        assert_eq!(
-            floored_rows_the_uninstall_door_would_block(&floored, unwired),
-            vec!["public-agent".to_owned()]
-        );
-        assert_eq!(
-            floored_rows_the_uninstall_door_would_block(&floored, commented),
-            vec!["public-agent".to_owned()]
-        );
-        assert!(floored_rows_the_uninstall_door_would_block(&floored, wired).is_empty());
-        assert!(floored_rows_the_uninstall_door_would_block(&plain, unwired).is_empty());
-    }
-
-    /// The gate on the registry this build ships (`landing/registry.json`). It
-    /// fails while a row there carries `min_biorouter` and the agent's
-    /// uninstall door still resolves rows through the install resolver, and
-    /// it lets floors through by itself once that door calls
-    /// `resolve_extension_for_removal`.
-    #[test]
-    fn no_shipped_row_carries_a_floor_before_the_uninstall_door_can_remove_it() {
-        let shipped = MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).unwrap();
-        let blocked = floored_rows_the_uninstall_door_would_block(
-            &shipped,
-            include_str!("agents/extension_manager_extension.rs"),
-        );
-        assert!(
-            blocked.is_empty(),
-            "landing/registry.json gives {blocked:?} a min_biorouter, but \
-             preflight_marketplace_deletions (agents/extension_manager_extension.rs) still \
-             resolves rows through the install resolver, which refuses a row above the running \
-             build: a person on an older build could not uninstall it. Move that door to \
-             resolve_extension_for_removal first, then publish the floor."
         );
     }
 

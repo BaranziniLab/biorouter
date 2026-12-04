@@ -657,6 +657,23 @@ fn resolve_marketplace_extension(
         })
 }
 
+/// Resolve a row to remove what it installed. Removal downloads nothing, so the
+/// catalog floor does not apply and a person can uninstall what an older
+/// catalog let them install; the caller check does, so a private row stays
+/// refused to a public caller.
+fn resolve_marketplace_extension_for_removal(
+    catalog: &crate::marketplace::MarketplaceCatalog,
+    registry_id: &str,
+    caller: crate::privacy::ProviderTier,
+) -> Result<crate::marketplace::MarketplaceExtensionDescriptor, ExtensionManagerToolError> {
+    catalog
+        .resolve_extension_for_removal(registry_id, caller)
+        .cloned()
+        .map_err(|error| ExtensionManagerToolError::OperationFailed {
+            message: error.to_string(),
+        })
+}
+
 fn ensure_descriptor_unchanged(
     approved: &crate::marketplace::MarketplaceExtensionDescriptor,
     current: &crate::marketplace::MarketplaceExtensionDescriptor,
@@ -698,14 +715,22 @@ async fn preflight_marketplace_deletions(
         .map_err(|error| ExtensionManagerToolError::OperationFailed {
             message: error.to_string(),
         })?;
+    preflight_marketplace_deletions_in(&loaded.catalog, registry_ids, caller)
+}
+
+/// The deletion preflight against one catalog. Each row resolves for removal,
+/// never for install: a catalog floor above this build must not stop a person
+/// uninstalling what an older catalog let them install.
+fn preflight_marketplace_deletions_in(
+    catalog: &crate::marketplace::MarketplaceCatalog,
+    registry_ids: &[String],
+    caller: crate::privacy::ProviderTier,
+) -> Result<Vec<ValidatedMarketplaceDeletion>, ExtensionManagerToolError> {
     let mut plans = Vec::with_capacity(registry_ids.len());
     for registry_id in registry_ids {
-        let descriptor = resolve_marketplace_extension(&loaded.catalog, registry_id, caller)?;
-        let matches_registry_id = |recorded: &str| {
-            loaded
-                .catalog
-                .matches_extension_receipt(recorded, &descriptor.registry_id)
-        };
+        let descriptor = resolve_marketplace_extension_for_removal(catalog, registry_id, caller)?;
+        let matches_registry_id =
+            |recorded: &str| catalog.matches_extension_receipt(recorded, &descriptor.registry_id);
         let package = validated_marketplace_package_at(
             &descriptor,
             crate::privacy::provenance::marketplace_installs_matching(matches_registry_id),
