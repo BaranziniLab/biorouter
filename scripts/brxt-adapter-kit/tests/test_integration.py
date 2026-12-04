@@ -82,7 +82,8 @@ class RealUvPath(unittest.TestCase):
 
     def battery(self, install_dir: Path, label: str):
         log = self.tmp / f"{label}.log"
-        # Kit 1.2.0 trusts no SSL_CERT_FILE and refuses loopback; the hook is the test's way in.
+        # Kit 1.2.0 trusts no SSL_CERT_FILE, refuses loopback and reads no hook; this start-up
+        # patch, which wraps the kit's safe_http as the child loads it, is the test's way in.
         hook = write_network_hook(self.tmp / f"{label}-hook", self.fleet.ca.ca_file)
         env = uv_env({**self.values, "PYTHONPATH": str(hook), "SAMPLE_LOG_LEVEL": "DEBUG"})
         found = stdio_probe.probe(

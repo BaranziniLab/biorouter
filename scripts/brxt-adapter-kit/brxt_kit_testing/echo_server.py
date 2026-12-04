@@ -10,8 +10,9 @@ certificate authority and one server certificate for ``localhost``, 127.0.0.1
 and ::1. Nothing is installed in any trust store; a test trusts the authority by
 passing an ``ssl.SSLContext`` in process, or, for a subprocess, by putting the
 directory ``write_network_hook`` returns on its ``PYTHONPATH``. Kit 1.2.0 reads
-no ``SSL_CERT_FILE`` and refuses loopback addresses unless told otherwise, so
-the hook is the one way a child adapter reaches these servers.
+no ``SSL_CERT_FILE`` and refuses loopback addresses unless told otherwise, and
+the runtime half reads no test hook, so the patch that function writes is the
+one way a child adapter reaches these servers.
 
 Behaviour, selected by query parameters so it works under any route:
 
@@ -404,30 +405,89 @@ class EchoFleet:
         self.stop()
 
 
-# The module a released kit never imports: safe_http reads it from sys.modules,
-# and only when a client is built with neither a network policy nor a
-# certificate context. The adapter contract test refuses its name in adapter code.
-NETWORK_HOOK_MODULE = "brxt_kit_test_network"
+_NETWORK_PATCH = '''"""Test only: written by the BRXT adapter kit's tests, never part of a bundle.
+
+It lets an adapter that a test starts as a child process reach the test's
+loopback echo servers. Nothing in the kit's runtime half reads it: it wraps the
+loader of the kit's safe_http module (brxt_kit.safe_http, or <package>._kit.safe_http
+in an adapter), and once that module has run, a SafeHttpClient built with
+neither a network policy nor a certificate context trusts the test's
+certificate authority and allows loopback. Everything else is unchanged.
+"""
+
+import importlib.abc
+import ssl
+import sys
+
+_CA_FILE = {ca_file!r}
+
+
+def _is_kit_safe_http(name):
+    return name == "brxt_kit.safe_http" or name.endswith("._kit.safe_http")
+
+
+def _patch(module):
+    original = module.SafeHttpClient.__init__
+
+    def __init__(self, targets, *, network=None, verify=None, **kwargs):
+        if network is None and verify is None:
+            verify = ssl.create_default_context(cafile=_CA_FILE)
+            network = module.NetworkPolicy(allow_loopback=True)
+        original(self, targets, network=network, verify=verify, **kwargs)
+
+    module.SafeHttpClient.__init__ = __init__
+
+
+class _Loader(importlib.abc.Loader):
+    def __init__(self, inner):
+        self._inner = inner
+
+    def create_module(self, spec):
+        return self._inner.create_module(spec)
+
+    def exec_module(self, module):
+        self._inner.exec_module(module)
+        _patch(module)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class _Finder(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path, target=None):
+        if not _is_kit_safe_http(name):
+            return None
+        for finder in sys.meta_path:
+            if finder is self:
+                continue
+            find = getattr(finder, "find_spec", None)
+            spec = find(name, path, target) if find is not None else None
+            if spec is not None:
+                if spec.loader is not None:
+                    spec.loader = _Loader(spec.loader)
+                return spec
+        return None
+
+
+sys.meta_path.insert(0, _Finder())
+'''
 
 
 def write_network_hook(directory: Path, ca_file: Path) -> Path:
-    """Write a ``sitecustomize`` that lets a child adapter reach the echo servers.
+    """Write a start-up patch that lets a child adapter reach the echo servers.
 
-    Put the returned directory first on the child's ``PYTHONPATH``. The child
-    then trusts ``ca_file`` and allows loopback addresses; nothing else changes.
+    Put the returned directory first on the child's ``PYTHONPATH``. Python loads
+    the patch at start-up (it is written as the site customisation module), and
+    the patch changes the default of the kit's ``SafeHttpClient`` in that child
+    only: trust ``ca_file`` and allow loopback addresses when the adapter passes
+    neither ``network`` nor ``verify``. The runtime half of the kit reads no hook
+    of any kind, so a module planted in a released adapter's process changes
+    nothing; this file lives in the testing half, which no bundle carries.
     """
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    text = (
-        '"""Test only: lets a kit adapter started by the kit\'s tests reach loopback echo servers."""\n'
-        "import sys\n"
-        "import types\n\n"
-        f"_hook = types.ModuleType({NETWORK_HOOK_MODULE!r})\n"
-        f"_hook.ca_file = {str(Path(ca_file).resolve())!r}\n"
-        "_hook.allow_loopback = True\n"
-        f"sys.modules[{NETWORK_HOOK_MODULE!r}] = _hook\n"
-    )
+    text = _NETWORK_PATCH.format(ca_file=str(Path(ca_file).resolve()))
     path = directory / "sitecustomize.py"
     path.write_text(text, encoding="utf-8")
     os.chmod(path, 0o600)

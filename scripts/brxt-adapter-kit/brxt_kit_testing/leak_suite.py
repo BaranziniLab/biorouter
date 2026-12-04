@@ -681,8 +681,8 @@ def run_over_stdio(
 ) -> LeakReport:
     """Run the battery against a real adapter subprocess whose spec already points at ``fleet``.
 
-    The child must reach the echo servers through the test network hook
-    (``echo_server.write_network_hook`` on its ``PYTHONPATH``).
+    The child must reach the echo servers through the start-up patch
+    ``echo_server.write_network_hook`` writes, put on its ``PYTHONPATH``.
     """
 
     import importlib

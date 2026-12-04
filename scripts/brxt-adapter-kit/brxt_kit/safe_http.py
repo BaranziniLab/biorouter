@@ -135,12 +135,6 @@ MAX_RETRY_AFTER_S = 10.0
 RETRY_STATUSES = frozenset({429, 503})
 DEFAULT_MAX_DOWNLOAD_BYTES = 50_000_000
 MAX_DOWNLOAD_BYTES = 500_000_000
-# A module a test puts in sys.modules (brxt_kit_testing.echo_server.write_network_hook
-# writes it as sitecustomize.py) so an adapter started as a child process trusts
-# the test's certificate authority and may reach loopback. It is read only when a
-# client is given neither ``network`` nor ``verify``, and an adapter's own code may
-# not name it (the contract test's FORBIDDEN pattern).
-TEST_NETWORK_HOOK = "brxt_kit_test_network"
 
 CREDENTIAL_SCHEMES: tuple[str, ...] = ("bearer", "basic", "header", "query")
 
@@ -1012,11 +1006,6 @@ class SafeHttpClient:
             raise SpecError("Certificate checks cannot be turned off.")
         if network is not None and not isinstance(network, NetworkPolicy):
             raise SpecError("network must be a NetworkPolicy.")
-        if network is None and verify is None:
-            hook = sys.modules.get(TEST_NETWORK_HOOK)
-            if hook is not None:
-                verify = ssl.create_default_context(cafile=str(getattr(hook, "ca_file")))
-                network = NetworkPolicy(allow_loopback=bool(getattr(hook, "allow_loopback", False)))
         self._targets: dict[str, Target] = {t.name: t for t in targets}
         self._user_agent = user_agent
         self._environ = environ

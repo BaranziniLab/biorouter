@@ -7,9 +7,10 @@ file is searched for every credential afterwards. The sunset and tombstone
 releases are rendered and started the same way.
 
 The child trusts the echo servers' certificate authority and reaches loopback
-only through the test network hook (brxt_kit_testing.echo_server.write_network_hook),
-a sitecustomize module on its PYTHONPATH. Kit 1.2.0 reads no SSL_CERT_FILE and
-refuses loopback addresses, so nothing in the environment can do that for it.
+only through the start-up patch brxt_kit_testing.echo_server.write_network_hook
+writes onto its PYTHONPATH, which wraps the kit's safe_http module as it loads.
+Kit 1.2.0 reads no SSL_CERT_FILE, refuses loopback addresses and reads no test
+hook, so nothing in the environment or in sys.modules can do that for it.
 """
 
 import os
