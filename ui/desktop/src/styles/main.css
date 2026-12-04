@@ -1798,6 +1798,28 @@
     user-select: none;
   }
 
+  /* Controls inside a conversation stay selectable. The rule above is for app
+     chrome: a drag across the sidebar, a tab strip or a menu must not select
+     its labels. A conversation holds buttons too (the head of an expandable
+     tool row, an artifact card with its title and path, the rows of the Chat
+     summary), and a range copy or a Cmd+A copy of the conversation must still
+     carry their text, so inside content they go back to `auto`, the value
+     they had before the chrome rule.
+
+     The transcript is `[data-preview-transcript]`, the box the live chat,
+     History (and a schedule's run) and a shared chat all render; the empty
+     chat's box carries it too but holds only the greeting and the composer,
+     which are chrome, so it is left out. The summary is `.br-summary__body`,
+     its scroll region in the rail and in the popover; the footer's actions
+     stay chrome. `styles/userSelect.test.ts` holds the hooks to the
+     components. */
+  [data-preview-transcript]:not(.biorouter-clean-conversation)
+    :where(button, [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option']),
+  .br-summary__body
+    :where(button, [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option']) {
+    user-select: auto;
+  }
+
   /* P5 / D-15 — focus is a SURFACE SHIFT, never a ring.
      An outline drawn around the control reads as an alarm on a surface whose
      whole thesis is calm, and because browsers treat text fields as always
