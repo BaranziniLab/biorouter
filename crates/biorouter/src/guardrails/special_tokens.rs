@@ -11,10 +11,16 @@
 //! text and the token is not.
 //!
 //! So the policy is chosen by where the text goes, never by what it says:
-//! [`SpecialTokenPolicy::for_provider`] names the local providers, and every
-//! other provider receives exactly the bytes it received before. A matched
-//! token is replaced with [`SPECIAL_TOKEN_REPLACEMENT`], which leaves a visible
-//! trace that something was there and cannot itself form a token.
+//! [`SpecialTokenPolicy::for_bound_provider`] asks the provider instance a chat
+//! is bound to where it resolved, and every provider it does not judge local
+//! receives exactly the bytes it received before. A matched token is replaced
+//! with [`SPECIAL_TOKEN_REPLACEMENT`], which leaves a visible trace that
+//! something was there and cannot itself form a token.
+//!
+//! ⚠ Nothing in the agent loop calls it yet. `Agent::integrate_tool_result`
+//! still runs the guard with no special-token step, so neutralisation is off
+//! for the parent model until the integration patch described in
+//! `docs/security/connector-tool-output.md` derives the policy there.
 //!
 //! ## Provenance
 //!
@@ -29,9 +35,13 @@
 //! catalog's Qwen models treat as special.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use once_cell::sync::Lazy;
 use regex::Regex;
+
+use crate::privacy::affiliation::runs_on_this_computer;
+use crate::providers::base::Provider;
 
 /// What a neutralised special token is replaced with.
 pub const SPECIAL_TOKEN_REPLACEMENT: &str = "[special token removed]";
@@ -48,14 +58,85 @@ pub enum SpecialTokenPolicy {
 }
 
 impl SpecialTokenPolicy {
-    /// The policy for a provider, by its registered name. Only the providers
-    /// that render a chat template locally neutralise.
-    pub fn for_provider(provider_name: &str) -> Self {
-        match provider_name.trim().to_ascii_lowercase().as_str() {
-            "ollama" | "llamacpp" => Self::NeutralizeForLocalModel,
-            _ => Self::Preserve,
+    /// The policy for the provider **instance** a chat is bound to.
+    ///
+    /// It neutralises when the language model may render its chat template
+    /// itself, and leaves the bytes alone for every other provider. Read off
+    /// the instance, as the privacy gates read tier and affiliation, because a
+    /// name proves nothing: a custom provider on the Ollama engine is named by
+    /// the person who added it. Each layer, from the one passed in down through
+    /// the decision-bound wrapper's language model, neutralises when any of
+    /// these holds:
+    ///
+    /// 1. it is a lead/worker composite, which names no inner provider and may
+    ///    switch sides between turns, so it fails closed;
+    /// 2. its affiliation says it runs on this computer (the sidecar, or an
+    ///    Ollama or llama.cpp server on a loopback host);
+    /// 3. the destination it reports is a loopback origin (a local
+    ///    OpenAI-compatible server under any name);
+    /// 4. its registered name, before a profile's `@alias`, is `ollama` or
+    ///    `llamacpp`, whose servers render the template wherever they run.
+    ///
+    /// A chain of wrappers deeper than [`MAX_UNWRAPPED_LAYERS`] fails closed.
+    /// Neutralising text for a hosted model costs a few replaced spellings;
+    /// preserving it for a local one can hand a stranger a control token.
+    pub fn for_bound_provider(provider: &dyn Provider) -> Self {
+        if may_render_its_own_template(provider) {
+            Self::NeutralizeForLocalModel
+        } else {
+            Self::Preserve
         }
     }
+}
+
+/// How many layers [`SpecialTokenPolicy::for_bound_provider`] reads before it
+/// stops and neutralises. The agent installs one decision-bound wrapper at
+/// most; the bound guards against a provider whose wrapped model never ends.
+const MAX_UNWRAPPED_LAYERS: usize = 8;
+
+/// Whether any layer of `provider` may render a chat template itself.
+fn may_render_its_own_template(provider: &dyn Provider) -> bool {
+    let mut unwrapped: Option<Arc<dyn Provider>> = None;
+    for _ in 0..MAX_UNWRAPPED_LAYERS {
+        let layer: &dyn Provider = unwrapped.as_deref().unwrap_or(provider);
+        if layer_may_render_its_own_template(layer) {
+            return true;
+        }
+        match layer.decision_bound_inner() {
+            Some(inner) => unwrapped = Some(inner),
+            None => return false,
+        }
+    }
+    true
+}
+
+/// One layer's own answer, without unwrapping. Each rung is described on
+/// [`SpecialTokenPolicy::for_bound_provider`].
+fn layer_may_render_its_own_template(layer: &dyn Provider) -> bool {
+    if layer.as_lead_worker().is_some() {
+        return true;
+    }
+    let affiliation = layer.affiliation();
+    if runs_on_this_computer(affiliation.as_ref()) {
+        return true;
+    }
+    if layer
+        .computer_use_destination()
+        .as_deref()
+        .is_some_and(crate::providers::is_loopback_host)
+    {
+        return true;
+    }
+    names_a_template_rendering_engine(layer.get_name())
+}
+
+/// `ollama` or `llamacpp`, before a profile selector's `@alias`, in any case.
+fn names_a_template_rendering_engine(name: &str) -> bool {
+    let registered = name.split('@').next().unwrap_or(name);
+    matches!(
+        registered.trim().to_ascii_lowercase().as_str(),
+        "ollama" | "llamacpp"
+    )
 }
 
 static SPECIAL_TOKEN: Lazy<Regex> = Lazy::new(|| {

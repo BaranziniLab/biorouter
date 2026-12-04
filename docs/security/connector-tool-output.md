@@ -1,7 +1,7 @@
 # Connector tool output
 
 > **What this is.** How a result from an account connector (mail, chat, a calendar, a shared document) is shown to a model: the untrusted-data frame, the labels the host supplies, and the checks run on each field before the model reads it.
-> **Status:** Current. The projection API, its checks and their tests are in place (OP-P0-04, December 2026). No production connector supplies a binding yet, so every result is still framed as a generic tool's, and the agent loop reaches the projection only once the integration patch named under "Where it runs" is applied.
+> **Status:** Current. The projection API, its checks and their tests are in place (OP-P0-04, December 2026). No production connector supplies a binding yet, so every result is still framed as a generic tool's, and the agent loop reaches the projection only once the integration patch named under "Where it runs" is applied. Until then special-token neutralisation is off for the parent model: nothing in the agent loop derives a policy other than `Preserve`.
 > **Audience:** developers working on connectors, the agent loop or the coding-agent bridge.
 
 An account connector returns text that a stranger wrote: the body of an email,
@@ -183,10 +183,48 @@ the control token itself. With `SpecialTokenPolicy::NeutralizeForLocalModel`
 those spellings (ChatML, Llama, Gemma, Mistral, DeepSeek, sentencepiece and
 the Qwen tool and reasoning tags) are replaced with
 `[special token removed]` (`guardrails/special_tokens.rs`).
-`SpecialTokenPolicy::for_provider` picks the policy by provider name:
-`ollama` and `llamacpp` neutralise, and every other provider receives the
-same bytes as before. A custom provider built on the Ollama engine is not
-covered by that name match.
+
+**It is off today.** The agent loop runs the guard with no special-token step,
+so the parent model receives every tool result's bytes unchanged. It turns on
+when the integration patch under "Where it runs" derives the policy in
+`Agent::integrate_tool_result`. The coding-agent bridge passes `Preserve`
+(`ProjectionPolicy::guard_only`), because its child runs on the vendor's
+hosted model.
+
+`SpecialTokenPolicy::for_bound_provider(provider)` picks the policy from the
+provider **instance** the chat is bound to, the way the privacy gates read
+tier and affiliation, because a name proves nothing: a custom provider on
+the Ollama engine is named by the person who added it. It reads the instance
+passed in and then, through `decision_bound_inner`, the language model under
+the decision-bound wrapper, and neutralises when any layer:
+
+1. is a lead/worker composite, which names no inner provider and may switch
+   sides between turns (fails closed);
+2. has an affiliation that says it runs on this computer: the bundled
+   llama.cpp sidecar, or an Ollama or llama.cpp server on a loopback host,
+   whatever the provider is called;
+3. reports a loopback destination, such as a local OpenAI-compatible server;
+4. is registered as `ollama` or `llamacpp` (before a profile's `@alias`),
+   whose servers render the template wherever they run.
+
+A chain of wrappers deeper than eight layers also neutralises. Every other
+provider receives the same bytes as before. Neutralising text bound for a
+hosted model costs a few replaced spellings; keeping it for a local one can
+hand a stranger a control token, so every unsure case neutralises.
+
+What it does not catch:
+
+- A self-hosted server on another machine under a custom name: a custom
+  provider on the Ollama engine, or an OpenAI-compatible server, at a LAN
+  address. Its affiliation is not local, its destination is not loopback,
+  and the provider interface exposes no engine to read.
+- A hosted service that renders a chat template from raw text itself.
+- Results already in the transcript when a chat switches to a local model.
+  The policy applies as each result is integrated, and stored results are not
+  rewritten.
+- A local decision model reading a chat whose language model is hosted. The
+  policy follows the chat's language model, and the decision-bound wrapper's
+  folded affiliation is local only when every model it folds is.
 
 ## Where it runs
 
@@ -209,8 +247,10 @@ structured content is validated wire data the child also reads, and no
 reviewed boundary yet separates it from the framed text.
 
 The agent loop change lives as a patch for the campaign's integrator
-(`plan/platform-b/handoff/op-p0-04-agent.patch` in the campaign folder),
-because `agent.rs` belongs to another lane.
+(`plan/platform-b/handoff/op-p0-04-agent.v2.patch` in the campaign folder),
+because `agent.rs` belongs to another lane. It calls the projection with no
+binding and the policy `SpecialTokenPolicy::for_bound_provider` derives from
+the chat's bound provider.
 
 ## Integrating a connector
 
@@ -232,7 +272,8 @@ because `agent.rs` belongs to another lane.
 - `cargo test -p biorouter --lib -- tool_output tool_errors guardrails`. The
   bound projection, as the two funnels reach it, is tested in
   `guardrails/connector_envelope_tests.rs`, inside the crate, because only the
-  crate may build a binding.
+  crate may build a binding. Which provider gets which special-token policy is
+  tested in `guardrails/special_tokens.rs`.
 - `cargo test -p biorouter --lib providers::coding_agent`
 - `cargo test -p biorouter --test connector_envelope`, which checks the public
   API without a binding.
