@@ -32,10 +32,12 @@ impl ShellSandbox for SeatbeltSandbox {
     }
 
     fn wrap(&self, policy: &SandboxPolicy, program: &str) -> Result<Wrapped, ShellSandboxError> {
-        // SandboxPolicy IS SeatbeltPolicy's two fields. Same constructor, same
-        // `wrap()`, same argv — this is what makes macOS byte-for-byte unchanged.
-        let p =
-            SeatbeltPolicy::new(policy.writable_roots.clone()).with_network(policy.allow_network);
+        // SandboxPolicy IS SeatbeltPolicy's fields. Same constructor, same
+        // `wrap()`, same argv, so macOS is byte-for-byte unchanged while no
+        // folder is kept read-only (J-P01 adds the `require-not` carve-out).
+        let p = SeatbeltPolicy::new(policy.writable_roots.clone())
+            .with_network(policy.allow_network)
+            .with_read_only_roots(policy.effective_read_only_roots());
         let (program, prefix_args) = p.wrap(program);
         Ok(Wrapped {
             program,

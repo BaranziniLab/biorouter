@@ -41,7 +41,7 @@
 //! the bubblewrap fallback or `None`, never a wrapper that would exec a normal
 //! CLI startup).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use super::{SandboxPolicy, SandboxReport, SandboxTier, ShellSandbox, ShellSandboxError, Wrapped};
@@ -225,7 +225,8 @@ impl ShellSandbox for LinuxSandbox {
     }
 }
 
-/// `(current_exe, ["__br-sandbox", "--writable-root", R, …, "--deny-net", "--", program])`.
+/// `(current_exe, ["__br-sandbox", "--writable-root", R, …, "--read-only-root", P, …,
+/// "--deny-net", "--", program])`.
 /// `deny_net` is decided by the caller from the effective tier, not just the
 /// policy — a WriteOnly host cannot install seccomp, so it must never be asked.
 fn wrap_helper(
@@ -240,6 +241,10 @@ fn wrap_helper(
         args.push("--writable-root".to_string());
         args.push(root.display().to_string());
     }
+    for root in policy.effective_read_only_roots() {
+        args.push("--read-only-root".to_string());
+        args.push(root.display().to_string());
+    }
     if deny_net {
         args.push("--deny-net".to_string());
     }
@@ -251,7 +256,8 @@ fn wrap_helper(
     })
 }
 
-/// `bwrap --ro-bind / / --proc /proc --dev /dev [--bind R R]* [--unshare-net] -- program`.
+/// `bwrap --ro-bind / / --proc /proc --dev /dev [--bind R R]* [--ro-bind-try P P]*
+/// [--unshare-net] -- program`.
 /// Bubblewrap is a pure argv wrapper (no helper), so it drops straight into
 /// [`Wrapped`]. Full-filesystem read via `--ro-bind / /`; writable roots punch
 /// read-write holes; `--unshare-net` denies network when the policy asks.
@@ -271,6 +277,15 @@ fn wrap_bubblewrap(policy: &SandboxPolicy, program: &str) -> Wrapped {
     for root in &policy.writable_roots {
         let p = root.display().to_string();
         args.push("--bind".to_string());
+        args.push(p.clone());
+        args.push(p);
+    }
+    // J-P01: a later mount wins, so each read-only folder mounted again,
+    // read-only, after the writable binds stays read-only inside them. `-try`
+    // skips a folder that does not exist yet instead of failing the command.
+    for root in policy.effective_read_only_roots() {
+        let p = root.display().to_string();
+        args.push("--ro-bind-try".to_string());
         args.push(p.clone());
         args.push(p);
     }
@@ -301,47 +316,24 @@ pub fn run_helper_if_invoked() {
         return; // normal startup
     }
 
-    // Parse: [--writable-root PATH]* [--deny-net] [--selftest] -- program args…
-    // A tiny hand-rolled state machine (no external arg parser in this leaf
-    // crate). `expect_root` remembers that the previous token was
-    // `--writable-root` and this one is its value.
-    let mut writable_roots: Vec<PathBuf> = Vec::new();
-    let mut deny_net = false;
-    let mut selftest = false;
-    let mut program: Vec<String> = Vec::new();
-    let mut after_sep = false;
-    let mut expect_root = false;
-    for a in args {
-        if after_sep {
-            program.push(a);
-            continue;
+    let HelperArgs {
+        writable_roots,
+        read_only_roots,
+        deny_net,
+        selftest,
+        program,
+    } = match parse_helper_args(args) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("br-sandbox: {error}");
+            std::process::exit(64);
         }
-        if expect_root {
-            writable_roots.push(PathBuf::from(a));
-            expect_root = false;
-            continue;
-        }
-        match a.as_str() {
-            "--writable-root" => expect_root = true,
-            "--deny-net" => deny_net = true,
-            "--selftest" => selftest = true,
-            "--" => after_sep = true,
-            other => {
-                eprintln!("br-sandbox: unexpected argument {other:?}");
-                std::process::exit(64);
-            }
-        }
-    }
-    if expect_root {
-        eprintln!("br-sandbox: --writable-root without a value");
-        std::process::exit(64);
-    }
+    };
 
     if selftest {
         // The self-test always probes both Landlock AND seccomp so probe() can
         // tell Full from WriteOnly, regardless of the `--deny-net` flag on this
         // particular invocation.
-        let _ = deny_net;
         std::process::exit(selftest_exit_code());
     }
 
@@ -350,7 +342,7 @@ pub fn run_helper_if_invoked() {
         eprintln!("br-sandbox: PR_SET_NO_NEW_PRIVS failed: {e}");
         std::process::exit(65);
     }
-    if let Err(e) = apply_landlock(&writable_roots) {
+    if let Err(e) = apply_landlock(&writable_roots, &read_only_roots) {
         eprintln!("br-sandbox: landlock enforcement failed: {e}");
         std::process::exit(66);
     }
@@ -375,7 +367,7 @@ fn selftest_exit_code() -> i32 {
     if set_no_new_privs().is_err() {
         return SELFTEST_NO_LANDLOCK; // cannot enforce anything unprivileged
     }
-    if apply_landlock(&[]).is_err() {
+    if apply_landlock(&[], &[]).is_err() {
         return SELFTEST_NO_LANDLOCK;
     }
     // Landlock enforced. Probe seccomp too so probe() can distinguish Full
@@ -396,11 +388,13 @@ fn set_no_new_privs() -> Result<(), String> {
     Ok(())
 }
 
-/// Confine writes to `writable_roots` (read/exec stay allowed everywhere).
+/// Confine writes to `writable_roots` (read/exec stay allowed everywhere),
+/// minus every `read_only_roots` folder inside them (J-P01, see
+/// [`write_grants`]).
 /// Zero roots ⇒ writes denied everywhere — the generalized BR-64 zero-roots
 /// invariant. Returns `Err` when Landlock is not actually enforced by the
 /// kernel, so the helper exits non-zero rather than `execve`ing unconfined.
-fn apply_landlock(writable_roots: &[PathBuf]) -> Result<(), String> {
+fn apply_landlock(writable_roots: &[PathBuf], read_only_roots: &[PathBuf]) -> Result<(), String> {
     use landlock::{
         Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
         RulesetCreatedAttr, RulesetStatus, ABI,
@@ -417,17 +411,31 @@ fn apply_landlock(writable_roots: &[PathBuf]) -> Result<(), String> {
         .create()
         .map_err(|e| format!("create: {e}"))?;
 
+    let protected: Vec<PathBuf> = read_only_roots
+        .iter()
+        .map(|root| super::resolve_existing_prefix(root.as_path()))
+        .collect();
     for root in writable_roots {
-        match PathFd::new(root) {
-            Ok(fd) => {
-                ruleset = ruleset
-                    .add_rule(PathBeneath::new(fd, AccessFs::from_all(abi)))
-                    .map_err(|e| format!("add_rule({}): {e}", root.display()))?;
+        let root = super::resolve_existing_prefix(root.as_path());
+        for grant in write_grants(&root, &protected) {
+            // A carved-out grant may be a single file, which takes only the
+            // rights a file can hold.
+            let access = if grant.is_dir() {
+                AccessFs::from_all(abi)
+            } else {
+                AccessFs::from_file(abi)
+            };
+            match PathFd::new(&grant) {
+                Ok(fd) => {
+                    ruleset = ruleset
+                        .add_rule(PathBeneath::new(fd, access))
+                        .map_err(|e| format!("add_rule({}): {e}", grant.display()))?;
+                }
+                // A writable root that does not exist yet cannot be opened;
+                // skip it rather than fail the whole sandbox (matches
+                // Seatbelt's tolerant canonicalize() fallback).
+                Err(_) => continue,
             }
-            // A writable root that does not exist yet cannot be opened; skip it
-            // rather than fail the whole sandbox (matches Seatbelt's tolerant
-            // canonicalize() fallback).
-            Err(_) => continue,
         }
     }
 
@@ -496,6 +504,102 @@ fn apply_seccomp_net_deny() -> Result<(), String> {
         .map_err(|e| format!("seccomp compile: {e}"))?;
     apply_filter(&program).map_err(|e| format!("seccomp apply: {e}"))?;
     Ok(())
+}
+
+/// What the helper was asked to do.
+#[derive(Debug, Default)]
+struct HelperArgs {
+    writable_roots: Vec<PathBuf>,
+    read_only_roots: Vec<PathBuf>,
+    deny_net: bool,
+    selftest: bool,
+    program: Vec<String>,
+}
+
+/// Parse `[--writable-root PATH]* [--read-only-root PATH]* [--deny-net]
+/// [--selftest] -- program args…`. A tiny hand-rolled state machine (no
+/// external arg parser in this leaf crate): `expect` remembers which flag the
+/// next token is the value of.
+fn parse_helper_args(args: impl Iterator<Item = String>) -> Result<HelperArgs, String> {
+    let mut parsed = HelperArgs::default();
+    let mut after_sep = false;
+    let mut expect: Option<&'static str> = None;
+    for a in args {
+        if after_sep {
+            parsed.program.push(a);
+            continue;
+        }
+        if let Some(flag) = expect.take() {
+            if flag == "--writable-root" {
+                parsed.writable_roots.push(PathBuf::from(a));
+            } else {
+                parsed.read_only_roots.push(PathBuf::from(a));
+            }
+            continue;
+        }
+        match a.as_str() {
+            "--writable-root" => expect = Some("--writable-root"),
+            "--read-only-root" => expect = Some("--read-only-root"),
+            "--deny-net" => parsed.deny_net = true,
+            "--selftest" => parsed.selftest = true,
+            "--" => after_sep = true,
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+    }
+    if let Some(flag) = expect {
+        return Err(format!("{flag} without a value"));
+    }
+    Ok(parsed)
+}
+
+/// Upper bound on the entries one folder contributes while a protected folder
+/// is carved out of it. Entries past it get no write access: fail closed.
+const MAX_EXPANDED_CHILDREN: usize = 4096;
+
+/// The paths to grant write access beneath so that `root` stays writable
+/// except for every `protected` folder inside it (J-P01).
+///
+/// Landlock rules only ever add access, so a read-only folder inside a
+/// writable one cannot be subtracted. It is carved out instead: the writable
+/// folder's other children are granted one by one, recursing along the way to
+/// the protected folder. The cost, stated plainly: the folders on that way
+/// (for a working folder of `$HOME` and a skills folder under
+/// `~/.config/biorouter`, that is `$HOME`, `~/.config` and
+/// `~/.config/biorouter`) lose the right to create or remove entries directly
+/// in them, while everything already inside them keeps its access. A link is
+/// never granted, because a rule on a link would grant its target.
+///
+/// Both arguments are expected resolved (see
+/// [`super::resolve_existing_prefix`]); the helper resolves them first.
+fn write_grants(root: &Path, protected: &[PathBuf]) -> Vec<PathBuf> {
+    let inside: Vec<&PathBuf> = protected.iter().filter(|p| p.starts_with(root)).collect();
+    if inside.is_empty() {
+        return vec![root.to_path_buf()];
+    }
+    if inside.iter().any(|p| p.as_path() == root) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut grants = Vec::new();
+    for entry in entries.flatten().take(MAX_EXPANDED_CHILDREN) {
+        let child = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        if inside.iter().any(|p| p.starts_with(&child)) {
+            if kind.is_dir() {
+                grants.extend(write_grants(&child, protected));
+            }
+        } else {
+            grants.push(child);
+        }
+    }
+    grants
 }
 
 /// `execvp` the target program in place. Only returns on failure.

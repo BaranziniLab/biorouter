@@ -35,7 +35,7 @@
 //! Everything below is pure string/argv construction plus a host-capability
 //! probe; nothing in this module spawns the target program — the caller does.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -58,6 +58,11 @@ pub struct SandboxPolicy {
     /// `zero_roots_emits_no_unrestricted_write_block` invariant, generalized:
     /// each backend must honour it).
     pub writable_roots: Vec<PathBuf>,
+    /// Folders that stay read-only even inside a writable root (J-P01: the
+    /// shipped skills folder and its generations). Each backend adds every
+    /// folder registered with [`protect_from_writes`]; see
+    /// [`SandboxPolicy::effective_read_only_roots`].
+    pub read_only_roots: Vec<PathBuf>,
     /// When false (the default), outbound network is denied.
     pub allow_network: bool,
 }
@@ -67,6 +72,7 @@ impl SandboxPolicy {
     pub fn new(writable_roots: Vec<PathBuf>) -> Self {
         Self {
             writable_roots,
+            read_only_roots: Vec::new(),
             allow_network: false,
         }
     }
@@ -75,6 +81,110 @@ impl SandboxPolicy {
     pub fn with_network(mut self, allow: bool) -> Self {
         self.allow_network = allow;
         self
+    }
+
+    /// Keep these folders read-only inside every writable root.
+    pub fn with_read_only_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.read_only_roots = roots;
+        self
+    }
+
+    /// The read-only folders a backend enforces: this policy's own, then every
+    /// folder this process registered with [`protect_from_writes`], each once.
+    pub fn effective_read_only_roots(&self) -> Vec<PathBuf> {
+        self.read_only_roots_with(&PROTECTED)
+    }
+
+    /// [`Self::effective_read_only_roots`] against a given registry.
+    pub fn read_only_roots_with(&self, registry: &ProtectedRoots) -> Vec<PathBuf> {
+        let mut roots = self.read_only_roots.clone();
+        for root in registry.roots() {
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        roots
+    }
+}
+
+/// Folders every sandboxed shell in this process keeps read-only (J-P01).
+///
+/// A registry rather than a field the caller fills, so the one place that
+/// knows which folder to protect (the Developer server knows Biorouter's
+/// skills folder) does not have to reach into the code that builds each
+/// shell's policy.
+#[derive(Debug, Default)]
+pub struct ProtectedRoots {
+    roots: std::sync::RwLock<Vec<PathBuf>>,
+}
+
+impl ProtectedRoots {
+    pub const fn new() -> Self {
+        Self {
+            roots: std::sync::RwLock::new(Vec::new()),
+        }
+    }
+
+    /// Add a folder, once.
+    pub fn protect(&self, path: PathBuf) {
+        let mut roots = self
+            .roots
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    }
+
+    pub fn roots(&self) -> Vec<PathBuf> {
+        self.roots
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .to_vec()
+    }
+}
+
+static PROTECTED: ProtectedRoots = ProtectedRoots::new();
+
+/// Keep `path` read-only inside every sandboxed shell this process starts,
+/// even when the shell's working folder contains it.
+pub fn protect_from_writes(path: impl Into<PathBuf>) {
+    PROTECTED.protect(path.into());
+}
+
+/// Every folder registered with [`protect_from_writes`].
+pub fn protected_from_writes() -> Vec<PathBuf> {
+    PROTECTED.roots()
+}
+
+/// Whether `path` is `root` or lies beneath it, judged on both as written and
+/// on their resolved forms, so a link or `/tmp` versus `/private/tmp` does not
+/// hide the relation.
+pub fn is_beneath(path: &Path, root: &Path) -> bool {
+    path.starts_with(root)
+        || resolve_existing_prefix(path).starts_with(resolve_existing_prefix(root))
+}
+
+/// `path` with its longest existing prefix resolved through
+/// [`Path::canonicalize`] and the missing rest appended unchanged. A path with
+/// no existing prefix, or one ending in `..`, comes back as written.
+pub fn resolve_existing_prefix(path: &Path) -> PathBuf {
+    let mut missing = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        if let Ok(mut resolved) = current.canonicalize() {
+            for part in missing.iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        match (current.parent(), current.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name.to_os_string());
+                current = parent.to_path_buf();
+            }
+            _ => return path.to_path_buf(),
+        }
     }
 }
 

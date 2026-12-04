@@ -94,6 +94,9 @@ const BASE_POLICY: &str = r#"(version 1)
 pub struct SeatbeltPolicy {
     /// Directories the sandboxed process may write to (subpaths included).
     pub writable_roots: Vec<PathBuf>,
+    /// Directories that stay read-only even inside a writable root (J-P01),
+    /// carved out of each writable root with `require-not`.
+    pub read_only_roots: Vec<PathBuf>,
     /// When true, re-allow outbound network (off by default = Codex's deny).
     pub allow_network: bool,
 }
@@ -103,6 +106,7 @@ impl SeatbeltPolicy {
     pub fn new(writable_roots: Vec<PathBuf>) -> Self {
         Self {
             writable_roots,
+            read_only_roots: Vec::new(),
             allow_network: false,
         }
     }
@@ -110,6 +114,12 @@ impl SeatbeltPolicy {
     /// Re-allow (or keep denied) outbound network inside the sandbox.
     pub fn with_network(mut self, allow: bool) -> Self {
         self.allow_network = allow;
+        self
+    }
+
+    /// Keep these directories read-only inside every writable root.
+    pub fn with_read_only_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.read_only_roots = roots;
         self
     }
 
@@ -124,7 +134,23 @@ impl SeatbeltPolicy {
             p.push_str("\n\n; Writable roots (paths injected as -D parameters).\n");
             p.push_str("(allow file-write*");
             for i in 0..self.writable_roots.len() {
-                p.push_str(&format!("\n  (subpath (param \"WRITABLE_ROOT_{i}\"))"));
+                if self.read_only_roots.is_empty() {
+                    p.push_str(&format!("\n  (subpath (param \"WRITABLE_ROOT_{i}\"))"));
+                    continue;
+                }
+                // J-P01: Codex's `.git` pattern. Every read-only root is
+                // excluded from every writable root, so a writable working
+                // folder that contains the skills folder still cannot change
+                // it.
+                p.push_str(&format!(
+                    "\n  (require-all\n    (subpath (param \"WRITABLE_ROOT_{i}\"))"
+                ));
+                for j in 0..self.read_only_roots.len() {
+                    p.push_str(&format!(
+                        "\n    (require-not (subpath (param \"READ_ONLY_ROOT_{j}\")))"
+                    ));
+                }
+                p.push(')');
             }
             p.push(')');
         }
@@ -156,6 +182,13 @@ impl SeatbeltPolicy {
             // `-DKEY=VALUE` as one argument (Codex's form); the value is passed
             // as an argv element so no shell quoting is involved.
             args.push(format!("-DWRITABLE_ROOT_{i}={}", resolved.display()));
+        }
+        for (j, root) in self.read_only_roots.iter().enumerate() {
+            // Resolved through its longest existing prefix, so a folder that
+            // does not exist yet under `/var/folders/...` is still matched by
+            // its `/private/...` path and the carve-out cannot silently miss.
+            let resolved = crate::shell_sandbox::resolve_existing_prefix(root);
+            args.push(format!("-DREAD_ONLY_ROOT_{j}={}", resolved.display()));
         }
         args.push("--".to_string());
         args.push(program.to_string());

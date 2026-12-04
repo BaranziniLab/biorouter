@@ -21,8 +21,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+/// J-P01: the files the built-in skills ship beside their `SKILL.md`, as text
+/// inside the skill and as pinned, read-only copies on disk.
 #[path = "skills_extension_assets.rs"]
-mod builtin_skill_assets;
+pub mod builtin_skill_assets;
 
 pub static EXTENSION_NAME: &str = "skills";
 
@@ -243,6 +245,14 @@ pub(crate) fn install_builtin_skills(skills_dir: &Path) {
     SkillsClient::ensure_builtin_skills(skills_dir);
 }
 
+/// The public door to [`install_builtin_skills`], for the integration tests
+/// that seed a temporary skills root. It stays a separate function because
+/// `knowledge::soul`'s guard reads `install_builtin_skills` by its
+/// `pub(crate)` signature.
+pub fn seed_shipped_skills(skills_dir: &Path) {
+    install_builtin_skills(skills_dir);
+}
+
 /// Where Biorouter's own skills live under a given config root. Must stay the
 /// same join [`skill_catalog::roots`] makes for its `SkillSourceKind::Biorouter`
 /// entry — a seeder that writes somewhere the discoverer does not look installs
@@ -296,8 +306,13 @@ pub fn is_builtin_skill_name(name: &str) -> bool {
 ///
 /// Defined in terms of [`is_builtin_skill_name`] rather than beside it, so the
 /// two cannot drift.
+///
+/// [`builtin_skill_assets::ASSET_DIR`] is an entry Biorouter writes at the same
+/// root (J-P01), so it is never a skill the user installed either.
 pub fn is_shipped_entry_name(name: &str) -> bool {
-    name == KNOWLEDGE_BUNDLE || is_builtin_skill_name(name)
+    name == KNOWLEDGE_BUNDLE
+        || name == builtin_skill_assets::ASSET_DIR
+        || is_builtin_skill_name(name)
 }
 
 /// The config key holding one Context's enablement, as the desktop Settings
@@ -1302,6 +1317,13 @@ impl SkillsClient {
             } else {
                 wrote = true;
             }
+        }
+
+        // J-P01: the shipped supporting files, as pinned read-only copies.
+        // Never fatal: the text reaches the skill either way.
+        match builtin_skill_assets::materialise(skills_dir) {
+            Ok(_) | Err(builtin_skill_assets::AssetRefusal::Unsupported(_)) => {}
+            Err(refusal) => tracing::warn!("shipped supporting files not written: {refusal}"),
         }
 
         if wrote || migrated {
@@ -2686,6 +2708,11 @@ impl SkillsClient {
                 }
             }
             response.push_str("\nUse the view file tools to access these files as needed, or run scripts as directed with dev extension.\n");
+        }
+
+        if let Some(section) = builtin_skill_assets::on_disk_section(skill) {
+            response.push('\n');
+            response.push_str(&section);
         }
 
         Ok(vec![Content::text(response)])

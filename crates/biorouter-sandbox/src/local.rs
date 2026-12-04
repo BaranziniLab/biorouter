@@ -1,6 +1,10 @@
 //! In-process sandbox backend.
 
-use std::{io, path::Path, sync::Arc};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use async_trait::async_trait;
 use tokio::io::AsyncWriteExt;
@@ -22,6 +26,10 @@ use crate::{
 pub struct LocalProcessSandbox {
     spec: SandboxSpec,
     filesystem: std::result::Result<BoundedFs, Arc<io::Error>>,
+    /// Folders `write` refuses even inside the workspace (J-P01), joined at
+    /// each write by every folder registered with
+    /// [`crate::shell_sandbox::protect_from_writes`].
+    read_only_roots: Vec<PathBuf>,
 }
 
 impl LocalProcessSandbox {
@@ -31,7 +39,26 @@ impl LocalProcessSandbox {
             "LocalProcessSandbox active: tool commands run UNSANDBOXED on the host as the current user"
         );
         let filesystem = BoundedFs::open(&spec.workspace).map_err(Arc::new);
-        Self { spec, filesystem }
+        Self {
+            spec,
+            filesystem,
+            read_only_roots: Vec::new(),
+        }
+    }
+
+    /// Refuse writes into these folders even inside the workspace.
+    pub fn with_read_only_roots(mut self, roots: Vec<PathBuf>) -> Self {
+        self.read_only_roots = roots;
+        self
+    }
+
+    /// The read-only folder `path` lies in, if any.
+    fn read_only_root_for(&self, path: &Path) -> Option<PathBuf> {
+        self.read_only_roots
+            .iter()
+            .cloned()
+            .chain(crate::shell_sandbox::protected_from_writes())
+            .find(|root| crate::shell_sandbox::is_beneath(path, root))
     }
 
     pub fn workspace(&self) -> &Path {
@@ -116,9 +143,17 @@ impl SandboxClient for LocalProcessSandbox {
     }
 
     async fn write(&self, guest_path: &str, bytes: &[u8]) -> Result<()> {
-        self.filesystem()?
+        let path = self
+            .filesystem()?
             .bind(guest_path, AccessMode::Write)
-            .and_then(|path| path.atomic_write(bytes))
+            .map_err(|error| sandbox_path_error(error, guest_path))?;
+        if let Some(root) = self.read_only_root_for(&path.absolute_path()) {
+            return Err(SandboxError::Other(format!(
+                "{guest_path} is inside {}, which is kept read-only, so it was not written.",
+                root.display()
+            )));
+        }
+        path.atomic_write(bytes)
             .map_err(|error| sandbox_path_error(error, guest_path))
     }
 

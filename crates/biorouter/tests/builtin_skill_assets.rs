@@ -353,7 +353,7 @@ mod unix {
         std::fs::write(flat.join("only-in-flat.md"), "Kept.\n").unwrap();
         std::fs::write(bundled.join("notes.md"), "Bundled notes.\n").unwrap();
 
-        biorouter::agents::skills_extension::install_builtin_skills(&skills);
+        biorouter::agents::skills_extension::seed_shipped_skills(&skills);
 
         assert_eq!(
             std::fs::read_to_string(bundled.join("notes.md")).unwrap(),

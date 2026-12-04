@@ -1331,6 +1331,16 @@ impl DeveloperServer {
         // Initialize editor model for AI-powered code editing
         let editor_model = create_editor_model();
 
+        // J-P01: Biorouter's skills folder holds the shipped skills and the
+        // pinned, read-only copies of their supporting files. Every sandboxed
+        // shell this process starts keeps it read-only, even when the chat's
+        // working folder contains it. (With the sandbox off, the shell runs
+        // with the user's own authority; the copies are then guarded by their
+        // read-only mode and by the pin check at load.)
+        biorouter_sandbox::shell_sandbox::protect_from_writes(crate::paths::in_config_dir(
+            "skills",
+        ));
+
         Self {
             tool_router: Self::tool_router(),
             file_history: Arc::new(FileHistory::in_memory()),
