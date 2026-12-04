@@ -297,6 +297,14 @@ def check(
         sys.path.remove(str(root / "src"))
     if spec.id != name or spec.display_name != manifest["display_name"]:
         raise Refused("adapter.json id and display_name must equal the manifest's.")
+    floor = getattr(spec, "minimum_biorouter_version", None)
+    if manifest.get("minimum_biorouter_version") != floor:
+        # Biorouter refuses to install a bundle above its own version, and the
+        # adapter refuses to run on one below the floor it declares: the two agree.
+        raise Refused(
+            f"manifest.json minimum_biorouter_version must equal adapter.json's ({floor or 'absent'}), found "
+            f"{manifest.get('minimum_biorouter_version') or 'absent'}. Render the repository again from the spec."
+        )
     credentials = set(spec.credential_envs())
     for env in spec.environment_names():
         if env not in declared:

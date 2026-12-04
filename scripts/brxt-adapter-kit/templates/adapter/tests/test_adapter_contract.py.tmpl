@@ -6,7 +6,8 @@ leave this one as it is so every adapter keeps the same floor:
 * the vendored kit is unchanged;
 * uv.lock pins fastmcp 4 and this version of the project;
 * every release rule of scripts/build_brxt.py holds;
-* the server starts over stdio and lists the declared tools;
+* the server starts over stdio and lists the declared tools, and its tools run
+  for a Biorouter that states the floor manifest.json declares;
 * the leak suite: every credential reaches only its own host, a full URL or a
   redirect to another host is refused, reads never send a write method;
 * the adapter's own code opens no network connection and runs no command
@@ -33,13 +34,16 @@ from kit_testing import leak_suite, stdio_probe  # noqa: E402
 
 MANIFEST = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
 SPEC_DATA = json.loads((SOURCE / "adapter.json").read_text(encoding="utf-8"))
+HOST_VERSION = MANIFEST.get("minimum_biorouter_version")
 
 # The adapter's own modules reach the network and run programs only through the
 # kit. A file may opt out with a line "# brxt-kit: allow-direct-network <reason>",
 # which a reviewer must accept.
 FORBIDDEN = re.compile(
     r"^\s*(?:import|from)\s+(httpx|requests|urllib\.request|urllib3|http\.client|aiohttp|pycurl|socket|subprocess)\b"
-    r"|\bos\.(?:system|popen|exec\w*|spawn\w*)\s*\(",
+    r"|\bos\.(?:system|popen|exec\w*|spawn\w*)\s*\("
+    # The kit's test network hook (loopback and a test certificate) is for the kit's own tests.
+    r"|\bbrxt_kit_test_network\b",
     re.M,
 )
 
@@ -73,11 +77,17 @@ class AdapterContract(unittest.TestCase):
     def test_server_starts_over_stdio(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "stderr.log"
-            found = stdio_probe.probe([sys.executable, "-m", PACKAGE], env=stdio_probe.clean_env(), cwd=str(ROOT), log_file=log)
+            found = stdio_probe.probe(
+                [sys.executable, "-m", PACKAGE], env=stdio_probe.clean_env(), cwd=str(ROOT), log_file=log,
+                host_version=HOST_VERSION,
+            )
         self.assertEqual(len(found["tools"]), MANIFEST["tools_count"], found["tools"])
         service = SPEC_DATA["service"]
         self.assertIn(f"{service}_status", found["tools"])
-        if SPEC_DATA["kind"] != "tombstone":
+        if SPEC_DATA.get("tools") == "typed":
+            self.assertNotIn(f"{service}_get", found["tools"])
+            self.assertNotIn(f"{service}_write", found["tools"])
+        elif SPEC_DATA["kind"] != "tombstone":
             self.assertIn(f"{service}_get", found["tools"])
         else:
             self.assertEqual(found["tools"], [f"{service}_status"])

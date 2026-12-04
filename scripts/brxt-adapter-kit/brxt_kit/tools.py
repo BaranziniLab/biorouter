@@ -5,8 +5,20 @@ An adapter exposes:
 * ``<svc>_status``: configuration and routes, never a value. Annotated read only.
 * ``<svc>_get``: a read through ``safe_http``. Annotated read only, so Biorouter's
   Smart approval runs it without asking.
-* ``<svc>_write``: a declared write. Annotated destructive, so Biorouter asks the
-  person every time. Registered only when some target declares a write route.
+* ``<svc>_write``: a declared write. Annotated destructive. Whether Biorouter asks
+  the person first depends on their permission mode: Manual and Smart approval
+  ask unless the person chose Always allow for the tool, and Completely
+  Autonomous, the default mode, runs it without asking. Registered only when some
+  target declares a write route.
+
+A typed adapter (``"tools": "typed"`` in adapter.json, kit 1.2.0) has no
+``<svc>_get`` or ``<svc>_write``: only ``<svc>_status`` and the tools its author
+registers with :func:`typed_tool`, each making the requests its code names.
+
+Every tool of an adapter or sunset release runs only for a Biorouter that states
+its version in the tools/call ``_meta`` key ``biorouter-host-version`` at or
+above the floor adapter.json declares (``minimum_biorouter_version``). Older
+Biorouter builds send no version, so they get "Update Biorouter to X or later".
 
 There is no ``allow_mutation`` flag and no local command runner: what a tool may
 do is decided by which tool it is, and the Developer shell is the one place a
@@ -25,16 +37,25 @@ from typing import Any, Callable, Literal, Optional, Union
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import KIT_VERSION
-from .safe_http import WRITE_METHODS, KitError, RequestRefused, NotConfigured, SafeHttpClient
-from .spec import AdapterSpec
+from .safe_http import WRITE_METHODS, KitError, RequestRefused, NotConfigured, SafeHttpClient, SpecError
+from .spec import AdapterSpec, parse_version, version_at_least
 
 JsonBody = Optional[Union[dict[str, Any], list[Any]]]
 TIMEOUT_HELP = "Time limit in seconds. The default, and the most, is the target's own limit."
+
+# The _meta key Biorouter sends its own version in on every tools/call (OP-P0-07).
+HOST_VERSION_META = "biorouter-host-version"
+
+WRITE_APPROVAL = (
+    "Whether Biorouter asks the person first depends on their permission mode: Manual and Smart approval "
+    "ask unless the person chose Always allow for this tool, and Completely Autonomous runs it without asking."
+)
 
 
 def _result(payload: Any) -> ToolResult:
@@ -42,7 +63,7 @@ def _result(payload: Any) -> ToolResult:
     return ToolResult(content=[TextContent(type="text", text=text)])
 
 
-def _call(http: SafeHttpClient, action: Callable[[], dict[str, Any]]) -> ToolResult:
+def run_request(http: SafeHttpClient, action: Callable[[], Any]) -> ToolResult:
     """Run one request and turn every failure into a redacted ToolError.
 
     The ToolError is raised after the except block has finished, so it carries no
@@ -66,6 +87,104 @@ def _call(http: SafeHttpClient, action: Callable[[], dict[str, Any]]) -> ToolRes
     return _result(payload)
 
 
+_call = run_request
+
+
+def host_refusal(spec: AdapterSpec, host_version: Any) -> Optional[str]:
+    """Why this Biorouter may not run the spec's tools, or None when it may.
+
+    A missing or unreadable version is refused without being repeated; a readable
+    one older than the floor is named.
+    """
+
+    floor = spec.minimum_biorouter_version
+    if spec.kind == "tombstone" or floor is None:
+        return None
+    sentence = f"Update Biorouter to {floor} or later to use {spec.display_name}."
+    running = parse_version(host_version) if isinstance(host_version, str) else None
+    wanted = parse_version(floor)
+    if running is None or wanted is None:
+        return sentence
+    if version_at_least(running, wanted):
+        return None
+    return f"{sentence} You are running Biorouter {host_version}."
+
+
+def _request_host_version() -> Any:
+    from fastmcp.server.dependencies import fastmcp_request_ctx
+
+    request = fastmcp_request_ctx.get()
+    meta = getattr(request, "meta", None) if request is not None else None
+    if not isinstance(meta, dict):
+        return None
+    return meta.get(HOST_VERSION_META)
+
+
+class HostGate(Middleware):
+    """Refuses every tool call from a Biorouter older than the spec's floor, or one that states no version."""
+
+    def __init__(self, spec: AdapterSpec) -> None:
+        self._spec = spec
+
+    async def on_call_tool(self, context: Any, call_next: Any) -> Any:
+        refusal = host_refusal(self._spec, _request_host_version())
+        if refusal is not None:
+            raise ToolError(refusal, log_level=logging.WARNING)
+        return await call_next(context)
+
+
+def make_client(spec: AdapterSpec, version: str) -> SafeHttpClient:
+    """The HTTP client a released adapter uses: its declared targets, its own user agent."""
+
+    if not spec.targets:
+        raise SpecError(f"{spec.display_name} declares no targets, so it has no HTTP client.")
+    return SafeHttpClient(spec.targets, user_agent=user_agent(spec, version))
+
+
+def typed_tool(
+    mcp: FastMCP,
+    spec: AdapterSpec,
+    fn: Callable[..., Any],
+    *,
+    name: str,
+    description: str,
+    writes: bool = False,
+) -> Callable[..., Any]:
+    """Register a typed tool with annotations that match what it does.
+
+    A read is annotated read only. A tool that changes data (``writes=True``) is
+    annotated destructive and its description says what the permission mode
+    decides. The function should make its requests through ``safe_http`` and wrap
+    them in :func:`run_request`, so a failure is redacted.
+    """
+
+    if spec.kind == "tombstone":
+        raise SpecError("A tombstone has no tools besides its status.")
+    if not isinstance(name, str) or not name.startswith(f"{spec.service}_") or len(name) > 64 or not name.replace("_", "").isalnum() or not name.isascii() or name != name.lower():
+        raise SpecError(f"A typed tool name must start with {spec.service}_ and use lowercase letters, digits and _.")
+    if not isinstance(description, str) or not description.strip():
+        raise SpecError(f"{name} needs a description.")
+    if not isinstance(writes, bool):
+        raise SpecError("writes must be true or false.")
+    text = description.strip()
+    if writes:
+        text += f"\n\nThis tool changes data on {spec.service_title}. {WRITE_APPROVAL}"
+    mcp.tool(
+        fn,
+        name=name,
+        description=_description(spec, text),
+        output_schema=None,
+        annotations=ToolAnnotations(
+            title=name,
+            readOnlyHint=not writes,
+            destructiveHint=writes,
+            idempotentHint=not writes,
+            openWorldHint=True,
+        ),
+    )
+    return fn
+
+
 def user_agent(spec: AdapterSpec, version: str) -> str:
     return f"BioRouter-{spec.id}/{version} (brxt-adapter-kit {KIT_VERSION})"
 
@@ -80,12 +199,20 @@ def server_instructions(spec: AdapterSpec) -> str:
         return "\n\n".join(parts)
     if spec.instructions.strip():
         parts.append(spec.instructions.strip())
+    if spec.typed:
+        parts.append(
+            f"Start with {svc}_status to see which {spec.service_title} targets are configured. Each other tool "
+            "makes the requests its description names. A tool marked as changing data is one the person's "
+            f"permission mode governs. {WRITE_APPROVAL} Credentials are attached by the extension, never appear "
+            "in tool arguments, and are sent only to the host they belong to."
+        )
+        return "\n\n".join(parts)
     how = (
         f"Start with {svc}_status to see which {spec.service_title} targets are configured. "
         f"{svc}_get reads from a target; Biorouter runs reads without asking in Smart approval. "
     )
     if spec.has_writes:
-        how += f"{svc}_write changes data on the service, and Biorouter asks the person before every write. "
+        how += f"{svc}_write changes data on the service. {WRITE_APPROVAL} "
     how += (
         "Pass a path relative to the target's base URL. A full URL is accepted only on the target's own host. "
         "Credentials are attached by the extension, never appear in tool arguments, and are sent only to the "
@@ -127,6 +254,9 @@ def _status_payload(spec: AdapterSpec, version: str, client: Optional[SafeHttpCl
         "kit_version": KIT_VERSION,
         "kind": spec.kind,
     }
+    if spec.minimum_biorouter_version is not None:
+        payload["minimum_biorouter_version"] = spec.minimum_biorouter_version
+        payload["tool_variant"] = spec.tools
     if spec.notice is not None:
         payload["notice"] = {
             "status": spec.notice.status,
@@ -162,6 +292,8 @@ def build_server(
 
     mcp = FastMCP(spec.display_name, instructions=server_instructions(spec), version=version)
     svc = spec.service
+    if spec.kind != "tombstone":
+        mcp.add_middleware(HostGate(spec))
 
     if spec.kind == "tombstone":
 
@@ -185,7 +317,7 @@ def build_server(
         )
         return mcp
 
-    http = client or SafeHttpClient(spec.targets, user_agent=user_agent(spec, version))
+    http = client or make_client(spec, version)
     names = tuple(t.name for t in spec.targets)
     TargetName = Literal[names]  # type: ignore[valid-type]
     target_help = "Which declared target to call. There is no custom target."
@@ -209,6 +341,10 @@ def build_server(
             openWorldHint=False,
         ),
     )
+
+    if spec.typed:
+        # No generic read or write: the author registers typed tools with typed_tool().
+        return mcp
 
     def get(
         target: TargetName = Field(description=target_help),  # type: ignore[valid-type]
@@ -264,8 +400,8 @@ def build_server(
             name=f"{svc}_write",
             description=_description(
                 spec,
-                f"Change data on {spec.service_title}. Biorouter asks the person before every call. Only these "
-                "routes are accepted:\n" + _target_lines(spec, writes=True),
+                f"Change data on {spec.service_title}. {WRITE_APPROVAL} Only these routes are accepted:\n"
+                + _target_lines(spec, writes=True),
             ),
             annotations=ToolAnnotations(
                 title=f"Change data on {spec.service_title}",
@@ -279,4 +415,14 @@ def build_server(
     return mcp
 
 
-__all__ = ["build_server", "server_instructions", "user_agent"]
+__all__ = [
+    "HOST_VERSION_META",
+    "HostGate",
+    "build_server",
+    "host_refusal",
+    "make_client",
+    "run_request",
+    "server_instructions",
+    "typed_tool",
+    "user_agent",
+]

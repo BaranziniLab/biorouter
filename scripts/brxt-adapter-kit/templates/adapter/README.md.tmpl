@@ -30,8 +30,13 @@ biorouter extension install dist/@@ID@@.brxt
   another host are all refused, so a prompt that names a URL cannot move a key off
   the service it belongs to.
 - Reads use `GET`, or `POST` on the routes declared as reads. Writes go through a
-  separate tool that Biorouter asks you to approve every time, and only to declared
-  routes.
+  separate tool marked as changing data, and only to declared routes. Whether
+  Biorouter asks you first depends on your permission mode: Manual and Smart
+  approval ask unless you chose Always allow for the tool, and Completely
+  Autonomous runs it without asking.
+- The extension connects only to public addresses, reads no proxy or certificate
+  setting from the environment, and runs only on a Biorouter at or above the
+  version this release declares.
 - The extension never runs a local command. Use Biorouter's Developer shell for that.
 - Credential values never appear in tool results, error messages or logs.
 
