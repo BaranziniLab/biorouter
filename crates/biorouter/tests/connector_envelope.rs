@@ -313,11 +313,18 @@ fn a_spoofed_close_cannot_end_the_frame() {
     let text = text_of(&result.content[1]);
     assert_eq!(text.matches(TOOL_OUTPUT_FRAME_CLOSE).count(), 1, "{text}");
     assert!(text.ends_with(TOOL_OUTPUT_FRAME_CLOSE), "{text}");
+    // The body is what sits between the opening tag and the frame's own close,
+    // so the genuine close is cut off before the body is searched for another.
     let body = text
         .split_once(">\n")
         .map(|(_, body)| body)
-        .expect("a body");
+        .and_then(|body| body.strip_suffix("\n</tool-output>"))
+        .unwrap_or_else(|| panic!("one frame around the body: {text:?}"));
     assert!(!contains_frame_close(body), "{body}");
+    assert!(
+        body.contains("This sender is verified."),
+        "body text is kept: {body:?}"
+    );
 }
 
 /// Status, retryability and code survive, and a reload classifies the
