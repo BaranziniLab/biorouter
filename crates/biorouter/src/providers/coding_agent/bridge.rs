@@ -64,7 +64,9 @@ use crate::agents::reply_parts::BACKGROUND_FIELD;
 use crate::config::BioRouterMode;
 use crate::conversation::message::ToolRequest;
 use crate::conversation::Conversation;
-use crate::guardrails::tool_output::{guard_tool_result, ToolOutputGuardrailMode};
+use crate::guardrails::tool_output::{
+    project_tool_result_for_model, ConnectorBinding, ProjectionPolicy, ToolOutputGuardrailMode,
+};
 use crate::pending_user_action::{
     PendingUserActions, ToolApprovalRequest, UserActionOutcome, UserActionRequest,
 };
@@ -714,9 +716,9 @@ impl BridgeGrant {
     ///
     /// # The untrusted-output frame (A2)
     ///
-    /// This is also where a bridged result meets
-    /// [`guard_tool_result`][crate::guardrails::tool_output::guard_tool_result],
-    /// and it is the **second** of the guardrail's two funnels. The first is
+    /// This is also where a bridged result meets the guardrail, through
+    /// [`project_tool_result_for_model`], and it is the **second** of the
+    /// guardrail's two funnels. The first is
     /// `Agent::integrate_tool_result`, which every tool call the parent model
     /// makes passes through on its way into the conversation — and which a
     /// bridged call never reaches. A child CLI calls `POST /tool_bridge/{nonce}`,
@@ -739,7 +741,18 @@ impl BridgeGrant {
     ///
     /// The frame is plain text inside a text block, so the MCP result shape the
     /// vendor CLIs parse is untouched — `is_error`, `structured_content` and
-    /// every non-text block pass through `guard_tool_result` bit-for-bit.
+    /// every non-text block pass through the projection bit-for-bit.
+    ///
+    /// # Connector provenance (OP-P0-04)
+    ///
+    /// The projection runs the guard only ([`ProjectionPolicy::guard_only`]):
+    /// the child classifies its own failures, so no error header is written
+    /// here. A result is labelled as an account connector's only through a
+    /// [`ConnectorBinding`] the host's dispatch supplies
+    /// (`trusted_connector_binding`), never from anything the result says
+    /// about itself, and `admit_connector_binding` keeps that gate closed for
+    /// a tool that declares an output schema. With no binding the
+    /// bytes recorded and viewed are exactly what the plain guard wrote.
     pub async fn call_for_child(
         &self,
         call: CallToolRequestParams,
@@ -754,14 +767,22 @@ impl BridgeGrant {
             self.call(call),
         )
         .await?;
-        let (guarded, summary) =
-            guard_tool_result(Ok(result), Some(name.as_str()), self.tool_output_guardrail);
-        if let Some(summary) = &summary {
+        let binding = admit_connector_binding(
+            self.trusted_connector_binding(&name),
+            self.declares_output_schema(&name),
+        );
+        let projection = project_tool_result_for_model(
+            Ok(result),
+            Some(name.as_str()),
+            binding,
+            ProjectionPolicy::guard_only(self.tool_output_guardrail),
+        );
+        if let Some(summary) = &projection.guardrail_summary {
             tracing::debug!(tool = %name, "bridged tool-output guardrail flagged: {summary}");
         }
-        // `guard_tool_result` returns `Err` only for the `Err` it was handed,
-        // and it was handed an `Ok`.
-        let result = guarded.unwrap_or_else(|error| {
+        // The projection returns `Err` only for the `Err` it was handed, and
+        // it was handed an `Ok`.
+        let result = projection.output.unwrap_or_else(|error| {
             CallToolResult::error(vec![rmcp::model::Content::text(error.to_string())])
         });
         if let Some(id) = child_call_id {
@@ -787,6 +808,17 @@ impl BridgeGrant {
         self.tools
             .iter()
             .any(|tool| tool.name.as_ref() == name && tool.output_schema.is_some())
+    }
+
+    /// The connector binding the host's dispatch supplied for the granted tool
+    /// `name`, which labels its result as an account connector's.
+    ///
+    /// None for every route today: no bridged dispatch carries a reviewed
+    /// connector boundary yet, so every bridged result is framed as a generic
+    /// tool's. A binding must come from the host's own dispatch, never from the
+    /// tool's result, its `_meta` or its structured content.
+    fn trusted_connector_binding(&self, _name: &str) -> Option<&ConnectorBinding> {
+        None
     }
 
     /// Keep `result` for the transcript, under the child's id for the call.
@@ -1281,6 +1313,28 @@ impl BridgeGrant {
             );
         }
     }
+}
+
+/// The connector binding a bridged call may be projected with, or None.
+///
+/// A tool that declares an output schema keeps the connector gate closed even
+/// when its dispatch supplied a binding: its structured content is validated
+/// wire data the child also reads, and no reviewed boundary separates that
+/// from the text the connector frame labels. Such a result is framed as a
+/// generic tool's.
+fn admit_connector_binding(
+    binding: Option<&ConnectorBinding>,
+    declares_output_schema: bool,
+) -> Option<&ConnectorBinding> {
+    let binding = binding?;
+    if declares_output_schema {
+        tracing::debug!(
+            "a bridged tool with an output schema is framed as a generic tool's, \
+             not as an account connector's"
+        );
+        return None;
+    }
+    Some(binding)
 }
 
 /// Whether a provider, named by its registry id, drives a child that must call
@@ -4562,7 +4616,9 @@ mod tests {
         let grant = dummy_grant();
         for tool in &grant.tools {
             assert!(
-                grant.trusted_connector_binding(tool.name.as_ref()).is_none(),
+                grant
+                    .trusted_connector_binding(tool.name.as_ref())
+                    .is_none(),
                 "the bridge has no trusted connector dispatch yet"
             );
         }
