@@ -3,7 +3,8 @@
 > **What this is.** The map of the GitHub Actions checks on this repository: which jobs run on a
 > pull request, after a merge to `main`, nightly and on a release, how long each takes, and why
 > the pull request set is smaller than the `main` set.
-> **Status:** Current (layout of 2026-11-13; superseded `main` runs cancelled since 2026-11-14).
+> **Status:** Current (layout of 2026-11-13; superseded `main` runs cancelled since 2026-11-14;
+> website only changes run no Rust since 2026-12-03).
 > Times are measured on the pull request run that
 > introduced the layout (#498, head f536dcb7e) unless marked otherwise.
 > **Audience:** developers and agents who push pull requests, and maintainers who change
@@ -41,14 +42,15 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 
 | Check | What it runs | Run time (min) |
 |---|---|---|
-| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, and workflow least privilege and action pins (added after this was measured) | 0.5 |
+| `Changed paths` | `scripts/ci/website-only.sh`: does the pull request change only the website? (added 2026-12-03; see below) | not measured |
+| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check` (added after this was measured) | 0.5 |
 | `cross-check (x86_64-pc-windows-gnu)` | `cargo check --workspace --all-targets` (8.9) and the hostname-call clippy gate (4.1), in the release's docker image | 13.2 |
 | `No inheritable sockets (x86_64-pc-windows-gnu)` | the socket gate on the target where the bug lives | 8.1 |
 | `lib tests (ubuntu)` | `cargo test --workspace --lib` (9.1) | 10.5 |
 | `integration (ubuntu, 1/3)` | bin targets (5.5), Ollama readiness, sandbox integration, a third of `tests/*.rs` offline (5.5) | 12.9 |
 | `integration (ubuntu, 2/3)` | a third of `tests/*.rs` offline | 9.8 |
 | `integration (ubuntu, 3/3)` | a third of `tests/*.rs` offline (7.6), the generated API contract, the `serve` browser contract, and served dictation in Chromium and Firefox (fake audio, a path prefix; added by #485 after this was measured) | 10.0 |
-| `test (ubuntu-latest)` | gate: every job above passed | 0.1 |
+| `test (ubuntu-latest)` | gate: `Changed paths` and every job above passed | 0.1 |
 | `test (macos-latest)` | subset: Seatbelt sandbox, unit and integration | 1.6 |
 | `test (windows-latest)` | subset: directory probes, sandbox unit, integration and `bounded_fs`, the console-window test (4.3) | 7.3 |
 | `vitest (N/3)` | a third of the vitest files each (`--shard=N/3`) | 10.0 to 11.3 |
@@ -95,10 +97,174 @@ dictation engine pull requests went to both full suites, the Crew coding parity 
 the full Windows suite (a Windows `cfg` in its change to `crew/authentication.rs`), and the
 interface, test-fix and cost pull requests to the subsets.
 
+### A change to the website only
+
+The owner's rule (2026-12-03): a change that touches only the website runs nothing Rust related.
+The website is `landing/` (biorouter.ucsf.edu) and `docs/website/` (the docs page's sources). A
+change is **website only** when every path it changes is under one of those two folders, at a
+folder boundary (`landing-x/` and `docs/websites/` do not count), and none of them is a website
+file the Rust build reads.
+
+Some website files are inputs to the Rust build or its tests, so a change to one of them is a
+change to Rust and runs everything:
+
+| Files | Read by |
+|---|---|
+| `landing/registry.json` | `include_bytes!` in `crates/biorouter/src/marketplace.rs` and `marketplace_credits.rs` |
+| `landing/credits.json` | `include_bytes!` in `crates/biorouter/src/marketplace_credits.rs` |
+| `landing/scripts/fixtures/baseten-catalog.json` | the live catalog tests (`providers/live_catalog.rs`, `tests/baseten_live_catalog.rs`) |
+| `landing/scripts/build-provider-catalog.mjs` | a test in `providers/live_catalog.rs` that reads its bounds |
+| `landing/marketplace-search.js` | `tests/catalog_search_mirrors.rs`, which reads its thresholds |
+| `docs/website/**/*.md` (every Markdown file under `docs/website/`, such as `README.md`) | two lib tests that walk every `.md` file under `docs/`: `every_link_to_a_serve_decision_names_a_heading_that_exists` in `crates/biorouter-server/src/routes/reply.rs`, and `no_living_doc_names_a_removed_coding_agent_timeout_constant` in `crates/biorouter/src/providers/coding_agent/mod.rs` |
+
+The pages themselves (`docs/website/pages/*.html`, `docs/website/shell.html`) and the rest of
+`landing/` stay website only: no Rust code reads them.
+
+Four lists at the top of `scripts/ci/website-only.sh` hold this, and nothing else in the script
+names a website folder. The decision, the push filters `--check` expects and the self test's
+fixtures are all derived from them:
+
+- `WEBSITE`, the website folders.
+- `RUST_READS`, the files and patterns above, written as GitHub path filter patterns.
+- `RUST_WALKS`, the Rust code that walks a folder holding website files: the file, the folder,
+  and the files it reads there (both tests above walk `docs/` for `**/*.md`).
+- `NAMED_NOT_READ`, strings in Rust code that look like a website path, or like a walk of a folder
+  holding one, but read no website file, each with its file and the reason.
+
+`--check`, run in `guards`, fails when:
+
+- a Rust source or a Cargo manifest names a website path in a string that `RUST_READS` does not
+  count and `NAMED_NOT_READ` does not list. It finds a path written whole in one string, after
+  any leading `../`, `/` or format placeholder (`format!("{root}/landing/x")`), and a string that
+  is only a website folder or the end of one (`"landing"`, `"website"`, `"docs/website"`), which
+  is what a path built with `join` leaves. A path put together any other way is not found, so
+  write a website path whole, in one string;
+- a file names a folder that holds website files (`docs`, a website folder, or a folder inside
+  one), also calls something that lists files (`read_dir`, `WalkDir`, `include_dir!`, `glob` and
+  the like), and `RUST_WALKS` lacks that walk;
+- a walk in `RUST_WALKS` reaches a website file that `RUST_READS` does not count, whether the
+  file exists or is a made up one that stands for a file still to come, or its file no longer
+  spells the extension its pattern names;
+- a line in any list names something no Rust source names or walks any more;
+- the push filters of `rust.yml` and `apps-smoke.yml` are not exactly `'**'`, the website folders
+  left out, then `RUST_READS` in order;
+- the wiring in `rust.yml` that makes the rule fail closed is missing (see below).
+
+`--check` cannot read a walk's filter, only check that the file spells the pattern's extension,
+so a walk that starts reading `.html` too must say so in `RUST_WALKS`. It also does not see a
+walk that starts at the repository root. A search on 2026-12-03 found none that reaches the
+website: the tests that start from the root walk folders such as `crates/`, `scripts/`,
+`.github/workflows/` and `ui/desktop/src/`.
+
+On a website only pull request:
+
+| Check | What happens |
+|---|---|
+| `Changed paths` | runs `scripts/ci/website-only.sh`, which answers `website_only=true` and prints why |
+| `guards` | runs as on every pull request. It installs no Rust toolchain, and it carries the retired-name guard, which site text can trip |
+| `cross-check`, `No inheritable sockets`, `lib tests (ubuntu)`, the three `integration` shards | skipped |
+| `test (ubuntu-latest)` | runs, and passes when `Changed paths` and `guards` passed; it counts the skipped jobs as passing |
+| `test (macos-latest)`, `test (windows-latest)` | skipped. A job skipped by its own `if:` reports as passing for a required check |
+| `Unit tests (vitest)` and the rest of `Frontend` | unchanged. `frontend.yml` runs the site's own checks (registry, catalogs, documentation, the BAAM shelf in a browser) and builds no Rust |
+| `no-ai-coauthor` | unchanged |
+| `Apps smoke` and the other path filtered workflows | their pull request filters name no website path, so they do not start |
+
+So all five required checks report. That is why the `pull_request` trigger of `rust.yml` has no
+path filter and must never get one: a workflow that never starts leaves its required checks
+pending forever, and every merge waits on them.
+
+On a push to `main` whose every path is website only, `rust.yml` and `apps-smoke.yml` start no
+run at all. Their `on.push.paths` lists `'**'`, leaves out `landing/**` and `docs/website/**`,
+and then puts back the files and the pattern above. A run that never starts cannot cancel an
+older `main` run either.
+
+`'**'` matches dotted paths such as `.github/` and `.cargo/` as well. That rests on GitHub's
+documentation, not on a run of ours. Its filter pattern cheat sheet defines `**` as zero or more
+of any character, and its table of file path patterns says `'**'` is the default when a workflow
+has no path filter.
+
+Three workflows still run on such a push:
+
+- `Frontend` is not path filtered, so a website push still cancels an older `main` run of
+  `Frontend`.
+- `no-ai-coauthor` runs as on every push.
+- `deploy-landing.yml` publishes the site. Its `check` job now runs the retired-name guard before
+  every deploy, because `rust.yml`'s `guards` no longer sees such a push.
+
+The rule fails closed. The Rust jobs skip only on an answer of exactly `true`, and they ask
+`!cancelled()`. So when `Changed paths` fails before it answers, times out or is skipped (every
+event but a pull request), its answer is empty and every job runs.
+
+`test (ubuntu-latest)` needs `Changed paths` as well, so a failed `Changed paths` always turns
+the gate red. That covers one corner: the script answers `true` and a later step of the job then
+fails. The Rust jobs can still skip then, and the gate, not the skipped jobs, is what blocks the
+merge.
+
+`--check` holds this wiring. It reads `rust.yml` by line with the Python standard library, so the
+runner needs no YAML module, and fails unless:
+
+- `changes` exists, runs only on a pull request (`if: github.event_name == 'pull_request'`), and
+  outputs the answer of a step that runs the script;
+- every job but `changes`, `guards` and the gate, which is every job that builds or tests Rust,
+  needs `changes`, and its `if:` joins `!cancelled()` and
+  `needs.changes.outputs.website_only != 'true'` to the rest with `&&`;
+- the gate `test (ubuntu-latest)` asks `!cancelled()`, needs `changes`, `guards` and every ubuntu
+  job that builds or tests Rust on a pull request, and its step fails unless each of them
+  succeeded or was skipped;
+- the `pull_request` trigger has no path filter.
+
+The nightly `cross-build-nightly` and `windows-native-dictation` take the same wiring, with no
+change to when they run: `changes` is skipped on a schedule and a dispatch, and their
+`!cancelled()` runs them anyway. So the rule has no exceptions to keep.
+
+The script's `--self-test`, in `guards` as well, holds the decision and all of `--check`. For
+`--check` it builds a throwaway repository with copies of both workflow files and seeds one fault
+at a time:
+
+- in Rust code: a new site path in a string (after `../`, after a format placeholder, inside
+  `concat!`), a site folder or its end passed to `join`, a site path in a Cargo manifest, a new
+  walk of `docs/`, of a website folder and of a folder inside one, one through `include_dir!`,
+  and a walk whose file no longer spells its extension;
+- in the lists: a line no Rust source names or walks any more, a copy of the script whose
+  `RUST_READS` lacks the Markdown pattern the two walks need, and a `RUST_READS` line outside the
+  website;
+- in the push filters: a missing line, a reordered line, no filter at all;
+- in the wiring: `needs: changes` dropped from a Rust job and from a nightly one, `!cancelled()`
+  dropped from a Rust job's `if:`, the website test written another way or put inside an `||`, a
+  Rust job and `changes` each dropped from the gate's needs, the gate's `!cancelled()` and its
+  `exit 1` removed, `changes` running on every event or answering without the script, a new job
+  with none of the wiring, and a path filter on `pull_request`.
+
+`--check` must fail on each, with the matching message, and pass on the unseeded copy. A seeded
+edit that changes nothing fails the self test too, so no case can pass by proving nothing.
+
+The script answers `false` for any event but a pull request, a pull request labelled `ci:full`,
+a base commit it cannot resolve, a diff it cannot read, an empty diff, and a path git has to
+quote (a byte outside printable ASCII, a double quote or a backslash; a space is not quoted). It
+diffs with `--no-renames`, so a file moved from `crates/` into `landing/` lists its old path too.
+Its self test, in `guards`, holds each of these rules.
+
+The `ci:full` label works as it does on any pull request: label, then push, and every Rust job
+runs.
+
+One limit is GitHub's, not ours: a push's path filter reads at most the first 3,000 files of its
+diff. A push of more files, whose first 3,000 are all website files, starts no run even when a
+later file is code. A push of more than 1,000 commits, or one whose diff times out, always runs.
+A pull request is decided on its whole diff, and the nightly runs everything whatever the pushes
+did.
+
+To replay a decision locally, name the event, the base and the head:
+
+```bash
+WEBSITE_ONLY_EVENT=pull_request WEBSITE_ONLY_BASE=<sha>^1 WEBSITE_ONLY_HEAD=<sha> \
+  GITHUB_OUTPUT=/dev/stdout scripts/ci/website-only.sh
+```
+
 ### Every push to `main`, nightly, and on dispatch
 
-Everything above, with the integration binaries in ONE job (`integration (ubuntu, 1/1)`, every
-step of the three shards) and vitest in one job (`vitest (all files)`), plus:
+Everything a pull request runs (bar `Changed paths`, which runs on pull requests only), with the
+integration binaries in ONE job (`integration (ubuntu, 1/1)`, every step of the three shards) and
+vitest in one job (`vitest (all files)`), plus:
 
 | Job or step | Why it is not on a pull request |
 |---|---|
@@ -133,13 +299,14 @@ Branch protection on `main` requires five check names: `test (ubuntu-latest)`,
 reports leaves the pull request waiting forever.
 
 Two of the five are now gate jobs rather than test jobs. `test (ubuntu-latest)` fails unless
-`guards`, both cross jobs, `lib tests (ubuntu)` and every integration job passed;
+`Changed paths`, `guards`, both cross jobs, `lib tests (ubuntu)` and every integration job passed;
 `Unit tests (vitest)` fails unless every vitest job and `Static checks` (which carries the
 registry generator checks) passed. Before, only the test jobs themselves were required, so a pull request with a
 red retired-name guard, a red cross check or a type error could merge as soon as auto-merge saw
 the five required names green. A gate uses `if: ${{ !cancelled() }}`, not `always()`, so a
-cancelled run does not leave it queued holding a concurrency group, and it counts a job that a
-`schedule` run skips by design as passing.
+cancelled run does not leave it queued holding a concurrency group, and it counts as passing a
+job that a `schedule` run skips by design, and every Rust job a website only pull request skips
+(see "A change to the website only").
 
 `BAAM shelf (browser)`, `Preview panel (Electron)` and `Console windows (Windows)` stay outside
 the gate, as informational checks.
@@ -160,8 +327,10 @@ into more jobs makes it slower, not faster, and the cheapest minutes to win are 
 
 - A newer push to `main` cancels the older `main` run (below).
 
-A pull request's run holds 18 jobs (10 Rust, 8 Frontend) and a `main` run 15 (9 and 6), the
+A pull request's run holds 19 jobs (11 Rust, 8 Frontend) and a `main` run 15 (9 and 6), the
 latter's macOS and Windows full suites holding their slots for about an hour and half an hour.
+A website only pull request's Rust run holds 3 (`Changed paths`, `guards` and the gate), and a
+website only push to `main` starts no Rust run at all.
 
 ## A newer push to `main` cancels the older run
 
@@ -170,7 +339,9 @@ Since 2026-11-14, by the owner's ruling, the workflows that test every commit (`
 running or still queued, when a newer push to `main` starts one, exactly as a pull request's new
 push already cancelled its older run. During a burst of merges each push used to start a full run
 that nothing cancelled, and those runs held most of the organisation's 20 slots while pull
-requests queued behind them.
+requests queued behind them. Since 2026-12-03 a push that changes only the website starts no
+`Rust` or `Apps smoke` run, so it cancels neither; it still starts `Frontend`, which cancels an
+older `main` run of `Frontend`.
 
 The cost: **an intermediate `main` commit can end up with no CI result of its own.** When `main`
 turns red after several merges, the newest run says something broke but not which merge broke
@@ -230,6 +401,13 @@ windows-gnu, and `no-ai-coauthor` as before.
   it under the full-suite condition (`steps.suite.outputs.full == 'true'`). A pull request that
   carries workflow steps written for the old matrix (`matrix.os == 'macos-latest'`, `runner.os ==
   'Windows'` inside the `test` job) has to move them into `test-macos` or `test-windows`.
+- A new job in `rust.yml` that builds or tests Rust takes `needs: changes` and
+  `if: ${{ !cancelled() && needs.changes.outputs.website_only != 'true' }}`, keeping any condition
+  it already has, so a website only pull request skips it and a failed `Changed paths` does not.
+  `--check` in `guards` fails until it does. Rust code that reads a new file under `landing/` or
+  `docs/website/` puts that file in `RUST_READS` in `scripts/ci/website-only.sh` and in the push
+  filters of `rust.yml` and `apps-smoke.yml`, and Rust code that walks a folder holding website
+  files gets a line in `RUST_WALKS` as well; `--check` fails until they all agree.
 - A new ubuntu test job reads the shared cache with `save-if: "false"`; only `lib-tests` writes
   it, so four jobs never race to write one key. Keep `cargo test --workspace`, never `-p`, or the
   job rebuilds the dependencies it should have restored.
