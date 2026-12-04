@@ -23,4 +23,18 @@ Modules:
 
 KIT_VERSION = "1.2.0"
 
-__all__ = ["KIT_VERSION"]
+# The runtime half's own modules (kit 1.2.0). An adapter's build and contract
+# test refuse a vendored.json that lists any other file under _kit/, and a file
+# in _kit/ that vendored.json does not list. A kit test holds this tuple equal
+# to the files in brxt_kit/.
+KIT_MODULES = (
+    "__init__.py",
+    "provenance.py",
+    "results.py",
+    "safe_files.py",
+    "safe_http.py",
+    "spec.py",
+    "tools.py",
+)
+
+__all__ = ["KIT_MODULES", "KIT_VERSION"]

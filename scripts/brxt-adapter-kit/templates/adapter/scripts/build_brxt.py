@@ -16,7 +16,12 @@ It refuses unless:
 * every environment name adapter.json reads is declared in manifest.json, every
   credential is declared secret, no secret has a default, and a tombstone
   declares none at all;
-* the vendored kit files match the hashes in _kit/vendored.json;
+* the vendored kit files match the hashes in _kit/vendored.json, src/<package>/_kit/
+  holds no file vendored.json leaves out (its bytecode cache aside), and
+  vendored.json lists only the kit's own files: the runtime modules the vendored
+  kit names in KIT_MODULES, and the testing half under tests/kit_testing/. Both
+  lints below skip _kit/ and the bundle carries every module under
+  src/<package>/, so nothing else may sit there;
 * with a provenance.json (PV17), the README's "Provenance and credits" section,
   NOTICE and manifest.json's credits are exactly what the record renders, and
   the refusal names the first line that differs; the record lists a dependency
@@ -29,12 +34,17 @@ It refuses unless:
   a record (the README section, manifest credits, the curator line in NOTICE),
   so an adapter rendered before kit 1.1.0 still builds and deleting the record
   does not skip the check;
-* the network floor (kit 1.2.0): the adapter's own modules under src/<package>/
-  (the vendored kit aside) do not name NetworkPolicy, allow_loopback,
-  allow_private_network, address_refusal, the client's private parts or the
-  kit's testing half, pass no resolver= and construct no SafeHttpClient (the
-  kit's make_client builds the one client from adapter.json). There is no
-  opt-out line;
+* the network floor lint (kit 1.2.0): the adapter's own modules under
+  src/<package>/ (the vendored kit aside) do not name NetworkPolicy,
+  allow_loopback, allow_private_network, address_refusal, the client's private
+  parts, the kit's tool scope or the kit's testing half, pass no resolver=, use
+  SafeHttpClient only in an import or an annotation (the kit's make_client builds
+  the one client from adapter.json), and use none of the dynamic forms that reach
+  a name the lint cannot read (setattr, delattr, vars, __dict__, __import__,
+  import_module, eval, exec). String literals joined by + or by adjacency are
+  read joined. There is no opt-out line. It reads tokens, not behaviour: a name
+  computed some other way passes it, so a person still reads the adapter's own
+  code before a release;
 * a target that sets allow_private_network is a service provenance.json names
   in data_and_services (by the target's title or name), so a private network is
   reached only where the record says so;
@@ -217,11 +227,59 @@ def check_provenance(
         raise Refused(f"manifest.json credits must be {json.dumps(expected, ensure_ascii=False)} (PV17), found {json.dumps(manifest.get('credits'), ensure_ascii=False)}. {again}")
 
 
-# The network floor (kit 1.2.0). The kit's make_client builds the adapter's one
-# client from adapter.json, so the adapter's own code has no reason to name
-# these: each turns the address floor or the certificate store off, or reaches
-# around them. They are refused as code and as a string (getattr), never in a
-# comment or a docstring, and no line opts a file out.
+def kit_folder_offenders(
+    root: Path,
+    package: str,
+    record: dict[str, Any],
+    kit_modules: Optional[Any] = None,
+) -> list[str]:
+    """What in src/<package>/_kit/ or in vendored.json is not the vendored kit, as "path: what".
+
+    ``record`` is vendored.json as read; ``kit_modules`` is the vendored kit's
+    KIT_MODULES (kit 1.2.0), or None for an older kit, which names none. The
+    folder may hold what vendored.json lists, vendored.json itself and Python's
+    bytecode cache. vendored.json may list the runtime modules the kit names
+    under _kit/ and flat modules of the testing half under tests/kit_testing/.
+    This catches drift and a module planted beside the kit; it is not a
+    boundary, since the adapter's repository holds vendored.json too.
+    bin/vendor_kit.py --check, run from the kit itself, compares every byte.
+    """
+
+    runtime = f"src/{package}/_kit/"
+    testing = "tests/kit_testing/"
+    listed = record.get("files") if isinstance(record, dict) else None
+    if not isinstance(listed, dict) or not listed:
+        return [f"{runtime}vendored.json: lists no files"]
+    found: list[str] = []
+    for relative in sorted(listed):
+        prefix = runtime if relative.startswith(runtime) else testing if relative.startswith(testing) else None
+        name = relative[len(prefix):] if prefix else ""
+        if not prefix or "/" in name or name.startswith(".") or not name.endswith(".py"):
+            found.append(f"{relative}: vendored.json lists it, but it is not a kit file")
+        elif prefix == runtime and kit_modules is not None and name not in kit_modules:
+            found.append(f"{relative}: vendored.json lists it, but the vendored kit has no such module")
+    if kit_modules is not None:
+        for name in sorted(set(kit_modules) - {r[len(runtime):] for r in listed if r.startswith(runtime)}):
+            found.append(f"{runtime}{name}: a module of the vendored kit that vendored.json does not list")
+    kit_dir = root / "src" / package / "_kit"
+    if kit_dir.is_dir():
+        for path in sorted(kit_dir.rglob("*")):
+            if "__pycache__" in path.relative_to(kit_dir).parts or (path.is_dir() and not path.is_symlink()):
+                continue
+            relative = path.relative_to(root).as_posix()
+            if relative != f"{runtime}vendored.json" and relative not in listed:
+                found.append(f"{relative}: not a file of the vendored kit (vendored.json does not list it)")
+    return found
+
+
+# The network floor lint (kit 1.2.0). The kit's make_client builds the adapter's
+# one client from adapter.json, so the adapter's own code has no reason to name
+# these: each turns the address floor, the certificate store or the tool scope
+# off, or reaches around them. They are refused as code and as a string (also
+# when the string is built from literals joined by + or by adjacency), never in
+# a comment or a docstring, and no line opts a file out. The lint reads tokens,
+# so a name computed any other way passes it: it catches the plain spellings and
+# a reviewer reads the rest.
 FLOOR_NAMES = frozenset(
     {
         "NetworkPolicy",
@@ -232,22 +290,131 @@ FLOOR_NAMES = frozenset(
         "_pinned_transport",
         "_vetted_addresses",
         "_ssl_context",
+        "_TOOL_SCOPE",
+        "_tool_scope",
+        "require_tool_scope",
         "kit_testing",
         "brxt_kit_testing",
     }
 )
 # A client's private attributes, refused after a dot (http._network) or as a string.
-FLOOR_ATTRIBUTES = frozenset({"_network", "_verify"})
-_LAYOUT_TOKENS = frozenset(
-    {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING}
+FLOOR_ATTRIBUTES = frozenset(
+    {
+        "_network",
+        "_verify",
+        "_environ",
+        "_targets",
+        "_pace_locks",
+        "_last_sent",
+        "_user_agent",
+        "_require_tool_scope",
+        "_check_tool_scope",
+    }
 )
+# Forms that reach an attribute or a module by a name the lint cannot read.
+DYNAMIC_NAMES = frozenset(
+    {"setattr", "delattr", "vars", "__dict__", "__setattr__", "__delattr__", "__getattribute__", "__import__", "import_module"}
+)
+# Refused as built-in calls; a method of the same name (model.eval()) is not one.
+DYNAMIC_BUILTINS = frozenset({"eval", "exec"})
+# Where SafeHttpClient may stand when it is not in an import: an annotation.
+_ANNOTATION_BEFORE = frozenset({":", "->", "[", "|"})
+_LAYOUT_TOKENS = frozenset({tokenize.COMMENT, tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING})
+
+
+def _string_run(tokens: list[tokenize.TokenInfo], start: int) -> tuple[int, list[str]]:
+    """The literals from ``start`` that Python joins (adjacent, or with +), and the index after them.
+
+    Returns each literal's text and, when there is more than one, the joined
+    text last. A part that is not a plain str literal (an f-string, bytes)
+    stops the join.
+    """
+
+    values: list[str] = []
+    i = start
+    while i < len(tokens) and tokens[i].type == tokenize.STRING:
+        try:
+            value = ast.literal_eval(tokens[i].string)
+        except (ValueError, SyntaxError):
+            value = None
+        if not isinstance(value, str):
+            i += 1
+            break
+        values.append(value)
+        i += 1
+        if i + 1 < len(tokens) and tokens[i].string == "+" and tokens[i + 1].type == tokenize.STRING:
+            i += 1
+    if len(values) > 1:
+        values.append("".join(values))
+    return max(i, start + 1), values
+
+
+def _floor_tokens(tokens: list[tokenize.TokenInfo]) -> list[tuple[int, str]]:
+    """(line, what) for every floor knob in one module's significant tokens."""
+
+    found: list[tuple[int, str]] = []
+    brackets: list[tuple[str, str]] = []  # (opening bracket, the name just before it)
+    statement_start, in_import = True, False
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        before = tokens[i - 1] if i else None
+        after = tokens[i + 1].string if i + 1 < len(tokens) else ""
+        if token.type == tokenize.NEWLINE:
+            statement_start, in_import = True, False
+            i += 1
+            continue
+        if statement_start:
+            in_import = token.type == tokenize.NAME and token.string in ("import", "from")
+            statement_start = False
+        what = None
+        if token.type == tokenize.OP and token.string in "([{":
+            brackets.append((token.string, before.string if before is not None and before.type == tokenize.NAME else ""))
+        elif token.type == tokenize.OP and token.string in ")]}":
+            if brackets:
+                brackets.pop()
+        elif token.type == tokenize.NAME:
+            name, previous = token.string, before.string if before is not None else ""
+            if name in FLOOR_NAMES:
+                what = name
+            elif name in FLOOR_ATTRIBUTES and previous == ".":
+                what = "." + name
+            elif name in DYNAMIC_NAMES or (name in DYNAMIC_BUILTINS and previous != "."):
+                what = name
+            elif name == "SafeHttpClient" and not in_import:
+                # Walk back over a dotted chain (kit.safe_http.SafeHttpClient).
+                start = i
+                while start >= 2 and tokens[start - 1].string == "." and tokens[start - 2].type == tokenize.NAME:
+                    start -= 2
+                lead = tokens[start - 1].string if start else ""
+                annotation = lead in _ANNOTATION_BEFORE or (lead == "," and brackets and brackets[-1][0] == "[")
+                if after in ("(", ".") or not annotation:
+                    what = "SafeHttpClient used as a value"
+            elif name == "resolver" and brackets and brackets[-1][0] == "(" and previous in ("(", ",") and after == "=":
+                what = "resolver="
+        elif token.type == tokenize.STRING:
+            end, values = _string_run(tokens, i)
+            reading_attribute = bool(brackets) and brackets[-1] in (("(", "getattr"), ("(", "hasattr"))
+            for value in values:
+                if value in FLOOR_NAMES or value in FLOOR_ATTRIBUTES or (reading_attribute and value == "SafeHttpClient"):
+                    what = repr(value)
+                    break
+            if what:
+                found.append((token.start[0], what))
+            i = end
+            continue
+        if what:
+            found.append((token.start[0], what))
+        i += 1
+    return found
 
 
 def floor_knob_offenders(root: Path, package: str) -> list[str]:
     """Where the adapter's own code reaches for the network floor's knobs, as "path:line: what".
 
-    Reads every module under src/<package>/ except the vendored kit. A module
-    that cannot be read is an offender too, since it cannot be checked.
+    Reads every module under src/<package>/ except the vendored kit (which
+    kit_folder_offenders holds to the kit's own files). A module that cannot be
+    read is an offender too, since it cannot be checked.
     """
 
     source = root / "src" / package
@@ -264,33 +431,7 @@ def floor_knob_offenders(root: Path, package: str) -> list[str]:
         except (OSError, SyntaxError, tokenize.TokenError, UnicodeDecodeError) as error:
             found.append(f"{relative}: cannot be read ({type(error).__name__})")
             continue
-        depth = 0
-        for i, token in enumerate(tokens):
-            before = tokens[i - 1].string if i else ""
-            after = tokens[i + 1].string if i + 1 < len(tokens) else ""
-            what = None
-            if token.type == tokenize.OP and token.string == "(":
-                depth += 1
-            elif token.type == tokenize.OP and token.string == ")":
-                depth = max(0, depth - 1)
-            elif token.type == tokenize.NAME:
-                if token.string in FLOOR_NAMES:
-                    what = token.string
-                elif token.string in FLOOR_ATTRIBUTES and before == ".":
-                    what = "." + token.string
-                elif token.string == "SafeHttpClient" and after == "(":
-                    what = "SafeHttpClient("
-                elif token.string == "resolver" and depth > 0 and before in ("(", ",") and after == "=":
-                    what = "resolver="
-            elif token.type == tokenize.STRING:
-                try:
-                    value = ast.literal_eval(token.string)
-                except (ValueError, SyntaxError):
-                    value = None
-                if isinstance(value, str) and (value in FLOOR_NAMES or value in FLOOR_ATTRIBUTES):
-                    what = repr(value)
-            if what:
-                found.append(f"{relative}:{token.start[0]}: {what}")
+        found.extend(f"{relative}:{line}: {what}" for line, what in _floor_tokens(tokens))
     return found
 
 
@@ -457,14 +598,22 @@ def check(
         path = root / relative
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise Refused(f"vendored kit file {relative} was changed or removed. Vendor the kit again.")
+    strays = kit_folder_offenders(root, package, record, getattr(kit_module, "KIT_MODULES", None))
+    if strays:
+        raise Refused(
+            f"src/{package}/_kit/ holds the vendored kit and nothing else ({'; '.join(strays)}). Put the adapter's "
+            "own modules outside _kit/ and vendor the kit again with the kit's bin/vendor_kit.py."
+        )
     check_provenance(root, manifest, package, kit_module, provenance_module, warn, list(dependencies))
 
     offenders = floor_knob_offenders(root, package)
     if offenders:
         raise Refused(
-            "the network floor: the adapter's own code may not name the kit's network policy, its private parts or "
-            "its testing half, pass resolver= or construct a SafeHttpClient; make_client builds the client from "
-            f"adapter.json ({'; '.join(offenders)})."
+            "the network floor lint: the adapter's own code may not name the kit's network policy, its private "
+            "parts, its tool scope or its testing half, pass resolver=, use SafeHttpClient outside an import or an "
+            "annotation, or reach a name by setattr, vars, __dict__, a dynamic import, eval or exec; make_client "
+            f"builds the client from adapter.json ({'; '.join(offenders)}). The lint reads plain spellings only, so a "
+            "person still reads the adapter's own code before a release."
         )
     record_path = root / "provenance.json"
     raw_record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
