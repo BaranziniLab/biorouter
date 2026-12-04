@@ -21,27 +21,9 @@
       ],
       "stores": [
         "**/.config/gws",
-        "**/.config/gws/**",
-        "**/Library/Application Support/gws",
-        "**/Library/Application Support/gws/**",
-        "**/AppData/Roaming/gws",
-        "**/AppData/Roaming/gws/**"
+        "**/.config/gws/**"
       ],
-      "token_commands": [
-        {
-          "programs": [
-            "gws"
-          ],
-          "path": [
-            [
-              "auth"
-            ],
-            [
-              "export"
-            ]
-          ]
-        }
-      ]
+      "token_commands": []
     },
     {
       "id": "himalaya",
@@ -49,8 +31,7 @@
         "email-inbox-triage"
       ],
       "stores": [
-        "**/himalaya/config.toml",
-        "**/.himalayarc"
+        "**/.config/himalaya/config.toml"
       ],
       "token_commands": []
     },
@@ -62,27 +43,7 @@
       "stores": [
         "**/.modal.toml"
       ],
-      "token_commands": [
-        {
-          "programs": [
-            "modal"
-          ],
-          "path": [
-            [
-              "config"
-            ],
-            [
-              "show"
-            ]
-          ],
-          "flag": {
-            "names": [
-              "no-redact"
-            ],
-            "boolean": true
-          }
-        }
-      ]
+      "token_commands": []
     },
     {
       "id": "openclaw",
@@ -95,11 +56,9 @@
         "**/.openclaw/credentials/**",
         "**/.openclaw/secrets.json",
         "**/.openclaw/state/openclaw.sqlite*",
-        "**/.openclaw/agents/*/agent/auth.json*",
-        "**/.openclaw/agents/*/agent/auth-profiles.json*",
-        "**/.openclaw/agents/*/agent/openclaw-agent.sqlite*",
-        "**/.openclaw/agent/auth.json*",
-        "**/.openclaw/agent/auth-profiles.json*"
+        "**/.openclaw/agents/*/agent/auth.json",
+        "**/.openclaw/agents/*/agent/auth-profiles.json",
+        "**/.openclaw/agents/*/agent/openclaw-agent.sqlite*"
       ],
       "token_commands": []
     },
@@ -158,18 +117,7 @@
         "**/.xurl",
         "**/.xurl/**"
       ],
-      "token_commands": [
-        {
-          "programs": [
-            "xurl"
-          ],
-          "path": [
-            [
-              "token"
-            ]
-          ]
-        }
-      ]
+      "token_commands": []
     },
     {
       "id": "zotero-mcp",
