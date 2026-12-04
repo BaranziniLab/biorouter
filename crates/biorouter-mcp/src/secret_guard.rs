@@ -5035,6 +5035,33 @@ mod tests {
         }
     }
 
+    /// A `for` variable holds the names its list matched, which the guard keeps as the list's
+    /// pattern. Copied into another variable, in quotes or not, it still stands for those
+    /// names, so a quoted use after a `cd` names whatever the pattern matches there. Here the
+    /// project holds an ordinary file called `credentials`, so each loop reads
+    /// `~/.aws/credentials`. (Clearing the glob of every assigned value would let these
+    /// through; only the assignment's own text stops globbing.)
+    #[test]
+    fn a_value_copied_from_a_for_variable_keeps_its_glob() {
+        let fake = FakeHome::new();
+        fs::write(fake.project.join("credentials"), "not a secret\n").unwrap();
+        let (g, env) = (fake.guard(), fake.env());
+        assert_eq!(
+            scan_command(&g, &env, "for f in cred*; do wc -l \"$f\"; done"),
+            None
+        );
+        for command in [
+            "for f in cred*; do G=$f; cd ~/.aws; cat \"$G\"; done",
+            "for f in cred*; do G=\"$f\"; cd ~/.aws && cat \"$G\"; done",
+            "for f in cred*; do export G=$f; done; cd ~/.aws; cat \"$G\"",
+        ] {
+            assert!(
+                scan_command(&g, &env, command).is_some(),
+                "reached a secret: {command}"
+            );
+        }
+    }
+
     /// The Developer shell's per-call `working_directory` moves the directory
     /// the command runs in, so the dispatch scan must resolve `command` there
     /// too. Otherwise `{"command": "cat credentials", "working_directory":
