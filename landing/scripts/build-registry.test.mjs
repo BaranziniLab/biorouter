@@ -45,13 +45,13 @@ const REAL_REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
  * ⚠ **A copy because many tests here mutate the real inputs and outputs.** A real
  * run is defined by the generator's own location (every path it reads or writes
  * hangs off `import.meta.url`), so the rules that only a real run applies can
- * only be driven by editing baam.html and the five published files and putting
+ * only be driven by editing baam.html and the six published files and putting
  * them back. Done in the worktree, two overlapping runs of this file (or one
  * killed mid-test, where no `finally` runs) left a mutated credits copy behind,
  * and every other test and generator reading the tree failed until someone
  * repaired it by hand. The copy holds the generator and its libraries, the
  * catalogs, the page and its panel data (baam-details.js, which the catalog
- * check scans for credit wording), the five outputs, the four files the
+ * check scans for credit wording), the six outputs, the four files the
  * catalog check reads for Biorouter's built-in names and the extension rename
  * map both scripts read; a file a later generator needs and this list
  * lacks fails loudly with ENOENT, never quietly against the worktree.
@@ -66,6 +66,7 @@ const TREE_FILES = [
   'landing/baam-details.js',
   'landing/registry.json',
   'landing/credits.json',
+  'landing/declarations.json',
   'ui/desktop/src/components/baam/registry.fallback.json',
   'ui/desktop/src/components/baam/credits.fallback.json',
   'crates/biorouter/src/privacy/registry_private.rs',
@@ -126,8 +127,8 @@ process.on('exit', () => {
  * production.
  *
  * ⚠ **The copy sits beside the generator in the test tree (REPO).** Every path
- * the generator resolves — the fixtures, the five protected artifacts, the lock
- * — hangs off `import.meta.url`, so a copy anywhere else would resolve none of
+ * the generator resolves (the fixtures, the six protected artifacts, the lock)
+ * hangs off `import.meta.url`, so a copy anywhere else would resolve none of
  * them. Its output is byte-identical to the original's for identical input:
  * nothing rendered embeds the running script's filename.
  */
@@ -405,7 +406,7 @@ test('--assert-private-set is refused on a real run, which always asserts it', (
   // The flag is a fixture affordance, exactly like --emit-rust. Accepting it on
   // a real run would suggest the real run needs asking. Wrapped in
   // protectingArtifacts because a REGRESSION here is a real run: the guard is
-  // what stops this test from rewriting the five published files.
+  // what stops this test from rewriting the six published files.
   protectingArtifacts(() => {
     const r = run({ args: ['--assert-private-set'] });
     assert.equal(r.code, 1, r.both);
@@ -569,7 +570,7 @@ test('the rewritten generator is otherwise the generator, so the refusals above 
   withInstitutions("[{ id: 'ucsf', name: 'UCSF' }]", (script) => {
     const r = run({ args: ['--check'], script });
     assert.equal(r.code, 0, r.both);
-    assert.match(r.stdout, /all five outputs are current/);
+    assert.match(r.stdout, /all six outputs are current/);
   });
 });
 
@@ -789,7 +790,7 @@ test('--input without --out is refused rather than defaulted', () => {
   assert.match(r.stderr, /--input requires an --out/);
 });
 
-// ---- The five published artifacts are unwritable by a fixture run ----------
+// ---- The six published artifacts are unwritable by a fixture run -----------
 // The guard compared raw path STRINGS, so any second spelling of a protected
 // file slipped past it while resolving to the same inode. The protected files
 // here are the test tree's copies (REPO, above), and each test below snapshots
@@ -811,6 +812,7 @@ const PROTECTED = {
     REPO,
     'ui/desktop/src/components/baam/credits.fallback.json'
   ),
+  'the published declarations': join(LANDING, 'declarations.json'),
 };
 const CREDITS_FILES = [
   PROTECTED['the published credits'],
@@ -881,7 +883,7 @@ for (const credits of CREDITS_FILES) {
       const before = readFileSync(credits);
       const r = run({ input: fixture('happy'), out: outPath(), args: ['--emit-rust', credits] });
       assert.equal(r.code, 1, r.both);
-      assert.match(r.stderr, /one of the five published artifacts/);
+      assert.match(r.stderr, /one of the six published artifacts/);
       assert.deepEqual(readFileSync(credits), before);
     });
   });
@@ -944,7 +946,7 @@ test('a flag with no value is refused by name, not by a stack trace', () => {
   assert.match(r.stderr, /^registry: --out needs a value/m);
 });
 
-// ---- Drift between the five outputs is detectable -------------------------
+// ---- Drift between the six outputs is detectable --------------------------
 // They are written by one command from two sources, which is not the same as
 // being in sync: an interrupted run, a hand edit or a rebase that took one side
 // of a conflict all leave a published catalog the app does not enforce. Nothing
@@ -952,7 +954,7 @@ test('a flag with no value is refused by name, not by a stack trace', () => {
 test('--check passes on the committed tree', () => {
   const r = run({ args: ['--check'] });
   assert.equal(r.code, 0, r.both);
-  assert.match(r.stdout, /all five outputs are current/);
+  assert.match(r.stdout, /all six outputs are current/);
   assert.match(r.stdout, /credits for \d+ extension rows and \d+ skill rows/);
 });
 
@@ -996,6 +998,72 @@ for (const path of CREDITS_FILES) {
     });
   });
 }
+
+test('a real run writes declarations.json from the catalogs, and never a new key into registry.json', () => {
+  // The floor and the credential row are invented; the extension the floor
+  // sits on and the item the row names are picked by status, never by name.
+  const catalogDir = join(LANDING, 'catalog');
+  const files = ['extensions.json', 'credentials.json'].map((f) => join(catalogDir, f));
+  const saved = files.map((p) => readFileSync(p));
+  protectingArtifacts(() => {
+    try {
+      const extensions = JSON.parse(readFileSync(files[0], 'utf8'));
+      const row = extensions.items.find((r) => r.status === 'active');
+      row.min_biorouter = '99.0.0';
+      writeFileSync(files[0], `${JSON.stringify(extensions, null, 2)}\n`);
+      const credentials = JSON.parse(readFileSync(files[1], 'utf8'));
+      credentials.rows = [{
+        id: 'example-cli',
+        used_by: [row.id],
+        stores: ['**/.example-cli/token.json'],
+        token_commands: [{ programs: ['example-cli'], path: [['auth'], ['print-token']] }],
+      }];
+      writeFileSync(files[1], `${JSON.stringify(credentials, null, 2)}\n`);
+      const registryBefore = readFileSync(PROTECTED['the published registry']);
+
+      // --check sees the declarations drift before the run.
+      let r = run({ args: ['--check'] });
+      assert.equal(r.code, 1, r.both);
+      assert.match(r.stderr, /declarations\.json is not what the BAAM catalogs generate/);
+
+      r = run({});
+      assert.equal(r.code, 0, r.both);
+      const declarations = JSON.parse(readFileSync(PROTECTED['the published declarations'], 'utf8'));
+      assert.deepEqual(declarations.extensions, { [row.id]: { min_biorouter: '99.0.0' } });
+      assert.deepEqual(declarations.credentials.map((c) => c.id), ['example-cli']);
+      assert.deepEqual(declarations.tool_kinds, []);
+      assert.deepEqual(readFileSync(PROTECTED['the published registry']), registryBefore, 'registry.json keeps its v2 bytes');
+      assert.equal(readFileSync(PROTECTED['the published registry'], 'utf8').includes('min_biorouter'), false);
+
+      r = run({ args: ['--check'] });
+      assert.equal(r.code, 0, r.both);
+      assert.match(r.stdout, /all six outputs are current/);
+    } finally {
+      files.forEach((p, i) => writeFileSync(p, saved[i]));
+    }
+  });
+});
+
+test('a real run refuses a credentials row the floors refuse, and writes nothing', () => {
+  const file = join(LANDING, 'catalog', 'credentials.json');
+  const saved = readFileSync(file);
+  protectingArtifacts(() => {
+    try {
+      const before = Object.values(PROTECTED).map((p) => readFileSync(p));
+      const extensions = JSON.parse(readFileSync(join(LANDING, 'catalog', 'extensions.json'), 'utf8'));
+      const used = extensions.items.find((r) => r.status === 'active').id;
+      const credentials = JSON.parse(readFileSync(file, 'utf8'));
+      credentials.rows = [{ id: 'example-cli', used_by: [used], stores: ['**/settings.json'] }];
+      writeFileSync(file, `${JSON.stringify(credentials, null, 2)}\n`);
+      const r = run({});
+      assert.equal(r.code, 1, r.both);
+      assert.match(r.stderr, /catalog \[credentials\]/);
+      Object.values(PROTECTED).forEach((p, i) => assert.deepEqual(readFileSync(p), before[i], `${p} must not change`));
+    } finally {
+      writeFileSync(file, saved);
+    }
+  });
+});
 
 test('--check refuses to pretend a fixture is the real input', () => {
   const r = run({ input: fixture('happy'), out: outPath(), args: ['--check'] });
