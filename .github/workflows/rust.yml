@@ -54,8 +54,10 @@ on:
     # back the website files the Rust build or its tests read (RUST_READS in
     # scripts/ci/website-only.sh, whose --check in `guards` holds this list and
     # apps-smoke.yml's to it). Order matters: a later pattern overrides an
-    # earlier one. `**` matches dotted paths such as .github/ and .cargo/ too:
-    # GitHub's cheat sheet calls it the default when there is no path filter.
+    # earlier one. `**` matches dotted paths such as .github/ and .cargo/ too,
+    # by GitHub's word rather than a run of ours: the filter pattern cheat
+    # sheet defines `**` as zero or more of any character, and its table of
+    # file path patterns says `'**'` is the default when there is no path filter.
     #
     # GitHub reads at most the first 3,000 files of a push's diff (older copies
     # of its docs say 300): a push of more files, whose first 3,000 are all
@@ -138,10 +140,13 @@ jobs:
   # so the label still runs every Rust job.
   #
   # Fail closed. Those jobs ask `!cancelled()` and skip only on an answer of
-  # exactly 'true', so when this job fails, or is skipped (every event but a
-  # pull request, where the answer is false anyway), its output is empty and
-  # they all run. `test (ubuntu-latest)` needs this job as well, so a failure
-  # here turns the gate red rather than passing quietly. `guards` does not
+  # exactly 'true', so when this job fails before it answers, or is skipped
+  # (every event but a pull request, where the answer is false anyway), its
+  # output is empty and they all run. `test (ubuntu-latest)` needs this job as
+  # well, so any failure here turns the gate red rather than passing quietly.
+  # That covers the one case where the Rust jobs can still skip on a failed
+  # job: `decide` answers true and a later step (a post step) then fails. The
+  # gate, not the skipped jobs, is what blocks the merge then. `guards` does not
   # need it: it builds no Rust and carries the retired-name guard, which
   # website text can trip, so it runs on every pull request.
   changes:
@@ -193,7 +198,9 @@ jobs:
       # holds the list of website files the Rust build reads to every Rust
       # source and Cargo manifest, and to the push filters here and in
       # apps-smoke.yml, so a new `include_bytes!` of a site file cannot be
-      # skipped without a word.
+      # skipped without a word. The self test seeds each fault --check must
+      # find (a site path in a Rust string, a folder name for `join`, a stale
+      # list line, a drifted push filter) and fails if --check misses one.
       - name: Website only pull requests skip Rust, and the site files Rust reads are listed
         run: |
           ./scripts/ci/website-only.sh --self-test

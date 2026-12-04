@@ -125,6 +125,13 @@ website folder's name (`"landing"`, `"website"`, `"docs/website"`), which is wha
 with `join` leaves. A path put together any other way is not found, so write a website path
 whole, in one string.
 
+The script's `--self-test` holds `--check` too. It builds a throwaway repository with copies of
+both workflow files and seeds one fault at a time: a new site path in a Rust string (after `../`,
+after a format placeholder, inside `concat!`), a site folder's name passed to `join`, a site path
+in a Cargo manifest, a list line no Rust source names, and a push filter with a missing line, a
+reordered line or no filter at all. `--check` must fail on each, with the matching message, and
+pass on the unseeded copy.
+
 On a website only pull request:
 
 | Check | What happens |
@@ -143,23 +150,37 @@ path filter and must never get one: a workflow that never starts leaves its requ
 pending forever, and every merge waits on them.
 
 On a push to `main` whose every path is website only, `rust.yml` and `apps-smoke.yml` start no
-run at all: their `on.push.paths` lists `'**'`, leaves out `landing/**` and `docs/website/**`,
-and then puts back the five files above. `'**'` matches dotted paths such as `.github/` as well:
-GitHub's filter pattern cheat sheet gives it as the default when a workflow has no path filter.
-A run that never starts cannot cancel an older `main` run either. `Frontend` and `no-ai-coauthor` still run, and so does `deploy-landing.yml`, whose
-`check` job now runs the retired-name guard before every deploy, because `rust.yml`'s `guards`
-no longer sees such a push. `Frontend` is not path filtered, so a website push still cancels an
-older `main` run of `Frontend`.
+run at all. Their `on.push.paths` lists `'**'`, leaves out `landing/**` and `docs/website/**`,
+and then puts back the five files above. A run that never starts cannot cancel an older `main`
+run either.
+
+`'**'` matches dotted paths such as `.github/` and `.cargo/` as well. That rests on GitHub's
+documentation, not on a run of ours. Its filter pattern cheat sheet defines `**` as zero or more
+of any character, and its table of file path patterns says `'**'` is the default when a workflow
+has no path filter.
+
+Three workflows still run on such a push:
+
+- `Frontend` is not path filtered, so a website push still cancels an older `main` run of
+  `Frontend`.
+- `no-ai-coauthor` runs as on every push.
+- `deploy-landing.yml` publishes the site. Its `check` job now runs the retired-name guard before
+  every deploy, because `rust.yml`'s `guards` no longer sees such a push.
 
 The rule fails closed. The Rust jobs skip only on an answer of exactly `true`, and they ask
-`!cancelled()`, so when `Changed paths` fails, times out or is skipped (every event but a pull
-request), its answer is empty and every job runs; `test (ubuntu-latest)` needs it as well, so a
-failed `Changed paths` turns the gate red. The script answers `false` for any event but a pull
-request, a pull request labelled `ci:full`, a base commit it cannot resolve, a diff it cannot
-read, an empty diff, and a path git has to quote (a byte outside printable ASCII, a double quote
-or a backslash; a space is not quoted). It diffs with `--no-renames`, so a file moved from
-`crates/` into `landing/` lists its old path too. Its self test, in `guards`, holds each of these
-rules.
+`!cancelled()`. So when `Changed paths` fails before it answers, times out or is skipped (every
+event but a pull request), its answer is empty and every job runs.
+
+`test (ubuntu-latest)` needs `Changed paths` as well, so a failed `Changed paths` always turns
+the gate red. That covers one corner: the script answers `true` and a later step of the job then
+fails. The Rust jobs can still skip then, and the gate, not the skipped jobs, is what blocks the
+merge.
+
+The script answers `false` for any event but a pull request, a pull request labelled `ci:full`,
+a base commit it cannot resolve, a diff it cannot read, an empty diff, and a path git has to
+quote (a byte outside printable ASCII, a double quote or a backslash; a space is not quoted). It
+diffs with `--no-renames`, so a file moved from `crates/` into `landing/` lists its old path too.
+Its self test, in `guards`, holds each of these rules.
 
 The `ci:full` label works as it does on any pull request: label, then push, and every Rust job
 runs.

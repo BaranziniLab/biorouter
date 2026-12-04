@@ -4,9 +4,11 @@
 # and every job there that builds or tests Rust is skipped when it says true.
 #
 #   scripts/ci/website-only.sh               decide, in CI or replayed (below)
-#   scripts/ci/website-only.sh --self-test   prove each rule in a throwaway repository
+#   scripts/ci/website-only.sh --self-test   prove each rule, and each --check rule, in
+#                                            throwaway repositories
 #   scripts/ci/website-only.sh --check       hold RUST_READS to the Rust sources and
 #                                            to the push filters of rust.yml and apps-smoke.yml
+#                                            (an optional ROOT after it is for the self test)
 #
 # The website is landing/ (biorouter.ucsf.edu, published by deploy-landing.yml)
 # and docs/website/ (the docs page's sources). frontend.yml runs the site's own
@@ -291,6 +293,148 @@ self_test() {
   fi
   expect "a diff git cannot read" false WEBSITE_ONLY_EVENT=pull_request
 
+  # ── --check ────────────────────────────────────────────────────────────────
+  # Each case builds a fresh repository that --check passes on, changes one
+  # thing in it and runs --check there. A case that expects a failure also
+  # matches the failure's message, so a fixture broken some other way cannot
+  # pass it.
+  local real_root first_read first_name last_pattern lib check_n=0
+  real_root="$(cd "$(dirname "$self")/../.." && pwd)"
+  first_read=$(paths_of "$RUST_READS" | head -n 1)
+  first_name=$(paths_of "$NAMED_NOT_READ" | head -n 1)
+  last_pattern=$(paths_of "$RUST_READS" | sed 's|/$|/**|' | tail -n 1)
+
+  # The passing fixture: a Rust source that names every RUST_READS path two
+  # ways (after ../ and after a format placeholder), one that names every
+  # NAMED_NOT_READ string, and copies of this repository's two workflow files.
+  # apps-smoke.yml also has a pull_request paths list, which must not be read
+  # as its push filter.
+  check_fixture() {
+    local p
+    check_n=$((check_n + 1))
+    repo="$tmp/check-$check_n"
+    git -c init.defaultBranch=main init -q "$repo"
+    mkdir -p "$repo/crates/a/src" "$repo/.github/workflows"
+    cp -- "$real_root/.github/workflows/rust.yml" "$real_root/.github/workflows/apps-smoke.yml" \
+      "$repo/.github/workflows/"
+    while IFS= read -r p; do
+      case "$p" in */) p="${p}x.json" ;; esac
+      printf 'const _: &[u8] = include_bytes!("../../../%s");\n' "$p"
+      printf 'let _ = format!("{root}/%s");\n' "$p"
+    done < <(paths_of "$RUST_READS") > "$repo/crates/a/src/reads.rs"
+    while IFS= read -r p; do
+      printf 'let _ = "%s";\n' "$p"
+    done < <(paths_of "$NAMED_NOT_READ") > "$repo/crates/a/src/names.rs"
+    printf '[package]\nname = "a"\n' > "$repo/crates/a/Cargo.toml"
+  }
+
+  # Runs --check on a fresh fixture changed by the edit function $3. It must
+  # pass, or fail with a message that holds $4.
+  expect_check() {
+    local edit=$3 needle=${4:-} rc=0
+    name=$1 want=$2
+    check_fixture
+    "$edit"
+    g add -A
+    "$self" --check "$repo" > "$tmp/log" 2>&1 || rc=$?
+    case "$want:$rc" in
+      pass:0) ;;
+      fail:1)
+        grep -qF -- "$needle" "$tmp/log" \
+          || { cat "$tmp/log" >&2; fail "--check, $name: it failed, but not with '$needle'"; } ;;
+      *) cat "$tmp/log" >&2; fail "--check, $name: exited $rc, expected to $want" ;;
+    esac
+    passed=$((passed + 1))
+  }
+
+  # Rewrites the workflow file $1 with the awk program $2 (and any -v after it).
+  rewrite() {
+    local wf="$repo/.github/workflows/$1" prog=$2
+    shift 2
+    awk "$@" "$prog" "$wf" > "$wf.new"
+    mv -- "$wf.new" "$wf"
+  }
+  lib="crates/a/src/lib.rs"
+
+  unchanged() { :; }
+  expect_check "the passing fixture" pass unchanged
+
+  new_include() { echo 'const _: &str = include_str!("../../../landing/new.json");' >> "$repo/$lib"; }
+  expect_check "a new website file compiled in" fail new_include "$lib names landing/new.json"
+
+  after_placeholder() { echo 'let _ = format!("{root}/docs/website/new.html");' >> "$repo/$lib"; }
+  expect_check "a docs page after a format placeholder and a slash" fail after_placeholder \
+    "$lib names docs/website/new.html"
+
+  # No slash between the placeholder and the folder: only the } finds it.
+  glued_to_placeholder() { echo 'let _ = format!("{dir}landing/new.json");' >> "$repo/$lib"; }
+  expect_check "a website path right after a format placeholder" fail glued_to_placeholder \
+    "$lib names landing/new.json"
+
+  in_concat() {
+    echo 'const _: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../landing/new.js");' >> "$repo/$lib"
+  }
+  expect_check "a website path in concat!" fail in_concat "$lib names landing/new.js"
+
+  joined_landing() { echo 'let _ = root.join("landing").join("new.json");' >> "$repo/$lib"; }
+  expect_check "landing named on its own for join" fail joined_landing \
+    "$lib has the string \"landing\", a website folder's name"
+
+  joined_website() { echo 'let _ = root.join("docs").join("website").join("a.html");' >> "$repo/$lib"; }
+  expect_check "website named on its own for join" fail joined_website \
+    "$lib has the string \"website\", a website folder's name"
+
+  in_manifest() { echo 'include = ["../../landing/new.json"]' >> "$repo/crates/a/Cargo.toml"; }
+  expect_check "a website path in a Cargo manifest" fail in_manifest \
+    "crates/a/Cargo.toml names landing/new.json"
+
+  stale_read() {
+    local reads="$repo/crates/a/src/reads.rs"
+    grep -vF -- "$first_read" "$reads" > "$reads.new" || true
+    mv -- "$reads.new" "$reads"
+  }
+  expect_check "a RUST_READS line no Rust source names" fail stale_read \
+    "$first_read is listed in scripts/ci/website-only.sh, but no Rust source"
+
+  stale_name() { rm -f -- "$repo/crates/a/src/names.rs"; }
+  expect_check "a NAMED_NOT_READ line no Rust source names" fail stale_name \
+    "$first_name is listed in scripts/ci/website-only.sh, but no Rust source"
+
+  filter_missing_line() { rewrite rust.yml '$0 != drop' -v drop="      - '$last_pattern'"; }
+  expect_check "rust.yml's push filter missing a line" fail filter_missing_line \
+    ".github/workflows/rust.yml: on.push.paths must be"
+
+  # The exclusion moved last would leave the files Rust reads out again.
+  filter_reordered() {
+    rewrite apps-smoke.yml '$0 == move { next } { print } $0 == after { print move }' \
+      -v move="      - '!landing/**'" -v after="      - '$last_pattern'"
+  }
+  expect_check "apps-smoke.yml's push filter reordered" fail filter_reordered \
+    ".github/workflows/apps-smoke.yml: on.push.paths must be"
+
+  filter_absent() {
+    rewrite rust.yml '
+      /^  push:[[:space:]]*$/ { push = 1; print; next }
+      push && /^    paths:[[:space:]]*$/ { drop = 1; next }
+      drop && /^      - / { next }
+      { drop = 0 }
+      /^  [^ #]/ { push = 0 }
+      { print }'
+  }
+  expect_check "rust.yml with no push filter" fail filter_absent "(no push paths filter)"
+
+  # Double quotes and a trailing comment are the same filter.
+  filter_restyled() {
+    rewrite rust.yml '
+      /^  push:[[:space:]]*$/ { push = 1 }
+      /^  [^ #]/ && !/^  push:/ { push = 0 }
+      push && index($0, "      - " q) == 1 { gsub(q, "\""); $0 = $0 "  # restyled" }
+      { print }' -v q="'"
+    grep -qF -- "- \"**\"  # restyled" "$repo/.github/workflows/rust.yml" \
+      || fail "the restyled push filter case changed nothing, so it proves nothing"
+  }
+  expect_check "a push filter in double quotes with comments" pass filter_restyled
+
   echo "website-only.sh self test: $passed cases passed"
 }
 
@@ -315,9 +459,11 @@ push_paths() {
 }
 
 check() {
-  local root found rc line file lit errors=() seen=() entry wf want got
+  local root=${1:-} found rc line file lit errors=() seen=() entry wf want got
   local from_folder='(^|[/}])((landing|docs/website)/.*)$'
-  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  # The self test names a throwaway repository; otherwise this one.
+  [ -n "$root" ] || root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  [ -d "$root" ] || { echo "website-only.sh check FAILED: $root is not a folder" >&2; exit 2; }
 
   # Every string in a Rust source or a Cargo manifest that holds a website path,
   # at its start or after a / or a format placeholder's }:
@@ -332,7 +478,7 @@ check() {
     -- '*.rs' '*Cargo.toml')
   rc=$?
   set -e
-  [ "$rc" -le 1 ] || { echo "website-only.sh check FAILED: git grep exited $rc" >&2; exit 1; }
+  [ "$rc" -le 1 ] || { echo "website-only.sh check FAILED: git grep exited $rc" >&2; exit 2; }
 
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -382,7 +528,7 @@ check() {
 
 case "${1:-}" in
   --self-test) self_test ;;
-  --check) check ;;
+  --check) check "${2:-}" ;;
   "") decide_from_diff ;;
-  *) echo "usage: website-only.sh [--self-test|--check]" >&2; exit 2 ;;
+  *) echo "usage: website-only.sh [--self-test | --check [ROOT]]" >&2; exit 2 ;;
 esac

@@ -79,7 +79,8 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   `apps-smoke.yml` start no run (`on.push.paths`), so they cancel no older `main` run; `Frontend`
   (the site's checks, no Rust) and the deploy still run, and the deploy now carries the
   retired-name guard. It fails closed: the Rust jobs skip only on an answer of exactly `true`, so
-  a failed `Changed paths` or an unreadable diff runs everything. Never give `rust.yml`'s
+  a `Changed paths` that fails before it answers, or an unreadable diff, runs everything, and the
+  gate needs `Changed paths`, so any failure there is red. Never give `rust.yml`'s
   `pull_request` trigger a path filter: a workflow that never starts leaves its required checks
   pending forever.
   Rust code that reads a new site file adds it to `RUST_READS` and to both push filters, or
