@@ -22,6 +22,9 @@
 #   * the event is pull_request. A push to main leaves the website out with its
 #     own path filter (`on.push.paths` in rust.yml and apps-smoke.yml), and a
 #     schedule or a dispatch runs everything;
+#   * the pull request is not labelled ci:full. rust.yml's env sets
+#     CI_FULL_SUITE to 'true' on such a pull request, and the label asks for
+#     every job;
 #   * HEAD^1 resolves and the diff can be read;
 #   * the diff lists at least one path. `--no-renames`, so a file moved from
 #     crates/ into landing/ lists its crates/ path as well as its new one;
@@ -32,8 +35,9 @@
 #
 # Anything else is false, and false runs every Rust job: an answer this script
 # cannot reach costs runner time, never coverage. git quotes a path that holds
-# unusual characters, and a quoted path is under neither folder, so it counts
-# as code too.
+# a byte outside printable ASCII, a double quote or a backslash (the diff pins
+# core.quotePath on, so a local setting cannot change that), and a quoted path
+# is under neither folder, so it counts as code too. A space is not quoted.
 #
 # WEBSITE_ONLY_EVENT, WEBSITE_ONLY_BASE and WEBSITE_ONLY_HEAD replay a decision
 # locally (the event defaults to GITHUB_EVENT_NAME, the base to HEAD^1 and the
@@ -46,7 +50,10 @@ set -euo pipefail
 # A line that ends in / covers the folder. `--check` fails when a Rust source
 # names a website path in a string that is on neither list, when a line here
 # names a path no Rust source names any more, or when the push filters of
-# rust.yml and apps-smoke.yml do not put back exactly these paths.
+# rust.yml and apps-smoke.yml do not put back exactly these paths. It finds a
+# path written whole in one string, and a string that is only a website
+# folder's name, as a path built in pieces with `join` has. A path put together
+# any other way is not found, so write a website path whole, in one string.
 RUST_READS='
 landing/registry.json                          compiled in: crates/biorouter/src/marketplace.rs and marketplace_credits.rs
 landing/credits.json                           compiled in: crates/biorouter/src/marketplace_credits.rs
@@ -90,11 +97,12 @@ decide_from_diff() {
 
   event="${WEBSITE_ONLY_EVENT:-${GITHUB_EVENT_NAME:-}}"
   [ "$event" = pull_request ] || decide false "the event is ${event:-not named}, not pull_request"
+  [ "${CI_FULL_SUITE:-false}" != true ] || decide false "the pull request is labelled ci:full"
   base=$(git rev-parse -q --verify "${WEBSITE_ONLY_BASE:-HEAD^1}^{commit}") \
     || decide false "the checkout holds no base commit to diff against"
   head=$(git rev-parse -q --verify "${WEBSITE_ONLY_HEAD:-HEAD}^{commit}") \
     || decide false "the head commit does not resolve"
-  files=$(git diff --name-only --no-renames "$base" "$head") \
+  files=$(git -c core.quotePath=true diff --name-only --no-renames "$base" "$head") \
     || decide false "the diff could not be read"
   [ -n "$files" ] || decide false "the change lists no files"
 
@@ -132,12 +140,13 @@ self_test() {
   fail() { echo "website-only.sh self test FAILED: $1" >&2; exit 1; }
 
   # Runs the script in $repo with the given environment and checks its answer.
+  # CI_FULL_SUITE goes too: rust.yml sets it for every job, `guards` included.
   expect() {
     name=$1 want=$2
     shift 2
     : > "$tmp/out"
     (cd "$repo" && env -u GITHUB_EVENT_NAME -u WEBSITE_ONLY_EVENT -u WEBSITE_ONLY_BASE \
-      -u WEBSITE_ONLY_HEAD GITHUB_OUTPUT="$tmp/out" "$@" "$self" > "$tmp/log" 2>&1) \
+      -u WEBSITE_ONLY_HEAD -u CI_FULL_SUITE GITHUB_OUTPUT="$tmp/out" "$@" "$self" > "$tmp/log" 2>&1) \
       || { cat "$tmp/log" >&2; fail "$name: the script exited with an error"; }
     got=$(cat "$tmp/out")
     [ "$got" = "website_only=$want" ] \
@@ -173,7 +182,10 @@ self_test() {
   local site_commit
   site_commit=$(g rev-parse HEAD)
   expect "website only" true WEBSITE_ONLY_EVENT=pull_request
-  expect "website only, event from GITHUB_EVENT_NAME" true GITHUB_EVENT_NAME=pull_request
+  # As rust.yml runs it on a pull request with no ci:full label.
+  expect "website only, event from GITHUB_EVENT_NAME" true GITHUB_EVENT_NAME=pull_request \
+    CI_FULL_SUITE=false
+  expect "website only, labelled ci:full" false WEBSITE_ONLY_EVENT=pull_request CI_FULL_SUITE=true
 
   expect "a push" false WEBSITE_ONLY_EVENT=push
   expect "a schedule" false GITHUB_EVENT_NAME=schedule
@@ -213,6 +225,31 @@ self_test() {
   on_base rust_read_edit
   expect "a website file the Rust build reads" false WEBSITE_ONLY_EVENT=pull_request
 
+  # RUST_READS names files exactly: a sibling that starts with the same name is
+  # site only.
+  rust_read_sibling() { echo '{}' > "$repo/landing/registry.json.orig"; }
+  on_base rust_read_sibling
+  expect "a sibling of a website file the Rust build reads" true WEBSITE_ONLY_EVENT=pull_request
+
+  # A path git quotes counts as code. The name is octal so this file stays ASCII.
+  quoted_edit() { echo x > "$repo/"$'landing/\303\251.png'; }
+  on_base quoted_edit
+  [[ "$(g diff --name-only HEAD^1 HEAD)" == '"landing/'* ]] \
+    || fail "git did not quote the name outside ASCII, so the quoted path case proves nothing"
+  expect "a path git quotes (a name outside ASCII)" false WEBSITE_ONLY_EVENT=pull_request
+
+  # A newline is quoted whatever core.quotePath says. Read with -z, this name
+  # would split or count as site, so the case also holds the read loop.
+  newline_edit() { echo x > "$repo/"$'landing/a\nb.png'; }
+  on_base newline_edit
+  expect "a path git quotes (a newline in the name)" false WEBSITE_ONLY_EVENT=pull_request
+
+  space_edit() { echo x > "$repo/landing/a b.png"; }
+  on_base space_edit
+  [ "$(g diff --name-only HEAD^1 HEAD)" = 'landing/a b.png' ] \
+    || fail "git quoted a name with a space, so the space case proves nothing"
+  expect "a name with a space, which git does not quote" true WEBSITE_ONLY_EVENT=pull_request
+
   # The replay variables: checked out at the base, told to diff the website commit.
   g checkout -q --detach "$base"
   expect "replayed website commit" true WEBSITE_ONLY_EVENT=pull_request \
@@ -228,6 +265,31 @@ self_test() {
   g add -A
   g commit -q -m root
   expect "no base commit" false WEBSITE_ONLY_EVENT=pull_request
+
+  # A diff git cannot read: both commits resolve, but the head's tree object is
+  # gone, so `git diff` fails. A website only change, so an answer of true here
+  # could only come from the failure being read as a pass.
+  local tree obj
+  repo="$tmp/unreadable"
+  git -c init.defaultBranch=main init -q "$repo"
+  mkdir -p "$repo/landing"
+  echo '<p>home</p>' > "$repo/landing/index.html"
+  g add -A
+  g commit -q -m base
+  echo more >> "$repo/landing/index.html"
+  g add -A
+  g commit -q -m site
+  tree=$(g rev-parse 'HEAD^{tree}')
+  obj="$repo/.git/objects/${tree:0:2}/${tree:2}"
+  [ -f "$obj" ] || fail "the head's tree is not a loose object, so the unreadable diff case cannot remove it"
+  rm -f -- "$obj"
+  g rev-parse -q --verify 'HEAD^1^{commit}' > /dev/null \
+    && g rev-parse -q --verify 'HEAD^{commit}' > /dev/null \
+    || fail "a commit stopped resolving, so the unreadable diff case tests the wrong rule"
+  if g diff --name-only HEAD^1 HEAD > /dev/null 2>&1; then
+    fail "git still reads the diff with the head's tree removed, so the case proves nothing"
+  fi
+  expect "a diff git cannot read" false WEBSITE_ONLY_EVENT=pull_request
 
   echo "website-only.sh self test: $passed cases passed"
 }
@@ -254,13 +316,20 @@ push_paths() {
 
 check() {
   local root found rc line file lit errors=() seen=() entry wf want got
+  local from_folder='(^|[/}])((landing|docs/website)/.*)$'
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-  # Every string in a Rust source or a Cargo manifest that starts with a website
-  # path, after any leading ../ or /: `include_bytes!("../../../landing/x")`,
+  # Every string in a Rust source or a Cargo manifest that holds a website path,
+  # at its start or after a / or a format placeholder's }:
+  # `include_bytes!("../../../landing/x")`, `format!("{root}/landing/x")`,
   # `concat!(env!("CARGO_MANIFEST_DIR"), "/../../landing/x")`, `"landing/x"`.
+  # And every string that is only a website folder's name (`"landing"`,
+  # `"website"`, `"docs/website"`), which is what a path built in pieces with
+  # `join` leaves to find.
   set +e
-  found=$(git -C "$root" grep -oE '"(\.\./|/)*(landing|docs/website)/[^"]*"' -- '*.rs' '*Cargo.toml')
+  found=$(git -C "$root" grep -oE \
+    '"(([^"]*[/}])?(landing|docs/website)/[^"]*|(landing|website|docs/website)/?)"' \
+    -- '*.rs' '*Cargo.toml')
   rc=$?
   set -e
   [ "$rc" -le 1 ] || { echo "website-only.sh check FAILED: git grep exited $rc" >&2; exit 1; }
@@ -271,14 +340,12 @@ check() {
     lit=${line#*:}
     lit=${lit#\"}
     lit=${lit%\"}
-    while :; do
-      case "$lit" in
-        ../*) lit=${lit#../} ;;
-        /*) lit=${lit#/} ;;
-        *) break ;;
-      esac
-    done
-    if paths_of "$NAMED_NOT_READ" | grep -qxF -- "$lit"; then
+    # From the folder's name on: `../../landing/x` and `{root}/landing/x` are `landing/x`.
+    if [[ "$lit" =~ $from_folder ]]; then lit=${BASH_REMATCH[2]}; fi
+    if [[ "$lit" =~ ^(landing|website|docs/website)/?$ ]] \
+        && ! paths_of "$NAMED_NOT_READ" | grep -qxF -- "$lit"; then
+      errors+=("$file has the string \"$lit\", a website folder's name on its own. A path built in pieces cannot be held to RUST_READS: write the whole path in one string. If the string builds no path, add it to NAMED_NOT_READ with the reason")
+    elif paths_of "$NAMED_NOT_READ" | grep -qxF -- "$lit"; then
       seen+=("$lit")
     elif rust_reads "$lit"; then
       while IFS= read -r entry; do

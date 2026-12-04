@@ -29,7 +29,8 @@ name: Rust
 #   main, nightly  all of that, plus the FULL macOS and Windows suites (lib +
 #                  bins, Ollama readiness), the linux-gnu cross check, the
 #                  ubuntu socket gate and the informational host clippy.
-#   label ci:full  a pull request carrying it gets the main-branch set. GitHub
+#   label ci:full  a pull request carrying it gets the main-branch set, and a
+#                  website only one runs every Rust job too. GitHub
 #                  reads labels from the event that started the run, so add the
 #                  label and then push (or dispatch this workflow on the branch).
 #
@@ -53,7 +54,8 @@ on:
     # back the website files the Rust build or its tests read (RUST_READS in
     # scripts/ci/website-only.sh, whose --check in `guards` holds this list and
     # apps-smoke.yml's to it). Order matters: a later pattern overrides an
-    # earlier one.
+    # earlier one. `**` matches dotted paths such as .github/ and .cargo/ too:
+    # GitHub's cheat sheet calls it the default when there is no path filter.
     #
     # GitHub reads at most the first 3,000 files of a push's diff (older copies
     # of its docs say 300): a push of more files, whose first 3,000 are all
@@ -112,8 +114,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # 'true' runs the full macOS and Windows suites and the main-only extras;
-  # 'false' (an unlabelled pull request) runs the subset. Read only in step
-  # `if:` conditions, because a job-level `if:` cannot see `env`. Its name
+  # 'false' (an unlabelled pull request) runs the subset. Read in step `if:`
+  # conditions, because a job-level `if:` cannot see `env`, and by
+  # scripts/ci/choose-os-suite.sh and scripts/ci/website-only.sh. Its name
   # starts with neither CARGO nor RUST on purpose: rust-cache hashes those
   # variables into its key, and a new one would make every cache miss.
   CI_FULL_SUITE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
@@ -131,6 +134,8 @@ jobs:
   # bar the website files the Rust build reads) runs no Rust: every job below
   # that builds or tests Rust needs this one and is skipped when it answers
   # true. scripts/ci/website-only.sh says what counts and prints its reason.
+  # The ci:full label makes it answer false (it reads CI_FULL_SUITE, above),
+  # so the label still runs every Rust job.
   #
   # Fail closed. Those jobs ask `!cancelled()` and skip only on an answer of
   # exactly 'true', so when this job fails, or is skipped (every event but a

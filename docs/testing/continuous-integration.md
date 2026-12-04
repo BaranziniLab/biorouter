@@ -119,7 +119,11 @@ and runs everything:
 The list is `RUST_READS` in `scripts/ci/website-only.sh`. Its `--check`, run in `guards`, fails
 when a Rust source or a Cargo manifest names a website path in a string the list lacks, when a
 line names a path no Rust source names any more, and when the push filters below do not put back
-exactly these files.
+exactly these files. It finds a website path written whole in one string, after any leading
+`../`, `/` or format placeholder (`format!("{root}/landing/x")`), and a string that is only a
+website folder's name (`"landing"`, `"website"`, `"docs/website"`), which is what a path built
+with `join` leaves. A path put together any other way is not found, so write a website path
+whole, in one string.
 
 On a website only pull request:
 
@@ -140,8 +144,9 @@ pending forever, and every merge waits on them.
 
 On a push to `main` whose every path is website only, `rust.yml` and `apps-smoke.yml` start no
 run at all: their `on.push.paths` lists `'**'`, leaves out `landing/**` and `docs/website/**`,
-and then puts back the five files above. A run that never starts cannot cancel an older `main`
-run either. `Frontend` and `no-ai-coauthor` still run, and so does `deploy-landing.yml`, whose
+and then puts back the five files above. `'**'` matches dotted paths such as `.github/` as well:
+GitHub's filter pattern cheat sheet gives it as the default when a workflow has no path filter.
+A run that never starts cannot cancel an older `main` run either. `Frontend` and `no-ai-coauthor` still run, and so does `deploy-landing.yml`, whose
 `check` job now runs the retired-name guard before every deploy, because `rust.yml`'s `guards`
 no longer sees such a push. `Frontend` is not path filtered, so a website push still cancels an
 older `main` run of `Frontend`.
@@ -150,9 +155,14 @@ The rule fails closed. The Rust jobs skip only on an answer of exactly `true`, a
 `!cancelled()`, so when `Changed paths` fails, times out or is skipped (every event but a pull
 request), its answer is empty and every job runs; `test (ubuntu-latest)` needs it as well, so a
 failed `Changed paths` turns the gate red. The script answers `false` for any event but a pull
-request, a base commit it cannot resolve, a diff it cannot read, an empty diff, and a path git has
-to quote. It diffs with `--no-renames`, so a file moved from `crates/` into `landing/` lists its
-old path too.
+request, a pull request labelled `ci:full`, a base commit it cannot resolve, a diff it cannot
+read, an empty diff, and a path git has to quote (a byte outside printable ASCII, a double quote
+or a backslash; a space is not quoted). It diffs with `--no-renames`, so a file moved from
+`crates/` into `landing/` lists its old path too. Its self test, in `guards`, holds each of these
+rules.
+
+The `ci:full` label works as it does on any pull request: label, then push, and every Rust job
+runs.
 
 One limit is GitHub's, not ours: a push's path filter reads at most the first 3,000 files of its
 diff. A push of more files, whose first 3,000 are all website files, starts no run even when a

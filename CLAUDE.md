@@ -72,7 +72,8 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   every changed path is under `landing/` or `docs/website/` and none is one of the five site files
   the Rust build reads (`landing/registry.json`, `landing/credits.json`, the Baseten fixture, the
   feed builder and `landing/marketplace-search.js`: `RUST_READS` in `scripts/ci/website-only.sh`).
-  On such a pull request the `Changed paths` job answers true and every Rust job in `rust.yml` is
+  On such a pull request the `Changed paths` job answers true (false when the pull request carries
+  the `ci:full` label) and every Rust job in `rust.yml` is
   skipped; `guards` and the gate still run, and the five required checks still report, because a
   job skipped by its own `if:` counts as passing. On such a push to `main`, `rust.yml` and
   `apps-smoke.yml` start no run (`on.push.paths`), so they cancel no older `main` run; `Frontend`
@@ -82,7 +83,9 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   `pull_request` trigger a path filter: a workflow that never starts leaves its required checks
   pending forever.
   Rust code that reads a new site file adds it to `RUST_READS` and to both push filters, or
-  `website-only.sh --check` in `guards` fails.
+  `website-only.sh --check` in `guards` fails. `--check` finds a site path written whole in one
+  string (a format placeholder before it is fine) and a string that is only a site folder's name,
+  as `join("landing")` has; a path put together any other way is not found, so write it whole.
 - **Required checks** are gate jobs that fail unless every job they name passed:
   `test (ubuntu-latest)` (`Changed paths`, guards, cross-check, socket gate, lib tests, the three
   shards) and `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the
