@@ -48,9 +48,10 @@ fn image_file_name(page: u32, object: u32, name: &[u8], extension: &str) -> Stri
     format!("page{page}_obj{object}_{label}{extension}")
 }
 
-/// Async wrapper: PDF parsing (lopdf load + full content-stream decode +
-/// image writes) is entirely synchronous CPU/IO work, so run it on a blocking
-/// thread instead of stalling a tokio worker for the whole parse.
+/// The path-based entry point the module's own tests drive. The server opens
+/// a PDF only through folder admission ([`load_pdf`] on the bytes it read), so
+/// nothing outside the tests opens a PDF by the path a call names.
+#[cfg(test)]
 pub async fn pdf_tool(
     path: &str,
     operation: &str,
@@ -59,9 +60,33 @@ pub async fn pdf_tool(
     let path = path.to_string();
     let operation = operation.to_string();
     let cache_dir = cache_dir.to_path_buf();
-    process_pdf(move || pdf_tool_blocking(&path, &operation, &cache_dir)).await
+    process_pdf(move || {
+        let doc = Document::load(&path).map_err(|e| {
+            ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                format!("Failed to open PDF file: {}", e),
+                None,
+            )
+        })?;
+        match operation.as_str() {
+            "extract_text" => Ok(vec![Content::text(extract_text(&doc))]),
+            "extract_images" => extract_images(&doc, &cache_dir),
+            _ => Err(ErrorData::new(
+                ErrorCode::INVALID_PARAMS,
+                format!(
+                    "Invalid operation: {}. Valid operations are: 'extract_text', 'extract_images'",
+                    operation
+                ),
+                None,
+            )),
+        }
+    })
+    .await
 }
 
+/// PDF parsing (lopdf load + full content-stream decode + image writes) is
+/// entirely synchronous CPU/IO work, so it runs on a blocking thread instead
+/// of stalling a tokio worker for the whole parse.
 pub(super) async fn process_pdf(
     work: impl FnOnce() -> Result<Vec<Content>, ErrorData> + Send + 'static,
 ) -> Result<Vec<Content>, ErrorData> {
@@ -74,273 +99,240 @@ pub(super) async fn process_pdf(
     })?
 }
 
-#[allow(clippy::too_many_lines)]
-fn pdf_tool_blocking(
-    path: &str,
-    operation: &str,
-    cache_dir: &Path,
-) -> Result<Vec<Content>, ErrorData> {
-    // Open and parse the PDF file
-    let doc = Document::load(path).map_err(|e| {
+/// Parse a PDF from the bytes folder admission read.
+pub(super) fn load_pdf(bytes: &[u8]) -> Result<Document, ErrorData> {
+    Document::load_mem(bytes).map_err(|error| {
         ErrorData::new(
             ErrorCode::INTERNAL_ERROR,
-            format!("Failed to open PDF file: {}", e),
+            format!("Failed to parse PDF file: {error}"),
             None,
         )
-    })?;
+    })
+}
 
-    let result = match operation {
-        "extract_text" => extract_text(&doc),
+/// Save every image `doc` holds into the cache's image folder.
+#[allow(clippy::too_many_lines)]
+pub(super) fn extract_images(doc: &Document, cache_dir: &Path) -> Result<Vec<Content>, ErrorData> {
+    let images_dir = image_cache(cache_dir)?;
 
-        "extract_images" => {
-            let images_dir = image_cache(cache_dir)?;
+    let mut images = Vec::new();
+    let mut image_count = 0;
 
-            let mut images = Vec::new();
-            let mut image_count = 0;
-
-            // Helper function to determine file extension based on stream dict
-            fn get_image_extension(dict: &lopdf::Dictionary) -> &'static str {
-                if let Ok(filter) = dict.get(b"Filter") {
-                    match filter {
-                        Object::Name(name) => {
-                            match name.as_slice() {
-                                b"DCTDecode" => ".jpg",
-                                b"JBIG2Decode" => ".jbig2",
-                                b"JPXDecode" => ".jp2",
-                                b"CCITTFaxDecode" => ".tiff",
-                                b"FlateDecode" => {
-                                    // PNG-like images often use FlateDecode
-                                    // Check color space to confirm
-                                    if let Ok(cs) = dict.get(b"ColorSpace") {
-                                        if let Ok(name) = cs.as_name() {
-                                            if name == b"DeviceRGB" || name == b"DeviceGray" {
-                                                return ".png";
-                                            }
-                                        }
+    // Helper function to determine file extension based on stream dict
+    fn get_image_extension(dict: &lopdf::Dictionary) -> &'static str {
+        if let Ok(filter) = dict.get(b"Filter") {
+            match filter {
+                Object::Name(name) => {
+                    match name.as_slice() {
+                        b"DCTDecode" => ".jpg",
+                        b"JBIG2Decode" => ".jbig2",
+                        b"JPXDecode" => ".jp2",
+                        b"CCITTFaxDecode" => ".tiff",
+                        b"FlateDecode" => {
+                            // PNG-like images often use FlateDecode
+                            // Check color space to confirm
+                            if let Ok(cs) = dict.get(b"ColorSpace") {
+                                if let Ok(name) = cs.as_name() {
+                                    if name == b"DeviceRGB" || name == b"DeviceGray" {
+                                        return ".png";
                                     }
-                                    ".raw"
-                                }
-                                _ => ".raw",
-                            }
-                        }
-                        Object::Array(filters) => {
-                            // If multiple filters, check the last one
-                            if let Some(Object::Name(name)) = filters.last() {
-                                match name.as_slice() {
-                                    b"DCTDecode" => return ".jpg",
-                                    b"JPXDecode" => return ".jp2",
-                                    _ => {}
                                 }
                             }
                             ".raw"
                         }
                         _ => ".raw",
                     }
-                } else {
+                }
+                Object::Array(filters) => {
+                    // If multiple filters, check the last one
+                    if let Some(Object::Name(name)) = filters.last() {
+                        match name.as_slice() {
+                            b"DCTDecode" => return ".jpg",
+                            b"JPXDecode" => return ".jp2",
+                            _ => {}
+                        }
+                    }
                     ".raw"
                 }
+                _ => ".raw",
             }
+        } else {
+            ".raw"
+        }
+    }
 
-            // Process each page
-            for (page_num, page_id) in doc.get_pages() {
-                let page = doc.get_object(page_id).map_err(|e| {
+    // Process each page
+    for (page_num, page_id) in doc.get_pages() {
+        let page = doc.get_object(page_id).map_err(|e| {
+            ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                format!("Failed to get page {}: {}", page_num, e),
+                None,
+            )
+        })?;
+
+        let page_dict = page.as_dict().map_err(|e| {
+            ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                format!("Failed to get page dict {}: {}", page_num, e),
+                None,
+            )
+        })?;
+
+        // Get page resources - handle both direct dict and reference
+        let resources = match page_dict.get(b"Resources") {
+            Ok(res) => match res {
+                Object::Dictionary(dict) => Ok(dict),
+                Object::Reference(id) => doc
+                    .get_object(*id)
+                    .map_err(|e| {
+                        ErrorData::new(
+                            ErrorCode::RESOURCE_NOT_FOUND,
+                            format!("Failed to get resource reference: {}", e),
+                            None,
+                        )
+                    })
+                    .and_then(|obj| {
+                        obj.as_dict().map_err(|e| {
+                            ErrorData::new(
+                                ErrorCode::RESOURCE_NOT_FOUND,
+                                format!("Resource reference is not a dictionary: {}", e),
+                                None,
+                            )
+                        })
+                    }),
+                _ => Err(ErrorData::new(
+                    ErrorCode::INTERNAL_ERROR,
+                    "Resources is neither dictionary nor reference".to_string(),
+                    None,
+                )),
+            },
+            Err(e) => Err(ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                format!("Failed to get Resources: {}", e),
+                None,
+            )),
+        }?;
+
+        // Look for XObject dictionary - handle both direct dict and reference
+        let xobjects = match resources.get(b"XObject") {
+            Ok(xobj) => match xobj {
+                Object::Dictionary(dict) => Ok(dict),
+                Object::Reference(id) => doc
+                    .get_object(*id)
+                    .map_err(|e| {
+                        ErrorData::new(
+                            ErrorCode::INTERNAL_ERROR,
+                            format!("Failed to get XObject reference: {}", e),
+                            None,
+                        )
+                    })
+                    .and_then(|obj| {
+                        obj.as_dict().map_err(|e| {
+                            ErrorData::new(
+                                ErrorCode::INTERNAL_ERROR,
+                                format!("XObject reference is not a dictionary: {}", e),
+                                None,
+                            )
+                        })
+                    }),
+                _ => Err(ErrorData::new(
+                    ErrorCode::INTERNAL_ERROR,
+                    "XObject is neither dictionary nor reference".to_string(),
+                    None,
+                )),
+            },
+            Err(e) => Err(ErrorData::new(
+                ErrorCode::INTERNAL_ERROR,
+                format!("Failed to get XObject: {}", e),
+                None,
+            )),
+        };
+
+        if let Ok(xobjects) = xobjects {
+            for (name, xobject) in xobjects.iter() {
+                let xobject_id = xobject.as_reference().map_err(|_| {
                     ErrorData::new(
                         ErrorCode::INTERNAL_ERROR,
-                        format!("Failed to get page {}: {}", page_num, e),
+                        "Failed to get XObject reference".to_string(),
                         None,
                     )
                 })?;
 
-                let page_dict = page.as_dict().map_err(|e| {
+                let xobject = doc.get_object(xobject_id).map_err(|e| {
                     ErrorData::new(
-                        ErrorCode::INTERNAL_ERROR,
-                        format!("Failed to get page dict {}: {}", page_num, e),
-                        None,
-                    )
-                })?;
-
-                // Get page resources - handle both direct dict and reference
-                let resources = match page_dict.get(b"Resources") {
-                    Ok(res) => match res {
-                        Object::Dictionary(dict) => Ok(dict),
-                        Object::Reference(id) => doc
-                            .get_object(*id)
-                            .map_err(|e| {
-                                ErrorData::new(
-                                    ErrorCode::RESOURCE_NOT_FOUND,
-                                    format!("Failed to get resource reference: {}", e),
-                                    None,
-                                )
-                            })
-                            .and_then(|obj| {
-                                obj.as_dict().map_err(|e| {
-                                    ErrorData::new(
-                                        ErrorCode::RESOURCE_NOT_FOUND,
-                                        format!("Resource reference is not a dictionary: {}", e),
-                                        None,
-                                    )
-                                })
-                            }),
-                        _ => Err(ErrorData::new(
-                            ErrorCode::INTERNAL_ERROR,
-                            "Resources is neither dictionary nor reference".to_string(),
-                            None,
-                        )),
-                    },
-                    Err(e) => Err(ErrorData::new(
-                        ErrorCode::INTERNAL_ERROR,
-                        format!("Failed to get Resources: {}", e),
-                        None,
-                    )),
-                }?;
-
-                // Look for XObject dictionary - handle both direct dict and reference
-                let xobjects = match resources.get(b"XObject") {
-                    Ok(xobj) => match xobj {
-                        Object::Dictionary(dict) => Ok(dict),
-                        Object::Reference(id) => doc
-                            .get_object(*id)
-                            .map_err(|e| {
-                                ErrorData::new(
-                                    ErrorCode::INTERNAL_ERROR,
-                                    format!("Failed to get XObject reference: {}", e),
-                                    None,
-                                )
-                            })
-                            .and_then(|obj| {
-                                obj.as_dict().map_err(|e| {
-                                    ErrorData::new(
-                                        ErrorCode::INTERNAL_ERROR,
-                                        format!("XObject reference is not a dictionary: {}", e),
-                                        None,
-                                    )
-                                })
-                            }),
-                        _ => Err(ErrorData::new(
-                            ErrorCode::INTERNAL_ERROR,
-                            "XObject is neither dictionary nor reference".to_string(),
-                            None,
-                        )),
-                    },
-                    Err(e) => Err(ErrorData::new(
                         ErrorCode::INTERNAL_ERROR,
                         format!("Failed to get XObject: {}", e),
                         None,
-                    )),
-                };
+                    )
+                })?;
 
-                if let Ok(xobjects) = xobjects {
-                    for (name, xobject) in xobjects.iter() {
-                        let xobject_id = xobject.as_reference().map_err(|_| {
-                            ErrorData::new(
-                                ErrorCode::INTERNAL_ERROR,
-                                "Failed to get XObject reference".to_string(),
-                                None,
-                            )
-                        })?;
+                if let Ok(stream) = xobject.as_stream() {
+                    // Check if it's an image
+                    if let Ok(subtype) = stream.dict.get(b"Subtype").and_then(|s| s.as_name()) {
+                        if subtype == b"Image" {
+                            let extension = get_image_extension(&stream.dict);
 
-                        let xobject = doc.get_object(xobject_id).map_err(|e| {
-                            ErrorData::new(
-                                ErrorCode::INTERNAL_ERROR,
-                                format!("Failed to get XObject: {}", e),
-                                None,
-                            )
-                        })?;
+                            // Get image metadata
+                            let width = stream
+                                .dict
+                                .get(b"Width")
+                                .and_then(|w| w.as_i64())
+                                .unwrap_or(0);
+                            let height = stream
+                                .dict
+                                .get(b"Height")
+                                .and_then(|h| h.as_i64())
+                                .unwrap_or(0);
+                            let bpc = stream
+                                .dict
+                                .get(b"BitsPerComponent")
+                                .and_then(|b| b.as_i64())
+                                .unwrap_or(0);
 
-                        if let Ok(stream) = xobject.as_stream() {
-                            // Check if it's an image
-                            if let Ok(subtype) =
-                                stream.dict.get(b"Subtype").and_then(|s| s.as_name())
-                            {
-                                if subtype == b"Image" {
-                                    let extension = get_image_extension(&stream.dict);
+                            // Get the image data
+                            if let Ok(data) = stream.get_plain_content() {
+                                let file_name =
+                                    image_file_name(page_num, xobject_id.0, name, extension);
+                                let image = images_dir
+                                    .bind(&file_name, AccessMode::Write)
+                                    .and_then(|image| image.atomic_write(&data).map(|()| image))
+                                    .map_err(|e| {
+                                        ErrorData::new(
+                                            ErrorCode::INTERNAL_ERROR,
+                                            format!("Failed to write image: {}", e),
+                                            None,
+                                        )
+                                    })?;
+                                let image_path = image.absolute_path();
 
-                                    // Get image metadata
-                                    let width = stream
-                                        .dict
-                                        .get(b"Width")
-                                        .and_then(|w| w.as_i64())
-                                        .unwrap_or(0);
-                                    let height = stream
-                                        .dict
-                                        .get(b"Height")
-                                        .and_then(|h| h.as_i64())
-                                        .unwrap_or(0);
-                                    let bpc = stream
-                                        .dict
-                                        .get(b"BitsPerComponent")
-                                        .and_then(|b| b.as_i64())
-                                        .unwrap_or(0);
-
-                                    // Get the image data
-                                    if let Ok(data) = stream.get_plain_content() {
-                                        let file_name = image_file_name(
-                                            page_num,
-                                            xobject_id.0,
-                                            name,
-                                            extension,
-                                        );
-                                        let image = images_dir
-                                            .bind(&file_name, AccessMode::Write)
-                                            .and_then(|image| {
-                                                image.atomic_write(&data).map(|()| image)
-                                            })
-                                            .map_err(|e| {
-                                                ErrorData::new(
-                                                    ErrorCode::INTERNAL_ERROR,
-                                                    format!("Failed to write image: {}", e),
-                                                    None,
-                                                )
-                                            })?;
-                                        let image_path = image.absolute_path();
-
-                                        images.push(format!(
-                                            "Saved image to: {} ({}x{}, {} bits per component)",
-                                            image_path.display(),
-                                            width,
-                                            height,
-                                            bpc
-                                        ));
-                                        image_count += 1;
-                                    }
-                                }
+                                images.push(format!(
+                                    "Saved image to: {} ({}x{}, {} bits per component)",
+                                    image_path.display(),
+                                    width,
+                                    height,
+                                    bpc
+                                ));
+                                image_count += 1;
                             }
                         }
                     }
                 }
             }
-
-            if images.is_empty() {
-                "No images found in PDF".to_string()
-            } else {
-                format!("Found {} images:\n{}", image_count, images.join("\n"))
-            }
         }
+    }
 
-        _ => {
-            return Err(ErrorData::new(
-                ErrorCode::INVALID_PARAMS,
-                format!(
-                    "Invalid operation: {}. Valid operations are: 'extract_text', 'extract_images'",
-                    operation
-                ),
-                None,
-            ))
-        }
+    let result = if images.is_empty() {
+        "No images found in PDF".to_string()
+    } else {
+        format!("Found {} images:\n{}", image_count, images.join("\n"))
     };
 
     Ok(vec![Content::text(result)])
 }
 
 pub(super) fn extract_text_from_bytes(bytes: &[u8]) -> Result<Vec<Content>, ErrorData> {
-    let doc = Document::load_mem(bytes).map_err(|error| {
-        ErrorData::new(
-            ErrorCode::INTERNAL_ERROR,
-            format!("Failed to parse PDF file: {error}"),
-            None,
-        )
-    })?;
-    Ok(vec![Content::text(extract_text(&doc))])
+    Ok(vec![Content::text(extract_text(&load_pdf(bytes)?))])
 }
 
 fn page_content(doc: &Document, page_id: lopdf::ObjectId) -> Option<PdfContent> {

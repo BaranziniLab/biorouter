@@ -357,6 +357,18 @@ impl DocumentTool {
             Self::Xlsx => Some(XlsxOperation::deserialize(operation).ok()?.access()),
         }
     }
+
+    /// Whether the call opens its document through folder admission's
+    /// exact-read token. Every read does, and so does PDF image extraction:
+    /// it is graded a write because it saves files, and those go only into
+    /// Biorouter's own cache, but what it opens is the PDF the call names,
+    /// read the way a text extraction reads it.
+    pub fn reads_through_admission(self, arguments: Option<&rmcp::model::JsonObject>) -> bool {
+        match self {
+            Self::Pdf => self.access(arguments).is_some(),
+            Self::Docx | Self::Xlsx => self.access(arguments) == Some(DocumentAccess::Read),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -393,11 +405,14 @@ pub const STANDALONE_DOCUMENT_REFUSAL: &str = "Document files are opened only th
 /// fallback rather than Biorouter's own cache folder.
 pub const NO_OWN_CACHE_IMAGE_REFUSAL: &str = "Images are saved only into Biorouter's own cache folder, and Biorouter could not find one on this computer.";
 
-fn extract_authorized_document(
+/// Read the document folder admission bound to this call, refuse it when a
+/// secret-file rule or the machine-wide memory store covers it, parse it, and
+/// check the authority again before handing back what was parsed.
+fn extract_authorized_document<T>(
     meta: &Meta,
     tool: DocumentTool,
-    parse: impl FnOnce(&[u8], &str) -> Result<Vec<Content>, ErrorData>,
-) -> Result<Vec<Content>, ErrorData> {
+    parse: impl FnOnce(&[u8], &str) -> Result<T, ErrorData>,
+) -> Result<T, ErrorData> {
     let authorization_required =
         || crate::file_access::file_error("Folder authorization is required to read this document");
     let field = |key: &str| {
@@ -919,7 +934,7 @@ impl WebDocumentsServer {
             - extract_images: Extract and save embedded images to PNG files
 
             Use this when there is a .pdf file or files that need to be processed.
-            extract_text opens the file through Biorouter's folder access, so a file
+            Both operations open the file through Biorouter's folder access, so a file
             outside the working folder needs the person's approval first. extract_images
             saves into Biorouter's own cache as it always has; there is no new way to write.
         "
@@ -961,21 +976,18 @@ impl WebDocumentsServer {
         if !self.cache_is_own {
             return Err(crate::file_access::file_error(NO_OWN_CACHE_IMAGE_REFUSAL));
         }
-
-        let path = &params.path;
-        let operation = params.operation;
-
-        // Convert enum to string for the existing implementation
-        let operation_str = match operation {
-            PdfOperation::ExtractText => "extract_text",
-            PdfOperation::ExtractImages => "extract_images",
-        };
-
-        let result = crate::webdocuments::pdf_tool::pdf_tool(path, operation_str, &self.cache_dir)
-            .await
-            .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
-
-        Ok(CallToolResult::success(result))
+        // The PDF is opened through folder admission and its checks, like a
+        // text extraction, and the authority is checked again after parsing,
+        // before any image is saved. Where the images go is unchanged.
+        let cache_dir = self.cache_dir.clone();
+        pdf_tool::process_pdf(move || {
+            let document = extract_authorized_document(&meta, DocumentTool::Pdf, |bytes, _| {
+                pdf_tool::load_pdf(bytes)
+            })?;
+            pdf_tool::extract_images(&document, &cache_dir)
+        })
+        .await
+        .map(CallToolResult::success)
     }
 
     /// Manage cached files and data

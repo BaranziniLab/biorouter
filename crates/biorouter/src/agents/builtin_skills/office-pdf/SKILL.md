@@ -51,8 +51,8 @@ extraction. Use it for supported inspection, checking incomplete extraction agai
 the rendered page. Extracting embedded images is not page rendering. For creation,
 page operations, forms, or unsupported extraction, use the Python workflow below.
 
-Its `extract_text` opens the file through Biorouter's folder access: a file outside
-the working folder needs the person's approval before it is read, and the standalone
+Both operations open the file through Biorouter's folder access: a file outside the
+working folder needs the person's approval before it is read, and the standalone
 `biorouter mcp webdocuments` server reads no PDF at all. `extract_images` saves into
 Biorouter's own cache as it always has; there is no new way to write a document.
 

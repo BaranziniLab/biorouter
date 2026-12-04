@@ -53,15 +53,22 @@ ability to bypass another tool's permissions. An unattended route returns a stru
 The Web & Documents readers ask for folders the way the file editor does. A read by `docx_tool`
 (`extract_text`), `pdf_tool` (`extract_text`) or `xlsx_tool` (`list_worksheets`, `get_columns`,
 `get_range`, `find_text`, `get_cell`) of a file outside the working folder raises the same card,
-for read-only access. Once admitted, the read is bound to that one file: the app passes the
+for read-only access, and so does `pdf_tool`'s `extract_images`, which opens its PDF the same way
+before it saves any image. Once admitted, the read is bound to that one file: the app passes the
 bundled server a token for it with the call, and the server opens only the file the token was
 issued for, so a call that skipped folder access, or carries a forged or expired token, reads
-nothing.
+nothing. The secret guard and the machine-wide memory store's refusal apply to every one of these
+reads, image extraction's included.
 
-This release brokers reads only. The tools' writes (`update_doc`, `update_cell`, `save`, and
-`extract_images`, which saves into Biorouter's own cache) still use the path the call names, as
-before, and folder access does not ask for them. The permission check asks for approval before
-each one instead, even when the tool is set to always allow: on a chat's own calls in every
+This release brokers reads only. The tools' writes (`update_doc`, `update_cell` and `save`) still
+use the path the call names, as before, and folder access does not ask for them; `extract_images`
+still saves where it always has, into `pdf_images` in Biorouter's own cache. That cache folder and
+its `pdf_images` folder are opened without following a link (on Windows, a link or a junction)
+planted at either name, so a cache folder that was moved and replaced by a link makes extraction
+fail with "Failed to create image cache directory" and write nothing, and with no cache folder of
+Biorouter's own on the computer extraction is refused rather than writing into the shared
+temporary folder. The permission check asks for approval before
+each of these four instead, even when the tool is set to always allow: on a chat's own calls in every
 permission mode that runs tools, on its Code Execution scripts, on its subagents (whose ask goes
 on to a person, because the agent that started one answers with its own check, which holds no
 approval for a document write) and
@@ -271,20 +278,30 @@ through a Code Execution script; the coding-agent bridge driven with a forged `_
 put to a person and its unknown operation refused; the permission check asking before every
 document write in every mode that runs tools, even under always allow; and a census that only
 folder admission mints a read token, only the MCP client attaches one, and `POST /agent/call_tool`
-and ACP reach tools only through the manager or the agent loop. The census reads each handler's
-own code with comments and string literals set aside: the route builds its call with no `_meta`,
-hands it only to the manager's dispatch, and judges a background call with the script gate before
-it dispatches. `POST /agent/call_tool` and ACP have no behavioural test of their own; one belongs
-in `biorouter-server` and `biorouter-acp`. The same binary drives a subagent's document write
+reaches tools in its background form only through the script gate and the manager. The census
+reads the background handler's own code with comments and string literals set aside, and checks
+that it judges a call with the script gate before it dispatches it. `POST /agent/call_tool` is driven
+through its real handler by `cargo test -p biorouter-server --test document_call_tool_route`:
+inside the working folder a text read returns the document and an image extraction opens it, and
+outside it both are refused with folder admission's sentence, with or without a `_meta` of the
+caller's. ACP is driven through a client session by `test_acp_document_reads_pass_folder_admission`
+in `cargo test -p biorouter-acp --test server_test`: a read inside the folder the server binds
+returns the document's text, and a read outside it parks a folder card and is refused when the
+card ends unanswered. The same binary drives a subagent's document write
 through the delegation policy in each mode that runs tools and finds it escalated past the agent
 that started it, never granted there. `cargo test -p biorouter --lib -- tool_risk` holds a Code Execution script's document
 calls to the same rule through the script gate. `cargo test -p biorouter --lib -- subagent_presets`
 holds a `read_only` or `only_extensions` subagent's document reads to folder admission and
 refuses a `read_only` subagent every operation that is not a known read, and
 `cargo test -p biorouter-mcp --lib webdocuments` covers the standalone server's refusal, a read
-token never writing, the anchored image cache, and image extraction refused when Biorouter has no
-cache folder of its own. The anchored cache's junction tests (`pdf_tool` and
-`cargo test -p biorouter-sandbox --test bounded_fs`) run only on Windows.
+token never writing, the anchored image cache, image extraction refused when Biorouter has no
+cache folder of its own, and image extraction opening its PDF only through an exact-read token
+with the secret-file and memory-store checks. The anchored cache's junction tests
+(`a_junction_at_the_image_folder_or_the_cache_is_refused` in
+`cargo test -p biorouter-mcp --lib webdocuments::pdf_tool`, and
+`windows::an_anchored_root_refuses_a_junction_at_its_last_component` in
+`cargo test -p biorouter-sandbox --test bounded_fs`) run only on Windows; on macOS and Linux the
+same refusal is pinned for a symbolic link at either cache name.
 UI tests verify a refused key remains retryable, duplicate clicks produce one decision, and a
 failed revocation remains visible. `bottom_menu/FolderAccessCard.test.tsx` and, in Chromium,
 `bottom_menu/footerCard.browser.test.tsx` cover how the card writes a folder (the `~` form, the
