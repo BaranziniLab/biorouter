@@ -253,8 +253,8 @@ fn shipped_placements() -> impl Iterator<Item = (&'static str, &'static str, Opt
 /// from the file: the agent's shell can write to that folder (the shell
 /// sandbox is off by default), so a file there is not evidence of what
 /// Biorouter shipped. Folder names are compared without regard to ASCII case,
-/// because the default macOS and Windows filesystems give `About-Biorouter`
-/// and the seeded folder one file. The root is resolved only for a folder
+/// because the default macOS and Windows filesystems give `Example-Skill` and
+/// a seeded `example-skill` one folder. The root is resolved only for a folder
 /// whose name is a shipped one, so an ordinary skill costs no path resolution.
 fn shipped_at(
     directory: &Path,
