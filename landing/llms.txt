@@ -14,12 +14,12 @@ These are the pages on biorouter.ucsf.edu that explain Biorouter. The documentat
 
 ## Guides
 
-- [FAQ](https://biorouter.ucsf.edu/faq.html): cost, models, privacy, platforms and where to get help
-- [Local models](https://biorouter.ucsf.edu/local-models.html): run models on your own computer with Llama Server or Ollama
-- [MCP client](https://biorouter.ucsf.edu/mcp-client.html): add any MCP server as an extension, add skills, and install both from BAAM
-- [Browser access](https://biorouter.ucsf.edu/browser-access.html): use Biorouter in a browser tab with biorouter serve
-- [Knowledge bases](https://biorouter.ucsf.edu/knowledge-bases.html): a wiki the agent writes and reads, with typed links, sources and history
-- [R and Python](https://biorouter.ucsf.edu/r-and-python.html): an open R session through gptr, Biorouter in Jupyter AI, and R and Python skills
+- [FAQ](https://biorouter.ucsf.edu/faq.html): cost and license, supported systems, which models it can use, how privacy tiers work, MCP extensions and BAAM, and how to get help
+- [Local models](https://biorouter.ucsf.edu/local-models.html): run open models on your own computer through the bundled Llama Server or Ollama, with setup, memory needs, what stays local and switching models
+- [MCP client](https://biorouter.ucsf.edu/mcp-client.html): use the built-in extensions, install more from BAAM, add your own stdio or streamable HTTP server, and see how privacy tiers apply
+- [Browser access](https://biorouter.ucsf.edu/browser-access.html): run biorouter serve on a Linux server, in a container or on JupyterHub and open the interface in a browser, through an SSH tunnel or HTTPS proxy
+- [Knowledge bases](https://biorouter.ucsf.edu/knowledge-bases.html): turn papers, files and notes into linked Markdown pages with git history, credibility grades, a graph view and export
+- [R and Python](https://biorouter.ucsf.edu/r-and-python.html): work in an open R session through gptr, run scripts in a project folder, ask @Biorouter in JupyterLab and add skills from BAAM
 
 ## Documentation
 

@@ -11,6 +11,12 @@ The static site served at <https://biorouter.ucsf.edu/>. It is published from th
 | `docs.html` | Documentation assembled from the tracked shell and fourteen fragments in `docs/website/` |
 | `baam.html` | BAAM, the Biorouter AI Agent Marketplace: extensions, skills and workflows |
 | `about.html` | About: the team, collaborators, inspirations and updates |
+| `faq.html` | FAQ: cost and license, systems, models and subscriptions, privacy tiers, extensions and BAAM, help and citation |
+| `local-models.html` | Guide: running a model on your own computer with Llama Server or Ollama, memory, what stays local and switching models |
+| `mcp-client.html` | Guide: Biorouter as an MCP client, its built-in extensions, BAAM, your own MCP server, skills, permission modes and privacy tiers |
+| `browser-access.html` | Guide: `biorouter serve`, an SSH tunnel, an HTTPS reverse proxy, JupyterHub, what works in a browser, access and updates |
+| `knowledge-bases.html` | Guide: knowledge bases, their formats, sources, credibility grades, the graph, lint, export and merge, and privacy |
+| `r-and-python.html` | Guide: gptr in an open R session, scripts in a working folder, Jupyter AI and JupyterHub, skills, knowledge bases and workflows |
 | `intro.html`, `skills.html` | Redirects kept for old links (to `index.html` and `baam.html`) |
 | `404.html` | What GitHub Pages serves at any missing address; its links and assets are root-absolute because it can be served at any depth |
 
@@ -18,7 +24,7 @@ The static site served at <https://biorouter.ucsf.edu/>. It is published from th
 
 - `site.css`: every design token (they mirror the desktop app's light Parchment theme) and the shared parts: header with the Slack invite, footer, buttons, text links, section rules, privacy pills, tables, artifact frames, and the grid of animation tiles with captions (`.features`, and `.features-5` for five).
 - `site.js`: header state, mobile menu, reveal on scroll, copy buttons, the release version (`data-version` slots refreshed from the GitHub releases API), and the artifact registry.
-- `home.css`, `download.css`, `about.css`, `docs.css`, `baam.css`: one stylesheet per page.
+- `home.css`, `download.css`, `about.css`, `docs.css`, `baam.css`: one stylesheet per page. `guides.css` is shared by the six guide pages (the FAQ and the five guides in the Pages table). Every page's footer lists the six in its Guides column, `404.html`'s with root-absolute links and `docs.html`'s from `docs/website/shell.html`, so a new guide goes in each footer as well as in `scripts/seo-pages.mjs` and `llms.txt`.
 - `art/<name>.js` and `art/<name>.css`: the small animations. Each registers with `BR.art('<name>', mount)` and fills a `<div data-art="<name>">`, and the page that shows it loads both files (`check-consistency.mjs` checks the pairing). `site.js` starts it when it is on screen and stops it when it leaves, and each one draws a still frame when the visitor asks for reduced motion. The Download page's five `access-*` tiles show the ways to use Biorouter; `scripts/access-tiles.browser.test.mjs` holds them to one mount each, no leftover timers and a still final frame.
 - `icon.svg`, `icon-transparent.svg`, `icon.png`: the BR mark. Do not edit them; `scripts/check-brand-consistency.sh` compares them with the app's copies.
 - `registry.json`: the marketplace catalog, generated from `baam.html`'s static cards. The app compiles it in.
@@ -31,6 +37,7 @@ The static site served at <https://biorouter.ucsf.edu/>. It is published from th
 
 - **BAAM.** `baam.html`'s static cards and the catalogs in `catalog/` are the input of `scripts/build-registry.mjs`, which writes five files: `registry.json`, `credits.json`, their two copies in the desktop app and the Rust privacy list. After any card or catalog change run `node landing/scripts/write-credits.mjs`, which writes the credit line under every card, the curator lines and each skill card's version and licence, then `node landing/scripts/build-registry.mjs`; either one's `--check` fails when the committed files differ from what it writes. The browser tests in `scripts/baam-privacy-facet.test.mjs`, `scripts/baam-search.test.mjs` and `scripts/baam-credits.browser.test.mjs` hold the rendered page to the same contract, the last one its credit lines, curator lines and Provenance and credits rows. [Provenance and credits](../docs/extensions/provenance.md) describes the credit record.
 - **Docs.** Edit the sources in [`docs/website/`](../docs/website/README.md), then run `node landing/scripts/assemble-docs.mjs` from the repository root. Do not hand edit `docs.html`. `scripts/check-docs-privacy.mjs` reads the "Extension agents in the marketplace" table, and `../scripts/check-crew-manual.mjs` reads the Crew page and the browser table. Both match markup byte for byte.
+- **Local models.** `local-models.html` lists the Llama Server catalog "as of" a month and names the Ollama models to pull. `check-consistency.mjs` without `--check`, which the release's landing phase runs, compares both with `MODEL_CATALOG` and `OLLAMA_RECOMMENDED_MODELS`, so a catalog change stops that phase until the guide lists the same models; change its month then too. The Ollama minimum version on that page is not checked; update it with `docs/providers/ollama/`.
 - **Versions.** `scripts/release.sh` rewrites the version in `index.html`, `download.html` and `docs.html` only, and expects `about.html`'s `news-list` to start with the new release. That list holds the newest five rows, so adding a row means moving the oldest one into `.news-list-earlier`; `check-consistency.mjs` counts the five. A row's date is the day GitHub shows for the release (UTC), the same day the Download page shows.
 
 ## Search and link previews

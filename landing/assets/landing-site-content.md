@@ -61,7 +61,7 @@ GitHub: https://github.com/BaranziniLab/biorouter
 
 ### Header and footer (every page)
 - Header: the Biorouter mark and wordmark, then Introduction, Download, Docs, BAAM, About, GitHub, and a Slack link
-- Footer: the mark and "A research environment for biomedical AI, from the Baranzini Lab at UCSF."; three columns, Product (Download, Docs, BAAM, Release notes), Community (About, Updates, Slack, GitHub) and UCSF (Baranzini Lab, Bakar Institute, Academic Research Services); "© 2026 Baranzini Lab, UCSF" and the Apache 2.0 license
+- Footer: the mark and "A research environment for biomedical AI, from the Baranzini Lab at UCSF."; four columns, Product (Download, Docs, BAAM, Release notes), Guides (FAQ, Local models, MCP client, Browser access, Knowledge bases, R and Python), Community (About, Updates, Slack, GitHub) and UCSF (Baranzini Lab, Bakar Institute, Academic Research Services); "© 2026 Baranzini Lab, UCSF" and the Apache 2.0 license
 
 ### Hero
 - Eyebrow: "Baranzini Lab · UCSF"

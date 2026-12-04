@@ -357,7 +357,7 @@ table.plain tr > :last-child { padding-right: 0; }
 
 /* ── Footer ─────────────────────────────────────────────── */
 .site-footer { border-top: 1px solid var(--line); }
-.site-footer .wrap { display: grid; grid-template-columns: 1.6fr repeat(3, 1fr); gap: 32px; padding-top: 48px; padding-bottom: 36px; font-size: var(--fs-md); }
+.site-footer .wrap { display: grid; grid-template-columns: 1.6fr repeat(4, 1fr); gap: 32px; padding-top: 48px; padding-bottom: 36px; font-size: var(--fs-md); }
 .site-footer .foot-brand { display: flex; flex-direction: column; gap: 14px; color: var(--muted); max-width: 300px; line-height: 1.6; }
 .site-footer .foot-brand .brand img { width: 26px; height: 26px; }
 .site-footer .foot-brand .brand .word { font-size: var(--fs-md); }
@@ -366,7 +366,9 @@ table.plain tr > :last-child { padding-right: 0; }
 .site-footer a { color: var(--ink-2); }
 .site-footer .legal { grid-column: 1 / -1; border-top: 1px solid var(--line); margin-top: 16px; padding-top: 22px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; color: var(--subtle); font-size: var(--fs-xs); }
 .site-footer .legal a { color: var(--subtle); }
-@media (max-width: 760px) {
+/* Four link columns (Product, Guides, Community, UCSF) stay on one row down to
+   861px, where each is still wider than "Knowledge bases"; below that, two. */
+@media (max-width: 860px) {
   .site-footer .wrap { grid-template-columns: 1fr 1fr; gap: 28px 20px; }
   .site-footer .foot-brand { grid-column: 1 / -1; }
 }

@@ -232,6 +232,25 @@ for (const tag of ollamaRecommended) {
   includes(docs, tag, `docs should include the supported Ollama model ${tag}`);
 }
 
+// The local models guide states the catalog "as of" a month, in a table of its
+// own, and tells readers which tags to pull. This mode runs in the release's
+// landing phase (scripts/release.sh), so a catalog change stops that phase until
+// the guide lists the same models, row for row.
+const localModels = landing('local-models.html');
+for (const { name, displayName } of llamaEntries) {
+  includes(localModels, `<td>${displayName}</td>`, `local-models.html should list Llama Server model ${displayName}`);
+  includes(localModels, `<code>${name}</code>`, `local-models.html should name Llama Server model ${name}`);
+}
+const localModelRows =
+  ((localModels.split('id="llama-server"')[1] || '').split('</table>')[0].match(/<tr><td>/g) || []).length;
+check(
+  localModelRows === llamaEntries.length,
+  `local-models.html's Llama Server table has ${localModelRows} rows; MODEL_CATALOG has ${llamaEntries.length}`
+);
+for (const tag of ollamaRecommended) {
+  includes(localModels, `ollama pull ${tag}`, `local-models.html should tell readers to pull the supported Ollama model ${tag}`);
+}
+
 // Derive the rail from the app rather than keeping a third copy of the list.
 // The hardcoded copy asserted 'Chat', 'History' and 'Apps', three rows the app
 // has never had under those names (they are 'New chat', reached from Recents,
@@ -329,9 +348,15 @@ for (const figure of waysSection.split('<figure').slice(1)) {
     includes(download, `id="${href.slice(1)}"`, `${name}: the link ${href} names no section of download.html`);
   } else if (href.startsWith('docs.html#')) {
     includes(docs, `id="${href.slice('docs.html#'.length)}"`, `${name}: the link ${href} names no section of docs.html`);
+  } else if (/^[a-z0-9-]+\.html(#[A-Za-z0-9_-]+)?$/.test(href)) {
+    // Another page of this site, such as a guide (browser-access.html).
+    const [file, id] = href.split('#');
+    let target = '';
+    try { target = landing(file); } catch { failures.push(`${name}: the link ${href} names ${file}, which is not a page of this site`); }
+    if (target && id) includes(target, `id="${id}"`, `${name}: the link ${href} names no section of ${file}`);
   } else {
     const blob = /^https:\/\/github\.com\/BaranziniLab\/biorouter\/blob\/main\/(.+)$/.exec(href);
-    check(Boolean(blob), `${name}: the link ${href} should go to this page, docs.html or a file in the repository`);
+    check(Boolean(blob), `${name}: the link ${href} should go to this page, another page of this site, docs.html or a file in the repository`);
     if (blob) {
       let ok = true;
       try { source(blob[1]); } catch { ok = false; }

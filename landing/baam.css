@@ -16,6 +16,9 @@
    "workflows." alone on the last line of a phone. */
 .baam-hero .title .soft { display: block; text-wrap: balance; }
 .baam-hero .lede { color: var(--muted); font-size: var(--fs-md); line-height: var(--lh-md); max-width: 640px; margin-top: 16px; text-wrap: balance; }
+/* The guide link stays inside the one line, underlined so it reads as a link at rest. */
+.baam-hero .lede a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--coral-bar); text-decoration-thickness: 1px; text-underline-offset: 4px; transition: color var(--dur-fast) var(--ease); }
+.baam-hero .lede a:hover { color: var(--coral); text-decoration-color: var(--coral); }
 @media (max-width: 760px) { .baam-hero { padding-top: 40px; } }
 
 /* ── Search and shelf tabs ──────────────────────────────── */

@@ -140,7 +140,7 @@ export const PAGES = [
     canonical: `${SITE}/faq.html`,
     title: 'Biorouter FAQ: cost, models, privacy, platforms and help',
     description:
-      'Common questions about Biorouter: what it costs, which models it can use, how private data stays private, which platforms it runs on and where to get help.',
+      'Answers about Biorouter: cost and license, supported systems, which models it can use, how privacy tiers work, MCP extensions and BAAM, and how to get help.',
     breadcrumb: 'FAQ',
     sitemap: true,
     lastmodFrom: ['faq.html', 'guides.css'],
@@ -152,7 +152,7 @@ export const PAGES = [
     canonical: `${SITE}/local-models.html`,
     title: 'Run local AI models in Biorouter with Llama Server or Ollama',
     description:
-      'Run open models on your own computer with Biorouter. Llama Server comes with the desktop app and needs no account or key; Ollama uses a server you install.',
+      'Run open models on your own computer with Biorouter, through the bundled Llama Server or Ollama: setup, memory needs, what stays local and switching models.',
     breadcrumb: 'Local models',
     sitemap: true,
     lastmodFrom: ['local-models.html', 'guides.css'],
@@ -164,7 +164,7 @@ export const PAGES = [
     canonical: `${SITE}/mcp-client.html`,
     title: 'Biorouter as an MCP client: extensions, skills and BAAM',
     description:
-      'Biorouter is an MCP client: add any MCP server as an extension over stdio or Streamable HTTP, add skills, or install both from BAAM, the Biorouter marketplace.',
+      'Biorouter is an MCP client: use its built-in extensions, install more from BAAM, add your own stdio or streamable HTTP server, and see how privacy tiers apply.',
     breadcrumb: 'MCP client',
     sitemap: true,
     lastmodFrom: ['mcp-client.html', 'guides.css'],
@@ -176,7 +176,7 @@ export const PAGES = [
     canonical: `${SITE}/browser-access.html`,
     title: 'Use Biorouter in a web browser with biorouter serve',
     description:
-      'Run biorouter serve on a server, a container or your own computer and use the same Biorouter interface in a browser tab, also behind an HTTPS reverse proxy.',
+      'Run biorouter serve on a Linux server, in a container or on JupyterHub and open the Biorouter interface in a browser, through an SSH tunnel or HTTPS proxy.',
     breadcrumb: 'Browser access',
     sitemap: true,
     lastmodFrom: ['browser-access.html', 'guides.css'],
@@ -186,9 +186,9 @@ export const PAGES = [
     source: 'knowledge-bases.html',
     kind: 'page',
     canonical: `${SITE}/knowledge-bases.html`,
-    title: 'Biorouter knowledge bases: a model-maintained research wiki',
+    title: 'Biorouter knowledge bases: a research wiki from your sources',
     description:
-      'A Biorouter knowledge base is a wiki the agent writes and reads, built from your papers, files and notes, with typed links, sources and history.',
+      'A Biorouter knowledge base turns your papers, files and notes into linked Markdown pages with git history, credibility grades, a graph view and export.',
     breadcrumb: 'Knowledge bases',
     sitemap: true,
     lastmodFrom: ['knowledge-bases.html', 'guides.css'],
@@ -198,9 +198,9 @@ export const PAGES = [
     source: 'r-and-python.html',
     kind: 'page',
     canonical: `${SITE}/r-and-python.html`,
-    title: 'Biorouter for R and Python: live R sessions, Jupyter, skills',
+    title: 'Biorouter for R and Python: gptr, scripts and Jupyter',
     description:
-      'Use Biorouter with R and Python: work in an open R session through gptr, ask @Biorouter in Jupyter AI beside a notebook, and add R and Python skills from BAAM.',
+      'Use Biorouter with R and Python: work in an open R session through gptr, run scripts in a project folder, ask @Biorouter in JupyterLab and add skills from BAAM.',
     breadcrumb: 'R and Python',
     sitemap: true,
     lastmodFrom: ['r-and-python.html', 'guides.css'],
