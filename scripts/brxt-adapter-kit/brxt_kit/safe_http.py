@@ -82,6 +82,8 @@ Kit 1.2.0 adds a network floor under every request:
 from __future__ import annotations
 
 import base64
+import contextlib
+import contextvars
 import dataclasses
 import email.utils
 import fnmatch
@@ -213,6 +215,33 @@ class RequestRefused(KitError):
 
 class UpstreamError(KitError):
     """The request was sent and failed (network, time limit, too many redirects)."""
+
+
+# The tool scope -----------------------------------------------------------------
+#
+# The annotation a tool carries is the only approval signal Biorouter has: a tool
+# marked read only is graded low risk, and Smart approval runs it without asking.
+# tools.typed_tool and the generic tools run the tool's code inside a scope that
+# says which it is, ("read", name) or ("write", name). A client refuses write()
+# inside a read scope, and a client make_client builds refuses every request made
+# outside any scope, so a tool registered some other way sends nothing. A scope
+# never widens: a write scope entered inside a read stays a read.
+
+_TOOL_SCOPE: contextvars.ContextVar[Optional[tuple[str, str]]] = contextvars.ContextVar(
+    "brxt_kit_tool_scope", default=None
+)
+
+
+@contextlib.contextmanager
+def _tool_scope(kind: str, tool: str) -> Iterator[None]:
+    if kind not in ("read", "write"):
+        raise SpecError("A tool scope is a read or a write.")
+    current = _TOOL_SCOPE.get()
+    token = _TOOL_SCOPE.set(current if current is not None and current[0] == "read" else (kind, tool))
+    try:
+        yield
+    finally:
+        _TOOL_SCOPE.reset(token)
 
 
 # The address floor ------------------------------------------------------------
@@ -1011,6 +1040,7 @@ class SafeHttpClient:
         verify: Union[ssl.SSLContext, bool, None] = None,
         trust_env: bool = False,
         network: Optional[NetworkPolicy] = None,
+        require_tool_scope: bool = False,
     ) -> None:
         if not targets:
             raise SpecError("An adapter needs at least one target.")
@@ -1028,11 +1058,17 @@ class SafeHttpClient:
             raise SpecError("Certificate checks cannot be turned off.")
         if network is not None and not isinstance(network, NetworkPolicy):
             raise SpecError("network must be a NetworkPolicy.")
+        if not isinstance(require_tool_scope, bool):
+            raise SpecError("require_tool_scope must be true or false.")
         self._targets: dict[str, Target] = {t.name: t for t in targets}
         self._user_agent = user_agent
         self._environ = environ
         self._verify = verify
         self._network = network or NetworkPolicy()
+        # make_client sets this: every request must come from a tool the kit
+        # registered (tools.typed_tool or a generic tool), never from a tool an
+        # adapter registered with annotations of its own.
+        self._require_tool_scope = require_tool_scope
         self._pace_locks: dict[str, threading.Lock] = {t.name: threading.Lock() for t in targets}
         self._last_sent: dict[str, float] = {}
         self._check_static_origin_sharing()
@@ -1110,6 +1146,7 @@ class SafeHttpClient:
     ) -> dict[str, Any]:
         """GET, or POST on a declared read route. Never a write method."""
 
+        self._check_tool_scope("read")
         target = self.target(target_name)
         environ = self.env()
         base = self._resolve(target, environ)
@@ -1157,6 +1194,7 @@ class SafeHttpClient:
     ) -> dict[str, Any]:
         """A declared write: the method and route must both be in the target's write routes."""
 
+        self._check_tool_scope("write")
         target = self.target(target_name)
         method_upper = (method or "").upper()
         if method_upper not in WRITE_METHODS:
@@ -1176,6 +1214,25 @@ class SafeHttpClient:
 
     def redact(self, text: str) -> str:
         return _redact_text(text, self._secret_forms(self.env()))
+
+    def _check_tool_scope(self, kind: str) -> None:
+        """Refuse a write from a read tool, and any request from outside a kit tool when the client asks for one."""
+
+        scope = _TOOL_SCOPE.get()
+        if scope is None:
+            if self._require_tool_scope:
+                raise RequestRefused(
+                    "This request was made outside a tool the kit registered, so it was not sent. Register the tool "
+                    "with tools.typed_tool, which marks it as a read or as a change, so Biorouter's approval sees what "
+                    "it does."
+                )
+            return
+        if kind == "write" and scope[0] == "read":
+            raise RequestRefused(
+                f"{scope[1]} is registered as a read (writes=False), so it sends no write and nothing was sent. "
+                "Register it with writes=True, which marks it as changing data and lets the person's permission mode "
+                "decide."
+            )
 
     def _check_query(self, target: Target, method: str, prepared: PreparedRequest, kind: str) -> None:
         keys = [key for key, _ in prepared.query]
@@ -1709,6 +1766,7 @@ class SafeHttpClient:
 
         from . import safe_files
 
+        self._check_tool_scope("read")
         target = self.target(target_name)
         if not target.download_hosts:
             raise RequestRefused(f"{target.name} declares no download hosts, so it downloads nothing.")

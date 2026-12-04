@@ -6,9 +6,11 @@ _kit/; never edit those files here, change the kit and vendor it again.
 
 Add typed tools for this service in register_extra_tools, each registered with
 the kit's tools.typed_tool and making its requests through the SafeHttpClient it
-is handed, inside tools.run_request so a failure is redacted. Never use httpx or
-requests directly, and no tool runs a local command: the Developer shell is the
-one command runner in Biorouter.
+is handed, inside tools.run_request so a failure is redacted. The client refuses
+a request from a tool registered any other way, and a write from a tool
+registered as a read (writes=False). Never use httpx or requests directly, and
+no tool runs a local command: the Developer shell is the one command runner in
+Biorouter.
 """
 
 import logging

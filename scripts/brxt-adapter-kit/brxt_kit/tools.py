@@ -31,6 +31,8 @@ has the status tool alone, reads no environment value and builds no HTTP client.
 
 # No "from __future__ import annotations" here: the tool signatures use Literal
 # types built at run time from the spec, and FastMCP reads them as real objects.
+import functools
+import inspect
 import json
 import logging
 from typing import Any, Callable, Literal, Optional, Union
@@ -43,7 +45,7 @@ from mcp.types import TextContent, ToolAnnotations
 from pydantic import Field
 
 from . import KIT_VERSION
-from .safe_http import WRITE_METHODS, KitError, RequestRefused, NotConfigured, SafeHttpClient, SpecError
+from .safe_http import WRITE_METHODS, KitError, RequestRefused, NotConfigured, SafeHttpClient, SpecError, _tool_scope
 from .spec import AdapterSpec, parse_version, version_at_least
 
 JsonBody = Optional[Union[dict[str, Any], list[Any]]]
@@ -138,7 +140,46 @@ def make_client(spec: AdapterSpec, version: str) -> SafeHttpClient:
 
     if not spec.targets:
         raise SpecError(f"{spec.display_name} declares no targets, so it has no HTTP client.")
-    return SafeHttpClient(spec.targets, user_agent=user_agent(spec, version))
+    # Every request comes from a tool the kit registered, so the annotation
+    # Biorouter grades a tool by is the kit's, never one an adapter wrote itself.
+    return SafeHttpClient(spec.targets, user_agent=user_agent(spec, version), require_tool_scope=True)
+
+
+def _is_async(fn: Callable[..., Any]) -> bool:
+    return inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(getattr(fn, "__call__", None))
+
+
+def _scoped(fn: Callable[..., Any], kind: str, name: str) -> Callable[..., Any]:
+    """``fn`` run inside the kit's tool scope, so its requests are held to what its annotation says.
+
+    The wrapper keeps ``fn``'s signature and type hints (``functools.wraps``), so
+    FastMCP builds the same argument schema. A generator is refused: its body
+    would run after the wrapper returned, outside the scope.
+    """
+
+    if inspect.isgeneratorfunction(fn) or inspect.isasyncgenfunction(fn):
+        raise SpecError(f"{name} is a generator. A typed tool returns its result; it does not yield it.")
+    if _is_async(fn):
+
+        @functools.wraps(fn)
+        async def scoped_async(*args: Any, **kwargs: Any) -> Any:
+            with _tool_scope(kind, name):
+                return await fn(*args, **kwargs)
+
+        return scoped_async
+
+    @functools.wraps(fn)
+    def scoped(*args: Any, **kwargs: Any) -> Any:
+        with _tool_scope(kind, name):
+            result = fn(*args, **kwargs)
+        if inspect.isawaitable(result) or inspect.isgenerator(result):
+            close = getattr(result, "close", None)
+            if callable(close):
+                close()
+            raise SpecError(f"{name} returned something that runs later. Declare it with async def, or return its result.")
+        return result
+
+    return scoped
 
 
 def typed_tool(
@@ -156,12 +197,20 @@ def typed_tool(
     annotated destructive and its description says what the permission mode
     decides. The function should make its requests through ``safe_http`` and wrap
     them in :func:`run_request`, so a failure is redacted.
+
+    The annotation is held to what the tool does: the function runs inside the
+    kit's tool scope, so a read (``writes=False``) that calls ``write()`` is
+    refused before anything is sent. The names ``<svc>_status``, ``<svc>_get``
+    and ``<svc>_write`` are the kit's own and are refused here. The function is
+    returned unchanged.
     """
 
     if spec.kind == "tombstone":
         raise SpecError("A tombstone has no tools besides its status.")
     if not isinstance(name, str) or not name.startswith(f"{spec.service}_") or len(name) > 64 or not name.replace("_", "").isalnum() or not name.isascii() or name != name.lower():
         raise SpecError(f"A typed tool name must start with {spec.service}_ and use lowercase letters, digits and _.")
+    if name in {f"{spec.service}_{suffix}" for suffix in ("status", "get", "write")}:
+        raise SpecError(f"{name} is a name the kit gives its own tools. Name the typed tool for what it does.")
     if not isinstance(description, str) or not description.strip():
         raise SpecError(f"{name} needs a description.")
     if not isinstance(writes, bool):
@@ -170,7 +219,7 @@ def typed_tool(
     if writes:
         text += f"\n\nThis tool changes data on {spec.service_title}. {WRITE_APPROVAL}"
     mcp.tool(
-        fn,
+        _scoped(fn, "write" if writes else "read", name),
         name=name,
         description=_description(spec, text),
         output_schema=None,
@@ -323,7 +372,8 @@ def build_server(
     target_help = "Which declared target to call. There is no custom target."
 
     def status() -> ToolResult:
-        return _call(http, lambda: _status_payload(spec, version, http))
+        with _tool_scope("read", f"{svc}_status"):
+            return _call(http, lambda: _status_payload(spec, version, http))
 
     mcp.tool(
         status,
@@ -354,10 +404,11 @@ def build_server(
         accept: Optional[str] = Field(default=None, description="Response media type, default application/json."),
         timeout_s: Optional[float] = Field(default=None, ge=1.0, le=120.0, description=TIMEOUT_HELP),
     ) -> ToolResult:
-        return _call(
-            http,
-            lambda: http.read(target, path, query=query, json_body=json_body, accept=accept, timeout_s=timeout_s),
-        )
+        with _tool_scope("read", f"{svc}_get"):
+            return _call(
+                http,
+                lambda: http.read(target, path, query=query, json_body=json_body, accept=accept, timeout_s=timeout_s),
+            )
 
     mcp.tool(
         get,
@@ -390,10 +441,11 @@ def build_server(
             json_body: JsonBody = Field(default=None, description="JSON body to send."),
             timeout_s: Optional[float] = Field(default=None, ge=1.0, le=120.0, description=TIMEOUT_HELP),
         ) -> ToolResult:
-            return _call(
-                http,
-                lambda: http.write(target, method, path, query=query, json_body=json_body, timeout_s=timeout_s),
-            )
+            with _tool_scope("write", f"{svc}_write"):
+                return _call(
+                    http,
+                    lambda: http.write(target, method, path, query=query, json_body=json_body, timeout_s=timeout_s),
+                )
 
         mcp.tool(
             write,
