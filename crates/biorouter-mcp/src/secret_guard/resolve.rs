@@ -184,6 +184,9 @@ pub(crate) enum Reason {
     /// The command reads, copies or archives every file in a folder that holds a credential
     /// store (OP-P0-03a). See [`Resolver::refuse_store_folder_read`].
     StoreFolder,
+    /// The command prints the token, keys or password of an account the person signed in to
+    /// with a command line tool (OP-P0-03). See [`Resolver::refuse_secret_reader`].
+    AccountToken,
 }
 
 /// What a scan has seen of the browser-key helper (BB-23), across every word, nested script
@@ -1566,7 +1569,20 @@ impl<'a> Resolver<'a> {
         rest: &[Word],
         state: &State,
     ) -> Scan {
-        let Some(reader) = Reader::of(name.strip_suffix(".exe").unwrap_or(name)) else {
+        let bare = [".exe", ".cmd", ".bat"]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix))
+            .unwrap_or(name);
+        // Proton Mail Bridge's Linux binary is a plain `bridge`, beside iproute2's `bridge`:
+        // it is Bridge only when its path says so (`/usr/lib/protonmail/bridge/bridge`).
+        let proton_bridge =
+            bare == "bridge" && word_text(program).to_lowercase().contains("proton");
+        let reader = if proton_bridge {
+            Some(Reader::ProtonBridge)
+        } else {
+            Reader::of(bare)
+        };
+        let Some(reader) = reader else {
             return Ok(());
         };
         let words: Vec<Vec<String>> = rest
@@ -4148,6 +4164,13 @@ const KNOWN_PROGRAMS: &[&str] = &[
     "python3",
     "py",
     "pypy3",
+    "gcloud",
+    "aws",
+    "az",
+    "gh",
+    "box",
+    "protonmail-bridge",
+    "proton-bridge",
     // Recursive readers.
     "grep",
     "egrep",
@@ -4709,6 +4732,20 @@ enum Reader {
     Keyring,
     /// A Python interpreter, which runs `keyring` as `-m keyring`.
     Python,
+    /// The Google Cloud CLI: `auth print-access-token`, `auth print-identity-token` and
+    /// `auth application-default print-access-token` print the signed-in account's token.
+    Gcloud,
+    /// The AWS CLI: `configure export-credentials` prints the session's keys.
+    Aws,
+    /// The Azure CLI: `account get-access-token` prints an access token.
+    Az,
+    /// The GitHub CLI: `auth token` prints the token, and `auth status --show-token` shows it.
+    Gh,
+    /// The Box CLI: `tokens:get` and `tokens:exchange` print a token.
+    BoxCli,
+    /// Proton Mail Bridge in its interactive command line (`--cli`), whose `info` prints each
+    /// account's IMAP and SMTP password.
+    ProtonBridge,
 }
 
 impl Reader {
@@ -4725,12 +4762,23 @@ impl Reader {
             name if name == "py" || name.starts_with("python") || name.starts_with("pypy") => {
                 Self::Python
             }
+            "gcloud" => Self::Gcloud,
+            "aws" => Self::Aws,
+            "az" => Self::Az,
+            "gh" => Self::Gh,
+            "box" => Self::BoxCli,
+            "protonmail-bridge" | "proton-bridge" | "proton mail bridge" | "protonmail bridge" => {
+                Self::ProtonBridge
+            }
             _ => return None,
         })
     }
 
     /// Why the program prints a secret given every reading of each word after it, or `None`.
     fn prints_a_secret(self, words: &[Vec<String>]) -> Option<Reason> {
+        if let Some(prints) = self.prints_an_account_token(words) {
+            return (prints && !asks_for_help(words)).then_some(Reason::AccountToken);
+        }
         let every_reading = || words.iter().flatten();
         let reads_store = match self {
             Self::Ps => {
@@ -4759,9 +4807,144 @@ impl Reader {
             }),
             Self::Keyring => keyring_cli_reads(words),
             Self::Python => python_keyring_reads(words),
+            Self::Gcloud | Self::Aws | Self::Az | Self::Gh | Self::BoxCli | Self::ProtonBridge => {
+                false
+            }
         };
         reads_store.then_some(Reason::CredentialStore)
     }
+
+    /// For an account tool, whether these words run a command of it that prints a token, keys
+    /// or a password (each checked against the tool's own documentation); `None` for the other
+    /// readers.
+    fn prints_an_account_token(self, words: &[Vec<String>]) -> Option<bool> {
+        Some(match self {
+            Self::Gcloud => runs_subcommand(
+                words,
+                &[&["auth"], &["print-access-token", "print-identity-token"]],
+            ),
+            Self::Aws => runs_subcommand(words, &[&["configure"], &["export-credentials"]]),
+            Self::Az => runs_subcommand(words, &[&["account"], &["get-access-token"]]),
+            Self::Gh => {
+                runs_subcommand(words, &[&["auth"], &["token"]])
+                    || (runs_subcommand(words, &[&["auth"], &["status"]])
+                        && gh_status_shows_token(words))
+            }
+            Self::BoxCli => {
+                runs_subcommand(words, &[&["tokens:get", "tokens:exchange"]])
+                    || runs_subcommand(words, &[&["tokens"], &["get", "exchange"]])
+            }
+            Self::ProtonBridge => proton_bridge_runs_its_cli(words),
+            _ => return None,
+        })
+    }
+}
+
+/// Whether a word of the command line is exactly `--help`, which every account tool above
+/// answers with its help and nothing else.
+fn asks_for_help(words: &[Vec<String>]) -> bool {
+    words
+        .iter()
+        .any(|readings| !readings.is_empty() && readings.iter().all(|r| r == "--help"))
+}
+
+/// Whether the words after a program run the subcommand `path`: a word for each step, in
+/// order, with option words (`-x`, `--name`, `--name=value`) and other words between them (an
+/// option's value: `gcloud --project demo auth print-access-token`). A word whose value cannot
+/// be known stands for a step when it is the first word that is not an option or comes after a
+/// step it matched with only options between, as a subcommand built while the command runs
+/// would (`gcloud auth "$(…)"`); anywhere else it is an option's value or an argument
+/// (`gcloud compute ssh "$HOST"`).
+fn runs_subcommand(words: &[Vec<String>], path: &[&[&str]]) -> bool {
+    let mut step = 0;
+    let mut first_word = true;
+    let mut after_step = false;
+    for readings in words {
+        let Some(wanted) = path.get(step) else {
+            break;
+        };
+        if !readings.is_empty() && readings.iter().all(|r| r.starts_with('-')) {
+            continue;
+        }
+        let named = readings.iter().any(|r| wanted.contains(&r.as_str()));
+        let unknown = readings.iter().any(|r| r.contains(UNKNOWN));
+        if named || (unknown && (first_word || after_step)) {
+            step += 1;
+            after_step = true;
+        } else {
+            after_step = false;
+        }
+        first_word = false;
+    }
+    step >= path.len()
+}
+
+/// Whether `gh auth status` shows the token: `--show-token` (or `--show-token=` a true value,
+/// as Go's `strconv.ParseBool` reads one) or `-t`, alone or in a group of short options before
+/// one that takes a value (`-at`, not `-ht`, whose `t` is the host). The values of `-h`,
+/// `--hostname`, `-q`, `--jq`, `--json` and `--template` are skipped; any other word whose
+/// value cannot be known could be the option, and counts as it.
+fn gh_status_shows_token(words: &[Vec<String>]) -> bool {
+    const TAKES_VALUE: &[&str] = &["-h", "--hostname", "-q", "--jq", "--json", "--template"];
+    let mut skip_next = false;
+    for readings in words {
+        if std::mem::take(&mut skip_next) {
+            continue;
+        }
+        for reading in readings {
+            if reading.contains(UNKNOWN) {
+                return true;
+            }
+            if TAKES_VALUE.contains(&reading.as_str()) {
+                skip_next = true;
+                continue;
+            }
+            if let Some(value) = reading.strip_prefix("--show-token") {
+                match value.strip_prefix('=') {
+                    None if value.is_empty() => return true,
+                    Some(value) if go_bool_is_true(value) => return true,
+                    _ => {}
+                }
+                continue;
+            }
+            if let Some(letters) = reading.strip_prefix('-').filter(|l| !l.starts_with('-')) {
+                for letter in letters.chars() {
+                    match letter {
+                        't' => return true,
+                        'h' | 'q' | '=' => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Whether Proton Mail Bridge runs its interactive command line: `-c`, `--cli` (or either with
+/// one dash or two, and `=` a true value), or a word whose value cannot be known.
+fn proton_bridge_runs_its_cli(words: &[Vec<String>]) -> bool {
+    words.iter().flatten().any(|reading| {
+        if reading.contains(UNKNOWN) {
+            return true;
+        }
+        let Some(name) = reading
+            .strip_prefix("--")
+            .or_else(|| reading.strip_prefix('-'))
+        else {
+            return false;
+        };
+        let (name, value) = match name.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (name, None),
+        };
+        matches!(name, "c" | "cli") && value.is_none_or(go_bool_is_true)
+    })
+}
+
+/// A value Go's `strconv.ParseBool` reads as true.
+fn go_bool_is_true(value: &str) -> bool {
+    matches!(value, "1" | "t" | "T" | "true" | "TRUE" | "True")
 }
 
 /// How `ps` reads one of its words.

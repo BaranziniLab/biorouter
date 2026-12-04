@@ -1095,6 +1095,15 @@ impl DeniedAccess {
                     self.shown
                 )
             }
+            resolve::Reason::AccountToken => format!(
+                "The command is blocked: {target} prints the token, keys or password of an \
+                 account the person signed in to with a command line tool (the Google Cloud, \
+                 AWS, Azure, GitHub or Box command line, or Proton Mail Bridge's), and what it \
+                 prints would reach the model and the chat's record. Use the tool's own commands, \
+                 which use the sign-in without showing it (`gcloud storage ls`, `aws s3 ls`, \
+                 `gh api`). If the task needs the token itself, ask the person to provide it or \
+                 to run the command themselves."
+            ),
             resolve::Reason::ReviewLink => format!(
                 "The call is blocked: it names a private reviewer or embargo link ({target}), a \
                  bearer secret that opens unpublished data to whoever holds it. Do not open, \
