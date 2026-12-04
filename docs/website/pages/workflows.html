@@ -28,8 +28,8 @@ prompt: Summarize this week's enrollments.</code></pre>
     <tr><td><code>response</code></td><td>A <code>json_schema</code> the final answer must match. The validated JSON is printed as the last line of output.</td></tr>
     <tr><td><code>retry</code></td><td><code>checks</code> run after the chat finishes (<code>shell</code>, <code>file_exists</code>, <code>output_contains</code>, <code>json_schema</code>), with <code>max_retries</code> and an optional <code>on_failure</code> command. A failed check starts the run again from the beginning.</td></tr>
     <tr><td><code>sub_workflows</code></td><td>Other workflow files this one can call as tools, each with a <code>name</code>, a <code>path</code> and fixed <code>values</code>. Experimental. A sub-workflow runs as a subagent of the chat, and the monitors in its <code>decision_settings</code> are put on that subagent. One that declares an <code>orchestration_plan</code> is refused when it would be started, because a subagent cannot run phases.</td></tr>
-    <tr><td><code>decision_settings</code></td><td><strong>Next release.</strong> A default decision model and up to 8 monitors for the chat the workflow starts. A monitor needs a decision model.</td></tr>
-    <tr><td><code>orchestration_plan</code></td><td><strong>Next release.</strong> A plan of up to 12 phases whose gates the agent must work within. Only you pass, skip or retry a gate. A plan runs only in Autonomous mode, and a gate that names no model is judged by the chat's own model.</td></tr>
+    <tr><td><code>decision_settings</code></td><td>A default decision model and up to 8 monitors for the chat the workflow starts. A monitor needs a decision model.</td></tr>
+    <tr><td><code>orchestration_plan</code></td><td>A plan of up to 12 phases whose gates the agent must work within. Only you pass, skip or retry a gate. A plan runs only in Autonomous mode, and a gate that names no model is judged by the chat's own model.</td></tr>
     <tr><td><code>author</code></td><td><code>contact</code> and <code>metadata</code> about who wrote it.</td></tr>
     <tr><td><code>version</code></td><td>The file format version. Defaults to <code>"1.0.0"</code>.</td></tr>
   </tbody>
@@ -88,8 +88,17 @@ biorouter workflow list</code></pre>
 <pre><code>biorouter workflow deeplink review.yaml --param study=MS-2107</code></pre>
 <p>Opening the link opens Biorouter with the workflow loaded. A link encodes the workflow into a <code>biorouter://workflow</code> address, plus any parameter values you gave it. It does not carry files that sit next to the workflow, so send those with the file.</p>
 
+<h3 id="workflows-ask-the-agent">Ask the agent</h3>
+<p>The agent can manage your saved workflows from any chat. Ask it, for example, “Which workflows do I have?” or “Delete the old report workflow.”</p>
+<ul>
+  <li><strong>Without asking you</strong>, it can list your workflows, read one, check whether one is valid, and turn one into a link to share.</li>
+  <li><strong>As a draft</strong>, it can write a workflow from the current chat, the same way <strong>Make workflow</strong> does. A draft is not saved.</li>
+  <li><strong>After you approve</strong>, it can save a workflow, delete one, import one from a link, or put one on a schedule. Each of these shows an approval card first, in every permission mode, Autonomous included, and only a person can approve it. The card for an import shows the whole workflow, lists its extensions and says how many of them would run a command on this computer.</li>
+</ul>
+<p>In a browser opened with <code>biorouter serve</code>, nobody can approve these cards, so the agent can do only what needs no approval there. Make changes in the desktop app or with the <code>biorouter</code> command.</p>
+
 <h2 id="workflows-share-the-method">Share the method, not the data</h2>
-<p>A workflow carries instructions, not records. The file holds the steps, the parameters and the names of the extensions, skills, knowledge bases and model it needs. Biorouter leaves out API keys, memory and the conversation history; the file holds only the text you write or approve.</p>
+<p>A workflow carries instructions, not records. The file holds the steps, the parameters and the names of the extensions, skills, knowledge bases and model it needs. Biorouter leaves out API keys, memory and the conversation history; the file holds only the text you write or approve. A draft made from a chat keeps each extension's name and the names of the secrets it needs, and leaves out how it starts and connects, such as its command, its address, a header that holds an access token, and environment values.</p>
 <figure class="doc-figure">
   <div class="flow">
     <div class="node"><b>Your lab</b><span>your data, your models, your chat</span></div>
@@ -116,7 +125,9 @@ biorouter workflow list</code></pre>
   <li><strong>Fill in the schedule</strong> Give it a name, choose the workflow file, and set when it runs.</li>
   <li><strong>Create it</strong> Choose <strong>Create schedule</strong>.</li>
 </ol>
-<p>Each schedule shows when it runs in words and how its last run went. From its row you can edit, pause, resume or delete it. Its page has <strong>Run now</strong> and lists every chat the schedule has run. Biorouter includes one schedule, Daily Meditation, which updates the Soul knowledge base from your recent chats at 3:00 each night; see <a href="#knowledge">Knowledge bases</a>.</p>
+<p>Each schedule shows when it runs in words and how its last run went. From its row you can edit, pause, resume or delete it. Deleting a schedule stops its future runs and leaves the workflow you chose in place. Its page has <strong>Run now</strong> and lists every chat the schedule has run.</p>
+<p>When the last run failed, the row says <strong>Failed</strong> followed by the error, and the schedule's page shows it under <strong>Last error</strong>. The next run that succeeds clears it.</p>
+<p>Biorouter includes one schedule, Daily Meditation, which updates the Soul knowledge base from your recent chats at 3:00 each night; see <a href="#knowledge">Knowledge bases</a>. When Biorouter starts, it updates any copy of the Meditation workflow from an earlier release to the current one, and leaves a copy you edited alone. It also creates the schedule again if you deleted it. <strong>Settings → App → Danger zone → Reset data</strong> restores both: <strong>Schedules</strong> removes your other schedules and restores Daily Meditation, and <strong>Workflows</strong> removes the other workflows in your library and restores the Meditation workflow.</p>
 
 <h3>From a chat: <code>/schedule</code> and <code>/loop</code></h3>
 <pre><code>/schedule @daily Summarize new preprints on remyelination
@@ -149,7 +160,7 @@ biorouter schedule cron-help    # cron examples</code></pre>
   <li>A value for every parameter without asking: use <code>optional</code> parameters with defaults, and no <code>user_prompt</code> ones.</li>
   <li>The model's credentials, the extensions and the files the workflow uses, all in place on this computer when the run starts. A workflow that works in a chat can still fail on a schedule if it depends on something only you supply there.</li>
 </ul>
-<p>A failed run is recorded on the schedule, and the schedule runs again at its next time.</p>
+<p>A failed run is recorded on the schedule, and the schedule runs again at its next time. A run that stops with an error counts as failed, and so does one whose workflow <code>retry</code> checks still fail after the last retry. A run that fails before its first message, for example because a skill the workflow needs is missing, leaves no chat behind.</p>
 <p><strong>Next release.</strong> A run that a usage limit stops part way counts as failed: the last-run time does not move, and the run does not count against a schedule set to run a fixed number of times. A run that finishes its work and only then reaches a limit counts as a success. Some runs are refused before anything starts. The reason shows as the schedule's last error, and no chat is left behind:</p>
 <ul>
   <li>A run that comes due while the month is at the monthly limit set in <strong>Settings → App → Usage</strong>. This run does not count against a fixed number of runs either.</li>

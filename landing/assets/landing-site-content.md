@@ -8,9 +8,9 @@ The website is the static site in `landing/`, published by `.github/workflows/de
 
 ## Overview
 
-Landing site for UCSF Biorouter. Design: the desktop app's own look on the web. White paper, warm ink, subtle fills instead of outlined boxes, hairlines only for section and table rules, one coral accent, mobile/tablet/desktop responsive, light only.
+Landing site for UCSF Biorouter. Design: the desktop app's own look on the web. White paper and warm ink in light, the app's warm dark ground and light ink in dark, subtle fills instead of outlined boxes, hairlines only for section and table rules, one coral accent, mobile/tablet/desktop responsive. Light or dark follows the visitor's system setting, as the app does, with no toggle (owner ruling, 2026-12-03).
 
-**Color palette:** white paper (#ffffff), warm ink (#2a2520), coral (#b85a32, rails #cf6d47), UCSF navy (#052049). The values mirror the app's Parchment light tokens in `site.css`.
+**Color palette:** in light, white paper (#ffffff), warm ink (#2a2520), coral (#b85a32, rails #cf6d47), UCSF navy (#052049). In dark, a warm near black page (#1b1b19), bone ink (#f4f0e6), coral (#e8895f) and UCSF teal (#3db7bf) in the navy's place. The values mirror the app's Parchment tokens in `site.css`, light and dark.
 **Font:** Arial first, the app's interface stack (`--font`); Inter 600 only for the wordmark and the BR mark; one monospace stack for code. The type scale is shared with the app: 12, 13, 14, 17 and 24 plus a 16px reading size and two clamps for titles (`--fs-*` in `site.css`).
 **Version:** v1.94.7 (November 2026)
 
@@ -203,7 +203,7 @@ macOS 12 or newer on Apple silicon and Intel (local models need macOS 13.3 or ne
 
 ## Tab 3: Documentation (`docs.html`)
 
-`docs.html` is assembled, never edited by hand: `node landing/scripts/assemble-docs.mjs`, run from the repository root, writes it from `docs/website/shell.html` and the fourteen page fragments in `docs/website/pages/`. A search box ("Search the docs") sits above the sidebar.
+`docs.html` is assembled, never edited by hand: `node landing/scripts/assemble-docs.mjs`, run from the repository root, writes it from `docs/website/shell.html` and the sixteen page fragments in `docs/website/pages/`. A search box ("Search the docs") sits above the sidebar.
 
 ### Left sidebar navigation
 | Group | Page | Source |
@@ -220,6 +220,8 @@ macOS 12 or newer on Apple silicon and Intel (local models need macOS 13.3 or ne
 | Build | Applications | `docs/website/pages/apps.html` |
 | Build | Crew | `docs/website/pages/crew.html` |
 | How it works | The agent loop | `docs/website/pages/agentloop.html` |
+| How it works | Decision models | `docs/website/pages/decisions.html` |
+| How it works | Subagents and orchestration | `docs/website/pages/orchestration.html` |
 | How it works | Configuration | `docs/website/pages/config.html` |
 | How it works | Architecture | `docs/website/pages/architecture.html` |
 
@@ -364,9 +366,9 @@ The page's Earlier updates list goes back to v1.20.0 (21 January 2026) and also 
 ## Design requirements
 
 ### General
-- [x] The app's look on the web: white paper, warm ink, one coral accent, UCSF navy
+- [x] The app's look on the web: white paper, warm ink, one coral accent and UCSF navy in light; the app's dark ground, light ink, its dark coral and UCSF teal in dark
 - [x] Fills before lines: cards, fields, buttons, tags, notes and diagram boxes rest on the subtle fill (`--fill`) with no outline; the animations' app windows are lifted by a soft shadow; hairlines stay for section rules, table rules and the menus the animations draw
-- [x] Light only (a test fails if a page follows the system dark mode)
+- [x] Light or dark by the visitor's system setting, with no toggle (owner ruling, 2026-12-03, replacing the September 2026 rule that the site is light only). The dark tokens are the app's; `look-rules.test.mjs` holds every text token to AA on its grounds in both schemes, and the browser tests paint the pages in both
 - [x] One type scale shared with the app, weights 400 (700 only for strong in the docs)
 - [x] Buttons 32px for small actions and 40px for the one call to action of a view
 - [x] Mobile/tablet/desktop responsive, no horizontal overflow at 390px
@@ -395,7 +397,7 @@ The page's Earlier updates list goes back to v1.20.0 (21 January 2026) and also 
 
 ### Documentation tab
 - [x] Sidebar navigation
-- [x] Fourteen doc pages, assembled from `docs/website/`
+- [x] Sixteen doc pages, assembled from `docs/website/`
 - [x] UCSF-specific setup
 - [x] Code blocks with proper monospace font
 - [x] Data tables

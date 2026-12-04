@@ -39,7 +39,7 @@
   <li><strong>A private data extension answers</strong> UCSF Clinical Data Warehouse or UCSF OMOP returns a result to one of the chat's tool calls.</li>
 </ol>
 <p>It then stays private. The mark survives restarts and travels with the chat into diverged chats, imports, scheduled runs and subagents. Only you can remove it; see <a href="#privacy-make-public">Make a chat public</a>.</p>
-<p><strong>Decision models count too.</strong> A chat is as private as its least private model. When you choose a public decision model, such as joey-1 on Baseten, for a Versa chat before its first message, Biorouter asks you to confirm: “This chat will be public: joey-1 runs on Baseten.” Once you do, the chat is public: Versa still answers, but the chat cannot use private extensions, private knowledge bases or private chats. A Versa chat whose only decision model runs on this computer, such as <code>tev1:0.8b</code>, stays private, and a public chat that uses one stays public. A chat that is already private, or already has messages on a private model, is refused public decision models and nothing is saved: make it public from History first (see <a href="#privacy-make-public">Make a chat public</a>), or start a new chat. Removing a chat's last public decision model makes it private at its next message. An agent cannot change a chat's tier this way. <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/agent-loop/decision-models.md#privacy">Decision models</a> has every case.</p>
+<p><strong>Decision models count too.</strong> A chat is as private as its least private model. When you choose a public decision model, such as joey-1 on Baseten, for a Versa chat before its first message, Biorouter asks you to confirm: “This chat will be public: joey-1 runs on Baseten.” Once you do, the chat is public: Versa still answers, but the chat cannot use private extensions, private knowledge bases or private chats. A Versa chat whose only decision model runs on this computer, such as <code>tev1:0.8b</code>, stays private, and a public chat that uses one stays public. A chat that is already private, or already has messages on a private model, is refused public decision models and nothing is saved: make it public from History first (see <a href="#privacy-make-public">Make a chat public</a>), or start a new chat. Removing a chat's last public decision model makes it private at its next message. An agent cannot change a chat's tier this way. See <a href="#decisions-privacy">Decision models</a> for what you see when a save changes a chat's tier; the <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/agent-loop/decision-models.md#privacy">decision models guide</a> has every case.</p>
 <figure class="doc-figure">
   <div class="flow">
     <div class="node"><b>Public chat</b><span>Any model can run it</span></div>
@@ -51,6 +51,9 @@
   <figcaption>The mark only goes up. A private chat cannot move to a public model.</figcaption>
 </figure>
 <p>When you pick a private model for a public chat you have already sent a message in, <strong>Switch models</strong> says so before it applies: “After your next message this chat becomes private. Public models can't be used in it again unless you make it public from History.”</p>
+<h3 id="privacy-earlier-chats">Chats from before privacy tiers</h3>
+<p>Chats saved by a version without privacy tiers are marked once, the first time the upgraded Biorouter starts, from what Biorouter recorded about each one. A chat last set to Llama Server, Ollama or a Versa model becomes private, and so does a chat whose recorded turns include one on those models. A chat with no recorded model stays public. Biorouter does not read the transcripts, so an older chat whose private work left no record can still be public. To protect it, switch it to a private model; its next message marks it private.</p>
+<p>If that marks any chats in History, a notice titled “Some of your chats are now marked private” gives the count, once. <strong>Marked private by model</strong> in that notice breaks it down by provider. Knowledge bases that already existed start public, whatever fed them; to mark one private, see <a href="#privacy-knowledge">Knowledge bases</a>.</p>
 
 <h2 id="privacy-refused">What Biorouter refuses</h2>
 <ul>
@@ -60,7 +63,7 @@
   <li><strong>A public model cannot use a private extension</strong>, and one cannot be turned on in a chat that runs a public model.</li>
   <li><strong>A private chat never reaches a public decision model.</strong> Baseten's decision models are public, and so is an Ollama decision model on another computer or with a cloud tag, so a private chat is refused them before anything is sent. Choose a decision model on this computer, or start the work in a public chat.</li>
   <li><strong>A subagent never crosses the line.</strong> See the table below.</li>
-  <li><strong>A private chat writing into a public one asks you first.</strong> Before the agent in a private chat sends a message to a public chat or changes its tools, Biorouter shows you what it will send. It asks once for each pair of chats.</li>
+  <li><strong>A private chat writing into a public one asks you first.</strong> Before the agent in a private chat sends a message to a public chat or changes its tools, Biorouter shows you what it will send. It asks once for each pair of chats, and again after Biorouter restarts.</li>
 </ul>
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Parent chat</th><th>Subagent's model</th><th>Result</th></tr></thead>
@@ -71,7 +74,7 @@
     <tr><td>Private</td><td>Public</td><td>Refused. The task a private chat writes is private too.</td></tr>
   </tbody>
 </table></div>
-<p>A public subagent is started without the parent's private extensions, and the parent is told what was left out. A chat a decision model made public counts as public here: its subagents run as public chats, even when they keep its own private model, such as Versa. A spawn is also refused before anything starts when a monitor on it names a decision model the parent chat may not use; the refusal names the monitor and ends “Nothing was started.” If a spawn is refused, retrying will not help: switch the parent chat, or start a new chat on the model you want.</p>
+<p>A public subagent is started without the parent's private extensions, and the parent is told what was left out. A chat a decision model made public counts as public here: its subagents run as public chats, even when they keep its own private model, such as Versa. A spawn is also refused before anything starts when a monitor on it names a decision model the parent chat may not use; the refusal names the monitor and ends “Nothing was started.” If a spawn is refused, retrying will not help: switch the parent chat, or start a new chat on the model you want. <a href="#orchestration-privacy">Subagents and orchestration</a> covers the rules for one chat writing into another.</p>
 <p>A running turn keeps the access it started with. If you switch a public chat to a private model while a turn runs, that turn still goes to the public model and reaches only what a public chat may; the private model takes over from your next message. A switch to a public model, where the chat allows one, applies at once.</p>
 
 <h2 id="privacy-institutions">Institutions</h2>
@@ -91,6 +94,11 @@
 <p>A knowledge base takes the tier of the most sensitive chat that has written to it. Merging two bases gives the more sensitive tier of the two.</p>
 <p>To change a base's tier, open it in the <strong>Knowledge</strong> view. <strong>Make private</strong> takes one click. <strong>Make public</strong> asks you to type the base's ID and tells you how many pages and raw sources every model will then be able to read, including anything a private chat wrote. Content that has already been read cannot be recalled.</p>
 
+<h2 id="privacy-memory">Memory</h2>
+<p>Global memory is shared by every chat on this computer. A chat's instructions name the global categories but hold none of their contents. Before a chat reads a global category, saves to one or deletes from one, Biorouter asks you, and the card names the category. It asks in every approval mode except Chat only, which runs no tools, and no hook can answer for you. No chat can read every global category in one call. Memories kept for one project, in its <code>.biorouter/memory</code> folder, follow your approval mode like any other tool. <a href="#vaulting-always-asks">What asks in every mode</a> lists the other cases.</p>
+<p>A memory saved while a chat runs on a private model is marked. When a chat on a public model reads that category, the marked memories are left out, and the result says how many.</p>
+<p><strong>Settings → Chat → Memory</strong> lists both stores, <strong>Global</strong> and <strong>This project</strong>. You can delete one memory or a whole category there after you confirm. A deletion cannot be undone. If the category changed after the list was shown, the deletion is refused and nothing is removed.</p>
+
 <h2 id="privacy-make-public">Make a chat public</h2>
 <ol class="steps">
   <li><strong>Open Chat history</strong> Choose <strong>All chats</strong> in the Chats header, or press <kbd>Cmd+2</kbd> (<kbd>Ctrl+2</kbd> on Windows and Linux).</li>
@@ -99,7 +107,7 @@
 </ol>
 <ul>
   <li><strong>A chat Biorouter saw run a turn on a private model</strong> needs one click, then gives you five seconds to undo.</li>
-  <li><strong>Any other private chat</strong> (it reached private data, was imported, came from a private parent, or was marked from the model it last used when privacy tiers arrived) asks you to type the last six characters of the chat's ID, then to pass your computer's own password prompt.</li>
+  <li><strong>Any other private chat</strong> (it reached private data, was imported, came from a private parent, or was marked from the model it last used when privacy tiers arrived; see <a href="#privacy-earlier-chats">Chats from before privacy tiers</a>) asks you to type the last six characters of the chat's ID, then to pass your computer's own password prompt.</li>
 </ul>
 <p>A chat that read Crew channels cannot be made public at all. It is refused with “This chat read Crew channels, so it can't be made public. Start a new chat for public work.”, because its limits come from the channels' permissions, which marking the chat public cannot remove.</p>
 <p>The contents are not changed, and the change cannot be undone once it lands. It is written to a record on your computer. An agent can ask you to do this but cannot do it. From a terminal:</p>
@@ -116,7 +124,11 @@
   <li><strong>Files are not isolated.</strong> A public chat with a shell can read ordinary files on this computer, including files a private chat wrote and Biorouter's own chat store and knowledge base folders. The rules above cover what the agent reaches through Biorouter's tools, not through the shell.</li>
   <li><strong>The desktop is not isolated.</strong> Once you approve Biorouter Copilot for a request, the model receives screenshots and the text of other open apps. Close clinical windows first.</li>
 </ul>
+<p>The first time a model that is not private is chosen on this computer, Biorouter opens a dialog that names its provider, such as “OpenAI is not hosted by your institution.” It says the model is not HIPAA compliant, is not hosted by your institution and does not run on this computer, then what Biorouter keeps from it and what it can still read. Nothing behind the dialog can be used until you choose <strong>I understand</strong>. It appears once on each computer. <strong>Settings → App → Privacy</strong> repeats it under <strong>About non-private models</strong>.</p>
 <p>Every model that is not private carries this line, on the model chip, above the API providers on the Public tab, and in <code>biorouter configure</code>, whether or not privacy tiers are on:</p>
 <div class="note"><p>“Not HIPAA-compliant, not on-premise, not local. This model can read files on this computer. Biorouter will not hand it another chat's transcript or a knowledge base marked private.”</p></div>
 <p>For patient data, use a local model or an institutional one, and check with your institution before you start.</p>
+
+<h2 id="privacy-telemetry">Usage data</h2>
+<p>Biorouter collects no usage analytics and sends no telemetry or traces. Its logs are files on this computer. It still uses the network for its work: each chat goes to the provider of its model, extensions reach the services they connect to, and the app checks GitHub for new versions.</p>
 </div>

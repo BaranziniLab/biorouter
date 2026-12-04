@@ -64,7 +64,7 @@
   </div>
   <figcaption>Each source becomes linked pages in one git commit, and the graph is rebuilt from the links.</figcaption>
 </figure>
-<p>Conversion runs once. It also grades the source's credibility, and its result is kept. The digest is a subagent that works from that Markdown, never the original file. It reads the base's <code>schema.md</code> and the pages it may change, writes a page for the source, updates related pages and links them. If it fails, its changes are rolled back and the raw source is kept so you can try again.</p>
+<p>Conversion runs once. It also grades the source's credibility, and its result is kept. The digest is a subagent that works from that Markdown, never the original file. It reads the base's <code>schema.md</code> and the pages it may change, writes a page for the source, updates related pages and links them. If it fails, its changes are rolled back and the raw source is kept so you can try again. A digest that ends without writing a page counts as a failure too. Its error gives the model's last message and the last tool calls that failed, so you can see why.</p>
 
 <h2 id="knowledge-graph">The graph</h2>
 <p>The <strong>Graph</strong> draws each page as a node and each link as an edge. Choose a node to inspect its page. Type is the fill, credibility is the ring.</p>
@@ -72,7 +72,7 @@
   <li><strong>Fill.</strong> In a BioOKF base each of the 28 types has its own color, grouped into seven families: genomic, molecular, anatomy, clinical, exposome, physical and provenance. Provenance types are drawn as open circles, so the evidence stands apart from the science. In an OKF base the color comes from the type's name.</li>
   <li><strong>Ring.</strong> A source's ring counts its credibility in arcs, from four for peer reviewed to one for gray literature. Web and personal sources have a dashed ring and a retracted source a solid one. The legend groups them as Well sourced, Weakly sourced, Not academic and Retracted.</li>
 </ul>
-<p>Biorouter grades each source when it is converted. It looks for a DOI and checks it with Crossref, then OpenAlex, then checks the host, then looks for journal markers in the text. When none of these answers, the model grades it.</p>
+<p>Biorouter grades each source when it is converted. It looks for a DOI and checks it with Crossref, then OpenAlex, then checks the host, then looks for journal markers in the text. When none of these answers, a file or link is graded Web and pasted text Personal. Only a DOI is looked up. In a BioOKF base, Biorouter lists any DOI, PMID, arXiv id or ISBN in the source's title or link on the page it writes for that source.</p>
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Tier</th><th>Ring</th><th>How it is detected</th></tr></thead>
   <tbody>
@@ -95,7 +95,7 @@
 </ul>
 
 <h2 id="knowledge-brkb">Export and import</h2>
-<p><strong>Export as .brkb</strong>, in the base's ⋯ menu, writes the whole base to one file: pages, original sources and git history. To bring one in, open <strong>Manage bases…</strong> and choose <strong>Import from .brkb</strong>. The import keeps its id, or takes a numbered suffix if that id is in use, so it never replaces a base you have. A private base stays private when it is exported and imported. A <code>.brkb</code> dropped on the dropzone is not imported.</p>
+<p><strong>Export as .brkb</strong>, in the base's ⋯ menu, writes the whole base to one file: pages, original sources and git history. To bring one in, open <strong>Manage bases…</strong> and choose <strong>Import from .brkb</strong>. The import keeps its id, or takes a numbered suffix if that id is in use, so it never replaces a base you have. A private base stays private when it is exported and imported. The archive also carries the institutions the base records (see <a href="#knowledge-privacy">Private and public bases</a>), and the import keeps them. An import the agent runs in a chat also adds the institution of that chat's model, and a private chat makes the imported base private. A <code>.brkb</code> dropped on the dropzone is not imported.</p>
 
 <h2 id="knowledge-merge">Merge two bases</h2>
 <p>Ask the agent to merge one base into another. It previews the merge first: what carries over, what is renamed and what the result's privacy will be. Then it merges.</p>
@@ -104,11 +104,12 @@
   <li>Sources the destination already holds are skipped. The source base is left unchanged.</li>
   <li>The merge is one commit, and any failure leaves the destination as it was.</li>
   <li>A BioOKF base can merge into an OKF base. An OKF base cannot merge into a BioOKF base.</li>
-  <li>The result takes the more sensitive privacy of the two.</li>
+  <li>The result takes the more sensitive privacy of the two and records the institutions of both bases and of the chat's model.</li>
 </ul>
 
 <h2 id="knowledge-macros">Ingest, query and lint</h2>
 <p>Three operations run on a base. When one needs a model, it runs as a subagent with a limit on steps and time: 60 steps and 15 minutes to ingest a source, and 30 steps and five minutes to answer a query or repair what a lint found.</p>
+<p><strong>Claude Code</strong> and <strong>Codex</strong> can be that model, like any other. They are public models, so a private base refuses them.</p>
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Operation</th><th>What it does</th></tr></thead>
   <tbody>
@@ -125,7 +126,8 @@
 <p>The agent cannot delete Soul, and if you delete it Biorouter creates it again. <strong>Settings → App → Danger zone → Reset data → Knowledge &amp; memory</strong> deletes every base, creates an empty Soul and clears saved memory.</p>
 
 <h2 id="knowledge-privacy">Private and public bases</h2>
-<p>A new base is public. It becomes private the first time a private chat writes to it, and it stays private until you make it public. A private base shows a padlock and the word Private beside its name. A public model that tries to read it is refused, and the refusal names the base.</p>
+<p>A new base is public. It becomes private the first time a private chat writes to it, and it stays private until you make it public. A private base shows a padlock and the word Private beside its name. A public model that tries to read it is refused, and a public chat's list of bases leaves it out.</p>
+<p>A base also records institutions. When a private chat on an institution's model writes to a base, the base records that institution and keeps it. A write from a chat on <strong>Versa API Azure</strong> or <strong>Versa API Bedrock</strong>, for example, records UCSF. After that, a private model can read or write the base only if its own institution is the only one recorded. A private model covered by another institution is refused, and so is a private model that names no institution. The refusal names the institutions the base holds. A model that runs on this computer, such as <strong>Llama Server</strong>, can read any base. Making a base public does not clear its institutions.</p>
 <p>The control sits on the Sources side. On a private base, hovering its badge shows “Private. Biorouter only lets a private model read or write this knowledge base.” <strong>Make private</strong> takes effect at once. <strong>Make public</strong> asks you to type the base's id first, because every model, public ones included, will then be able to read everything a private chat wrote into it. See <a href="#privacy-knowledge">Private and public</a>.</p>
 
 <h2 id="knowledge-cli">Command line</h2>

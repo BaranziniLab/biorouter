@@ -31,7 +31,7 @@
   <li><strong>Public.</strong> Claude Code and Codex use the vendor's command line tool, installed and signed in to your own plan; Biorouter never sees the credential. Anthropic, OpenAI and Google Gemini need an API key from that provider. The others ask for that provider's own key or account credentials.</li>
 </ul>
 <p>Choose a provider's row, then <strong>Configure</strong>, and enter its credentials. Biorouter checks them when you save. From a terminal, run <code>biorouter configure</code> and choose <strong>Configure Providers</strong>. <a href="#providers">Models and providers</a> lists every provider and its default model, and <a href="#vaulting">Security</a> explains where credentials are kept.</p>
-<p>Llama Server, Ollama running on this computer, and the two Versa providers are private. Ollama on another machine, an Ollama cloud model, and every other provider, is public. For patient data, use a private model. Once a chat uses a private model or a private data extension, it stays private, and Biorouter refuses to switch it to a public model. To change that, choose <strong>Make this chat public</strong> in Chat history, or run <code>biorouter session declassify</code>. Decision models, in the next release, count too: a chat is as private as the least private model it uses, so a public decision model, such as one on Baseten, makes a chat on a Versa model public. You confirm that before the first message, and a chat that is already private refuses a public decision model. See <a href="#privacy">Private and public</a>.</p>
+<p>Llama Server, Ollama running on this computer, and the two Versa providers are private. Ollama on another machine, an Ollama cloud model, and every other provider, is public. For patient data, use a private model. Once a chat uses a private model or a private data extension, it stays private, and Biorouter refuses to switch it to a public model. To change that, choose <strong>Make this chat public</strong> in Chat history, or run <code>biorouter session declassify</code>. Decision models count too: a chat is as private as the least private model it uses, so a public decision model, such as one on Baseten, makes a chat on a Versa model public. You confirm that before the first message, and a chat that is already private refuses a public decision model. See <a href="#privacy">Private and public</a>.</p>
 <div class="note"><p><strong>UCSF researchers:</strong> use the two Versa providers on the Institutional tab. Azure OpenAI and Amazon Bedrock on the Public tab stay public even if you point them at a UCSF endpoint, because Biorouter cannot check where they send data.</p></div>
 
 <h2 id="getstarted-first-chat">Start a chat</h2>
@@ -57,6 +57,8 @@
   <li><a href="#privacy">Private and public</a>: how private work is kept away from public models.</li>
   <li><a href="#extensions">Extensions and skills</a>: add tools and data sources from BAAM.</li>
   <li><a href="#workflows">Workflows and scheduling</a>: turn a chat into a recipe a colleague can run on their own data.</li>
+  <li><a href="#decisions">Decision models</a>: fast checks that watch a chat or screen hundreds of notes.</li>
+  <li><a href="#orchestration">Subagents and orchestration</a>: hand parts of a large task to subagents and follow them.</li>
   <li><a href="#crew">Crew</a>: channels, files and agent tasks shared with your lab.</li>
 </ul>
 
