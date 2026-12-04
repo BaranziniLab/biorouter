@@ -4887,7 +4887,8 @@ enum Reader {
     Python,
     /// The Google Cloud CLI: `auth print-access-token`, `auth print-identity-token` and
     /// `auth application-default print-access-token` print the signed-in account's token, and
-    /// `config config-helper` prints it with the account's ID token.
+    /// `config config-helper` prints it with the account's ID token, on any release track
+    /// (`gcloud beta auth print-access-token`).
     Gcloud,
     /// The AWS CLI: `configure export-credentials` prints the session's keys, and
     /// `configure get` prints the value of a setting, the secret key or session token among
@@ -4985,10 +4986,10 @@ impl Reader {
     fn prints_an_account_token(self, words: &[Vec<String>]) -> Option<bool> {
         Some(match self {
             Self::Gcloud => {
-                runs_subcommand(
-                    words,
-                    &[&["auth"], &["print-access-token", "print-identity-token"]],
-                ) || runs_subcommand(words, &[&["config"], &["config-helper"]])
+                const PRINTS: &[&str] = &["print-access-token", "print-identity-token"];
+                gcloud_runs(words, &[&["auth"], PRINTS])
+                    || gcloud_runs(words, &[&["auth"], &["application-default"], PRINTS])
+                    || gcloud_runs(words, &[&["config"], &["config-helper"]])
             }
             Self::Aws => {
                 runs_subcommand(words, &[&["configure"], &["export-credentials"]])
@@ -5110,45 +5111,86 @@ fn asks_for_help(words: &[Vec<String>]) -> bool {
         .any(|readings| !readings.is_empty() && readings.iter().all(|r| r == "--help"))
 }
 
-/// Whether the words after a program run the subcommand `path`: a word for each step, in
-/// order, with option words (`-x`, `--name`, `--name=value`) and other words between them (an
-/// option's value: `gcloud --project demo auth print-access-token`). A word whose value cannot
-/// be known stands for a step when it is the first word that is not an option or comes after a
-/// step it matched with only options between, as a subcommand built while the command runs
-/// would (`gcloud auth "$(…)"`); anywhere else it is an option's value or an argument
+/// Whether the words after a program run the subcommand `path`: each step is the next word
+/// that is not an option, where the tool reads its subcommand, so free words that spell a
+/// printer elsewhere on the line (`gh search issues auth token`, `gh issue list --search auth
+/// token`, `aws s3 cp configure get`) run none. Option words (`-x`, `--name`, `--name=value`)
+/// may sit before and between the steps, and a word right after an option written without
+/// `=` may be that option's value (`gcloud --project demo auth print-access-token`,
+/// `gcloud auth --account demo print-access-token`). A word whose value cannot be known
+/// stands for the step in its place, as a subcommand built while the command runs would
+/// (`gcloud auth "$(…)"`), and may also be an option or an option's value
+/// (`gcloud --project "$P" auth print-access-token`); so may an option with a part that cannot
+/// be known, which may hold a blank and the step after it (`gcloud --project=$P`). Each
+/// reading of a word is followed on its own, so a variable that is an option on one branch
+/// and a word on another (`F=--quiet` or `F=demo`) is read both ways. A word in a step's
+/// place that is neither its name, an option nor unknown ends that reading
 /// (`gcloud compute ssh "$HOST"`).
 fn runs_subcommand(words: &[Vec<String>], path: &[&[&str]]) -> bool {
-    subcommand_end(words, path).is_some()
+    !subcommand_ends(words, path).is_empty()
 }
 
-/// Where the subcommand `path` ends in `words`, as [`runs_subcommand`] reads it: the index of
-/// the word after its last step, or `None` when the words do not run it.
-fn subcommand_end(words: &[Vec<String>], path: &[&[&str]]) -> Option<usize> {
+/// Where the subcommand `path` may end in `words`, as [`runs_subcommand`] reads it: the index
+/// of the word after its last step, once for each place a reading of the words ends it, in
+/// order. Empty when no reading of the words runs it.
+fn subcommand_ends(words: &[Vec<String>], path: &[&[&str]]) -> Vec<usize> {
     if path.is_empty() {
-        return Some(0);
+        return vec![0];
     }
-    let mut step = 0;
-    let mut first_word = true;
-    let mut after_step = false;
+    let mut ends = Vec::new();
+    // Each reading of the words so far: the steps it has matched, and whether the word before
+    // was an option that may take the next word as its value.
+    let mut states: Vec<(usize, bool)> = vec![(0, false)];
     for (index, readings) in words.iter().enumerate() {
-        let wanted = path[step];
-        if !readings.is_empty() && readings.iter().all(|r| r.starts_with('-')) {
-            continue;
-        }
-        let named = readings.iter().any(|r| wanted.contains(&r.as_str()));
-        let unknown = readings.iter().any(|r| r.contains(UNKNOWN));
-        if named || (unknown && (first_word || after_step)) {
-            step += 1;
-            if step == path.len() {
-                return Some(index + 1);
+        let mut next: Vec<(usize, bool)> = Vec::new();
+        let mut add = |state: (usize, bool)| {
+            if !next.contains(&state) {
+                next.push(state);
             }
-            after_step = true;
-        } else {
-            after_step = false;
+        };
+        // A word with no reading is one the guard could not expand, which may be anything.
+        let unread = readings.is_empty().then(|| UNKNOWN.to_string());
+        for &(step, after_option) in &states {
+            for reading in readings.iter().chain(&unread) {
+                // A part that cannot be known may hold a blank and the step after it, even in
+                // an option (`--project=$P`), so such a reading may also be the step.
+                let unknown = reading.contains(UNKNOWN);
+                if unknown || path[step].contains(&reading.as_str()) {
+                    if step + 1 == path.len() {
+                        if !ends.contains(&(index + 1)) {
+                            ends.push(index + 1);
+                        }
+                    } else {
+                        add((step + 1, false));
+                    }
+                }
+                if unknown {
+                    // An option, which may take the next word, or an option's value.
+                    add((step, true));
+                } else if reading.starts_with('-') {
+                    // `--name=value` carries its value; `-x` and `--name` may take the next.
+                    add((step, !reading.contains('=')));
+                } else if after_option {
+                    // The value of the option before it.
+                    add((step, false));
+                }
+            }
         }
-        first_word = false;
+        if next.is_empty() {
+            break;
+        }
+        states = next;
     }
-    None
+    ends
+}
+
+/// Whether `gcloud` runs `path`, on its default release track or on `alpha`, `beta` or
+/// `preview` (`gcloud beta auth print-access-token`).
+fn gcloud_runs(words: &[Vec<String>], path: &[&[&str]]) -> bool {
+    const TRACKS: &[&str] = &["alpha", "beta", "preview"];
+    let mut on_a_track: Vec<&[&str]> = vec![TRACKS];
+    on_a_track.extend_from_slice(path);
+    runs_subcommand(words, path) || runs_subcommand(words, &on_a_track)
 }
 
 /// Whether `aws configure get` prints a secret: the setting it reads (the first word after
@@ -5170,23 +5212,24 @@ fn aws_configure_get_prints_a_secret(words: &[Vec<String>]) -> bool {
         "--cli-connect-timeout",
         "--cli-binary-format",
     ];
-    let Some(end) = subcommand_end(words, &[&["configure"], &["get"]]) else {
-        return false;
-    };
-    let mut skip_next = false;
-    for readings in &words[end..] {
-        if std::mem::take(&mut skip_next) {
-            continue;
-        }
-        if !readings.is_empty() && readings.iter().all(|r| r.starts_with('-')) {
-            skip_next = readings.iter().any(|r| TAKES_VALUE.contains(&r.as_str()));
-            continue;
-        }
-        return readings
-            .iter()
-            .any(|setting| aws_setting_is_secret(setting));
-    }
-    false
+    subcommand_ends(words, &[&["configure"], &["get"]])
+        .into_iter()
+        .any(|end| {
+            let mut skip_next = false;
+            for readings in &words[end..] {
+                if std::mem::take(&mut skip_next) {
+                    continue;
+                }
+                if !readings.is_empty() && readings.iter().all(|r| r.starts_with('-')) {
+                    skip_next = readings.iter().any(|r| TAKES_VALUE.contains(&r.as_str()));
+                    continue;
+                }
+                return readings
+                    .iter()
+                    .any(|setting| aws_setting_is_secret(setting));
+            }
+            false
+        })
 }
 
 /// Whether an AWS CLI setting's name (`aws_secret_access_key`, `profile.demo.region`) names
