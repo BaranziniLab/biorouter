@@ -127,6 +127,32 @@ fn capture_workspace_filesystem(base: &Path) -> Option<Arc<BoundedFs>> {
     Some(filesystem)
 }
 
+/// J-P01: the text editor never changes a folder registered with
+/// [`biorouter_sandbox::shell_sandbox::protect_from_writes`] (Biorouter's
+/// skills folder), even when the chat's working folder or a folder grant
+/// contains it, and whatever the shell sandbox setting. Each path is judged as
+/// written and as resolved, so a link that leads into the folder is refused
+/// too. A person still installs or replaces a skill with Add Skill or
+/// `biorouter skill install`, which do not go through the editor.
+fn refuse_writes_into_protected_folders(targets: &[PathBuf]) -> Result<(), ErrorData> {
+    let roots = biorouter_sandbox::shell_sandbox::protected_from_writes();
+    for target in targets {
+        if let Some(root) = roots
+            .iter()
+            .find(|root| biorouter_sandbox::shell_sandbox::is_beneath(target, root))
+        {
+            return Err(file_error(format!(
+                "'{}' is inside {}, which Biorouter keeps read-only, so the text editor did not \
+                 change it. To change a skill you installed there, reinstall it with Add Skill on \
+                 the Skills page or with `biorouter skill install --force`.",
+                target.display(),
+                root.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The text a live `shell_output` notification carries for one line of
 /// output, or `None` when the line is not worth streaming.
 ///
@@ -1334,9 +1360,12 @@ impl DeveloperServer {
         // J-P01: Biorouter's skills folder holds the shipped skills and the
         // pinned, read-only copies of their supporting files. Every sandboxed
         // shell this process starts keeps it read-only, even when the chat's
-        // working folder contains it. (With the sandbox off, the shell runs
-        // with the user's own authority; the copies are then guarded by their
-        // read-only mode and by the pin check at load.)
+        // working folder contains it, and the text editor never changes it in
+        // any mode (`refuse_writes_into_protected_folders`). With the shell
+        // sandbox off (the default), the shell runs with the user's own
+        // authority and can still change it; the supporting files are then
+        // guarded by their read-only mode and by the pin check at load, and a
+        // changed shipped SKILL.md is rewritten at the next start.
         biorouter_sandbox::shell_sandbox::protect_from_writes(crate::paths::in_config_dir(
             "skills",
         ));
@@ -1597,6 +1626,15 @@ impl DeveloperServer {
         )?;
 
         let is_mutation = params.command != "view";
+        if is_mutation {
+            // J-P01: judged on the path as asked, as bound, and on every file a
+            // diff names, before anything is read or written.
+            let mut targets = vec![requested.clone(), path.to_path_buf()];
+            if let Some(diff) = params.diff.as_deref().filter(|_| is_diff) {
+                targets.extend(super::text_editor::diff_target_paths_bounded(&path, diff)?);
+            }
+            refuse_writes_into_protected_folders(&targets)?;
+        }
         let diagnostics_requested = access
             .meta
             .0
