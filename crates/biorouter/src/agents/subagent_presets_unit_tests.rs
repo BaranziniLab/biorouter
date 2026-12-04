@@ -1026,6 +1026,26 @@ fn a_read_only_clamp_offers_only_the_bundled_document_readers() {
         assert!(brokered
             .refusal_for_extension_call(name, Some(&write))
             .is_some());
+        // Anything that is not a known read is a write here: an operation this
+        // build does not know, a read spelled in another case, a missing
+        // operation, one of the wrong type, and no arguments at all.
+        for arguments in [
+            rmcp::object!({"path": "fixture", "operation": "render"}),
+            rmcp::object!({"path": "fixture", "operation": "EXTRACT_TEXT"}),
+            rmcp::object!({"path": "fixture"}),
+            rmcp::object!({"path": "fixture", "operation": 7}),
+            rmcp::object!({"path": "fixture", "operation": null}),
+            rmcp::object!({"path": "fixture", "operation": ["extract_text"]}),
+        ] {
+            let refused = brokered.refusal_for_extension_call(name, Some(&arguments));
+            assert!(
+                refused
+                    .as_deref()
+                    .is_some_and(|refused| refused.contains("read operations")),
+                "{name}: {arguments:?}: {refused:?}"
+            );
+        }
+        assert!(brokered.refusal_for_extension_call(name, None).is_some());
     }
 
     let shadow = ToolClamp::for_preset(
@@ -1136,6 +1156,22 @@ async fn a_preset_childs_document_reads_still_pass_folder_admission() {
                 .await
                 .expect_err("a verifier never writes");
             assert!(write.contains("read operations"), "{write}");
+            // An operation the clamp does not know as a read is refused at
+            // the child's dispatch, before folder admission or the server.
+            for arguments in [
+                json!({"operation": "render", "path": "report.pdf"}),
+                json!({"path": "report.pdf"}),
+                json!({"operation": 7, "path": "report.pdf"}),
+            ] {
+                let refused = dispatch(arguments.clone())
+                    .await
+                    .expect_err("a verifier runs only known reads");
+                assert!(
+                    refused.contains("read operations"),
+                    "{arguments}: {refused}"
+                );
+                assert!(!refused.contains("This is a test PDF"), "{refused}");
+            }
         }
         crate::folder_access::FolderAccessManager::global().end_session(&session);
     }
