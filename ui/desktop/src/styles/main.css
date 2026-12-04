@@ -1794,6 +1794,10 @@
   }
   /* @ws WS-TOKENS end: body size */
 
+  :where(button, [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option']) {
+    user-select: none;
+  }
+
   /* P5 / D-15 — focus is a SURFACE SHIFT, never a ring.
      An outline drawn around the control reads as an alarm on a surface whose
      whole thesis is calm, and because browsers treat text fields as always
