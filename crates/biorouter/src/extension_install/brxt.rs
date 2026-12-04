@@ -129,21 +129,35 @@ pub struct BundledSkill {
 /// file twice, so a file replaced between the reads installed bytes nobody
 /// approved under the digest of bytes somebody did.
 pub struct BrxtFile {
-    /// `None` when the file is larger than a bundle may be: the digest still
-    /// names it, and [`Self::open`] refuses it.
+    /// `None` when the file is larger than `bound`: the digest still names it,
+    /// and [`Self::open`] refuses it.
     bytes: Option<Vec<u8>>,
     sha256: String,
+    /// The most bytes a bundle may have: [`MAX_ARCHIVE_BYTES`], the bound
+    /// [`CheckedArchive::read`] holds a path to, outside a test.
+    bound: u64,
 }
 
 impl BrxtFile {
     /// Read `path` in one pass, hashing every byte and keeping them while they
     /// fit the bundle bound.
     pub fn read(path: &Path) -> Result<Self> {
+        Self::read_within(path, MAX_ARCHIVE_BYTES)
+    }
+
+    /// [`Self::read`] against `bound`, so a test can reach the bound with a
+    /// small file. A file of exactly `bound` bytes fits, as it does for
+    /// [`CheckedArchive::read`].
+    fn read_within(path: &Path, bound: u64) -> Result<Self> {
         if !path.exists() {
             bail!("File not found: {}", path.display());
         }
-        let (sha256, bytes) = read_and_hash(path, true)?;
-        Ok(Self { bytes, sha256 })
+        let (sha256, bytes) = read_and_hash(path, Some(bound))?;
+        Ok(Self {
+            bytes,
+            sha256,
+            bound,
+        })
     }
 
     /// The lowercase hex SHA-256 of the file as it was read.
@@ -155,7 +169,7 @@ impl BrxtFile {
     /// checks), without reading the file again.
     pub fn open(self) -> Result<BrxtBundle> {
         let Some(bytes) = self.bytes else {
-            bail!("The bundle is larger than {MAX_ARCHIVE_BYTES} bytes");
+            bail!("The bundle is larger than {} bytes", self.bound);
         };
         BrxtBundle::from_archive(CheckedArchive::from_bytes(&bytes, MAX_ARCHIVE_BYTES)?)
     }
@@ -164,18 +178,19 @@ impl BrxtFile {
 /// The lowercase hex SHA-256 of the file at `path`, read in pieces and kept
 /// nowhere.
 pub fn file_sha256(path: &Path) -> Result<String> {
-    Ok(read_and_hash(path, false)?.0)
+    Ok(read_and_hash(path, None)?.0)
 }
 
-/// One pass over `path`: its SHA-256 and, when `keep`, its bytes while they
-/// fit [`MAX_ARCHIVE_BYTES`].
-fn read_and_hash(path: &Path, keep: bool) -> Result<(String, Option<Vec<u8>>)> {
+/// One pass over `path`: its SHA-256 and, with `keep_within`, its bytes while
+/// there are no more than that many.
+fn read_and_hash(path: &Path, keep_within: Option<u64>) -> Result<(String, Option<Vec<u8>>)> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
 
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    let mut bytes = keep.then(Vec::new);
+    let mut bytes = keep_within.map(|_| Vec::new());
+    let bound = keep_within.unwrap_or(0);
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
         let read = match file.read(&mut buffer) {
@@ -188,7 +203,7 @@ fn read_and_hash(path: &Path, keep: bool) -> Result<(String, Option<Vec<u8>>)> {
         hasher.update(chunk);
         if bytes
             .as_ref()
-            .is_some_and(|kept| (kept.len() + read) as u64 > MAX_ARCHIVE_BYTES)
+            .is_some_and(|kept| (kept.len() + read) as u64 > bound)
         {
             bytes = None;
         }
@@ -570,6 +585,66 @@ mod tests {
         assert_ne!(file_sha256(&path).unwrap(), digest);
         assert_eq!(file.sha256(), digest);
         assert_eq!(file.open().unwrap().manifest().name, "first");
+    }
+
+    /// A [`BrxtFile`] opens a bundle of exactly its bound, as
+    /// [`CheckedArchive::read`] accepts one, and refuses a bundle one byte
+    /// over it. The digest names the whole file either way.
+    #[test]
+    fn a_brxt_file_opens_up_to_its_bound_and_refuses_past_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = bundle_declaring(dir.path(), "bounded");
+        let size = fs::metadata(&path).unwrap().len();
+        let digest = file_sha256(&path).unwrap();
+        assert_eq!(BrxtFile::read(&path).unwrap().bound, MAX_ARCHIVE_BYTES);
+
+        // A bound one byte over the file's size, and exactly its size.
+        for bound in [size + 1, size] {
+            let file = BrxtFile::read_within(&path, bound).unwrap();
+            assert_eq!(file.sha256(), digest, "bound {bound}");
+            assert_eq!(file.open().unwrap().manifest().name, "bounded");
+        }
+
+        // A file one byte over its bound.
+        let file = BrxtFile::read_within(&path, size - 1).unwrap();
+        assert_eq!(file.sha256(), digest);
+        let Err(refusal) = file.open() else {
+            panic!("a bundle larger than its bound must be refused");
+        };
+        assert_eq!(
+            refusal.to_string(),
+            format!("The bundle is larger than {} bytes", size - 1)
+        );
+    }
+
+    /// One pass over a file several reads long: the digest covers every
+    /// byte whatever the bound, and the bytes are kept whole while there are
+    /// no more than the bound and dropped past it, wherever in the file the
+    /// bound falls.
+    #[test]
+    fn read_and_hash_keeps_a_whole_file_only_within_its_bound() {
+        use sha2::Digest as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("several-reads.bin");
+        let contents: Vec<u8> = (0..(3 * 64 * 1024 + 17_u32))
+            .map(|index| (index.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        fs::write(&path, &contents).unwrap();
+        let size = contents.len() as u64;
+        let digest = format!("{:x}", sha2::Sha256::digest(&contents));
+        assert_eq!(file_sha256(&path).unwrap(), digest);
+
+        for bound in [size + 1, size, size - 1, 100_000, 64 * 1024, 1] {
+            let (sha256, kept) = read_and_hash(&path, Some(bound)).unwrap();
+            assert_eq!(sha256, digest, "bound {bound}");
+            if size <= bound {
+                assert_eq!(kept.as_deref(), Some(contents.as_slice()), "bound {bound}");
+            } else {
+                assert_eq!(kept, None, "bound {bound}");
+            }
+        }
+        assert_eq!(read_and_hash(&path, None).unwrap(), (digest, None));
     }
 
     const EVIL_MANIFEST: &[u8] =
