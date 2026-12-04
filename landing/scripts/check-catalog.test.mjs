@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  REGISTRY_V2_KEYS,
   checkCatalogs,
   checkPrivateRelease,
   compareRulesMirror,
@@ -37,6 +38,7 @@ import {
 } from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
 import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
+import { DECLARATIONS_PATH, buildDeclarations, serializeDeclarations } from './lib/declarations.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const LANDING = process.env.LANDING_ROOT ? resolve(process.env.LANDING_ROOT) : join(SCRIPTS, '..');
@@ -53,8 +55,8 @@ const RENAMES = JSON.parse(
 const clone = (v) => structuredClone(v);
 
 // `renames` left undefined means "the committed map", which checkCatalogs reads itself.
-function check({ registry = REGISTRY, html = HTML, catalogs = CATALOGS, creditsTexts, detailsText, renames } = {}) {
-  return checkCatalogs({ registry, html, catalogs, builtins: BUILTINS, creditsTexts, detailsText, renames });
+function check({ registry = REGISTRY, html = HTML, catalogs = CATALOGS, creditsTexts, detailsText, declarationsText, renames } = {}) {
+  return checkCatalogs({ registry, html, catalogs, builtins: BUILTINS, creditsTexts, detailsText, declarationsText, renames });
 }
 const ext = (catalogs, id) => catalogs.extensions.items.find((r) => r.id === id);
 const fails = (res, rule, subject) =>
@@ -1275,4 +1277,114 @@ test('the release check requires published metadata, the pinned commit and all a
     const source = '// "samplemanifest"\npub const PRIVATE_EXTENSIONS: &[&str] = &["sample-id"];';
     assert.match((await checkRelease({ [sourceUrl]: source }))[0].message, /samplemanifest/);
   });
+});
+
+// ---- The declarations channel ----------------------------------------------
+// registry v2 is parsed with deny_unknown_fields by every released app, so a
+// key added to landing/registry.json makes every released app reject the live
+// registry. Item data travels in landing/declarations.json instead. Every id
+// below is invented or picked from the catalogs by status, never by name.
+
+const DECLARATIONS = readFileSync(join(LANDING, 'declarations.json'), 'utf8');
+const EXAMPLE_CREDENTIAL = {
+  id: 'example-cli',
+  used_by: [],
+  stores: ['**/.example-cli/token.json'],
+  token_commands: [{ programs: ['example-cli'], path: [['auth'], ['print-token']] }],
+};
+const credentialRow = (usedBy) => ({ ...clone(EXAMPLE_CREDENTIAL), used_by: usedBy });
+
+test('registry.json keeps exactly the v2 keys', () => {
+  assert.ok(Object.isFrozen(REGISTRY_V2_KEYS));
+  for (const where of ['registry', 'extension', 'skill']) assert.ok(Object.isFrozen(REGISTRY_V2_KEYS[where]), where);
+  assert.equal(fails(check(), 'registry-keys'), false, 'the committed registry has only v2 keys');
+
+  // The shape 1f5456e86's generator change produced the moment a row set a floor.
+  const floor = clone(REGISTRY);
+  floor.extensions[0].min_biorouter = '1.95.0';
+  assert.ok(failsAt(check({ registry: floor }), 'registry-keys', `extension:${floor.extensions[0].id}:min_biorouter`));
+
+  const skill = clone(REGISTRY);
+  skill.skills[0].future_field = true;
+  assert.ok(failsAt(check({ registry: skill }), 'registry-keys', `skill:${skill.skills[0].id}:future_field`));
+
+  const top = clone(REGISTRY);
+  top.declarations = {};
+  assert.ok(failsAt(check({ registry: top }), 'registry-keys', 'registry:declarations'));
+
+  // Optional v2 keys stay allowed: an extension row without them is still v2.
+  const optional = clone(REGISTRY);
+  for (const e of optional.extensions) {
+    delete e.extension_name;
+    delete e.affiliation;
+  }
+  assert.equal(fails(check({ registry: optional }), 'registry-keys'), false);
+});
+
+test('min_biorouter on an extension row is a plain version, and reaches only declarations.json', () => {
+  const catalogs = clone(CATALOGS);
+  const row = catalogs.extensions.items.find((r) => r.status === 'active');
+  row.min_biorouter = '1.95.0';
+  const res = check({ catalogs });
+  assert.equal(fails(res, 'row', `min_biorouter:${row.id}`), false);
+  assert.equal(fails(res, 'registry-keys'), false);
+  const built = buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials });
+  assert.deepEqual(built.extensions[row.id], { min_biorouter: '1.95.0' });
+  for (const bad of ['v1.95.0', '1.95', '1.95.0-beta', '01.95.0', 1.95]) {
+    row.min_biorouter = bad;
+    assert.ok(failsAt(check({ catalogs }), 'row', `min_biorouter:${row.id}`), JSON.stringify(bad));
+  }
+});
+
+test('credentials.json rows pass the floors and name catalog items, retired ones included', () => {
+  const ext = CATALOGS.extensions.items.find((r) => r.status === 'active').id;
+  const retired = CATALOGS.extensions.items.find((r) => r.status !== 'active')?.id ?? ext;
+  const skill = CATALOGS.skills.items.find((r) => r.status === 'active').id;
+  const withRows = (...rows) => {
+    const catalogs = clone(CATALOGS);
+    catalogs.credentials.rows = rows;
+    return catalogs;
+  };
+  assert.equal(fails(check({ catalogs: withRows(credentialRow([ext, retired, skill])) }), 'credentials'), false);
+  assert.ok(failsAt(check({ catalogs: withRows(credentialRow(['example-unknown-item'])) }), 'credentials', 'used_by:example-cli:example-unknown-item'));
+  assert.ok(failsAt(check({ catalogs: withRows({ ...credentialRow([ext]), stores: ['**/config.json'] }) }), 'credentials', 'row:example-cli'));
+  assert.ok(failsAt(check({ catalogs: withRows({ ...credentialRow([ext]), stores: ['**/.env.example'] }) }), 'credentials', 'row:example-cli'));
+  assert.ok(failsAt(check({ catalogs: withRows({ ...credentialRow([ext]), store: [] }) }), 'credentials', 'row-key:example-cli:store'));
+  assert.ok(failsAt(check({ catalogs: withRows(credentialRow([ext]), credentialRow([ext])) }), 'credentials', 'duplicate:example-cli'));
+  const noFile = clone(CATALOGS);
+  noFile.credentials = null;
+  assert.ok(failsAt(check({ catalogs: noFile }), 'credentials', 'missing'));
+  const newer = clone(CATALOGS);
+  newer.credentials.format = 2;
+  assert.ok(failsAt(check({ catalogs: newer }), 'credentials', 'format'));
+});
+
+test('the committed declarations.json is what the catalogs build, and passes the floors', () => {
+  assert.equal(fails(check({ declarationsText: DECLARATIONS }), 'declarations'), false);
+  assert.equal(
+    DECLARATIONS,
+    serializeDeclarations(buildDeclarations({ extensions: CATALOGS.extensions, credentials: CATALOGS.credentials }))
+  );
+  assert.ok(failsAt(check({ declarationsText: null }), 'declarations', 'missing'));
+  assert.ok(failsAt(check({ declarationsText: DECLARATIONS.replace('"format": 1', '"format": 2') }), 'declarations', 'parse'));
+  // A hand edit the app would drop row by row, and a stale copy.
+  const edited = JSON.parse(DECLARATIONS);
+  edited.credentials.push({ ...credentialRow(['example-notes']), stores: ['**/package.json'] });
+  const res = check({ declarationsText: `${JSON.stringify(edited, null, 2)}\n` });
+  assert.ok(failsAt(res, 'declarations', 'dropped:credentials:example-cli'));
+  assert.ok(failsAt(res, 'declarations', 'stale'));
+  const catalogs = clone(CATALOGS);
+  catalogs.extensions.items.find((r) => r.status === 'active').min_biorouter = '1.95.0';
+  assert.ok(failsAt(check({ catalogs, declarationsText: DECLARATIONS }), 'declarations', 'stale'));
+});
+
+test('check-catalog reads landing/declarations.json itself', () => {
+  assert.equal(DECLARATIONS_PATH, 'landing/declarations.json');
+  const run = spawnSync(process.execPath, [join(SCRIPTS, 'check-catalog.mjs'), '--json'], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  assert.ok(run.status === 0 || run.status === 1, run.stderr);
+  const errors = JSON.parse(run.stdout).errors.filter((e) => ['declarations', 'credentials', 'registry-keys'].includes(e.rule));
+  assert.deepEqual(errors, []);
 });

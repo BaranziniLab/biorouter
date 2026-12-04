@@ -1,8 +1,8 @@
 # Making a Release
 
 Biorouter releases are cut locally with [`scripts/release.sh`](scripts/release.sh), not by a
-GitHub Action. The script encodes the whole pipeline — version bump → compile all four backends →
-sign and notarize the app inside both macOS dmgs (the dmg containers are not signed or notarized) → package Windows and Linux → verify → draft the GitHub release —
+GitHub Action. The script encodes the whole pipeline (version bump → compile all four backends →
+sign and notarize both macOS apps, then sign, notarize and staple the two dmgs that carry them → package Windows and Linux → verify → draft the GitHub release),
 so a human or an agent can reproduce a release exactly. Publication is deliberately left as a
 separate, gated step.
 
@@ -38,20 +38,20 @@ with `origin/main` already at this version.
 | `bump <ver\|major\|minor\|patch>` | Bump the version in the 5 release files and refresh `Cargo.lock` |
 | `backends <ver>` | Compile release backends for all 4 targets (mac arm64, mac x64, windows-gnu, linux-gnu) |
 | `linux-backend <ver>` | Rebuild just the Linux backend from scratch (re-runnable) |
-| `mac-arm64 <ver>` | Package, sign, and **notarize** the Apple Silicon `.dmg` |
-| `mac-intel <ver>` | Package, sign, and **notarize** the Intel `.dmg` |
+| `mac-arm64 <ver>` | Package the Apple Silicon `.dmg` with its app signed and **notarized**, then sign, **notarize** and staple the `.dmg` itself (since v1.94.8) |
+| `mac-intel <ver>` | Package the Intel `.dmg` with its app signed and **notarized**, then sign, **notarize** and staple the `.dmg` itself (since v1.94.8) |
 | `windows <ver>` | Package the Windows `.zip` **and** the Squirrel `Biorouter-Setup-<ver>.exe` installer (the installer is what makes a Windows update in-place; the updater matches that exact filename) |
 | `linux <ver>` | Package the GUI `.deb` + `.rpm` — **run this last**, it leaves `node_modules` Linux-flavored |
 | `cli-linux <ver>` | Build the headless CLI-only `.deb` + `.rpm` (`biorouter` + `biorouterd`) |
 | `mac-manifest <ver>` | Generate `latest-mac.yml` for electron-updater (also run by `draft`) |
-| `verify <ver>` | Assert all 10 artifacts are present, both macOS apps are stapled and Gatekeeper-accepted, the Intel bundle is really x86_64, and `latest-mac.yml` (if generated) names both arch zips — then run `scripts/check-brand-consistency.sh`, `scripts/check-auth-helper-bundled.sh` against each built `.app`, and `scripts/smoke-test-release-artifacts.sh` |
+| `verify <ver>` | Assert all 10 artifacts are present, both macOS apps are stapled and Gatekeeper-accepted, both `.dmg` files are signed by the team `F3YYBXAFJ8` Developer ID with a stapled ticket and pass Gatekeeper's open-context assessment as a notarized Developer ID, the Intel bundle is really x86_64, and `latest-mac.yml` (if generated) names both arch zips, then run `scripts/check-brand-consistency.sh`, `scripts/check-auth-helper-bundled.sh` against each built `.app`, and `scripts/smoke-test-release-artifacts.sh` |
 | `draft <ver>` | Generate `latest-mac.yml`, assert all 11 release assets exist, and `gh release create --draft` with the notes |
 | `publish <ver>` | Re-run `verify`, require the release to already exist as a draft **and** a green `release-artifact-smoke.yml` run for this version, then `gh release edit --draft=false` |
 | `all <ver>` | Every build + verify phase, ending at the draft release — publication stays a separate step |
 
 A `verify` failure is not always about a missing artifact: it also fails on brand drift (a
 `productName` or logo mismatch caught by `check-brand-consistency.sh`), on a macOS app whose auth
-helper is not bundled, on an unstapled app, and on a failing release smoke test. The message names
+helper is not bundled, on an unstapled app, on a `.dmg` that is not signed, notarized and stapled, and on a failing release smoke test. The message names
 the failing check.
 
 The native Windows smoke workflow is a **hard gate between `draft` and `publish`**. `publish`

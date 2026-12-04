@@ -64,6 +64,7 @@ check-registry:
     node --test landing/scripts/check-catalog.test.mjs
     node landing/scripts/check-catalog.mjs
     node --test landing/scripts/credits.test.mjs
+    node --test landing/scripts/declarations.test.mjs
 
 # The set of private extensions is committed in three places at once: the
 # published landing/registry.json, the snapshot bundled in the desktop app, and
