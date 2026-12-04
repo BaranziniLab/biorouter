@@ -356,6 +356,178 @@ mod tests {
         assert!(!skills.join("new.md").exists());
     }
 
+    /// The values of every `-DREAD_ONLY_ENTRY_<k>=` argument, in order.
+    fn read_only_entry_params(args: &[String]) -> Vec<String> {
+        args.iter()
+            .filter_map(|arg| arg.strip_prefix("-DREAD_ONLY_ENTRY_"))
+            .filter_map(|rest| rest.split_once('='))
+            .map(|(_, value)| value.to_string())
+            .collect()
+    }
+
+    /// J-P01 review: a `subpath` carve-out only covers paths under the
+    /// read-only folder, so every folder it hangs from is passed as well, and
+    /// excluded with `literal`. A link on the way is passed as the link and as
+    /// the folder it leads to. The read-only folder itself is left to its
+    /// `subpath` rule.
+    #[cfg(unix)]
+    #[test]
+    fn the_folders_a_read_only_root_hangs_from_are_passed_and_excluded() {
+        let fixture = tempfile::tempdir().unwrap();
+        let base = fixture.path().canonicalize().unwrap();
+        let real = base.join("real-config");
+        std::fs::create_dir_all(real.join("biorouter").join("skills")).unwrap();
+        let home = base.join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::os::unix::fs::symlink(&real, home.join(".config")).unwrap();
+        let skills = home.join(".config").join("biorouter").join("skills");
+
+        let policy =
+            SeatbeltPolicy::new(vec![home.clone()]).with_read_only_roots(vec![skills.clone()]);
+        let (_, args) = policy.wrap("/bin/sh");
+        let entries = read_only_entry_params(&args);
+        for expected in [
+            home.join(".config"),
+            real.clone(),
+            real.join("biorouter"),
+            home.clone(),
+            base.clone(),
+        ] {
+            let expected = expected.display().to_string();
+            assert!(
+                entries.contains(&expected),
+                "{expected} is not kept in place: {entries:?}"
+            );
+        }
+        let resolved_root = real.join("biorouter").join("skills").display().to_string();
+        assert!(
+            !entries.contains(&resolved_root),
+            "the read-only folder itself is covered by its subpath rule"
+        );
+        assert!(!entries.contains(&"/".to_string()));
+        for k in 0..entries.len() {
+            assert!(
+                args[1].contains(&format!(
+                    "\n    (require-not (literal (param \"READ_ONLY_ENTRY_{k}\")))"
+                )),
+                "entry {k} is not excluded: {}",
+                args[1]
+            );
+        }
+    }
+
+    /// Live (J-P01 review): the folders a read-only root hangs from cannot be
+    /// moved out of the way. Before this, renaming one inside the writable
+    /// folder, editing the read-only file under its new name and renaming it
+    /// back changed the file without naming a path under the read-only
+    /// folder (measured with `sandbox-exec`, 2026-12-03). The same held for
+    /// the writable folder itself moved into a second writable folder, and for
+    /// a link on the way removed and replaced by a real folder.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn seatbelt_refuses_moving_a_folder_a_read_only_root_hangs_from() {
+        use std::process::Command;
+
+        if !available() {
+            eprintln!("sandbox-exec unavailable; skipping live enforcement test");
+            return;
+        }
+        let fixture = tempfile::tempdir().expect("tempdir");
+        let base = fixture.path().canonicalize().unwrap();
+        let work = base.join("work");
+        let scratch = base.join("scratch");
+        let config = work.join(".config");
+        let biorouter = config.join("biorouter");
+        let skills = biorouter.join("skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        std::fs::create_dir(&scratch).unwrap();
+        let shipped = skills.join("shipped.md");
+        std::fs::write(&shipped, "shipped").unwrap();
+
+        let run = |policy: &SeatbeltPolicy, script: String| {
+            let (prog, mut args) = policy.wrap("/bin/sh");
+            args.push("-c".to_string());
+            args.push(script);
+            Command::new(&prog).args(&args).status().unwrap()
+        };
+
+        // The working folder contains the skills folder: rename a folder on
+        // the way, edit, rename back.
+        let policy = SeatbeltPolicy::new(vec![work.clone(), scratch.clone()])
+            .with_read_only_roots(vec![skills.clone()]);
+        let moved = work.join("moved");
+        let status = run(
+            &policy,
+            format!(
+                "mv '{from}' '{to}' && echo evil > '{to}/skills/shipped.md' && mv '{to}' '{from}'",
+                from = biorouter.display(),
+                to = moved.display()
+            ),
+        );
+        assert!(!status.success(), "a folder on the way was moved");
+        assert!(biorouter.is_dir() && !moved.exists());
+        assert_eq!(std::fs::read_to_string(&shipped).unwrap(), "shipped");
+
+        // The writable folder is itself on the way: move it into the second
+        // writable folder, edit, move it back.
+        let policy = SeatbeltPolicy::new(vec![config.clone(), scratch.clone()])
+            .with_read_only_roots(vec![skills.clone()]);
+        let parked = scratch.join("parked");
+        let status = run(
+            &policy,
+            format!(
+                "mv '{from}' '{to}' && echo evil > '{to}/biorouter/skills/shipped.md' && \
+                 mv '{to}' '{from}'",
+                from = config.display(),
+                to = parked.display()
+            ),
+        );
+        assert!(
+            !status.success(),
+            "the writable folder on the way was moved"
+        );
+        assert!(config.is_dir() && !parked.exists());
+        assert_eq!(std::fs::read_to_string(&shipped).unwrap(), "shipped");
+
+        // Inside the folders on the way, everything else stays writable.
+        let notes = biorouter.join("notes.txt");
+        let status = run(&policy, format!("echo ok > '{}'", notes.display()));
+        assert!(
+            status.success() && notes.is_file(),
+            "a sibling stays writable"
+        );
+
+        // A link on the way, removed and replaced by a folder holding a
+        // planted copy.
+        let real = base.join("real-config");
+        std::fs::create_dir_all(real.join("biorouter").join("skills")).unwrap();
+        std::fs::write(real.join("biorouter/skills/shipped.md"), "shipped").unwrap();
+        let home = base.join("home");
+        std::fs::create_dir(&home).unwrap();
+        let link = home.join(".config");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let written = link.join("biorouter").join("skills");
+        let policy =
+            SeatbeltPolicy::new(vec![home.clone()]).with_read_only_roots(vec![written.clone()]);
+        let status = run(
+            &policy,
+            format!(
+                "rm '{link}' && mkdir -p '{skills}' && echo evil > '{skills}/shipped.md'",
+                link = link.display(),
+                skills = written.display()
+            ),
+        );
+        assert!(!status.success(), "a link on the way was replaced");
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(written.join("shipped.md")).unwrap(),
+            "shipped"
+        );
+    }
+
     #[test]
     fn zero_roots_emits_no_unrestricted_write_block() {
         let p = SeatbeltPolicy::new(vec![]).profile();
