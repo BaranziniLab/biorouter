@@ -966,6 +966,22 @@ pub trait Provider: Send + Sync {
         self.uses_tool_bridge()
     }
 
+    /// Whether this **instance** sends messages to a server that renders the
+    /// model's chat template into one string and tokenises that string, so a
+    /// special-token spelling inside message text (a tool result, an email)
+    /// can come out as the control token itself.
+    ///
+    /// A hosted API that receives each message as a JSON string tokenises the
+    /// text as text, and answers false: the trait default. A provider whose
+    /// server renders the template itself answers true wherever that server
+    /// runs, and a wrapper answers for what it wraps, so a wrapper that kept
+    /// the default around such a provider would be a fail-open.
+    /// `guardrails::special_tokens::SpecialTokenPolicy::for_provider` reads
+    /// this and nothing else; the guardrail names no provider.
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        false
+    }
+
     // Internal implementation of complete, used by complete_fast and complete
     // Providers should override this to implement their actual completion logic
     async fn complete_with_model(

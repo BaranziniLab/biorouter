@@ -3006,6 +3006,15 @@ impl Provider for OllamaProvider {
         crate::providers::self_hosted_affiliation(&self.resolved_base_url)
     }
 
+    /// The server renders the model's chat template into one string and
+    /// tokenises it, so a special-token spelling in message text can become
+    /// the control token itself. True on every host, loopback or not, for a
+    /// cloud model it forwards, and for a custom provider on this engine
+    /// whatever it is named, unlike the tier and the affiliation above.
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        true
+    }
+
     /// The origin Biorouter Copilot's consent card names as where screenshots
     /// go. For a cloud model that is ollama.com, not the loopback server that
     /// relays to it: the card used to say `http://localhost:11434` — "this

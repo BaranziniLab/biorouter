@@ -30,8 +30,9 @@
 //! ## Matching agrees with what the framer emits
 //!
 //! `neutralize_frame_close` rewrites any `</tool-output` inside a body to
-//! `&lt;/tool-output`, ASCII-case-insensitively, so a body cannot hold the
-//! close token in any case. Two consequences the scanner below depends on:
+//! `&lt;/tool-output`, in any case and in every look-alike spelling a model
+//! would read as the token, so a body cannot hold the close token. Two
+//! consequences the scanner below depends on:
 //!
 //! 1. The first `</tool-output>` after an opening tag is the one the framer
 //!    wrote. Stopping at it cannot run past the true close, which a greedy

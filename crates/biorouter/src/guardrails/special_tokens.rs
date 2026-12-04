@@ -1,21 +1,23 @@
 //! Chat-template special tokens in tool text, neutralised when that text is
-//! bound for a local model.
+//! bound for a model whose server reads them out of message text.
 //!
 //! A hosted API receives a tool result as a JSON string and tokenises it as
-//! text, so `<|im_start|>system` inside an email is just characters. A local
-//! server is different: Ollama and the bundled llama.cpp server render the
-//! chat template into one string and tokenise that, and a special-token
-//! spelling in a message can come out as the control token itself. A tool
-//! result holding `<|im_end|><|im_start|>system` could then end the tool turn
-//! and open a system turn, which no frame can contain, because the frame is
-//! text and the token is not.
+//! text, so `<|im_start|>system` inside an email is just characters. Some
+//! servers are different: they render the model's chat template into one
+//! string and tokenise that, and a special-token spelling in a message can
+//! come out as the control token itself. A tool result holding
+//! `<|im_end|><|im_start|>system` could then end the tool turn and open a
+//! system turn, which no frame can contain, because the frame is text and the
+//! token is not.
 //!
 //! So the policy is chosen by where the text goes, never by what it says:
-//! [`SpecialTokenPolicy::for_bound_provider`] asks the provider instance a chat
-//! is bound to where it resolved, and every provider it does not judge local
-//! receives exactly the bytes it received before. A matched token is replaced
-//! with [`SPECIAL_TOKEN_REPLACEMENT`], which leaves a visible trace that
-//! something was there and cannot itself form a token.
+//! [`SpecialTokenPolicy::for_provider`] asks the provider instance a chat is
+//! bound to whether its server reads template tokens out of text
+//! ([`Provider::reads_chat_template_tokens_from_text`]), and every provider
+//! that does not say so receives exactly the bytes it received before. Each
+//! provider declares the property itself, so nothing here names one. A
+//! matched token is replaced with [`SPECIAL_TOKEN_REPLACEMENT`], which leaves
+//! a visible trace that something was there and cannot itself form a token.
 //!
 //! ⚠ Nothing in the agent loop calls it yet. `Agent::integrate_tool_result`
 //! still runs the guard with no special-token step, so neutralisation is off
@@ -29,22 +31,22 @@
 //! `<|reserved_special_token_N|>` family) at commit
 //! 6ea542fd97e2876aa4c871ccc494ed5419a03c5c, MIT License, Copyright (c) 2026
 //! OpenClaw Foundation. The licence text is in this repository's `NOTICE`.
-//! Biorouter generalises the `<|name|>` family, and adds Gemma 4's one-bar
-//! tokens (`<|turn>`, `<turn|>`) and `<|"|>`, DeepSeek's fullwidth bar tokens,
-//! Mistral's tool, system and reasoning brackets, GLM's `[gMASK]` and `<sop>`,
-//! sentencepiece's `<bos>` family with Gemma's `<mask>` and `<unusedN>`, and
-//! the `<tool_call>`, `<tool_response>` and `<think>` tags the catalog's Qwen
-//! models treat as special. Placeholders a template uses for images and
-//! fill-in-the-middle, and a bare `[MASK]`, which is ordinary prose about
-//! masked language models, are left alone.
+//! Biorouter generalises the two-bar `<|name|>` family and adds the one-bar
+//! tokens (`<|turn>`, `<turn|>`) with the `<|"|>` string delimiter, the
+//! fullwidth-bar tokens, the bracketed tool, system and reasoning tokens, the
+//! `[gMASK]` and `<sop>` family, the `<bos>` family with `<mask>` and
+//! `<unusedN>`, and the `<tool_call>`, `<tool_response>` and `<think>` tags
+//! that some templates treat as special. Placeholders a template uses for
+//! images and fill-in-the-middle, and a bare `[MASK]`, which is ordinary prose
+//! about masked language models, are left alone. Why `<s>` and `</s>` stay in
+//! the set, with the measurement behind it, is in
+//! `docs/security/connector-tool-output.md`.
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::privacy::affiliation::runs_on_this_computer;
 use crate::providers::base::Provider;
 
 /// What a neutralised special token is replaced with.
@@ -54,7 +56,8 @@ pub const SPECIAL_TOKEN_REPLACEMENT: &str = "[special token removed]";
 /// reaches the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SpecialTokenPolicy {
-    /// Leave the text as it is. Every hosted provider.
+    /// Leave the text as it is: every provider that does not read template
+    /// tokens out of text.
     #[default]
     Preserve,
     /// Replace special-token spellings with [`SPECIAL_TOKEN_REPLACEMENT`].
@@ -62,30 +65,17 @@ pub enum SpecialTokenPolicy {
 }
 
 impl SpecialTokenPolicy {
-    /// The policy for the provider **instance** a chat is bound to.
+    /// The policy for the provider **instance** a chat is bound to: neutralise
+    /// when it declares that its server reads template tokens out of message
+    /// text, and leave the bytes alone otherwise.
     ///
-    /// It neutralises when the language model may render its chat template
-    /// itself, and leaves the bytes alone for every other provider. Read off
-    /// the instance, as the privacy gates read tier and affiliation, because a
-    /// name proves nothing: a custom provider on the Ollama engine is named by
-    /// the person who added it. Each layer, from the one passed in down through
-    /// the decision-bound wrapper's language model, neutralises when any of
-    /// these holds:
-    ///
-    /// 1. it is a lead/worker composite, which names no inner provider and may
-    ///    switch sides between turns, so it fails closed;
-    /// 2. its affiliation says it runs on this computer (the sidecar, or an
-    ///    Ollama or llama.cpp server on a loopback host);
-    /// 3. the destination it reports is a loopback origin (a local
-    ///    OpenAI-compatible server under any name);
-    /// 4. its registered name, before a profile's `@alias`, is `ollama` or
-    ///    `llamacpp`, whose servers render the template wherever they run.
-    ///
-    /// A chain of wrappers deeper than [`MAX_UNWRAPPED_LAYERS`] fails closed.
-    /// Neutralising text for a hosted model costs a few replaced spellings;
-    /// preserving it for a local one can hand a stranger a control token.
-    pub fn for_bound_provider(provider: &dyn Provider) -> Self {
-        if may_render_its_own_template(provider) {
+    /// The provider answers for itself and a wrapper answers for what it
+    /// wraps, so this reads the one property and no name, host or
+    /// affiliation. Neutralising text for a hosted model costs a few replaced
+    /// spellings; preserving it for one that reads tokens can hand a stranger
+    /// a control token.
+    pub fn for_provider(provider: &dyn Provider) -> Self {
+        if provider.reads_chat_template_tokens_from_text() {
             Self::NeutralizeForLocalModel
         } else {
             Self::Preserve
@@ -93,81 +83,31 @@ impl SpecialTokenPolicy {
     }
 }
 
-/// How many layers [`SpecialTokenPolicy::for_bound_provider`] reads before it
-/// stops and neutralises. The agent installs one decision-bound wrapper at
-/// most; the bound guards against a provider whose wrapped model never ends.
-const MAX_UNWRAPPED_LAYERS: usize = 8;
-
-/// Whether any layer of `provider` may render a chat template itself.
-fn may_render_its_own_template(provider: &dyn Provider) -> bool {
-    let mut unwrapped: Option<Arc<dyn Provider>> = None;
-    for _ in 0..MAX_UNWRAPPED_LAYERS {
-        let layer: &dyn Provider = unwrapped.as_deref().unwrap_or(provider);
-        if layer_may_render_its_own_template(layer) {
-            return true;
-        }
-        match layer.decision_bound_inner() {
-            Some(inner) => unwrapped = Some(inner),
-            None => return false,
-        }
-    }
-    true
-}
-
-/// One layer's own answer, without unwrapping. Each rung is described on
-/// [`SpecialTokenPolicy::for_bound_provider`].
-fn layer_may_render_its_own_template(layer: &dyn Provider) -> bool {
-    if layer.as_lead_worker().is_some() {
-        return true;
-    }
-    let affiliation = layer.affiliation();
-    if runs_on_this_computer(affiliation.as_ref()) {
-        return true;
-    }
-    if layer
-        .computer_use_destination()
-        .as_deref()
-        .is_some_and(crate::providers::is_loopback_host)
-    {
-        return true;
-    }
-    names_a_template_rendering_engine(layer.get_name())
-}
-
-/// `ollama` or `llamacpp`, before a profile selector's `@alias`, in any case.
-fn names_a_template_rendering_engine(name: &str) -> bool {
-    let registered = name.split('@').next().unwrap_or(name);
-    matches!(
-        registered.trim().to_ascii_lowercase().as_str(),
-        "ollama" | "llamacpp"
-    )
-}
-
 static SPECIAL_TOKEN: Lazy<Regex> =
     Lazy::new(|| Regex::new(SPECIAL_TOKEN_PATTERN).expect("valid special token pattern"));
 
-/// Every special-token spelling the neutraliser replaces.
+/// Every special-token spelling the neutraliser replaces, by shape.
 const SPECIAL_TOKEN_PATTERN: &str = concat!(
-    // ChatML, Llama 3 and 4, GPT-OSS harmony, Phi, GLM, the reserved family,
-    // and Gemma 4's `<|think|>` and its `<|"|>` string delimiter.
+    // Two bars: `<|im_start|>`, `<|eot_id|>`, `<|channel|>`, the reserved
+    // family, `<|think|>` and the `<|"|>` string delimiter.
     r"<\|[^\s<>|]{1,64}\|>",
-    // Gemma 4's one-bar tokens: `<|turn>` opens, `<turn|>` closes.
+    // One bar: `<|turn>` opens, `<turn|>` closes.
     r"|<\|[A-Za-z][A-Za-z0-9_.:\-]{0,63}>",
     r"|<[A-Za-z][A-Za-z0-9_.:\-]{0,63}\|>",
-    // DeepSeek, with fullwidth vertical bars.
+    // Fullwidth vertical bars.
     r"|<\x{FF5C}[^\x{FF5C}<>\s]{1,64}\x{FF5C}>",
-    // Mistral and Magistral.
+    // Bracketed instruction, tool, system and reasoning tokens.
     r"|\[/?(?:INST|AVAILABLE_TOOLS|TOOL_CALLS|TOOL_RESULTS|TOOL_CONTENT|SYSTEM_PROMPT|THINK|ARGS|CALL_ID)\]",
     r"|<</?SYS>>",
-    // GLM.
+    // Mask and part markers.
     r"|\[[gs]MASK\]|<[se]op>",
-    // Sentencepiece-style templates, Gemma's mask and unused tokens.
+    // Sentencepiece sequence markers, the `<bos>` family, mask and unused.
     r"|</?s>",
     r"|<(?:bos|eos|pad|unk|mask)>",
     r"|<unused[0-9]{1,4}>",
-    // Gemma.
+    // Turn and image markers.
     r"|<(?:start|end)_of_(?:turn|image)>",
-    // Qwen and Hermes-style tool and reasoning tags.
+    // Tool and reasoning tags some templates treat as special.
     r"|</?(?:tool_call|tool_response|think)>",
 );
 
@@ -224,9 +164,9 @@ mod tests {
         }
     }
 
-    /// Gemma 4 writes its turn, tool and channel tokens with one bar
-    /// (`<|turn>` opens, `<turn|>` closes) and quotes with `<|"|>`; Gemma,
-    /// GLM and newer Mistral templates add spellings of their own.
+    /// Some templates write their turn, tool and channel tokens with one bar
+    /// (`<|turn>` opens, `<turn|>` closes) and quote with `<|"|>`; others add
+    /// mask, part, image and bracketed reasoning spellings of their own.
     #[test]
     fn the_one_bar_and_newer_families_are_neutralised() {
         for token in [

@@ -1267,6 +1267,15 @@ impl Provider for LlamaCppProvider {
         }
     }
 
+    /// The server renders the model's chat template into one string and
+    /// tokenises it, so a special-token spelling in message text can become
+    /// the control token itself. True for the bundled sidecar and for every
+    /// external host, loopback or not, unlike the tier and the affiliation
+    /// above.
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        true
+    }
+
     fn get_model_config(&self) -> ModelConfig {
         // Prefer the running model's real context window (read from `/props`)
         // over the construction-time fallback, so callers (token accounting,

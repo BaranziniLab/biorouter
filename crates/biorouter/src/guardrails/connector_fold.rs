@@ -1,22 +1,22 @@
-//! Find a spoofed frame close token, however it is spelled, inside an account
-//! connector's text.
+//! Find a spoofed frame close token, however it is spelled, inside the text a
+//! frame holds.
 //!
-//! The generic framer ([`super::tool_output`]) neutralises the ASCII spelling
-//! of `</tool-output`, case-insensitively. That closes the byte-exact bypass,
-//! but a model does not read bytes. The same token written with fullwidth
-//! forms (`U+FF1C`, `U+FF54`), with a Cyrillic `o` (`U+043E`), with a zero
-//! width space after the `<`, or as `U+2039 /TOOL_OUTPUT U+203A` all read as
-//! the close of the region the model was told to distrust. An account
-//! connector returns text a stranger wrote (an email, a calendar invitation, a
-//! shared document), so its frame gets the wider match. Everything after such
-//! a token would otherwise sit, to the model's eye, outside the frame.
+//! An ASCII-only match of `</tool-output`, case-insensitively, closes the
+//! byte-exact bypass, but a model does not read bytes. The same token written
+//! with fullwidth forms (`U+FF1C`, `U+FF54`), with a Cyrillic `o` (`U+043E`),
+//! with a zero width space after the `<`, or as `U+2039 /TOOL_OUTPUT U+203A`
+//! all read as the close of the region the model was told to distrust. Any
+//! tool may return text a stranger wrote (an email, a web page, a shared
+//! document), so every frame ([`super::tool_output`]) uses this wider match.
+//! Everything after such a token would otherwise sit, to the model's eye,
+//! outside the frame.
 //!
 //! The match folds each character to the ASCII character it stands in for,
 //! drops the characters a reader cannot see, and then looks for `<`, optional
 //! whitespace, `/`, optional whitespace, `tool`, any run of `-`, `_` or
-//! whitespace, and `output`. The span it finds is rewritten to the same
-//! `&lt;/tool-output` the generic framer writes, so an ASCII close token comes
-//! out byte for byte as it does there, and the display unframer
+//! whitespace, and `output`. The span it finds is rewritten to
+//! `&lt;/tool-output`, so an ASCII close token comes out byte for byte as the
+//! ASCII-only match wrote it, and the display unframer
 //! ([`super::tool_output_display`]) reads both the same way.
 //!
 //! Folding is used only to locate a token. Nothing outside a matched span is
@@ -38,11 +38,11 @@ use std::borrow::Cow;
 
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
-/// What a spoofed close token is rewritten to: the generic framer's spelling.
+/// What a spoofed close token is rewritten to: the ASCII-only spelling.
 const NEUTRALIZED_CLOSE: &str = "&lt;/tool-output";
 
 /// Angle-bracket look-alikes, from OpenClaw's `MARKER_CHAR_FOLDS`.
-const OPENCLAW_ANGLE_FOLDS: &[(char, char)] = &[
+const ANGLE_BRACKET_LOOKALIKES: &[(char, char)] = &[
     ('\u{FF1C}', '<'), // fullwidth <
     ('\u{FF1E}', '>'), // fullwidth >
     ('\u{2329}', '<'), // left-pointing angle bracket
@@ -75,7 +75,7 @@ const OPENCLAW_ANGLE_FOLDS: &[(char, char)] = &[
 
 /// Characters OpenClaw's table drops: zero width space, zero width non-joiner,
 /// zero width joiner, word joiner, zero width no-break space, soft hyphen.
-const OPENCLAW_DROPPED: &[char] = &[
+const DROPPED_INVISIBLES: &[char] = &[
     '\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{00AD}',
 ];
 
@@ -126,10 +126,10 @@ pub fn fold_marker_char(c: char) -> Option<char> {
     if c.is_ascii() {
         return Some(c);
     }
-    if OPENCLAW_DROPPED.contains(&c) {
+    if DROPPED_INVISIBLES.contains(&c) {
         return None;
     }
-    if let Some(&(_, to)) = OPENCLAW_ANGLE_FOLDS.iter().find(|(from, _)| *from == c) {
+    if let Some(&(_, to)) = ANGLE_BRACKET_LOOKALIKES.iter().find(|(from, _)| *from == c) {
         return Some(to);
     }
     let code = u32::from(c);
@@ -240,8 +240,8 @@ pub fn contains_frame_close(text: &str) -> bool {
 
 /// Rewrite every frame close token in `text`, in any spelling this module
 /// folds, to `&lt;/tool-output`. Text with none comes back borrowed and
-/// unchanged; an ASCII token is rewritten exactly as the generic framer
-/// rewrites it.
+/// unchanged; an ASCII token is rewritten exactly as the ASCII-only match
+/// rewrote it.
 pub fn neutralize_spoofed_frame_close(text: &str) -> Cow<'_, str> {
     if !might_hold_a_close(text) {
         return Cow::Borrowed(text);

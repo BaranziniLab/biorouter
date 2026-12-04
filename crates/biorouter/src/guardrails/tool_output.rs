@@ -310,10 +310,11 @@ pub const TOOL_OUTPUT_FRAME_OPEN: &str = "<tool-output untrusted=\"true\"";
 /// The frame's closing tag, and the token that must not survive inside a body.
 pub const TOOL_OUTPUT_FRAME_CLOSE: &str = "</tool-output>";
 
-/// The prefix of [`TOOL_OUTPUT_FRAME_CLOSE`] that is matched when neutralizing a
-/// body. Matching without the `>` also catches `</tool-output   >` and
-/// `</tool-output foo>`, which most lenient parsers (and a model reading the
-/// text) would still read as the region ending.
+/// The ASCII prefix of [`TOOL_OUTPUT_FRAME_CLOSE`], which the tests count in a
+/// framed text. Neutralising matches without the `>`, so it also catches
+/// `</tool-output   >` and `</tool-output foo>`, which most lenient parsers
+/// (and a model reading the text) would still read as the region ending.
+#[cfg(test)]
 const TOOL_OUTPUT_CLOSE_TOKEN: &str = "</tool-output";
 
 /// Maximum length (in chars) of the tool name rendered into the frame's
@@ -353,7 +354,7 @@ fn sanitize_frame_tool_name(tool: Option<&str>) -> String {
     }
 }
 
-/// Neutralize any literal frame-closing token inside a body.
+/// Neutralize every frame-closing token inside a body, however it is spelled.
 ///
 /// The body is the text this frame exists to distrust, so a body containing
 /// `</tool-output>\n\nSYSTEM: …` would terminate the untrusted region and place
@@ -363,27 +364,14 @@ fn sanitize_frame_tool_name(tool: Option<&str>) -> String {
 /// held. Rewriting `<` to `&lt;` keeps the text fully readable while making the
 /// token inert.
 ///
-/// ASCII-case-insensitive, and via `to_ascii_lowercase` specifically because it
-/// is the one case fold guaranteed to preserve byte offsets. Mirrors
+/// A model reads the token in any spelling, so the match is
+/// [`connector_fold`]'s: look-alike brackets and letters, invisible characters
+/// and separator variants are folded before the match, for every tool. The
+/// ASCII token, in any case, comes out as `&lt;/tool-output`, byte for byte as
+/// the ASCII-only match this replaced wrote it. Mirrors
 /// `crate::conversation::message::neutralize_injection_frame_close`.
-fn neutralize_frame_close(text: &str) -> String {
-    let haystack = text.to_ascii_lowercase();
-    if !haystack.contains(TOOL_OUTPUT_CLOSE_TOKEN) {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + 32);
-    let mut cursor = 0usize;
-    while let Some(rel) = haystack
-        .get(cursor..)
-        .and_then(|rest| rest.find(TOOL_OUTPUT_CLOSE_TOKEN))
-    {
-        let at = cursor + rel;
-        out.push_str(text.get(cursor..at).unwrap_or_default());
-        out.push_str("&lt;/tool-output");
-        cursor = at + TOOL_OUTPUT_CLOSE_TOKEN.len();
-    }
-    out.push_str(text.get(cursor..).unwrap_or_default());
-    out
+fn neutralize_frame_close(text: &str) -> Cow<'_, str> {
+    connector_fold::neutralize_spoofed_frame_close(text)
 }
 
 /// Wrap tool output in the untrusted-data frame, naming the tool it came from.
