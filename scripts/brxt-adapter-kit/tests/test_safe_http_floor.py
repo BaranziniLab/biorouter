@@ -11,8 +11,9 @@
 * A route may name the query parameters it accepts.
 * Every redirect hop is held to the rules of the first request.
 * Requests to one target are paced, and one short Retry-After is honoured on a read.
-* Downloads carry no credential, reach only a declared host and port, and are
-  written by a safe file writer.
+* Downloads carry no credential, reach only a declared host and port, need a
+  tool registered as a change, and are written by a safe file writer inside the
+  one folder the target's setting names.
 * The runtime honours no test hook: what a test needs it passes in, or patches
   from the testing half, which no bundle carries.
 """
@@ -441,20 +442,30 @@ class Downloads(EchoTestCase):
     def setUp(self):
         super().setUp()
         self.dest = Path(tempfile.mkdtemp(prefix="brxt-dl-", dir=self.workdir))
+        self.outside = Path(tempfile.mkdtemp(prefix="brxt-outside-", dir=self.workdir))
 
-    def http(self, *hosts):
+    def http(self, *hosts, folder=None):
         # Server c is the download host; a, on the same address, is another port.
+        # DL_FOLDER is the setting that names the one folder downloads go into.
         target = Target(
             name="files",
             base_url=self.origin("a") + "/api",
             credential=Credential(env="A_TOKEN", scheme="bearer"),
             download_hosts=hosts or (f"127.0.0.1:{self.fleet['c'].port}",),
+            download_folder_env="DL_FOLDER",
         )
-        return self.client([target])
+        env = dict(SECRETS)
+        if folder is not False:
+            env["DL_FOLDER"] = str(self.dest if folder is None else folder)
+        return self.client([target], env=env)
+
+    def assertNothingWritten(self):
+        self.assertEqual(list(self.dest.iterdir()), [])
+        self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_a_download_carries_no_credential_and_is_written_safely(self):
         url = f"{self.origin('c')}/files/report.csv?__bytes=100&sig=abc123"
-        saved = self.http().download("files", url, self.dest)
+        saved = self.http().download("files", url)
         path = Path(saved["path"])
         self.assertEqual(path.parent, self.dest)
         self.assertEqual(saved["name"], "report.csv")
@@ -471,67 +482,153 @@ class Downloads(EchoTestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS quarantine attribute")
     def test_a_download_is_quarantined_on_macos(self):
-        saved = self.http().download("files", f"{self.origin('c')}/x.bin?__bytes=10", self.dest)
+        saved = self.http().download("files", f"{self.origin('c')}/x.bin?__bytes=10")
         self.assertTrue(saved["quarantined"])
         found = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", saved["path"]], capture_output=True, text=True)
         self.assertEqual(found.returncode, 0, found.stderr)
 
     def test_a_host_that_is_not_declared_is_refused(self):
-        self.assertRefused(self.http().download, "files", f"https://localhost:{self.fleet['b'].port}/x.csv", self.dest)
-        self.assertRefused(self.http().download, "files", f"http://127.0.0.1:{self.fleet['c'].port}/x.csv", self.dest)
-        self.assertRefused(self.http().download, "files", f"https://u:p@127.0.0.1:{self.fleet['c'].port}/x.csv", self.dest)
+        self.assertRefused(self.http().download, "files", f"https://localhost:{self.fleet['b'].port}/x.csv")
+        self.assertRefused(self.http().download, "files", f"http://127.0.0.1:{self.fleet['c'].port}/x.csv")
+        self.assertRefused(self.http().download, "files", f"https://u:p@127.0.0.1:{self.fleet['c'].port}/x.csv")
         self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_a_redirect_off_the_declared_hosts_is_not_followed(self):
         location = f"https://localhost:{self.fleet['b'].port}/x.csv"
         query = urllib.parse.urlencode({"__redirect_to": location, "__redirect_code": "302"})
         with self.assertRaises(RequestRefused):
-            self.http().download("files", f"{self.origin('c')}/x.csv?{query}", self.dest)
+            self.http().download("files", f"{self.origin('c')}/x.csv?{query}")
         self.assertEqual([r.server for r in self.sent()], ["c"])
         self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_a_plain_host_entry_admits_the_https_port_only(self):
         # "127.0.0.1" means port 443; server c listens elsewhere, so nothing is sent.
-        error = self.assertRefused(self.http("127.0.0.1").download, "files", f"{self.origin('c')}/x.csv?__bytes=10", self.dest)
+        error = self.assertRefused(self.http("127.0.0.1").download, "files", f"{self.origin('c')}/x.csv?__bytes=10")
         self.assertIn(f"127.0.0.1:{self.fleet['c'].port}", str(error))
         self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_a_host_and_port_entry_admits_that_port_only(self):
-        self.assertRefused(self.http().download, "files", f"{self.origin('a')}/x.csv?__bytes=10", self.dest)
+        self.assertRefused(self.http().download, "files", f"{self.origin('a')}/x.csv?__bytes=10")
         self.assertEqual(list(self.dest.iterdir()), [])
-        saved = self.http().download("files", f"{self.origin('c')}/x.csv?__bytes=10", self.dest)
+        saved = self.http().download("files", f"{self.origin('c')}/x.csv?__bytes=10")
         self.assertEqual(saved["bytes"], 10)
 
     def test_a_redirect_to_another_port_of_the_same_host_is_not_followed(self):
         query = urllib.parse.urlencode({"__redirect_to": f"{self.origin('a')}/x.csv", "__redirect_code": "302"})
         with self.assertRaises(RequestRefused):
-            self.http().download("files", f"{self.origin('c')}/x.csv?{query}", self.dest)
+            self.http().download("files", f"{self.origin('c')}/x.csv?{query}")
         self.assertEqual([r.server for r in self.sent()], ["c"])
         self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_a_download_over_its_cap_leaves_no_file(self):
         with self.assertRaises(safe_http.KitError):
-            self.http().download("files", f"{self.origin('c')}/big.bin?__bytes=5000", self.dest, max_bytes=1000)
+            self.http().download("files", f"{self.origin('c')}/big.bin?__bytes=5000", max_bytes=1000)
         self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_an_existing_file_or_link_is_never_overwritten_or_followed(self):
         (self.dest / "report.csv").write_text("mine", encoding="utf-8")
-        outside = Path(tempfile.mkdtemp(prefix="brxt-outside-", dir=self.workdir)) / "victim.txt"
+        outside = self.outside / "victim.txt"
         outside.write_text("keep", encoding="utf-8")
         if os.name == "posix":
             os.symlink(outside, self.dest / "report (1).csv")
-        saved = self.http().download("files", f"{self.origin('c')}/report.csv?__bytes=10", self.dest)
+        saved = self.http().download("files", f"{self.origin('c')}/report.csv?__bytes=10")
         self.assertEqual((self.dest / "report.csv").read_text(encoding="utf-8"), "mine")
         self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
         self.assertNotIn(saved["name"], {"report.csv", "report (1).csv"} if os.name == "posix" else {"report.csv"})
 
     @unittest.skipUnless(os.name == "posix", "symbolic links")
-    def test_a_destination_that_is_a_link_is_refused(self):
+    def test_a_declared_folder_that_is_a_link_is_refused(self):
         link = Path(self.workdir) / f"link-{time.monotonic_ns()}"
         os.symlink(self.dest, link)
-        with self.assertRaises(safe_http.KitError):
-            self.http().download("files", f"{self.origin('c')}/x.csv?__bytes=10", link)
-        self.assertEqual(list(self.dest.iterdir()), [])
+        self.assertRefused(self.http(folder=link).download, "files", f"{self.origin('c')}/x.csv?__bytes=10")
+        self.assertNothingWritten()
+
+    def test_a_download_needs_a_tool_registered_as_a_change(self):
+        # Saving a file is a change, so a tool registered as a read
+        # (writes=False) cannot download, and nothing is fetched or written.
+        url = f"{self.origin('c')}/x.csv?__bytes=10"
+        with safe_http._tool_scope("read", "files_lookup"):
+            error = self.assertRefused(self.http().download, "files", url)
+        self.assertIn("files_lookup", str(error))
+        self.assertIn("registered as a read", str(error))
+        self.assertNothingWritten()
+        with safe_http._tool_scope("write", "files_fetch"):
+            saved = self.http().download("files", url)
+        self.assertEqual(Path(saved["path"]).parent, self.dest)
+
+    def test_a_download_is_saved_inside_the_declared_folder(self):
+        saved = self.http().download("files", f"{self.origin('c')}/report.csv?__bytes=10", "reports/2026")
+        path = Path(saved["path"])
+        self.assertEqual(path.parent, self.dest / "reports" / "2026")
+        self.assertEqual(saved["bytes"], 10)
+        self.assertEqual(saved["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_a_folder_outside_the_declared_folder_is_refused(self):
+        url = f"{self.origin('c')}/x.csv?__bytes=10"
+        for folder in (
+            str(self.outside), "/", "../" + self.outside.name, "a/../..", "a/../b", "..", ".", "./a", "a/./b",
+            "a//b", "a/", "/a", "a\\b", "..\\x", "C:/x", "C:x", "a\x00b", "a\nb", " ", "a/ ", ".hidden/x",
+        ):
+            with self.subTest(folder=folder):
+                error = self.assertRefused(self.http().download, "files", url, folder)
+                self.assertIn("files", str(error))
+                self.assertNothingWritten()
+
+    def test_a_folder_that_is_not_text_is_refused(self):
+        for folder in (None, 3, b"reports", ["reports"]):
+            with self.subTest(folder=folder):
+                self.assertRefused(self.http().download, "files", f"{self.origin('c')}/x.csv?__bytes=10", folder)
+                self.assertNothingWritten()
+
+    @unittest.skipUnless(os.name == "posix", "symbolic links")
+    def test_a_link_inside_the_declared_folder_is_never_followed(self):
+        url = f"{self.origin('c')}/x.csv?__bytes=10"
+        os.symlink(self.outside, self.dest / "escape")
+        (self.dest / "real").mkdir()
+        os.symlink(self.outside, self.dest / "real" / "escape")
+        for folder in ("escape", "escape/deeper", "real/escape", "real/escape/deeper"):
+            with self.subTest(folder=folder):
+                self.assertRefused(self.http().download, "files", url, folder)
+                self.assertEqual(list(self.outside.iterdir()), [])
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), ["escape", "real"])
+
+    def test_an_unset_or_relative_folder_setting_refuses_the_download(self):
+        url = f"{self.origin('c')}/x.csv?__bytes=10"
+        error = self.assertRefused(self.http(folder=False).download, "files", url)
+        self.assertIn("DL_FOLDER", str(error))
+        for value in ("", "   ", "relative/folder"):
+            with self.subTest(value=value):
+                error = self.assertRefused(self.http(folder=value).download, "files", url)
+                self.assertIn("DL_FOLDER", str(error))
+        self.assertNothingWritten()
+
+    def test_a_target_that_downloads_declares_its_folder_setting(self):
+        with self.assertRaises(SpecError) as caught:
+            Target(name="t", base_url="https://api.example.org", download_hosts=("files.example.org",))
+        self.assertIn("download_folder_env", str(caught.exception))
+        for bad in ("dl_folder", "1DL", "DL-FOLDER", ""):
+            with self.subTest(bad=bad), self.assertRaises(SpecError):
+                Target(
+                    name="t", base_url="https://api.example.org", download_hosts=("files.example.org",),
+                    download_folder_env=bad,
+                )
+        target = Target(
+            name="t", base_url="https://api.example.org", download_hosts=("files.example.org",),
+            download_folder_env="DL_FOLDER",
+        )
+        self.assertIn("DL_FOLDER", target.environment_names())
+        # The adapter.json key reaches the target, and its setting is one the
+        # spec reads, so the build check requires the manifest to declare it.
+        data = adapter_data("single-adapter.json")
+        data["targets"][0]["download_hosts"] = ["files.example.org"]
+        data["targets"][0]["download_folder_env"] = "DL_FOLDER"
+        parsed = spec_module.load_adapter_spec(data)
+        self.assertEqual(parsed.targets[0].download_folder_env, "DL_FOLDER")
+        self.assertIn("DL_FOLDER", parsed.environment_names())
+        del data["targets"][0]["download_folder_env"]
+        with self.assertRaises(SpecError):
+            spec_module.load_adapter_spec(data)
 
     def test_download_hosts_are_host_names_with_an_optional_port(self):
         for bad in (
@@ -540,9 +637,10 @@ class Downloads(EchoTestCase):
             "example.org:443:1", "example.org: 443", "example.org:٣",
         ):
             with self.subTest(bad=bad), self.assertRaises(SpecError):
-                Target(name="t", base_url="https://api.example.org", download_hosts=(bad,))
+                Target(name="t", base_url="https://api.example.org", download_hosts=(bad,), download_folder_env="DL_FOLDER")
         target = Target(
-            name="t", base_url="https://api.example.org", download_hosts=("files.example.org", "dl.example.org:8443")
+            name="t", base_url="https://api.example.org", download_hosts=("files.example.org", "dl.example.org:8443"),
+            download_folder_env="DL_FOLDER",
         )
         self.assertEqual(target.download_hosts, ("files.example.org", "dl.example.org:8443"))
 
