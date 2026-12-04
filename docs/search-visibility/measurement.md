@@ -321,17 +321,23 @@ Google's [Software App structured data guide](https://developers.google.com/sear
 
 ### Consistency of the short descriptions
 
-Each short description of Biorouter, read on 2026-12-04, tested with fixed case-insensitive patterns, so the result needs no judgement. It must contain all of `free`, `open source` (or `open-source`), `biomedical`, `Baranzini Lab` and `UCSF`; it must contain none of `secure`, `security`, `HIPAA`, `certified`, `compliant`, or `complian` outside the phrase "not a compliance certification"; and a description that mentions privacy must carry the agreed privacy sentence word for word. The agreed wording waits on the owner ([owner checklist](owner-checklist.md)).
+Each short description of Biorouter, tested with fixed case-insensitive patterns, so the result needs no judgement. It must contain all of `free`, `open source` (or `open-source`), `biomedical` and `UCSF`; it must contain none of `secure`, `security`, `HIPAA`, `certified`, `compliant`, or `complian` outside the phrase "not a compliance certification"; and a description that mentions privacy must carry the agreed privacy sentence word for word.
+
+On 2026-12-04 the owner chose the wording these patterns test. The one-line description is "Biorouter is a free, open-source AI research environment for biomedical science, built at UCSF.", so the lab's name is no longer one of the required words. The privacy sentence is "Once a chat has used a private model or private data, Biorouter keeps it off public models while privacy protection is on; this helps prevent accidental disclosure and is not a compliance certification." Other parts of the wording still wait on the owner ([owner checklist](owner-checklist.md)).
+
+Read on 2026-12-04 at 22:47 UTC, after that choice: the live site, the repository files at `origin/main` `dd385a323`, and the GitHub About and release pages:
 
 | Surface | Missing | Forbidden word | Privacy sentence | Result |
 |---|---|---|---|---|
 | Home page meta description | open-source | none | not mentioned | Fail |
-| Home page JSON-LD `SoftwareApplication.description` | Baranzini Lab, UCSF | none | not mentioned | Fail |
+| Home page JSON-LD `SoftwareApplication.description` | UCSF | none | not mentioned | Fail |
 | `llms.txt` summary | none | none | mentions privacy without the sentence | Fail |
-| README tagline and opening paragraph | free, open-source, Baranzini Lab, UCSF | secure | mentions privacy without the sentence | Fail |
-| GitHub About | free, open-source, Baranzini Lab, UCSF | secure | not mentioned | Fail |
-| Newest release notes (v1.94.8), first paragraph | all five | none | not mentioned | Fail |
-| GitHub release v1.94.8, first paragraph | all five | none | not mentioned | Fail |
+| README tagline and opening paragraph | free, open-source, UCSF | secure | mentions privacy without the sentence | Fail |
+| GitHub About | free, open-source, UCSF | secure | not mentioned | Fail |
+| Newest release notes (v1.94.9), first paragraph | all four | none | not mentioned | Fail |
+| GitHub release v1.94.8, first paragraph | all four | none | not mentioned | Fail |
+
+The home page rows change only in the January batch, because the page text stays as it is until the four-week reading. The other rows change as the owner approves each surface.
 
 ## Related documentation
 
