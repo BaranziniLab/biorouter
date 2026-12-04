@@ -12,11 +12,15 @@ Modules:
   bound to the origin of its own target and is never sent anywhere else.
 * ``spec``: reads and validates an adapter's ``adapter.json``.
 * ``tools``: the three tool shapes (``<svc>_status``, ``<svc>_get``,
-  ``<svc>_write``) and the sunset and tombstone servers.
+  ``<svc>_write``), the typed variant, the run check on the Biorouter version,
+  and the sunset and tombstone servers.
 * ``provenance``: the adapter's provenance record, and the README section,
   NOTICE and manifest ``credits`` rendered from it (kit 1.1.0).
+* ``safe_files``: the safe file writer downloads use (kit 1.2.0).
+* ``results``: typed results for what a service holds, with labels reduced the
+  way Biorouter reduces them (kit 1.2.0).
 """
 
-KIT_VERSION = "1.1.0"
+KIT_VERSION = "1.2.0"
 
 __all__ = ["KIT_VERSION"]
