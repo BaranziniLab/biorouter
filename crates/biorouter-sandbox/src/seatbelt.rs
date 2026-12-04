@@ -342,6 +342,11 @@ mod tests {
     /// J-P01: a read-only root is carved out of every writable root with
     /// `require-not`, the pattern Codex uses for `.git`, and its path travels
     /// as a parameter like the writable roots do.
+    ///
+    /// Unix only: the expected values are Unix paths, and on Windows `/`
+    /// resolves to a drive path, so a profile only Seatbelt reads would be
+    /// checked against a spelling it never sees.
+    #[cfg(unix)]
     #[test]
     fn read_only_roots_are_carved_out_of_every_writable_root() {
         let absent_a = PathBuf::from("/biorouter-test-absent-root-a");
@@ -430,6 +435,7 @@ mod tests {
     }
 
     /// The values of every `-DREAD_ONLY_ENTRY_<k>=` argument, in order.
+    #[cfg(unix)]
     fn read_only_entry_params(args: &[String]) -> Vec<String> {
         args.iter()
             .filter_map(|arg| arg.strip_prefix("-DREAD_ONLY_ENTRY_"))
