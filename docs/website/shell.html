@@ -41,8 +41,10 @@
 }
 </script>
 <!-- SEO:END -->
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1b19" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="icon-transparent.svg" type="image/svg+xml">
+<link rel="icon" href="icon-transparent-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&text=Biorouter&display=swap">
@@ -98,6 +100,8 @@
         </ul></div>
         <div class="docs-group"><h2>How it works</h2><ul>
           <li><a class="docs-nav-item" id="dnav-agentloop" data-page="agentloop" href="#doc-agentloop">The agent loop</a></li>
+          <li><a class="docs-nav-item" id="dnav-decisions" data-page="decisions" href="#doc-decisions">Decision models</a></li>
+          <li><a class="docs-nav-item" id="dnav-orchestration" data-page="orchestration" href="#doc-orchestration">Subagents and orchestration</a></li>
           <li><a class="docs-nav-item" id="dnav-config" data-page="config" href="#doc-config">Configuration</a></li>
           <li><a class="docs-nav-item" id="dnav-architecture" data-page="architecture" href="#doc-architecture">Architecture</a></li>
         </ul></div>

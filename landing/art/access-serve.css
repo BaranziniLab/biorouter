@@ -203,7 +203,7 @@
 }
 [data-art="access-serve"] .acs-plus svg,
 [data-art="access-serve"] .acs-send svg { width: 16px; height: 16px; display: block; }
-[data-art="access-serve"] .acs.has-text .acs-send { background: var(--coral); color: var(--paper); }
+[data-art="access-serve"] .acs.has-text .acs-send { background: var(--coral); color: var(--on-coral); }
 [data-art="access-serve"] .acs.is-press .acs-send { transform: scale(0.98); }
 
 /* ── Size tiers, by the tile's own size ────────────────── */

@@ -299,7 +299,7 @@
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
 [data-art="access-gui"] .acc-gui-send-ic { width: 16px; height: 16px; }
-[data-art="access-gui"] .acc-gui.has-text .acc-gui-send { background: var(--coral); color: var(--paper); }
+[data-art="access-gui"] .acc-gui.has-text .acc-gui-send { background: var(--coral); color: var(--on-coral); }
 [data-art="access-gui"] .acc-gui.is-press .acc-gui-send { transform: scale(0.98); background: var(--coral-hover); }
 
 /* ── The figure in the panel ────────────────────────────── */

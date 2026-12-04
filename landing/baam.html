@@ -41,8 +41,10 @@
 }
 </script>
 <!-- SEO:END -->
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1b19" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="icon-transparent.svg" type="image/svg+xml">
+<link rel="icon" href="icon-transparent-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&text=Biorouter&display=swap">
@@ -75,7 +77,8 @@
 
   <section class="baam-hero wrap">
     <h1 class="title">Biorouter AI Agent Marketplace.<br><span class="soft">Extensions, skills and workflows.</span></h1>
-    <p class="lede">Install from the Extensions, Skills and Workflows pages in Biorouter, or download a file here and add it yourself. See <a href="mcp-client.html">how extensions and skills work</a>.</p>
+    <p class="lede">Install from the Extensions, Skills and Workflows pages in Biorouter, or download a file here and add it yourself. Biorouter reads its extension and skill listings from this site, so a new listing shows up in the app without an update. See <a href="mcp-client.html">how extensions and skills work</a>.</p>
+    <p class="lede">Search shows cards that match any word you type, not only the whole phrase, and skips common words such as “for” and “the”. Each extension is marked <strong>Private</strong> or <strong>Public</strong>, and you can filter the shelf by either. Public models cannot use a Private extension.</p>
   </section>
 
   <section class="baam-catalog wrap" aria-label="Marketplace">
@@ -4082,7 +4085,7 @@
 
     <details class="baam-moved" id="baam-moved">
       <summary>Moved and retired <span class="n">51</span></summary>
-      <p>Find replacement and removal guidance for items that left the marketplace.</p>
+      <p>Find replacement and removal guidance for items that left the marketplace. Type an old name in the search box and the page says where the item went, or that it was retired.</p>
       <ul>
         <li data-moved-id="latchbioagent" data-moved-kind="extension" data-moved-to="" data-moved-name="LatchBioAgent" data-moved-to-name=""><strong>LatchBioAgent</strong> is retired; nothing in BAAM replaces it yet.</li>
         <li data-moved-id="labarchivesagent" data-moved-kind="extension" data-moved-to="" data-moved-name="LabArchivesAgent" data-moved-to-name=""><strong>LabArchivesAgent</strong> is retired, because it could not sign LabArchives requests; open your notebooks in LabArchives in the browser.</li>

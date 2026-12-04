@@ -149,7 +149,7 @@
 [data-art="apps"] .apps-box {
   flex: none; display: flex; align-items: center; justify-content: center;
   width: 12px; height: 12px; border-radius: var(--r-inner);
-  background: var(--ink); color: var(--paper);
+  background: var(--ink); color: var(--on-ink);
 }
 [data-art="apps"] .apps-box svg { display: block; width: 12px; height: 12px; }
 [data-art="apps"] .apps-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
@@ -163,7 +163,7 @@
 [data-art="apps"] .apps-go { color: var(--ink); background: var(--fill); border: 1px solid transparent; }
 [data-art="apps"] .is-ask .apps-scrim { opacity: 1; }
 [data-art="apps"] .is-ask .apps-ask { opacity: 1; transform: translate(-50%, -50%); }
-[data-art="apps"] .is-press .apps-go { background: var(--coral); border-color: var(--coral); color: var(--paper); }
+[data-art="apps"] .is-press .apps-go { background: var(--coral); border-color: var(--coral); color: var(--on-coral); }
 [data-art="apps"] .is-down .apps-go { transform: scale(0.98); }
 /* Short tiles: a tighter card so it sits clear of the chart title. */
 @container (max-height: 232px) {
@@ -184,6 +184,14 @@
 }
 [data-art="apps"] .apps-cursor svg { display: block; width: 13px; height: 18px; overflow: visible; transition: transform var(--dur-fast) var(--ease); transform-origin: 2px 2px; }
 [data-art="apps"] .apps-cursor path { fill: var(--ink); stroke: var(--paper); }
+/* The system pointer stays dark with a light edge in a dark scheme too. */
+@media (prefers-color-scheme: dark) {
+  [data-art="apps"] .apps-cursor path { fill: var(--on-ink); stroke: var(--ink); }
+  /* On the dark ground the strong fill is barely lighter than the page, so the
+     Female body takes the next step up and reads as a bar, not only as its cap. */
+  [data-art="apps"] .apps-g .f,
+  [data-art="apps"] .apps-legend .f { background: var(--strong); }
+}
 [data-art="apps"] .is-point .apps-cursor { opacity: 1; }
 [data-art="apps"] .is-down .apps-cursor svg { transform: scale(0.9); }
 

@@ -20,9 +20,9 @@
      heading and three 40px rows. The column is centred on it, so nothing above
      a row moves as the rows open. */
   --ag-h: 186px;
-  /* The running ink is the app's --text-info. The site's --info wins once it
-     declares one. */
-  --ag-info: var(--info, #1053b0);
+  /* The running ink is the app's --text-info, which site.css declares as --info
+     in both schemes. */
+  --ag-info: var(--info);
   --ag-done: color-mix(in srgb, color-mix(in srgb, var(--ok) 60%, var(--muted)) 70%, var(--fill));
   font-family: var(--font);
   color: var(--ink);

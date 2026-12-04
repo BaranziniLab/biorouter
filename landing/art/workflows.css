@@ -248,7 +248,7 @@
   transition: background var(--dur-med) var(--ease), color var(--dur-med) var(--ease), transform var(--dur-fast) var(--ease);
 }
 [data-art="workflows"] .wf-btn svg { width: 10px; height: 10px; flex: none; }
-[data-art="workflows"] .wf-btn.is-armed { background: var(--coral); color: var(--paper); }
+[data-art="workflows"] .wf-btn.is-armed { background: var(--coral); color: var(--on-coral); }
 [data-art="workflows"] .wf-btn.is-pressed { transform: scale(0.98); background: var(--coral-hover); }
 
 /* Steps, drawn the way the app's To Do list draws them (ChatSummary.tsx):

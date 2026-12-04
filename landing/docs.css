@@ -111,10 +111,10 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
    scrolling edge says so (the classic scroll-shadow backgrounds). */
 .doc-table-scroll {
   background:
-    linear-gradient(to right, var(--paper) 30%, rgba(255, 255, 255, 0)),
-    linear-gradient(to left, var(--paper) 30%, rgba(255, 255, 255, 0)) 100% 0,
-    radial-gradient(farthest-side at 0 50%, rgba(42, 37, 32, .14), rgba(42, 37, 32, 0)),
-    radial-gradient(farthest-side at 100% 50%, rgba(42, 37, 32, .14), rgba(42, 37, 32, 0)) 100% 0;
+    linear-gradient(to right, var(--paper) 30%, transparent),
+    linear-gradient(to left, var(--paper) 30%, transparent) 100% 0,
+    radial-gradient(farthest-side at 0 50%, var(--shade), transparent),
+    radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) 100% 0;
   background-repeat: no-repeat;
   background-size: 36px 100%, 36px 100%, 12px 100%, 12px 100%;
   background-attachment: local, local, scroll, scroll;

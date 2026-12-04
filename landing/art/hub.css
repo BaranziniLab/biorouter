@@ -93,7 +93,7 @@
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
 .art-hub .hub-send svg { width: 16px; height: 16px; }
-.art-hub .hub-send.armed { background: var(--coral); color: #fff; }
+.art-hub .hub-send.armed { background: var(--coral); color: var(--on-coral); }
 .art-hub .hub-send.press { transform: scale(0.98); }
 
 /* The controls row. The + glyph hangs back onto the card's text edge. */
