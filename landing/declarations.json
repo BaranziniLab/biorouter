@@ -2,5 +2,128 @@
   "format": 1,
   "extensions": {},
   "tool_kinds": [],
-  "credentials": []
+  "credentials": [
+    {
+      "id": "gptr-session-records",
+      "used_by": [
+        "gptr",
+        "gptragent"
+      ],
+      "stores": [
+        "**/gptr/mcp-serve/serve-*"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "gws",
+      "used_by": [
+        "email-inbox-triage"
+      ],
+      "stores": [
+        "**/.config/gws",
+        "**/.config/gws/**"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "himalaya",
+      "used_by": [
+        "email-inbox-triage"
+      ],
+      "stores": [
+        "**/.config/himalaya/config.toml"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "modal",
+      "used_by": [
+        "modalagent"
+      ],
+      "stores": [
+        "**/.modal.toml"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "openclaw",
+      "used_by": [
+        "email-inbox-triage",
+        "social-presence-manager"
+      ],
+      "stores": [
+        "**/.openclaw/credentials",
+        "**/.openclaw/credentials/**",
+        "**/.openclaw/secrets.json",
+        "**/.openclaw/state/openclaw.sqlite*",
+        "**/.openclaw/agents/*/agent/auth.json",
+        "**/.openclaw/agents/*/agent/auth-profiles.json",
+        "**/.openclaw/agents/*/agent/openclaw-agent.sqlite*"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "proton-mail-bridge",
+      "used_by": [
+        "email-inbox-triage"
+      ],
+      "stores": [
+        "**/protonmail/bridge-v3/vault.enc",
+        "**/protonmail/bridge-v3/insecure",
+        "**/protonmail/bridge-v3/insecure/**",
+        "**/protonmail/bridge-v3/grpcserverconfig.json",
+        "**/protonmail/bridge-v3/grpcclientconfig_*.json"
+      ],
+      "token_commands": [
+        {
+          "programs": [
+            "protonmail-bridge",
+            "proton-bridge",
+            "**/protonmail/bridge/bridge"
+          ],
+          "path": [],
+          "flag": {
+            "names": [
+              "cli",
+              "c"
+            ],
+            "boolean": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "pybliometrics",
+      "used_by": [
+        "bibliometric-science-mapping"
+      ],
+      "stores": [
+        "**/.config/pybliometrics.cfg",
+        "**/.pybliometrics/scopus/config.ini",
+        "**/.scopus/config.ini"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "xurl",
+      "used_by": [
+        "social-presence-manager"
+      ],
+      "stores": [
+        "**/.xurl",
+        "**/.xurl/**"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "zotero-mcp",
+      "used_by": [
+        "citation-library-management"
+      ],
+      "stores": [
+        "**/.config/zotero-mcp/config.json"
+      ],
+      "token_commands": []
+    }
+  ]
 }
