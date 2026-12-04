@@ -1288,7 +1288,7 @@ test('the release check accepts an uncompiled private row only once the pin reco
   const commit = 'c'.repeat(40);
   const api = 'https://api.github.com/repos/BaranziniLab/biorouter';
   const uncompiled = { id: 'example-private', manifest_name: 'Example Private', status: 'active', privacy: 'private' };
-  const compiled = { id: 'example-compiled', status: 'active', privacy: 'private' };
+  const compiled = { id: 'example-compiled', manifest_name: 'example-compiled', status: 'active', privacy: 'private' };
   async function check(rows, tag, since) {
     const replies = {
       [`${api}/releases/tags/${tag}`]: JSON.stringify({ tag_name: tag, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z' }),
