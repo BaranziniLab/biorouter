@@ -2119,6 +2119,65 @@ mod tests {
         assert!(inspect_html(&html).truncated);
     }
 
+    /// The `<html>` and `<body>` elements exist whether or not the markup
+    /// names them, and take the attributes of every `<html>` or `<body>` tag
+    /// wherever it stands, so their style reaches all of the text.
+    #[test]
+    fn the_root_elements_take_every_root_tag() {
+        for html in [
+            "<style>body{color:#fff}</style>Hidden text",
+            "<style>html{display:none}</style>Hidden text",
+            "Hidden text<body style=\"display:none\">",
+            "<p>Hidden text</p><html style=\"visibility:hidden\">",
+            "<body><p>Hidden text</p></body><body style=\"color:#fff\">",
+        ] {
+            let found = inspect_html(html);
+            assert!(
+                !found.visible_text.contains("Hidden") && !found.hidden.is_empty(),
+                "{html}: {found:?}"
+            );
+        }
+        for html in [
+            "<style>body{background:#000;color:#fff}</style>Shown text",
+            "<body style=\"background:#000\"><p style=\"color:#fff\">Shown text</p></body>",
+            // The first value of an attribute wins.
+            "<body style=\"color:#000\">Shown text<body style=\"color:#fff\">",
+            // A tag in a comment or a script is not a tag.
+            "<!-- <body style=\"display:none\"> -->Shown text",
+            "<script>var a = '<body style=\"display:none\">';</script>Shown text",
+        ] {
+            let found = inspect_html(html);
+            assert!(found.visible_text.contains("Shown"), "{html}: {found:?}");
+        }
+    }
+
+    /// A table's parts count only inside a table: outside one a browser
+    /// ignores their tags, and in one it moves anything that is not a part to
+    /// just before the table.
+    #[test]
+    fn a_tables_parts_count_only_inside_a_table() {
+        for html in [
+            "<td style=\"display:none\">Shown text</td>",
+            "<tr style=\"visibility:hidden\"><td>Shown text",
+            "<caption style=\"display:none\">Shown text",
+            "<table style=\"display:none\"><b>Shown text</b></table>",
+        ] {
+            let found = inspect_html(html);
+            assert!(found.visible_text.contains("Shown"), "{html}: {found:?}");
+        }
+        for html in [
+            "<table><tr><td style=\"display:none\">Hidden text</td></tr></table>",
+            "<table><caption style=\"display:none\">Hidden text</caption></table>",
+            "<div style=\"display:none\"><table><b>Hidden text</b></table></div>",
+        ] {
+            let found = inspect_html(html);
+            assert!(
+                !found.visible_text.contains("Hidden") && !found.hidden.is_empty(),
+                "{html}: {found:?}"
+            );
+        }
+    }
+
     #[test]
     fn an_unclosed_paragraph_is_closed_by_the_next() {
         let html = "<p style=\"display:none\">hidden<p>shown";
