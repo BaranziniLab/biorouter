@@ -419,6 +419,51 @@ fn extract_text(doc: &Document) -> String {
     }
 }
 
+/// Write a one-page PDF whose single image is named `name` in the page's
+/// resources. The name is the document's own choice. Shared with the
+/// server's own tests, which extract images through folder admission.
+#[cfg(test)]
+pub(super) fn pdf_with_an_image_named(name: &[u8], path: &Path) {
+    use lopdf::{dictionary, Dictionary, Stream};
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let image_id = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => 1,
+            "Height" => 1,
+            "ColorSpace" => "DeviceGray",
+            "BitsPerComponent" => 8,
+        },
+        vec![0x7f],
+    ));
+    let mut xobjects = Dictionary::new();
+    xobjects.set(name.to_vec(), Object::Reference(image_id));
+    let resources_id = doc.add_object(dictionary! { "XObject" => xobjects });
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Resources" => resources_id,
+        "MediaBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![page_id.into()],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,49 +537,6 @@ mod tests {
             println!("Verifying image file exists: {}", file_path);
             assert!(PathBuf::from(file_path).exists(), "Image file should exist");
         }
-    }
-
-    /// Write a one-page PDF whose single image is named `name` in the page's
-    /// resources. The name is the document's own choice.
-    fn pdf_with_an_image_named(name: &[u8], path: &Path) {
-        use lopdf::{dictionary, Dictionary, Stream};
-
-        let mut doc = Document::with_version("1.5");
-        let pages_id = doc.new_object_id();
-        let image_id = doc.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject",
-                "Subtype" => "Image",
-                "Width" => 1,
-                "Height" => 1,
-                "ColorSpace" => "DeviceGray",
-                "BitsPerComponent" => 8,
-            },
-            vec![0x7f],
-        ));
-        let mut xobjects = Dictionary::new();
-        xobjects.set(name.to_vec(), Object::Reference(image_id));
-        let resources_id = doc.add_object(dictionary! { "XObject" => xobjects });
-        let page_id = doc.add_object(dictionary! {
-            "Type" => "Page",
-            "Parent" => pages_id,
-            "Resources" => resources_id,
-            "MediaBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
-        });
-        doc.objects.insert(
-            pages_id,
-            Object::Dictionary(dictionary! {
-                "Type" => "Pages",
-                "Kids" => vec![page_id.into()],
-                "Count" => 1,
-            }),
-        );
-        let catalog_id = doc.add_object(dictionary! {
-            "Type" => "Catalog",
-            "Pages" => pages_id,
-        });
-        doc.trailer.set("Root", catalog_id);
-        doc.save(path).unwrap();
     }
 
     fn names_in(folder: &Path) -> Vec<String> {

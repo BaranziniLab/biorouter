@@ -643,6 +643,14 @@ mod workspace_file_authority_tests {
                 "report.pdf",
                 "extract_text",
             ),
+            // Image extraction saves into Biorouter's own cache, and opens its
+            // PDF through the same exact-read admission as a text extraction.
+            (
+                "pdf_tool",
+                "webdocuments__pdf_tool",
+                "figures.pdf",
+                "extract_images",
+            ),
             (
                 "xlsx_tool",
                 "webdocuments__xlsx_tool",

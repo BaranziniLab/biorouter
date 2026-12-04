@@ -1456,32 +1456,67 @@ mod tests {
         assert!(!cache.join("pdf_images").exists());
     }
 
+    /// The server's own image extraction call, with the `_meta` a dispatch
+    /// would carry.
+    async fn extract_images_with(
+        server: &WebDocumentsServer,
+        pdf: &std::path::Path,
+        meta: Meta,
+    ) -> Result<CallToolResult, ErrorData> {
+        server
+            .dispatch_pdf(
+                PdfToolParams {
+                    path: pdf.to_string_lossy().into_owned(),
+                    operation: PdfOperation::ExtractImages,
+                },
+                meta,
+            )
+            .await
+    }
+
+    /// A read grant on `folder`, as folder admission would hold it.
+    fn read_grant(folder: &std::path::Path) -> biorouter_sandbox::RootGrant {
+        biorouter_sandbox::RootGrant::new(
+            Arc::new(biorouter_sandbox::BoundedFs::open(folder).unwrap()),
+            biorouter_sandbox::AccessMode::Read,
+        )
+    }
+
+    /// An app-brokered server whose cache is `cache`, owned by Biorouter.
+    fn brokered_with_cache(cache: &std::path::Path) -> WebDocumentsServer {
+        let mut server = WebDocumentsServer::new_app_brokered();
+        server.cache_dir = cache.to_path_buf();
+        server.cache_is_own = true;
+        server
+    }
+
     /// J-P02: with no cache folder of Biorouter's own, the cache falls back to
     /// a fixed name in the shared temporary folder, which another account on
     /// the computer could create first. Image extraction saves nothing there
-    /// and says why; with Biorouter's own cache the same call runs.
+    /// and says why; with Biorouter's own cache the same admitted call runs.
     #[tokio::test]
     async fn image_extraction_refuses_a_cache_that_is_not_biorouters_own() {
+        use biorouter_sandbox::DispatchAuthority;
+
         let folder = tempfile::tempdir().unwrap();
-        let pdf = folder.path().join("figures.pdf");
-        fs::write(&pdf, include_bytes!("tests/data/test_image.pdf")).unwrap();
-        let cache = folder.path().join("cache");
-        let mut server = WebDocumentsServer::new_app_brokered();
-        server.cache_dir = cache.clone();
-        async fn extract_images(
-            server: &WebDocumentsServer,
-            pdf: &std::path::Path,
-        ) -> Result<CallToolResult, ErrorData> {
-            server
-                .pdf_tool(Parameters(PdfToolParams {
-                    path: pdf.to_string_lossy().into_owned(),
-                    operation: PdfOperation::ExtractImages,
-                }))
-                .await
-        }
+        let directory = folder.path().canonicalize().unwrap();
+        let pdf = directory.join("figures.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = directory.join("cache");
+        let mut server = brokered_with_cache(&cache);
+        let grant = read_grant(&directory);
+        let authority = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+        let meta = read_metadata("request", authority.token());
 
         server.cache_is_own = false;
-        let error = extract_images(&server, &pdf)
+        let error = extract_images_with(&server, &pdf, meta.clone())
             .await
             .expect_err("images were saved into a cache that is not Biorouter's own");
         assert_eq!(
@@ -1491,10 +1526,139 @@ mod tests {
         assert!(!cache.join("pdf_images").exists());
 
         server.cache_is_own = true;
-        extract_images(&server, &pdf)
+        extract_images_with(&server, &pdf, meta)
             .await
             .expect("extraction runs with Biorouter's own cache");
         assert!(cache.join("pdf_images").is_dir());
+    }
+
+    /// J-P02 finding: `extract_images` opens its PDF through the same folder
+    /// admission and checks as `extract_text`. Without a live exact-read token
+    /// for the PDF tool it reads nothing and saves nothing, a secret-file rule
+    /// and the machine-wide memory store refuse it as they refuse a text read,
+    /// and an admitted call saves its images where they always went, the
+    /// cache's image folder.
+    #[tokio::test]
+    async fn image_extraction_reads_its_pdf_through_folder_admission() {
+        use biorouter_sandbox::DispatchAuthority;
+
+        fn assert_not_admitted(result: Result<CallToolResult, ErrorData>, call: &str) {
+            let error = result.expect_err(call);
+            assert!(
+                error.message.contains("Folder authorization is required"),
+                "{call}: {}",
+                error.message
+            );
+        }
+        fn register(
+            grant: &biorouter_sandbox::RootGrant,
+            tool: DocumentTool,
+            path: &std::path::Path,
+        ) -> DispatchAuthority {
+            DispatchAuthority::register_exact_read(
+                "chat",
+                "request",
+                tool.prefixed_name(),
+                grant,
+                path,
+            )
+            .unwrap()
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let pdf = directory.join("figures.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = directory.join("cache");
+        let images = cache.join("pdf_images");
+        let server = brokered_with_cache(&cache);
+
+        assert_not_admitted(
+            extract_images_with(&server, &pdf, Meta::new()).await,
+            "an extraction with no admission ran",
+        );
+        assert!(!images.exists(), "an unadmitted extraction saved images");
+
+        let grant = read_grant(&directory);
+        let other_tool = register(&grant, DocumentTool::Docx, &pdf);
+        assert_not_admitted(
+            extract_images_with(&server, &pdf, read_metadata("request", other_tool.token())).await,
+            "another document tool's admission opened the PDF",
+        );
+        drop(other_tool);
+        let authority = register(&grant, DocumentTool::Pdf, &pdf);
+        assert_not_admitted(
+            extract_images_with(
+                &server,
+                &pdf,
+                read_metadata("other action", authority.token()),
+            )
+            .await,
+            "another action's admission opened the PDF",
+        );
+        assert!(!images.exists(), "a refused extraction saved images");
+
+        let meta = read_metadata("request", authority.token());
+        let allowed = extract_images_with(&server, &pdf, meta.clone())
+            .await
+            .expect("an admitted extraction runs");
+        assert!(
+            text_of(&allowed).contains("Saved image to:"),
+            "{}",
+            text_of(&allowed)
+        );
+        assert_eq!(fs::read_dir(&images).unwrap().count(), 1);
+
+        fs::remove_dir_all(&images).unwrap();
+        grant.revoke();
+        assert_not_admitted(
+            extract_images_with(&server, &pdf, meta).await,
+            "a revoked grant still opened the PDF",
+        );
+        assert!(!images.exists(), "a revoked extraction saved images");
+        drop(authority);
+
+        // A secret-file rule at the grant's root refuses the read.
+        let guarded = directory.join("guarded");
+        fs::create_dir(&guarded).unwrap();
+        let private = guarded.join("private.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &private);
+        fs::write(guarded.join(".biorouterignore"), "private.pdf\n").unwrap();
+        let guarded_grant = read_grant(&guarded);
+        let guarded_read = register(&guarded_grant, DocumentTool::Pdf, &private);
+        let error = extract_images_with(
+            &server,
+            &private,
+            read_metadata("request", guarded_read.token()),
+        )
+        .await
+        .expect_err("a PDF a secret-file rule names was opened");
+        assert_eq!(error.message, "Access is restricted by secret-file policy");
+        assert!(!images.exists(), "a secret-file refusal saved images");
+        drop(guarded_read);
+
+        // So does the machine-wide memory store.
+        let store = crate::memory::global_memory_dir();
+        fs::create_dir_all(&store).unwrap();
+        let memory = tempfile::tempdir_in(&store).unwrap();
+        let memory_folder = memory.path().canonicalize().unwrap();
+        let remembered = memory_folder.join("remembered.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &remembered);
+        let memory_grant = read_grant(&memory_folder);
+        let memory_read = register(&memory_grant, DocumentTool::Pdf, &remembered);
+        let error = extract_images_with(
+            &server,
+            &remembered,
+            read_metadata("request", memory_read.token()),
+        )
+        .await
+        .expect_err("a PDF in the machine-wide memory store was opened");
+        assert!(
+            error.message.contains("machine-wide memory store"),
+            "{}",
+            error.message
+        );
+        assert!(!images.exists(), "a memory store refusal saved images");
     }
 
     /// P3: all seven workbook operations are refused on the standalone

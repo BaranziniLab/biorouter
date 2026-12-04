@@ -14,13 +14,11 @@
 //! * the agent loop, which ends in `ExtensionManager::dispatch_tool_call`:
 //!   dispatched here, inside `without_human_surface` with
 //!   `CallCapability::public_enforced()`, as [`dispatch`] calls it;
-//! * `POST /agent/call_tool`, census only: it lives in `biorouter-server`,
-//!   which this binary cannot drive. The census pins its handler building the
-//!   call with no `_meta` of the caller's and `dispatch_direct_tool` handing
-//!   that call, unchanged, to the same dispatch the same way, so the manager
-//!   test is that route's behaviour; and its background form being judged by
-//!   the script gate before that dispatch. A behavioural test of the route
-//!   belongs in `biorouter-server`'s own tests;
+//! * `POST /agent/call_tool`: driven through its real handler in
+//!   `biorouter-server/tests/document_call_tool_route.rs`, inside and outside
+//!   the working folder, with and without a `_meta` of the caller's, for text
+//!   and image extraction. Its background form is census only here: it is
+//!   judged by the script gate before the same dispatch;
 //! * a Code Execution script with no judge above it, the shape
 //!   `POST /agent/call_tool` gives one: run here through `execute_code`;
 //! * the coding-agent bridge: driven here through `BridgeGrant::call`, with
@@ -30,8 +28,10 @@
 //!   sealing a manager is crate-private; a subagent's document write is put to
 //!   the agent that started it, which escalates it: asked here through
 //!   `DelegationPolicy::ask_ancestor`;
-//! * ACP: the census below only (it runs the agent loop and calls no tool
-//!   itself). A behavioural ACP test belongs in `biorouter-acp`'s own tests.
+//! * ACP: driven through a client session in `biorouter-acp/tests/server_test.rs`
+//!   (`test_acp_document_reads_pass_folder_admission`): a read inside the
+//!   bound folder returns the document's text, and one outside it parks a
+//!   folder card and is refused when the card ends unanswered.
 //!
 //! The census also holds the backstop's two premises across every crate's
 //! source: only folder admission mints a document read token, and only the
@@ -841,17 +841,6 @@ fn squeezed(code: &str) -> String {
     code.split_whitespace().collect()
 }
 
-/// How many times `word` occurs in `code` as a whole word.
-fn word_count(code: &str, word: &str) -> usize {
-    let ident = |next: char| next.is_alphanumeric() || next == '_';
-    code.match_indices(word)
-        .filter(|(at, _)| {
-            !code[..*at].chars().next_back().is_some_and(ident)
-                && !code[*at + word.len()..].chars().next().is_some_and(ident)
-        })
-        .count()
-}
-
 /// The backstop's premises, across every crate's source: only folder
 /// admission mints a document read token, and only the MCP client writes the
 /// three `_meta` keys the bundled server reads. A route that attached its own
@@ -905,63 +894,17 @@ fn only_folder_admission_can_hand_the_document_server_a_read() {
     assert!(servers.contains("biorouter-mcp/src/lib.rs"), "{servers:?}");
 }
 
-/// The routes this binary cannot drive end to end reach documents only
-/// through the manager's dispatch or the agent loop.
+/// The routes not driven end to end here reach documents only through the
+/// manager's dispatch or the agent loop.
 ///
-/// `POST /agent/call_tool` is census only. Its handler builds the call with no
-/// `_meta` of the caller's, and `dispatch_direct_tool` hands that call,
-/// unchanged, to the manager's dispatch inside `without_human_surface` with
-/// `CallCapability::public_enforced()`, as [`dispatch`] does here, so the
-/// manager test above is that route's behaviour. Its background form is judged
-/// by the script gate before it reaches the same dispatch.
+/// `POST /agent/call_tool` and ACP are driven by behavioural tests in their
+/// own crates (see the module documentation). What is left is census: the
+/// route's background form is judged by the script gate before it reaches the
+/// same dispatch, the bridge and Code Execution dispatch through the manager,
+/// and no crate but `biorouter-mcp` builds a document server other than the
+/// standalone commands, which refuse every document call.
 #[test]
 fn every_other_route_reaches_documents_through_the_admitting_dispatch() {
-    let routes = source("../biorouter-server/src/routes/agent.rs");
-
-    let handler = item_code(&routes, "async fn call_tool(");
-    let handler_shape = squeezed(&handler);
-    let (_, built) = handler_shape
-        .split_once("lettool_call=CallToolRequestParams{")
-        .expect("POST /agent/call_tool no longer builds the call it dispatches");
-    let built = &built[..built.find("};").expect("the call's end")];
-    assert!(
-        built.contains("meta:None"),
-        "POST /agent/call_tool passes a caller's _meta on: {built}"
-    );
-    for hand_off in [
-        "dispatch_direct_tool(&agent,&payload.session_id,tool_call,",
-        "start_direct_background_tool(",
-    ] {
-        assert!(
-            handler_shape.contains(hand_off),
-            "POST /agent/call_tool no longer hands its call to {hand_off}"
-        );
-    }
-    assert_eq!(
-        word_count(&handler, "tool_call"),
-        3,
-        "POST /agent/call_tool uses its call somewhere new: built, then handed to the \
-         foreground or the background dispatch, and nothing else"
-    );
-
-    let direct_call = item_code(&routes, "async fn dispatch_direct_tool(");
-    let direct_shape = squeezed(&direct_call);
-    for shape in [
-        "tool_call:CallToolRequestParams",
-        "without_human_surface(",
-        ".dispatch_tool_call(session_id,tool_call,biorouter::privacy::CallCapability::public_enforced(),",
-    ] {
-        assert!(
-            direct_shape.contains(shape),
-            "POST /agent/call_tool no longer dispatches the way this test does: {shape}"
-        );
-    }
-    assert_eq!(
-        word_count(&direct_call, "tool_call"),
-        2,
-        "dispatch_direct_tool changes the call before it dispatches it"
-    );
-
     let background = squeezed(&item_code(
         &source("src/agents/background_tool_job/direct.rs"),
         "pub async fn start(",
@@ -1000,15 +943,6 @@ fn every_other_route_reaches_documents_through_the_admitting_dispatch() {
         assert!(
             text.contains(".dispatch_tool_call("),
             "{route} no longer dispatches through the manager"
-        );
-    }
-
-    let acp = source("../biorouter-acp/src/server.rs");
-    assert!(acp.contains(".reply("), "ACP no longer runs the agent loop");
-    for direct in ["dispatch_tool_call", ".call_tool(", "WebDocumentsServer"] {
-        assert!(
-            !acp.contains(direct),
-            "ACP reaches tools without the agent loop: {direct}"
         );
     }
 
