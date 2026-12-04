@@ -152,6 +152,16 @@ no note is not a field with nothing hidden in it.** It recognises:
   `<noframes>`, none of which a person sees. Outlook's conditional-comment
   tests (`[if mso]>`, `<![endif]`) and the markup they guard are not words.
 - CSS escapes, such as `displ\61 y`, are read as a browser reads them.
+- The tree a browser builds from broken markup. An end tag closes its element
+  only when it is in scope, and `</body>` and `</html>` close nothing. A
+  formatting element (`<b>`, `<font>` and the like) closed by another
+  element's end tag is opened again before the next content, and one closed
+  across a block is moved by the adoption agency. A table's parts count only
+  inside a table and imply the section and row a browser adds. Text and
+  elements a browser moves out of a table are read where it moves them.
+  `</form>` closes the form alone. `<html>` and `<body>` take the attributes
+  of every such tag, wherever it stands, so a late `<body style=...>` or a
+  `body {}` rule styles all of the text.
 
 What it does not recognise:
 
@@ -166,10 +176,17 @@ What it does not recognise:
 - Anything that needs layout: text pushed out of a small clipped box by a
   positive offset, text drawn under another element, a closed `<details>`,
   `-webkit-text-fill-color`, filters and blend modes.
+- Some tree building. A page read on its own in quirks mode (no doctype)
+  keeps a paragraph open around a table; the check closes it, as a page with
+  a doctype does and as webmail does when it places a message in its own
+  page. The content of `<select>`, `<textarea>`, SVG, MathML and frames is not
+  built the way a browser builds it, and an element the adoption agency moves
+  out of a table is placed by the nearest table before it.
 - The check reads up to 1 MiB, 512 nested elements, 4,096 `<style>` rules,
-  CSS values of up to 4 KiB and 32 functions, and a bounded amount of rule
-  matching, charged by the length of each value a match applies. A longer or
-  more crowded value is left out. Past any of these it writes "HTML check
+  CSS values of up to 4 KiB and 32 functions, a bounded amount of rule
+  matching, charged by the length of each value a match applies, and a
+  bounded amount of work opening formatting elements again. A longer or more
+  crowded value is left out. Past any of these it writes "HTML check
   incomplete" above the frame.
 
 A marketing email's preheader (preview text in a hidden box) is noted, and

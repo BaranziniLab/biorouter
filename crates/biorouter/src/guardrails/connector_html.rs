@@ -28,7 +28,16 @@
 //!   the presentational attributes and the inline style;
 //! * words inside a comment (Outlook's conditional-comment test and markup are
 //!   not words) and inside `<iframe>`, `<noembed>` and `<noframes>`, none of
-//!   which a person sees.
+//!   which a person sees;
+//! * the tree a browser builds from broken markup, by HTML's tree-building
+//!   rules: an end tag closes its element only when it is in scope, and
+//!   `</body>` and `</html>` close nothing; a formatting element closed by
+//!   another element's end tag is opened again before the next content, and
+//!   one closed across a block is moved by the adoption agency; a table's
+//!   parts count only inside a table and imply the section and row a browser
+//!   adds; text and elements a browser moves out of a table are read where it
+//!   moves them; `</form>` closes the form alone; and `<html>` and `<body>`
+//!   take the attributes of every such tag, wherever it stands.
 //!
 //! What it does not, written down so nobody reads more into a clean result
 //! than it says:
@@ -47,18 +56,26 @@
 //!   positive offset, text drawn under another element, `<details>` that is
 //!   closed, `-webkit-text-fill-color`, filters, blend modes and a scale undone
 //!   by a descendant are not recognised.
+//! * Some tree building is left out: a page read in quirks mode keeps a
+//!   paragraph open around a table, where this reading closes it as a page
+//!   with a doctype, or a message webmail places in its own page, does; the
+//!   content of `<select>`, `<textarea>`, SVG, MathML and frames is not built
+//!   the way a browser builds it; and an element the adoption agency moves out
+//!   of a table is placed by the nearest table before it.
 //! * Input is read up to [`MAX_HTML_BYTES`], [`MAX_DEPTH`] open elements, CSS
-//!   values of up to 4 KiB and 32 functions, and a bounded number of `<style>`
-//!   rules and of rule work, charged by the length of what each match applies;
-//!   past any of them, [`HtmlInspection::truncated`] is set and the caller says
-//!   the check was incomplete.
+//!   values of up to 4 KiB and 32 functions, a bounded number of `<style>`
+//!   rules and of rule work, charged by the length of what each match applies,
+//!   and a bounded amount of work opening formatting elements again; past any
+//!   of them, [`HtmlInspection::truncated`] is set and the caller says the
+//!   check was incomplete.
 //!
 //! The preheader of a marketing email (preview text in a `display:none` or
 //! `max-height:0` box) is flagged, and so is text that only some mail clients
 //! show, such as Outlook-only or phone-only text. That is intended: it is the
 //! same mechanism, and the flag is a note, never a block.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::rc::Rc;
 
 use unicode_normalization::UnicodeNormalization;
@@ -91,6 +108,16 @@ const MAX_CSS_VALUE_BYTES: usize = 4096;
 /// value with more is left out and the check says it is incomplete: ordinary
 /// values hold a few, and each one is a separate argument list to read.
 const MAX_CSS_FUNCTIONS: usize = 32;
+
+/// How many entries the list of active formatting elements may hold before
+/// the check stops and says so.
+const MAX_FORMATTING: usize = 1024;
+
+/// How much work opening formatting elements again, and working out the
+/// context of elements the adoption agency moves, may take before the check
+/// stops and says so: one unit per element plus what its declarations cost
+/// (see [`MAX_RULE_WORK`]).
+const MAX_REOPEN_WORK: usize = 1 << 20;
 
 /// Why a span of text would not be seen by a person reading the rendered page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -271,11 +298,12 @@ impl Context {
         unseen.then_some(HiddenTextReason::ColorMatchesBackground)
     }
 
-    /// The context of an element opened inside this one. `rules` are the
-    /// declarations of the `<style>` rules that match it, in source order;
-    /// they sit between the presentational attributes and `inline`, the
-    /// element's own style, where a browser's cascade puts them.
-    fn child(&self, tag: &Tag, rules: &[&[(String, String)]], inline: &[(String, String)]) -> Self {
+    /// The context of an element opened inside this one: its presentational
+    /// attributes, then the declarations of the `<style>` rules that match it
+    /// in source order, then its own style, where a browser's cascade puts
+    /// them.
+    fn child(&self, opened: &Opened) -> Self {
+        let tag = &opened.tag;
         let mut ctx = *self;
         if tag.name == "template" {
             ctx.hide(HiddenTextReason::NotRendered);
@@ -291,10 +319,10 @@ impl Context {
                 ctx.color = Some(color);
             }
         }
-        for rule in rules {
+        for rule in &opened.rules {
             ctx.apply_declarations(rule);
         }
-        ctx.apply_declarations(inline);
+        ctx.apply_declarations(&opened.inline);
         ctx
     }
 
@@ -416,11 +444,327 @@ impl Tag {
     }
 }
 
+/// The declarations of one `<style>` rule, shared by every element it
+/// matches.
+type Declared = Rc<[(String, String)]>;
+
+/// An element as it was opened: its tag and the declarations that style it.
+/// Kept so a formatting element can be opened again where a browser opens it
+/// again, and so an element's context can be worked out again when the
+/// adoption agency moves it.
+#[derive(Debug)]
+struct Opened {
+    tag: Tag,
+    /// The declarations of the `<style>` rules that matched it, in order.
+    rules: Vec<Declared>,
+    /// Its own `style` attribute.
+    inline: Vec<(String, String)>,
+    /// What working out its context costs, in units of reopening work.
+    cost: usize,
+    /// Its attributes in order, for comparing two tokens.
+    attributes: Vec<(String, String)>,
+}
+
+impl Opened {
+    fn new(tag: Tag, rules: Vec<Declared>, inline: Vec<(String, String)>) -> Self {
+        let cost = 1
+            + rules
+                .iter()
+                .map(|rule| declarations_cost(rule))
+                .sum::<usize>()
+            + declarations_cost(&inline);
+        let mut attributes = tag.attrs.clone();
+        attributes.sort();
+        Self {
+            tag,
+            rules,
+            inline,
+            cost,
+            attributes,
+        }
+    }
+
+    /// The same tag name and the same attributes, in any order: what HTML's
+    /// "Noah's Ark" clause counts.
+    fn same_token(&self, other: &Self) -> bool {
+        self.tag.name == other.tag.name && self.attributes == other.attributes
+    }
+}
+
 #[derive(Debug)]
 struct Element {
-    name: String,
+    /// Tells two open elements of one name apart, for the list of active
+    /// formatting elements.
+    id: usize,
+    opened: Rc<Opened>,
+    /// The context the element was opened in.
+    parent: Context,
     ctx: Context,
+    /// Moved by a browser to before the open table it arrived in, so its
+    /// parent is the table's parent and not the element below it on the
+    /// stack.
+    fostered: bool,
 }
+
+impl Element {
+    fn name(&self) -> &str {
+        &self.opened.tag.name
+    }
+}
+
+/// An entry in HTML's list of active formatting elements: the formatting
+/// elements a browser opens again, after an end tag that was not their own
+/// closed them, before the next content.
+#[derive(Debug)]
+enum Formatting {
+    /// Set when a cell, a caption, a template, `applet`, `marquee` or
+    /// `object` opens: nothing before it is opened again inside that element.
+    Marker,
+    Element {
+        id: usize,
+        opened: Rc<Opened>,
+    },
+}
+
+/// Elements a browser opens again, and whose end tag runs the adoption
+/// agency.
+const FORMATTING_ELEMENTS: &[&str] = &[
+    "a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u",
+];
+
+/// Elements that put a marker in the list of active formatting elements.
+const MARKER_ELEMENTS: &[&str] = &[
+    "applet", "caption", "marquee", "object", "td", "template", "th",
+];
+
+/// The elements HTML calls special: an end tag of another name stops at the
+/// first of them, and the adoption agency's furthest block is one of them.
+const SPECIAL_ELEMENTS: &[&str] = &[
+    "address",
+    "applet",
+    "area",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "bgsound",
+    "blockquote",
+    "body",
+    "br",
+    "button",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "embed",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hgroup",
+    "hr",
+    "html",
+    "iframe",
+    "img",
+    "input",
+    "keygen",
+    "li",
+    "link",
+    "listing",
+    "main",
+    "marquee",
+    "menu",
+    "meta",
+    "nav",
+    "noembed",
+    "noframes",
+    "noscript",
+    "object",
+    "ol",
+    "p",
+    "param",
+    "plaintext",
+    "pre",
+    "script",
+    "search",
+    "section",
+    "select",
+    "source",
+    "style",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "template",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+    "wbr",
+    "xmp",
+];
+
+/// What bounds HTML's "has an element in scope": an end tag does not reach
+/// past one of these to the element it names.
+const SCOPE: &[&str] = &[
+    "applet", "caption", "html", "marquee", "object", "table", "td", "template", "th",
+];
+
+/// The list item scope: [`SCOPE`] and the two lists.
+const LIST_ITEM_SCOPE: &[&str] = &[
+    "applet", "caption", "html", "marquee", "object", "ol", "table", "td", "template", "th", "ul",
+];
+
+/// The button scope: [`SCOPE`] and `button`.
+const BUTTON_SCOPE: &[&str] = &[
+    "applet", "button", "caption", "html", "marquee", "object", "table", "td", "template", "th",
+];
+
+/// The table scope.
+const TABLE_SCOPE: &[&str] = &["html", "table", "template"];
+
+/// Elements whose end tag closes them only when they are in scope.
+const CLOSED_IN_SCOPE: &[&str] = &[
+    "address",
+    "applet",
+    "article",
+    "aside",
+    "blockquote",
+    "button",
+    "center",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "header",
+    "hgroup",
+    "listing",
+    "main",
+    "marquee",
+    "menu",
+    "nav",
+    "object",
+    "ol",
+    "pre",
+    "search",
+    "section",
+    "summary",
+    "ul",
+];
+
+const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
+
+/// A table's own parts: outside a table a browser ignores their start tags.
+const TABLE_PARTS: &[&str] = &[
+    "caption", "col", "colgroup", "tbody", "td", "tfoot", "th", "thead", "tr",
+];
+
+/// Where these are the current element, text and any element but a table's
+/// own are moved by a browser to just before the table.
+const TABLE_CONTEXT: &[&str] = &["table", "tbody", "tfoot", "thead", "tr"];
+
+/// Elements that stay inside a table when they open where only its parts may
+/// stand.
+const TABLE_CONTENT: &[&str] = &[
+    "caption", "col", "colgroup", "form", "script", "style", "table", "tbody", "td", "template",
+    "tfoot", "th", "thead", "tr",
+];
+
+/// Start tags that do not open the active formatting elements again first.
+const NO_REOPEN: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "bgsound",
+    "blockquote",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hgroup",
+    "hr",
+    "iframe",
+    "li",
+    "link",
+    "listing",
+    "main",
+    "menu",
+    "meta",
+    "nav",
+    "noembed",
+    "noframes",
+    "ol",
+    "p",
+    "param",
+    "plaintext",
+    "pre",
+    "search",
+    "section",
+    "source",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "template",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "track",
+    "ul",
+];
 
 const VOID_ELEMENTS: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
@@ -444,35 +788,58 @@ const INLINE_ELEMENTS: &[&str] = &[
     "sub", "sup", "time", "tt", "u", "var", "wbr",
 ];
 
-/// Start tags that close an open `<p>` above them.
+/// Start tags that close a `<p>` in button scope. `<table>` is read the way
+/// a page with a doctype reads it, and the way webmail reads a message it
+/// places in its own page; a page in quirks mode keeps the paragraph open
+/// around the table instead.
 const CLOSES_P: &[&str] = &[
-    "p",
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "center",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
     "div",
-    "ul",
-    "ol",
     "dl",
-    "table",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
     "h1",
     "h2",
     "h3",
     "h4",
     "h5",
     "h6",
-    "blockquote",
-    "pre",
-    "section",
-    "article",
-    "aside",
     "header",
-    "footer",
-    "nav",
-    "form",
+    "hgroup",
     "hr",
-    "address",
-    "center",
-    "fieldset",
-    "figure",
+    "li",
+    "listing",
     "main",
+    "menu",
+    "nav",
+    "ol",
+    "p",
+    "plaintext",
+    "pre",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "ul",
+    "xmp",
+];
+
+/// Elements "generate implied end tags" closes while they are the current
+/// element.
+const IMPLIED_END: &[&str] = &[
+    "dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc",
 ];
 
 struct Reader<'a> {
@@ -487,13 +854,23 @@ struct Reader<'a> {
     sheet: StyleSheet,
     /// What is left of [`MAX_RULE_WORK`].
     rule_work: usize,
+    /// HTML's list of active formatting elements.
+    formatting: Vec<Formatting>,
+    /// The ids of the elements on `stack`.
+    open_ids: HashSet<usize>,
+    next_id: usize,
+    /// What is left of [`MAX_REOPEN_WORK`].
+    reopen_work: usize,
+    /// HTML's form element pointer: set by a `<form>` start tag, and taken
+    /// by `</form>`.
+    form: Option<usize>,
 }
 
 impl<'a> Reader<'a> {
     fn new(text: &'a str) -> Self {
         let lower = text.to_ascii_lowercase();
         let sheet = StyleSheet::collect(text, &lower);
-        Self {
+        let mut reader = Self {
             text,
             lower,
             pos: 0,
@@ -504,7 +881,90 @@ impl<'a> Reader<'a> {
             truncated: sheet.truncated,
             sheet,
             rule_work: MAX_RULE_WORK,
+            formatting: Vec::new(),
+            open_ids: HashSet::new(),
+            next_id: 0,
+            reopen_work: MAX_REOPEN_WORK,
+            form: None,
+        };
+        let (html, body) = reader.read_root_tags();
+        let html = reader.open(html);
+        let body = reader.open(body);
+        reader.root = Context::default().child(&html).child(&body);
+        reader
+    }
+
+    /// The `<html>` and `<body>` elements' tags. A browser makes both whether
+    /// or not the markup names them, and adds to them the attributes of every
+    /// `<html>` or `<body>` start tag (the first of each attribute wins),
+    /// wherever the tag stands, so their style reaches text written before
+    /// them. Read in a first pass that skips what the body pass skips.
+    fn read_root_tags(&mut self) -> (Tag, Tag) {
+        let mut html = Tag {
+            name: "html".to_string(),
+            attrs: Vec::new(),
+        };
+        let mut body = Tag {
+            name: "body".to_string(),
+            attrs: Vec::new(),
+        };
+        while let Some(at) = self.lower.get(self.pos..).and_then(|rest| rest.find('<')) {
+            self.pos += at;
+            let rest = self.rest();
+            if rest.starts_with("<!--") {
+                self.pos = self.comment_end().1;
+                continue;
+            }
+            if !rest.as_bytes().get(1).is_some_and(u8::is_ascii_alphabetic) {
+                self.pos += 1;
+                continue;
+            }
+            let Some(tag) = self.read_start_tag() else {
+                break;
+            };
+            let name = tag.name.as_str();
+            if SILENT_CONTENT.contains(&name)
+                || UNRENDERED_CONTENT.contains(&name)
+                || LITERAL_CONTENT.contains(&name)
+            {
+                self.raw_content(name);
+                continue;
+            }
+            let root = match name {
+                "html" => &mut html,
+                "body" => &mut body,
+                _ => continue,
+            };
+            for (attr, value) in tag.attrs {
+                if root.attr(&attr).is_none() {
+                    root.attrs.push((attr, value));
+                }
+            }
         }
+        self.pos = 0;
+        (html, body)
+    }
+
+    /// `tag` with what styles it: the declarations of the `<style>` rules
+    /// that match it and its own style. Past the rule budget it is opened
+    /// without rules, and the check says so.
+    fn open(&mut self, tag: Tag) -> Rc<Opened> {
+        let inline = tag.attr("style").map(declarations).unwrap_or_default();
+        self.truncated |= inline.overlong;
+        let rules = match self.sheet.matching(&tag, &mut self.rule_work) {
+            Some(rules) => rules,
+            None => {
+                self.truncated = true;
+                Vec::new()
+            }
+        };
+        Rc::new(Opened::new(tag, rules, inline.pairs))
+    }
+
+    /// Stop reading, and say the check is incomplete.
+    fn stop(&mut self) {
+        self.truncated = true;
+        self.pos = self.text.len();
     }
 
     fn rest(&self) -> &'a str {
@@ -516,6 +976,43 @@ impl<'a> Reader<'a> {
             .last()
             .map(|element| element.ctx)
             .unwrap_or(self.root)
+    }
+
+    /// Whether text (`None`) or an element of `name` opened now would be
+    /// moved by a browser to just before the open table.
+    fn fosters(&self, name: Option<&str>) -> bool {
+        self.top_is(TABLE_CONTEXT) && name.is_none_or(|name| !TABLE_CONTENT.contains(&name))
+    }
+
+    /// The context content opens in: the current element's, or for content a
+    /// browser moves out of a table, the table's parent's.
+    fn insertion_context(&self, fostered: bool) -> Context {
+        if fostered {
+            self.foster_parent_before(self.stack.len())
+        } else {
+            self.context()
+        }
+    }
+
+    /// The context of the parent of the last table below `index` on the
+    /// stack: where a browser moves what it takes out of that table.
+    fn foster_parent_before(&self, index: usize) -> Context {
+        let below = self.stack.get(..index).unwrap_or_default();
+        match below.iter().rposition(|element| element.name() == "table") {
+            Some(table) => below[table].parent,
+            None => below.last().map_or(self.root, |element| element.ctx),
+        }
+    }
+
+    /// Whether the nearest open table, cell, caption or template is a table:
+    /// where a browser reads a start tag by its table rules.
+    fn in_table_mode(&self) -> bool {
+        self.stack
+            .iter()
+            .rev()
+            .map(|element| element.name())
+            .find(|name| matches!(*name, "caption" | "table" | "td" | "template" | "th"))
+            == Some("table")
     }
 
     fn run(&mut self) {
@@ -562,20 +1059,27 @@ impl<'a> Reader<'a> {
     /// once, as a browser ends them.
     fn comment(&mut self) {
         let body_start = self.pos + 4;
-        let close = self
-            .lower
-            .get(self.pos + 2..)
-            .and_then(|rest| rest.find("-->"))
-            .map(|at| self.pos + 2 + at);
-        let (body_end, next) = match close {
-            Some(at) => (at.max(body_start), at + 3),
-            None => (self.text.len(), self.text.len()),
-        };
+        let (body_end, next) = self.comment_end();
         let body = self.text.get(body_start..body_end).unwrap_or_default();
         if markup_holds_words(without_conditional_marker(body)) {
             self.flag(HiddenTextReason::Comment);
         }
         self.pos = next;
+    }
+
+    /// Where the comment at `pos` ends: the end of its body, and the position
+    /// after its `-->`.
+    fn comment_end(&self) -> (usize, usize) {
+        let body_start = self.pos + 4;
+        let close = self
+            .lower
+            .get(self.pos + 2..)
+            .and_then(|rest| rest.find("-->"))
+            .map(|at| self.pos + 2 + at);
+        match close {
+            Some(at) => (at.max(body_start), at + 3),
+            None => (self.text.len(), self.text.len()),
+        }
     }
 
     /// The content of the element whose start tag ends at `pos`, up to its end
@@ -605,12 +1109,472 @@ impl<'a> Reader<'a> {
         let name = self.read_name(start);
         self.pos = start + name.len();
         self.skip_past(">", self.pos);
-        if let Some(index) = self.stack.iter().rposition(|element| element.name == name) {
-            self.stack.truncate(index);
-        }
         if !INLINE_ELEMENTS.contains(&name.as_str()) {
             self.visible.push(' ');
         }
+        self.close(&name);
+    }
+
+    /// What an end tag closes, by HTML's tree-building rules: the element it
+    /// names only when that element is in scope, and nothing at all for
+    /// `</body>` and `</html>`, whose content goes on into the body.
+    fn close(&mut self, name: &str) {
+        let in_scope = |names: &[&str], scope: &[&str]| self.in_scope(names, scope);
+        let at = match name {
+            "body" | "html" => None,
+            "br" => {
+                // `</br>` is read as `<br>`.
+                self.reconstruct();
+                None
+            }
+            "p" => in_scope(&["p"], BUTTON_SCOPE),
+            "li" => in_scope(&["li"], LIST_ITEM_SCOPE),
+            "dd" | "dt" => in_scope(&[name], SCOPE),
+            _ if HEADINGS.contains(&name) => in_scope(HEADINGS, SCOPE),
+            "caption" | "table" | "tbody" | "td" | "tfoot" | "th" | "thead" | "tr" => {
+                in_scope(&[name], TABLE_SCOPE)
+            }
+            "template" => self
+                .stack
+                .iter()
+                .rposition(|element| element.name() == "template"),
+            _ if FORMATTING_ELEMENTS.contains(&name) => {
+                self.adoption_agency(name);
+                None
+            }
+            "form" => {
+                self.close_form();
+                None
+            }
+            _ if CLOSED_IN_SCOPE.contains(&name) => in_scope(&[name], SCOPE),
+            _ => {
+                self.any_other_end_tag(name);
+                None
+            }
+        };
+        if let Some(at) = at {
+            self.pop_to(at);
+        }
+    }
+
+    /// `</form>` closes the form the form pointer names, when it is in
+    /// scope, and leaves what was opened inside it open: a browser takes the
+    /// form element alone out of the stack, after closing the paragraphs and
+    /// list items that end with it.
+    fn close_form(&mut self) {
+        let Some(id) = self.form.take() else {
+            return;
+        };
+        let Some(at) = self.stack.iter().rposition(|element| element.id == id) else {
+            return;
+        };
+        if self.stack[at + 1..]
+            .iter()
+            .any(|element| SCOPE.contains(&element.name()))
+        {
+            return;
+        }
+        while self.stack.len() > at + 1 && self.top_is(IMPLIED_END) {
+            let top = self.stack.len() - 1;
+            self.pop_to(top);
+        }
+        self.remove_from_stack(at);
+    }
+
+    /// An end tag HTML gives no rule of its own closes the nearest open
+    /// element of its name, unless a special element stands between.
+    fn any_other_end_tag(&mut self, name: &str) {
+        for index in (0..self.stack.len()).rev() {
+            let open = self.stack[index].name();
+            if open == name {
+                self.pop_to(index);
+                return;
+            }
+            if SPECIAL_ELEMENTS.contains(&open) {
+                return;
+            }
+        }
+    }
+
+    /// The position of the nearest open element of one of `names`, when no
+    /// element of `scope` stands between it and the current element.
+    fn in_scope(&self, names: &[&str], scope: &[&str]) -> Option<usize> {
+        for (index, element) in self.stack.iter().enumerate().rev() {
+            if names.contains(&element.name()) {
+                return Some(index);
+            }
+            if scope.contains(&element.name()) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn new_id(&mut self) -> usize {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn push_element(
+        &mut self,
+        opened: Rc<Opened>,
+        parent: Context,
+        ctx: Context,
+        fostered: bool,
+    ) -> usize {
+        let id = self.new_id();
+        self.open_ids.insert(id);
+        self.stack.push(Element {
+            id,
+            opened,
+            parent,
+            ctx,
+            fostered,
+        });
+        id
+    }
+
+    /// Close the elements from the current one down to the one at `index`.
+    /// Closing an element that set a marker clears the list of active
+    /// formatting elements back to that marker.
+    fn pop_to(&mut self, index: usize) {
+        while self.stack.len() > index {
+            let Some(element) = self.stack.pop() else {
+                break;
+            };
+            self.open_ids.remove(&element.id);
+            if MARKER_ELEMENTS.contains(&element.name()) {
+                while let Some(entry) = self.formatting.pop() {
+                    if matches!(entry, Formatting::Marker) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Take the element at `index` off the stack, leaving those above it.
+    fn remove_from_stack(&mut self, index: usize) {
+        if index < self.stack.len() {
+            let element = self.stack.remove(index);
+            self.open_ids.remove(&element.id);
+        }
+    }
+
+    fn formatting_index(&self, id: usize) -> Option<usize> {
+        self.formatting.iter().position(
+            |entry| matches!(entry, Formatting::Element { id: entry, .. } if *entry == id),
+        )
+    }
+
+    /// The last formatting element of `name` after the last marker.
+    fn last_formatting_named(&self, name: &str) -> Option<usize> {
+        for (index, entry) in self.formatting.iter().enumerate().rev() {
+            match entry {
+                Formatting::Marker => return None,
+                Formatting::Element { opened, .. } if opened.tag.name == name => {
+                    return Some(index)
+                }
+                Formatting::Element { .. } => {}
+            }
+        }
+        None
+    }
+
+    /// Spend reopening work on reading the stack and the list once: one
+    /// unit, and one more for each 64 entries they hold.
+    fn charge_scan(&mut self) -> bool {
+        let cost = 1 + (self.stack.len() + self.formatting.len()) / 64;
+        self.charge(cost)
+    }
+
+    /// Spend reopening work on an element's context.
+    fn charge_reopen(&mut self, opened: &Opened) -> bool {
+        self.charge(opened.cost)
+    }
+
+    /// Spend `cost` units of reopening work, or stop when it is spent.
+    fn charge(&mut self, cost: usize) -> bool {
+        match self.reopen_work.checked_sub(cost) {
+            Some(left) => {
+                self.reopen_work = left;
+                true
+            }
+            None => {
+                self.stop();
+                false
+            }
+        }
+    }
+
+    /// Open again, before content, the formatting elements after the last
+    /// marker that an end tag not their own closed. `false` once the check
+    /// has stopped.
+    fn reconstruct(&mut self) -> bool {
+        let open_or_marker = |entry: &Formatting| match entry {
+            Formatting::Marker => true,
+            Formatting::Element { id, .. } => self.open_ids.contains(id),
+        };
+        let start = match self.formatting.iter().rposition(open_or_marker) {
+            Some(at) => at + 1,
+            None => 0,
+        };
+        for index in start..self.formatting.len() {
+            let Some(Formatting::Element { opened, .. }) = self.formatting.get(index) else {
+                continue;
+            };
+            let opened = Rc::clone(opened);
+            if self.stack.len() >= MAX_DEPTH {
+                self.stop();
+                return false;
+            }
+            if !self.charge_reopen(&opened) {
+                return false;
+            }
+            let fostered = self.fosters(None);
+            let parent = self.insertion_context(fostered);
+            let ctx = parent.child(&opened);
+            let id = self.push_element(Rc::clone(&opened), parent, ctx, fostered);
+            self.formatting[index] = Formatting::Element { id, opened };
+        }
+        true
+    }
+
+    /// Put a formatting element on the list. A fourth copy of one token after
+    /// the last marker drops the earliest ("Noah's Ark").
+    fn push_formatting(&mut self, id: usize, opened: Rc<Opened>) -> bool {
+        if !self.charge_scan() {
+            return false;
+        }
+        let after_marker = self
+            .formatting
+            .iter()
+            .rposition(|entry| matches!(entry, Formatting::Marker))
+            .map_or(0, |at| at + 1);
+        let earliest_of_three = {
+            let mut same = (after_marker..self.formatting.len()).filter(|&at| {
+                matches!(&self.formatting[at], Formatting::Element { opened: other, .. } if other.same_token(&opened))
+            });
+            let first = same.next();
+            (same.count() >= 2).then_some(first).flatten()
+        };
+        if let Some(at) = earliest_of_three {
+            self.formatting.remove(at);
+        }
+        if self.formatting.len() >= MAX_FORMATTING {
+            self.stop();
+            return false;
+        }
+        self.formatting.push(Formatting::Element { id, opened });
+        true
+    }
+
+    /// The end tag of a formatting element, by HTML's adoption agency
+    /// algorithm. Closed across a block, a formatting element leaves the
+    /// block open: the block moves out of it, and a copy of the formatting
+    /// element opens inside the block around its content. `false` once the
+    /// check has stopped.
+    fn adoption_agency(&mut self, subject: &str) -> bool {
+        if let Some(top) = self.stack.last() {
+            if top.name() == subject && self.formatting_index(top.id).is_none() {
+                let top = self.stack.len() - 1;
+                self.pop_to(top);
+                return true;
+            }
+        }
+        for _ in 0..8 {
+            if let ControlFlow::Break(going) = self.adoption_step(subject) {
+                return going;
+            }
+        }
+        true
+    }
+
+    /// One pass of the adoption agency's outer loop: `Continue` to run it
+    /// again, `Break` with whether the check is still reading.
+    fn adoption_step(&mut self, subject: &str) -> ControlFlow<bool> {
+        if !self.charge_scan() {
+            return ControlFlow::Break(false);
+        }
+        let Some(entry) = self.last_formatting_named(subject) else {
+            self.any_other_end_tag(subject);
+            return ControlFlow::Break(true);
+        };
+        let Some(Formatting::Element { id, opened }) = self.formatting.get(entry) else {
+            return ControlFlow::Break(true);
+        };
+        let (formatting_id, opened) = (*id, Rc::clone(opened));
+        let Some(formatting) = self
+            .stack
+            .iter()
+            .rposition(|element| element.id == formatting_id)
+        else {
+            self.formatting.remove(entry);
+            return ControlFlow::Break(true);
+        };
+        if self.stack[formatting + 1..]
+            .iter()
+            .any(|element| SCOPE.contains(&element.name()))
+        {
+            return ControlFlow::Break(true);
+        }
+        let Some(furthest) = (formatting + 1..self.stack.len())
+            .find(|&at| SPECIAL_ELEMENTS.contains(&self.stack[at].name()))
+        else {
+            self.pop_to(formatting);
+            if let Some(at) = self.formatting_index(formatting_id) {
+                self.formatting.remove(at);
+            }
+            return ControlFlow::Break(true);
+        };
+        let Some((furthest, bookmark)) = self.keep_formatting_between(formatting, furthest) else {
+            return ControlFlow::Break(false);
+        };
+        self.move_into_furthest_block(formatting, formatting_id, opened, furthest, bookmark);
+        if self.recompute_from(formatting) {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(false)
+        }
+    }
+
+    /// The adoption agency's inner loop: between the formatting element at
+    /// `formatting` and the furthest block at `furthest`, formatting
+    /// elements are copied (the first three) and everything else is closed.
+    /// The furthest block's new position, and the copy the formatting
+    /// element's own copy goes after in the list, if any. `None` once the
+    /// check has stopped.
+    fn keep_formatting_between(
+        &mut self,
+        formatting: usize,
+        mut furthest: usize,
+    ) -> Option<(usize, Option<usize>)> {
+        let mut bookmark = None;
+        let mut node = furthest;
+        let mut inner = 0;
+        loop {
+            inner += 1;
+            node -= 1;
+            if node == formatting {
+                return Some((furthest, bookmark));
+            }
+            if !self.charge_scan() {
+                return None;
+            }
+            let node_id = self.stack[node].id;
+            let mut node_entry = self.formatting_index(node_id);
+            if inner > 3 {
+                if let Some(at) = node_entry.take() {
+                    self.formatting.remove(at);
+                }
+            }
+            let Some(node_entry) = node_entry else {
+                self.remove_from_stack(node);
+                furthest -= 1;
+                continue;
+            };
+            let copy = self.new_id();
+            self.open_ids.remove(&node_id);
+            self.open_ids.insert(copy);
+            self.stack[node].id = copy;
+            if let Some(Formatting::Element { id, .. }) = self.formatting.get_mut(node_entry) {
+                *id = copy;
+            }
+            if node + 1 == furthest {
+                bookmark = Some(copy);
+            }
+        }
+    }
+
+    /// The end of the adoption agency: the formatting element closes, and a
+    /// copy of it opens just inside the furthest block, around the block's
+    /// content. What hung between them now hangs from the element below the
+    /// formatting element, or is moved out of the table that element is.
+    fn move_into_furthest_block(
+        &mut self,
+        formatting: usize,
+        formatting_id: usize,
+        opened: Rc<Opened>,
+        furthest: usize,
+        bookmark: Option<usize>,
+    ) {
+        self.remove_from_stack(formatting);
+        let furthest = furthest - 1;
+        let copy = self.new_id();
+        self.open_ids.insert(copy);
+        self.stack.insert(
+            furthest + 1,
+            Element {
+                id: copy,
+                opened: Rc::clone(&opened),
+                parent: self.root,
+                ctx: self.root,
+                fostered: false,
+            },
+        );
+        let replacement = Formatting::Element { id: copy, opened };
+        match (bookmark, self.formatting_index(formatting_id)) {
+            (None, Some(at)) => self.formatting[at] = replacement,
+            (after, at) => {
+                if let Some(at) = at {
+                    self.formatting.remove(at);
+                }
+                let at = after
+                    .and_then(|after| self.formatting_index(after))
+                    .map_or(self.formatting.len(), |at| at + 1);
+                self.formatting.insert(at, replacement);
+            }
+        }
+        let below_is_table = formatting
+            .checked_sub(1)
+            .is_some_and(|below| TABLE_CONTEXT.contains(&self.stack[below].name()));
+        for (index, element) in self.stack[formatting..=furthest + 1].iter_mut().enumerate() {
+            element.fostered = index == 0 && below_is_table;
+        }
+    }
+
+    /// Work out again the context of every element from `from` up, after the
+    /// adoption agency moved them. `false` once the check has stopped.
+    fn recompute_from(&mut self, from: usize) -> bool {
+        for index in from..self.stack.len() {
+            let parent = if self.stack[index].fostered {
+                self.foster_parent_before(index)
+            } else {
+                index
+                    .checked_sub(1)
+                    .map_or(self.root, |below| self.stack[below].ctx)
+            };
+            let opened = Rc::clone(&self.stack[index].opened);
+            if !self.charge_reopen(&opened) {
+                return false;
+            }
+            let element = &mut self.stack[index];
+            element.parent = parent;
+            element.ctx = parent.child(&opened);
+        }
+        true
+    }
+
+    /// `<a>` inside an `<a>` still open after the last marker: a browser
+    /// closes the first by the adoption agency, then drops it from the list
+    /// and the stack. `false` once the check has stopped.
+    fn close_open_link(&mut self) -> bool {
+        let Some(entry) = self.last_formatting_named("a") else {
+            return true;
+        };
+        let Some(&Formatting::Element { id, .. }) = self.formatting.get(entry) else {
+            return true;
+        };
+        if !self.adoption_agency("a") {
+            return false;
+        }
+        if let Some(at) = self.formatting_index(id) {
+            self.formatting.remove(at);
+        }
+        if let Some(at) = self.stack.iter().position(|element| element.id == id) {
+            self.remove_from_stack(at);
+        }
+        true
     }
 
     fn start_tag(&mut self) {
@@ -618,27 +1582,20 @@ impl<'a> Reader<'a> {
             self.pos = self.text.len();
             return;
         };
-        self.close_implied(&tag.name);
-        let parent = self.context();
-        let inline = tag.attr("style").map(declarations).unwrap_or_default();
-        self.truncated |= inline.overlong;
-        let ctx = match self.sheet.matching(&tag, &mut self.rule_work) {
-            Some(rules) => parent.child(&tag, &rules, &inline.pairs),
-            None => {
-                // Past the rule budget: read on without rules, and say so.
-                self.truncated = true;
-                parent.child(&tag, &[], &inline.pairs)
-            }
-        };
-        let name = tag.name.as_str();
+        let name = tag.name.clone();
+        let name = name.as_str();
         if !INLINE_ELEMENTS.contains(&name) {
             self.visible.push(' ');
         }
-        if VOID_ELEMENTS.contains(&name) {
-            return;
-        }
         if SILENT_CONTENT.contains(&name) {
             self.raw_content(name);
+            return;
+        }
+        let in_template = self
+            .stack
+            .iter()
+            .any(|element| element.name() == "template");
+        if !self.before_opening(name, in_template) || VOID_ELEMENTS.contains(&name) {
             return;
         }
         if UNRENDERED_CONTENT.contains(&name) {
@@ -647,6 +1604,10 @@ impl<'a> Reader<'a> {
             }
             return;
         }
+        let fostered = self.fosters(Some(name));
+        let parent = self.insertion_context(fostered);
+        let opened = self.open(tag);
+        let ctx = parent.child(&opened);
         if LITERAL_CONTENT.contains(&name) {
             let content = self.raw_content(name);
             self.read_text(content, ctx);
@@ -655,38 +1616,189 @@ impl<'a> Reader<'a> {
         }
         if self.stack.len() >= MAX_DEPTH {
             // Stop reading: what follows cannot be placed in its context.
-            self.truncated = true;
-            self.pos = self.text.len();
+            self.stop();
             return;
         }
-        self.stack.push(Element {
-            name: tag.name,
-            ctx,
+        let id = self.push_element(Rc::clone(&opened), parent, ctx, fostered);
+        if name == "form" && !in_template {
+            self.form = Some(id);
+        }
+        if FORMATTING_ELEMENTS.contains(&name) && !self.push_formatting(id, opened) {
+            return;
+        }
+        if MARKER_ELEMENTS.contains(&name) {
+            if self.formatting.len() >= MAX_FORMATTING {
+                self.stop();
+                return;
+            }
+            self.formatting.push(Formatting::Marker);
+        }
+    }
+
+    /// What a browser does before it opens an element of `name`: close what
+    /// the tag closes, open what it implies, and open the active formatting
+    /// elements again. `false` when the tag opens nothing, or the check has
+    /// stopped.
+    fn before_opening(&mut self, name: &str, in_template: bool) -> bool {
+        // `<html>` and `<body>` add their attributes to the root, read
+        // before the body.
+        if matches!(name, "html" | "body") {
+            return false;
+        }
+        if TABLE_PARTS.contains(&name) {
+            return self.open_table_part(name);
+        }
+        if name == "table" && self.in_table_mode() {
+            // A table opened where a table's parts belong closes the open
+            // table first.
+            if let Some(at) = self.in_scope(&["table"], TABLE_SCOPE) {
+                self.pop_to(at);
+            }
+        }
+        if name == "form" {
+            if self.form.is_some() && !in_template {
+                return false;
+            }
+            if self.in_table_mode() {
+                // A form in a table holds nothing: a browser closes it at
+                // once.
+                if !in_template {
+                    self.form = Some(self.new_id());
+                }
+                return false;
+            }
+        }
+        self.close_implied(name);
+        if name == "a" && !self.close_open_link() {
+            return false;
+        }
+        if !NO_REOPEN.contains(&name) && !self.reconstruct() {
+            return false;
+        }
+        !(name == "nobr"
+            && self.in_scope(&["nobr"], SCOPE).is_some()
+            && !(self.adoption_agency("nobr") && self.reconstruct()))
+    }
+
+    /// A table's part opens only in a table: it closes the open cell or
+    /// caption, closes what stands above the section, row or table it
+    /// belongs in, and opens the section and row a browser implies around a
+    /// row or a cell. `false` when it opens nothing, or the check has
+    /// stopped.
+    fn open_table_part(&mut self, name: &str) -> bool {
+        if self.in_scope(&["table"], TABLE_SCOPE).is_none() {
+            return false;
+        }
+        if let Some(at) = self.in_scope(&["caption"], TABLE_SCOPE) {
+            self.pop_to(at);
+        }
+        if let Some(at) = self.in_scope(&["td", "th"], TABLE_SCOPE) {
+            self.pop_to(at);
+        }
+        let Some(table) = self.in_scope(&["table"], TABLE_SCOPE) else {
+            return false;
+        };
+        match name {
+            "td" | "th" => match self.in_scope(&["tr"], TABLE_SCOPE) {
+                Some(row) => {
+                    self.pop_to(row + 1);
+                    true
+                }
+                None => self.open_section(table) && self.open_implied("tr"),
+            },
+            "tr" => self.open_section(table),
+            _ => {
+                self.pop_to(table + 1);
+                true
+            }
+        }
+    }
+
+    /// Close what stands above the open table section, or open the `tbody`
+    /// a browser implies in the table at `table`.
+    fn open_section(&mut self, table: usize) -> bool {
+        match self.in_scope(&["tbody", "tfoot", "thead"], TABLE_SCOPE) {
+            Some(section) => {
+                self.pop_to(section + 1);
+                true
+            }
+            None => {
+                self.pop_to(table + 1);
+                self.open_implied("tbody")
+            }
+        }
+    }
+
+    /// Open an element the markup leaves out and a browser adds, styled by
+    /// the rules that match its name. `false` once the check has stopped.
+    fn open_implied(&mut self, name: &str) -> bool {
+        if self.stack.len() >= MAX_DEPTH {
+            self.stop();
+            return false;
+        }
+        let opened = self.open(Tag {
+            name: name.to_string(),
+            attrs: Vec::new(),
         });
+        let parent = self.context();
+        let ctx = parent.child(&opened);
+        self.push_element(opened, parent, ctx, false);
+        true
     }
 
     /// Close the elements a browser closes when `name` opens.
     fn close_implied(&mut self, name: &str) {
-        if CLOSES_P.contains(&name) && self.top_is(&["p"]) {
-            self.stack.pop();
+        match name {
+            "li" => self.close_list_item(&["li"]),
+            "dd" | "dt" => self.close_list_item(&["dd", "dt"]),
+            "button" => {
+                if let Some(at) = self.in_scope(&["button"], SCOPE) {
+                    self.pop_to(at);
+                }
+            }
+            "option" | "optgroup" => {
+                if self.top_is(&["option"]) {
+                    let top = self.stack.len() - 1;
+                    self.pop_to(top);
+                }
+            }
+            _ => {}
         }
-        let closes: &[&str] = match name {
-            "li" => &["li"],
-            "td" | "th" => &["td", "th"],
-            "tr" => &["td", "th", "tr"],
-            "dt" | "dd" => &["dt", "dd"],
-            "option" => &["option"],
-            _ => &[],
-        };
-        while self.top_is(closes) {
-            self.stack.pop();
+        if CLOSES_P.contains(&name) {
+            if let Some(at) = self.in_scope(&["p"], BUTTON_SCOPE) {
+                self.pop_to(at);
+            }
+        }
+        if HEADINGS.contains(&name) && self.top_is(HEADINGS) {
+            let top = self.stack.len() - 1;
+            self.pop_to(top);
+        }
+    }
+
+    /// `<li>`, `<dd>` and `<dt>` close the nearest open item of `names`,
+    /// unless a special element other than `address`, `div` or `p` stands
+    /// between.
+    fn close_list_item(&mut self, names: &[&str]) {
+        let mut close = None;
+        for (index, element) in self.stack.iter().enumerate().rev() {
+            let open = element.name();
+            if names.contains(&open) {
+                close = Some(index);
+                break;
+            }
+            if SPECIAL_ELEMENTS.contains(&open) && !matches!(open, "address" | "div" | "p") {
+                break;
+            }
+        }
+        if let Some(at) = close {
+            self.pop_to(at);
         }
     }
 
     fn top_is(&self, names: &[&str]) -> bool {
         self.stack
             .last()
-            .is_some_and(|element| names.contains(&element.name.as_str()))
+            .is_some_and(|element| names.contains(&element.name()))
     }
 
     fn read_name(&self, start: usize) -> String {
@@ -777,8 +1889,21 @@ impl<'a> Reader<'a> {
         if raw.is_empty() {
             return;
         }
-        let ctx = self.context();
-        self.read_text(&decode_entities(raw), ctx);
+        let text = decode_entities(raw);
+        let blank = text
+            .chars()
+            .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C'));
+        // Spaces in a table stay in it and hold no words; anything else
+        // opens the formatting elements again first, and in a table is moved
+        // to just before it.
+        if blank && self.top_is(TABLE_CONTEXT) {
+            return;
+        }
+        if !self.reconstruct() {
+            return;
+        }
+        let ctx = self.insertion_context(self.fosters(None));
+        self.read_text(&text, ctx);
     }
 
     /// Text in `ctx`: visible, or a flag when it holds words a person would
@@ -957,7 +2082,7 @@ struct StyleRule {
     selector: Selector,
     /// Shared by every selector of one block, so a long selector list does
     /// not copy the block once per selector.
-    declarations: Rc<[(String, String)]>,
+    declarations: Declared,
     /// What applying the declarations costs, in units of rule work.
     cost: usize,
 }
@@ -1027,11 +2152,7 @@ impl StyleSheet {
             if !prelude.trim_start().starts_with('@') {
                 let body = declarations(rest.get(open + 1..close).unwrap_or_default());
                 self.truncated |= body.overlong;
-                let cost = body
-                    .pairs
-                    .iter()
-                    .map(|(_, value)| 1 + value.len() / RULE_WORK_BYTES)
-                    .sum();
+                let cost = declarations_cost(&body.pairs);
                 let shared: Rc<[(String, String)]> = body.pairs.into();
                 for selector in prelude.split(',').filter_map(Selector::parse) {
                     self.push(StyleRule {
@@ -1059,7 +2180,7 @@ impl StyleSheet {
 
     /// The declarations of the rules that match `tag`, in source order.
     /// `None` once `work` runs out.
-    fn matching<'s>(&'s self, tag: &Tag, work: &mut usize) -> Option<Vec<&'s [(String, String)]>> {
+    fn matching(&self, tag: &Tag, work: &mut usize) -> Option<Vec<Declared>> {
         if self.rules.is_empty() {
             return Some(Vec::new());
         }
@@ -1098,7 +2219,7 @@ impl StyleSheet {
                 continue;
             }
             *work = work.checked_sub(rule.cost).unwrap_or_default();
-            matched.push(&rule.declarations[..]);
+            matched.push(Rc::clone(&rule.declarations));
         }
         (*work > 0).then_some(matched)
     }
@@ -1132,6 +2253,15 @@ struct Declarations {
     /// A value longer than [`MAX_CSS_VALUE_BYTES`], or with more than
     /// [`MAX_CSS_FUNCTIONS`] functions, was left out.
     overlong: bool,
+}
+
+/// What applying `declarations` costs: one unit each, and one more per
+/// [`RULE_WORK_BYTES`] of its value.
+fn declarations_cost(declarations: &[(String, String)]) -> usize {
+    declarations
+        .iter()
+        .map(|(_, value)| 1 + value.len() / RULE_WORK_BYTES)
+        .sum()
 }
 
 /// The `property: value` pairs of a declaration block, lower-cased and
@@ -1898,7 +3028,7 @@ mod tests {
                 ColorMatchesBackground,
             ),
             (
-                "<td bgcolor=\"#000000\"><font color=\"black\">x y</font></td>",
+                "<table><tr><td bgcolor=\"#000000\"><font color=\"black\">x y</font></td></tr></table>",
                 ColorMatchesBackground,
             ),
             (
@@ -2269,7 +3399,8 @@ mod tests {
             assert!(reasons(&html).is_empty(), "{html}");
         }
         // The background a tag rule sets is the one the inline colour is read on.
-        let html = "<style>td{background-color:#000}</style><td style=\"color:#fff\">White</td>";
+        let html = "<style>td{background-color:#000}</style>\
+                    <table><tr><td style=\"color:#fff\">White</td></tr></table>";
         assert!(reasons(html).is_empty(), "{html}");
     }
 
