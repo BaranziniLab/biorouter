@@ -18,16 +18,20 @@
 > links are refused and withheld, a recursive reader of a folder that holds a credential store is
 > refused, and the output redaction reads `NAME=value` anywhere on a line; see "Readers refused
 > by what they run", "Recursive readers of a store's folder" and "Output redaction" below.
-> Since 2026-12-03 (OP-P0-03) the sign-ins of the AWS, Azure, Google Cloud, Box and Proton Mail
-> Bridge command lines, OpenClaw and pybliometrics are on the floor, recursive readers above them
-> are refused, the commands that print an account's token are refused (their words read as the
-> shell splits them), and the output redaction knows the Google, Dropbox and MSAL token shapes and
-> OAuth fields in records, URLs and parameters; see "Account sign-ins", "Readers refused by what
-> they run" and "Output redaction" below. In that change's third review round each field of a word
-> the shell splits began to be judged as a path, a token printer's subcommand began to be read
+> Since 2026-12-03 (OP-P0-03) the sign-ins of the AWS, Azure and Google Cloud command lines are
+> on the floor, the sign-in stores and token commands of other command line tools are declared as
+> data in the marketplace's credential rows, which the guard reads into the same set, recursive
+> readers above them are refused, the commands that print an account's token are refused (their
+> words read as the shell splits them), and the output redaction knows the Google, Dropbox and
+> MSAL token shapes and OAuth fields in records, URLs and parameters; see "Account sign-ins",
+> "Declared credential rows", "Readers refused by what they run" and "Output redaction" below.
+> In that change's third review round each field of a word the shell splits began to be judged as
+> a path, a token printer's subcommand began to be read
 > where the tool reads it, and an OAuth parameter after an option's dash, a colon, a slash or an
 > outer pair's `=` began to be withheld; see "What happens now", "Readers refused by what they
-> run" and "Output redaction".
+> run" and "Output redaction". When the stores and token commands of single tools moved out of
+> the guard's code into declared rows, a glob character assigned inside quotes began to count as
+> a glob where the variable is used without them; see "What happens now".
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -85,19 +89,15 @@ takes care never to read (passwords) or to let leave the app (cookie values). Ch
 files (`Bookmarks`, `Preferences`, `Local State`) and any file merely called `Cookies` elsewhere
 stay readable. Like the rest of the floor, this stops an accident, not a determined program.
 
-Since 1.94.6 it also names gptr's session records, `serve-*` under a `gptr/mcp-serve/` folder
-(R's per-user cache: macOS `~/Library/Caches/org.R-project.R/R/gptr/`, Linux `~/.cache/R/gptr/`,
-Windows `…/AppData/Local/R/cache/R/gptr/`). gptr Agent's attach step writes one for each live R
-session it serves, and it holds the bearer token of that session's gptr server, which runs R code
-in the person's open session. The extension reads the record itself, so no chat's shell needs it.
-gptr's other cache files stay readable.
+From 1.94.6 and 2026-11-28 (OP-P0-03a) the floor also named three stores that each belong to a
+single tool: an extension's records of the sessions it serves, an MCP server's key file and a
+command line tool's token file. Since 2026-12-03 (OP-P0-03) they are declared credential rows,
+not names in the guard's code; see "Declared credential rows" below.
 
 Since 2026-11-28 (OP-P0-03a, from the skill triage's B3 idea 4) it also names
-`.config/zotero-mcp/config.json`, where the Zotero MCP server keeps its Zotero API key and a local
-write key, `.modal.toml`, which holds Modal's `token_id` and `token_secret`, and
 `proc/**/environ`, the environment of every running process on Linux: the background service's
-secret and each extension's tokens live there. Their neighbours stay readable: the folder's other
-files, `/proc/<pid>/status` and the rest of `/proc`. Two consequences of the last name: `find . -name
+secret and each extension's tokens live there. Its neighbours stay readable: `/proc/<pid>/status`
+and the rest of `/proc`. Two consequences of that name: `find . -name
 environ` is refused, and so is a path whose end is `environ` after an unknown part
 (`cat /proc/$PID/environ`). `.netrc` and the daemon's user-action key were already on the floor;
 the triage asked to confirm both, and the `h1_op_p0_03a_` tests now hold them to every spelling,
@@ -105,10 +105,11 @@ the `file:` URL included.
 
 ### Account sign-ins (OP-P0-03)
 
-Since 2026-12-03 the floor also names the files in which a command line tool keeps the person's
-sign-in to an account: a token, a refresh token, a client secret or a password, written in the
-clear or in a form the tool itself can read back. Each row was checked against the tool's own
-documentation or source, except the three marked as coming from the platform design. A pattern
+Since 2026-12-03 the floor also names the files in which the AWS, Azure and Google Cloud command
+lines keep the person's sign-in to an account: a token, a refresh token, a client secret or a
+password, written in the clear or in a form the tool itself can read back. Each row was checked
+against the tool's own documentation. Every other command line tool's sign-in stores are declared
+credential rows (below), matched the same way. A pattern
 starts with `**/`, so it matches at any depth, and every pattern is lower case: a name is matched
 as spelled and then in lower case, so a lower-case pattern refuses every spelling of it, which
 matters on a disk that ignores case (`~/.azure/ACCESSTOKENS.JSON`). A store is refused before it
@@ -120,20 +121,53 @@ exists, by its name, and a folder that is a store is refused whole, its listing 
 | AWS CLI | `~/.aws/sso/cache/` (IAM Identity Center tokens), `~/.aws/cli/cache/` (role credentials), `~/.aws/login/cache/` (`aws login`, 2.32.0 and later) | AWS CLI User Guide | `~/.aws/config`, the `~/.aws/login` folder |
 | Azure CLI | `~/.azure/msal_token_cache.json` and `.bin` (MSAL's token cache, encrypted on Windows), `~/.azure/service_principal_entries.json` and `.bin`, `~/.azure/accessTokens.json` (the ADAL cache of older releases) | Azure CLI documentation | `~/.azure/config`, `~/.azure/azureProfile.json` |
 | Google Cloud CLI | `credentials.db`, `access_tokens.db`, `application_default_credentials.json` and `legacy_credentials/` in `~/.config/gcloud/` (`%APPDATA%\gcloud\` on Windows) | gcloud reference | `active_config`, `configurations/`, `logs/` |
-| Google Workspace CLI | `~/.config/gws/` | platform design | none in that folder |
-| xurl (X) | `~/.xurl` | platform design | |
-| himalaya | `~/.config/himalaya/config.toml`, which may hold a password | platform design | the folder's other files |
-| Proton Mail Bridge v3 | `vault.enc`, `insecure/` (the vault Bridge keeps in the clear when no keychain is available), `grpcServerConfig.json` and `grpcClientConfig_<id>.json` (the token its interface connects with), in `~/.config/protonmail/bridge-v3/` on Linux (or under `$XDG_CONFIG_HOME`), `~/Library/Application Support/protonmail/bridge-v3/` on macOS and `%APPDATA%\protonmail\bridge-v3\` on Windows | [proton-bridge](https://github.com/ProtonMail/proton-bridge) source (`internal/locations`, `internal/vault`, the gRPC service) | its logs and mail cache, which live in its data and cache folders, and a listing of the settings folder |
-| Box CLI | `~/.box/box_environments.json` (environments with their client secrets) and `~/.box/<environment>_token_cache.json`, written when the CLI keeps them in files rather than the system's secure storage | [boxcli](https://github.com/box/boxcli) README and `docs/tokens.md` | `~/.box/settings.json` |
-| OpenClaw | in `~/.openclaw/`: `credentials/`, `secrets.json`, `state/openclaw.sqlite` (the state database, which holds MCP OAuth tokens, with its `-wal` and `-shm` files), and each agent's `agents/<id>/agent/auth.json`, `auth-profiles.json` and `openclaw-agent.sqlite` | OpenClaw documentation ("Where things live on disk", "Secrets and storage") | `openclaw.json`, `workspace/`, `logs/` |
-| pybliometrics | `~/.config/pybliometrics.cfg` (the Scopus API key and institution token), and the legacy `~/.pybliometrics/Scopus/config.ini` and `~/.scopus/config.ini` it still reads first | pybliometrics configuration documentation and `constants.py` | `~/.cache/pybliometrics/`, a `pybliometrics.cfg.example` |
 
 A recursive reader aimed at a folder above any of these stores is refused when the store exists
 (see "Recursive readers of a store's folder"), and the commands that print an account's token are
-refused by what they run (see "Readers refused by what they run"). Six more stores that may hold a
-password or token in plain text are left readable until the owner decides: rclone's
-`rclone.conf`, `~/.msmtprc`, `~/.mbsyncrc`, aerc's `accounts.conf`, the `mcp-remote` token cache
-and OpenClaw's `openclaw.json` (see "Known gaps").
+refused by what they run (see "Readers refused by what they run"). Five more stores that may hold
+a password or token in plain text are left readable until the owner decides, beside any file a
+declared row leaves readable next to its stores: rclone's `rclone.conf`, `~/.msmtprc`,
+`~/.mbsyncrc`, aerc's `accounts.conf` and the `mcp-remote` token cache (see "Known gaps").
+
+### Declared credential rows (OP-P0-03)
+
+A store or a token command that belongs to one tool, rather than to the operating system, to a
+format many tools share, or to the AWS, Azure, Google Cloud and GitHub command lines, is data, not
+code. It is a row in [`landing/catalog/credentials.json`](../../landing/catalog/credentials.json),
+which `landing/scripts/build-registry.mjs` copies into the `credentials` list of the declarations
+channel, `landing/declarations.json` (see [the BAAM catalog](../extensions/baam-catalog.md#declarations)).
+A row has an `id`, `used_by` (the catalog items that need it), `stores` (path globs) and
+`token_commands`: each a list of `programs`, a `path` of subcommand levels (each level the words
+that may stand there) and an optional `flag` (its `names`, and `boolean` when a value such as
+`false` turns it off). `check-catalog.mjs` and the app's own parser hold every row to one floor,
+so a store glob cannot name a whole folder of ordinary files and a program is a bare name or a
+`**/` glob ending in a bare name below a literal folder.
+
+The guard's code names no such tool. `secret_guard/declared.rs` builds the set in force
+synchronously at the guard's first use in every process, before any scan and with no call: the
+compiled floor, written as rows of the same shape (`compiled-floor`: the AWS, Azure and Google
+Cloud stores and the token commands of `gcloud`, `aws`, `az` and `gh`), the rows of the
+`declarations.json` embedded in the build, and the rows of the last good copy the daemon saved,
+`<state>/marketplace/declarations-last-good.json`, when one is there. A CLI session, a
+`biorouterd mcp` child, ACP and every test binary therefore hold at least the rows the build
+shipped. When the daemon loads a newer document, `crates/biorouter/src/marketplace_declarations.rs`
+calls `declare_credentials`, which only adds: each row is read again by the guard's own parser, a
+row the set holds already is skipped, and the set holds at most 4,096 rows. A row a later document
+drops stays in force until the process ends; the next process starts from the newer last good
+copy, which does not hold it. Each addition moves the set to a new generation, and a guard
+memoised for a folder (`SecretGuard::cached_for_dir`) or the application exporter's secret floor
+is rebuilt at its next use. A built-in extension's subprocess holds the embedded rows and the last
+good copy from its start, and a row loaded after it started reaches it at its next start. The
+daemon's dispatch scan, which sees every load, stays the authority.
+
+A declared store glob is matched as the floor's patterns are: at any depth after `**/`, as spelled
+and in lower case, before the file exists, and a folder that is a store is refused whole. For the
+recursive readers the guard finds each declared store from its glob's literal head, below the
+home folder, its `.config`, `.local/share`, `Library/Application Support`, `AppData/Roaming` and
+`AppData/Local`, and `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `APPDATA` and `LOCALAPPDATA`: a plain
+segment by its name in any case, a segment with a wildcard by listing the folder (at most 256
+entries), and a `**` ends the walk, since the folder it starts in is the store. A declared token
+command is read by the reader the floor's commands use (see "Readers refused by what they run").
 
 ### The Chrome key helper (BB-23)
 
@@ -223,7 +257,7 @@ what such a command prints still passes the output redaction, which reads a `ps 
   as a command or as `python -m keyring`. Biorouter's own provider keys are in that store.
   `security list-keychains`, `find-certificate` and `find-identity` stay allowed.
 - **Commands that print an account's token** (since 2026-12-03, OP-P0-03). Each is the command
-  its tool documents as printing the signed-in account's token, keys or password:
+  its tool documents as printing the signed-in account's token, keys or password. The floor's are
   `gcloud auth print-access-token` and `gcloud auth print-identity-token` (also with
   `application-default` between, as `gcloud auth application-default print-access-token`),
   `gcloud config config-helper` (which prints the access token and the ID token with the
@@ -232,14 +266,18 @@ what such a command prints still passes the output redaction, which reads a `ps 
   dotted part names a secret, a password or a token (`aws_secret_access_key`, `aws_session_token`,
   `profile.demo.aws_secret_access_key`) or cannot be known, `az account get-access-token`,
   `gh auth token`, `gh auth status` with `--show-token` (or `--show-token=` a true value) or `-t`
-  (alone or in a group of short options, `-at`), `box tokens:get` and `box tokens:exchange` (and
-  `box tokens get`), Proton Mail Bridge's interactive command line (`protonmail-bridge --cli` or
-  `-c`, and its Linux binary `bridge` when its path names Proton), whose `info` prints each
-  account's IMAP and SMTP password, and `get` of a Docker credential helper (any program named
-  `docker-credential-…`: `-gcloud`, `-osxkeychain`, `-desktop`, `-ecr-login`, `-pass`,
-  `-secretservice`, `-wincred`), which prints the user name and secret Docker keeps for the
-  registry named on its standard input, or a token it fetches for the signed-in account. The
-  program is read by its name with `.exe`, `.cmd` or `.bat` removed, so `gcloud.cmd` counts.
+  (alone or in a group of short options, `-at`), and `get` of a Docker credential helper (any
+  program named `docker-credential-…`: `-gcloud`, `-osxkeychain`, `-desktop`, `-ecr-login`,
+  `-pass`, `-secretservice`, `-wincred`), which prints the user name and secret Docker keeps for
+  the registry named on its standard input, or a token it fetches for the signed-in account. Every
+  other tool's are the token commands of the declared credential rows (above). The `gcloud`,
+  `aws export-credentials`, `az` and `gh` commands are themselves rows, of the compiled floor, so
+  one reader reads every row and none is a special case. The program is read by its name with
+  `.exe`, `.cmd` or `.bat` removed, so `gcloud.cmd` counts. A row may instead give its program as
+  a `**/` path glob, for a tool whose binary has an ordinary name and is known only by its folder
+  (`**/example-vendor/bin/run`): it matches only a program written as a path, resolved against the
+  folders the command may run in, as written and with its links resolved, so
+  `/opt/example-vendor/bin/run` matches and a `run` found on `PATH` never does.
   Each step is the next word that is not an option, where the tool reads its subcommand, so a
   printer's words elsewhere on the line do not count: `gh search issues auth token`,
   `gh issue list --search auth token` and `aws s3 cp configure get` stay allowed. Option words
@@ -253,16 +291,24 @@ what such a command prints still passes the output redaction, which reads a `ps 
   it. A variable that may hold several values is read once for each, so one that is an option on
   one branch and a word on another is read both ways. A word in a step's place that is none of
   these ends the reading, so `gcloud compute ssh "$HOST" --command "$CMD"` stays allowed. A
-  command line with a word that is exactly `--help` is left alone. `gcloud auth list`, `gcloud config get-value project`,
-  `aws configure list`, `aws configure get region` (and `aws_access_key_id`, the key's public
-  half), `az account show`, `gh auth status` without the token, `box tokens:revoke`,
-  `protonmail-bridge --noninteractive`, iproute2's `bridge link show` and
-  `docker-credential-desktop list` stay allowed. The refusal names the command, says that what it
-  prints would reach the model and the chat's record, says that a word it cannot know counts as
-  one that could make it do so, points at the tool's own commands that use the sign-in without
-  showing it (`gcloud storage ls`, `aws s3 ls`, `gh api`) and at quoting a variable that is only
-  a value, and tells the model to ask the person to provide the token or to run the command
-  themselves.
+  command line with a word that is exactly `--help` is left alone.
+
+  A row's flag counts as set when a word is `--name` or `-name`, alone or with `=value`, for any
+  of its names; a boolean flag only with no value or a value Go's `strconv.ParseBool` reads as
+  true, so `--serve=false` does not set it. It also counts as set when a single-dash group of two
+  or more letters holds a one-letter name (`-at`), and when a word's value cannot be known, since
+  it could be the flag. The reader does not know which of a tool's options take a value, so since
+  2026-12-03 `gh auth status --hostname "$HOST"`, with `HOST` set nowhere the guard can see, is
+  refused, quoted or not, while `gh auth status --hostname github.com` is not.
+  `gcloud auth list`, `gcloud config get-value project`, `aws configure list`,
+  `aws configure get region` (and `aws_access_key_id`, the key's public half), `az account show`,
+  `gh auth status` without the token and `docker-credential-desktop list` stay allowed. The
+  refusal names the command and the program of the row it matched (`gh`), says that what it
+  prints would reach the model and the chat's record and that a word the guard cannot know counts
+  as one that could make it do so, asks for a variable that is only a value to be quoted, points
+  at the tool's own commands, which use the sign-in without showing it, and tells the model to ask
+  the person to provide the token or to run the command themselves. It names no command of any
+  tool, since the reader knows none.
 
   The words after the program are read as the shell will pass them
   (`Resolver::argument_lines`). A variable or a command substitution outside double quotes is
@@ -271,10 +317,10 @@ what such a command prints still passes the output redaction, which reads a `ps 
   `IFS=:; A='auth:token'; gh $A` are refused while `A=auth; gcloud $A list` is not. A brace
   expansion is read as one word per alternative, in order (`gh {auth,token}`), and `"$@"` and an
   expansion the guard does not emulate (`"${A[@]}"`) count as several words even in quotes. A
-  part whose value cannot be known, written without quotes, may itself be several words, so
-  `gh $SUBCOMMAND` is refused, and so is `gh auth status --hostname $HOST` when `HOST` is not set
-  where the guard can see it (its value could end in `-t`); in quotes (`"$HOST"`) it is one word
-  and stays allowed. The same reading applies to the other readers in this list
+  part whose value cannot be known, written without quotes, may itself be several words, up to
+  four, the deepest subcommand path a row may have, so `gh $SUBCOMMAND` is refused, and so is
+  `gh auth status --hostname $HOST` when `HOST` is not set where the guard can see it (its value
+  could end in `-t`). The same reading applies to the other readers in this list
   (`A='-p 1 eww'; ps $A`, `A='get demo-service someone'; keyring $A`). A command whose words can
   be split more than 64 ways, or that splits a word while giving `IFS` a value the guard cannot
   know, is refused as too complex.
@@ -312,21 +358,18 @@ could make them optional: `find ~/.local/state -name runtime.json -exec cat {} +
 the way to the key), a name test after the action, and any path, regex or link test (`-path
 '*daemon*'`, `-regex '.*'`, `-lname`) do not keep it off. The stores are the
 floor's files that sit in a folder of their own: `.aws/credentials`, the SSH private keys,
-`.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/zotero-mcp/config.json`,
-`.codex/auth.json`, `.claude/.credentials.json`, Biorouter's `secrets.yaml` and the shared
+`.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.codex/auth.json`, `.claude/.credentials.json`, Biorouter's `secrets.yaml` and the shared
 daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `BIOROUTER_PATH_ROOT` and
 `APPDATA` put them, and since 2026-12-03 the account sign-ins above (OP-P0-03): the AWS CLI's
-three caches, the Azure CLI's token and service principal files, the Google Cloud CLI's files
-(also in `%APPDATA%\gcloud`), the Google Workspace CLI's folder, himalaya's configuration, Proton
-Mail Bridge's vault, insecure vault and gRPC configs in each of its settings folders, the Box
-CLI's environments and token caches, OpenClaw's credentials, secrets, state database and each
-agent's sign-ins, and pybliometrics' configuration. A store whose name varies (the Box CLI's
-`<environment>_token_cache.json`, Bridge's `grpcClientConfig_<id>.json`, OpenClaw's agents, and
-the `-wal`, `-shm` and `-journal` files SQLite keeps beside OpenClaw's databases, which can exist
-without the database) is found by listing its folder, at most 256 entries. So `cp -r ~/.aws /tmp/x`, `tar cf - ~/.ssh | base64`,
+three caches, the Azure CLI's token and service principal files and the Google Cloud CLI's files
+(also in `%APPDATA%\gcloud`), and every store of the declared credential rows, found from each
+glob's literal head as "Declared credential rows" describes. A store whose name varies (a glob
+segment with a wildcard, as in `**/.example-cli/*_token_cache.json`, or the `-wal`, `-shm` and
+`-journal` files SQLite keeps beside a database, which can exist without it) is found by listing
+its folder, at most 256 entries. So `cp -r ~/.aws /tmp/x`, `tar cf - ~/.ssh | base64`,
 `grep -r . ~/.local/state/biorouter`, `find ~/.local/state -type f -exec base64 {} +`,
-`cp -r ~/.azure /tmp/x`, `grep -r token ~/.box` and `tar czf /tmp/o.tgz -C ~ .openclaw` are
-refused, while `cp -r ~/.openclaw/workspace /tmp/w`, `grep -r ERROR ~/.local/share/protonmail`
+`cp -r ~/.azure /tmp/x` and `tar czf /tmp/o.tgz -C ~ .config/gcloud` are refused, and so is a
+recursive read of a declared store's folder, while `cp -r ~/.config/gcloud/logs /tmp/l`
 and `grep -r TODO .` in a project, `ls -R ~/.local/state` and `find ~/.local/state -name
 runtime.json` are not. A folder is compared as written and with its links resolved. A copy's
 destination is not a folder it reads. The home folder itself and the folders above it are not
@@ -495,13 +538,19 @@ A command is read the way the shell will read it, by the resolver under
   expansion (`{credentials,config}`), zsh alternation and bash extglobs (`(credentials|config)`),
   and values assigned earlier in the same command (`H=$HOME; cat $H/.aws/credentials`). A value
   that cannot be known yet — a command substitution, a variable nothing set — is kept as an
-  explicit hole rather than guessed.
+  explicit hole rather than guessed. Whether a glob character in a variable's value is live is
+  decided where the variable is used, as the shell decides it: since 2026-12-03 (OP-P0-03)
+  `A="$HOME/.aws/cred*"; cat $A` is refused, because the `*` assigned inside quotes still globs
+  when `$A` is used without them, while `A="$HOME/.aws/cred*"; cat "$A"` reads a file literally
+  named `cred*`. Until then the quotes at the assignment were kept, and the first command was read
+  as that literal name. A `for` list's glob (`for f in ~/.aws/*; do cat "$f"; done`) stays a glob
+  however the body quotes the variable, since the shell expanded it before the loop began.
 - **Word splitting** (`resolve.rs`, since 2026-12-03, OP-P0-03). A variable or a command
   substitution outside double quotes reaches a program as one argument per field, so each field
   of such a word is judged as a path of its own, beside the whole reading
   (`Resolver::split_fields`): `A="$HOME/.aws/credentials /dev/null"; cat $A` and
   `A="/etc/hosts $HOME/.aws/credentials"; cat $A` are refused, and so is a recursive reader whose
-  folder is one field (`A="/tmp/none $HOME/.box"; cp -r $A /tmp/x`). Fields are cut at blanks and
+  folder is one field (`A="/tmp/none $HOME/.azure"; cp -r $A /tmp/x`). Fields are cut at blanks and
   at each value the command or the environment gives `IFS`. An `IFS` nothing sets reads as the
   value a shell starts with and as empty, never as a hole, so saving and restoring it
   (`OLD=$IFS; …; IFS=$OLD`) keeps a separator the guard knows. A word that splits while `IFS`
@@ -748,8 +797,8 @@ recognises credential material in a tool result and replaces the value with a ma
 - since 2026-12-03 (OP-P0-03), OAuth fields in lower and camel case (`access_token`,
   `accessToken`, `refresh_token`, `refreshToken`, `id_token`, `idToken`, `client_secret`,
   `clientSecret`, `bearer_token`, `bearerToken`) as the quoted key of a record (JSON, Python's
-  dict repr, a tool's structured content: the AWS SSO cache, the Azure CLI's legacy cache, the
-  Box CLI's token cache, Google's application default credentials), as the name of a NUL-framed
+  dict repr, a tool's structured content: the AWS SSO cache, the Azure CLI's legacy cache, a
+  command line tool's token cache, Google's application default credentials), as the name of a NUL-framed
   pair (a process's `environ`), or as a parameter whose value has a digit: `name=value` at the
   start of a line or after `?`, `&`, `#`, `;`, a quote, a blank, a NUL, an option's dash, a
   colon, a slash or an outer pair's `=`, so a URL query, fragment or form body
@@ -780,6 +829,24 @@ recognises credential material in a tool result and replaces the value with a ma
   front of a line: the file's name and a `:` or a context line's `-`, and a line number, as `grep
   -n` and `grep -rno` write it). A hex `key` beside other fields on one line, as in a cache entry,
   is left alone.
+
+### Which formats the redaction may learn
+
+A format joins `guardrails/secret_output.rs` only when all of these hold:
+
+- it is a distinctive prefix or shape that can hardly be anything else;
+- its false positives on the fixture corpus (the ordinary text the redaction tests must return
+  byte for byte) have been counted, and the count is recorded beside the detector's tests;
+- it can only withhold: it adds a marker in place of a value and never lets through text that
+  another detector withholds.
+
+A detector names a format, never a catalog item, a connector or a service's product. A tool whose
+tokens have no such format is covered by its store row and token command row (see "Declared
+credential rows"), not by a new detector. A short prefix that ordinary text also contains follows
+the model of the `sl.` guard (`is_mixed_token`): the text after the prefix must hold a digit, an
+upper-case and a lower-case letter, so a long identifier after `sl.` stays.
+
+### Where the redaction runs
 
 It runs inside the future `dispatch_tool_call` returns, so the agent loop, the Claude Code and
 Codex tool bridge (whose results never pass the agent loop's own output guardrail),
@@ -854,14 +921,16 @@ boundary against a determined adversary — the same ruling that governs
   `launchctl procinfo` and `launchctl print` may show a process's environment on macOS; that has
   not been confirmed, and they are not refused. A `ps eww` listing such a command prints still
   passes the `NAME=value` redaction, and `psutil`'s dict is read as Python's dict repr.
-- **Account sign-ins the floor does not name** (OP-P0-03). Six stores that may hold a password
+- **Account sign-ins the floor does not name** (OP-P0-03). A tool with no declared credential row
+  is not protected beyond the floor, and a row a catalog item needs is added in the catalog, not
+  in the guard's code. Five stores that may hold a password
   or token in plain text wait on an owner decision and are readable: rclone's `rclone.conf`
   (whose remotes may hold tokens and obscured passwords), `~/.msmtprc` and `~/.mbsyncrc` (a
-  `password` line), aerc's `accounts.conf` (a password in a source URL), the `mcp-remote` token
-  cache and OpenClaw's `openclaw.json`. A store a tool was told to keep elsewhere
-  (`CLOUDSDK_CONFIG`, `OPENCLAW_STATE_DIR`, the AWS CLI's login cache directory setting) is
-  protected only where its own file name matches a pattern, and a recursive reader above it is not
-  refused. Other commands that print a credential are not refused. `aws sts get-session-token`
+  `password` line), aerc's `accounts.conf` (a password in a source URL) and the `mcp-remote`
+  token cache, and any file a declared row leaves readable beside its stores. A store a tool was
+  told to keep elsewhere (`CLOUDSDK_CONFIG`, a tool's own state folder setting, the AWS CLI's login
+  cache directory setting) is protected only where its own file name matches a pattern, and a
+  recursive reader above it is not refused. Other commands that print a credential are not refused. `aws sts get-session-token`
   and `assume-role` and `aws sso get-role-credentials` print JSON whose `SecretAccessKey` (or
   `secretAccessKey`) and `SessionToken` the output redaction withholds, by name. `gh auth
   git-credential get` prints the GitHub token, which the redaction withholds by its `gh…_`
@@ -875,18 +944,31 @@ boundary against a determined adversary — the same ruling that governs
   neither is one that reads its subcommand from somewhere the guard does not follow (a file
   passed to `xargs -a`, a `read` from standard input). Variables and the shell's word splitting
   are followed for the readers refused by what they run and for the paths every command reads,
-  not yet for the options and operands of the recursive readers: an option held in a variable
-  (`F=-r; cp $F ~/.box /tmp/x`), or an option and a folder held together in one
-  (`A="-r $HOME/.box"; cp $A /tmp/x`), is not read as an option, and a variable that holds both
-  the folder and the destination (`A="$HOME/.box /tmp/x"; cp -r $A`) is taken whole as the
+  a glob character assigned inside quotes included where the variable is used without them
+  (`A="$HOME/.aws/cred*"; cat $A`, refused since 2026-12-03; until then this line claimed the
+  paths were followed while that spelling read as a literal name), but not yet for the options
+  and operands of the recursive readers: an option held in a variable
+  (`F=-r; cp $F ~/.azure /tmp/x`), or an option and a folder held together in one
+  (`A="-r $HOME/.azure"; cp $A /tmp/x`), is not read as an option, and a variable that holds both
+  the folder and the destination (`A="$HOME/.azure /tmp/x"; cp -r $A`) is taken whole as the
   destination, so the rule for a store's folder does not see the copy.
+- **Declared rows reach a running process only by adding** (OP-P0-03). A row a later document
+  drops keeps applying in the daemon until it restarts, and a built-in extension's subprocess
+  holds only the rows it started with, so a row loaded after it started reaches its own checks at
+  its next start; the daemon's dispatch scan sees every load. A row whose program the guard
+  cannot read from the command (a program started from code, or named at run time) is not
+  refused, as with the floor's readers. A row's flag is read without knowing which options take
+  a value, so a word the guard cannot know refuses the command (`gh auth status --hostname
+  "$HOST"`), and a single-dash group of letters holding the flag's one-letter name refuses it
+  even where the tool reads that word as one long option.
 - **Account secrets with no recognisable shape** pass the output redaction: an MSAL `secret`
-  outside a cache entry that names its `credential_type`, an X (Twitter) bearer token (X documents
-  no shape for one), pybliometrics' `APIKey` and `InstToken` values, and an OAuth field written as
+  outside a cache entry that names its `credential_type`, an API key or bearer token whose service
+  documents no shape for it, and an OAuth field written as
   a YAML or TOML key or an assignment with blanks around `=` (`access_token: …`,
   `refresh_token = "…"`), right after code punctuation (`f(refresh_token=…)`,
   `{refresh_token=…}`, an attribute's dot in `self.refresh_token=…`), or with a bare value that has no digit or has code punctuation in it,
-  all of which are read as code. The floor names the files that hold them instead.
+  all of which are read as code. The floor and the declared credential rows name the files that
+  hold them instead.
 - **A value in a `ps eww` listing is cut at a space or punctuation**, and what is left of it is
   not withheld when it is shorter than eight characters (`DB_PASSWORD=Pa55;word` passes whole),
   because nothing marks where a value in such a listing ends; only text with NULs
@@ -917,6 +999,8 @@ BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --test developer_guard_execution
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- secret_output extension_manager guardrails::tool_output
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- op_p0_03_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard::declared brief1_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- marketplace_declarations
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-server --lib -- crew::local_files
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-server --lib -- routes::shell
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib issue522
@@ -979,6 +1063,20 @@ in double quotes, and `an_unset_ifs_reads_as_empty_and_as_the_default` in `expan
 in for Linux's, so a glob over it is tested on every host. The fake key material is
 assembled at run time so no key-shaped literal sits in the source. None of the tests reads the
 real `~/.aws`, `~/.ssh` or `~/.config/biorouter`.
+
+The declared credential rows are tested with invented ids only. The account tables run against
+invented rows the fixtures declare with `declare_credentials`, as the daemon declares a live load.
+`brief1_declared_credentials_tests` in `secret_guard.rs` holds a declared store refused in every
+spelling, a declared token command refused (and allowed with `--help`), a program path glob
+matched only below its folder with Go's boolean values, the floor holding with no declarations,
+every store and token command of the embedded copy refused in a process that declared nothing
+(the test reads the rows and names none), a live row reaching a guard already cached for a
+folder, a row below the declarations floor never declared, and none of the names the declared
+rows moved out of the guard appearing in its source. `secret_guard/declared/tests.rs` holds the
+floor's rows, the program glob, the example path and command a test derives from a row, and a
+row's round trip through its document form; the `marketplace_declarations` tests in
+`crates/biorouter` hold a row absent from the embedded copy arriving from the live document and
+every embedded store refused after a load.
 
 ## Related documentation
 
