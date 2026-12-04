@@ -123,23 +123,51 @@ credit and licence text are in `NOTICE`.
 
 For a field the binding marks as HTML, `guardrails/connector_html.rs` reads
 the markup the way a person would see it rendered and reports text a person
-would not see: `display:none`, `visibility:hidden`, zero size, opacity near
-zero, text coloured like its background, the `hidden` attribute, a position
-far off screen, and text inside an element that is never rendered. The
-result is a note above the frame. The field's text is kept as it is.
+would not see. The result is a note above the frame, naming each technique
+found. The field's text is kept as it is.
 
-Known limits, so a clean result is not read as more than it says:
+The check is a list of known hiding techniques, not a browser. **A field with
+no note is not a field with nothing hidden in it.** It recognises:
 
-- Only inline `style` attributes and the `hidden`, `bgcolor` and
-  `<font color>` attributes are read. Rules in a `<style>` block, classes and
-  external stylesheets are not applied.
-- Comments, `<script>`, `<style>` and `<title>` are skipped without a note.
-  The frame still covers their text.
-- The check reads up to 1 MiB and 512 nested elements. Past either it writes
-  "HTML check incomplete" above the frame.
-- A marketing email's preheader (preview text in a hidden box) is flagged.
-  That is intended: it is the same mechanism, and the flag is a note, not a
-  block.
+- `display:none`, `visibility:hidden` or `collapse`, opacity near zero, a font
+  size near zero, and a box of zero size, or with a zero `line-height`, that
+  clips its overflow.
+- `clip` and `clip-path` shapes with no area, a `transform`, `scale` or
+  `translate` that shrinks the text to nothing or moves it far off screen,
+  large negative offsets, Outlook's `mso-hide:all`, the `hidden` attribute and
+  `<template>`.
+- Text coloured like its background, with colours written as hex, `rgb()`,
+  `hsl()`, any of the 148 CSS named colours, `transparent` or `currentcolor`,
+  from inline styles, `bgcolor` and `<font color>`.
+- Rules in a `<style>` block whose selector is one compound of a tag name,
+  classes and an id (`p`, `.preheader`, `td.note#x`), applied between the
+  presentational attributes and the inline style.
+- Words inside an HTML comment, and inside `<iframe>`, `<noembed>` and
+  `<noframes>`, none of which a person sees. Outlook's conditional-comment
+  tests (`[if mso]>`, `<![endif]`) and the markup they guard are not words.
+- CSS escapes, such as `displ\61 y`, are read as a browser reads them.
+
+What it does not recognise:
+
+- `<script>`, `<style>` and `<title>` are skipped without a note: all three
+  are ordinary in mail and a person never reads them in the message body. The
+  model does read them, and the frame still covers their text.
+- Text in attribute values (`alt`, `title`, `data-*`, `aria-label`).
+- Rules inside an at-rule (`@media`, `@supports`), selectors with a
+  combinator, `*`, a pseudo-class or an attribute test, and external
+  stylesheets. Specificity and `!important` are not computed, so a rule that a
+  later one overrides may still be noted.
+- Anything that needs layout: text pushed out of a small clipped box by a
+  positive offset, text drawn under another element, a closed `<details>`,
+  `-webkit-text-fill-color`, filters and blend modes.
+- The check reads up to 1 MiB, 512 nested elements, 4,096 `<style>` rules and
+  a bounded amount of rule matching. Past any of them it writes "HTML check
+  incomplete" above the frame.
+
+A marketing email's preheader (preview text in a hidden box) is noted, and
+so is text that only some mail clients show, such as Outlook-only or
+phone-only text. That is intended: it is the same mechanism, and the note is
+a note, not a block.
 
 ### A representation mismatch
 

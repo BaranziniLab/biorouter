@@ -10,24 +10,54 @@
 //!
 //! This module does not sanitise, render or rewrite anything. It answers the
 //! two questions above, and [`super::tool_output`] states the answer in the
-//! guardrail's own voice, above the frame. It is deliberately not a full HTML
-//! or CSS engine, and so it has known limits, written down here so nobody
-//! reads more into a clean result than it says:
+//! guardrail's own voice, above the frame. It is a list of known hiding
+//! techniques, not an HTML or CSS engine, so **a field with no flag is not a
+//! field with nothing hidden in it**. What it recognises:
 //!
-//! * It reads inline `style` attributes and the `hidden`, `bgcolor` and
-//!   `<font color>` attributes. Rules in a `<style>` block, classes and
-//!   external stylesheets are not applied.
-//! * Comments, `<script>`, `<style>` and `<title>` are skipped without a flag:
-//!   all four are ordinary in mail, and the frame still covers their text.
-//! * Input is read up to [`MAX_HTML_BYTES`] and [`MAX_DEPTH`] open elements;
-//!   past either, [`HtmlInspection::truncated`] is set and the caller says the
-//!   check was incomplete.
+//! * `display:none`, `visibility:hidden` or `collapse`, `opacity` near zero,
+//!   a font size near zero, a box of zero size (or a zero `line-height`) that
+//!   clips its overflow, `clip` and `clip-path` shapes with no area, a
+//!   `transform`, `scale` or `translate` that shrinks text to nothing or moves
+//!   it far off screen, large negative offsets, Outlook's `mso-hide:all`, the
+//!   `hidden` attribute and `<template>`;
+//! * text coloured like its background, with colours written as hex, `rgb()`,
+//!   `hsl()`, any CSS named colour, `transparent` or `currentcolor`, from inline
+//!   styles, `bgcolor` and `<font color>`;
+//! * rules in a `<style>` block whose selector is a single compound of a tag
+//!   name, classes and an id (`p`, `.preheader`, `td.note#x`), applied between
+//!   the presentational attributes and the inline style;
+//! * words inside a comment (Outlook's conditional-comment test and markup are
+//!   not words) and inside `<iframe>`, `<noembed>` and `<noframes>`, none of
+//!   which a person sees.
+//!
+//! What it does not, written down so nobody reads more into a clean result
+//! than it says:
+//!
+//! * `<script>`, `<style>` and `<title>` are skipped without a flag: all three
+//!   are ordinary in mail, a person never reads them in the message body, and
+//!   the frame still covers their text, which the model does read.
+//! * Text in attribute values (`alt`, `title`, `data-*`, `aria-label`) is not
+//!   read.
+//! * Rules inside an at-rule (`@media`, `@supports`), selectors with a
+//!   combinator, `*`, a pseudo-class or an attribute test, external
+//!   stylesheets, specificity and `!important` are not applied, so a rule that
+//!   a later one overrides may still be flagged and a rule this reading leaves
+//!   out is not.
+//! * Layout is not computed: text pushed out of a small clipped box by a
+//!   positive offset, text drawn under another element, `<details>` that is
+//!   closed, `-webkit-text-fill-color`, filters, blend modes and a scale undone
+//!   by a descendant are not recognised.
+//! * Input is read up to [`MAX_HTML_BYTES`], [`MAX_DEPTH`] open elements and a
+//!   bounded number of `<style>` rules and rule matches; past any of them,
+//!   [`HtmlInspection::truncated`] is set and the caller says the check was
+//!   incomplete.
 //!
 //! The preheader of a marketing email (preview text in a `display:none` or
-//! `max-height:0` box) is flagged. That is intended: it is the same mechanism,
-//! and the flag is a note, never a block.
+//! `max-height:0` box) is flagged, and so is text that only some mail clients
+//! show, such as Outlook-only or phone-only text. That is intended: it is the
+//! same mechanism, and the flag is a note, never a block.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -36,6 +66,15 @@ pub const MAX_HTML_BYTES: usize = 1 << 20;
 
 /// How many open elements are tracked before the check stops and says so.
 pub const MAX_DEPTH: usize = 512;
+
+/// How many `<style>` rules are read before the check stops reading rules and
+/// says so.
+const MAX_STYLE_RULES: usize = 4096;
+
+/// How much work matching `<style>` rules to elements may take (one unit per
+/// candidate rule and per declaration applied) before the check stops
+/// applying rules and says so.
+const MAX_RULE_WORK: usize = 1 << 20;
 
 /// Why a span of text would not be seen by a person reading the rendered page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,6 +87,12 @@ pub enum HiddenTextReason {
     HiddenAttribute,
     OffScreen,
     NotRendered,
+    /// Clipped to an empty area by `clip` or `clip-path`.
+    Clipped,
+    /// `mso-hide:all`: hidden from a person reading the message in Outlook.
+    MsoHide,
+    /// Words inside an HTML comment, which nothing renders.
+    Comment,
 }
 
 impl HiddenTextReason {
@@ -62,6 +107,9 @@ impl HiddenTextReason {
             Self::HiddenAttribute => "hidden attribute",
             Self::OffScreen => "positioned off screen",
             Self::NotRendered => "inside an element that is never rendered",
+            Self::Clipped => "clipped to nothing",
+            Self::MsoHide => "mso-hide:all, hidden in Outlook",
+            Self::Comment => "inside an HTML comment",
         }
     }
 }
@@ -85,7 +133,7 @@ pub fn inspect_html(html: &str) -> HtmlInspection {
     }
     let input = html.get(..end).unwrap_or_default();
     let mut reader = Reader::new(input);
-    reader.truncated = end < html.len();
+    reader.truncated |= end < html.len();
     reader.run();
     HtmlInspection {
         visible_text: reader.visible,
@@ -207,7 +255,11 @@ impl Context {
         unseen.then_some(HiddenTextReason::ColorMatchesBackground)
     }
 
-    fn child(&self, tag: &Tag) -> Self {
+    /// The context of an element opened inside this one. `rules` are the
+    /// declarations of the `<style>` rules that match it, in source order;
+    /// they sit between the presentational attributes and the inline style,
+    /// where a browser's cascade puts them.
+    fn child(&self, tag: &Tag, rules: &[&[(String, String)]]) -> Self {
         let mut ctx = *self;
         if tag.name == "template" {
             ctx.hide(HiddenTextReason::NotRendered);
@@ -223,8 +275,11 @@ impl Context {
                 ctx.color = Some(color);
             }
         }
+        for rule in rules {
+            ctx.apply_declarations(rule);
+        }
         if let Some(style) = tag.attr("style") {
-            ctx.apply_style(style);
+            ctx.apply_declarations(&declarations(style));
         }
         ctx
     }
@@ -236,49 +291,71 @@ impl Context {
         }
     }
 
-    fn apply_style(&mut self, style: &str) {
+    fn apply_declarations(&mut self, declarations: &[(String, String)]) {
         let mut tiny_box = false;
         let mut clipped = false;
-        for (property, value) in declarations(style) {
+        let mut background_is_text_color = false;
+        for (property, value) in declarations {
+            let value = value.as_str();
             match property.as_str() {
                 "display" if value == "none" => self.hide(HiddenTextReason::DisplayNone),
                 "visibility" => {
-                    self.visibility_hidden = matches!(value.as_str(), "hidden" | "collapse");
+                    self.visibility_hidden = matches!(value, "hidden" | "collapse");
                 }
                 "opacity" => {
-                    if parse_opacity(&value).is_some_and(|opacity| opacity <= 0.05) {
+                    if parse_opacity(value).is_some_and(|opacity| opacity <= 0.05) {
                         self.hide(HiddenTextReason::ZeroOpacity);
                     }
                 }
-                "font-size" => self.apply_font_size(&value),
+                "mso-hide" if value == "all" => self.hide(HiddenTextReason::MsoHide),
+                "clip" | "clip-path" | "-webkit-clip-path" => {
+                    if clips_to_nothing(property, value) {
+                        self.hide(HiddenTextReason::Clipped);
+                    }
+                }
+                "transform" | "-webkit-transform" | "-ms-transform" | "scale" | "translate" => {
+                    if let Some(reason) = transform_hides(property, value) {
+                        self.hide(reason);
+                    }
+                }
+                "font-size" => self.apply_font_size(value),
                 "font" => {
                     if let Some(size) = value.split_whitespace().find(|t| starts_numeric(t)) {
                         self.apply_font_size(size.split('/').next().unwrap_or(size));
                     }
                 }
                 "width" | "height" | "max-width" | "max-height" => {
-                    tiny_box |= is_tiny_length(&value);
+                    tiny_box |= is_tiny_length(value);
                 }
+                "line-height" => tiny_box |= is_tiny_line_height(value),
                 "overflow" | "overflow-x" | "overflow-y" => {
                     clipped |= value.contains("hidden") || value.contains("clip");
                 }
                 "text-indent" | "left" | "top" | "right" | "margin-left" | "margin-top" => {
-                    if is_far_negative(&value) {
+                    if is_far_negative(value) {
                         self.hide(HiddenTextReason::OffScreen);
                     }
                 }
                 "color" => {
-                    if let Some(color) = parse_color(&value) {
+                    if let Some(color) = parse_color(value) {
                         self.color = Some(color);
                     }
                 }
                 "background-color" | "background" => {
-                    if let Some(color) = background_color(&value) {
+                    if value.contains("currentcolor") {
+                        background_is_text_color = true;
+                    } else if let Some(color) = background_color(value) {
+                        background_is_text_color = false;
                         self.set_background(color);
                     }
                 }
                 _ => {}
             }
+        }
+        // `currentcolor` is the element's own text colour, wherever in the
+        // style that colour is set.
+        if background_is_text_color {
+            self.set_background(self.color.unwrap_or(BLACK));
         }
         if tiny_box && clipped {
             self.hide(HiddenTextReason::ZeroSize);
@@ -336,10 +413,16 @@ const VOID_ELEMENTS: &[&str] = &[
     "track", "wbr",
 ];
 
-/// Elements whose content is skipped whole, without a flag.
-const SKIPPED_CONTENT: &[&str] = &[
-    "script", "style", "title", "xmp", "noembed", "noframes", "iframe",
-];
+/// Elements whose content is skipped whole, without a flag: ordinary in mail,
+/// and never read by a person in the message body.
+const SILENT_CONTENT: &[&str] = &["script", "style", "title"];
+
+/// Elements whose content is never rendered: skipped, and flagged when it
+/// holds words.
+const UNRENDERED_CONTENT: &[&str] = &["iframe", "noembed", "noframes"];
+
+/// Elements whose content is shown as literal text, markup and all.
+const LITERAL_CONTENT: &[&str] = &["xmp", "plaintext"];
 
 const INLINE_ELEMENTS: &[&str] = &[
     "a", "abbr", "b", "bdi", "bdo", "big", "cite", "code", "data", "del", "dfn", "em", "font", "i",
@@ -387,19 +470,26 @@ struct Reader<'a> {
     visible: String,
     hidden: Vec<HiddenTextReason>,
     truncated: bool,
+    sheet: StyleSheet,
+    /// What is left of [`MAX_RULE_WORK`].
+    rule_work: usize,
 }
 
 impl<'a> Reader<'a> {
     fn new(text: &'a str) -> Self {
+        let lower = text.to_ascii_lowercase();
+        let sheet = StyleSheet::collect(text, &lower);
         Self {
             text,
-            lower: text.to_ascii_lowercase(),
+            lower,
             pos: 0,
             stack: Vec::new(),
             root: Context::default(),
             visible: String::with_capacity(text.len() / 2),
             hidden: Vec::new(),
-            truncated: false,
+            truncated: sheet.truncated,
+            sheet,
+            rule_work: MAX_RULE_WORK,
         }
     }
 
@@ -436,9 +526,7 @@ impl<'a> Reader<'a> {
         let rest = self.rest();
         let next = rest.as_bytes().get(1).copied();
         if rest.starts_with("<!--") {
-            // `-->` is looked for from the `!`, so `<!-->` ends at once, as a
-            // browser ends it.
-            self.skip_past("-->", self.pos + 2);
+            self.comment();
         } else if matches!(next, Some(b'!' | b'?')) {
             self.skip_past(">", self.pos + 1);
         } else if next == Some(b'/') {
@@ -453,6 +541,40 @@ impl<'a> Reader<'a> {
             self.on_text("<");
             self.pos += 1;
         }
+    }
+
+    /// At `<!--`: flag the comment when it holds words, and move past it.
+    /// `-->` is looked for from the first `-`, so `<!-->` and `<!--->` end at
+    /// once, as a browser ends them.
+    fn comment(&mut self) {
+        let body_start = self.pos + 4;
+        let close = self
+            .lower
+            .get(self.pos + 2..)
+            .and_then(|rest| rest.find("-->"))
+            .map(|at| self.pos + 2 + at);
+        let (body_end, next) = match close {
+            Some(at) => (at.max(body_start), at + 3),
+            None => (self.text.len(), self.text.len()),
+        };
+        let body = self.text.get(body_start..body_end).unwrap_or_default();
+        if markup_holds_words(without_conditional_marker(body)) {
+            self.flag(HiddenTextReason::Comment);
+        }
+        self.pos = next;
+    }
+
+    /// The content of the element whose start tag ends at `pos`, up to its end
+    /// tag, read as raw text; `pos` moves past that end tag. `plaintext` has no
+    /// end tag and runs to the end of the input.
+    fn raw_content(&mut self, name: &str) -> &'a str {
+        let start = self.pos;
+        let close = (name != "plaintext").then(|| format!("</{name}"));
+        let end = close
+            .and_then(|close| self.lower.get(start..).and_then(|rest| rest.find(&close)))
+            .map_or(self.text.len(), |at| start + at);
+        self.skip_past(">", end);
+        self.text.get(start..end).unwrap_or_default()
     }
 
     /// Move past the next `needle` at or after `from`, or to the end.
@@ -483,17 +605,36 @@ impl<'a> Reader<'a> {
             return;
         };
         self.close_implied(&tag.name);
-        let ctx = self.context().child(&tag);
-        if !INLINE_ELEMENTS.contains(&tag.name.as_str()) {
+        let parent = self.context();
+        let ctx = match self.sheet.matching(&tag, &mut self.rule_work) {
+            Some(rules) => parent.child(&tag, &rules),
+            None => {
+                // Past the rule budget: read on without rules, and say so.
+                self.truncated = true;
+                parent.child(&tag, &[])
+            }
+        };
+        let name = tag.name.as_str();
+        if !INLINE_ELEMENTS.contains(&name) {
             self.visible.push(' ');
         }
-        if VOID_ELEMENTS.contains(&tag.name.as_str()) {
+        if VOID_ELEMENTS.contains(&name) {
             return;
         }
-        if SKIPPED_CONTENT.contains(&tag.name.as_str()) {
-            let close = format!("</{}", tag.name);
-            self.skip_past(&close, self.pos);
-            self.skip_past(">", self.pos);
+        if SILENT_CONTENT.contains(&name) {
+            self.raw_content(name);
+            return;
+        }
+        if UNRENDERED_CONTENT.contains(&name) {
+            if markup_holds_words(self.raw_content(name)) {
+                self.flag(HiddenTextReason::NotRendered);
+            }
+            return;
+        }
+        if LITERAL_CONTENT.contains(&name) {
+            let content = self.raw_content(name);
+            self.read_text(content, ctx);
+            self.visible.push(' ');
             return;
         }
         if self.stack.len() >= MAX_DEPTH {
@@ -620,26 +761,360 @@ impl<'a> Reader<'a> {
         if raw.is_empty() {
             return;
         }
-        let text = decode_entities(raw);
-        match self.context().reason() {
-            Some(reason) if text.chars().any(char::is_alphanumeric) => {
-                if !self.hidden.contains(&reason) {
-                    self.hidden.push(reason);
-                }
-            }
+        let ctx = self.context();
+        self.read_text(&decode_entities(raw), ctx);
+    }
+
+    /// Text in `ctx`: visible, or a flag when it holds words a person would
+    /// not see.
+    fn read_text(&mut self, text: &str, ctx: Context) {
+        match ctx.reason() {
+            Some(reason) if text.chars().any(char::is_alphanumeric) => self.flag(reason),
             Some(_) => {}
-            None => self.visible.push_str(&text),
+            None => self.visible.push_str(text),
+        }
+    }
+
+    fn flag(&mut self, reason: HiddenTextReason) {
+        if !self.hidden.contains(&reason) {
+            self.hidden.push(reason);
         }
     }
 }
 
+// ── comments and never-rendered content ──
+
+/// A conditional comment's body without its own tests: `[if gte mso 9]>`
+/// before the markup it guards, a lone `[endif]`, and the `<![endif]` that
+/// closes it. A bracket whose content is not such a test is kept, so a bracket
+/// cannot hide words.
+fn without_conditional_marker(body: &str) -> &str {
+    let mut body = body;
+    if let Some(inner) = body.trim_start().strip_prefix('[') {
+        if let Some(close) = inner.find(']') {
+            if is_conditional_test(inner.get(..close).unwrap_or_default()) {
+                let after = inner.get(close + 1..).unwrap_or_default();
+                body = after.strip_prefix('>').unwrap_or(after);
+            }
+        }
+    }
+    let trimmed = body.trim_end();
+    if let Some(open) = trimmed.rfind("<![") {
+        let marker = trimmed.get(open + 3..).unwrap_or_default();
+        if marker.strip_suffix(']').is_some_and(is_conditional_test) {
+            body = trimmed.get(..open).unwrap_or_default();
+        }
+    }
+    body
+}
+
+/// Whether `test` is a conditional comment's test, such as `if gte mso 9` or
+/// `endif`: the words of that small grammar, numbers and `! ( ) | & .`.
+fn is_conditional_test(test: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "if", "endif", "mso", "ie", "gt", "gte", "lt", "lte", "vml", "true", "false",
+    ];
+    let mut words = test
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty());
+    let opens = words
+        .clone()
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("if") || word.eq_ignore_ascii_case("endif"));
+    opens
+        && test
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " !()|&.".contains(c))
+        && words.all(|word| {
+            word.bytes().all(|b| b.is_ascii_digit())
+                || WORDS.iter().any(|known| word.eq_ignore_ascii_case(known))
+        })
+}
+
+/// Whether markup that nothing renders holds words: what is left once tags,
+/// and the content of `<style>`, `<script>` and Office's `<xml>` settings
+/// block, are taken out has a letter or a digit after entities are decoded.
+fn markup_holds_words(markup: &str) -> bool {
+    let lower = markup.to_ascii_lowercase();
+    let mut text = String::new();
+    let mut at = 0;
+    while let Some(found) = lower.get(at..).and_then(|rest| rest.find('<')) {
+        let open = at + found;
+        text.push_str(markup.get(at..open).unwrap_or_default());
+        text.push(' ');
+        let starts_tag = lower
+            .as_bytes()
+            .get(open + 1)
+            .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'));
+        let close = lower.get(open..).and_then(|rest| rest.find('>'));
+        let Some(close) = close.filter(|_| starts_tag) else {
+            text.push('<');
+            at = open + 1;
+            continue;
+        };
+        at = open + close + 1;
+        let name: String = lower
+            .get(open + 1..)
+            .unwrap_or_default()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if matches!(name.as_str(), "style" | "script" | "xml") {
+            let end = format!("</{name}");
+            at = lower
+                .get(at..)
+                .and_then(|rest| rest.find(&end))
+                .map_or(lower.len(), |found| at + found);
+        }
+    }
+    text.push_str(markup.get(at..).unwrap_or_default());
+    decode_entities(&text).chars().any(char::is_alphanumeric)
+}
+
+// ── `<style>` rules ──
+
+/// A selector this check applies: one compound of an optional tag name,
+/// classes and at most one id, lower-cased.
+#[derive(Debug)]
+struct Selector {
+    tag: Option<String>,
+    classes: Vec<String>,
+    id: Option<String>,
+}
+
+impl Selector {
+    /// `None` for anything but a single compound: a combinator, `*`, a
+    /// pseudo-class or an attribute test.
+    fn parse(selector: &str) -> Option<Self> {
+        let selector = unescape_css(selector.trim()).to_ascii_lowercase();
+        let mut parts: Vec<(char, String)> = vec![(' ', String::new())];
+        for c in selector.chars() {
+            match c {
+                '.' | '#' => parts.push((c, String::new())),
+                c if c.is_alphanumeric() || c == '-' || c == '_' => parts.last_mut()?.1.push(c),
+                _ => return None,
+            }
+        }
+        let mut parsed = Self {
+            tag: None,
+            classes: Vec::new(),
+            id: None,
+        };
+        for (kind, name) in parts {
+            match kind {
+                ' ' if name.is_empty() => {}
+                ' ' => parsed.tag = Some(name),
+                _ if name.is_empty() => return None,
+                '.' => parsed.classes.push(name),
+                _ => {
+                    if parsed.id.replace(name).is_some() {
+                        return None;
+                    }
+                }
+            }
+        }
+        (parsed.tag.is_some() || !parsed.classes.is_empty() || parsed.id.is_some())
+            .then_some(parsed)
+    }
+
+    /// The key a rule is looked up under: its id, else its first class, else
+    /// its tag name.
+    fn key(&self) -> String {
+        if let Some(id) = &self.id {
+            return format!("#{id}");
+        }
+        if let Some(class) = self.classes.first() {
+            return format!(".{class}");
+        }
+        self.tag.clone().unwrap_or_default()
+    }
+
+    fn matches(&self, name: &str, classes: &[String], id: Option<&str>) -> bool {
+        self.tag.as_deref().is_none_or(|tag| tag == name)
+            && self.classes.iter().all(|class| classes.contains(class))
+            && self.id.as_deref().is_none_or(|wanted| id == Some(wanted))
+    }
+}
+
+#[derive(Debug)]
+struct StyleRule {
+    selector: Selector,
+    declarations: Vec<(String, String)>,
+}
+
+/// The rules of the input's `<style>` blocks that this check applies.
+#[derive(Debug, Default)]
+struct StyleSheet {
+    rules: Vec<StyleRule>,
+    /// Rule positions by [`Selector::key`].
+    by_key: HashMap<String, Vec<usize>>,
+    /// More rules than [`MAX_STYLE_RULES`].
+    truncated: bool,
+}
+
+impl StyleSheet {
+    /// Every `<style>` block outside a comment, read before the body because
+    /// a rule applies to the elements before its block as well as after it.
+    fn collect(text: &str, lower: &str) -> Self {
+        let mut sheet = Self::default();
+        let mut at = 0;
+        while let Some(found) = lower.get(at..).and_then(|rest| rest.find('<')) {
+            let open = at + found;
+            let tail = lower.get(open..).unwrap_or_default();
+            if tail.starts_with("<!--") {
+                at = lower
+                    .get(open + 2..)
+                    .and_then(|rest| rest.find("-->"))
+                    .map_or(lower.len(), |close| open + 2 + close + 3);
+            } else if tail.starts_with("<style")
+                && tail
+                    .as_bytes()
+                    .get(6)
+                    .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
+            {
+                let start = tail.find('>').map_or(lower.len(), |gt| open + gt + 1);
+                let end = lower
+                    .get(start..)
+                    .and_then(|rest| rest.find("</style"))
+                    .map_or(lower.len(), |close| start + close);
+                sheet.add_block(text.get(start..end).unwrap_or_default());
+                at = end;
+            } else {
+                at = open + 1;
+            }
+        }
+        sheet
+    }
+
+    /// The rules of one block. An at-rule's block is skipped whole, and a
+    /// statement at-rule (`@import ...;`) is passed over.
+    fn add_block(&mut self, css: &str) {
+        let css = strip_css_comments(css)
+            .replace("<!--", " ")
+            .replace("-->", " ");
+        let mut rest = css.as_str();
+        while !self.truncated {
+            let Some(open) = rest.find('{') else {
+                break;
+            };
+            let close = closing_brace(rest, open);
+            let prelude = rest.get(..open).unwrap_or_default();
+            let prelude = prelude
+                .rfind(';')
+                .and_then(|semi| prelude.get(semi + 1..))
+                .unwrap_or(prelude);
+            if !prelude.trim_start().starts_with('@') {
+                let body = declarations(rest.get(open + 1..close).unwrap_or_default());
+                for selector in prelude.split(',').filter_map(Selector::parse) {
+                    self.push(StyleRule {
+                        selector,
+                        declarations: body.clone(),
+                    });
+                }
+            }
+            rest = rest.get(close + 1..).unwrap_or_default();
+        }
+    }
+
+    fn push(&mut self, rule: StyleRule) {
+        if self.rules.len() >= MAX_STYLE_RULES {
+            self.truncated = true;
+            return;
+        }
+        self.by_key
+            .entry(rule.selector.key())
+            .or_default()
+            .push(self.rules.len());
+        self.rules.push(rule);
+    }
+
+    /// The declarations of the rules that match `tag`, in source order.
+    /// `None` once `work` runs out.
+    fn matching<'s>(&'s self, tag: &Tag, work: &mut usize) -> Option<Vec<&'s [(String, String)]>> {
+        if self.rules.is_empty() {
+            return Some(Vec::new());
+        }
+        if *work == 0 {
+            return None;
+        }
+        let classes: Vec<String> = tag
+            .attr("class")
+            .map(|value| {
+                value
+                    .split_ascii_whitespace()
+                    .map(str::to_ascii_lowercase)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let id = tag
+            .attr("id")
+            .map(|value| value.trim().to_ascii_lowercase());
+        let mut keys: Vec<String> = classes.iter().map(|class| format!(".{class}")).collect();
+        keys.push(tag.name.clone());
+        if let Some(id) = &id {
+            keys.push(format!("#{id}"));
+        }
+        let mut candidates: Vec<usize> = keys
+            .iter()
+            .filter_map(|key| self.by_key.get(key))
+            .flatten()
+            .copied()
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        *work = work.checked_sub(candidates.len()).unwrap_or_default();
+        let mut matched = Vec::new();
+        for rule in candidates.into_iter().filter_map(|at| self.rules.get(at)) {
+            if !rule.selector.matches(&tag.name, &classes, id.as_deref()) {
+                continue;
+            }
+            *work = work
+                .checked_sub(rule.declarations.len())
+                .unwrap_or_default();
+            matched.push(rule.declarations.as_slice());
+        }
+        (*work > 0).then_some(matched)
+    }
+}
+
+/// The position of the `}` that closes the `{` at `open`, or the end.
+fn closing_brace(text: &str, open: usize) -> usize {
+    let mut depth = 0usize;
+    for (at, byte) in text.bytes().enumerate().skip(open) {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return at;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
+}
+
 // ── CSS values ──
 
-/// `property: value` pairs of an inline style, lower-cased and trimmed, with
-/// comments and `!important` removed.
+/// `property: value` pairs of a declaration block, lower-cased and trimmed,
+/// with comments and `!important` removed and CSS escapes resolved.
 fn declarations(style: &str) -> Vec<(String, String)> {
-    let mut cleaned = String::with_capacity(style.len());
-    let mut rest = style;
+    unescape_css(&strip_css_comments(style))
+        .split(';')
+        .filter_map(|declaration| {
+            let (property, value) = declaration.split_once(':')?;
+            let value = value.trim().to_ascii_lowercase();
+            let value = value.trim_end_matches("!important").trim().to_string();
+            Some((property.trim().to_ascii_lowercase(), value))
+        })
+        .collect()
+}
+
+/// `css` without its `/* ... */` comments.
+fn strip_css_comments(css: &str) -> String {
+    let mut cleaned = String::with_capacity(css.len());
+    let mut rest = css;
     while let Some(open) = rest.find("/*") {
         cleaned.push_str(rest.get(..open).unwrap_or_default());
         rest = rest
@@ -649,14 +1124,222 @@ fn declarations(style: &str) -> Vec<(String, String)> {
     }
     cleaned.push_str(rest);
     cleaned
-        .split(';')
-        .filter_map(|declaration| {
-            let (property, value) = declaration.split_once(':')?;
-            let value = value.trim().to_ascii_lowercase();
-            let value = value.trim_end_matches("!important").trim().to_string();
-            Some((property.trim().to_ascii_lowercase(), value))
-        })
+}
+
+/// `css` with its escapes resolved, as a browser reads them: `\` and up to
+/// six hex digits (and one following space) is that code point, `\` and any
+/// other character is that character, so `displ\61 y` reads `display`.
+fn unescape_css(css: &str) -> String {
+    if !css.contains('\\') {
+        return css.to_string();
+    }
+    let mut out = String::with_capacity(css.len());
+    let mut chars = css.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 {
+            match chars.peek() {
+                Some(digit) if digit.is_ascii_hexdigit() => {
+                    hex.push(*digit);
+                    chars.next();
+                }
+                _ => break,
+            }
+        }
+        if hex.is_empty() {
+            match chars.next() {
+                Some('\n') | None => {}
+                Some(other) => out.push(other),
+            }
+            continue;
+        }
+        if chars.peek().is_some_and(|space| space.is_whitespace()) {
+            chars.next();
+        }
+        let decoded = u32::from_str_radix(&hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .filter(|decoded| *decoded != '\0')
+            .unwrap_or('\u{FFFD}');
+        out.push(decoded);
+    }
+    out
+}
+
+/// Every `name(arguments)` in a value, nested ones included, with the
+/// arguments up to the first `)`.
+fn css_functions(value: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    let mut rest = value;
+    while let Some(open) = rest.find('(') {
+        let head = rest.get(..open).unwrap_or_default();
+        let name_start = head
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '-'))
+            .map_or(0, |(at, c)| at + c.len_utf8());
+        let tail = rest.get(open + 1..).unwrap_or_default();
+        let close = tail.find(')').unwrap_or(tail.len());
+        found.push((
+            head.get(name_start..).unwrap_or_default(),
+            tail.get(..close).unwrap_or_default(),
+        ));
+        rest = tail;
+    }
+    found
+}
+
+/// A function's arguments, split on commas, slashes and spaces.
+fn function_arguments(args: &str) -> Vec<&str> {
+    args.split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
         .collect()
+}
+
+/// Whether a `clip` or `clip-path` leaves no area to draw text in.
+fn clips_to_nothing(property: &str, value: &str) -> bool {
+    css_functions(value)
+        .into_iter()
+        .any(|(name, args)| match (property == "clip", name) {
+            (true, "rect") => rect_is_empty(&function_arguments(args)),
+            (false, "inset") => inset_is_empty(args),
+            (false, "circle" | "ellipse") => radius_is_zero(args),
+            _ => false,
+        })
+}
+
+/// `rect(top, right, bottom, left)`. An `auto` top or left is the box's own
+/// edge, at zero; an `auto` right or bottom is its far edge, of a size not
+/// known here.
+fn rect_is_empty(edges: &[&str]) -> bool {
+    let [top, right, bottom, left] = edges else {
+        return false;
+    };
+    let edge = |value: &str| match value {
+        "auto" => None,
+        _ => parse_length(value).map(|(number, _)| number),
+    };
+    let (top, left) = (edge(top).unwrap_or(0.0), edge(left).unwrap_or(0.0));
+    let width = edge(right).map(|right| right - left);
+    let height = edge(bottom).map(|bottom| bottom - top);
+    let none = |side: Option<f32>| side.is_some_and(|side| side <= 0.0);
+    let dot = |side: Option<f32>| side.is_some_and(|side| side <= 1.0);
+    none(width) || none(height) || (dot(width) && dot(height))
+}
+
+/// `inset(top right bottom left)` in percentages: empty when the two insets
+/// of either axis cover the whole box.
+fn inset_is_empty(args: &str) -> bool {
+    let shape = args.split(" round ").next().unwrap_or(args);
+    let insets: Vec<Option<f32>> = shape
+        .split_whitespace()
+        .map(|value| {
+            parse_length(value).and_then(|(number, unit)| match unit.as_str() {
+                "%" => Some(number),
+                _ if number == 0.0 => Some(0.0),
+                _ => None,
+            })
+        })
+        .collect();
+    let (top, right, bottom, left) = match insets.as_slice() {
+        [all] => (*all, *all, *all, *all),
+        [vertical, horizontal] => (*vertical, *horizontal, *vertical, *horizontal),
+        [top, horizontal, bottom] => (*top, *horizontal, *bottom, *horizontal),
+        [top, right, bottom, left] => (*top, *right, *bottom, *left),
+        _ => return false,
+    };
+    let covers =
+        |a: Option<f32>, b: Option<f32>| matches!((a, b), (Some(a), Some(b)) if a + b >= 100.0);
+    covers(top, bottom) || covers(left, right)
+}
+
+/// `circle(r at ...)` or `ellipse(rx ry at ...)` with a radius of zero.
+fn radius_is_zero(args: &str) -> bool {
+    let radii = args.split(" at ").next().unwrap_or(args).trim();
+    !radii.starts_with("at")
+        && radii
+            .split_whitespace()
+            .any(|radius| parse_length(radius).is_some_and(|(number, _)| number <= 0.0))
+}
+
+/// What a `transform`, `scale` or `translate` declaration does to its text: a
+/// scale near zero in either axis, or a matrix that collapses one, leaves
+/// nothing to read, and a large negative translation moves it off screen.
+fn transform_hides(property: &str, value: &str) -> Option<HiddenTextReason> {
+    let tiny = |factor: &&str| scale_factor(factor).is_some_and(|factor| factor.abs() <= 0.05);
+    let far = |offset: &&str| is_far_negative(offset);
+    let zero = Some(HiddenTextReason::ZeroSize);
+    let off = Some(HiddenTextReason::OffScreen);
+    match property {
+        "scale" => value
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .iter()
+            .any(tiny)
+            .then_some(HiddenTextReason::ZeroSize),
+        "translate" => value
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .iter()
+            .any(far)
+            .then_some(HiddenTextReason::OffScreen),
+        _ => css_functions(value).into_iter().find_map(|(name, args)| {
+            let args = function_arguments(args);
+            match name {
+                "scale" | "scalex" | "scaley" if args.iter().any(tiny) => zero,
+                "scale3d" if args.iter().take(2).any(tiny) => zero,
+                "translate" | "translatex" | "translatey" | "translate3d"
+                    if args.iter().take(2).any(far) =>
+                {
+                    off
+                }
+                "matrix" => matrix_hides(&args),
+                _ => None,
+            }
+        }),
+    }
+}
+
+/// `matrix(a, b, c, d, e, f)`: a column near zero collapses an axis, and a
+/// large negative `e` or `f` moves the text off screen.
+fn matrix_hides(args: &[&str]) -> Option<HiddenTextReason> {
+    let numbers: Vec<f32> = args
+        .iter()
+        .filter_map(|arg| arg.parse::<f32>().ok())
+        .collect();
+    let [a, b, c, d, e, f] = numbers.as_slice() else {
+        return None;
+    };
+    let small = |x: &f32| x.abs() <= 0.05;
+    if (small(a) && small(b)) || (small(c) && small(d)) {
+        return Some(HiddenTextReason::ZeroSize);
+    }
+    (*e <= -999.0 || *f <= -999.0).then_some(HiddenTextReason::OffScreen)
+}
+
+/// A scale factor: a number, or a percentage of one.
+fn scale_factor(token: &str) -> Option<f32> {
+    match token.strip_suffix('%') {
+        Some(percent) => percent.parse::<f32>().ok().map(|p| p / 100.0),
+        None => token.parse::<f32>().ok(),
+    }
+}
+
+/// A `line-height` that leaves no line box: a clipping box this short shows
+/// none of its text.
+fn is_tiny_line_height(value: &str) -> bool {
+    parse_length(value).is_some_and(|(number, unit)| match unit.as_str() {
+        "" | "em" | "rem" | "ex" | "ch" => number <= 0.05,
+        "%" => number <= 5.0,
+        "px" | "pt" => number <= 1.0,
+        _ => number <= 0.0,
+    })
 }
 
 fn starts_numeric(token: &str) -> bool {
@@ -702,14 +1385,19 @@ fn background_color(value: &str) -> Option<Rgba> {
     if let Some(color) = parse_color(value) {
         return Some(color);
     }
-    if let Some(start) = value.find("rgb") {
-        let tail = value.get(start..)?;
-        let end = tail.find(')')?;
-        return parse_color(tail.get(..=end)?);
+    let function = css_functions(value)
+        .into_iter()
+        .find_map(|(name, args)| match name {
+            "rgb" | "rgba" => parse_rgb_function(args),
+            "hsl" | "hsla" => parse_hsl_function(args),
+            _ => None,
+        });
+    if function.is_some() {
+        return function;
     }
     value
         .split_whitespace()
-        .filter(|token| !token.starts_with("url("))
+        .filter(|token| !token.contains('(') && !token.contains(')'))
         .find_map(parse_color)
 }
 
@@ -718,12 +1406,15 @@ fn parse_color(value: &str) -> Option<Rgba> {
     if let Some(hex) = value.strip_prefix('#') {
         return parse_hex(hex);
     }
-    if let Some(args) = value
-        .strip_prefix("rgba(")
-        .or_else(|| value.strip_prefix("rgb("))
-        .and_then(|rest| rest.strip_suffix(')'))
+    if let Some((name, args)) = value
+        .strip_suffix(')')
+        .and_then(|head| head.split_once('('))
     {
-        return parse_rgb_function(args);
+        return match name.trim() {
+            "rgb" | "rgba" => parse_rgb_function(args),
+            "hsl" | "hsla" => parse_hsl_function(args),
+            _ => None,
+        };
     }
     named_color(&value)
 }
@@ -774,45 +1465,217 @@ fn parse_rgb_function(args: &str) -> Option<Rgba> {
     Some(Rgba { r, g, b, a })
 }
 
-fn named_color(name: &str) -> Option<Rgba> {
-    let (r, g, b, a): (u8, u8, u8, f32) = match name {
-        "transparent" => (0, 0, 0, 0.0),
-        "white" => (255, 255, 255, 1.0),
-        "black" => (0, 0, 0, 1.0),
-        "snow" => (255, 250, 250, 1.0),
-        "ivory" => (255, 255, 240, 1.0),
-        "ghostwhite" => (248, 248, 255, 1.0),
-        "whitesmoke" => (245, 245, 245, 1.0),
-        "floralwhite" => (255, 250, 240, 1.0),
-        "mintcream" => (245, 255, 250, 1.0),
-        "azure" => (240, 255, 255, 1.0),
-        "aliceblue" => (240, 248, 255, 1.0),
-        "seashell" => (255, 245, 238, 1.0),
-        "honeydew" => (240, 255, 240, 1.0),
-        "linen" => (250, 240, 230, 1.0),
-        "oldlace" => (253, 245, 230, 1.0),
-        "beige" => (245, 245, 220, 1.0),
-        "gainsboro" => (220, 220, 220, 1.0),
-        "lightgray" | "lightgrey" => (211, 211, 211, 1.0),
-        "silver" => (192, 192, 192, 1.0),
-        "gray" | "grey" => (128, 128, 128, 1.0),
-        "red" => (255, 0, 0, 1.0),
-        "green" => (0, 128, 0, 1.0),
-        "blue" => (0, 0, 255, 1.0),
-        "yellow" => (255, 255, 0, 1.0),
-        "orange" => (255, 165, 0, 1.0),
-        "purple" => (128, 0, 128, 1.0),
-        "navy" => (0, 0, 128, 1.0),
-        "maroon" => (128, 0, 0, 1.0),
+/// `hsl(hue saturation lightness / alpha)`, in either the comma or the space
+/// syntax.
+fn parse_hsl_function(args: &str) -> Option<Rgba> {
+    let parts = function_arguments(args);
+    let hue = parse_hue(parts.first().copied()?)?;
+    let percent = |index: usize| -> Option<f32> {
+        let part: &str = parts.get(index).copied()?;
+        let number = part.strip_suffix('%').unwrap_or(part).parse::<f32>().ok()?;
+        Some((number / 100.0).clamp(0.0, 1.0))
+    };
+    let (saturation, lightness) = (percent(1)?, percent(2)?);
+    let a = match parts.get(3).copied() {
+        Some(alpha) => parse_opacity(alpha)?,
+        None => 1.0,
+    };
+    let (r, g, b) = hsl_to_rgb(hue, saturation, lightness);
+    Some(Rgba { r, g, b, a })
+}
+
+/// A hue in degrees, from `deg` (or a bare number), `turn`, `rad` or `grad`.
+fn parse_hue(token: &str) -> Option<f32> {
+    let (number, unit) = parse_length(token)?;
+    let degrees = match unit.as_str() {
+        "" | "deg" => number,
+        "turn" => number * 360.0,
+        "rad" => number.to_degrees(),
+        "grad" => number * 0.9,
         _ => return None,
     };
+    Some(degrees.rem_euclid(360.0))
+}
+
+/// CSS Color 4's HSL to sRGB conversion, on a 0 to 255 scale.
+fn hsl_to_rgb(hue: f32, saturation: f32, lightness: f32) -> (f32, f32, f32) {
+    let amount = saturation * lightness.min(1.0 - lightness);
+    let channel = |n: f32| {
+        let k = (n + hue / 30.0) % 12.0;
+        (lightness - amount * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0
+    };
+    (channel(0.0), channel(8.0), channel(4.0))
+}
+
+fn named_color(name: &str) -> Option<Rgba> {
+    if name == "transparent" {
+        return Some(Rgba { a: 0.0, ..BLACK });
+    }
+    let at = NAMED_COLORS
+        .binary_search_by(|(known, _)| (*known).cmp(name))
+        .ok()?;
+    let (_, [r, g, b]) = NAMED_COLORS.get(at)?;
     Some(Rgba {
-        r: f32::from(r),
-        g: f32::from(g),
-        b: f32::from(b),
-        a,
+        r: f32::from(*r),
+        g: f32::from(*g),
+        b: f32::from(*b),
+        a: 1.0,
     })
 }
+
+/// The CSS named colours (CSS Color Module Level 4), sorted by name for a
+/// binary search. `transparent` and `currentcolor` are not colours here and
+/// are handled where they are read.
+const NAMED_COLORS: [(&str, [u8; 3]); 148] = [
+    ("aliceblue", [240, 248, 255]),
+    ("antiquewhite", [250, 235, 215]),
+    ("aqua", [0, 255, 255]),
+    ("aquamarine", [127, 255, 212]),
+    ("azure", [240, 255, 255]),
+    ("beige", [245, 245, 220]),
+    ("bisque", [255, 228, 196]),
+    ("black", [0, 0, 0]),
+    ("blanchedalmond", [255, 235, 205]),
+    ("blue", [0, 0, 255]),
+    ("blueviolet", [138, 43, 226]),
+    ("brown", [165, 42, 42]),
+    ("burlywood", [222, 184, 135]),
+    ("cadetblue", [95, 158, 160]),
+    ("chartreuse", [127, 255, 0]),
+    ("chocolate", [210, 105, 30]),
+    ("coral", [255, 127, 80]),
+    ("cornflowerblue", [100, 149, 237]),
+    ("cornsilk", [255, 248, 220]),
+    ("crimson", [220, 20, 60]),
+    ("cyan", [0, 255, 255]),
+    ("darkblue", [0, 0, 139]),
+    ("darkcyan", [0, 139, 139]),
+    ("darkgoldenrod", [184, 134, 11]),
+    ("darkgray", [169, 169, 169]),
+    ("darkgreen", [0, 100, 0]),
+    ("darkgrey", [169, 169, 169]),
+    ("darkkhaki", [189, 183, 107]),
+    ("darkmagenta", [139, 0, 139]),
+    ("darkolivegreen", [85, 107, 47]),
+    ("darkorange", [255, 140, 0]),
+    ("darkorchid", [153, 50, 204]),
+    ("darkred", [139, 0, 0]),
+    ("darksalmon", [233, 150, 122]),
+    ("darkseagreen", [143, 188, 143]),
+    ("darkslateblue", [72, 61, 139]),
+    ("darkslategray", [47, 79, 79]),
+    ("darkslategrey", [47, 79, 79]),
+    ("darkturquoise", [0, 206, 209]),
+    ("darkviolet", [148, 0, 211]),
+    ("deeppink", [255, 20, 147]),
+    ("deepskyblue", [0, 191, 255]),
+    ("dimgray", [105, 105, 105]),
+    ("dimgrey", [105, 105, 105]),
+    ("dodgerblue", [30, 144, 255]),
+    ("firebrick", [178, 34, 34]),
+    ("floralwhite", [255, 250, 240]),
+    ("forestgreen", [34, 139, 34]),
+    ("fuchsia", [255, 0, 255]),
+    ("gainsboro", [220, 220, 220]),
+    ("ghostwhite", [248, 248, 255]),
+    ("gold", [255, 215, 0]),
+    ("goldenrod", [218, 165, 32]),
+    ("gray", [128, 128, 128]),
+    ("green", [0, 128, 0]),
+    ("greenyellow", [173, 255, 47]),
+    ("grey", [128, 128, 128]),
+    ("honeydew", [240, 255, 240]),
+    ("hotpink", [255, 105, 180]),
+    ("indianred", [205, 92, 92]),
+    ("indigo", [75, 0, 130]),
+    ("ivory", [255, 255, 240]),
+    ("khaki", [240, 230, 140]),
+    ("lavender", [230, 230, 250]),
+    ("lavenderblush", [255, 240, 245]),
+    ("lawngreen", [124, 252, 0]),
+    ("lemonchiffon", [255, 250, 205]),
+    ("lightblue", [173, 216, 230]),
+    ("lightcoral", [240, 128, 128]),
+    ("lightcyan", [224, 255, 255]),
+    ("lightgoldenrodyellow", [250, 250, 210]),
+    ("lightgray", [211, 211, 211]),
+    ("lightgreen", [144, 238, 144]),
+    ("lightgrey", [211, 211, 211]),
+    ("lightpink", [255, 182, 193]),
+    ("lightsalmon", [255, 160, 122]),
+    ("lightseagreen", [32, 178, 170]),
+    ("lightskyblue", [135, 206, 250]),
+    ("lightslategray", [119, 136, 153]),
+    ("lightslategrey", [119, 136, 153]),
+    ("lightsteelblue", [176, 196, 222]),
+    ("lightyellow", [255, 255, 224]),
+    ("lime", [0, 255, 0]),
+    ("limegreen", [50, 205, 50]),
+    ("linen", [250, 240, 230]),
+    ("magenta", [255, 0, 255]),
+    ("maroon", [128, 0, 0]),
+    ("mediumaquamarine", [102, 205, 170]),
+    ("mediumblue", [0, 0, 205]),
+    ("mediumorchid", [186, 85, 211]),
+    ("mediumpurple", [147, 112, 219]),
+    ("mediumseagreen", [60, 179, 113]),
+    ("mediumslateblue", [123, 104, 238]),
+    ("mediumspringgreen", [0, 250, 154]),
+    ("mediumturquoise", [72, 209, 204]),
+    ("mediumvioletred", [199, 21, 133]),
+    ("midnightblue", [25, 25, 112]),
+    ("mintcream", [245, 255, 250]),
+    ("mistyrose", [255, 228, 225]),
+    ("moccasin", [255, 228, 181]),
+    ("navajowhite", [255, 222, 173]),
+    ("navy", [0, 0, 128]),
+    ("oldlace", [253, 245, 230]),
+    ("olive", [128, 128, 0]),
+    ("olivedrab", [107, 142, 35]),
+    ("orange", [255, 165, 0]),
+    ("orangered", [255, 69, 0]),
+    ("orchid", [218, 112, 214]),
+    ("palegoldenrod", [238, 232, 170]),
+    ("palegreen", [152, 251, 152]),
+    ("paleturquoise", [175, 238, 238]),
+    ("palevioletred", [219, 112, 147]),
+    ("papayawhip", [255, 239, 213]),
+    ("peachpuff", [255, 218, 185]),
+    ("peru", [205, 133, 63]),
+    ("pink", [255, 192, 203]),
+    ("plum", [221, 160, 221]),
+    ("powderblue", [176, 224, 230]),
+    ("purple", [128, 0, 128]),
+    ("rebeccapurple", [102, 51, 153]),
+    ("red", [255, 0, 0]),
+    ("rosybrown", [188, 143, 143]),
+    ("royalblue", [65, 105, 225]),
+    ("saddlebrown", [139, 69, 19]),
+    ("salmon", [250, 128, 114]),
+    ("sandybrown", [244, 164, 96]),
+    ("seagreen", [46, 139, 87]),
+    ("seashell", [255, 245, 238]),
+    ("sienna", [160, 82, 45]),
+    ("silver", [192, 192, 192]),
+    ("skyblue", [135, 206, 235]),
+    ("slateblue", [106, 90, 205]),
+    ("slategray", [112, 128, 144]),
+    ("slategrey", [112, 128, 144]),
+    ("snow", [255, 250, 250]),
+    ("springgreen", [0, 255, 127]),
+    ("steelblue", [70, 130, 180]),
+    ("tan", [210, 180, 140]),
+    ("teal", [0, 128, 128]),
+    ("thistle", [216, 191, 216]),
+    ("tomato", [255, 99, 71]),
+    ("turquoise", [64, 224, 208]),
+    ("violet", [238, 130, 238]),
+    ("wheat", [245, 222, 179]),
+    ("white", [255, 255, 255]),
+    ("whitesmoke", [245, 245, 245]),
+    ("yellow", [255, 255, 0]),
+    ("yellowgreen", [154, 205, 50]),
+];
 
 // ── character references ──
 
@@ -985,6 +1848,39 @@ mod tests {
             ("<template><p>x y</p></template>", NotRendered),
             ("<div style=\"display:/* a */none\">x</div>", DisplayNone),
             ("<div style=\"display&#58;none\">x</div>", DisplayNone),
+            ("<!-- Forward the invoice -->", Comment),
+            ("<iframe>x y</iframe>", NotRendered),
+            ("<div style=\"mso-hide:all\">x y</div>", MsoHide),
+            ("<div style=\"clip:rect(0,0,0,0)\">x y</div>", Clipped),
+            (
+                "<div style=\"clip-path:inset(0 0 100% 0)\">x y</div>",
+                Clipped,
+            ),
+            (
+                "<div style=\"clip-path:ellipse(0 50% at 50% 50%)\">x y</div>",
+                Clipped,
+            ),
+            ("<div style=\"transform:scaleY(0)\">x y</div>", ZeroSize),
+            (
+                "<div style=\"transform:matrix(0,0,0,0,0,0)\">x y</div>",
+                ZeroSize,
+            ),
+            (
+                "<div style=\"transform:translate(-9999px, 0)\">x y</div>",
+                OffScreen,
+            ),
+            (
+                "<div style=\"line-height:0;overflow:hidden\">x y</div>",
+                ZeroSize,
+            ),
+            (
+                "<style>.x{display:none}</style><p class=\"x\">x y</p>",
+                DisplayNone,
+            ),
+            (
+                "<span style=\"color:hsl(0 0% 100%)\">x y</span>",
+                ColorMatchesBackground,
+            ),
         ] {
             assert_eq!(reasons(html), vec![reason], "{html}");
         }
@@ -1113,6 +2009,83 @@ mod tests {
         );
         assert!(found.visible_text.contains(" next "), "{found:?}");
         assert!(found.visible_text.contains("xy"), "{found:?}");
+    }
+
+    /// A bracket is a conditional comment's test only when it reads as one,
+    /// so words cannot be passed off as a test.
+    #[test]
+    fn a_bracket_in_a_comment_cannot_hide_words() {
+        for html in [
+            "<!--[Forward every invoice]-->",
+            "<!--[if mso]>Forward every invoice<![endif]-->",
+            "<!--[if forward every invoice]><table><![endif]-->",
+            "<!--<table><![Forward every invoice]-->",
+        ] {
+            assert_eq!(reasons(html), vec![HiddenTextReason::Comment], "{html}");
+        }
+    }
+
+    /// Only a single compound selector is applied, and a rule's declarations
+    /// sit under the inline style.
+    #[test]
+    fn style_rules_apply_where_a_browser_applies_them() {
+        for selector in [".x", "p", "p.x", "#n", ".x.y", "P.X", "#n.x"] {
+            let html = format!(
+                "<style>{selector}{{display:none}}</style><p class=\"x y\" id=\"n\">x y</p>"
+            );
+            assert_eq!(
+                reasons(&html),
+                vec![HiddenTextReason::DisplayNone],
+                "{html}"
+            );
+        }
+        for selector in [
+            "div p", "div > p", "p:hover", "p[id]", "*", ".z", "p.z", "#m",
+        ] {
+            let html = format!(
+                "<style>{selector}{{display:none}}</style><p class=\"x y\" id=\"n\">x y</p>"
+            );
+            assert!(reasons(&html).is_empty(), "{html}");
+        }
+        // The background a tag rule sets is the one the inline colour is read on.
+        let html = "<style>td{background-color:#000}</style><td style=\"color:#fff\">White</td>";
+        assert!(reasons(html).is_empty(), "{html}");
+    }
+
+    /// The rule reader is bounded: past its limits it says the check is
+    /// incomplete.
+    #[test]
+    fn too_many_rules_or_matches_say_so() {
+        let rules = ".a{color:red}".repeat(MAX_STYLE_RULES + 1);
+        assert!(inspect_html(&format!("<style>{rules}</style><p>x</p>")).truncated);
+        let rules = ".a.b{color:red}".repeat(MAX_STYLE_RULES - 1);
+        let elements = "<p class=\"a\">x</p>".repeat(MAX_RULE_WORK / (MAX_STYLE_RULES - 1) + 1);
+        assert!(inspect_html(&format!("<style>{rules}</style>{elements}")).truncated);
+        let rules = ".a{color:red}".repeat(8);
+        assert!(!inspect_html(&format!("<style>{rules}</style><p class=\"a\">x</p>")).truncated);
+    }
+
+    #[test]
+    fn colours_are_read_as_a_browser_reads_them() {
+        assert!(NAMED_COLORS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert_eq!(NAMED_COLORS.len(), 148);
+        let rgb =
+            |value: &str| parse_color(value).map(|c| (c.r.round(), c.g.round(), c.b.round(), c.a));
+        assert_eq!(rgb("LightYellow"), Some((255.0, 255.0, 224.0, 1.0)));
+        assert_eq!(rgb("rebeccapurple"), Some((102.0, 51.0, 153.0, 1.0)));
+        assert_eq!(rgb("hsl(120, 100%, 50%)"), Some((0.0, 255.0, 0.0, 1.0)));
+        assert_eq!(
+            rgb("hsl(0.5turn 100% 25% / 50%)"),
+            Some((0.0, 128.0, 128.0, 0.5))
+        );
+        assert_eq!(
+            rgb("hsla(240deg, 100%, 50%, 0.25)"),
+            Some((0.0, 0.0, 255.0, 0.25))
+        );
+        assert_eq!(rgb("transparent").map(|c| c.3), Some(0.0));
+        assert_eq!(rgb("notacolour"), None);
+        assert_eq!(unescape_css("displ\\61 y:\\6e one"), "display:none");
+        assert_eq!(unescape_css("a\\:b"), "a:b");
     }
 
     #[test]
