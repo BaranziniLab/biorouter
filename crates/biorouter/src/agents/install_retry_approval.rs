@@ -1008,110 +1008,210 @@ mod tests {
         );
     }
 
+    /// Bring `scope` in `session` to a standing grant, through the door.
+    fn granted(
+        approvals: &InstallRetryApprovals,
+        actions: &Arc<PendingUserActions>,
+        session: &SessionKey,
+        scope: &InstallRetryScope,
+    ) {
+        let (token, _parked) = pinned_offer(
+            approvals,
+            actions,
+            session,
+            scope,
+            &CancellationToken::new(),
+        );
+        assert_eq!(
+            approvals.approve_offer(
+                actions,
+                session,
+                &token,
+                DecisionAuthority::for_test_proven()
+            ),
+            Some(ConfirmationOutcome::Delivered)
+        );
+    }
+
+    /// What the extension does with the admission its dispatch holds: spend it
+    /// once, first, and find nothing on a second ask.
+    async fn spend_once(session: SessionKey) -> bool {
+        InstallRetryAdmission::take(&session, &call(true))
+            && !InstallRetryAdmission::take(&session, &call(true))
+    }
+
     /// The tool loop admits an attempt only behind a standing grant for the
     /// same call, in the same chat incarnation, on a live turn, and the
-    /// extension spends each admission once. An admission ends with its turn,
-    /// its grant, Stop or a new incarnation of the chat, and a chat keeps a
-    /// bounded number of them.
+    /// admission names the request it was made for. Admitting stores nothing,
+    /// so Stop leaves nothing behind to end.
     #[tokio::test]
-    async fn an_admission_covers_one_attempt_behind_a_standing_grant() {
+    async fn an_admission_is_made_only_behind_a_standing_grant() {
         let destination = tempfile::tempdir().unwrap();
         let scope = scope_at(destination.path());
         let session = key("admission-chat", 4);
         let approvals = InstallRetryApprovals::default();
         let actions = Arc::new(PendingUserActions::default());
         let turn = CancellationToken::new();
-        let grant = || {
-            let (token, _parked) = pinned_offer(&approvals, &actions, &session, &scope, &turn);
-            assert!(
-                !approvals.admit(&session, &call(true), &turn),
-                "a pin alone"
-            );
-            assert_eq!(
-                approvals.approve_offer(
-                    &actions,
-                    &session,
-                    &token,
-                    DecisionAuthority::for_test_proven()
-                ),
-                Some(ConfirmationOutcome::Delivered)
-            );
+        let admit = |session: &SessionKey, call: InstallRetryCall, turn: &CancellationToken| {
+            approvals.admit(session, &call, "request-a", turn)
         };
 
-        // No grant, no admission.
-        assert!(!approvals.admit(&session, &call(true), &turn));
-        grant();
+        // No pin, and a pin alone, admit nothing.
+        assert!(admit(&session, call(true), &turn).is_none());
+        let (token, _parked) = pinned_offer(&approvals, &actions, &session, &scope, &turn);
+        assert!(admit(&session, call(true), &turn).is_none(), "a pin alone");
+        assert_eq!(
+            approvals.approve_offer(
+                &actions,
+                &session,
+                &token,
+                DecisionAuthority::for_test_proven()
+            ),
+            Some(ConfirmationOutcome::Delivered)
+        );
 
         // Never for the other operation, another incarnation or a stopped turn.
-        assert!(!approvals.admit(&session, &call(false), &turn));
-        assert!(!approvals.admit(&key("admission-chat", 5), &call(true), &turn));
+        assert!(admit(&session, call(false), &turn).is_none());
+        assert!(admit(&key("admission-chat", 5), call(true), &turn).is_none());
         let stopped = CancellationToken::new();
         stopped.cancel();
-        assert!(!approvals.admit(&session, &call(true), &stopped));
-        assert!(!approvals.take_admission(&session, &call(true)));
+        assert!(admit(&session, call(true), &stopped).is_none());
 
-        // One admission is one attempt, at that call in that chat incarnation.
-        assert!(approvals.admit(&session, &call(true), &turn));
-        assert!(!approvals.take_admission(&session, &call(false)));
-        assert!(!approvals.take_admission(&key("admission-chat", 5), &call(true)));
-        assert!(!approvals.take_admission(&key("another-chat", 4), &call(true)));
-        assert!(approvals.take_admission(&session, &call(true)));
-        assert!(!approvals.take_admission(&session, &call(true)));
-        // Two admitted calls are two attempts.
-        assert!(approvals.admit(&session, &call(true), &turn));
-        assert!(approvals.admit(&session, &call(true), &turn));
-        assert!(approvals.take_admission(&session, &call(true)));
-        assert!(approvals.take_admission(&session, &call(true)));
-        assert!(!approvals.take_admission(&session, &call(true)));
+        // Behind the grant: one admission, for exactly this request.
+        let admission = admit(&session, call(true), &turn).expect("a granted call is admitted");
+        assert_eq!(admission.request_id(), "request-a");
 
-        // It ends with its turn.
+        // Stop ends the grant, and nothing admits after it.
+        approvals.revoke(&session.id);
+        assert!(admit(&session, call(true), &turn).is_none());
+        drop(admission);
+    }
+
+    /// An admission is spent only while the dispatch that holds it runs, once,
+    /// for its own call in its own chat incarnation, on a live turn. Another
+    /// door (the coding-agent bridge, a script, a sibling future in the same
+    /// task) never finds it, and nothing is left once its dispatch returns.
+    #[tokio::test]
+    async fn an_admission_is_spent_once_and_only_inside_its_own_dispatch() {
+        let destination = tempfile::tempdir().unwrap();
+        let scope = scope_at(destination.path());
+        let session = key("admission-chat", 4);
+        let approvals = InstallRetryApprovals::default();
+        let actions = Arc::new(PendingUserActions::default());
+        let turn = CancellationToken::new();
+        granted(&approvals, &actions, &session, &scope);
+        let admit = |request: &str, turn: &CancellationToken| {
+            approvals
+                .admit(&session, &call(true), request, turn)
+                .expect("a granted call is admitted")
+        };
+        let take = |session: &SessionKey, call: &InstallRetryCall| {
+            InstallRetryAdmission::take(session, call)
+        };
+
+        // Made, but held by no dispatch: nothing outside it can spend it.
+        let held = admit("request-a", &turn);
+        assert!(!take(&session, &call(true)));
+
+        // Inside its dispatch: never for another call, incarnation or chat (and
+        // those asks do not use it up), then once for its own call.
+        let spent = held
+            .scope(async {
+                let refused = [
+                    take(&session, &call(false)),
+                    take(&key("admission-chat", 5), &call(true)),
+                    take(&key("another-chat", 4), &call(true)),
+                ];
+                (
+                    refused,
+                    take(&session, &call(true)),
+                    take(&session, &call(true)),
+                )
+            })
+            .await;
+        assert_eq!(spent, ([false; 3], true, false));
+        // Its dispatch returned: nothing is left to spend.
+        assert!(!take(&session, &call(true)));
+
+        // A future polled beside the dispatch, in the same task, holds none.
+        let (inside, beside) = tokio::join!(
+            admit("request-a", &turn).scope(async {
+                tokio::task::yield_now().await;
+                take(&session, &call(true))
+            }),
+            async { take(&session, &call(true)) }
+        );
+        assert!(inside && !beside);
+
+        // Two dispatches each spend their own admission, once.
+        let (first, second) = tokio::join!(
+            admit("request-a", &turn).scope(spend_once(session.clone())),
+            admit("request-b", &turn).scope(spend_once(session.clone()))
+        );
+        assert!(first && second);
+
+        // A turn stopped before the handler asks spends nothing.
         let ended = CancellationToken::new();
-        assert!(approvals.admit(&session, &call(true), &ended));
+        let admission = admit("request-c", &ended);
         ended.cancel();
-        assert!(!approvals.take_admission(&session, &call(true)));
+        assert!(!admission.scope(async { take(&session, &call(true)) }).await);
+    }
 
-        // With its grant: success ends both.
-        assert!(approvals.admit(&session, &call(true), &turn));
-        let (granted, ticket) = approvals.plan(&session, scope.clone());
-        assert_eq!(
-            granted,
-            InstallApproval::Granted {
-                sha256: FIRST.into()
+    /// The tool loop carries an admission on the result of the dispatch it was
+    /// made for. A dispatch refused before its handler drops it at once, and a
+    /// result that ran leaves nothing behind it.
+    #[tokio::test]
+    async fn a_carried_admission_ends_with_its_dispatch() {
+        use super::super::tool_execution::ToolCallResult;
+        use futures::FutureExt;
+        use rmcp::model::{CallToolResult, ErrorCode, ErrorData};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let destination = tempfile::tempdir().unwrap();
+        let scope = scope_at(destination.path());
+        let session = key("admission-chat", 4);
+        let approvals = InstallRetryApprovals::default();
+        let actions = Arc::new(PendingUserActions::default());
+        let turn = CancellationToken::new();
+        granted(&approvals, &actions, &session, &scope);
+        let admit = |request: &str| {
+            approvals
+                .admit(&session, &call(true), request, &turn)
+                .expect("a granted call is admitted")
+        };
+
+        // Refused before the handler was reached: nothing is left.
+        let refused = admit("request-a").carry(Err(ErrorData::new(
+            ErrorCode::INVALID_REQUEST,
+            "refused fixture",
+            None,
+        )));
+        assert!(refused.is_err());
+        assert!(!InstallRetryAdmission::take(&session, &call(true)));
+
+        // Dispatched: the handler, run by the result, spends it there.
+        let spent = Arc::new(AtomicBool::new(false));
+        let handler = {
+            let spent = spent.clone();
+            let session = session.clone();
+            async move {
+                spent.store(
+                    InstallRetryAdmission::take(&session, &call(true)),
+                    Ordering::SeqCst,
+                );
+                Ok::<_, ErrorData>(CallToolResult::success(Vec::new()))
             }
-        );
-        approvals.settle(
-            &ticket,
-            &report(InstallState::Installed, Some(FIRST)),
-            false,
-        );
-        assert!(!approvals.take_admission(&session, &call(true)));
-
-        // With Stop.
-        grant();
-        assert!(approvals.admit(&session, &call(true), &turn));
-        approvals.revoke(&session.id);
-        assert!(!approvals.take_admission(&session, &call(true)));
-
-        // With a new incarnation of the chat.
-        grant();
-        assert!(approvals.admit(&session, &call(true), &turn));
-        let reissued = key("admission-chat", 5);
-        let (_, ticket) = approvals.plan(&reissued, scope.clone());
-        approvals.settle(&ticket, &failed(Some(FIRST)), false);
-        assert!(!approvals.take_admission(&session, &call(true)));
-        assert!(!approvals.take_admission(&reissued, &call(true)));
-
-        // Bounded: past the limit, the oldest goes first.
-        approvals.revoke(&session.id);
-        grant();
-        for _ in 0..ADMISSIONS_PER_CHAT + 2 {
-            assert!(approvals.admit(&session, &call(true), &turn));
-        }
-        let mut spent = 0;
-        while approvals.take_admission(&session, &call(true)) {
-            spent += 1;
-        }
-        assert_eq!(spent, ADMISSIONS_PER_CHAT);
+        };
+        let Ok(carried) = admit("request-b").carry(Ok(ToolCallResult {
+            result: Box::new(handler.boxed()),
+            notification_stream: None,
+        })) else {
+            panic!("a dispatched call keeps its result");
+        };
+        assert!(!InstallRetryAdmission::take(&session, &call(true)));
+        assert!(carried.result.await.is_ok());
+        assert!(spent.load(Ordering::SeqCst));
+        assert!(!InstallRetryAdmission::take(&session, &call(true)));
     }
 
     #[tokio::test]

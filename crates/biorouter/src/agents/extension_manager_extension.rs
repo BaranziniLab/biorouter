@@ -7775,7 +7775,9 @@ mod proof_gated_roster_tests {
 mod install_retry_wiring_tests {
     use super::*;
     use crate::agents::agent::ToolStreamItem;
-    use crate::agents::install_retry_approval::{fixture_descriptor, InstallRetryCall};
+    use crate::agents::install_retry_approval::{
+        fixture_descriptor, InstallRetryAdmission, InstallRetryCall,
+    };
     use crate::agents::session_confirmation::INSTALL_EXTENSION_TOOL;
     use crate::agents::{Agent, AgentConfig, ConfirmationOutcome};
     use crate::config::{permission::PermissionManager, BioRouterMode};
@@ -8489,7 +8491,8 @@ mod install_retry_wiring_tests {
         /// One `install_extension` call, as the chat's model makes it, through
         /// the real handler. With `answer`, the person answers the card the
         /// call parks. With none, the tool loop admitted the call under the
-        /// chat's grant, and it must finish without parking a card.
+        /// chat's grant, its dispatch holds that admission, and it must finish
+        /// without parking a card.
         async fn call(
             &self,
             answer: Option<Answer>,
@@ -8524,32 +8527,21 @@ mod install_retry_wiring_tests {
 
         /// What the agent's tool loop does when it skips its ordinary card for
         /// this call under a grant (`Agent::reuse_install_retry_approval`):
-        /// admit one attempt on `turn`. `false` when no grant stands.
-        async fn admit_on(&self, turn: &CancellationToken) -> bool {
+        /// admit one attempt on `turn`, for one request. `None` when no grant
+        /// stands.
+        async fn admit_on(&self, turn: &CancellationToken) -> Option<InstallRetryAdmission> {
             let (session, manager) = self
                 .daemon
                 .client
                 .install_retry_context(&self.chat)
                 .await
                 .expect("a person's own chat holds its retries");
-            manager
-                .install_retry_approvals()
-                .admit(&session, &self.retry_call(), turn)
-        }
-
-        /// Spend an admission the tool loop left for this call, as the
-        /// handler does first. `false` when none stands.
-        async fn take_admission(&self) -> bool {
-            self.daemon
-                .client
-                .take_loop_admission(
-                    &InstallExtensionParams {
-                        registry_id: self.entry.registry_id.clone(),
-                        enable: false,
-                    },
-                    &self.chat,
-                )
-                .await
+            manager.install_retry_approvals().admit(
+                &session,
+                &self.retry_call(),
+                "install-retry-handler-request",
+                turn,
+            )
         }
 
         /// This row's call, as the handler reads its arguments.
@@ -8561,7 +8553,8 @@ mod install_retry_wiring_tests {
         }
 
         /// [`Self::call`], on a turn the test may stop. A call with no answer
-        /// is one the tool loop admitted under the chat's grant.
+        /// is one the tool loop admitted under the chat's grant, run inside
+        /// the dispatch that holds the admission, as the loop runs it.
         async fn call_on(
             &self,
             answer: Option<Answer>,
@@ -8570,23 +8563,23 @@ mod install_retry_wiring_tests {
             Option<Card>,
             Result<Vec<Content>, ExtensionManagerToolError>,
         ) {
-            if answer.is_none() {
-                assert!(
-                    self.admit_on(&turn).await,
-                    "the tool loop admits only a granted call"
-                );
-            }
-            let call = self.run(turn);
             match answer {
                 Some(answer) => {
                     let (result, card) =
-                        tokio::join!(call, answer_card(self.daemon, &self.chat, answer));
+                        tokio::join!(self.run(turn), answer_card(self.daemon, &self.chat, answer));
                     (Some(card), result)
                 }
                 None => {
-                    let result = tokio::time::timeout(Duration::from_secs(30), call)
+                    let admission = self
+                        .admit_on(&turn)
                         .await
-                        .expect("a granted retry shows no card");
+                        .expect("the tool loop admits only a granted call");
+                    let result = tokio::time::timeout(
+                        Duration::from_secs(30),
+                        admission.scope(self.run(turn)),
+                    )
+                    .await
+                    .expect("a granted retry shows no card");
                     (None, result)
                 }
             }
@@ -8813,6 +8806,37 @@ mod install_retry_wiring_tests {
         .await;
     }
 
+    /// Through the real handler: the tool loop's admission rides the one
+    /// dispatch it was made for. While it is held by nothing (its dispatch
+    /// never reached the handler), the same install from another door, on the
+    /// same live turn, skips no card: it asks on the pinned card and is held
+    /// to the pinned bytes.
+    #[tokio::test]
+    async fn an_admission_outside_its_dispatch_skips_no_card() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "unspent", dir.path());
+        installs.grant().await;
+
+        let turn = CancellationToken::new();
+        let unspent = installs
+            .admit_on(&turn)
+            .await
+            .expect("the tool loop admits a granted call");
+        installs.bundles.fail_builds(1);
+        let (card, result) = installs.call_on(Some(Answer::Once), turn.clone()).await;
+        let card = card.expect("a call outside the admitted dispatch asks");
+        assert_eq!(card.pinned.as_deref(), Some(installs.approved_sha.as_str()));
+        assert_eq!(card.prompt, None);
+        assert!(failure(result).contains(BUILD_FAILED));
+        assert!(!installs.package().exists());
+        assert!(!turn.is_cancelled());
+        drop(unspent);
+    }
+
     /// `POST /agent/call_tool` runs a tool with no person to ask
     /// (`without_human_surface`, in `dispatch_direct_tool`). There a standing
     /// grant installs nothing and parks no card: such a door holds no
@@ -8927,10 +8951,10 @@ mod install_retry_wiring_tests {
     }
 
     /// What one call did in the tool loop: the cards it yielded, and the
-    /// result of the tool it dispatched, if it dispatched one.
+    /// outcome of the tool it dispatched, if it dispatched one.
     struct Looped {
         cards: usize,
-        result: Option<CallToolResult>,
+        result: Option<Result<CallToolResult, ErrorData>>,
     }
 
     /// One `install_extension` call through the agent's tool loop, in a turn of
@@ -8992,7 +9016,7 @@ mod install_retry_wiring_tests {
                     .expect("a dispatched install must finish without parking a card")
                 {
                     if let ToolStreamItem::Result(outcome) = item {
-                        result = Some(outcome.expect("the install returns a tool result"));
+                        result = Some(outcome);
                     }
                 }
             }
@@ -9078,16 +9102,15 @@ mod install_retry_wiring_tests {
         let mut subagent = session.clone();
         subagent.session_type = SessionType::SubAgent;
         asks_in_the_tool_loop(&installs, &subagent, incarnation, plain_ask).await;
-        // The loop admitted none of those calls, so none can skip the
-        // extension's card either.
-        assert!(!installs.take_admission().await);
 
         // The granted retry: no card in the loop or in the extension, and the
-        // pinned bytes installed. No admission is left behind.
+        // pinned bytes installed.
         let looped = through_the_tool_loop(&installs, &session, incarnation, plain_ask).await;
         assert_eq!(looped.cards, 0);
-        assert!(!installs.take_admission().await);
-        let result = looped.result.expect("the granted retry was dispatched");
+        let result = looped
+            .result
+            .expect("the granted retry was dispatched")
+            .expect("the install returns a tool result");
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let report = result
             .content
@@ -9119,5 +9142,69 @@ mod install_retry_wiring_tests {
             true,
         )
         .await;
+    }
+
+    /// Through the agent's tool loop: a granted retry whose dispatch is
+    /// refused before the handler runs (here a sealed tool preset refuses
+    /// every call) skips the ordinary card, reaches nothing, and the turn ends
+    /// normally with nothing left behind. A later call of the same install,
+    /// from a door the loop did not admit, asks on the pinned card.
+    #[tokio::test]
+    async fn a_refused_dispatch_leaves_no_admission_after_its_turn() {
+        use crate::agents::subagent_presets::{SpawnPreset, ToolClamp};
+
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        daemon
+            .agent
+            .add_extension(
+                crate::agents::extension_manager::resolve_bundled_extension("extensionmanager")
+                    .unwrap()
+                    .into_config("Extension Manager".into()),
+            )
+            .await
+            .unwrap();
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let session = sessions.get_session(&chat, false).await.unwrap();
+        let incarnation = sessions.session_incarnation(&chat).await.unwrap().unwrap();
+        let installs = HandlerInstalls::new(&daemon, &chat, "refused-dispatch", dir.path());
+        installs.grant().await;
+        let roster = daemon
+            .agent
+            .extension_manager
+            .get_prefixed_tools(None)
+            .await
+            .unwrap();
+        daemon.agent.tool_risks.refresh_from_tools(&roster);
+        assert_eq!(
+            daemon.agent.tool_risks.risk_for(INSTALL_EXTENSION_TOOL),
+            INSTALL_EXTENSION_RISK
+        );
+        daemon
+            .agent
+            .install_spawn_tool_clamp(ToolClamp::for_preset(SpawnPreset::NoTools, &[], &[]))
+            .unwrap();
+
+        let downloads = installs.bundles.downloads().len();
+        let looped = through_the_tool_loop(&installs, &session, incarnation, plain_ask).await;
+        assert_eq!(
+            looped.cards, 0,
+            "the granted retry skipped the ordinary card"
+        );
+        assert!(
+            matches!(looped.result, Some(Err(_))),
+            "the dispatch was refused before the handler"
+        );
+        assert_eq!(installs.bundles.downloads().len(), downloads);
+        assert!(install_card(&installs.chat).is_none());
+
+        installs.bundles.fail_builds(1);
+        let (card, result) = installs.call(Some(Answer::Once)).await;
+        let card = card.expect("nothing the refused dispatch held skips this card");
+        assert_eq!(card.pinned.as_deref(), Some(installs.approved_sha.as_str()));
+        assert!(failure(result).contains(BUILD_FAILED));
+        assert!(!installs.package().exists());
     }
 }

@@ -572,6 +572,76 @@ mod tests {
         path
     }
 
+    /// The four required entries, with `manifest` as `manifest.json`.
+    fn bundle_with_manifest(dir: &Path, manifest: &[u8]) -> PathBuf {
+        use std::io::Write as _;
+        let path = dir.join("manifest-fixture.brxt");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        let options = zip::write::FileOptions::default();
+        for (entry, body) in [
+            ("manifest.json", manifest),
+            ("README.md", b"# Fixture\n".as_slice()),
+            (
+                "pyproject.toml",
+                b"[project]\nname = \"fixture\"\n".as_slice(),
+            ),
+            ("src/main.py", b"pass\n".as_slice()),
+        ] {
+            zip.start_file(entry, options).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    /// The CLI opens a bundle by path ([`BrxtBundle::open`]) and an install
+    /// opens the bytes it hashed ([`BrxtFile::open`]). Both are wrappers over
+    /// [`BrxtBundle::from_archive`], the one place a bundle's checks run, so
+    /// they accept and refuse the same manifests with the same words. A check
+    /// added to one wrapper alone fails here.
+    #[test]
+    fn opening_by_path_and_by_hashed_bytes_run_the_same_manifest_checks() {
+        let manifest = |name: &str, entry_point: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "name": name,
+                "display_name": "Fixture",
+                "description": "a fixture bundle",
+                "version": "0.0.1",
+                "entry_point": entry_point,
+                "repository": "https://example.test/fixture",
+                "env_vars": [],
+            }))
+            .unwrap()
+        };
+        let cases = [
+            manifest("fixture", "main.py"),
+            b"not a manifest".to_vec(),
+            br#"{"name":"fixture"}"#.to_vec(),
+            manifest(" ", "main.py"),
+            manifest("a/b", "main.py"),
+            manifest("..", "main.py"),
+            manifest("fixture", " "),
+        ];
+        let (mut accepted, mut refused) = (0, 0);
+        for case in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = bundle_with_manifest(dir.path(), &case);
+            let by_path = BrxtBundle::open(&path)
+                .map(|bundle| bundle.manifest().name.clone())
+                .map_err(|error| error.to_string());
+            let by_bytes = BrxtFile::read(&path)
+                .and_then(BrxtFile::open)
+                .map(|bundle| bundle.manifest().name.clone())
+                .map_err(|error| error.to_string());
+            assert_eq!(by_path, by_bytes, "{}", String::from_utf8_lossy(&case));
+            match by_path {
+                Ok(_) => accepted += 1,
+                Err(_) => refused += 1,
+            }
+        }
+        assert_eq!((accepted, refused), (1, 6));
+    }
+
     /// A [`BrxtFile`] opens the bytes it hashed: replacing the file after the
     /// read changes neither its digest nor the bundle it opens.
     #[test]

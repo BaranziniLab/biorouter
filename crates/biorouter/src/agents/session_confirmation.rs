@@ -726,7 +726,9 @@ mod tests {
     async fn the_ordinary_install_card_is_skipped_only_for_a_granted_call() {
         use super::super::extension_manager::resolve_bundled_extension;
         use super::super::extension_manager_extension::InstallExtensionParams;
-        use super::super::install_retry_approval::{fixture_call, fixture_scope, InstallRetryCall};
+        use super::super::install_retry_approval::{
+            fixture_call, fixture_scope, InstallRetryAdmission, InstallRetryCall,
+        };
         use crate::agents::agent::AgentConfig;
         use crate::config::{permission::PermissionManager, BioRouterMode};
         use crate::extension_install::{InstallReport, InstallState};
@@ -813,17 +815,28 @@ mod tests {
                       cancellation: Option<CancellationToken>| {
             let agent = agent.clone();
             async move {
-                matches!(
-                    agent
-                        .reuse_install_retry_approval(
-                            &session,
-                            incarnation,
-                            &call,
-                            cancellation.as_ref()
-                        )
-                        .await,
-                    SessionApproval::Reused
-                )
+                agent
+                    .reuse_install_retry_approval(
+                        &session,
+                        incarnation,
+                        &call,
+                        "request-a",
+                        cancellation.as_ref(),
+                    )
+                    .await
+                    .is_some()
+            }
+        };
+        // What the extension finds, asked from inside a dispatch that holds
+        // `admission`, or from anywhere else when it holds none.
+        let spend = |admission: Option<InstallRetryAdmission>| {
+            let key = key.clone();
+            async move {
+                let take = async { InstallRetryAdmission::take(&key, &fixture_call()) };
+                match admission {
+                    Some(admission) => admission.scope(take).await,
+                    None => take.await,
+                }
             }
         };
 
@@ -874,10 +887,22 @@ mod tests {
             )
             .await
         );
-        // A skipped card admits exactly one attempt at that call, which the
-        // extension spends; a call that was not reused admits nothing.
-        assert!(approvals.take_admission(&key, &fixture_call()));
-        assert!(!approvals.take_admission(&key, &fixture_call()));
+        // A skipped card admits that request's attempt, and only its own
+        // dispatch can spend it: nothing is stored for another door.
+        let admission = agent
+            .reuse_install_retry_approval(
+                &chat,
+                Some(key.incarnation),
+                &fixture_call(),
+                "request-a",
+                Some(&live),
+            )
+            .await
+            .expect("the granted call is admitted");
+        assert_eq!(admission.request_id(), "request-a");
+        assert!(!spend(None).await);
+        assert!(spend(Some(admission)).await);
+        assert!(!spend(None).await);
 
         // Not while this turn grades the install otherwise, or not at all (a
         // turn that never offered the tool).
@@ -987,23 +1012,26 @@ mod tests {
             .await
         );
 
-        // Every refusal above admitted nothing; the one reuse since then
-        // admitted one attempt.
-        assert!(approvals.take_admission(&key, &fixture_call()));
-        assert!(!approvals.take_admission(&key, &fixture_call()));
+        // None of the refusals above, nor the reuses before them, left
+        // anything outside a dispatch to spend.
+        assert!(!spend(None).await);
 
-        // Stop revokes it, with any admission it made.
-        assert!(
-            reused(
-                chat.clone(),
+        // Stop revokes the grant, then stops the turn: an admission made
+        // before it spends nothing.
+        let stopping = CancellationToken::new();
+        let admission = agent
+            .reuse_install_retry_approval(
+                &chat,
                 Some(key.incarnation),
-                fixture_call(),
-                Some(live.clone())
+                &fixture_call(),
+                "request-b",
+                Some(&stopping),
             )
             .await
-        );
+            .expect("the granted call is admitted");
         agent.revoke_session_approvals(&chat.id);
-        assert!(!approvals.take_admission(&key, &fixture_call()));
+        stopping.cancel();
+        assert!(!spend(Some(admission)).await);
         assert!(
             !reused(
                 chat.clone(),
@@ -1199,11 +1227,14 @@ mod tests {
     /// first test module and anchors on names, not layout: one call of
     /// `reuse_install_retry_approval`, reached only through
     /// `InstallRetryCall::ordinary_prompt` inside the arm that names all three
-    /// guards, each bound once before it, and one dispatch under the
-    /// session-approval scope after it. A new call site, a dropped guard or a
-    /// dispatch outside the scope fails here; reformatting does not. The
-    /// tool-loop tests in `extension_manager_extension` exercise the skip, and
-    /// the extension honours a grant only for a call the skip admitted.
+    /// guards, each bound once before it, and admitting this request alone;
+    /// one dispatch under the session-approval scope after it; and the
+    /// admission carried on that dispatch's own result the moment it returns.
+    /// A new call site, a dropped guard, a dispatch outside the scope or an
+    /// admission that outlives its dispatch fails here; reformatting does not.
+    /// The tool-loop tests in `extension_manager_extension` exercise the skip,
+    /// and the extension honours a grant only inside the dispatch the skip
+    /// admitted.
     #[test]
     fn the_tool_loop_skips_an_install_card_only_through_its_guards() {
         // Whitespace never decides a match, so rustfmt cannot break the census.
@@ -1228,9 +1259,10 @@ mod tests {
         let requires_a_human = once("let requires_a_human =");
         let security_message = once("let security_message =");
         let delegation = once("let delegation =");
-        let decision = once("let session_approval = match session_approval {");
+        let decision = once("let install_admission = match session_approval {");
         let ordinary = once("InstallRetryCall::ordinary_prompt(");
         let reuse = once(".reuse_install_retry_approval(");
+        let reused = once("let session_approval = match install_admission {");
         assert!(opens(
             requires_a_human,
             "let requires_a_human = crate::tool_inspection::approval_requires_a_human(&request.id, inspection_results"
@@ -1246,22 +1278,31 @@ mod tests {
         assert!(
             requires_a_human < decision && security_message < decision && delegation < decision
         );
-        // The skill search's decision and this one, and no later rebinding.
+        // The skill search's decision and the install's skip, and no other
+        // binding.
         assert_eq!(source.matches("let session_approval =").count(), 2);
 
         // The install skip is one arm that requires all three guards, and it
-        // is the only way to the install's reuse.
-        assert!(decision < ordinary && ordinary < reuse);
+        // is the only way to the install's reuse, which admits this request.
+        // Only an admission skips the card.
+        assert!(decision < ordinary && ordinary < reuse && reuse < reused);
         assert!(opens(
             decision,
-            "let session_approval = match session_approval {
+            "let install_admission = match session_approval {
                 SessionApproval::Ineligible
                     if !requires_a_human
                         && security_message.is_none()
                         && matches!(delegation, crate::agents::approval_relay::Delegation::NotDelegated) =>
                 {
                     match InstallRetryCall::ordinary_prompt(&tool_call.name, &arguments, &request.id, inspection_results) {
-                        Some(call) => self.reuse_install_retry_approval("
+                        Some(call) => self.reuse_install_retry_approval(session, session_incarnation, &call, &request.id,"
+        ));
+        assert!(opens(
+            reused,
+            "let session_approval = match install_admission {
+                Some(_) => SessionApproval::Reused,
+                None => session_approval,
+            };"
         ));
 
         // A call the skip covered is dispatched only inside the scope that
@@ -1277,7 +1318,7 @@ mod tests {
             + source[dispatch..]
                 .find("SESSION_APPROVAL_DISPATCH")
                 .expect("the scope after the dispatch");
-        assert!(reuse < dispatch);
+        assert!(reused < dispatch);
         assert!(flat(&source[dispatch..scoped]).contains(&flat(
             "if matches!(session_approval, SessionApproval::Ineligible) { dispatch.await } else {"
         )));
@@ -1285,5 +1326,26 @@ mod tests {
             scoped,
             "SESSION_APPROVAL_DISPATCH.scope(SessionApprovedTool::of(&tool_call.name), dispatch)"
         ));
+
+        // The admission rides that one dispatch's own result, put there the
+        // moment the dispatch returns, and is never stored: a refused dispatch
+        // drops it, and its result ends it.
+        let carried = once("let tool_result = match install_admission {");
+        assert_eq!(
+            flat(&source[scoped..carried]),
+            flat("SESSION_APPROVAL_DISPATCH.scope(SessionApprovedTool::of(&tool_call.name), dispatch).await };")
+        );
+        assert!(opens(
+            carried,
+            "let tool_result = match install_admission {
+                Some(admission) => admission.carry(tool_result),
+                None => tool_result,
+            };"
+        ));
+        assert_eq!(
+            source.matches("install_admission").count(),
+            3,
+            "made, read for the skip, carried"
+        );
     }
 }
