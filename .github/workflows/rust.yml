@@ -74,6 +74,7 @@ on:
       - 'landing/scripts/fixtures/baseten-catalog.json'
       - 'landing/scripts/build-provider-catalog.mjs'
       - 'landing/marketplace-search.js'
+      - 'docs/website/**/*.md'
   schedule:
     - cron: "0 7 * * *"   # nightly: the full cross BUILD + glibc floor, and the full macOS/Windows suites
   # A schedule-only job is a job nobody can check. When this was written,
@@ -149,6 +150,11 @@ jobs:
   # gate, not the skipped jobs, is what blocks the merge then. `guards` does not
   # need it: it builds no Rust and carries the retired-name guard, which
   # website text can trip, so it runs on every pull request.
+  #
+  # Every job here but this one, `guards` and the gate takes `needs: changes`
+  # and joins `!cancelled()` and the website_only test to its `if:` with &&,
+  # nightly ones included. `website-only.sh --check`, in `guards`, fails when
+  # one does not, and when the gate stops needing a job it guards.
   changes:
     name: Changed paths
     if: github.event_name == 'pull_request'
@@ -195,12 +201,16 @@ jobs:
       # The `changes` job's decision. The self test proves each rule in a
       # throwaway repository (a rename out of crates/, a folder named like the
       # site's, a website file the Rust build reads, no base commit). --check
-      # holds the list of website files the Rust build reads to every Rust
-      # source and Cargo manifest, and to the push filters here and in
-      # apps-smoke.yml, so a new `include_bytes!` of a site file cannot be
-      # skipped without a word. The self test seeds each fault --check must
-      # find (a site path in a Rust string, a folder name for `join`, a stale
-      # list line, a drifted push filter) and fails if --check misses one.
+      # holds the website files the Rust build reads to every Rust source and
+      # Cargo manifest, the walks of docs/ and of site folders included, and to
+      # the push filters here and in apps-smoke.yml, so a new `include_bytes!`
+      # or `read_dir` of site files cannot be skipped without a word. It holds
+      # this file's wiring too: `changes` on pull requests only, `needs:
+      # changes` and `!cancelled()` on every job that builds or tests Rust, and
+      # the gate's needs. The self test seeds each fault --check must find (a
+      # site path in a Rust string, a new walk, a stale list line, a drifted
+      # push filter, each piece of the wiring removed) and fails if --check
+      # misses one.
       - name: Website only pull requests skip Rust, and the site files Rust reads are listed
         run: |
           ./scripts/ci/website-only.sh --self-test
@@ -1325,8 +1335,11 @@ jobs:
     timeout-minutes: 120
     # The jobs above that skip `schedule` pick up workflow_dispatch on their
     # own; this one has to name it, or the button would run everything EXCEPT
-    # the job it was added for.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # the job it was added for. It needs `changes` as every job here that builds
+    # or tests Rust does (website-only.sh --check holds that): `changes` is
+    # skipped on a schedule and a dispatch, and `!cancelled()` runs this anyway.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.website_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1496,10 +1509,11 @@ jobs:
   #
   # `!cancelled()`: it runs whenever the artifact exists, even when a Linux check of
   # cross-build-nightly failed after the upload. When the build itself failed there is no
-  # artifact, and the download step fails on its own.
+  # artifact, and the download step fails on its own. It needs `changes` as every job here
+  # that builds or tests Rust does; `changes` is skipped on a schedule and a dispatch.
   windows-native-dictation:
-    needs: cross-build-nightly
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    needs: [changes, cross-build-nightly]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.website_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

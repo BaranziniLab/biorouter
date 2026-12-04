@@ -27,6 +27,7 @@ on:
       - 'landing/scripts/fixtures/baseten-catalog.json'
       - 'landing/scripts/build-provider-catalog.mjs'
       - 'landing/marketplace-search.js'
+      - 'docs/website/**/*.md'
   workflow_dispatch:
 
 concurrency:

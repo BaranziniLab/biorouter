@@ -69,9 +69,11 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   cancel the current one). `docs/testing/continuous-integration.md` has the commands. The nightly,
   dispatches, releases and the website deploy are never cancelled by a push.
 - **A change to the website only runs no Rust** (owner's rule, 2026-12-03). Website only means
-  every changed path is under `landing/` or `docs/website/` and none is one of the five site files
-  the Rust build reads (`landing/registry.json`, `landing/credits.json`, the Baseten fixture, the
-  feed builder and `landing/marketplace-search.js`: `RUST_READS` in `scripts/ci/website-only.sh`).
+  every changed path is under `landing/` or `docs/website/` and none is a site file the Rust build
+  or its tests read (`RUST_READS` in `scripts/ci/website-only.sh`): `landing/registry.json`,
+  `landing/credits.json`, the Baseten fixture, the feed builder, `landing/marketplace-search.js`,
+  and every `.md` under `docs/website/`, because two lib tests walk every `.md` under `docs/`
+  (`RUST_WALKS`). The pages (`docs/website/pages/*.html`, `shell.html`) stay website only.
   On such a pull request the `Changed paths` job answers true (false when the pull request carries
   the `ci:full` label) and every Rust job in `rust.yml` is
   skipped; `guards` and the gate still run, and the five required checks still report, because a
@@ -83,10 +85,17 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   gate needs `Changed paths`, so any failure there is red. Never give `rust.yml`'s
   `pull_request` trigger a path filter: a workflow that never starts leaves its required checks
   pending forever.
-  Rust code that reads a new site file adds it to `RUST_READS` and to both push filters, or
+  Rust code that reads a new site file adds it to `RUST_READS` and to both push filters, and
+  Rust code that walks a folder holding site files (`docs/`, a site folder, or one inside it,
+  with `read_dir`, `WalkDir`, `include_dir!` and the like) gets a `RUST_WALKS` line, or
   `website-only.sh --check` in `guards` fails. `--check` finds a site path written whole in one
   string (a format placeholder before it is fine) and a string that is only a site folder's name,
   as `join("landing")` has; a path put together any other way is not found, so write it whole.
+  `--check` also holds `rust.yml`'s wiring: every job but `changes`, `guards` and the gate (the
+  nightly ones included) needs `changes` and joins `!cancelled()` and
+  `needs.changes.outputs.website_only != 'true'` to its `if:` with `&&`, and the gate needs
+  `changes`, `guards` and every ubuntu Rust job a pull request runs. `--self-test` seeds each fault, the removed
+  wiring included, and fails if `--check` misses one. Both run in `guards`.
 - **Required checks** are gate jobs that fail unless every job they name passed:
   `test (ubuntu-latest)` (`Changed paths`, guards, cross-check, socket gate, lib tests, the three
   shards) and `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the
