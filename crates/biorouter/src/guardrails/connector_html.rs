@@ -2105,6 +2105,12 @@ mod tests {
             "<style>.a{{transform:{long}}}</style><p class=\"a\">x y</p>"
         ));
         assert!(rule.truncated, "{rule:?}");
+        // So is a value with more functions than the check reads (32).
+        let crowded = inspect_html(&format!(
+            "<p style=\"transform:scale(0){}\">x y</p>",
+            " translate(0)".repeat(32)
+        ));
+        assert!(crowded.truncated, "{crowded:?}");
         let short = inspect_html(&format!(
             "<p style=\"transform:scale(0){}\">x y</p>",
             " translate(0)".repeat(8)
