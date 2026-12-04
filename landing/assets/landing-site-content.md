@@ -42,7 +42,7 @@ landing/
 ├── shared.css, theme.js, app-mockups.css, app-mockups.js   # The previous design's files (see below)
 ├── video/              # Sources for the tour, release and reel videos
 ├── docs/               # One design spec under docs/superpowers/specs/, not page content
-├── icon.svg, icon-transparent.svg, icon.png, icon-transparent.png
+├── icon.svg, icon-transparent.svg, icon-transparent-dark.svg, icon.png, icon-transparent.png
 └── assets/
     ├── landing-site-content.md   # This file
     ├── ehr-diabetes-recipe.yaml  # The workflow file BAAM's Workflows shelf offers
@@ -52,7 +52,7 @@ landing/
 No page loads `shared.css`, `theme.js`, `app-mockups.css` or `app-mockups.js`. The reel in `video/reel/` loads `shared.css` and the two `app-mockups` files, `video/` keeps its own copies under `video/assets/`, and `check-consistency.mjs` reads `app-mockups.js`. The Introduction page and the Download page's "Ways to use Biorouter" draw their product animations with the CSS and JS in `art/`. No page embeds the files in `assets/videos/`.
 
 Docs source: `docs/website/` (a shell and one fragment per page). `node landing/scripts/assemble-docs.mjs` writes `landing/docs.html` from it.
-Icon: `landing/icon.svg`, `icon-transparent.svg`, `icon.png` (copied from `ui/desktop/src/images/`).
+Icon: `landing/icon.svg`, `icon-transparent.svg`, `icon.png` (copied from `ui/desktop/src/images/`). `icon-transparent-dark.svg` is the dark variant, with the navy B in UCSF teal: `site.css` shows it in place of the light mark in dark, and the page heads link it as the tab icon in dark.
 GitHub: https://github.com/BaranziniLab/biorouter
 
 ---
@@ -87,7 +87,7 @@ GitHub: https://github.com/BaranziniLab/biorouter
 4. Knowledge bases: a wiki the agent writes and reads, with typed links, sources and history; BioOKF adds a biomedical vocabulary
 5. Applications: describe a tool and the agent builds it, then works inside it with you
 6. Crew: shared lab channels, where each person's agent runs on their own computer with their own model
-7. Subagents: hand parts of a task to subagents that run at the same time, watch each one in the side panel, and get the results back in the chat
+7. Subagents: hand parts of a task to subagents that run at the same time, follow each one in the chat summary or open it in a tab, and get the results back in the chat
 8. Decision models: fast models answer a yes or no question with a probability; screen many notes, then send only the unsure ones to a larger model
 9. Voice dictation: speak into any composer; speech is transcribed on your computer, and your dictionary spells gene names and lab terms
 

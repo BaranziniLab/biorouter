@@ -20,7 +20,7 @@ prompt: Summarize this week's enrollments.</code></pre>
     <tr><td><code>prompt</code></td><td>The first message.</td></tr>
     <tr><td><code>parameters</code></td><td>Values filled in at launch and inserted with <code>{{ key }}</code>. See <a href="#workflows-parameters">Parameters</a>.</td></tr>
     <tr><td><code>extensions</code></td><td>The extensions the chat needs. They add to the capabilities that are on for every chat rather than replace them. An <code>env_keys</code> list names the secrets an extension needs, and the command line asks for any that are missing.</td></tr>
-    <tr><td><code>capabilities</code></td><td><strong>Next release.</strong> <code>explicit</code>, the only value, keeps the chat to exactly the <code>extensions</code> list, without the capabilities turned on in <strong>Settings → Chat → Capabilities</strong>. It does nothing without an <code>extensions</code> key, and a workflow with knowledge bases still gets Knowledge.</td></tr>
+    <tr><td><code>capabilities</code></td><td><code>explicit</code>, the only value, keeps the chat to exactly the <code>extensions</code> list, without the capabilities turned on in <strong>Settings → Chat → Capabilities</strong>. It does nothing without an <code>extensions</code> key, and a workflow with knowledge bases still gets Knowledge.</td></tr>
     <tr><td><code>skills</code></td><td>Skills whose instructions are added before the first model call. A skill that is not installed, or is switched off in the chat, stops the run with an error. A bundle name adds every skill in the bundle.</td></tr>
     <tr><td><code>knowledge_bases</code></td><td><code>visible</code>: the ids of the bases the chat may search. <code>default</code>: the base it writes to.</td></tr>
     <tr><td><code>settings</code></td><td><code>biorouter_provider</code>, <code>biorouter_model</code> and <code>temperature</code>, for this workflow only.</td></tr>
@@ -29,7 +29,7 @@ prompt: Summarize this week's enrollments.</code></pre>
     <tr><td><code>retry</code></td><td><code>checks</code> run after the chat finishes (<code>shell</code>, <code>file_exists</code>, <code>output_contains</code>, <code>json_schema</code>), with <code>max_retries</code> and an optional <code>on_failure</code> command. A failed check starts the run again from the beginning.</td></tr>
     <tr><td><code>sub_workflows</code></td><td>Other workflow files this one can call as tools, each with a <code>name</code>, a <code>path</code> and fixed <code>values</code>. Experimental. A sub-workflow runs as a subagent of the chat, and the monitors in its <code>decision_settings</code> are put on that subagent. One that declares an <code>orchestration_plan</code> is refused when it would be started, because a subagent cannot run phases.</td></tr>
     <tr><td><code>decision_settings</code></td><td>A default decision model and up to 8 monitors for the chat the workflow starts. A monitor needs a decision model.</td></tr>
-    <tr><td><code>orchestration_plan</code></td><td>A plan of up to 12 phases whose gates the agent must work within. Only you pass, skip or retry a gate. A plan runs only in Autonomous mode, and a gate that names no model is judged by the chat's own model.</td></tr>
+    <tr><td><code>orchestration_plan</code></td><td>A plan of up to 12 phases whose gates the agent must work within. Only you pass, skip or retry a gate. A plan runs only in Autonomous mode, and a gate that names no model is judged by the chat's own model when no decision model can be used.</td></tr>
     <tr><td><code>author</code></td><td><code>contact</code> and <code>metadata</code> about who wrote it.</td></tr>
     <tr><td><code>version</code></td><td>The file format version. Defaults to <code>"1.0.0"</code>.</td></tr>
   </tbody>
@@ -121,11 +121,12 @@ biorouter workflow list</code></pre>
 
 <h3>The Scheduler page</h3>
 <ol class="steps">
-  <li><strong>Open Scheduler</strong> Choose <strong>Scheduler</strong> in the sidebar, then <strong>New schedule</strong>. From <strong>Workflows</strong>, <strong>Schedule…</strong> in a workflow's <strong>⋯</strong> menu does the same for that workflow.</li>
+  <li><strong>Open Scheduler</strong> Choose <strong>Scheduler</strong> in the sidebar, then <strong>New schedule</strong>. From <strong>Workflows</strong>, <strong>Schedule…</strong> in a workflow's <strong>⋯</strong> menu sets a schedule for that workflow.</li>
   <li><strong>Fill in the schedule</strong> Give it a name, choose the workflow file, and set when it runs.</li>
   <li><strong>Create it</strong> Choose <strong>Create schedule</strong>.</li>
 </ol>
-<p>Each schedule shows when it runs in words and how its last run went. From its row you can edit, pause, resume or delete it. Deleting a schedule stops its future runs and leaves the workflow you chose in place. Its page has <strong>Run now</strong> and lists every chat the schedule has run.</p>
+<p>Each schedule shows when it runs in words and how its last run went. From its row you can edit, pause, resume or delete it. Its page has <strong>Run now</strong> and lists every chat the schedule has run.</p>
+<p>Deleting a schedule stops its future runs and leaves the workflow you chose in place. Deleting a workflow, in <strong>Workflows</strong> or by asking the agent, also deletes the schedules that run that file, such as one set with <strong>Schedule…</strong>. A schedule made with <strong>New schedule</strong> or <code>biorouter schedule add</code> runs its own copy of the workflow, so it stays.</p>
 <p>When the last run failed, the row says <strong>Failed</strong> followed by the error, and the schedule's page shows it under <strong>Last error</strong>. The next run that succeeds clears it.</p>
 <p>Biorouter includes one schedule, Daily Meditation, which updates the Soul knowledge base from your recent chats at 3:00 each night; see <a href="#knowledge">Knowledge bases</a>. When Biorouter starts, it updates any copy of the Meditation workflow from an earlier release to the current one, and leaves a copy you edited alone. It also creates the schedule again if you deleted it. <strong>Settings → App → Danger zone → Reset data</strong> restores both: <strong>Schedules</strong> removes your other schedules and restores Daily Meditation, and <strong>Workflows</strong> removes the other workflows in your library and restores the Meditation workflow.</p>
 
@@ -152,7 +153,7 @@ biorouter schedule sessions --schedule-id review-weekly
 biorouter schedule remove --schedule-id review-weekly
 biorouter schedule cron-help    # cron examples</code></pre>
 <p><code class="code-token">--cron</code> takes five fields (minute, hour, day of month, month, day of week), or six with seconds first, in this computer's local time; <code>"0 8 * * 1"</code> is every Monday at 8:00. The schedule keeps its own copy of the workflow as it was when you added it.</p>
-<p>When this terminal cannot reach a Biorouter service, which is always the case next to the desktop app and in an agent's shell, the command writes the schedule file itself, and a running service picks it up within 60 seconds. In that case <code>add</code>, <code>remove</code> and <code>run-now</code> ask you to confirm at the terminal, and refuse when there is no terminal to ask, so an agent's shell cannot add a schedule on its own. When <code class="code-token">BIOROUTER_SERVER__SECRET_KEY</code> and <code class="code-token">BIOROUTER_PORT</code> point at a running service, that service makes the change without asking, or refuses it when the schedule would run on a private model.</p>
+<p>When this terminal cannot reach a Biorouter service, which is always the case next to the desktop app and in an agent's shell, the command writes the schedule file itself, and a running service picks it up within 60 seconds. In that case <code>add</code>, <code>remove</code> and <code>run-now</code> ask you to confirm at the terminal, and refuse when there is no terminal to ask, so an agent's shell cannot add a schedule on its own. When <code class="code-token">BIOROUTER_SERVER__SECRET_KEY</code> and <code class="code-token">BIOROUTER_PORT</code> point at a running service, that service makes the change without asking. It refuses the change when this terminal is set up with a public model and the schedule runs on a private model or was made from a private chat.</p>
 
 <h3>What a scheduled run needs</h3>
 <ul>
@@ -160,8 +161,15 @@ biorouter schedule cron-help    # cron examples</code></pre>
   <li>A value for every parameter without asking: use <code>optional</code> parameters with defaults, and no <code>user_prompt</code> ones.</li>
   <li>The model's credentials, the extensions and the files the workflow uses, all in place on this computer when the run starts. A workflow that works in a chat can still fail on a schedule if it depends on something only you supply there.</li>
 </ul>
-<p>A failed run is recorded on the schedule, and the schedule runs again at its next time. A run that stops with an error counts as failed, and so does one whose workflow <code>retry</code> checks still fail after the last retry. A run that fails before its first message, for example because a skill the workflow needs is missing, leaves no chat behind.</p>
-<p><strong>Next release.</strong> A run that a usage limit stops part way counts as failed: the last-run time does not move, and the run does not count against a schedule set to run a fixed number of times. A run that finishes its work and only then reaches a limit counts as a success. Some runs are refused before anything starts. The reason shows as the schedule's last error, and no chat is left behind:</p>
+<p>A failed run is recorded on the schedule, and the schedule runs again at its next time. <strong>Last run</strong> keeps the time of the last run that succeeded. These runs count as failed:</p>
+<ul>
+  <li>A run that stops with an error.</li>
+  <li>A run you stop. Its error says it was stopped.</li>
+  <li>A run in which a tool asked for approval. Nobody is there to give it, so the tool does not run.</li>
+  <li>A run whose workflow <code>retry</code> checks still fail after the last retry.</li>
+</ul>
+<p>A run that fails before its first message, for example because a skill the workflow needs is missing, leaves no chat behind.</p>
+<p>A run that a usage limit stops part way counts as failed: <strong>Last run</strong> does not move, and the run does not count against a schedule set to run a fixed number of times. A run that finishes its work and only then reaches a limit counts as a success. Some runs are refused before anything starts. The reason shows as the schedule's last error, and no chat is left behind:</p>
 <ul>
   <li>A run that comes due while the month is at the monthly limit set in <strong>Settings → App → Usage</strong>. This run does not count against a fixed number of runs either.</li>
   <li>A run whose workflow names a decision model that would make its chat public. A schedule cannot do that yet, so run such a workflow from the desktop app.</li>

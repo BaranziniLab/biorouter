@@ -367,9 +367,10 @@ if (!existsSync(PLAYWRIGHT)) {
       await close();
     });
 
-    // The colour scheme moves no box, so the page width is measured once.
+    // The colour scheme moves no box, so the page width is measured once. Every docs page in the
+    // nav is measured (decisions and orchestration among them), not only the privacy page.
     if (scheme === 'light') test(`no page scrolls sideways at ${width}px`, async () => {
-      for (const path of ['index.html', 'download.html', 'about.html', 'baam.html', 'docs.html#privacy']) {
+      for (const path of ['index.html', 'download.html', 'about.html', 'baam.html', ...DOC_PAGES]) {
         const { page, close } = await at(path, width);
         const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
         assert.ok(sw <= iw, `${path}: scrollWidth ${sw} > ${iw}`);

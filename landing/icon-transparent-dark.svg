@@ -7,7 +7,7 @@
     it in place of the light mark when the system asks for dark. If the mark
     changes, copy icon-transparent.svg again and swap the same two fills.
 
-    FINALIZED BioRouter "BR" mark - set in INTER (SIL Open Font License),
+    FINALIZED Biorouter "BR" mark, set in INTER (SIL Open Font License),
     weight 800. Studio: docs/design/logo-icon-studio.html, approved dials
     size 60% / vertical offset -10px / underline gap 2% (canvas 512x512,
     plate rx 115; cap 262, underline 39 thick, union 306 = 60%). Colors:

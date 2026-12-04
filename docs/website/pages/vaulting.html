@@ -13,6 +13,7 @@
   </tbody>
 </table></div>
 <p>Where no credential store answers, as on a Linux server, over SSH or in WSL, Biorouter keeps secrets in <code>secrets.yaml</code> beside <code>config.yaml</code> instead. Set the environment variable <code class="code-token">BIOROUTER_DISABLE_KEYRING</code> to any value to choose that file on purpose. Prefer the credential store where there is one. Crew device keys are the exception: they never go to <code>secrets.yaml</code>, and on a computer with no credential store Crew keeps them in an encrypted vault instead; see <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/crew/command-line.md#keep-device-keys-in-an-encrypted-vault">Keep device keys in an encrypted vault</a>.</p>
+<p>While <code class="code-token">BIOROUTER_DISABLE_KEYRING</code> is set, Biorouter does not look in the system keychain at all. When a provider cannot start then, the message at the terminal names the file that was read and gives two fixes: unset the variable to use keys saved in the keychain, or run <code>biorouter configure</code> to add the key to the file.</p>
 <p>On macOS and Linux, Biorouter creates <code>secrets.yaml</code> readable and writable only by your account, creates a missing folder for it that only your account can open, and tightens an existing file the next time it writes it. Anyone who can act as your account, or as root, can still read the file.</p>
 <p>An environment variable named after a key, such as <code>OPENAI_API_KEY</code>, always wins over the stored value.</p>
 
@@ -35,7 +36,7 @@
     <tr><td><strong>Secret files</strong></td><td><code>.env</code>, <code>.env.*</code> apart from the example files below, <code>secrets.*</code> (Biorouter's own <code>secrets.yaml</code> included)</td></tr>
     <tr><td><strong>Keys and certificates</strong></td><td>SSH private keys such as <code>id_rsa</code> and <code>id_ed25519</code>, <code>*.pem</code>, <code>*.p12</code>, <code>*.pfx</code></td></tr>
     <tr><td><strong>Tool logins</strong></td><td><code>.aws/credentials</code>, <code>.codex/auth.json</code>, <code>.claude/.credentials.json</code></td></tr>
-    <tr><td><strong>More tool logins</strong></td><td><code>.netrc</code>, <code>_netrc</code>, <code>.pgpass</code>, <code style="white-space: nowrap">.git-credentials</code>, <code>.docker/config.json</code>, <code>.kube/config</code>, <code>.config/gh/hosts.yml</code></td></tr>
+    <tr><td><strong>More tool logins</strong></td><td><code>.netrc</code>, <code>_netrc</code>, <code>.pgpass</code>, <code style="white-space: nowrap">.git-credentials</code>, <code>.docker/config.json</code>, <code>.kube/config</code>, <code>.config/gh/hosts.yml</code>, and <code>gptr/mcp-serve/serve-*</code>, the records gptr writes for a live R session</td></tr>
   </tbody>
 </table></div>
 <ul>
@@ -51,10 +52,9 @@
 <p>An <a href="#apps">application</a> can hold its own secrets, apart from your provider keys. Its <code>vault</code> capability is off unless the application's manifest names each secret, for example <code>"vault": { "encrypted": ["SPOKEAGENT_PASSCODE"] }</code>. The values are stored encrypted in the application's <code>.vault/</code> folder, and the application refers to each one by name as <code>{{vault:NAME}}</code>. Biorouter fills in the value when a tool runs, so the value never reaches the model. An exported application leaves <code>.vault/</code> behind.</p>
 
 <h2 id="vaulting-dictation">Dictation</h2>
-<div class="note"><p><strong>Next release.</strong> Local dictation arrives in the release after v1.94.1.</p></div>
 <p><a href="#app-dictation">Voice dictation</a> runs on this computer with a speech model you install once. Audio is not sent to a cloud service and is never saved; the cloud dictation route of earlier releases is removed. Your dictionary of spellings is stored on this computer too.</p>
 <ul>
-  <li><strong>The agent's dictionary tools are off until you choose.</strong> They come with the Dictionary capability, which new chats get only when <strong>Suggest dictionary words from my chats</strong> is on. By default, a term the agent adds goes live at once only when you asked for it, or answered the agent's offer of it; anything else waits for you to accept it.</li>
+  <li><strong>One switch gives the agent its dictionary tools.</strong> They come with the Dictionary capability, which new chats get while <strong>Suggest dictionary words from my chats</strong> is on. It is on by default, and a configuration that saved it off keeps it off. By default, a term the agent adds goes live at once only when you asked for it, or answered the agent's offer of it; anything else waits for you to accept it.</li>
   <li><strong>Private terms stay in private chats.</strong> A term you add from a private chat is private by default, and it shapes dictation only into chats on private models, never into a public chat or another institution's model.</li>
   <li><strong>An administrator can narrow it.</strong> A <a href="#vaulting-managed-policy">managed policy</a> can turn dictation off, allow only approved speech models, or stop the agent from writing the dictionary.</li>
 </ul>
@@ -64,7 +64,7 @@
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Mode</th><th>Value</th><th>What the agent does</th></tr></thead>
   <tbody>
-    <tr><td>Autonomous</td><td><code>auto</code></td><td>Uses tools and edits, creates or deletes files without asking first, apart from the few actions under <a href="#vaulting-always-asks">What asks in every mode</a>. This is the default.</td></tr>
+    <tr><td>Autonomous</td><td><code>auto</code></td><td>Uses tools and edits, creates or deletes files without asking first, apart from the few actions under <a href="#vaulting-always-asks">What asks even in Autonomous mode</a>. This is the default.</td></tr>
     <tr><td>Manual</td><td><code>approve</code></td><td>Asks before every tool call, unless you chose <strong>Always&nbsp;allow</strong> for that tool.</td></tr>
     <tr><td>Smart</td><td><code>smart_approve</code></td><td>Runs calls with low risk and asks before the rest.</td></tr>
     <tr><td>Chat only</td><td><code>chat</code></td><td>No tools and no extensions. The model only answers.</td></tr>
@@ -72,20 +72,25 @@
 </table></div>
 
 <h3 id="vaulting-approval-card">The approval card</h3>
-<p>When a tool call needs your approval, the chat shows a card that asks <strong>Run</strong> <em>tool</em>? It shows what the call would do: the shell command, the change to a file, a new file, or the call's arguments. A badge grades the tool by what it says about itself: <strong>Read-only</strong>, <strong>Modifies data</strong>, <strong>Destructive</strong>, or <strong>Unverified</strong> when the tool does not say. Choose <strong>Allow once</strong>, <strong>Always&nbsp;allow</strong> or <strong>Deny</strong>. A card with a warning line that says why it asks has no <strong>Always&nbsp;allow</strong>, because its answer covers that one call.</p>
+<p>When a tool call needs your approval, the chat shows a card that asks <strong>Run</strong> followed by the tool's name, such as “Run text editor?”. It shows what the call would do: the shell command, the change to a file, a new file, or the call's arguments. A badge grades the tool by what it says about itself: <strong>Read-only</strong>, <strong>Modifies data</strong>, <strong>Destructive</strong>, or <strong>Unverified</strong> when the tool does not say. Choose <strong>Allow once</strong>, <strong>Always&nbsp;allow</strong> or <strong>Deny</strong>. A card with a warning line that says why it asks has no <strong>Always&nbsp;allow</strong>, because its answer covers that one call.</p>
+<p>A Code Execution script is judged at two levels. The <code>execute_code</code> call follows your permission mode. Each tool the script calls is then judged as if the model had called it directly: it asks on the same card, under that tool's own name, and <strong>Always&nbsp;allow</strong> there is saved for that tool. <strong>Always&nbsp;allow</strong> on <code>execute_code</code> only skips the question before a script runs, so in Manual mode one script can ask more than once.</p>
 
-<h3 id="vaulting-always-asks">What asks in every mode</h3>
-<p>A few actions ask even in Autonomous, and no hook can answer for you:</p>
+<h3 id="vaulting-always-asks">What asks even in Autonomous mode</h3>
+<p>These ask in every mode, and no hook can answer for you:</p>
 <ul>
-  <li>Writing or deleting under a protected system folder, your home folder itself, or a credential store such as <code>~/.ssh</code>.</li>
-  <li>Deleting a folder and everything in it, with <code>rm -r</code>, <code>Remove-Item -Recurse</code> or <code>rd /s</code>, when the folder holds files from before this chat and the chat did not create it. Temporary folders, and folders a build can recreate such as <code>node_modules</code>, <code>target</code> and <code>dist</code>, do not ask.</li>
   <li>Any change the agent makes to a schedule: creating one, running it now, pausing, resuming or deleting it, or stopping a run. See <a href="#workflows-approval">When the agent schedules something</a>.</li>
-  <li>A shell command that makes SSH trust a server's host key nobody checked, such as <code>ssh</code>, <code>scp</code> or <code>rsync -e</code> with <code>StrictHostKeyChecking=accept-new</code> or <code>no</code>, or a known-hosts file other than the default.</li>
   <li>Reading, saving or deleting a global memory, which every chat on the computer shares, and clearing every global memory, which cannot be undone. No call reads all global memories at once; each category is read and approved separately.</li>
   <li>Observing or controlling the desktop with Biorouter Copilot.</li>
 </ul>
+<p>These ask in Autonomous mode, where no hook can answer for you. In Manual and Smart mode they follow your permission settings like any other tool call:</p>
+<ul>
+  <li>Writing or deleting under a protected system folder, your home folder itself, or a credential store such as <code>~/.ssh</code>.</li>
+  <li>Deleting a folder and everything in it, with <code>rm -r</code>, <code>Remove-Item -Recurse</code> or <code>rd /s</code>, when the folder holds files from before this chat and the chat did not create it. Temporary folders, and folders a build can recreate such as <code>node_modules</code>, <code>target</code> and <code>dist</code>, do not ask.</li>
+  <li>A shell command that makes SSH trust a server's host key nobody checked, such as <code>ssh</code>, <code>scp</code> or <code>rsync -e</code> with <code>StrictHostKeyChecking=accept-new</code> or <code>no</code>, or a known-hosts file other than the default.</li>
+</ul>
 <p>An approval never reopens a call that was already refused, whether by your own <strong>Never allow</strong>, by a managed policy or by the block on destructive commands.</p>
 <p>A permission card nobody answers does not wait forever. After its window, 5 minutes for a folder card and an hour by default for a tool card (<code class="code-token">BIOROUTER_CONFIRMATION_TIMEOUT_SECS</code>), it turns into a line reading <strong>Expired: ask again</strong>, the call is not run, and the model is told why. A late click approves nothing. To go ahead, ask again in the chat.</p>
+<p>If you stop the turn while a card is waiting, the card turns into a line reading <strong>Approval canceled</strong>.</p>
 
 <h3 id="vaulting-copilot">Biorouter Copilot asks for each task</h3>
 <p>Turning on Biorouter Copilot in <strong>Settings → Chat → Capabilities</strong> does not give it your desktop. Before its first capture or action for a request, Biorouter asks for approval that names the model and provider, where their data goes, and the computer to control. With a public model, the approval says that screenshots and application text can be sent to that provider. You choose <strong>Allow</strong>, which lets it look and control, or <strong>Only let it look</strong>, which lets it see your apps and change nothing. The approval covers that one request and ends when the reply finishes, when you stop it, or when the model changes. It never reaches Biorouter's own windows, password fields or system security prompts. Chat only refuses every Biorouter Copilot tool.</p>
@@ -121,7 +126,7 @@
   allow:
     - "developer__text_editor"</code></pre>
 <p>A tool name matches exactly or as an anchored regular expression. Deploy the file with your device management tools, such as Jamf, Ansible or Group Policy.</p>
-<p>The <code>dictation:</code> block arrives with local dictation in the release after v1.94.1. Each of its keys only narrows dictation, and writing <code>true</code> is the same as leaving a key out. An eighth key, <code>external_engine</code>, is accepted and has no effect in this release.</p>
+<p>Each key of the <code>dictation:</code> block only narrows dictation, and writing <code>true</code> is the same as leaving a key out. An eighth key, <code>external_engine</code>, is accepted and has no effect in this release.</p>
 <pre>
 <code>dictation:
   enabled: false                 # dictation off everywhere
