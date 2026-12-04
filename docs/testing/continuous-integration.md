@@ -54,7 +54,7 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 | `test (macos-latest)` | subset: Seatbelt sandbox, unit and integration | 1.6 |
 | `test (windows-latest)` | subset: directory probes, sandbox unit, integration and `bounded_fs`, the console-window test (4.3) | 7.3 |
 | `vitest (N/3)` | a third of the vitest files each (`--shard=N/3`) | 10.0 to 11.3 |
-| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator and documentation checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart) | about 4 *estimated* |
+| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart) | about 4 *estimated* |
 | `BAAM shelf (browser)`, `Preview panel (Electron)`, `Console windows (Windows)` | unchanged | 1.4 to 2.5 |
 | `Unit tests (vitest)` | gate: the three vitest shards and `Static checks` passed | 0.1 |
 | `no-ai-coauthor` | unchanged | 0.4 |
@@ -165,7 +165,7 @@ On a website only pull request:
 | `cross-check`, `No inheritable sockets`, `lib tests (ubuntu)`, the three `integration` shards | skipped |
 | `test (ubuntu-latest)` | runs, and passes when `Changed paths` and `guards` passed; it counts the skipped jobs as passing |
 | `test (macos-latest)`, `test (windows-latest)` | skipped. A job skipped by its own `if:` reports as passing for a required check |
-| `Unit tests (vitest)` and the rest of `Frontend` | unchanged. `frontend.yml` runs the site's own checks (registry, catalogs, documentation, the BAAM shelf in a browser) and builds no Rust |
+| `Unit tests (vitest)` and the rest of `Frontend` | unchanged. `frontend.yml` runs the site's own checks (registry, catalogs, documentation, SEO metadata, the BAAM shelf in a browser) and builds no Rust |
 | `no-ai-coauthor` | unchanged |
 | `Apps smoke` and the other path filtered workflows | their pull request filters name no website path, so they do not start |
 

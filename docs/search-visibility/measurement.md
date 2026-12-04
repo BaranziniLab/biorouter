@@ -1,7 +1,7 @@
 # Search visibility measurement
 
-> **What this is.** The baseline of how biorouter.ucsf.edu and Biorouter's off-site presence looked to search engines before the search-visibility work, the method for measuring again, and the "after" results, which are pending.
-> **Status:** Current. The baseline was taken on 2026-12-03 (US Pacific time; the Lighthouse runs are dated 2026-12-04 UTC). The "after" section is pending: no change had been deployed as of 2026-12-03.
+> **What this is.** The baseline of how biorouter.ucsf.edu and Biorouter's off-site presence looked to search engines before the search-visibility work, the method for measuring again, the "after" results measured locally, and the live "after" results, which are pending.
+> **Status:** Current. The baseline was taken on 2026-12-03 (US Pacific time; the Lighthouse runs are dated 2026-12-04 UTC). The changes were measured locally on 2026-12-03, against copies of the site served from localhost. The live "after" section is pending: no change had been deployed as of 2026-12-03.
 > **Audience:** whoever deploys the site changes or carries out an [owner checklist](owner-checklist.md) item, and anyone asking whether the work helped.
 
 The point of this page is a fair comparison. Each "after" measurement repeats a "before" measurement with the same tool, the same pages and the same queries, so record any change of method beside the result. The decisions being measured are in the [strategy](strategy.md); the findings cited by identifier (for example M3-02) are in the [research report](research-report.md).
@@ -168,9 +168,24 @@ After the deploy, `robots.txt`, `sitemap.xml` and `llms.txt` should answer 200, 
 
 ### Structured data and the site check
 
-- From the repository root, `node landing/scripts/build-seo.mjs --check` and `node landing/scripts/check-seo.mjs` (both run in `.github/workflows/deploy-landing.yml`) must pass.
+- From the repository root, `node landing/scripts/build-seo.mjs --check` and `node landing/scripts/check-seo.mjs` must pass. Both run, after the mutant suite `check-seo.test.mjs`, on every pull request in `.github/workflows/frontend.yml` and before each deploy in `.github/workflows/deploy-landing.yml`.
 - Paste the home page and one guide page into Google's Rich Results Test (<https://search.google.com/test/rich-results>) and the Schema.org validator (<https://validator.schema.org/>). Expect the JSON-LD to parse with no errors. Expect no rich result for the software application, because that rich result needs a rating or review and the site deliberately has none (G3-01; see the [strategy](strategy.md#describe-biorouter-in-structured-data-and-claim-nothing-extra)).
 - Paste a page URL into a link-preview checker or a chat app and confirm the card image and title.
+
+### Head audit
+
+The head audit reads each page's title, description, canonical, robots meta, Open Graph and Twitter tags and JSON-LD, and counts errors (for example a missing canonical or missing Open Graph tags) and warnings (for example no `twitter:card`). It is `check-head.mjs` from the seo-geo agent skill used for this work; it lives with that skill, not in this repository, and fetches nothing itself. To audit the live site, save the pages first:
+
+```bash
+SITE=$(mktemp -d)
+for p in index about download baam docs faq local-models mcp-client browser-access \
+         knowledge-bases r-and-python skills intro 404; do
+  curl -s -o "$SITE/$p.html" "https://biorouter.ucsf.edu/$p.html"
+done
+node <path to check-head.mjs> "$SITE" --origin https://biorouter.ucsf.edu
+```
+
+On the branch's tree the local run below found 0 errors and 0 warnings, with the expected `noindex` on the 404 page; the live site should give the same.
 
 ### Repeating the query baseline
 
@@ -187,17 +202,109 @@ Once the [owner checklist](owner-checklist.md) items are done:
 
 Re-run the `gh` listings in [off-site drafts](offsite-drafts.md#extension-repositories) for homepages and topics, and check the awesome-mcp-clients pull request, the Zenodo record and the lab news page by hand.
 
-## After (pending)
+## After, measured locally
 
-The deploy date was not set as of 2026-12-03. When the site changes deploy, write the date here and fill in each row on its date.
+Two sets of measurements on 2026-12-03 (US Pacific time), both on one computer against copies of `landing/` served from localhost by a small Node static server, not against the live site: the first compares `main` with the branch, the second measures the layout-shift fix. Lighthouse 12.8.2 ran in headless Chrome with its default simulated throttling and the mobile and desktop presets. Localhost timings are not the live site's, so compare the scores and the audits, not the times: performance and LCP moved between runs of the same unchanged page.
+
+### Lighthouse, main against the branch
+
+Before is `main` at `d8f7372c8`; after is the branch at `c4c74e364`, with the head layer and the guide pages but before the dark-mode head sync and the layout-shift fix. Both trees were exported with `git archive`, and the after server answered a missing path with `404.html` and status 404. One run per page and form factor, all four categories. The before tree has seven pages, two of them redirect stubs, so the guide pages show "not run" there.
+
+Mobile (performance, accessibility, best practices and SEO, then LCP, CLS and TBT):
+
+| Page | Before | After |
+|---|---|---|
+| index.html | 69/100/96/100 LCP 3.1 s CLS 0.475 TBT 0 ms | 76/100/96/100 LCP 5.3 s CLS 0 TBT 0 ms |
+| about.html | 95/100/100/100 LCP 2.4 s CLS 0 TBT 0 ms | 75/100/100/100 LCP 2.4 s CLS 0.424 TBT 0 ms |
+| download.html | 75/100/96/100 LCP 2.4 s CLS 0.472 TBT 0 ms | 75/100/96/100 LCP 2.4 s CLS 0.424 TBT 0 ms |
+| baam.html | 64/100/100/100 LCP 10.3 s CLS 0 TBT 10 ms | 64/100/100/100 LCP 10.2 s CLS 0 TBT 20 ms |
+| docs.html | 56/100/100/100 LCP 3.7 s CLS 1.396 TBT 0 ms | 56/100/100/100 LCP 3.7 s CLS 1.396 TBT 0 ms |
+| browser-access.html | not run | 76/100/100/100 LCP 2.4 s CLS 0.424 TBT 0 ms |
+| faq.html | not run | 75/100/100/100 LCP 2.4 s CLS 0.424 TBT 0 ms |
+| knowledge-bases.html | not run | 76/100/100/100 LCP 2.4 s CLS 0.424 TBT 0 ms |
+| local-models.html | not run | 99/100/100/100 LCP 1.6 s CLS 0 TBT 0 ms |
+| mcp-client.html | not run | 76/100/100/100 LCP 2.4 s CLS 0.424 TBT 0 ms |
+| r-and-python.html | not run | 95/100/100/100 LCP 2.4 s CLS 0 TBT 0 ms |
+
+Desktop (the same columns):
+
+| Page | Before | After |
+|---|---|---|
+| index.html | 98/100/96/100 LCP 1.1 s CLS 0 TBT 0 ms | 99/100/96/100 LCP 0.7 s CLS 0.002 TBT 0 ms |
+| about.html | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms |
+| download.html | 99/100/96/100 LCP 0.7 s CLS 0.011 TBT 0 ms | 99/100/96/100 LCP 0.7 s CLS 0.011 TBT 0 ms |
+| baam.html | 91/100/100/100 LCP 1.8 s CLS 0 TBT 0 ms | 91/100/100/100 LCP 1.8 s CLS 0 TBT 0 ms |
+| docs.html | 91/100/100/100 LCP 1.0 s CLS 0.156 TBT 0 ms | 91/100/100/100 LCP 1.0 s CLS 0.156 TBT 0 ms |
+| browser-access.html | not run | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms |
+| faq.html | not run | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms |
+| knowledge-bases.html | not run | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms |
+| local-models.html | not run | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms |
+| mcp-client.html | not run | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms |
+| r-and-python.html | not run | 99/100/100/100 LCP 0.7 s CLS 0 TBT 0 ms |
+
+What the run shows:
+
+- **SEO and accessibility scored 100 on every page in both trees**, the six guide pages included, with no failing audit. Lighthouse's SEO category does not look closely at canonicals or Open Graph tags, which is why the head audit below is the measure of the head work.
+- **Best practices scored 96 on the home and download pages in both trees**, failing only errors-in-console: the same 403 from the GitHub releases API, so the branch did not cause it (see the [strategy](strategy.md#deferred-with-reasons)).
+- **The 404 page cannot be scored**: Lighthouse refuses a page answered with status 404. The head audit checked it instead.
+- **Mobile layout shift came and went between runs** on the same page: about scored CLS 0 before and 0.424 after in this pass, and 0.424 in both trees when each was run twice more, while the home page flipped the other way. That was the late `js` class, whose shift depended on whether the script ran before the first paint. The next run measured the fix.
+- **Times moved without a page change**: the home page's mobile LCP was 3.1 s before and 5.3 s after with a higher performance score. The poor mobile scores for `docs.html` (56) and `baam.html` (64, LCP about 10 s) are the same in both trees.
+
+### Layout shift, before and after the fix
+
+Before is the branch at `e98558553`; after is the same tree with the fix, committed as `c094291f9`. Both were served by a small local Node server of the same kind, and Lighthouse 12.8.2 ran its performance category only, twice per page and form factor (the two values in each cell).
+
+| Page | Form factor | CLS before | CLS after | LCP before | LCP after | Perf before | Perf after |
+|---|---|---|---|---|---|---|---|
+| index.html | mobile | 0.475, 0.475 | 0.006, 0.006 | 4.3, 4.5 s | 4.6, 4.5 s | 61, 58 | 78, 79 |
+| index.html | desktop | 0.002, 0.002 | 0.002, 0.002 | 0.7, 0.9 s | 0.9, 0.9 s | 99, 99 | 99, 99 |
+| about.html | mobile | 0.424, 0.424 | 0.000, 0.000 | 2.4, 2.4 s | 2.4, 2.0 s | 76, 76 | 95, 99 |
+| about.html | desktop | 0.000, 0.000 | 0.000, 0.000 | 0.7, 0.7 s | 0.7, 0.7 s | 99, 99 | 99, 99 |
+| docs.html | mobile | 1.396, 0.475 | 0.000, 0.000 | 4.3, 4.3 s | 4.3, 4.3 s | 50, 54 | 74, 74 |
+| docs.html | desktop | 0.307, 0.095 | 0.000, 0.000 | 1.0, 1.0 s | 1.0, 1.0 s | 81, 94 | 97, 97 |
+| faq.html | mobile | 0.000, 0.424 | 0.000, 0.000 | 2.4, 2.4 s | 2.4, 2.4 s | 95, 76 | 95, 95 |
+| faq.html | desktop | 0.000, 0.000 | 0.000, 0.000 | 0.7, 0.7 s | 0.7, 0.7 s | 99, 99 | 99, 99 |
+| download.html | mobile | 0.044, 0.472 | 0.047, 0.047 | 3.2, 2.6 s | 2.9, 2.9 s | 90, 73 | 92, 92 |
+| download.html | desktop | 0.011, 0.011 | 0.011, 0.011 | 0.7, 0.7 s | 0.7, 0.7 s | 99, 99 | 99, 99 |
+
+A before value of 0.000 on faq or download on a phone is a load in which the script ran before the first paint; the shift depended on timing, so it came and went between runs. Forcing the worst case in Playwright, with the scripts held back 400 ms so that the first paint always came first, the about, faq and docs pages (docs deep links included) went from between 0.42 and 1.40 to 0, at 412 and 1350 pixels wide. Two small shifts remain: 0.047 on the download page on a phone (deferred, see the [strategy](strategy.md#deferred-with-reasons)) and 0.006 on the home page on a phone, where the arrow at the end of the "New" line wraps when `home.js` writes the headline.
+
+### Head audit, before and after
+
+The [head audit](#head-audit) on the same two trees as the first run, with `--origin https://biorouter.ucsf.edu`:
+
+| Tree | Pages | Errors | Warnings | Info |
+|---|---|---|---|---|
+| Before (`d8f7372c8`) | 7, two of them redirect stubs | 10 | 5 | 2 |
+| After (`c4c74e364`) | 14, two of them redirect stubs | 0 | 0 | 2 |
+
+Before, each of the five main pages lacked a canonical and the four required Open Graph tags (two errors each) and a `twitter:card` (one warning each). After, every indexable page has a self-referential canonical, Open Graph and Twitter tags and JSON-LD, and the 404 page carries the expected `noindex`. The two info lines in both trees are the redirect stubs.
+
+### JSON-LD on each page
+
+In the after tree every JSON-LD block parses. The before tree has none on any page.
+
+| Page | JSON-LD types |
+|---|---|
+| `index.html` | WebSite, Organization, SoftwareApplication |
+| `about.html`, `baam.html`, `docs.html`, `download.html` | BreadcrumbList |
+| `faq.html`, `local-models.html`, `mcp-client.html`, `browser-access.html`, `knowledge-bases.html`, `r-and-python.html` | BreadcrumbList |
+| `404.html`, `skills.html`, `intro.html` | None (the 404 page and the two redirect stubs) |
+
+## After, live (pending)
+
+The deploy date was not set as of 2026-12-03. When the site changes deploy, write the date here and fill in each row on its date. Run the live Lighthouse and the head audit right after the deploy, so they compare with the local results above, and the query baseline four and eight weeks after it, since indexing takes time.
 
 Deploy date: not yet deployed.
 
 | Measurement | When | Result |
 |---|---|---|
 | Live probes | Deploy day | Pending |
-| Lighthouse, eleven pages, mobile and desktop | Deploy day | Pending |
-| `build-seo.mjs --check`, `check-seo.mjs`, Rich Results Test, Schema.org validator | Deploy day | Pending |
+| Sitemap submitted to Search Console and Bing, URL Inspection on the home page and each guide page ([owner checklist](owner-checklist.md#right-after-the-deploy-submit-the-sitemap-and-inspect-the-pages)) | Deploy day | Pending |
+| Lighthouse, eleven pages, mobile and desktop, against the live site | Deploy day | Pending |
+| Head audit on pages saved from the live site | Deploy day | Pending |
+| Rich Results Test, Schema.org validator | Deploy day | Pending |
+| `check-seo.test.mjs`, `build-seo.mjs --check`, `check-seo.mjs` | Every pull request and every deploy | Run by CI; all three passed on the branch on 2026-12-03 |
 | Query baseline (33 queries plus the verifier's) | Deploy day plus 4 weeks | Pending |
 | Query baseline, second run | Deploy day plus 8 weeks | Pending |
 | Search Console: Performance, Generative AI report, Insights card | Weekly from verification | Pending |

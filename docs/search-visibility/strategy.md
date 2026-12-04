@@ -1,7 +1,7 @@
 # Search visibility strategy
 
 > **What this is.** The decided plan for making biorouter.ucsf.edu, and Biorouter's presence beyond it, findable by search engines and AI answer engines, written as decisions with reasons, including what was deliberately left out and why.
-> **Status:** Current. Decided on 2026-12-03. As of that date the on-site technical and content work is being built, and every off-site action waits for the owner's approval in the [owner checklist](owner-checklist.md).
+> **Status:** Current. Decided on 2026-12-03. The on-site technical and content work was built and committed on 2026-12-03 (see [what shipped](#what-shipped)) and had not been merged or deployed as of that date; a few items wait on the owner or on evidence (see [deferred, with reasons](#deferred-with-reasons)), and every off-site action waits for the owner's approval in the [owner checklist](owner-checklist.md).
 > **Audience:** maintainers of the website (`landing/` and `docs/website/`) and anyone who writes about Biorouter in public.
 
 The aim is simple to state. A researcher who searches for an open-source AI agent for biomedical work, a desktop app for local models, an MCP client, or a way to run an agent in a browser behind JupyterHub should find Biorouter, and an AI assistant asked the same question should be able to find and quote accurate pages about it. The research found that Google treats visibility in its AI answers as ordinary SEO (G1-05) and that the other answer engines rely on their own crawlers and on ordinary search indexes (G5-02 to G5-04, G5-18), so the plan is ordinary SEO done carefully, plus pages that answer real questions honestly. Claim identifiers such as G1-05 refer to the [research report](research-report.md), which gives each finding's verdict and source.
@@ -79,11 +79,11 @@ Every other page carries a `BreadcrumbList` only. No page carries FAQPage, HowTo
 
 **Reason.** Google Search does not use llms.txt (G4-12), and no gain is documented for any engine (G5-05). The file costs minutes and helps an agent already on the site, so it ships, but it is never counted as a success.
 
-### Remove the layout shifts and the console error
+### Remove the layout shifts; leave the console error for now
 
-**Decision.** Fix the layout shift on `docs.html` (its community section) and on `about.html` (its `main` element), and stop `index.html` and `download.html` logging an error when the GitHub releases API refuses a request.
+**Decision.** Stop the pages moving after their first paint. Every page's head sets the `js` class on the root element with one inline line before the stylesheets, instead of waiting for `site.js` at the end of the body; `docs.css` shows the first documentation page until the docs script marks one active; `home.css` keeps two lines of room for the home page's "New" line on narrow screens; and the reveal animations wait for a separate `reveals` class that `site.js` sets once it has marked what is already on screen. The console error that `index.html` and `download.html` log when the GitHub releases API refuses a request is deferred (see [deferred, with reasons](#deferred-with-reasons)).
 
-**Reason.** In the baseline Lighthouse run (2026-12-04 UTC, see [measurement](measurement.md#lighthouse-scores)), cumulative layout shift was 0.424 on the about page (mobile) and 0.418 and 0.475 on the docs page (desktop and mobile), above the published 0.1 "good" threshold (G4-14, not re-verified). Best practices scored 96 on the home and download pages only because a request to `api.github.com/repos/BaranziniLab/biorouter/releases/latest` returned 403, which Lighthouse records as a console error. Google gives page experience no stated weight, so this is hygiene that every visitor sees, not a ranking lever.
+**Reason.** In the baseline Lighthouse run (2026-12-04 UTC, see [measurement](measurement.md#lighthouse-scores)), cumulative layout shift was 0.424 on the about page (mobile) and 0.418 and 0.475 on the docs page (desktop and mobile), above the published 0.1 "good" threshold (G4-14, not re-verified). The baseline named the about page's `main` element and the docs page's community section, but the cause was one script: the `js` class arrived after the first paint, so a phone first painted the no-script layout, with the whole menu written out in a static header, and `main` then jumped up when the header became the compact bar. Lighthouse blamed a web font, which was wrong: the shift happened with fonts blocked and moved with `site.js`. The docs page had the same cause twice, since its no-script layout shows every page stacked. Best practices scored 96 on the home and download pages only because a request to `api.github.com/repos/BaranziniLab/biorouter/releases/latest` returned 403, which Lighthouse records as a console error. Google gives page experience no stated weight, so this is hygiene that every visitor sees, not a ranking lever. The results are in [measurement](measurement.md#layout-shift-before-and-after-the-fix).
 
 ## Content decisions
 
@@ -110,11 +110,11 @@ Rules for every guide page: 700 to 1,500 words; the answer first, then detail; n
 
 **Reason.** The query baseline found no Biorouter page for local models, JupyterHub, knowledge bases, MCP clients or R and Python agents (M3-03, M3-10). Google's fan-out guidance favours one complete page per topic over variants (G1-08), and doorway pages are spam (G2-05), so the answer is six pages, not sixty. The list of other tools that appear in those results was not verified (M3-07), which is why the pages make no comparisons.
 
-### Later: one static page per documentation topic
+### Later, if the owner chooses: one static page per documentation topic
 
-**Decision.** Once the separate documentation and dark-mode work on `docs/website/` has landed, extend `assemble-docs.mjs` to generate a static page per documentation topic in addition to `docs.html`.
+**Decision.** Not built. A page per documentation topic, generated by `assemble-docs.mjs`, waits for the owner's choice of how it relates to `docs.html` (see [deferred, with reasons](#deferred-with-reasons)).
 
-**Reason.** `docs.html` is one long page, so every topic shares one URL, one title and one description. A page per topic gives each its own. It waits because another session is editing `docs/website/` as of 2026-12-03.
+**Reason.** `docs.html` is one long page, so every topic shares one URL, one title and one description, and a page per topic would give each its own. The documentation and dark-mode work on `docs/website/` that this waited for was merged into this work's branch on 2026-12-03 (`eb798a670`), so what remains is the question of duplicates.
 
 ## Off-site decisions
 
@@ -127,9 +127,33 @@ Every off-site action needs the owner's approval, and each is spelled out with i
 - **University pages.** A lab news item and a request to the UCSF pages that already mention Biorouter (M4-08).
 - **Webmaster accounts.** Google Search Console with HTML-file verification and the Search generative AI control left on include (G1-11, G4-07); Bing Webmaster Tools imported from Search Console, for its AI Performance report (M1-10); IndexNow (M1-11); a Brave Search check (M1-07).
 
+## What shipped
+
+Committed on the branch `claude/seo-geo-visibility-6fdde8` on 2026-12-03. None of it had been merged to `main` or deployed as of that date, so the live site still shows the baseline.
+
+| Change | Commit | What it does |
+|---|---|---|
+| SEO head layer | `a1d9e2e61` | `landing/scripts/seo-pages.mjs` holds each page's title, description, canonical, breadcrumb and social card; `build-seo.mjs` writes the marked head block into every page (and into `docs/website/shell.html`, reassembled into `docs.html`) and checks it with `--check`; `check-seo.mjs` and its mutant suite `check-seo.test.mjs` check what crawlers read. Adds `robots.txt`, `llms.txt`, the noindex `404.html`, the 1200 by 630 social card, canonicals on the two redirect stubs, and the deploy steps that run the checks and write `sitemap.xml` from git history. |
+| Research and plan | `9cfeee4b9` | This folder: the research report, this strategy, the owner checklist, the off-site drafts and the baseline. |
+| Guide pages and links | `c4c74e364` | The six guide pages in the table above, sharing `guides.css`; a Guides column in the footer of every page; links from the home, download and BAAM pages; a link to the gptr documentation site on gptr's BAAM entry; and a `check-consistency.mjs` rule that holds the local models guide to the model catalog. |
+| Dark-mode head sync | `e98558553` | The guide pages and `404.html` carry the same two `theme-color` metas and dark icon link as the other pages, and the look rules and browser tests cover them in dark. It follows the merge of the documentation and dark-mode branch (`eb798a670`); the branch also merges the rule that a website only pull request runs no Rust (`a1866213c`). |
+| Layout-shift fix | `c094291f9` | The early `js` class, the docs and home page rules and the `reveals` class described in [the layout shift decision](#remove-the-layout-shifts-leave-the-console-error-for-now), with new load-shift tests in `layout-stability.browser.test.mjs`. |
+| Home page opening | `c094291f9` | The hero now opens "Biorouter is free and open source, and anyone can use it. It works with local, institutional and commercial models in one place." |
+| Checks on pull requests | The commit that records this table | `check-seo.test.mjs`, `build-seo.mjs --check` and `check-seo.mjs` run in the `Static checks` job of `.github/workflows/frontend.yml` on every pull request, not only in `deploy-landing.yml` after a merge, so a page that loses its canonical or a hand-edited block fails before it merges rather than stopping the deploy. |
+
+## Deferred, with reasons
+
+| Item | Why it waits |
+|---|---|
+| One static page per documentation topic | One URL per documentation section would let each rank on its own. But `docs.html` already holds every section on one URL, so the two would duplicate each other. The owner chooses between keeping `docs.html` as the single reader, making the per-topic pages canonical, or keeping both, with care that only one copy of each section is offered for indexing. |
+| `llms-full.txt` | No engine's use of it was verified. Google Search does not use `llms.txt` either (G4-12), and no gain from it is documented for any engine (G5-05), so `llms-full.txt` would be one more generated file to keep current for no measured gain. |
+| The console error on the home and download pages | `site.js` asks the GitHub releases API for the latest version, and when the API's rate limit is used up, as it is after repeated Lighthouse runs, the request gets 403 and the browser logs it. The page already falls back to the version written in its HTML, and script cannot stop the browser logging a refused request, so the fix is to stop calling the API from the page, which is a change to how the site learns the version. It was the same in the before and after trees of the local run. |
+| 0.047 layout shift on `download.html` on a phone | `download.js` picks the offer for the visitor's platform (a second button, the "All platforms" link and an alternative line) after the first paint, and the release line moves down. It is under 0.1 and was there before; reserving room for it needs a design call for each platform. |
+| Two low review notes | The home page says "free and open source" twice on its first screen, in the opening line and in the line under the buttons. On a phone, each guide page's lede and first paragraph say much the same thing one after the other. Both are low, so they wait for the owner's call on the copy. |
+
 ## Measurement
 
-Success is measured, not assumed. The method and the baseline are in [measurement](measurement.md): Lighthouse before and after; `check-seo.mjs` in CI; a structured-data parse plus occasional manual runs of Google's Rich Results Test; the 33-query baseline re-run four to eight weeks after the deploy; and, once the property exists, Search Console's generative AI performance report and Insights card and Bing's AI Performance report. Progress means every indexable page reported as indexed, Biorouter appearing for some of the topics where it is absent today (local models, MCP clients, JupyterHub, knowledge bases), and first impressions and citations in the two webmaster reports.
+Success is measured, not assumed. The method and the baseline are in [measurement](measurement.md): Lighthouse before and after; `check-seo.mjs` on every pull request and deploy; a structured-data parse plus occasional manual runs of Google's Rich Results Test; the 33-query baseline re-run four to eight weeks after the deploy; and, once the property exists, Search Console's generative AI performance report and Insights card and Bing's AI Performance report. Progress means every indexable page reported as indexed, Biorouter appearing for some of the topics where it is absent today (local models, MCP clients, JupyterHub, knowledge bases), and first impressions and citations in the two webmaster reports.
 
 ## What was deliberately not done
 
@@ -152,7 +176,7 @@ Success is measured, not assumed. The method and the baseline are in [measuremen
 
 ## Guardrails for changes made with coding agents
 
-- `build-seo.mjs --check` and `check-seo.mjs` run in CI, and their mutant tests keep them honest.
+- `build-seo.mjs --check` and `check-seo.mjs` run on every pull request (`frontend.yml`) and again before each deploy (`deploy-landing.yml`), and their mutant tests keep them honest.
 - A person reviews every change to page templates, titles, descriptions, canonicals, robots.txt, the sitemap and structured data before it merges (M2-15).
 - Every factual statement on a page links to, or is traceable to, the repository's documentation; numbers and versions are computed or absent (G2-03).
 - Changes ship in small batches so the measurements can be attributed.
@@ -162,5 +186,5 @@ Success is measured, not assumed. The method and the baseline are in [measuremen
 - [Research report](research-report.md): the findings and verdicts each decision cites
 - [Owner checklist](owner-checklist.md): the off-site actions, with steps and approval lines
 - [Off-site drafts](offsite-drafts.md): the text those actions need
-- [Measurement](measurement.md): the baseline and how to measure again
+- [Measurement](measurement.md): the baseline, the local after results and how to measure again
 - [Website source](../../landing/README.md): the pages these decisions apply to

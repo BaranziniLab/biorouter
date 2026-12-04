@@ -1,7 +1,7 @@
 # Search visibility owner checklist
 
 > **What this is.** Every search-visibility action that happens outside the website's source or inside an account the project owner controls, each with what it is, why, the exact steps, the risk and a line for the owner's approval.
-> **Status:** Current. Written on 2026-12-03; no item has been approved or done as of that date. Tick an item and fill in its approval line when it is decided.
+> **Status:** Current. Written on 2026-12-03 and extended the same evening (US Pacific time) with the item for right after the deploy; no item had been approved or done as of then. Tick an item and fill in its approval line when it is decided.
 > **Audience:** the Biorouter project owner, and whoever carries out an item once it is approved.
 
 None of these actions is taken without an explicit approval on its line, because each one publishes something under the lab's or a person's name, changes a public repository, or connects an account to a third-party service. The reasons behind each item are in the [strategy](strategy.md), the findings in the [research report](research-report.md) (cited by claim identifier, for example M4-02), and the text each item needs in [off-site drafts](offsite-drafts.md). Repository facts below were re-read with `gh` on 2026-12-03.
@@ -199,8 +199,8 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 4. In the same small pull request, commit the verification file unchanged to `landing/`. Merge it, wait for the deploy, then press Verify. The file must stay on the site for as long as the property is used.
 5. Open Settings, Search generative AI, and confirm it says include; leave it there (G1-11).
 6. Open Sitemaps and submit `https://biorouter.ucsf.edu/sitemap.xml` once the sitemap is live.
-7. Optionally, use URL Inspection to request indexing for the home page and the six guide pages.
-8. From then on, read Performance, Generative AI and the Insights card's "Generative AI features" section on the dates in [measurement](measurement.md#after-pending). Both may be missing at first: the report is absent while a property has too few AI impressions, and the December 2026 features roll out gradually (G1-01, G1-03).
+7. Use URL Inspection on the home page and the six guide pages, and request indexing where Google does not have a page. This is not optional; it is the item [right after the deploy](#right-after-the-deploy-submit-the-sitemap-and-inspect-the-pages) below.
+8. From then on, read Performance, Generative AI and the Insights card's "Generative AI features" section on the dates in [measurement](measurement.md#after-live-pending). Both may be missing at first: the report is absent while a property has too few AI impressions, and the December 2026 features roll out gradually (G1-01, G1-03).
 
 **Risk.** Low. The verification file only proves control of the site and is safe to publish; it must not be listed in the sitemap or given an SEO block, which is why steps 3 and 4 exempt it rather than adding it to `seo-pages.mjs`. If the account belongs to one person and they leave, access is lost, hence step 1.
 
@@ -218,9 +218,29 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 
 1. After the Search Console item is done, sign in to Bing Webmaster Tools and choose the import from Google Search Console (G4-18, not re-verified). If import is not offered, verify with Bing's XML file (`BingSiteAuth.xml`) in `landing/` instead.
 2. Check that the sitemap was imported, or submit `https://biorouter.ucsf.edu/sitemap.xml`.
-3. Read the AI Performance report monthly (see [measurement](measurement.md#after-pending)).
+3. Read the AI Performance report monthly (see [measurement](measurement.md#after-live-pending)).
 
 **Risk.** Low. The import shares the list of verified sites with Microsoft.
+
+**Approval.** [ ] approved [ ] declined. By: __________ Date: __________
+
+### Right after the deploy: submit the sitemap and inspect the pages
+
+- [ ] Done
+
+**What.** On the day the site changes deploy, submit `https://biorouter.ucsf.edu/sitemap.xml` in Google Search Console and in Bing Webmaster Tools, and run Search Console's URL Inspection on the home page and on each of the six guide pages, requesting indexing for any page Google does not have.
+
+**Why.** Submitting the sitemap and inspecting the pages tells Google and Bing about the new pages at once, instead of waiting for them to be found. On 2026-12-04 (UTC), the same work for the gptr R package found through URL Inspection that its documentation home page was "unknown to Google", with no referring page or sitemap detected, until indexing was requested. Biorouter's six guide pages are new URLs, and the site had no sitemap before this work.
+
+**Steps.**
+
+1. This needs the [Google Search Console](#google-search-console) and [Bing Webmaster Tools](#bing-webmaster-tools) properties verified. If the deploy comes first, do these steps on the day both are verified.
+2. Check that `https://biorouter.ucsf.edu/sitemap.xml` answers 200 and lists the home page and the guide pages.
+3. In Search Console, open Sitemaps and submit `sitemap.xml`. In Bing Webmaster Tools, open Sitemaps and submit the same URL, or confirm that the import from Search Console brought it in.
+4. In Search Console, run URL Inspection on `https://biorouter.ucsf.edu/` and on `faq.html`, `local-models.html`, `mcp-client.html`, `browser-access.html`, `knowledge-bases.html` and `r-and-python.html` under the same address. For a page that is not on Google, or that Google shows with its old title or description (the home page's title changed in this work), choose Request indexing.
+5. Write what each inspection said in the live "after" table in [measurement](measurement.md#after-live-pending).
+
+**Risk.** None: these steps only ask the two engines to read public pages.
 
 **Approval.** [ ] approved [ ] declined. By: __________ Date: __________
 
@@ -266,8 +286,8 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 
 **Steps.**
 
-1. When the site changes merge and deploy, write the date in [measurement](measurement.md#after-pending).
-2. The same day: live probes, Lighthouse, Google's Rich Results Test and the schema.org validator.
+1. When the site changes merge and deploy, write the date in [measurement](measurement.md#after-live-pending).
+2. The same day: the sitemap submissions and URL Inspection ([right after the deploy](#right-after-the-deploy-submit-the-sitemap-and-inspect-the-pages)), then live probes, Lighthouse, the head audit, Google's Rich Results Test and the schema.org validator.
 3. Deploy date plus 4 weeks: re-run the 33 queries, and read Search Console and Bing for the first time if they are set up.
 4. Deploy date plus 8 weeks: re-run the queries again and re-check the off-site items done by then.
 5. Monthly after that: Search Console's generative AI report and Insights card, and Bing's AI Performance report.
