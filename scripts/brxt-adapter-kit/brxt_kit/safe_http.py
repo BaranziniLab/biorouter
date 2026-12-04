@@ -74,7 +74,10 @@ Kit 1.2.0 adds a network floor under every request:
 13. ``download`` fetches a file from a declared ``download_hosts`` entry with
     no credential, no cookie and no target header, under the same address floor.
     An entry is a host, which admits port 443 only, or ``host:port``, which
-    admits that port only. The file is written through ``safe_files``: a new
+    admits that port only. Saving a file is a change, so a download needs a tool
+    registered as one (``writes=True``). The file is written through
+    ``safe_files`` inside the one folder the target's ``download_folder_env``
+    setting names, or a relative folder inside it, never through a link: a new
     file only (never an existing file or a link), a sanitised name, a size cap
     and the platform's quarantine mark.
 """
@@ -483,6 +486,8 @@ class Target:
     allow_private_network: bool = False
     min_interval_s: float = 0.0
     download_hosts: tuple[str, ...] = ()
+    # The setting that names the one folder this target's downloads are saved in.
+    download_folder_env: Optional[str] = None
 
     def __post_init__(self) -> None:
         if not _TARGET_NAME.fullmatch(self.name or ""):
@@ -567,6 +572,15 @@ class Target:
                     "a colon and a port from 1 to 65535 (a host alone admits port 443 only), with no scheme, path "
                     "or wildcard."
                 )
+        if self.download_folder_env is not None and (
+            not isinstance(self.download_folder_env, str) or not _ENV_NAME.fullmatch(self.download_folder_env)
+        ):
+            raise SpecError(f"{self.name}: download_folder_env must be an upper case environment name.")
+        if self.download_hosts and self.download_folder_env is None:
+            raise SpecError(
+                f"{self.name}: a target that declares download_hosts also declares download_folder_env, the setting "
+                "that names the one folder its downloads are saved in."
+            )
         read_patterns = set(self.get_routes) | set(self.read_post_routes)
         allowlist: list[tuple[str, tuple[str, ...]]] = []
         for entry in self.query_allowlist:
@@ -597,6 +611,8 @@ class Target:
             if self.credential.username_env:
                 names.append(self.credential.username_env)
         names.extend(env for _, env in self.env_query)
+        if self.download_folder_env:
+            names.append(self.download_folder_env)
         return list(dict.fromkeys(names))
 
 
@@ -1749,24 +1765,31 @@ class SafeHttpClient:
         self,
         target_name: str,
         url: str,
-        dest_dir: Union[str, os.PathLike[str]],
+        folder: str = "",
         *,
         filename: Optional[str] = None,
         max_bytes: Optional[int] = None,
         timeout_s: Optional[float] = None,
     ) -> dict[str, Any]:
-        """Fetch ``url`` from one of the target's ``download_hosts`` into ``dest_dir``.
+        """Fetch ``url`` from one of the target's ``download_hosts`` into its declared folder.
 
-        No credential, cookie or target header is sent. Every hop is https, on a
-        declared download host, under the address floor. The file is written by
-        ``safe_files.save_stream``: a new file only, a sanitised name, at most
-        ``max_bytes`` bytes (nothing is kept past the cap) and the platform's
-        quarantine mark. The result names the file, never the URL's query.
+        Saving a file is a change, so the call needs a tool registered as one
+        (``writes=True``); a read tool is refused before anything is fetched.
+        The file goes into the folder the target's ``download_folder_env``
+        setting names (a full path), or into ``folder``, a folder inside it named
+        by plain segments joined by ``/`` and made if missing; an absolute path,
+        a dot segment or a link inside the folder is refused, so nothing is
+        written outside it. No credential, cookie or target header is sent.
+        Every hop is https, on a declared download host, under the address
+        floor. The file is written by ``safe_files.save_stream``: a new file
+        only, a sanitised name, at most ``max_bytes`` bytes (nothing is kept
+        past the cap) and the platform's quarantine mark. The result names the
+        file, never the URL's query.
         """
 
         from . import safe_files
 
-        self._check_tool_scope("read")
+        self._check_tool_scope("write")
         target = self.target(target_name)
         if not target.download_hosts:
             raise RequestRefused(f"{target.name} declares no download hosts, so it downloads nothing.")
@@ -1777,7 +1800,20 @@ class SafeHttpClient:
         current = self._download_url(target, url)
         name = safe_files.sanitize_filename(filename if filename is not None else urllib.parse.unquote(current.path.rsplit("/", 1)[-1]))
         try:
-            destination = safe_files.Destination(dest_dir)
+            segments = safe_files.folder_segments(folder)
+        except safe_files.UnsafeFile as exc:
+            raise RequestRefused(f"{target.name}: {exc}") from None
+        setting = target.download_folder_env or ""
+        root = (self.env().get(setting) or "").strip() if setting else ""
+        if not root:
+            raise NotConfigured(
+                f"{target.name}: set {setting or 'download_folder_env'} in the extension's settings in Biorouter to "
+                "the folder downloads are saved in. Nothing was downloaded."
+            )
+        if not os.path.isabs(os.path.expanduser(root)):
+            raise NotConfigured(f"{target.name}: {setting} must be a full path to a folder. Nothing was downloaded.")
+        try:
+            destination = safe_files.declared_folder(root, "/".join(segments))
         except safe_files.UnsafeFile as exc:
             raise RequestRefused(f"{target.name}: {exc}") from None
         deadline = time.monotonic() + limit

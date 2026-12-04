@@ -197,7 +197,7 @@ class TypedTools(EchoTestCase):
         for call in (
             lambda: http.read("single", "/search", query={"q": "x"}),
             lambda: http.write("single", "POST", "/items", json_body={}),
-            lambda: http.download("single", "https://files.example.org/x.txt", self.workdir),
+            lambda: http.download("single", "https://files.example.org/x.txt"),
         ):
             with self.assertRaises(RequestRefused) as caught:
                 call()

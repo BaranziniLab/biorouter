@@ -2,6 +2,10 @@
 
 A file a service sends is written:
 
+* inside the one folder the extension's setting declares, or a folder inside it
+  named by plain segments (no absolute path, no drive, no ``.`` or ``..``, no
+  empty segment, no backslash), each opened relative to the one before without
+  following a link, so a link inside the folder never leads out of it;
 * under a name reduced to a plain base name (no path, no control or invisible
   character, no leading dot, no Windows reserved device name, at most 120
   characters with the extension kept);
@@ -33,6 +37,7 @@ from .results import is_invisible_formatting
 MAX_NAME_LENGTH = 120
 MAX_EXTENSION_LENGTH = 16
 MAX_COLLISIONS = 999
+MAX_FOLDER_DEPTH = 8
 _KEEP = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._- ()")
 _RESERVED = frozenset(
     ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
@@ -115,6 +120,45 @@ class Destination:
             os.close(self._fd)
             self._fd = None
 
+    def enter(self, name: str) -> None:
+        """Move into the folder ``name`` inside this one, made if missing, never through a link."""
+
+        if self._fd is not None:
+            try:
+                os.mkdir(name, 0o700, dir_fd=self._fd)
+            except FileExistsError:
+                pass
+            except OSError as exc:
+                raise UnsafeFile(f"a folder cannot be made inside the declared folder ({errno.errorcode.get(exc.errno, 'error')}).") from None
+            flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+            try:
+                fd = os.open(name, flags, dir_fd=self._fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
+                    raise UnsafeFile("a folder inside the declared folder is a link or not a folder, so nothing was saved.") from None
+                raise UnsafeFile(f"a folder inside the declared folder cannot be opened ({errno.errorcode.get(exc.errno, 'error')}).") from None
+            if not stat.S_ISDIR(os.fstat(fd).st_mode):
+                os.close(fd)
+                raise UnsafeFile("a folder inside the declared folder is not a folder, so nothing was saved.")
+            os.close(self._fd)
+            self._fd = fd
+            self.path = os.path.join(self.path, name)
+            return
+        path = os.path.join(self.path, name)
+        try:
+            os.mkdir(path, 0o700)
+        except FileExistsError:
+            pass
+        except OSError:
+            raise UnsafeFile("a folder cannot be made inside the declared folder.") from None
+        try:
+            info = os.lstat(path)
+        except OSError:
+            raise UnsafeFile("a folder inside the declared folder cannot be opened.") from None
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or _is_reparse_point(info):
+            raise UnsafeFile("a folder inside the declared folder is a link or not a folder, so nothing was saved.")
+        self.path = path
+
     def __enter__(self) -> "Destination":
         return self
 
@@ -137,6 +181,50 @@ class Destination:
                 os.unlink(os.path.join(self.path, name))
         except OSError:
             pass
+
+
+def folder_segments(folder: Any) -> list[str]:
+    """Read a folder named relative to the declared folder as its plain segments.
+
+    ``""`` is the declared folder itself. Each segment must already be a safe
+    base name (``sanitize_filename`` leaves it unchanged), which refuses an
+    absolute path, a drive, ``.``, ``..``, an empty segment, a backslash, a
+    leading dot, a control character and a reserved device name.
+    """
+
+    if not isinstance(folder, str):
+        raise UnsafeFile("the folder must be text naming a folder inside the declared folder, so nothing was saved.")
+    if folder == "":
+        return []
+    segments = folder.split("/")
+    if len(segments) > MAX_FOLDER_DEPTH or any(sanitize_filename(segment) != segment for segment in segments):
+        raise UnsafeFile(
+            "the folder must name a folder inside the declared folder: plain names joined by /, with no absolute "
+            f"path, no . or .. and at most {MAX_FOLDER_DEPTH} levels, so nothing was saved."
+        )
+    return segments
+
+
+def declared_folder(root: Any, folder: Any = "") -> Destination:
+    """Open ``folder`` inside the declared folder ``root`` as a :class:`Destination`.
+
+    ``root`` is the folder the person's setting names: a full path, opened without
+    following a link. ``folder`` is read by :func:`folder_segments`; each of its
+    segments is made if missing and opened relative to the one before without
+    following a link.
+    """
+
+    segments = folder_segments(folder)
+    if not isinstance(root, str) or not os.path.isabs(os.path.expanduser(root.strip())):
+        raise UnsafeFile("the declared folder must be a full path, so nothing was saved.")
+    destination = Destination(os.path.expanduser(root.strip()))
+    try:
+        for segment in segments:
+            destination.enter(segment)
+    except BaseException:
+        destination.close()
+        raise
+    return destination
 
 
 def _is_reparse_point(info: os.stat_result) -> bool:
@@ -220,4 +308,12 @@ def save_stream(destination: Destination, name: str, chunks: Iterable[bytes], *,
     }
 
 
-__all__ = ["Destination", "TooLarge", "UnsafeFile", "sanitize_filename", "save_stream"]
+__all__ = [
+    "Destination",
+    "TooLarge",
+    "UnsafeFile",
+    "declared_folder",
+    "folder_segments",
+    "sanitize_filename",
+    "save_stream",
+]

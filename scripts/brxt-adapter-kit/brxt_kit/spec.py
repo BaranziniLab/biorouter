@@ -20,8 +20,8 @@ Kit 1.2.0 adds:
 * A read route may be written ``{"path": "/search", "query": ["q", "limit"]}``
   and a write route may carry ``"query"``: the route then accepts only those
   query parameters.
-* Target keys ``allow_private_network``, ``min_interval_s`` and
-  ``download_hosts`` (see ``safe_http``).
+* Target keys ``allow_private_network``, ``min_interval_s``,
+  ``download_hosts`` and ``download_folder_env`` (see ``safe_http``).
 """
 
 from __future__ import annotations
@@ -93,6 +93,7 @@ _TARGET_KEYS = {
     "allow_private_network",
     "min_interval_s",
     "download_hosts",
+    "download_folder_env",
 }
 _CREDENTIAL_KEYS = {"env", "scheme", "header_name", "value_prefix", "query_param", "username_env", "required"}
 _WRITE_ROUTE_KEYS = {"method", "path", "query"}
@@ -379,6 +380,7 @@ def _target(data: Any, *, typed: bool = False) -> Target:
         allow_private_network=allow_private,
         min_interval_s=float(interval),
         download_hosts=_strings(data, "download_hosts"),
+        download_folder_env=data.get("download_folder_env"),
     )
 
 
