@@ -42,23 +42,66 @@ enforces:
 7. The HTTP library's own log lines print full URLs, so a query credential would
    reach the log. They are silenced here, and the kit never logs a header, a
    query string or a body.
+
+Kit 1.2.0 adds a network floor under every request:
+
+8. An address floor. The host of a request is resolved once per call, and every
+   address it resolves to must be public: loopback, private, link local, cloud
+   metadata, carrier NAT, multicast, reserved and documentation addresses, and
+   IPv6 forms that embed one (IPv4 mapped, 6to4, NAT64, Teredo), refuse the whole
+   host before a connection opens. The connection then goes to an address that
+   passed, and the host is never resolved a second time, so a name that changes
+   its answer between the check and the connection cannot move the request. A
+   target may declare ``allow_private_network`` (10/8, 172.16/12, 192.168/16 and
+   fc00::/7 only; never loopback, link local or metadata).
+9. No environment trust. Proxy variables, ``SSL_CERT_FILE``, ``SSL_CERT_DIR``
+   and netrc are never read; ``trust_env=True`` is a declaration error.
+   Certificates are checked against certifi's bundle, or the context a caller
+   passes.
+10. Header values are ASCII without control characters and at most 8192
+    characters, checked before anything is sent; a value is never echoed back.
+11. A route may name the query parameters it accepts (``query_allowlist``, a
+    write route's ``query``); any other parameter is refused before anything is
+    sent. Every redirect hop is held to the rules of the first request: it stays
+    under the base path, has no dot segment, lands on a read route (a read, or a
+    write that the redirect turned into GET) or on a declared write route with
+    the same method (a write that keeps its method), reaches no write route a
+    read may not reach, and names only accepted query parameters. Otherwise it
+    is reported and not followed.
+12. Requests to one target are spaced by its ``min_interval_s``, and one
+    ``Retry-After`` of at most 10 seconds is honoured on a read answered 429 or
+    503. A write is never retried.
+13. ``download`` fetches a file from a declared ``download_hosts`` host with no
+    credential, no cookie and no target header, under the same address floor,
+    and writes it through ``safe_files``: a new file only (never an existing
+    file or a link), a sanitised name, a size cap and the platform's quarantine
+    mark.
 """
 
 from __future__ import annotations
 
 import base64
+import dataclasses
+import email.utils
 import fnmatch
+import hashlib
+import ipaddress
 import json
 import logging
+import math
 import os
 import re
+import select
+import socket
 import ssl
+import sys
+import threading
 import time
 import unicodedata
 import urllib.parse
 import zlib
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence, Union
 
 import httpx
 
@@ -86,6 +129,18 @@ MAX_ACCEPT_LENGTH = 256
 RAW_READ_SLACK_BYTES = 1 << 20
 REDACTED = "[REDACTED]"
 MIN_REDACTION_LENGTH = 6
+MAX_HEADER_VALUE_LENGTH = 8192
+MAX_INTERVAL_S = 60.0
+MAX_RETRY_AFTER_S = 10.0
+RETRY_STATUSES = frozenset({429, 503})
+DEFAULT_MAX_DOWNLOAD_BYTES = 50_000_000
+MAX_DOWNLOAD_BYTES = 500_000_000
+# A module a test puts in sys.modules (brxt_kit_testing.echo_server.write_network_hook
+# writes it as sitecustomize.py) so an adapter started as a child process trusts
+# the test's certificate authority and may reach loopback. It is read only when a
+# client is given neither ``network`` nor ``verify``, and an adapter's own code may
+# not name it (the contract test's FORBIDDEN pattern).
+TEST_NETWORK_HOOK = "brxt_kit_test_network"
 
 CREDENTIAL_SCHEMES: tuple[str, ...] = ("bearer", "basic", "header", "query")
 
@@ -163,6 +218,113 @@ class UpstreamError(KitError):
     """The request was sent and failed (network, time limit, too many redirects)."""
 
 
+# The address floor ------------------------------------------------------------
+
+_V4 = ipaddress.IPv4Network
+_V6 = ipaddress.IPv6Network
+_PRIVATE_V4 = (_V4("10.0.0.0/8"), _V4("172.16.0.0/12"), _V4("192.168.0.0/16"))
+_PRIVATE_V6 = (_V6("fc00::/7"),)
+# Refused whatever a target allows: what the address is, for the refusal.
+_NEVER_V4 = (
+    (_V4("0.0.0.0/8"), "unspecified"),
+    (_V4("169.254.0.0/16"), "link local or cloud metadata"),
+    (_V4("100.64.0.0/10"), "carrier-grade NAT or cloud metadata"),
+    (_V4("192.0.0.0/24"), "IETF protocol assignments"),
+    (_V4("192.0.2.0/24"), "documentation"),
+    (_V4("198.51.100.0/24"), "documentation"),
+    (_V4("203.0.113.0/24"), "documentation"),
+    (_V4("198.18.0.0/15"), "benchmarking"),
+    (_V4("224.0.0.0/4"), "multicast"),
+    (_V4("240.0.0.0/4"), "reserved"),
+    (_V4("168.63.129.16/32"), "cloud platform"),
+)
+_NEVER_V6 = (
+    (_V6("::/96"), "unspecified or IPv4 compatible"),
+    (_V6("fe80::/10"), "link local"),
+    (_V6("fec0::/10"), "site local"),
+    (_V6("ff00::/8"), "multicast"),
+    (_V6("2001:db8::/32"), "documentation"),
+    (_V6("2001::/32"), "Teredo tunnel"),
+    (_V6("64:ff9b:1::/48"), "local NAT64"),
+    (_V6("fd00:ec2::/32"), "cloud metadata"),
+    (_V6("100::/64"), "discard"),
+)
+_NAT64 = _V6("64:ff9b::/96")
+
+
+def address_refusal(address: Any, *, allow_private: bool = False, allow_loopback: bool = False) -> Optional[str]:
+    """Why ``address`` may not be connected to, or None when it may.
+
+    Only a public address passes. ``allow_private`` admits 10/8, 172.16/12,
+    192.168/16 and fc00::/7 and nothing else; ``allow_loopback`` (tests only)
+    admits 127/8 and ::1 and nothing else. An IPv6 address that embeds an IPv4
+    one (IPv4 mapped, 6to4, NAT64) is judged by the address it embeds.
+    """
+
+    if not isinstance(address, str) or not address or len(address) > 64:
+        return "an unreadable address"
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return "an unreadable address"
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.scope_id:
+            return "a scoped IPv6 address"
+        if ip == ipaddress.IPv6Address("::1"):
+            return None if allow_loopback else "loopback"
+        embedded = ip.ipv4_mapped or ip.sixtofour
+        if embedded is None and ip in _NAT64:
+            embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if embedded is not None:
+            # Judge the IPv4 address it reaches; a mapped loopback is never a test server's.
+            inner = address_refusal(str(embedded), allow_private=allow_private, allow_loopback=False)
+            return None if inner is None else f"{inner}, embedded in an IPv6 address"
+        for network, what in _NEVER_V6:
+            if ip in network:
+                return what
+        if any(ip in network for network in _PRIVATE_V6):
+            return None if allow_private else "a private network"
+        return None if ip.is_global else "reserved"
+    if ip.is_loopback:
+        return None if allow_loopback else "loopback"
+    if ip == ipaddress.IPv4Address("255.255.255.255"):
+        return "broadcast"
+    for network, what in _NEVER_V4:
+        if ip in network:
+            return what
+    if any(ip in network for network in _PRIVATE_V4):
+        return None if allow_private else "a private network"
+    return None if ip.is_global else "reserved"
+
+
+@dataclass(frozen=True)
+class NetworkPolicy:
+    """Where a client may connect.
+
+    ``resolver(host, port)`` returns the host's addresses as text; the default is
+    the system resolver. ``allow_loopback`` is for tests that run echo servers on
+    this machine; no released adapter sets it.
+    """
+
+    allow_loopback: bool = False
+    resolver: Optional[Callable[[str, int], Sequence[str]]] = None
+
+
+def check_header_value(name: str, value: Any) -> None:
+    """Refuse a header value that is not short printable ASCII. The value is never echoed."""
+
+    if (
+        not isinstance(value, str)
+        or len(value) > MAX_HEADER_VALUE_LENGTH
+        or not value.isascii()
+        or _CONTROL.search(value)
+    ):
+        raise RequestRefused(
+            f"The {name} header would carry a value outside printable ASCII or longer than "
+            f"{MAX_HEADER_VALUE_LENGTH} characters, so nothing was sent."
+        )
+
+
 @dataclass(frozen=True)
 class Credential:
     """How one secret environment value is attached to its target's requests."""
@@ -205,13 +367,29 @@ class Credential:
 
 @dataclass(frozen=True)
 class WriteRoute:
+    """A declared write. ``query`` names the query parameters it accepts; None accepts any."""
+
     method: str
     pattern: str
+    query: Optional[tuple[str, ...]] = None
 
     def __post_init__(self) -> None:
         if self.method not in WRITE_METHODS:
             raise SpecError(f"Write route method {self.method!r} must be one of {', '.join(WRITE_METHODS)}.")
         _check_pattern(self.pattern)
+        if self.query is not None:
+            object.__setattr__(self, "query", _query_list(self.query, f"write route {self.method} {self.pattern}"))
+
+
+def _query_list(names: Any, where: str) -> tuple[str, ...]:
+    if isinstance(names, str) or not isinstance(names, (list, tuple)):
+        raise SpecError(f"{where}: query must be a list of query parameter names.")
+    for name in names:
+        if not isinstance(name, str) or not _QUERY_PARAM.fullmatch(name):
+            raise SpecError(f"{where}: {name!r} is not a query parameter name.")
+    if len(set(names)) != len(names):
+        raise SpecError(f"{where}: a query parameter is named twice.")
+    return tuple(names)
 
 
 @dataclass(frozen=True)
@@ -255,6 +433,12 @@ class Target:
     timeout_s: float = DEFAULT_TIMEOUT_S
     documentation: str = ""
     examples: tuple[str, ...] = ()
+    # (read route pattern, the query parameters it accepts). A read route not
+    # listed here accepts any parameter.
+    query_allowlist: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    allow_private_network: bool = False
+    min_interval_s: float = 0.0
+    download_hosts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not _TARGET_NAME.fullmatch(self.name or ""):
@@ -323,6 +507,35 @@ class Target:
             raise SpecError(f"{self.name}: max_response_bytes must be between 1000 and {MAX_RESPONSE_BYTES}.")
         if not (1.0 <= float(self.timeout_s) <= MAX_TIMEOUT_S):
             raise SpecError(f"{self.name}: timeout_s must be between 1 and {MAX_TIMEOUT_S:g}.")
+        if not isinstance(self.allow_private_network, bool):
+            raise SpecError(f"{self.name}: allow_private_network must be true or false.")
+        interval = self.min_interval_s
+        if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not math.isfinite(interval):
+            raise SpecError(f"{self.name}: min_interval_s must be a number.")
+        if not (0.0 <= float(interval) <= MAX_INTERVAL_S):
+            raise SpecError(f"{self.name}: min_interval_s must be between 0 and {MAX_INTERVAL_S:g} seconds.")
+        if isinstance(self.download_hosts, str):
+            raise SpecError(f"{self.name}: download_hosts is a list of host names.")
+        for host in self.download_hosts:
+            if not isinstance(host, str) or not _HOST.fullmatch(host) or ".." in host:
+                raise SpecError(
+                    f"{self.name}: download host {host!r} must be a plain lower case host name, with no scheme, "
+                    "port, path or wildcard."
+                )
+        read_patterns = set(self.get_routes) | set(self.read_post_routes)
+        allowlist: list[tuple[str, tuple[str, ...]]] = []
+        for entry in self.query_allowlist:
+            if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+                raise SpecError(f"{self.name}: query_allowlist holds (route, names) pairs.")
+            pattern, names = entry
+            if pattern not in read_patterns:
+                raise SpecError(f"{self.name}: the query list for {pattern!r} names no declared read route.")
+            if any(pattern == seen for seen, _ in allowlist):
+                raise SpecError(f"{self.name}: the read route {pattern} has two query lists.")
+            allowlist.append((pattern, _query_list(names, f"{self.name}: read route {pattern}")))
+        object.__setattr__(self, "query_allowlist", tuple(allowlist))
+        object.__setattr__(self, "download_hosts", tuple(self.download_hosts))
+        object.__setattr__(self, "min_interval_s", float(interval))
 
     @property
     def has_writes(self) -> bool:
@@ -607,6 +820,167 @@ def _origin_of(url: httpx.URL) -> Optional[Origin]:
 class PreparedRequest:
     rel_path: str
     query: tuple[tuple[str, str], ...]
+    # "read" or "write": which rules a redirect hop is held to, and whether a
+    # Retry-After may be honoured.
+    kind: str = "read"
+
+
+# Pinned connections ------------------------------------------------------------
+
+
+class _PinnedStream:
+    """A socket stream for httpcore, the same as its SyncStream, made from a socket the kit connected itself.
+
+    It raises httpx's own exceptions, which httpx passes through unchanged, so
+    every failure still reaches the kit as an ``httpx.HTTPError``.
+    """
+
+    def __init__(self, sock: socket.socket) -> None:
+        self._sock = sock
+
+    def read(self, max_bytes: int, timeout: Optional[float] = None) -> bytes:
+        try:
+            self._sock.settimeout(timeout)
+            return self._sock.recv(max_bytes)
+        except socket.timeout:
+            raise httpx.ReadTimeout("The service stopped answering.") from None
+        except OSError as exc:
+            raise httpx.ReadError(f"The connection failed while reading ({type(exc).__name__}).") from None
+
+    def write(self, buffer: bytes, timeout: Optional[float] = None) -> None:
+        try:
+            while buffer:
+                self._sock.settimeout(timeout)
+                sent = self._sock.send(buffer)
+                buffer = buffer[sent:]
+        except socket.timeout:
+            raise httpx.WriteTimeout("The service stopped accepting the request.") from None
+        except OSError as exc:
+            raise httpx.WriteError(f"The connection failed while writing ({type(exc).__name__}).") from None
+
+    def close(self) -> None:
+        self._sock.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> "_PinnedStream":
+        if isinstance(self._sock, ssl.SSLSocket):
+            self.close()
+            raise httpx.ConnectError("TLS inside TLS is not used by the kit.")
+        try:
+            self._sock.settimeout(timeout)
+            sock = ssl_context.wrap_socket(self._sock, server_hostname=server_hostname)
+        except socket.timeout:
+            self.close()
+            raise httpx.ConnectTimeout("The TLS handshake did not finish in time.") from None
+        except OSError as exc:
+            self.close()
+            raise httpx.ConnectError(f"The TLS handshake failed: {exc}") from None
+        return _PinnedStream(sock)
+
+    def get_extra_info(self, info: str) -> Any:
+        if info == "ssl_object" and isinstance(self._sock, ssl.SSLSocket):
+            return self._sock
+        if info == "client_addr":
+            return self._sock.getsockname()
+        if info == "server_addr":
+            return self._sock.getpeername()
+        if info == "socket":
+            return self._sock
+        if info == "is_readable":
+            return _socket_is_readable(self._sock)
+        return None
+
+
+def _socket_is_readable(sock: socket.socket) -> bool:
+    fd = sock.fileno()
+    if fd < 0:
+        return True
+    if sys.platform == "win32" or not hasattr(select, "poll"):
+        readable, _, _ = select.select([fd], [], [], 0)
+        return bool(readable)
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return bool(poller.poll(0))
+
+
+class _PinnedBackend:
+    """Opens connections only to the addresses the kit vetted for a host and port.
+
+    It never resolves a name. httpcore hands it the host and port of the URL it
+    is about to request; a pair the kit did not pin is refused, so a request can
+    reach no address the address floor did not pass.
+    """
+
+    def __init__(self) -> None:
+        self._pins: dict[tuple[str, int], tuple[str, ...]] = {}
+
+    def pin(self, host: str, port: int, addresses: Sequence[str]) -> None:
+        self._pins[(host.lower(), int(port))] = tuple(addresses)
+
+    def pinned(self, host: str, port: int) -> bool:
+        return (host.lower(), int(port)) in self._pins
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: Optional[float] = None,
+        local_address: Optional[str] = None,
+        socket_options: Optional[Sequence[Any]] = None,
+    ) -> _PinnedStream:
+        addresses = self._pins.get((host.lower(), int(port)))
+        if not addresses:
+            raise httpx.ConnectError(f"{host}:{port} was not checked for this request, so nothing was sent to it.")
+        failure: Optional[httpx.TransportError] = None
+        for address in addresses:
+            ip = ipaddress.ip_address(address)
+            family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            try:
+                sock.settimeout(timeout)
+                sock.connect((address, int(port)) if family == socket.AF_INET else (address, int(port), 0, 0))
+                for option in socket_options or ():
+                    sock.setsockopt(*option)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                return _PinnedStream(sock)
+            except socket.timeout:
+                sock.close()
+                failure = httpx.ConnectTimeout(f"{host}:{port} did not accept a connection in time.")
+            except OSError as exc:
+                sock.close()
+                failure = httpx.ConnectError(f"{host}:{port} refused the connection ({type(exc).__name__}).")
+        assert failure is not None
+        raise failure
+
+    def connect_unix_socket(self, path: str, timeout: Optional[float] = None, socket_options: Any = None) -> Any:
+        raise httpx.ConnectError("The kit does not use Unix sockets.")
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+
+def _pinned_transport(context: ssl.SSLContext, backend: _PinnedBackend) -> httpx.HTTPTransport:
+    """An httpx transport whose connections come from ``backend`` only.
+
+    httpx builds an httpcore connection pool and gives it no way to pass a
+    network backend, so the kit sets the pool's backend itself. A pool of another
+    shape (a different httpx or httpcore) is refused rather than used unpinned.
+    """
+
+    transport = httpx.HTTPTransport(verify=context, trust_env=False)
+    pool = getattr(transport, "_pool", None)
+    if pool is None or type(pool).__name__ != "ConnectionPool" or not hasattr(pool, "_network_backend"):
+        transport.close()
+        raise UpstreamError(
+            "This build of httpx does not let the kit pin its connections, so nothing was sent. "
+            "Rebuild the extension against the httpx version the kit supports."
+        )
+    pool._network_backend = backend
+    return transport
 
 
 class SafeHttpClient:
@@ -619,20 +993,37 @@ class SafeHttpClient:
         user_agent: str,
         environ: Optional[Mapping[str, str]] = None,
         verify: Union[ssl.SSLContext, bool, None] = None,
-        trust_env: bool = True,
+        trust_env: bool = False,
+        network: Optional[NetworkPolicy] = None,
     ) -> None:
         if not targets:
             raise SpecError("An adapter needs at least one target.")
         names = [t.name for t in targets]
         if len(set(names)) != len(names):
             raise SpecError("Target names must be unique.")
-        if not user_agent or len(user_agent) > 200 or _CONTROL.search(user_agent):
-            raise SpecError("user_agent must be short printable text.")
+        if not isinstance(user_agent, str) or not user_agent or len(user_agent) > 200 or not user_agent.isascii() or _CONTROL.search(user_agent):
+            raise SpecError("user_agent must be short printable ASCII text.")
+        if trust_env is not False:
+            raise SpecError(
+                "trust_env cannot be turned on: the kit reads no proxy, certificate file or netrc from the "
+                "environment, so a value there cannot send a request through another host."
+            )
+        if verify is False:
+            raise SpecError("Certificate checks cannot be turned off.")
+        if network is not None and not isinstance(network, NetworkPolicy):
+            raise SpecError("network must be a NetworkPolicy.")
+        if network is None and verify is None:
+            hook = sys.modules.get(TEST_NETWORK_HOOK)
+            if hook is not None:
+                verify = ssl.create_default_context(cafile=str(getattr(hook, "ca_file")))
+                network = NetworkPolicy(allow_loopback=bool(getattr(hook, "allow_loopback", False)))
         self._targets: dict[str, Target] = {t.name: t for t in targets}
         self._user_agent = user_agent
         self._environ = environ
         self._verify = verify
-        self._trust_env = trust_env
+        self._network = network or NetworkPolicy()
+        self._pace_locks: dict[str, threading.Lock] = {t.name: threading.Lock() for t in targets}
+        self._last_sent: dict[str, float] = {}
         self._check_static_origin_sharing()
 
     # Introspection -------------------------------------------------------
@@ -736,9 +1127,10 @@ class SafeHttpClient:
             raise RequestRefused(
                 f"{target.name}: {prepared.rel_path} is the path of a declared write ({declared}), so the read tool "
                 f"does not send {method} there: some services run the action whatever the method. If this is a "
-                "change, use the write tool, which asks the person first. If it is a read, the extension's author "
-                "has to name the path in a read route."
+                "change, use the write tool, which is marked as one. If it is a read, the extension's author has to "
+                "name the path in a read route."
             )
+        self._check_query(target, method, prepared, "read")
         return self._send(target, base, method, prepared, body, accept, timeout_s, environ)
 
     def write(
@@ -767,10 +1159,25 @@ class SafeHttpClient:
         if not allowed:
             declared = ", ".join(f"{r.method} {r.pattern}" for r in target.write_routes)
             raise RequestRefused(f"{target.name}: {method_upper} {prepared.rel_path} is not a declared write route ({declared}).")
+        prepared = dataclasses.replace(prepared, kind="write")
+        self._check_query(target, method_upper, prepared, "write")
         return self._send(target, base, method_upper, prepared, json_body, accept, timeout_s, environ)
 
     def redact(self, text: str) -> str:
         return _redact_text(text, self._secret_forms(self.env()))
+
+    def _check_query(self, target: Target, method: str, prepared: PreparedRequest, kind: str) -> None:
+        keys = [key for key, _ in prepared.query]
+        allowed = _accepted_query(target, method, prepared.rel_path, kind)
+        if allowed is None:
+            return
+        for key in keys:
+            if key not in allowed:
+                accepted = ", ".join(sorted(allowed)) or "none"
+                raise RequestRefused(
+                    f"{target.name}: query parameter {key!r} is not one this route accepts "
+                    f"({method} {prepared.rel_path} accepts: {accepted})."
+                )
 
     # Internals --------------------------------------------------------------
 
@@ -938,6 +1345,12 @@ class SafeHttpClient:
                 user = (environ.get(credential.username_env) or "").strip()
                 if not user:
                     raise NotConfigured(f"{target.name} needs {credential.username_env}.")
+                if ":" in user or _CONTROL.search(user):
+                    # A colon would move the boundary between user name and password.
+                    raise NotConfigured(
+                        f"{credential.username_env} holds a colon or a control character, which a basic user name "
+                        "cannot carry. Check the value in the extension's settings in Biorouter."
+                    )
                 pair = f"{user}:{value}"
             else:
                 pair = f"{value}:"
@@ -945,7 +1358,15 @@ class SafeHttpClient:
         elif credential.scheme == "header":
             headers[credential.header_name or ""] = f"{credential.value_prefix}{value}"
         elif credential.scheme == "query":
+            if len(value) > MAX_QUERY_VALUE_LENGTH:
+                raise NotConfigured(f"{credential.env} is longer than a query value may be ({MAX_QUERY_VALUE_LENGTH} characters).")
             params.append((credential.query_param or "", value))
+        for name, header in headers.items():
+            if len(header) > MAX_HEADER_VALUE_LENGTH:
+                raise NotConfigured(
+                    f"{credential.env} is longer than a header may carry ({MAX_HEADER_VALUE_LENGTH} characters). "
+                    "Check the value in the extension's settings in Biorouter."
+                )
         return headers, params
 
     def _env_params(self, target: Target, environ: Mapping[str, str]) -> list[tuple[str, str]]:
@@ -980,6 +1401,105 @@ class SafeHttpClient:
             forms.update(c for c in candidates if len(c) >= MIN_REDACTION_LENGTH)
         return sorted(forms, key=len, reverse=True)
 
+    def _ssl_context(self) -> ssl.SSLContext:
+        if isinstance(self._verify, ssl.SSLContext):
+            return self._verify
+        # certifi's bundle, never SSL_CERT_FILE or SSL_CERT_DIR from the environment.
+        return httpx.create_ssl_context(verify=True, trust_env=False)
+
+    def _vetted_addresses(self, host: str, port: int, *, allow_private: bool) -> tuple[str, ...]:
+        """Resolve ``host`` once and return its addresses, or refuse when any of them is not public."""
+
+        try:
+            literal: Optional[str] = str(ipaddress.ip_address(host))
+        except ValueError:
+            literal = None
+        if literal is not None:
+            answers: list[str] = [literal]
+        elif self._network.resolver is not None:
+            answers = [str(a) for a in self._network.resolver(host, port)]
+        else:
+            try:
+                infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            except (OSError, UnicodeError):
+                raise UpstreamError(f"{host} could not be resolved, so nothing was sent.") from None
+            answers = [str(info[4][0]) for info in infos]
+        addresses = list(dict.fromkeys(answers))
+        if not addresses:
+            raise RequestRefused(f"{host} resolves to no address, so nothing was sent.")
+        for address in addresses:
+            reason = address_refusal(
+                address, allow_private=allow_private, allow_loopback=self._network.allow_loopback
+            )
+            if reason is not None:
+                raise RequestRefused(
+                    f"{host} resolves to {address}, which is not a public address ({reason}). The extension "
+                    "connects only to public addresses, so nothing was sent."
+                )
+        return tuple(addresses)
+
+    def _pace(self, target: Target, deadline: float) -> None:
+        """Wait until ``target``'s minimum interval since its last request has passed."""
+
+        interval = float(target.min_interval_s)
+        if interval <= 0:
+            return
+        lock = self._pace_locks.setdefault(target.name, threading.Lock())
+        with lock:
+            last = self._last_sent.get(target.name)
+            if last is not None:
+                wait = last + interval - time.monotonic()
+                if wait > 0:
+                    if time.monotonic() + wait > deadline:
+                        raise UpstreamError(
+                            f"{target.name}: the next request may go only after {interval:g} seconds, which is past "
+                            "the time limit. Nothing was sent."
+                        )
+                    time.sleep(wait)
+            self._last_sent[target.name] = time.monotonic()
+
+    def _hop_refusal(
+        self,
+        target: Target,
+        base: ResolvedBase,
+        kind: str,
+        method: str,
+        next_url: httpx.URL,
+        reserved: set[str],
+    ) -> Optional[str]:
+        """Why a same-origin redirect hop is not followed, or None when it may be."""
+
+        raw = next_url.raw_path.decode("ascii", errors="replace").split("?", 1)[0]
+        if not base.path:
+            rel = raw if raw.startswith("/") else "/" + raw
+        elif raw == base.path:
+            rel = "/"
+        elif raw.startswith(base.path + "/"):
+            rel = raw[len(base.path):]
+        else:
+            return "The service redirected outside the target's base path, so the extension did not follow it."
+        try:
+            _check_rel_path(rel)
+        except KitError:
+            return "The service redirected to a path with a dot segment or a control character, so the extension did not follow it."
+        if method == "GET" or (kind == "read" and method == "POST"):
+            patterns = target.get_routes if method == "GET" else target.read_post_routes
+            if not any(route_matches(p, rel) for p in patterns):
+                return "The service redirected to a path that is not one of this target's read routes, so the extension did not follow it."
+            if _unnamed_write_routes(target, method, rel, patterns):
+                return "The service redirected to the path of a declared write, so the extension did not follow it."
+            query_kind = "read"
+        else:
+            if not any(r.method == method and route_matches(r.pattern, rel) for r in target.write_routes):
+                return "The service redirected the write to a path that is not a declared write route for its method, so the extension did not follow it."
+            query_kind = "write"
+        allowed = _accepted_query(target, method, rel, query_kind)
+        if allowed is not None:
+            keys = [k for k, _ in next_url.params.multi_items() if k.lower() not in reserved]
+            if any(k not in allowed for k in keys):
+                return "The service redirected with a query parameter this route does not accept, so the extension did not follow it."
+        return None
+
     def _send(
         self,
         target: Target,
@@ -1013,6 +1533,7 @@ class SafeHttpClient:
         auth_headers, auth_params = self._auth(target, environ)
         env_params = self._env_params(target, environ)
         reserved = _reserved_params(target)
+        kind = prepared.kind
 
         params: list[tuple[str, str]] = list(prepared.query)
         hops: list[dict[str, Any]] = []
@@ -1029,13 +1550,23 @@ class SafeHttpClient:
                 not base.path or raw_path == base.path or raw_path.startswith(base.path + "/")
             ):
                 raise RequestRefused(f"{target.name}: the request does not resolve under {base.url}.")
+            # Resolve once and pin: every hop stays on this origin, so this is the only resolution.
+            backend = _PinnedBackend()
+            backend.pin(
+                base.origin.host,
+                base.origin.port,
+                self._vetted_addresses(base.origin.host, base.origin.port, allow_private=target.allow_private_network),
+            )
+            transport = _pinned_transport(self._ssl_context(), backend)
             with httpx.Client(
+                transport=transport,
                 timeout=httpx.Timeout(limit),
                 follow_redirects=False,
-                trust_env=self._trust_env,
-                verify=True if self._verify is None else self._verify,
+                trust_env=False,
             ) as client:
-                for hop in range(MAX_REDIRECTS + 1):
+                redirects = 0
+                retried = False
+                while True:
                     if _origin_of(url) != base.origin:
                         raise RequestRefused(f"{target.name}: refusing to send to another host.")
                     headers = {
@@ -1050,6 +1581,8 @@ class SafeHttpClient:
                     headers.update(auth_headers)
                     if content is not None:
                         headers["Content-Type"] = "application/json"
+                    for name, value in headers.items():
+                        check_header_value(name, value)
                     send_params = [*params, *env_params, *auth_params]
                     request = client.build_request(
                         method,
@@ -1058,6 +1591,7 @@ class SafeHttpClient:
                         headers=headers,
                         content=content,
                     )
+                    self._pace(target, deadline)
                     response = client.send(request, stream=True)
                     try:
                         location = response.headers.get("location")
@@ -1070,7 +1604,18 @@ class SafeHttpClient:
                             # A user name in the Location would make the HTTP library
                             # replace the kit's own Authorization header, so it is not
                             # followed either.
+                            refusal: Optional[str] = None
+                            next_method = method
                             if next_url is None or next_origin != base.origin or next_url.userinfo:
+                                refusal = (
+                                    "The service redirected to another host. The extension does not follow "
+                                    "redirects off the target's own host, so no credential left it."
+                                )
+                            else:
+                                if response.status_code == 303 or (response.status_code in (301, 302) and method == "POST"):
+                                    next_method = "GET"
+                                refusal = self._hop_refusal(target, base, kind, next_method, next_url, reserved)
+                            if refusal is not None:
                                 result = self._result(
                                     target,
                                     method,
@@ -1082,18 +1627,17 @@ class SafeHttpClient:
                                     redirect_refused={
                                         "status_code": response.status_code,
                                         "to_origin": str(next_origin) if next_origin else "unreadable",
-                                        "reason": (
-                                            "The service redirected to another host. The extension does not follow "
-                                            "redirects off the target's own host, so no credential left it."
-                                        ),
+                                        "reason": refusal,
                                     },
                                 )
                                 break
-                            if hop == MAX_REDIRECTS:
+                            if redirects == MAX_REDIRECTS:
                                 raise UpstreamError(f"{target.name}: stopped after {MAX_REDIRECTS} redirects.")
+                            redirects += 1
+                            assert next_url is not None
                             hops.append({"status_code": response.status_code, "to": next_url.path})
-                            if response.status_code == 303 or (response.status_code in (301, 302) and method == "POST"):
-                                method = "GET"
+                            if next_method != method:
+                                method = next_method
                                 content = None
                             url = next_url
                             params = [
@@ -1102,6 +1646,13 @@ class SafeHttpClient:
                                 if k.lower() not in reserved
                             ]
                             continue
+                        if kind == "read" and not retried and response.status_code in RETRY_STATUSES:
+                            wait = _retry_after_seconds(response.headers.get("retry-after"))
+                            if wait is not None and wait <= MAX_RETRY_AFTER_S and time.monotonic() + wait < deadline:
+                                retried = True
+                                response.close()
+                                time.sleep(wait)
+                                continue
                         body, truncated = _read_capped(response, cap, deadline)
                         result = self._result(target, method, request.url, response, body, truncated, hops)
                         break
@@ -1123,6 +1674,121 @@ class SafeHttpClient:
             raise error_type(_redact_text(_strip_query_strings(error), secret_forms))
         assert result is not None
         return _redact_obj(result, secret_forms)
+
+    # Downloads --------------------------------------------------------------
+
+    def download(
+        self,
+        target_name: str,
+        url: str,
+        dest_dir: Union[str, os.PathLike[str]],
+        *,
+        filename: Optional[str] = None,
+        max_bytes: Optional[int] = None,
+        timeout_s: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Fetch ``url`` from one of the target's ``download_hosts`` into ``dest_dir``.
+
+        No credential, cookie or target header is sent. Every hop is https, on a
+        declared download host, under the address floor. The file is written by
+        ``safe_files.save_stream``: a new file only, a sanitised name, at most
+        ``max_bytes`` bytes (nothing is kept past the cap) and the platform's
+        quarantine mark. The result names the file, never the URL's query.
+        """
+
+        from . import safe_files
+
+        target = self.target(target_name)
+        if not target.download_hosts:
+            raise RequestRefused(f"{target.name} declares no download hosts, so it downloads nothing.")
+        cap = DEFAULT_MAX_DOWNLOAD_BYTES if max_bytes is None else max_bytes
+        if isinstance(cap, bool) or not isinstance(cap, int) or not (1 <= cap <= MAX_DOWNLOAD_BYTES):
+            raise RequestRefused(f"max_bytes must be a whole number from 1 to {MAX_DOWNLOAD_BYTES}.")
+        limit = float(target.timeout_s) if timeout_s is None else max(1.0, min(float(timeout_s), MAX_TIMEOUT_S))
+        current = self._download_url(target, url)
+        name = safe_files.sanitize_filename(filename if filename is not None else urllib.parse.unquote(current.path.rsplit("/", 1)[-1]))
+        try:
+            destination = safe_files.Destination(dest_dir)
+        except safe_files.UnsafeFile as exc:
+            raise RequestRefused(f"{target.name}: {exc}") from None
+        deadline = time.monotonic() + limit
+        error: Optional[str] = None
+        error_type: type[KitError] = UpstreamError
+        saved: Optional[dict[str, Any]] = None
+        try:
+            backend = _PinnedBackend()
+            transport = _pinned_transport(self._ssl_context(), backend)
+            with httpx.Client(transport=transport, timeout=httpx.Timeout(limit), follow_redirects=False, trust_env=False) as client:
+                for hop in range(MAX_REDIRECTS + 1):
+                    origin = _origin_of(current)
+                    assert origin is not None
+                    if not backend.pinned(origin.host, origin.port):
+                        backend.pin(
+                            origin.host,
+                            origin.port,
+                            self._vetted_addresses(origin.host, origin.port, allow_private=target.allow_private_network),
+                        )
+                    headers = {"User-Agent": self._user_agent, "Accept": "*/*", "Accept-Encoding": "identity"}
+                    request = client.build_request("GET", current, headers=headers)
+                    response = client.send(request, stream=True)
+                    try:
+                        location = response.headers.get("location")
+                        if response.status_code in REDIRECT_STATUSES and location:
+                            if hop == MAX_REDIRECTS:
+                                raise UpstreamError(f"{target.name}: the download stopped after {MAX_REDIRECTS} redirects.")
+                            try:
+                                next_url = response.url.join(location)
+                            except (httpx.InvalidURL, ValueError, TypeError):
+                                raise RequestRefused(f"{target.name}: the download redirected to an unreadable address.") from None
+                            current = self._download_url(target, str(next_url), redirect=True)
+                            continue
+                        if not 200 <= response.status_code < 300:
+                            raise UpstreamError(f"{target.name}: the download answered HTTP {response.status_code}. Nothing was saved.")
+                        encoding = response.headers.get("content-encoding", "").strip().lower()
+                        if encoding not in ("", "identity"):
+                            raise UpstreamError(f"{target.name}: the download came encoded ({encoding}) although the extension asked for none. Nothing was saved.")
+                        saved = safe_files.save_stream(destination, name, _raw_chunks(response, deadline), max_bytes=cap)
+                        saved["content_type"] = response.headers.get("content-type", "")
+                        break
+                    finally:
+                        response.close()
+        except safe_files.TooLarge:
+            error = f"{target.name}: the download is larger than {cap} bytes. Nothing was saved."
+        except safe_files.UnsafeFile as exc:
+            error_type, error = RequestRefused, f"{target.name}: {exc}"
+        except KitError as exc:
+            error_type, error = type(exc), str(exc)
+        except httpx.TimeoutException:
+            error = f"{target.name}: the download did not finish within {limit:g} seconds. Nothing was saved."
+        except httpx.HTTPError as exc:
+            error = f"{target.name}: the download failed ({type(exc).__name__}: {exc}). Nothing was saved."
+        finally:
+            destination.close()
+        secret_forms = self._secret_forms(self.env())
+        if error is not None:
+            raise error_type(_redact_text(_strip_query_strings(error), secret_forms))
+        assert saved is not None
+        saved.update({"target": target.name, "url": str(current.copy_with(query=None, fragment=None)), "kit_version": KIT_VERSION})
+        return _redact_obj(saved, secret_forms)
+
+    def _download_url(self, target: Target, url: Any, *, redirect: bool = False) -> httpx.URL:
+        what = "The download redirected to" if redirect else "The download URL names"
+        if not isinstance(url, str) or not url or len(url) > MAX_PATH_LENGTH or _CONTROL_OR_SPACE.search(url) or "\\" in url:
+            raise RequestRefused(f"{target.name}: {what} an address the extension cannot read.")
+        try:
+            parts = urllib.parse.urlsplit(url)
+            parsed = httpx.URL(url)
+        except (ValueError, httpx.InvalidURL):
+            raise RequestRefused(f"{target.name}: {what} an address the extension cannot read.") from None
+        if parts.scheme.lower() != "https" or parsed.scheme != "https":
+            raise RequestRefused(f"{target.name}: {what} an address that is not https. Downloads use https only.")
+        if "@" in parts.netloc or parsed.userinfo:
+            raise RequestRefused(f"{target.name}: {what} an address with a user name or password.")
+        host = parsed.raw_host.decode("ascii", errors="replace").lower()
+        if host not in target.download_hosts:
+            hosts = ", ".join(target.download_hosts)
+            raise RequestRefused(f"{target.name}: {what} {host or 'no host'}, which is not one of its download hosts ({hosts}).")
+        return parsed.copy_with(fragment=None)
 
     def _display_url(self, target: Target, url: httpx.URL) -> str:
         hidden = set()
@@ -1182,6 +1848,51 @@ class SafeHttpClient:
             out["body"] = None
             out["note"] = f"Binary content ({content_type}) of {len(body)} bytes is not shown."
         return out
+
+
+def _accepted_query(target: Target, method: str, rel_path: str, kind: str) -> Optional[frozenset[str]]:
+    """The query parameters a request may carry, or None when its route accepts any.
+
+    The routes that match the path for the method count: when one of them has no
+    list, any parameter is accepted; otherwise the names of all their lists are.
+    """
+
+    if kind == "write" and method in WRITE_METHODS:
+        lists = [r.query for r in target.write_routes if r.method == method and route_matches(r.pattern, rel_path)]
+    else:
+        patterns = target.read_post_routes if method == "POST" else target.get_routes
+        allowlist = dict(target.query_allowlist)
+        lists = [allowlist.get(p) for p in patterns if route_matches(p, rel_path)]
+    if not lists or any(names is None for names in lists):
+        return None
+    accepted: set[str] = set()
+    for names in lists:
+        accepted.update(names or ())
+    return frozenset(accepted)
+
+
+def _retry_after_seconds(value: Optional[str]) -> Optional[float]:
+    """Seconds to wait from a Retry-After value (seconds or an HTTP date), or None when unreadable."""
+
+    if not value:
+        return None
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        return float(int(value[:12]))
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if when is None or when.tzinfo is None:
+        return None
+    return max(0.0, when.timestamp() - time.time())
+
+
+def _raw_chunks(response: httpx.Response, deadline: float) -> Iterator[bytes]:
+    for chunk in response.iter_raw():
+        if time.monotonic() > deadline:
+            raise UpstreamError("The download took longer than the time limit. Nothing was saved.")
+        yield chunk
 
 
 def _credential_env(target: Target) -> Optional[str]:
@@ -1387,10 +2098,14 @@ def _redact_obj(value: Any, forms: Sequence[str]) -> Any:
 __all__ = [
     "CREDENTIAL_SCHEMES",
     "Credential",
+    "DEFAULT_MAX_DOWNLOAD_BYTES",
     "KitError",
+    "MAX_DOWNLOAD_BYTES",
     "MAX_REDIRECTS",
+    "NetworkPolicy",
     "NotConfigured",
     "Origin",
+    "PreparedRequest",
     "RequestRefused",
     "SafeHttpClient",
     "SpecError",
@@ -1398,5 +2113,7 @@ __all__ = [
     "UpstreamError",
     "WRITE_METHODS",
     "WriteRoute",
+    "address_refusal",
+    "check_header_value",
     "route_matches",
 ]
