@@ -1,52 +1,81 @@
-use super::{shipped_skills, skills_root, Skill};
-use crate::config::paths::Paths;
+//! The supporting files Biorouter ships beside its built-in skills.
+//!
+//! Every file under `<skill>/references/` in `builtin_skills/` is compiled
+//! into the binary through one `include_dir!` and appended, as text, to the
+//! skill's body under "Shipped supporting files" whenever the skill is served
+//! from its seeded place. Shipping a page is adding the file: there is no
+//! table to edit and no digest to pin. The budget the folder is held to
+//! (lines per `SKILL.md`, bytes per file and per skill, nothing executable)
+//! is checked by the tests below against the same embedded tree the binary
+//! carries.
+//!
+//! Nothing here writes to disk. The seeder writes one `SKILL.md` per skill,
+//! so these files reach the model only as text.
 
-struct Asset {
-    name: &'static str,
-    text: &'static str,
+use include_dir::{include_dir, Dir, File};
+
+use super::Skill;
+
+/// Every file under `builtin_skills/`, as this binary carries it.
+///
+/// ⚠ Not the parent module's `BUILTIN_SKILLS`, the table of flat Contexts
+/// and their `SKILL.md` text. This is the whole folder, Contexts, knowledge
+/// skills and supporting files alike.
+///
+/// `include_dir!` reads each file through `include_bytes!`, so editing a file
+/// rebuilds the crate, but a file ADDED since the last build is not seen until
+/// something else rebuilds it. A clean build, which CI and a release are, always
+/// sees it, and `the_embedded_skills_match_the_source_tree` fails on a stale
+/// incremental one.
+static BUILTIN_SKILLS: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/src/agents/builtin_skills");
+
+/// The folder under a skill whose files are served as its supporting text.
+const REFERENCES: &str = "references";
+
+/// Append the shipped supporting files of the built-in skill `name` to its
+/// body. The caller has already established that the skill is served from its
+/// seeded place, from the text this binary carries.
+pub(super) fn append_text(skill: &mut Skill, name: &str) {
+    if let Some(text) = supporting_text(&BUILTIN_SKILLS, name) {
+        skill.body.push_str(&text);
+    }
 }
 
-struct SkillAssets {
-    name: &'static str,
-    bundle: Option<&'static str>,
-    assets: &'static [Asset],
-}
-
-const SHIPPED: &[SkillAssets] = &[SkillAssets {
-    name: "develop-biorouter-skill",
-    bundle: None,
-    assets: &[Asset {
-        name: "references/supporting-files.md",
-        text: include_str!("builtin_skills/develop-biorouter-skill/references/supporting-files.md"),
-    }],
-}];
-
-fn for_skill(skill: &Skill, source: &str) -> Option<&'static SkillAssets> {
-    let root = skills_root(&Paths::config_dir());
-    if skill.source_root != root {
+/// The "Shipped supporting files" section of `skill` in `tree`, or `None` when
+/// it ships none. Pages are in path order, a folder down included, each under a
+/// heading naming its path from the skill's folder. A file that is not UTF-8 is
+/// left out here and refused by the budget test.
+fn supporting_text<'a>(tree: &'a Dir<'a>, skill: &str) -> Option<String> {
+    let folder = tree.get_dir(format!("{skill}/{REFERENCES}"))?;
+    let mut files = Vec::new();
+    collect_files(folder, &mut files);
+    let mut pages: Vec<(String, &str)> = files
+        .into_iter()
+        .filter_map(|file| {
+            let relative = file.path().strip_prefix(skill).ok()?;
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            Some((relative, file.contents_utf8()?))
+        })
+        .collect();
+    if pages.is_empty() {
         return None;
     }
-
-    SHIPPED.iter().find(|entry| {
-        let parent = entry
-            .bundle
-            .map_or_else(|| root.clone(), |bundle| root.join(bundle));
-        entry.name == skill.metadata.name
-            && entry.bundle == skill.bundle_name.as_deref()
-            && parent.join(entry.name) == skill.directory
-            && shipped_skills().any(|(name, text)| *name == entry.name && *text == source)
-    })
+    pages.sort();
+    let mut text = String::from("\n\n## Shipped supporting files");
+    for (relative, contents) in pages {
+        text.push_str("\n\n### ");
+        text.push_str(&relative);
+        text.push_str("\n\n");
+        text.push_str(contents);
+    }
+    Some(text)
 }
 
-pub(super) fn append_text(skill: &mut Skill, source: &str) {
-    if let Some(entry) = for_skill(skill, source) {
-        skill.body.push_str("\n\n## Shipped supporting files");
-        for asset in entry.assets {
-            skill.body.push_str("\n\n### ");
-            skill.body.push_str(asset.name);
-            skill.body.push_str("\n\n");
-            skill.body.push_str(asset.text);
-        }
+/// Every file in `folder` and the folders below it.
+fn collect_files<'a>(folder: &'a Dir<'a>, files: &mut Vec<&'a File<'a>>) {
+    files.extend(folder.files());
+    for child in folder.dirs() {
+        collect_files(child, files);
     }
 }
 
@@ -82,6 +111,7 @@ mod tests {
     use super::*;
     use include_dir::DirEntry;
     use std::collections::BTreeMap;
+    use std::path::Path;
 
     /// The budget every built-in skill is held to. The line count is the one
     /// `docs/extensions/skill-catalog.md` records.
