@@ -572,12 +572,13 @@ const MAX_EXPANDED_CHILDREN: usize = 4096;
 /// Both arguments are expected resolved (see
 /// [`super::resolve_existing_prefix`]); the helper resolves them first.
 fn write_grants(root: &Path, protected: &[PathBuf]) -> Vec<PathBuf> {
+    // The root is the protected folder or inside one: nothing to grant.
+    if protected.iter().any(|p| root.starts_with(p)) {
+        return Vec::new();
+    }
     let inside: Vec<&PathBuf> = protected.iter().filter(|p| p.starts_with(root)).collect();
     if inside.is_empty() {
         return vec![root.to_path_buf()];
-    }
-    if inside.iter().any(|p| p.as_path() == root) {
-        return Vec::new();
     }
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
