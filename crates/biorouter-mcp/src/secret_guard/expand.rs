@@ -526,6 +526,11 @@ fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Result<Vec<Template>, Ex
     let as_template =
         |value: &str| -> Template { value.chars().map(|c| Atom::Ch(c, glob_active)).collect() };
 
+    // Whether a character of an assigned value may glob is decided where the value is used,
+    // as the shell decides it: an unquoted use globs it however the assignment quoted it
+    // (`A="$HOME/.x/tok*"; cat $A`), and a value that already stands for a glob's matches (a
+    // `for` list) stays a pattern even in quotes, since the shell expanded it before the
+    // assignment.
     let mut values: Vec<Template> = ctx
         .vars
         .get(*name)
@@ -535,7 +540,7 @@ fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Result<Vec<Template>, Ex
                 .map(|t| {
                     t.iter()
                         .map(|a| match a {
-                            Atom::Ch(c, g) => Atom::Ch(*c, *g && glob_active),
+                            Atom::Ch(c, g) => Atom::Ch(*c, *g || glob_active),
                             Atom::Unknown => Atom::Unknown,
                         })
                         .collect()

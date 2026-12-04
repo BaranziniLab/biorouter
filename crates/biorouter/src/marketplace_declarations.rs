@@ -16,10 +16,14 @@
 //! - `credentials`, credential stores and token commands
 //!   ([`credential_rows`]), parsed by the guard's own parser
 //!   (`biorouter_mcp::secret_guard::declared`) so the two crates cannot
-//!   disagree. The effective set is the embedded rows plus the loaded rows,
-//!   with no persisted union: a row added live and later removed from the
-//!   catalog stops applying at the next load, and a row that shipped in a
-//!   release is never lost before the next release.
+//!   disagree. Each load that stands is declared to the guard of this process
+//!   ([`refresh`] calls `declared::declare_credentials`), whose set in force is
+//!   the compiled floor, the embedded rows, the last good copy and every row
+//!   declared since, and only grows while the process runs. So a row added
+//!   live applies from the next tool call, a row later removed from the
+//!   catalog keeps applying until the process ends (the next process starts
+//!   from the copies on disk), and a row that shipped in a release is never
+//!   lost before the next release.
 //!
 //! The reader is tolerant where the registry is strict. Unknown fields are
 //! ignored; a row whose known fields fail the floors is dropped alone and
@@ -381,8 +385,9 @@ fn loaded() -> Arc<Declarations> {
     Arc::clone(&slot.get_or_insert(first).declarations)
 }
 
-/// Fetch the published document once and make it the loaded one. Returns
-/// where the document that now stands came from.
+/// Fetch the published document once, make it the loaded one, and declare
+/// its credential rows to the secret guard. Returns where the document that
+/// now stands came from.
 pub async fn refresh() -> MarketplaceCatalogSource {
     let cache = Paths::in_state_dir(LAST_GOOD_SUBPATH);
     let load = match ReqwestRegistryFetcher::new(DECLARATIONS_URL, MAX_DECLARATIONS_BYTES) {
@@ -390,7 +395,16 @@ pub async fn refresh() -> MarketplaceCatalogSource {
         // No HTTP client at all: still the last good copy or the embedded one.
         Err(_) => load_with(&UnreachableFetcher, &cache, EMBEDDED_DECLARATIONS).await,
     };
-    install(load).source
+    let standing = install(load);
+    declare_loaded(&standing);
+    standing.source
+}
+
+/// Declare a load's credential rows to this process's secret guard, which
+/// adds each one the floors accept to the set it applies and rebuilds the
+/// guards it has cached. Its set only grows while the process runs.
+fn declare_loaded(load: &DeclarationsLoad) {
+    declared::declare_credentials(&load.declarations.credentials);
 }
 
 /// One background fetch, for the daemon to start as it starts, off every
@@ -425,9 +439,10 @@ pub fn tool_kind_rows() -> ToolKindRows {
     }
 }
 
-/// The declared credential rows in force: every row the release embedded, plus
-/// every row of the loaded document. The guard's compiled floor is added by
-/// the guard itself.
+/// The declared credential rows of the documents: every row the release
+/// embedded, plus every row of the loaded document. The guard applies these,
+/// its compiled floor, the last good copy and every row declared earlier in
+/// this process (`declared::current`).
 pub fn credential_rows() -> Vec<CredentialRow> {
     merged_credential_rows(declared::embedded_credential_rows(), &loaded())
 }

@@ -63,6 +63,11 @@ pub async fn serve<S>(server: S) -> Result<()>
 where
     S: rmcp::ServerHandler,
 {
+    // The secret guard's credential rows for this server's own checks: the compiled floor,
+    // the rows this release embeds and the last good declarations copy on disk, built before
+    // the first call (OP-P0-03). A row the daemon declared after its own live load is not
+    // here; the daemon's dispatch scan, which every call passes first, applies it.
+    let _ = crate::secret_guard::declared::current();
     let service = server.serve(stdio()).await.inspect_err(|e| {
         tracing::error!("serving error: {:?}", e);
     })?;

@@ -255,3 +255,85 @@ fn a_bounded_read_refuses_a_file_over_its_limit() {
     std::fs::write(&path, b"123456789").unwrap();
     assert_eq!(read_bounded(&path, 8), None);
 }
+
+/// The compiled floor's row repeats what the guard's pattern table holds, so a guard built
+/// from any set (the floor alone included) refuses the same floor stores.
+#[test]
+fn the_floor_row_repeats_the_compiled_pattern_table() {
+    for glob in FLOOR_STORES {
+        assert!(
+            crate::secret_guard::DEFAULT_SECRET_PATTERNS.contains(glob),
+            "{glob} is in the floor row but not in DEFAULT_SECRET_PATTERNS"
+        );
+    }
+}
+
+/// A program glob names a file and never a folder above it, and matches an absolute path,
+/// a Windows path written with `/` and any case.
+#[test]
+fn a_program_glob_matches_only_the_file_it_names() {
+    let glob = "**/example-vendor/bin/run";
+    assert!(glob_matches_exactly(glob, "/opt/example-vendor/bin/run"));
+    assert!(glob_matches_exactly(
+        glob,
+        "C:/Tools/Example-Vendor/BIN/run"
+    ));
+    assert!(glob_matches_exactly(glob, "example-vendor/bin/run"));
+    assert!(!glob_matches_exactly(glob, "/opt/example-vendor/bin"));
+    assert!(!glob_matches_exactly(glob, "/opt/example-vendor/bin/run/x"));
+    assert!(!glob_matches_exactly(glob, "/opt/example-vendor/lib/run"));
+    assert!(!glob_matches_exactly(glob, "run"));
+}
+
+/// The examples a test reads every declared row by stay inside what each row names.
+#[test]
+fn the_example_path_and_command_are_named_by_their_row() {
+    for (glob, path) in [
+        ("**/.example-cli/token.json", ".example-cli/token.json"),
+        ("**/.example-post/**", ".example-post/x"),
+        (
+            "**/.example-drive/*_token_cache.json",
+            ".example-drive/x_token_cache.json",
+        ),
+        (
+            "**/example-vault/settings-v3/grpc[c]onfig.json",
+            "example-vault/settings-v3/grpcconfig.json",
+        ),
+    ] {
+        assert_eq!(example_path(glob), path);
+        assert!(glob_matches_path(glob, &example_path(glob)), "{glob}");
+    }
+    let command = TokenCommand {
+        programs: vec!["**/example-vendor/bin/run".to_string()],
+        path: vec![
+            vec!["auth".to_string(), "login".to_string()],
+            vec!["print-token".to_string()],
+        ],
+        flag: Some(Flag {
+            names: vec!["c".to_string(), "cli".to_string()],
+            boolean: true,
+        }),
+    };
+    assert_eq!(
+        example_command(&command),
+        "/opt/example-vendor/bin/run auth print-token -c"
+    );
+}
+
+/// A row written back out reads in as the same row, so the set in force can check every row
+/// it adds against the floors again.
+#[test]
+fn a_row_survives_the_round_trip_through_its_document_form() {
+    for row in Declared::floor_only().rows() {
+        assert_eq!(
+            credential_row_from_value(&row_to_value(row)),
+            Ok(row.clone())
+        );
+    }
+    for row in embedded_credential_rows() {
+        assert_eq!(
+            credential_row_from_value(&row_to_value(row)),
+            Ok(row.clone())
+        );
+    }
+}

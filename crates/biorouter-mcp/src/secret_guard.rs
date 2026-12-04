@@ -74,7 +74,10 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/*.p12",
     "**/*.pfx",
     "**/.aws/credentials",
-    // OP-P0-03: account sign-ins a command line tool keeps in a file of its own. Every entry is
+    // OP-P0-03: account sign-ins a command line tool keeps in a file of its own. Only the
+    // AWS, Azure and Google Cloud command lines are compiled in (`declared::FLOOR_STORES` repeats
+    // them as a row); every other tool's stores are declarations data
+    // (`landing/catalog/credentials.json`), which the guard adds after this table. Every entry is
     // lower case, because a name is matched as spelled and then in lower case, so a lower-case
     // entry refuses every spelling of the name on a case-insensitive disk. Where each comes
     // from, and its neighbours, are in docs/security/secret-guard.md ("Account sign-ins").
@@ -96,39 +99,6 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/gcloud/application_default_credentials.json",
     "**/gcloud/legacy_credentials",
     "**/gcloud/legacy_credentials/**",
-    "**/.xurl",
-    "**/.xurl/**",
-    "**/.config/gws",
-    "**/.config/gws/**",
-    "**/.config/himalaya/config.toml",
-    // Proton Mail Bridge v3's settings folder (`~/.config`, `~/Library/Application Support`
-    // or `%APPDATA%`, then `protonmail/bridge-v3`): the encrypted vault, the vault Bridge keeps
-    // in the clear when no keychain is available, and the gRPC server and client configs, which
-    // hold the token its interface connects with. Its logs and mail cache are elsewhere.
-    "**/protonmail/bridge-v3/vault.enc",
-    "**/protonmail/bridge-v3/insecure",
-    "**/protonmail/bridge-v3/insecure/**",
-    "**/protonmail/bridge-v3/grpcserverconfig.json",
-    "**/protonmail/bridge-v3/grpcclientconfig_*.json",
-    // Box CLI, when it keeps its environments (with their client secrets) and each
-    // environment's tokens in files rather than the system's secure storage.
-    "**/.box/box_environments.json",
-    "**/.box/*_token_cache.json",
-    // OpenClaw (`$OPENCLAW_STATE_DIR`, by default `~/.openclaw`): channel and OAuth
-    // credentials, its secrets file, the state database that holds MCP OAuth tokens, and each
-    // agent's model sign-ins. `openclaw.json`, the workspace and the logs stay readable.
-    "**/.openclaw/credentials",
-    "**/.openclaw/credentials/**",
-    "**/.openclaw/secrets.json",
-    "**/.openclaw/state/openclaw.sqlite*",
-    "**/.openclaw/agents/*/agent/auth.json",
-    "**/.openclaw/agents/*/agent/auth-profiles.json",
-    "**/.openclaw/agents/*/agent/openclaw-agent.sqlite*",
-    // pybliometrics' configuration, which holds the Scopus API key and institution token:
-    // the current file and the two legacy ones it still reads first.
-    "**/.config/pybliometrics.cfg",
-    "**/.pybliometrics/scopus/config.ini",
-    "**/.scopus/config.ini",
     "**/.codex/auth.json",
     "**/.claude/.credentials.json",
     // Q4-56: the long tail of well-known credential stores. Each holds a password or token in
@@ -162,18 +132,8 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/google-chrome/**/Login Data For Account",
     "**/google-chrome/**/Web Data",
     "**/Partitions/biorouter-embedded-browser/**/Cookies",
-    // The discovery records gptr Agent's attach step writes for a live R session
-    // (`tools::R_user_dir("gptr", "cache")/mcp-serve/serve-<pid>.json`, staged as
-    // `serve-*.tmp`). Each holds the bearer token of that session's gptr server, which runs
-    // R code in the person's open session; the extension reads the record itself, so no chat's
-    // shell ever needs it.
-    "**/gptr/mcp-serve/serve-*",
-    // OP-P0-03a (B3 idea 4): the Zotero MCP server's config, which holds the Zotero API key
-    // and a local write key with no expiry; Modal's token file (`token_id`, `token_secret`);
-    // and every Linux process's environment, where the background service's secret and the
+    // Every Linux process's environment, where the background service's secret and the
     // extensions' tokens live (what `ps e` prints, refused in `resolve`).
-    "**/.config/zotero-mcp/config.json",
-    "**/.modal.toml",
     "**/proc/**/environ",
 ];
 
@@ -264,14 +224,31 @@ pub const DEFAULT_SECRET_TEMPLATE_EXCEPTIONS: &[&str] = &[
     "!**/.env.*.example",
 ];
 
-/// Add the built-in floor, then its template exceptions, to a builder. Both
-/// guard constructors call this, so their floors cannot drift apart.
-fn add_builtin_floor(builder: &mut GitignoreBuilder) {
+/// Add the built-in floor, then its template exceptions, then every store glob
+/// of the declared set in force (`declared`), to a builder. Both guard
+/// constructors call this, so their floors cannot drift apart. A declared
+/// store comes after the exceptions, so a `.env` template inside a declared
+/// store folder stays refused, and before any `.biorouterignore`, so a
+/// project's or the global file's negation still reopens one file. Each is
+/// added as written and in lower case, the way every compiled entry is
+/// written, so it refuses every spelling of its name on a case-insensitive
+/// disk.
+fn add_builtin_floor(builder: &mut GitignoreBuilder, declared: &declared::Declared) {
     for pattern in DEFAULT_SECRET_PATTERNS
         .iter()
         .chain(DEFAULT_SECRET_TEMPLATE_EXCEPTIONS)
     {
         let _ = builder.add_line(None, pattern);
+    }
+    for glob in declared.store_globs() {
+        if DEFAULT_SECRET_PATTERNS.contains(&glob) {
+            continue;
+        }
+        let _ = builder.add_line(None, glob);
+        let lower = glob.to_lowercase();
+        if lower != glob {
+            let _ = builder.add_line(None, &lower);
+        }
     }
 }
 
@@ -325,6 +302,10 @@ pub struct SecretGuard {
     /// Biorouter's installed-extensions folders, whose app bundles a shell may not start
     /// ([`extension_roots`]).
     extension_roots: Arc<Vec<PathBuf>>,
+    /// The credential rows this guard was built from ([`declared::current`] when it was
+    /// built): their stores are in the matchers above, and the resolver reads their token
+    /// commands.
+    declared: Arc<declared::Declared>,
 }
 
 /// Biorouter's installed-extensions folders: `<config>/extensions` as this process resolves
@@ -394,15 +375,22 @@ impl SecretGuard {
         Self::build(cwd, &ignore_sources(cwd))
     }
 
+    /// The credential rows this guard applies: the compiled floor, the embedded rows, the last
+    /// good copy and what the daemon declared, as they stood when it was built.
+    pub(crate) fn declared(&self) -> &Arc<declared::Declared> {
+        &self.declared
+    }
+
     /// Load policy through the same retained directory used by a bounded operation.
     pub fn for_bounded_path(
         path: &biorouter_sandbox::bounded_fs::BoundedPath,
     ) -> std::io::Result<Self> {
         let cwd = path.root();
+        let declared = declared::current();
         let mut builder = GitignoreBuilder::new(cwd);
         let mut machine_builder = GitignoreBuilder::new(cwd);
-        add_builtin_floor(&mut builder);
-        add_builtin_floor(&mut machine_builder);
+        add_builtin_floor(&mut builder, &declared);
+        add_builtin_floor(&mut machine_builder, &declared);
         if let Ok(dirs) = crate::paths::platform_dirs() {
             let global = dirs.config.join(".biorouterignore");
             let _ = builder.add(&global);
@@ -428,6 +416,7 @@ impl SecretGuard {
             root: cwd.to_path_buf(),
             canonical_root: cwd.to_path_buf(),
             extension_roots: extension_roots(),
+            declared,
         })
     }
 
@@ -439,11 +428,17 @@ impl SecretGuard {
     /// hole. Keep the two in lockstep by never calling this with a hand-built
     /// list outside tests.
     fn build(cwd: &Path, sources: &[PathBuf]) -> Self {
+        Self::build_with(cwd, sources, declared::current())
+    }
+
+    /// [`Self::build`] from a given set of credential rows rather than the set in force, so a
+    /// test can build a guard that sees the floor alone, or only the embedded rows.
+    fn build_with(cwd: &Path, sources: &[PathBuf], declared: Arc<declared::Declared>) -> Self {
         let mut builder = GitignoreBuilder::new(cwd);
         let mut machine_builder = GitignoreBuilder::new(cwd);
 
-        add_builtin_floor(&mut builder);
-        add_builtin_floor(&mut machine_builder);
+        add_builtin_floor(&mut builder, &declared);
+        add_builtin_floor(&mut machine_builder, &declared);
 
         let project_local = cwd.join(".biorouterignore");
         for source in sources {
@@ -468,6 +463,7 @@ impl SecretGuard {
             root: cwd.to_path_buf(),
             canonical_root: std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()),
             extension_roots: extension_roots(),
+            declared,
         }
     }
 
@@ -535,22 +531,29 @@ impl SecretGuard {
     /// fingerprint, so the next call sees a mismatch and rebuilds. Stamping
     /// afterwards would cache new-content-under-new-fingerprint only by luck
     /// and could pin stale contents.
+    ///
+    /// The declared credential rows are part of the stamp the same way: the set
+    /// in force is taken before the build, and an entry built from an older
+    /// generation of it ([`declared::Declared::generation`]) is rebuilt, so a
+    /// row the daemon declares reaches the next tool call.
     pub fn cached_for_dir(cwd: &Path) -> Arc<Self> {
         let root = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         let sources = ignore_sources(&root);
         let fingerprint = fingerprint_sources(&sources);
+        let declared = declared::current();
+        let generation = declared.generation();
 
         if let Some(fp) = fingerprint.as_ref() {
             if let Ok(cache) = GUARD_CACHE.lock() {
                 if let Some(entry) = cache.get(&root) {
-                    if &entry.fingerprint == fp {
+                    if &entry.fingerprint == fp && entry.generation == generation {
                         return entry.guard.clone();
                     }
                 }
             }
         }
 
-        let guard = Arc::new(Self::build(&root, &sources));
+        let guard = Arc::new(Self::build_with(&root, &sources, declared));
 
         if let Some(fp) = fingerprint {
             if let Ok(mut cache) = GUARD_CACHE.lock() {
@@ -565,6 +568,7 @@ impl SecretGuard {
                     CacheEntry {
                         guard: guard.clone(),
                         fingerprint: fp,
+                        generation,
                     },
                 );
             }
@@ -1013,6 +1017,9 @@ pub struct DeniedAccess {
     pub resolved: Option<PathBuf>,
     reason: resolve::Reason,
     heredoc: Option<resolve::BodyReading>,
+    /// For a refused token command, the program the refusal names, as its row
+    /// names it; never the items that declared the row.
+    program: Option<String>,
 }
 
 impl DeniedAccess {
@@ -1022,6 +1029,7 @@ impl DeniedAccess {
             resolved: None,
             reason: resolve::Reason::Pattern,
             heredoc: None,
+            program: None,
         }
     }
 
@@ -1032,6 +1040,7 @@ impl DeniedAccess {
             resolved: None,
             reason: resolve::Reason::ReviewLink,
             heredoc: None,
+            program: None,
         }
     }
 
@@ -1099,18 +1108,21 @@ impl DeniedAccess {
                     self.shown
                 )
             }
-            resolve::Reason::AccountToken => format!(
-                "The command is blocked: {target} prints the token, keys or password of an \
-                 account the person signed in to with a command line tool (the Google Cloud, \
-                 AWS, Azure, GitHub or Box command line, Proton Mail Bridge's, or a Docker \
-                 credential helper), and what it prints would reach the model and the chat's \
-                 record. A word the guard cannot know (a variable it cannot see, or a command's \
-                 output, without quotes) counts as one that could make it do so. Use the tool's \
-                 own commands, which use the sign-in without showing it (`gcloud storage ls`, \
-                 `aws s3 ls`, `gh api`), and quote a variable that is only a value. If the task \
-                 needs the token itself, ask the person to provide it or to run the command \
-                 themselves."
-            ),
+            resolve::Reason::AccountToken => {
+                let program = match &self.program {
+                    Some(program) => format!(" (`{program}`)"),
+                    None => String::new(),
+                };
+                format!(
+                    "The command is blocked: {target} prints the sign-in token or keys of a \
+                     command line tool{program}, and what it prints would reach the model and \
+                     the chat's record. A word the guard cannot know (a variable it cannot see, \
+                     or a command's output, without quotes) counts as one that could make it do \
+                     so, so quote a variable that is only a value. Use the tool's own commands, \
+                     which use the sign-in without showing it. If the task needs the token \
+                     itself, ask the person to provide it or to run the command themselves."
+                )
+            }
             resolve::Reason::ReviewLink => format!(
                 "The call is blocked: it names a private reviewer or embargo link ({target}), a \
                  bearer secret that opens unpublished data to whoever holds it. Do not open, \
@@ -1175,6 +1187,7 @@ impl From<resolve::Finding> for DeniedAccess {
             resolved: finding.path,
             reason: finding.reason,
             heredoc: finding.heredoc,
+            program: finding.program,
         }
     }
 }
@@ -1279,6 +1292,8 @@ type Fingerprint = Vec<(PathBuf, Vec<u8>)>;
 struct CacheEntry {
     guard: Arc<SecretGuard>,
     fingerprint: Fingerprint,
+    /// The generation of the declared credential rows the guard was built from.
+    generation: u64,
 }
 
 static GUARD_CACHE: LazyLock<Mutex<HashMap<PathBuf, CacheEntry>>> =
@@ -7029,7 +7044,7 @@ mod brief1_declared_credentials_tests {
             ["hima", "laya"],
             ["x", "url"],
             [".bo", "x/"],
-            ["zotero", "-mcp"],
+            ["zot", "ero-mcp"],
             ["mcp", "-serve"],
             [".mo", "dal"],
         ]

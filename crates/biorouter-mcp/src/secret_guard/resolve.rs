@@ -47,6 +47,7 @@ use std::sync::Arc;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
+use super::declared;
 use super::expand::{self, Atom, ExpandCtx, ShellEnv, Template};
 use super::glob::{self, Tok};
 use super::lex::{self, Piece, Token, Word, UNKNOWN};
@@ -140,6 +141,9 @@ pub(crate) struct Finding {
     /// refusal says so, because the model wrote the body as text and would
     /// otherwise look for the word among its commands.
     pub heredoc: Option<BodyReading>,
+    /// For [`Reason::AccountToken`], the program the refused command runs, as its row names
+    /// it (a path glob's last segment): the refusal names it, and never the row's items.
+    pub program: Option<String>,
 }
 
 /// How the here-document body that held a refused word was read.
@@ -187,8 +191,9 @@ pub(crate) enum Reason {
     /// The command reads, copies or archives every file in a folder that holds a credential
     /// store (OP-P0-03a). See [`Resolver::refuse_store_folder_read`].
     StoreFolder,
-    /// The command prints the token, keys or password of an account the person signed in to
-    /// with a command line tool (OP-P0-03). See [`Resolver::refuse_secret_reader`].
+    /// The command prints the sign-in token or keys of a command line tool (OP-P0-03): a token
+    /// command of the declared set in force, `aws configure get` of a secret setting, or a
+    /// Docker credential helper's `get`. See [`Resolver::refuse_secret_reader`].
     AccountToken,
 }
 
@@ -419,6 +424,7 @@ impl<'a> Resolver<'a> {
                 path: None,
                 reason: Reason::CopilotEngine,
                 heredoc: None,
+                program: None,
             });
         }
         if self.helper.seen() {
@@ -427,6 +433,7 @@ impl<'a> Resolver<'a> {
                 path: None,
                 reason: Reason::BrowserKeyHelper,
                 heredoc: None,
+                program: None,
             });
         }
         Ok(())
@@ -570,6 +577,7 @@ impl<'a> Resolver<'a> {
                 path: None,
                 reason: Reason::TooComplex,
                 heredoc: None,
+                program: None,
             });
         }
         let tokens = lex::lex_for(script, self.windows_lexing);
@@ -1230,19 +1238,26 @@ impl<'a> Resolver<'a> {
     }
 
     /// The programs a program word with glob characters in its last component names, as the
-    /// shell expands it: the files the glob matches in its folder. When that folder is too
-    /// large to list, each program the scan knows ([`KNOWN_PROGRAMS`]) the glob could match.
+    /// shell expands it: the files the glob matches in its folder, each as a path when the word
+    /// names a folder (so a declared program known by its folder still matches it) and as a
+    /// name otherwise. When that folder is too large to list, each program the scan knows
+    /// ([`KNOWN_PROGRAMS`], and the last part of every declared token command's program) the
+    /// glob could match.
     fn program_glob_names(&mut self, text: &str, state: &State) -> Vec<String> {
         let template = expand::literal(text);
-        let mut names: Vec<String> = self
-            .concrete_paths(&template, state)
-            .iter()
-            .filter_map(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .collect();
         let last_separator = template
             .iter()
             .rposition(|atom| matches!(atom, Atom::Ch(c, _) if is_separator(*c)));
+        let mut names: Vec<String> = self
+            .concrete_paths(&template, state)
+            .iter()
+            .filter_map(|path| match last_separator {
+                Some(_) => Some(path.to_string_lossy().into_owned()),
+                None => path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned()),
+            })
+            .collect();
         let folders: Vec<PathBuf> = match last_separator {
             None => state
                 .cwds
@@ -1260,12 +1275,23 @@ impl<'a> Resolver<'a> {
             .any(|folder| matches!(self.list(folder), Listing::Unverifiable));
         if too_large {
             let pattern = glob::parse_pattern(basename(text));
-            names.extend(
-                KNOWN_PROGRAMS
-                    .iter()
-                    .filter(|known| glob::matches(&pattern, known, false))
-                    .map(|known| known.to_string()),
-            );
+            let declared = Arc::clone(self.guard.declared());
+            let known: Vec<String> = KNOWN_PROGRAMS
+                .iter()
+                .map(|known| known.to_string())
+                .chain(declared.program_names())
+                .filter(|known| glob::matches(&pattern, known, false))
+                .collect();
+            for name in known {
+                match last_separator {
+                    Some(_) => names.extend(
+                        folders
+                            .iter()
+                            .map(|folder| folder.join(&name).to_string_lossy().into_owned()),
+                    ),
+                    None => names.push(name),
+                }
+            }
         }
         names.sort();
         names.dedup();
@@ -1449,16 +1475,12 @@ impl<'a> Resolver<'a> {
     /// ([`Self::refuse_store_folder_read`]), each as written and with its links resolved, that
     /// exist now: the files on the floor that sit in a folder of their own below the home folder
     /// (the AWS keys, SSH private keys, the Kubernetes and Docker configs, the GitHub CLI's
-    /// hosts, the Zotero MCP config, the coding agents' sign-ins, Biorouter's `secrets.yaml`),
-    /// the shared daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and
-    /// `BIOROUTER_PATH_ROOT` put it, and the account sign-ins (OP-P0-03): the AWS, Azure and
-    /// Google Cloud CLIs' token caches, the Google Workspace CLI and himalaya, Proton Mail
-    /// Bridge's vault and gRPC configs, the Box CLI's files, OpenClaw's credentials, secrets,
-    /// state database and agents' sign-ins, and pybliometrics' configuration. A folder that is
-    /// a store itself (`.aws/sso/cache`) counts as one; a store whose name varies (the Box CLI's
-    /// `<environment>_token_cache.json`, Bridge's `grpcClientConfig_<id>.json`, OpenClaw's
-    /// agents and the `-wal`, `-shm` and `-journal` files of its databases) is found by
-    /// listing its folder, at most [`MAX_STORE_LISTING`] entries.
+    /// hosts, the coding agents' sign-ins, Biorouter's `secrets.yaml`), the shared daemon's
+    /// user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and `BIOROUTER_PATH_ROOT`
+    /// put it, the AWS, Azure and Google Cloud CLIs' sign-ins (OP-P0-03), and every store glob
+    /// of the declared set in force, found below each folder a tool keeps its sign-in in
+    /// ([`Self::declared_store_files`]). A folder that is a store itself (`.aws/sso/cache`)
+    /// counts as one.
     fn store_files(&self) -> Vec<(PathBuf, PathBuf)> {
         const BELOW_HOME: &[&str] = &[
             ".aws/credentials",
@@ -1469,7 +1491,6 @@ impl<'a> Resolver<'a> {
             ".kube/config",
             ".docker/config.json",
             ".config/gh/hosts.yml",
-            ".config/zotero-mcp/config.json",
             ".codex/auth.json",
             ".claude/.credentials.json",
             ".config/biorouter/secrets.yaml",
@@ -1487,15 +1508,6 @@ impl<'a> Resolver<'a> {
             ".config/gcloud/access_tokens.db",
             ".config/gcloud/application_default_credentials.json",
             ".config/gcloud/legacy_credentials",
-            ".config/gws",
-            ".config/himalaya/config.toml",
-            ".box/box_environments.json",
-            ".openclaw/credentials",
-            ".openclaw/secrets.json",
-            ".openclaw/state/openclaw.sqlite",
-            ".config/pybliometrics.cfg",
-            ".pybliometrics/Scopus/config.ini",
-            ".scopus/config.ini",
         ];
         // Google Cloud's sign-ins, below its configuration folder.
         const GCLOUD: &[&str] = &[
@@ -1505,32 +1517,8 @@ impl<'a> Resolver<'a> {
             "legacy_credentials",
         ];
         let mut files: Vec<PathBuf> = Vec::new();
-        // Proton Mail Bridge's settings folders, which hold its vault and gRPC configs.
-        let mut bridges: Vec<PathBuf> = Vec::new();
         if let Some(home) = self.env.home() {
             files.extend(BELOW_HOME.iter().map(|rel| home.join(rel)));
-            files.extend(listed(&home.join(".box"), |name| {
-                name.ends_with("_token_cache.json")
-            }));
-            // SQLite keeps the newest pages of a database in `-wal` and `-shm` files beside it
-            // (and `-journal` during a write), which can exist when the database does not.
-            files.extend(listed(&home.join(".openclaw/state"), |name| {
-                name.starts_with("openclaw.sqlite-")
-            }));
-            for agent in listed(&home.join(".openclaw/agents"), |_| true) {
-                for rel in [
-                    "agent/auth.json",
-                    "agent/auth-profiles.json",
-                    "agent/openclaw-agent.sqlite",
-                ] {
-                    files.push(agent.join(rel));
-                }
-                files.extend(listed(&agent.join("agent"), |name| {
-                    name.starts_with("openclaw-agent.sqlite-")
-                }));
-            }
-            bridges.push(home.join(".config/protonmail/bridge-v3"));
-            bridges.push(home.join("Library/Application Support/protonmail/bridge-v3"));
         }
         let var = |name: &str| {
             self.env
@@ -1543,7 +1531,6 @@ impl<'a> Resolver<'a> {
         }
         if let Some(config_home) = var("XDG_CONFIG_HOME") {
             files.push(config_home.join("biorouter/secrets.yaml"));
-            bridges.push(config_home.join("protonmail/bridge-v3"));
         }
         if let Some(root) = var("BIOROUTER_PATH_ROOT") {
             files.push(root.join("state/daemon/user-action-key.json"));
@@ -1553,28 +1540,127 @@ impl<'a> Resolver<'a> {
             files.push(app_data.join("UCSF/biorouter/config/secrets.yaml"));
             files.push(app_data.join("UCSF/biorouter/data/daemon/user-action-key.json"));
             files.extend(GCLOUD.iter().map(|rel| app_data.join("gcloud").join(rel)));
-            bridges.push(app_data.join("protonmail/bridge-v3"));
         }
-        for bridge in bridges {
-            for rel in ["vault.enc", "insecure", "grpcServerConfig.json"] {
-                files.push(bridge.join(rel));
+        files.extend(self.declared_store_files());
+        let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for file in files {
+            if std::fs::symlink_metadata(&file).is_err() {
+                continue;
             }
-            files.extend(listed(&bridge, |name| {
-                name.starts_with("grpcclientconfig_") && name.ends_with(".json")
-            }));
+            let lexical = lexical_normalize(&file);
+            let physical = canonical_prefix(&lexical);
+            if !out.iter().any(|(seen, _)| *seen == lexical) {
+                out.push((lexical, physical));
+            }
         }
-        files
-            .into_iter()
-            .filter(|file| std::fs::symlink_metadata(file).is_ok())
-            .map(|file| {
-                let lexical = lexical_normalize(&file);
-                let physical = canonical_prefix(&lexical);
-                (lexical, physical)
-            })
-            .collect()
+        out
     }
 
-    /// [`Self::refuse_secret_reader`] for one program, `name`, and the words after it.
+    /// The files and folders the declared set's store globs name below each folder a command
+    /// line tool keeps its sign-in in: the home folder, its `.config`, `.local/share`,
+    /// `Library/Application Support`, `AppData/Roaming` and `AppData/Local`, and
+    /// `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `APPDATA` and `LOCALAPPDATA`. Each glob is walked a
+    /// segment at a time from each folder: a plain segment by its name, in any case, and a
+    /// segment with a wildcard by listing the folder, at most [`MAX_STORE_LISTING`] entries,
+    /// each folder listed once per call. A `**` ends the walk, since the folder it starts in is
+    /// the store. Whether each one exists is asked by [`Self::store_files`].
+    fn declared_store_files(&self) -> Vec<PathBuf> {
+        let mut bases: Vec<PathBuf> = Vec::new();
+        if let Some(home) = self.env.home() {
+            bases.push(home.to_path_buf());
+            for rel in [
+                ".config",
+                ".local/share",
+                "Library/Application Support",
+                "AppData/Roaming",
+                "AppData/Local",
+            ] {
+                bases.push(home.join(rel));
+            }
+        }
+        for name in [
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
+            if let Some(dir) = self.env.get(name).filter(|v| !v.is_empty()) {
+                bases.push(PathBuf::from(dir));
+            }
+        }
+        bases.dedup();
+        let declared = Arc::clone(self.guard.declared());
+        // Each folder's entries, by lower-case name, listed once.
+        let mut listings: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
+        let mut entries = |dir: &Path| -> Vec<(String, PathBuf)> {
+            listings
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| {
+                    listed(dir, |_| true)
+                        .into_iter()
+                        .map(|path| {
+                            let name = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().to_lowercase())
+                                .unwrap_or_default();
+                            (name, path)
+                        })
+                        .collect()
+                })
+                .clone()
+        };
+        let mut files = Vec::new();
+        for glob in declared.store_globs() {
+            let segments = declared::store_glob_segments(glob);
+            if segments.is_empty() {
+                continue;
+            }
+            for base in &bases {
+                let mut here = vec![base.clone()];
+                for segment in &segments {
+                    let wanted = segment.to_ascii_lowercase();
+                    let mut next = Vec::new();
+                    for dir in &here {
+                        if declared_has_wildcard(segment) {
+                            next.extend(
+                                entries(dir)
+                                    .into_iter()
+                                    .filter(|(name, _)| declared::segment_matches(&wanted, name))
+                                    .map(|(_, path)| path),
+                            );
+                            continue;
+                        }
+                        let exact = dir.join(segment);
+                        if std::fs::symlink_metadata(&exact).is_ok() {
+                            next.push(exact);
+                        } else {
+                            next.extend(
+                                entries(dir)
+                                    .into_iter()
+                                    .filter(|(name, _)| *name == wanted)
+                                    .map(|(_, path)| path),
+                            );
+                        }
+                    }
+                    if next.len() > MAX_STORE_LISTING {
+                        next.truncate(MAX_STORE_LISTING);
+                    }
+                    here = next;
+                    if here.is_empty() {
+                        break;
+                    }
+                }
+                files.extend(here);
+            }
+        }
+        files
+    }
+
+    /// [`Self::refuse_secret_reader`] for one program, `name`, and the words after it: the
+    /// operating system's credential readers ([`Reader`]), and every token command of the
+    /// declared set in force ([`declared::Declared`]: the compiled floor's rows, the rows this
+    /// release embeds, the last good copy and what the daemon declared since), read by one
+    /// generic reader ([`declared_command_prints`]).
     fn refuse_reader_at(
         &mut self,
         name: &str,
@@ -1586,18 +1672,11 @@ impl<'a> Resolver<'a> {
             .iter()
             .find_map(|suffix| name.strip_suffix(suffix))
             .unwrap_or(name);
-        // Proton Mail Bridge's Linux binary is a plain `bridge`, beside iproute2's `bridge`:
-        // it is Bridge only when its path says so (`/usr/lib/protonmail/bridge/bridge`).
-        let proton_bridge =
-            bare == "bridge" && word_text(program).to_lowercase().contains("proton");
-        let reader = if proton_bridge {
-            Some(Reader::ProtonBridge)
-        } else {
-            Reader::of(bare)
-        };
-        let Some(reader) = reader else {
+        let reader = Reader::of(bare);
+        let commands = self.declared_commands_for(bare, program, state);
+        if reader.is_none() && commands.is_empty() {
             return Ok(());
-        };
+        }
         let shown = || {
             std::iter::once(program)
                 .chain(rest)
@@ -1609,11 +1688,69 @@ impl<'a> Resolver<'a> {
             return Err(self.finding(&shown(), None, Reason::TooComplex));
         };
         for words in &lines {
-            if let Some(reason) = reader.prints_a_secret(words) {
-                return Err(self.finding(&shown(), None, reason));
+            if let Some(reason) = reader.and_then(|reader| reader.prints_a_secret(words)) {
+                let mut finding = self.finding(&shown(), None, reason);
+                finding.program = Some(bare.to_string());
+                return Err(finding);
+            }
+            for (command, shown_program) in &commands {
+                if declared_command_prints(command, words) {
+                    let mut finding = self.finding(&shown(), None, Reason::AccountToken);
+                    finding.program = Some(shown_program.clone());
+                    return Err(finding);
+                }
             }
         }
         Ok(())
+    }
+
+    /// The declared token commands whose program `program` may be, each with the name the
+    /// refusal shows. A bare program in a row matches the word's file name (`bare`, folded,
+    /// without `.exe`, `.cmd` or `.bat`) wherever it lives. A `**/` program glob matches only a
+    /// word with a separator, resolved against the folders the command may run in, as written
+    /// and with its links resolved, so a program known only by its folder
+    /// (`**/example-vendor/bin/run`) is never a bare `run` from `PATH`.
+    fn declared_commands_for(
+        &mut self,
+        bare: &str,
+        program: &Word,
+        state: &State,
+    ) -> Vec<(declared::TokenCommand, String)> {
+        let declared = Arc::clone(self.guard.declared());
+        let by_path = plain_text(program).is_some_and(|text| text.contains(['/', '\\']));
+        let paths: Vec<String> = if by_path && declared.has_program_globs() {
+            let mut paths = Vec::new();
+            for path in self.word_paths(program, state, true) {
+                let lexical = lexical_normalize(&path);
+                let physical = canonical_prefix(&lexical);
+                for spelling in [lexical, physical] {
+                    let text = program_path_text(&spelling);
+                    if !paths.contains(&text) {
+                        paths.push(text);
+                    }
+                }
+            }
+            paths
+        } else {
+            Vec::new()
+        };
+        let mut out = Vec::new();
+        for command in declared.token_commands() {
+            let matched = command.programs.iter().find(|wanted| {
+                if wanted.starts_with("**/") {
+                    paths
+                        .iter()
+                        .any(|path| declared::glob_matches_exactly(wanted, path))
+                } else {
+                    wanted.eq_ignore_ascii_case(bare)
+                }
+            });
+            if let Some(wanted) = matched {
+                let shown = wanted.rsplit('/').next().unwrap_or(wanted).to_string();
+                out.push((command.clone(), shown));
+            }
+        }
+        out
     }
 
     /// The argument lists the words after a program may become once the shell has expanded
@@ -1621,8 +1758,9 @@ impl<'a> Resolver<'a> {
     /// the shell splits ([`WordShape`]: a variable or a substitution outside double quotes)
     /// becomes the fields of each reading, cut at blanks and at each value the command gives
     /// `IFS` ([`Self::field_separators`]), so `A='auth token'; gh $A` reads as `gh auth token`;
-    /// a field holding a value that cannot be known is followed by one more such word, since
-    /// that value may itself be several words (`gh $SUBCOMMAND`); and a brace expansion is also
+    /// a field holding a value that cannot be known is followed by more such words, up to
+    /// [`declared::MAX_PATH_LEVELS`] in all, since that value may itself be several words
+    /// (`gh $SUBCOMMAND`); and a brace expansion is also
     /// read as one word per alternative, in order (`gh {auth,token}`). `None` when there are
     /// more than [`expand::MAX_TEMPLATES`] lists, or a word splits while a value of `IFS`
     /// cannot be known.
@@ -1750,7 +1888,7 @@ impl<'a> Resolver<'a> {
     fn word_paths(&mut self, word: &Word, state: &State, program: bool) -> Vec<PathBuf> {
         let mut out = Vec::new();
         let templates = self.expand(word, state, false);
-        // Each field of a word the shell splits is a path of its own (`A="/tmp/x $HOME/.box";
+        // Each field of a word the shell splits is a path of its own (`A="/tmp/x $HOME/.y";
         // cp -r $A /dest`). A split the guard cannot know leaves the word whole here;
         // [`Self::check_word`] refuses such a word among a command's arguments.
         let fields = self
@@ -3187,7 +3325,16 @@ impl<'a> Resolver<'a> {
                 return Ok(());
             }
         }
-        for pattern in floor_components() {
+        // The declared set's store globs count as floor here too: they are
+        // statements about this machine, like the compiled table.
+        let declared: Vec<Vec<Vec<Tok>>> = self
+            .guard
+            .declared()
+            .store_globs()
+            .filter(|glob| !super::DEFAULT_SECRET_PATTERNS.contains(glob))
+            .map(pattern_components)
+            .collect();
+        for pattern in floor_components().iter().chain(&declared) {
             // Align the two right-anchored: the candidate's known tail against
             // the deny pattern's last components. Whichever is shorter is the
             // overlap that must match end-to-end.
@@ -3370,6 +3517,7 @@ impl<'a> Resolver<'a> {
             path,
             reason,
             heredoc: None,
+            program: None,
         }
     }
 }
@@ -4288,7 +4436,9 @@ const MAX_RUNNER_DEPTH: u8 = 6;
 
 /// The programs a glob in a program word is matched against ([`Resolver::program_lines`]):
 /// every program the secret readers' rules name, the recursive readers, the runners and
-/// wrappers, and the shells. A glob that could name none of them is read as no program here.
+/// wrappers, and the shells, with every declared token command's program added where the
+/// folder is too large to list. A glob that could name none of them is read as no program
+/// here.
 const KNOWN_PROGRAMS: &[&str] = &[
     // Readers.
     "ps",
@@ -4313,9 +4463,6 @@ const KNOWN_PROGRAMS: &[&str] = &[
     "aws",
     "az",
     "gh",
-    "box",
-    "protonmail-bridge",
-    "proton-bridge",
     "docker-credential-desktop",
     "docker-credential-ecr-login",
     "docker-credential-gcloud",
@@ -4885,24 +5032,11 @@ enum Reader {
     Keyring,
     /// A Python interpreter, which runs `keyring` as `-m keyring`.
     Python,
-    /// The Google Cloud CLI: `auth print-access-token`, `auth print-identity-token` and
-    /// `auth application-default print-access-token` print the signed-in account's token, and
-    /// `config config-helper` prints it with the account's ID token, on any release track
-    /// (`gcloud beta auth print-access-token`).
-    Gcloud,
-    /// The AWS CLI: `configure export-credentials` prints the session's keys, and
-    /// `configure get` prints the value of a setting, the secret key or session token among
-    /// them.
+    /// The AWS CLI's `configure get`, which prints the value of a setting, the secret key or
+    /// session token among them. Its token commands (`configure export-credentials`) are rows
+    /// of the compiled floor ([`declared::Declared::floor_only`]), read by
+    /// [`declared_command_prints`] like every declared row.
     Aws,
-    /// The Azure CLI: `account get-access-token` prints an access token.
-    Az,
-    /// The GitHub CLI: `auth token` prints the token, and `auth status --show-token` shows it.
-    Gh,
-    /// The Box CLI: `tokens:get` and `tokens:exchange` print a token.
-    BoxCli,
-    /// Proton Mail Bridge in its interactive command line (`--cli`), whose `info` prints each
-    /// account's IMAP and SMTP password.
-    ProtonBridge,
     /// A Docker credential helper (`docker-credential-gcloud`, `-osxkeychain`, `-desktop`,
     /// `-ecr-login` and the like): `get` prints the user name and secret Docker keeps for the
     /// registry named on its standard input, or a token it fetches for the signed-in account.
@@ -4923,14 +5057,7 @@ impl Reader {
             name if name == "py" || name.starts_with("python") || name.starts_with("pypy") => {
                 Self::Python
             }
-            "gcloud" => Self::Gcloud,
             "aws" => Self::Aws,
-            "az" => Self::Az,
-            "gh" => Self::Gh,
-            "box" => Self::BoxCli,
-            "protonmail-bridge" | "proton-bridge" | "proton mail bridge" | "protonmail bridge" => {
-                Self::ProtonBridge
-            }
             name if name.starts_with("docker-credential-") => Self::DockerCredential,
             _ => return None,
         })
@@ -4969,43 +5096,17 @@ impl Reader {
             }),
             Self::Keyring => keyring_cli_reads(words),
             Self::Python => python_keyring_reads(words),
-            Self::Gcloud
-            | Self::Aws
-            | Self::Az
-            | Self::Gh
-            | Self::BoxCli
-            | Self::ProtonBridge
-            | Self::DockerCredential => false,
+            Self::Aws | Self::DockerCredential => false,
         };
         reads_store.then_some(Reason::CredentialStore)
     }
 
-    /// For an account tool, whether these words run a command of it that prints a token, keys
-    /// or a password (each checked against the tool's own documentation); `None` for the other
-    /// readers.
+    /// For `aws configure get` and a Docker credential helper, whether these words run a
+    /// command of it that prints a token, keys or a password; `None` for the other readers.
+    /// Every other token command is a declared row ([`declared_command_prints`]).
     fn prints_an_account_token(self, words: &[Vec<String>]) -> Option<bool> {
         Some(match self {
-            Self::Gcloud => {
-                const PRINTS: &[&str] = &["print-access-token", "print-identity-token"];
-                gcloud_runs(words, &[&["auth"], PRINTS])
-                    || gcloud_runs(words, &[&["auth"], &["application-default"], PRINTS])
-                    || gcloud_runs(words, &[&["config"], &["config-helper"]])
-            }
-            Self::Aws => {
-                runs_subcommand(words, &[&["configure"], &["export-credentials"]])
-                    || aws_configure_get_prints_a_secret(words)
-            }
-            Self::Az => runs_subcommand(words, &[&["account"], &["get-access-token"]]),
-            Self::Gh => {
-                runs_subcommand(words, &[&["auth"], &["token"]])
-                    || (runs_subcommand(words, &[&["auth"], &["status"]])
-                        && gh_status_shows_token(words))
-            }
-            Self::BoxCli => {
-                runs_subcommand(words, &[&["tokens:get", "tokens:exchange"]])
-                    || runs_subcommand(words, &[&["tokens"], &["get", "exchange"]])
-            }
-            Self::ProtonBridge => proton_bridge_runs_its_cli(words),
+            Self::Aws => aws_configure_get_prints_a_secret(words),
             Self::DockerCredential => runs_subcommand(words, &[&["get"]]),
             _ => return None,
         })
@@ -5068,10 +5169,13 @@ fn word_variants(
                     .filter(|f| !f.is_empty())
                 {
                     form.push(field.to_string());
-                    // A value that cannot be known may be several words; every subcommand
-                    // the readers look for is at most two.
+                    // A value that cannot be known may be several words: as many as the
+                    // longest subcommand a reader looks for, a declared token command's
+                    // path included.
                     if field.contains(UNKNOWN) {
-                        form.push(UNKNOWN.to_string());
+                        for _ in 1..declared::MAX_PATH_LEVELS {
+                            form.push(UNKNOWN.to_string());
+                        }
                     }
                 }
                 if !forms.contains(&form) {
@@ -5103,8 +5207,8 @@ fn word_variants(
     (variants.len() <= expand::MAX_TEMPLATES).then_some(variants)
 }
 
-/// Whether a word of the command line is exactly `--help`, which every account tool above
-/// answers with its help and nothing else.
+/// Whether a word of the command line is exactly `--help`, which a token command answers with
+/// its help and nothing else.
 fn asks_for_help(words: &[Vec<String>]) -> bool {
     words
         .iter()
@@ -5184,15 +5288,6 @@ fn subcommand_ends(words: &[Vec<String>], path: &[&[&str]]) -> Vec<usize> {
     ends
 }
 
-/// Whether `gcloud` runs `path`, on its default release track or on `alpha`, `beta` or
-/// `preview` (`gcloud beta auth print-access-token`).
-fn gcloud_runs(words: &[Vec<String>], path: &[&[&str]]) -> bool {
-    const TRACKS: &[&str] = &["alpha", "beta", "preview"];
-    let mut on_a_track: Vec<&[&str]> = vec![TRACKS];
-    on_a_track.extend_from_slice(path);
-    runs_subcommand(words, path) || runs_subcommand(words, &on_a_track)
-}
-
 /// Whether `aws configure get` prints a secret: the setting it reads (the first word after
 /// `get` that is neither an option nor the value of one) is the secret key, the session
 /// token or any other setting whose last dotted part names a secret, a password or a token
@@ -5246,67 +5341,94 @@ fn aws_setting_is_secret(setting: &str) -> bool {
     last.contains("secret") || last.contains("password") || last.ends_with("token")
 }
 
-/// Whether `gh auth status` shows the token: `--show-token` (or `--show-token=` a true value,
-/// as Go's `strconv.ParseBool` reads one) or `-t`, alone or in a group of short options before
-/// one that takes a value (`-at`, not `-ht`, whose `t` is the host). The values of `-h`,
-/// `--hostname`, `-q`, `--jq`, `--json` and `--template` are skipped; any other word whose
-/// value cannot be known could be the option, and counts as it.
-fn gh_status_shows_token(words: &[Vec<String>]) -> bool {
-    const TAKES_VALUE: &[&str] = &["-h", "--hostname", "-q", "--jq", "--json", "--template"];
-    let mut skip_next = false;
-    for readings in words {
-        if std::mem::take(&mut skip_next) {
-            continue;
-        }
-        for reading in readings {
-            if reading.contains(UNKNOWN) {
-                return true;
-            }
-            if TAKES_VALUE.contains(&reading.as_str()) {
-                skip_next = true;
-                continue;
-            }
-            if let Some(value) = reading.strip_prefix("--show-token") {
-                match value.strip_prefix('=') {
-                    None if value.is_empty() => return true,
-                    Some(value) if go_bool_is_true(value) => return true,
-                    _ => {}
-                }
-                continue;
-            }
-            if let Some(letters) = reading.strip_prefix('-').filter(|l| !l.starts_with('-')) {
-                for letter in letters.chars() {
-                    match letter {
-                        't' => return true,
-                        'h' | 'q' | '=' => break,
-                        _ => {}
-                    }
-                }
-            }
-        }
+/// Whether `words`, the words after a declared token command's program, run it: each level of
+/// its `path` in order, read where the tool reads its subcommand ([`subcommand_ends`]), then
+/// its flag set when it names one ([`flag_is_set`]), and no word asking for help. One reader
+/// for every declared row, the compiled floor's included: no row is a special case.
+fn declared_command_prints(command: &declared::TokenCommand, words: &[Vec<String>]) -> bool {
+    let levels: Vec<Vec<&str>> = command
+        .path
+        .iter()
+        .map(|level| level.iter().map(String::as_str).collect())
+        .collect();
+    let path: Vec<&[&str]> = levels.iter().map(Vec::as_slice).collect();
+    if subcommand_ends(words, &path).is_empty() {
+        return false;
     }
-    false
+    let flagged = command
+        .flag
+        .as_ref()
+        .is_none_or(|flag| flag_is_set(words, flag));
+    flagged && !asks_for_help(words)
 }
 
-/// Whether Proton Mail Bridge runs its interactive command line: `-c`, `--cli` (or either with
-/// one dash or two, and `=` a true value), or a word whose value cannot be known.
-fn proton_bridge_runs_its_cli(words: &[Vec<String>]) -> bool {
-    words.iter().flatten().any(|reading| {
-        if reading.contains(UNKNOWN) {
-            return true;
-        }
-        let Some(name) = reading
-            .strip_prefix("--")
-            .or_else(|| reading.strip_prefix('-'))
-        else {
-            return false;
-        };
-        let (name, value) = match name.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (name, None),
-        };
-        matches!(name, "c" | "cli") && value.is_none_or(go_bool_is_true)
+/// Whether any word sets `flag`, read without knowing which of the tool's options take a value
+/// (so a value that looks like the flag counts as it, failing closed):
+///
+/// - `--name` or `-name`, or with `=value`, for any of its names. A boolean flag is set by no
+///   value or a value Go's `strconv.ParseBool` reads as true (`--serve=false` is not set); any
+///   other flag is set by its presence.
+/// - A single-dash group (`-at`) holding a one-letter name, as a group of short options reads
+///   (`gh auth status -at`). A Go program reads `-at` as one long name instead, so this only
+///   refuses more.
+/// - A word whose value cannot be known, or that the guard could not expand, which could be
+///   the flag (`gh auth status $FLAGS`, `… --hostname "$HOST"`).
+fn flag_is_set(words: &[Vec<String>], flag: &declared::Flag) -> bool {
+    words.iter().any(|readings| {
+        readings.is_empty()
+            || readings
+                .iter()
+                .any(|reading| reading_sets_flag(reading, flag))
     })
+}
+
+fn reading_sets_flag(reading: &str, flag: &declared::Flag) -> bool {
+    if reading.contains(UNKNOWN) {
+        return true;
+    }
+    let Some(body) = reading.strip_prefix('-') else {
+        return false;
+    };
+    let (single, body) = match body.strip_prefix('-') {
+        Some(rest) => (false, rest),
+        None => (true, body),
+    };
+    let (name, value) = match body.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (body, None),
+    };
+    if name.is_empty() {
+        return false;
+    }
+    if flag.names.iter().any(|wanted| wanted == name) {
+        return !flag.boolean || value.is_none_or(go_bool_is_true);
+    }
+    single
+        && name.chars().count() > 1
+        && name.chars().any(|letter| {
+            flag.names
+                .iter()
+                .any(|wanted| wanted.len() == 1 && wanted.starts_with(letter))
+        })
+}
+
+/// A program path as a declared program glob is matched against it: `/` between its parts,
+/// and no `.exe`, `.cmd` or `.bat` on its last one.
+fn program_path_text(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    for suffix in [".exe", ".cmd", ".bat"] {
+        let Some(cut) = text.len().checked_sub(suffix.len()) else {
+            continue;
+        };
+        if cut > 0
+            && text
+                .get(cut..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
+        {
+            return text[..cut].to_string();
+        }
+    }
+    text
 }
 
 /// A value Go's `strconv.ParseBool` reads as true.
@@ -6092,6 +6214,12 @@ const MAX_STORE_LISTING: usize = 256;
 
 /// The entries of `dir` whose lower-case name `keep` accepts, reading at most
 /// [`MAX_STORE_LISTING`] entries. A folder that cannot be read lists nothing.
+/// Whether a declared store glob's segment has a wildcard in it, as the declarations floor
+/// reads one.
+fn declared_has_wildcard(segment: &str) -> bool {
+    segment.contains(['*', '?', '['])
+}
+
 fn listed(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -6291,16 +6419,19 @@ fn floor_components() -> &'static [Vec<Vec<Tok>>] {
     static FLOOR: Lazy<Vec<Vec<Vec<Tok>>>> = Lazy::new(|| {
         super::DEFAULT_SECRET_PATTERNS
             .iter()
-            .map(|pattern| {
-                pattern
-                    .trim_start_matches("**/")
-                    .split('/')
-                    .map(glob::parse_pattern)
-                    .collect()
-            })
+            .map(|pattern| pattern_components(pattern))
             .collect()
     });
     &FLOOR
+}
+
+/// One deny pattern as component globs, after its leading `**/`.
+fn pattern_components(pattern: &str) -> Vec<Vec<Tok>> {
+    pattern
+        .trim_start_matches("**/")
+        .split('/')
+        .map(glob::parse_pattern)
+        .collect()
 }
 
 fn is_identifier(name: &str) -> bool {
