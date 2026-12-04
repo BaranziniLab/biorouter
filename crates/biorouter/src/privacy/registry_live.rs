@@ -37,7 +37,7 @@ pub(crate) fn raise_private_extensions(
         changed |= raise_one(&mut authority.extensions, extension_name, affiliation);
     }
     if changed {
-        persist(&authority)?;
+        persist(&mut authority)?;
     }
     Ok(())
 }
@@ -118,14 +118,42 @@ fn load_from_disk() -> Result<PrivateAuthority, String> {
     serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
-fn persist(authority: &PrivateAuthority) -> Result<(), String> {
-    let path = authority_path();
+fn persist(authority: &mut PrivateAuthority) -> Result<(), String> {
+    persist_at(&authority_path(), authority)
+}
+
+/// Write the authority to `path`, merged over what the file holds now.
+///
+/// A daemon loads the file once, and another process (a second daemon, the
+/// terminal) may raise an entry after that. Replacing the file with this
+/// process's memory dropped that raise. The merge is [`raise_one`], so it only
+/// raises, and this process adopts the merged answer, which can only be
+/// stricter than what it held. A file that does not parse holds nothing to
+/// keep.
+///
+/// Two processes merging at the same moment can each still miss the other's
+/// raise until a later write. The write stays atomic, and a marketplace load
+/// makes every raise of the rows it read again.
+fn persist_at(path: &Path, authority: &mut PrivateAuthority) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "private authority path has no parent".to_owned())?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let bytes = serde_json::to_vec(authority).map_err(|error| error.to_string())?;
-    atomic_write(&path, &bytes)
+    let mut merged = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<PrivateAuthority>(&bytes).ok())
+        .unwrap_or_default();
+    for (identity, affiliation) in &authority.extensions {
+        raise_one(
+            &mut merged.extensions,
+            identity.clone(),
+            affiliation.clone(),
+        );
+    }
+    let bytes = serde_json::to_vec(&merged).map_err(|error| error.to_string())?;
+    atomic_write(path, &bytes)?;
+    *authority = merged;
+    Ok(())
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
