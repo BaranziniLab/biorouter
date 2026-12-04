@@ -98,6 +98,14 @@ fn mcp_config_dir_matches_the_authoritative_resolver() {
                 "biorouter-mcp::paths::config_dir() drifted from biorouter::config::Paths \
                  (BIOROUTER_PATH_ROOT={root:?})"
             );
+            // The secret guard reads the last good declarations from the state folder at its
+            // first use, in every process (Brief 1), and the daemon writes them there.
+            assert_eq!(
+                biorouter_mcp::paths::state_dir(),
+                Paths::state_dir(),
+                "biorouter-mcp::paths::state_dir() drifted from biorouter::config::Paths \
+                 (BIOROUTER_PATH_ROOT={root:?})"
+            );
         });
     }
 }
@@ -299,6 +307,7 @@ fn paths_resolves_through_the_one_platform_function() {
         );
         assert_eq!(Paths::local_data_dir(), dirs.local_data);
         assert_eq!(biorouter_mcp::paths::config_dir(), dirs.config);
+        assert_eq!(biorouter_mcp::paths::state_dir(), Paths::state_dir());
     });
 
     let paths_source = include_str!("../src/config/paths.rs");

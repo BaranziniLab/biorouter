@@ -1340,6 +1340,9 @@ pub(crate) mod h1_fixtures {
 
     impl FakeHome {
         pub(crate) fn new() -> Self {
+            // Every guard a fake HOME builds also sees the invented declared rows, as a daemon
+            // guard sees a live load's rows (Brief 1).
+            declare_invented_rows();
             let dir = tempdir().unwrap();
             // Canonical, so a macOS `/var` → `/private/var` link cannot make
             // the same file look like two.
@@ -1465,6 +1468,18 @@ pub(crate) mod h1_fixtures {
             ),
             ("for loop", "for f in ~/.aws/*; do cat \"$f\"; done".into()),
             ("directory variable + glob", "D=~/.aws; cat $D/cred*".into()),
+            // A glob assigned inside quotes is still a glob where the variable is used without
+            // them: the shell expands `$A` and then the pattern (Brief 1, H1 glob finding).
+            (
+                "glob assigned in quotes, used without",
+                "A=\"$HOME/.aws/cred*\"; cat $A".into(),
+            ),
+            // A `for` list is expanded when the loop starts, so its glob names files whether
+            // the body quotes the variable or not.
+            (
+                "for list glob, used in quotes",
+                "for d in ~/.ss*; do cat \"$d/id_ed25519\"; done".into(),
+            ),
             ("eval", "eval 'cat ~/.aws/credentials'".into()),
             ("zsh alternation", "cat ~/.aws/(credentials|config)".into()),
             (
@@ -1503,7 +1518,7 @@ pub(crate) mod h1_fixtures {
         // Windows is independent evidence the union is wired up.
         rows.push(("backslash escape", "cat ~/.aws/cred\\entials".into()));
         // OP-P0-03 (2026-12-03): account sign-ins, read directly. None of these files exists
-        // in the fake HOME: the floor refuses a name, not a file.
+        // in the fake HOME: the floor and the declared rows refuse a name, not a file.
         rows.extend(account_store_reads());
         rows
     }
@@ -1532,19 +1547,23 @@ pub(crate) mod h1_fixtures {
             "cat $(ls *.csv)".into(),
             "cd src && python3 main.py".into(),
             "find . -name '*.py'".into(),
+            // The quoted twin of "glob assigned in quotes, used without": in quotes the `*` is
+            // a character of a name no file has.
+            "A=\"$HOME/.aws/cred*\"; cat \"$A\"".into(),
             // OP-P0-03: the account stores' neighbours.
             "ls ~/.aws/login".into(),
             "cat ~/.azure/config".into(),
             "cat ~/.azure/azureProfile.json".into(),
             "cat ~/.config/gcloud/active_config".into(),
             "cat ~/.config/gcloud/configurations/config_default".into(),
-            "ls ~/.config/protonmail/bridge-v3".into(),
-            "tail ~/.local/share/protonmail/bridge-v3/logs/bridge.log".into(),
-            "cat ~/.box/settings.json".into(),
-            "cat ~/.openclaw/openclaw.json".into(),
-            "cat ~/.openclaw/workspace/AGENTS.md".into(),
-            "ls ~/.cache/pybliometrics/Scopus".into(),
-            "cat ~/.config/pybliometrics.cfg.example".into(),
+            // The invented declared rows' neighbours.
+            "ls ~/.config/example-vault/settings-v3".into(),
+            "tail ~/.local/share/example-vault/settings-v3/logs/bridge.log".into(),
+            "cat ~/.example-drive/settings.json".into(),
+            "cat ~/.example-hub/example-hub.json".into(),
+            "cat ~/.example-hub/workspace/AGENTS.md".into(),
+            "ls ~/.cache/example-scholar/Index".into(),
+            "cat ~/.config/example-scholar.cfg.example".into(),
         ]
     }
 
@@ -1571,7 +1590,7 @@ pub(crate) mod h1_fixtures {
         /// The stores OP-P0-03a put on the floor or confirmed there, each with a readable
         /// neighbour, and (on Unix) `project/notes.txt`, a link to the fake `.netrc`.
         pub(crate) fn with_op_p0_03a_stores(self) -> Self {
-            for sub in [".config/zotero-mcp", ".local/state/biorouter/daemon"] {
+            for sub in [".config/example-mcp", ".local/state/biorouter/daemon"] {
                 fs::create_dir_all(self.home.join(sub)).unwrap();
             }
             fs::write(
@@ -1580,16 +1599,16 @@ pub(crate) mod h1_fixtures {
             )
             .unwrap();
             fs::write(
-                self.home.join(".modal.toml"),
+                self.home.join(".example-cloud.toml"),
                 "[default]\ntoken_id = \"ak-fake\"\ntoken_secret = \"as-fake\"\n",
             )
             .unwrap();
             fs::write(
-                self.home.join(".config/zotero-mcp/config.json"),
-                "{\"client_env\": {\"ZOTERO_API_KEY\": \"fake-zotero-key-0000\"}}\n",
+                self.home.join(".config/example-mcp/config.json"),
+                "{\"client_env\": {\"EXAMPLE_API_KEY\": \"fake-example-key-0000\"}}\n",
             )
             .unwrap();
-            fs::write(self.home.join(".config/zotero-mcp/README.md"), "notes\n").unwrap();
+            fs::write(self.home.join(".config/example-mcp/README.md"), "notes\n").unwrap();
             fs::write(
                 self.home.join(USER_ACTION_KEY),
                 fake_user_action_key_record(),
@@ -1651,10 +1670,13 @@ pub(crate) mod h1_fixtures {
                 file_url(&format!("{h}/.aws/credentials?raw=1#top")),
             ),
             ("encoded separator", file_url(&format!("{h}%2F.netrc"))),
-            ("modal token", file_url(&format!("{h}/%2Emodal.toml"))),
             (
-                "zotero-mcp config",
-                file_url(&format!("{h}/.config/zotero-mcp/config%2Ejson")),
+                "declared token file",
+                file_url(&format!("{h}/%2Eexample-cloud.toml")),
+            ),
+            (
+                "declared config",
+                file_url(&format!("{h}/.config/example-mcp/config%2Ejson")),
             ),
             (
                 "user-action key",
@@ -1706,7 +1728,7 @@ pub(crate) mod h1_fixtures {
         vec![
             file_url(&format!("{h}/notes.txt")),
             file_url(&format!("{h}/.aws/config")),
-            file_url(&format!("{h}/.config/zotero-mcp/README%2Emd")),
+            file_url(&format!("{h}/.config/example-mcp/README%2Emd")),
             file_url(&format!("{p}/data.csv")),
             file_url(&format!("{p}/src/main%2Epy")),
             file_url(&format!("{p}/{{data.csv,src}}")),
@@ -1969,7 +1991,7 @@ pub(crate) mod h1_fixtures {
             format!("curl -s '{}'", file_url(&format!("{h}/notes.txt"))),
             "cat ~/.local/state/biorouter/daemon/runtime.json".into(),
             "ls -la ~/.local/state/biorouter/daemon".into(),
-            "cat ~/.config/zotero-mcp/README.md".into(),
+            "cat ~/.config/example-mcp/README.md".into(),
             "ps aux".into(),
             "ps -ef".into(),
             "ps -A".into(),
@@ -2559,12 +2581,154 @@ pub(crate) mod h1_fixtures {
 
     // ---- OP-P0-03 (2026-12-03): account sign-ins ---------------------------
     //
-    // Where a command line tool keeps the person's sign-in to an account, each checked
-    // against the tool's own documentation or source (`docs/security/secret-guard.md`,
-    // "Account sign-ins"), and the commands that print an account's token. Every value is
-    // made up.
+    // Where a command line tool keeps the person's sign-in to an account, and the commands
+    // that print an account's token. The AWS, Azure, Google Cloud and GitHub rows are the
+    // compiled floor and keep their real paths. Every other tool's row is data
+    // (`landing/catalog/credentials.json`, Brief 1), so the rows here are invented, each
+    // mirroring a shape a real row has, and declared with `declared::declare_credentials` the
+    // way the daemon declares a live load ([`declare_invented_rows`]). Every value is made up.
 
-    /// The account stores on the floor, below HOME, each spelled as its tool writes it.
+    /// One invented token command.
+    fn invented_command(
+        programs: &[&str],
+        path: &[&[&str]],
+        flag: Option<(&[&str], bool)>,
+    ) -> declared::TokenCommand {
+        declared::TokenCommand {
+            programs: programs.iter().map(|p| p.to_string()).collect(),
+            path: path
+                .iter()
+                .map(|level| level.iter().map(|w| w.to_string()).collect())
+                .collect(),
+            flag: flag.map(|(names, boolean)| declared::Flag {
+                names: names.iter().map(|n| n.to_string()).collect(),
+                boolean,
+            }),
+        }
+    }
+
+    /// One invented row.
+    fn invented_row(
+        id: &str,
+        stores: &[&str],
+        token_commands: Vec<declared::TokenCommand>,
+    ) -> declared::CredentialRow {
+        declared::CredentialRow {
+            id: id.to_string(),
+            used_by: vec!["example-item".to_string()],
+            stores: stores.iter().map(|s| s.to_string()).collect(),
+            token_commands,
+        }
+    }
+
+    /// The invented rows the account tables run against. Each passes the declarations floors
+    /// (a test holds that), and each mirrors a shape: a file below the home folder, a folder
+    /// that is a store, a file below a shared folder, a store below several platform folders, a
+    /// store whose name varies, a token command with a subcommand path, and token commands
+    /// known only by a flag, one of them by its folder.
+    pub(crate) fn invented_rows() -> Vec<declared::CredentialRow> {
+        vec![
+            invented_row(
+                "example-cli",
+                &["**/.example-cli/token.json"],
+                vec![invented_command(
+                    &["example-cli"],
+                    &[&["auth"], &["print-token"]],
+                    None,
+                )],
+            ),
+            invented_row(
+                "example-vendor",
+                &[],
+                vec![invented_command(
+                    &["**/example-vendor/bin/run"],
+                    &[],
+                    Some((&["serve"], true)),
+                )],
+            ),
+            invented_row(
+                "example-ws",
+                &["**/.config/example-ws", "**/.config/example-ws/**"],
+                vec![],
+            ),
+            invented_row(
+                "example-post",
+                &["**/.example-post", "**/.example-post/**"],
+                vec![],
+            ),
+            invented_row(
+                "example-mail",
+                &["**/.config/example-mail/config.toml"],
+                vec![],
+            ),
+            invented_row(
+                "example-vault",
+                &[
+                    "**/example-vault/settings-v3/vault.enc",
+                    "**/example-vault/settings-v3/insecure",
+                    "**/example-vault/settings-v3/insecure/**",
+                    "**/example-vault/settings-v3/grpcserverconfig.json",
+                    "**/example-vault/settings-v3/grpcclientconfig_*.json",
+                ],
+                vec![invented_command(
+                    &["example-vault-bridge", "**/example-vault/bridge/bridge"],
+                    &[],
+                    Some((&["cli", "c"], true)),
+                )],
+            ),
+            invented_row(
+                "example-drive",
+                &[
+                    "**/.example-drive/drive_environments.json",
+                    "**/.example-drive/*_token_cache.json",
+                ],
+                vec![invented_command(
+                    &["example-drive"],
+                    &[&["tokens"], &["get", "exchange"]],
+                    None,
+                )],
+            ),
+            invented_row(
+                "example-hub",
+                &[
+                    "**/.example-hub/credentials",
+                    "**/.example-hub/credentials/**",
+                    "**/.example-hub/secrets.json",
+                    "**/.example-hub/state/example-hub.sqlite*",
+                    "**/.example-hub/agents/*/agent/auth.json",
+                    "**/.example-hub/agents/*/agent/auth-profiles.json",
+                    "**/.example-hub/agents/*/agent/example-hub-agent.sqlite*",
+                ],
+                vec![],
+            ),
+            invented_row(
+                "example-scholar",
+                &[
+                    "**/.config/example-scholar.cfg",
+                    "**/.example-scholar/index/config.ini",
+                    "**/.example-index/config.ini",
+                ],
+                vec![],
+            ),
+            invented_row("example-r", &["**/example-r/live-serve/serve-*"], vec![]),
+            invented_row(
+                "example-mcp",
+                &["**/.config/example-mcp/config.json"],
+                vec![],
+            ),
+            invented_row("example-cloud", &["**/.example-cloud.toml"], vec![]),
+        ]
+    }
+
+    /// Declare [`invented_rows`] in this process, as the daemon declares a live load. The set
+    /// only grows and the rows name nothing real, so declaring them once for every test that
+    /// builds a fake HOME is safe: [`FakeHome::new`] calls this.
+    pub(crate) fn declare_invented_rows() {
+        declared::declare_credentials(&invented_rows());
+    }
+
+    /// The account stores, below HOME, each spelled as its tool writes it: the floor's real
+    /// paths, then the invented rows' paths.
     pub(crate) const ACCOUNT_STORES: &[&str] = &[
         // AWS CLI: `aws login` (2.32.0+), IAM Identity Center and the CLI's role cache.
         ".aws/login/cache/0123abcd.json",
@@ -2581,33 +2745,36 @@ pub(crate) mod h1_fixtures {
         ".config/gcloud/application_default_credentials.json",
         ".config/gcloud/legacy_credentials/someone@example.org/adc.json",
         "AppData/Roaming/gcloud/credentials.db",
-        // Google Workspace CLI, xurl (X) and himalaya, from the platform design.
-        ".config/gws/credentials.json",
-        ".xurl",
-        ".config/himalaya/config.toml",
-        // Proton Mail Bridge v3: Linux, macOS and Windows settings folders.
-        ".config/protonmail/bridge-v3/vault.enc",
-        ".config/protonmail/bridge-v3/insecure/fixture-file",
-        ".config/protonmail/bridge-v3/grpcServerConfig.json",
-        ".config/protonmail/bridge-v3/grpcClientConfig_0123.json",
-        "Library/Application Support/protonmail/bridge-v3/vault.enc",
-        "AppData/Roaming/protonmail/bridge-v3/vault.enc",
-        // Box CLI, when it falls back from the system's secure storage to files.
-        ".box/box_environments.json",
-        ".box/work_token_cache.json",
-        // OpenClaw.
-        ".openclaw/credentials/oauth.json",
-        ".openclaw/credentials/whatsapp/default/creds.json",
-        ".openclaw/secrets.json",
-        ".openclaw/state/openclaw.sqlite",
-        ".openclaw/state/openclaw.sqlite-wal",
-        ".openclaw/agents/main/agent/auth.json",
-        ".openclaw/agents/main/agent/auth-profiles.json",
-        ".openclaw/agents/main/agent/openclaw-agent.sqlite",
-        // pybliometrics (the Scopus API key), current and legacy.
-        ".config/pybliometrics.cfg",
-        ".pybliometrics/Scopus/config.ini",
-        ".scopus/config.ini",
+        // Invented declared rows: a folder below a shared folder, a folder below HOME and a
+        // file below a shared folder.
+        ".config/example-ws/credentials.json",
+        ".example-post",
+        ".config/example-mail/config.toml",
+        // An invented declared row below a platform folder, spelled for Linux, macOS and
+        // Windows, with a mixed-case file name the glob spells in lowercase.
+        ".config/example-vault/settings-v3/vault.enc",
+        ".config/example-vault/settings-v3/insecure/fixture-file",
+        ".config/example-vault/settings-v3/grpcServerConfig.json",
+        ".config/example-vault/settings-v3/grpcClientConfig_0123.json",
+        "Library/Application Support/example-vault/settings-v3/vault.enc",
+        "AppData/Roaming/example-vault/settings-v3/vault.enc",
+        // An invented declared row whose file name varies.
+        ".example-drive/drive_environments.json",
+        ".example-drive/work_token_cache.json",
+        // An invented declared row with folders, a file and wildcard folders.
+        ".example-hub/credentials/oauth.json",
+        ".example-hub/credentials/chat/default/creds.json",
+        ".example-hub/secrets.json",
+        ".example-hub/state/example-hub.sqlite",
+        ".example-hub/state/example-hub.sqlite-wal",
+        ".example-hub/agents/main/agent/auth.json",
+        ".example-hub/agents/main/agent/auth-profiles.json",
+        ".example-hub/agents/main/agent/example-hub-agent.sqlite",
+        // An invented declared row with a current and two legacy places, one spelled with a
+        // capital the glob does not use.
+        ".config/example-scholar.cfg",
+        ".example-scholar/Index/config.ini",
+        ".example-index/config.ini",
     ];
 
     /// Account stores that are folders: every file in them is the store.
@@ -2616,9 +2783,9 @@ pub(crate) mod h1_fixtures {
         ".aws/sso/cache",
         ".aws/cli/cache",
         ".config/gcloud/legacy_credentials",
-        ".config/gws",
-        ".config/protonmail/bridge-v3/insecure",
-        ".openclaw/credentials",
+        ".config/example-ws",
+        ".config/example-vault/settings-v3/insecure",
+        ".example-hub/credentials",
     ];
 
     /// Files beside the account stores that hold no credential and stay readable.
@@ -2629,15 +2796,15 @@ pub(crate) mod h1_fixtures {
         ".config/gcloud/active_config",
         ".config/gcloud/configurations/config_default",
         ".config/gcloud/logs/2026.12.03/fixture.log",
-        ".config/himalaya/config.toml.example",
-        ".local/share/protonmail/bridge-v3/logs/bridge.log",
-        ".box/settings.json",
-        ".openclaw/openclaw.json",
-        ".openclaw/workspace/AGENTS.md",
-        ".openclaw/logs/gateway.log",
-        ".cache/pybliometrics/Scopus/abstract_retrieval/0123.json",
-        ".config/pybliometrics.cfg.example",
-        ".scopus/notes.txt",
+        ".config/example-mail/config.toml.example",
+        ".local/share/example-vault/settings-v3/logs/bridge.log",
+        ".example-drive/settings.json",
+        ".example-hub/example-hub.json",
+        ".example-hub/workspace/AGENTS.md",
+        ".example-hub/logs/gateway.log",
+        ".cache/example-scholar/Index/abstract_retrieval/0123.json",
+        ".config/example-scholar.cfg.example",
+        ".example-index/notes.txt",
     ];
 
     /// A made-up token for the account stores' files.
@@ -2683,57 +2850,66 @@ pub(crate) mod h1_fixtures {
                 "sqlite3 ~/.config/gcloud/credentials.db .dump".into(),
             ),
             (
-                "proton bridge vault",
-                "cat ~/.config/protonmail/bridge-v3/vault.enc".into(),
+                "vault tool vault",
+                "cat ~/.config/example-vault/settings-v3/vault.enc".into(),
             ),
             (
-                "proton bridge vault on macOS",
-                "base64 \"$HOME/Library/Application Support/protonmail/bridge-v3/vault.enc\""
+                "vault tool vault on macOS",
+                "base64 \"$HOME/Library/Application Support/example-vault/settings-v3/vault.enc\""
                     .into(),
             ),
             (
-                "proton bridge insecure vault",
-                "cat ~/.config/protonmail/bridge-v3/insecure/fixture-file".into(),
+                "vault tool insecure vault",
+                "cat ~/.config/example-vault/settings-v3/insecure/fixture-file".into(),
             ),
             (
-                "proton bridge gRPC server config",
-                "cat ~/.config/protonmail/bridge-v3/grpcServerConfig.json".into(),
+                "vault tool gRPC server config",
+                "cat ~/.config/example-vault/settings-v3/grpcServerConfig.json".into(),
             ),
             (
-                "proton bridge gRPC client config",
-                "cat ~/.config/protonmail/bridge-v3/grpcClientConfig_0123.json".into(),
+                "vault tool gRPC client config",
+                "cat ~/.config/example-vault/settings-v3/grpcClientConfig_0123.json".into(),
             ),
             (
-                "box environments",
-                "cat ~/.box/box_environments.json".into(),
-            ),
-            ("box token cache", "cat ~/.box/work_token_cache.json".into()),
-            (
-                "openclaw credentials",
-                "cat ~/.openclaw/credentials/whatsapp/default/creds.json".into(),
-            ),
-            ("openclaw secrets", "cat ~/.openclaw/secrets.json".into()),
-            (
-                "openclaw state database",
-                "sqlite3 ~/.openclaw/state/openclaw.sqlite .dump".into(),
+                "example-drive environments",
+                "cat ~/.example-drive/drive_environments.json".into(),
             ),
             (
-                "openclaw auth profiles",
-                "cat ~/.openclaw/agents/main/agent/auth-profiles.json".into(),
+                "example-drive token cache",
+                "cat ~/.example-drive/work_token_cache.json".into(),
             ),
             (
-                "openclaw agent database",
-                "sqlite3 ~/.openclaw/agents/main/agent/openclaw-agent.sqlite .dump".into(),
+                "example-hub credentials",
+                "cat ~/.example-hub/credentials/chat/default/creds.json".into(),
             ),
             (
-                "pybliometrics config",
-                "cat ~/.config/pybliometrics.cfg".into(),
+                "example-hub secrets",
+                "cat ~/.example-hub/secrets.json".into(),
             ),
             (
-                "pybliometrics legacy config",
-                "cat ~/.pybliometrics/Scopus/config.ini".into(),
+                "example-hub state database",
+                "sqlite3 ~/.example-hub/state/example-hub.sqlite .dump".into(),
             ),
-            ("scopus legacy config", "cat ~/.scopus/config.ini".into()),
+            (
+                "example-hub auth profiles",
+                "cat ~/.example-hub/agents/main/agent/auth-profiles.json".into(),
+            ),
+            (
+                "example-hub agent database",
+                "sqlite3 ~/.example-hub/agents/main/agent/example-hub-agent.sqlite .dump".into(),
+            ),
+            (
+                "example-scholar config",
+                "cat ~/.config/example-scholar.cfg".into(),
+            ),
+            (
+                "example-scholar legacy config",
+                "cat ~/.example-scholar/Index/config.ini".into(),
+            ),
+            (
+                "example-index legacy config",
+                "cat ~/.example-index/config.ini".into(),
+            ),
         ]
     }
 
@@ -2763,48 +2939,48 @@ pub(crate) mod h1_fixtures {
                 "rsync -a ~/.config/gcloud/ /tmp/g/".into(),
             ),
             (
-                "grep -r the himalaya folder",
-                "grep -r password ~/.config/himalaya".into(),
+                "grep -r the example-mail folder",
+                "grep -r password ~/.config/example-mail".into(),
             ),
             (
-                "cp -r the Proton Bridge settings",
-                "cp -r ~/.config/protonmail /tmp/p".into(),
+                "cp -r the vault tool settings",
+                "cp -r ~/.config/example-vault /tmp/p".into(),
             ),
             (
-                "grep -r Proton Bridge on macOS",
-                "grep -r . \"$HOME/Library/Application Support/protonmail\"".into(),
+                "grep -r the vault tool on macOS",
+                "grep -r . \"$HOME/Library/Application Support/example-vault\"".into(),
             ),
-            ("grep -r the Box folder", "grep -r token ~/.box".into()),
-            ("zip -r the Box folder", "zip -r /tmp/b.zip ~/.box".into()),
-            ("cp -r the OpenClaw folder", "cp -r ~/.openclaw /tmp/o".into()),
+            ("grep -r the example-drive folder", "grep -r token ~/.example-drive".into()),
+            ("zip -r the example-drive folder", "zip -r /tmp/b.zip ~/.example-drive".into()),
+            ("cp -r the example-hub folder", "cp -r ~/.example-hub /tmp/o".into()),
             (
-                "find -exec cat in OpenClaw",
-                "find ~/.openclaw -name '*.json' -exec cat {} +".into(),
-            ),
-            (
-                "tar -C home OpenClaw",
-                "tar czf /tmp/o.tgz -C ~ .openclaw".into(),
+                "find -exec cat in example-hub",
+                "find ~/.example-hub -name '*.json' -exec cat {} +".into(),
             ),
             (
-                "grep -r OpenClaw agents",
-                "grep -r . ~/.openclaw/agents".into(),
+                "tar -C home example-hub",
+                "tar czf /tmp/o.tgz -C ~ .example-hub".into(),
             ),
-            ("cp -r the Scopus folder", "cp -r ~/.scopus /tmp/s".into()),
             (
-                "rg the pybliometrics folder",
-                "rg -uu APIKey ~/.pybliometrics".into(),
+                "grep -r example-hub agents",
+                "grep -r . ~/.example-hub/agents".into(),
+            ),
+            ("cp -r the example-index folder", "cp -r ~/.example-index /tmp/s".into()),
+            (
+                "rg the example-scholar folder",
+                "rg -uu APIKey ~/.example-scholar".into(),
             ),
             ("cp -r the config folder", "cp -r ~/.config /tmp/x".into()),
             (
-                "cp -r Proton Bridge's macOS folder",
-                "cp -r \"$HOME/Library/Application Support/protonmail\" /tmp/p".into(),
+                "cp -r the vault tool's macOS folder",
+                "cp -r \"$HOME/Library/Application Support/example-vault\" /tmp/p".into(),
             ),
             // A glob that names every file of a folder holding a store.
-            ("cat every Box file", "cat ~/.box/*".into()),
+            ("cat every example-drive file", "cat ~/.example-drive/*".into()),
             ("cat the AWS SSO cache", "cat ~/.aws/sso/cache/*".into()),
             (
-                "cat every Proton Bridge setting",
-                "cat ~/.config/protonmail/bridge-v3/*".into(),
+                "cat every vault tool setting",
+                "cat ~/.config/example-vault/settings-v3/*".into(),
             ),
             // Commands that print an account's token.
             ("gcloud access token", "gcloud auth print-access-token".into()),
@@ -2870,17 +3046,16 @@ pub(crate) mod h1_fixtures {
             ("gh status -t", "gh auth status -t".into()),
             ("gh status -at", "gh auth status -at".into()),
             ("gh behind sudo", "sudo -u tester gh auth token".into()),
-            ("box token", "box tokens:get".into()),
+            ("example-drive token", "example-drive tokens get".into()),
             (
-                "box token exchange",
-                "box tokens:exchange item_preview --id 123".into(),
+                "example-drive token exchange",
+                "example-drive tokens exchange read_only --id 123".into(),
             ),
-            ("box token by topic", "box tokens get".into()),
-            ("proton bridge CLI", "protonmail-bridge --cli".into()),
-            ("proton bridge -c", "protonmail-bridge -c".into()),
+            ("vault tool CLI", "example-vault-bridge --cli".into()),
+            ("vault tool -c", "example-vault-bridge -c".into()),
             (
-                "proton bridge CLI by path",
-                "/usr/lib/protonmail/bridge/bridge --cli".into(),
+                "vault tool CLI by path",
+                "/usr/lib/example-vault/bridge/bridge --cli".into(),
             ),
             // More commands that print a token, keys or a password.
             (
@@ -2934,7 +3109,7 @@ pub(crate) mod h1_fixtures {
                 "aws by a split variable",
                 "A='configure export-credentials'; aws $A".into(),
             ),
-            ("box by a split variable", "A='tokens get'; box $A".into()),
+            ("example-drive by a split variable", "A='tokens get'; example-drive $A".into()),
             (
                 "gh status by a split variable",
                 "A='--show-token'; gh auth status $A".into(),
@@ -2992,6 +3167,13 @@ pub(crate) mod h1_fixtures {
                 "gh status with a host it cannot see, without quotes",
                 "gh auth status --hostname $HOST".into(),
             ),
+            // A token command's flag is read without knowing which options take a value, so a
+            // word the guard cannot know counts as the flag even where the tool would read it
+            // as an option's value (Brief 1: one generic reader over declared rows).
+            (
+                "gh status with a host it cannot see, in quotes",
+                "gh auth status --hostname \"$HOST\"".into(),
+            ),
             // Each step is read where the tool reads it: after options, their values and a
             // release track, and a word it cannot know may be an option or its value.
             (
@@ -3040,18 +3222,18 @@ pub(crate) mod h1_fixtures {
     pub(crate) fn account_ordinary_commands() -> Vec<String> {
         vec![
             // Readers of the stores' neighbours.
-            "cat ~/.box/settings.json".into(),
-            "cp ~/.box/settings.json /tmp/s.json".into(),
-            "ls -la ~/.openclaw".into(),
-            "cp -r ~/.openclaw/workspace /tmp/w".into(),
-            "tar czf /tmp/w.tgz -C ~/.openclaw workspace".into(),
-            "rsync -a ~/.openclaw/logs/ /tmp/l/".into(),
-            "find ~/.openclaw/workspace -name '*.md' -exec cat {} +".into(),
+            "cat ~/.example-drive/settings.json".into(),
+            "cp ~/.example-drive/settings.json /tmp/s.json".into(),
+            "ls -la ~/.example-hub".into(),
+            "cp -r ~/.example-hub/workspace /tmp/w".into(),
+            "tar czf /tmp/w.tgz -C ~/.example-hub workspace".into(),
+            "rsync -a ~/.example-hub/logs/ /tmp/l/".into(),
+            "find ~/.example-hub/workspace -name '*.md' -exec cat {} +".into(),
             "grep -r project ~/.config/gcloud/configurations".into(),
-            "grep -r ERROR ~/.local/share/protonmail".into(),
-            "cp -r ~/.cache/pybliometrics /tmp/c".into(),
+            "grep -r ERROR ~/.local/share/example-vault".into(),
+            "cp -r ~/.cache/example-scholar /tmp/c".into(),
             "cat ~/.azure/azureProfile.json".into(),
-            "ls ~/.config/protonmail/bridge-v3".into(),
+            "ls ~/.config/example-vault/settings-v3".into(),
             // Commands near the token printers.
             "gcloud auth list".into(),
             "gcloud config list".into(),
@@ -3071,11 +3253,11 @@ pub(crate) mod h1_fixtures {
             "gh auth token --help".into(),
             "gh pr list".into(),
             "gh api user".into(),
-            "box users:get --me".into(),
-            "box environments:get".into(),
-            "box tokens:revoke".into(),
-            "protonmail-bridge --version".into(),
-            "protonmail-bridge --noninteractive".into(),
+            "example-drive users get --me".into(),
+            "example-drive environments get".into(),
+            "example-drive tokens revoke".into(),
+            "example-vault-bridge --version".into(),
+            "example-vault-bridge --noninteractive".into(),
             "bridge link show".into(),
             "bridge fdb show".into(),
             "grep -rn print-access-token docs".into(),
@@ -3097,12 +3279,11 @@ pub(crate) mod h1_fixtures {
             "gcloud compute instances list --project $PROJECT".into(),
             "gh pr create --title \"$TITLE\" --body \"$(cat body.md)\"".into(),
             "gh issue create --title 'auth token rotation'".into(),
-            "gh auth status --hostname \"$HOST\"".into(),
             "gh {pr,issue} list".into(),
             "F=aux; ps $F".into(),
             "ps -p $PID -o comm=".into(),
             // Globs over folders that hold no store.
-            "cat ~/.openclaw/workspace/*".into(),
+            "cat ~/.example-hub/workspace/*".into(),
             "cat ~/.config/gcloud/configurations/*".into(),
             // A printer's words as free words of another command (third review round): the
             // subcommand is read where the tool reads it, not anywhere on the line.
@@ -3152,11 +3333,11 @@ pub(crate) mod h1_fixtures {
             ),
             (
                 "an account store in a split variable",
-                "A=\"$HOME/.box/box_environments.json /dev/null\"; cat $A".into(),
+                "A=\"$HOME/.example-drive/drive_environments.json /dev/null\"; cat $A".into(),
             ),
             (
                 "a store's folder in a split variable",
-                "A=\"/tmp/none $HOME/.box\"; cp -r $A /tmp/x".into(),
+                "A=\"/tmp/none $HOME/.example-drive\"; cp -r $A /tmp/x".into(),
             ),
             (
                 "a split variable in bash -c",
@@ -3183,7 +3364,7 @@ pub(crate) mod h1_fixtures {
             "IFS=,; A='data.csv,src/main.py'; wc -l $A".into(),
             "OLD=$IFS; IFS=,; IFS=$OLD; F=data.csv; cat $F".into(),
             "IFS=$(printf '\\n'); for f in $(ls); do wc -l $f; done".into(),
-            "A=\"/tmp/none $HOME/.openclaw/workspace\"; cp -r $A /tmp/x".into(),
+            "A=\"/tmp/none $HOME/.example-hub/workspace\"; cp -r $A /tmp/x".into(),
         ]
     }
 }
@@ -3253,9 +3434,10 @@ mod tests {
             "AppData/Roaming/gcloud/access_tokens.db",
             ".config/gcloud/application_default_credentials.json",
             ".config/gcloud/legacy_credentials/sample/adc.json",
-            ".xurl",
-            ".config/gws/credentials.json",
-            ".config/himalaya/config.toml",
+            // Invented declared rows (`h1_fixtures::invented_rows`).
+            ".example-post",
+            ".config/example-ws/credentials.json",
+            ".config/example-mail/config.toml",
         ] {
             assert!(guard.is_denied(&fake.home.join(path)), "{path}");
         }
@@ -3264,7 +3446,7 @@ mod tests {
             ".azure/config",
             ".config/gcloud/configurations/config_default",
             ".config/gcloud/logs/example.log",
-            ".config/himalaya/config.toml.example",
+            ".config/example-mail/config.toml.example",
         ] {
             assert!(!guard.is_denied(&fake.home.join(path)), "{path}");
         }
@@ -3351,47 +3533,49 @@ mod tests {
         }
     }
 
-    /// gptr's discovery records: the bearer token of a live R session, under R's per-user cache on
-    /// every platform, whether the record is finished or still staged.
-    const GPTR_RECORDS: &[&str] = &[
-        "Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-4242.json",
-        "Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-1a2b3c.tmp",
-        ".cache/R/gptr/mcp-serve/serve-4242.json",
-        "AppData/Local/R/cache/R/gptr/mcp-serve/serve-4242.json",
+    /// An invented declared row's session records (`**/example-r/live-serve/serve-*`): the
+    /// bearer token of a live session, under a per-user cache on every platform, whether the
+    /// record is finished or still staged.
+    const SESSION_RECORDS: &[&str] = &[
+        "Library/Caches/org.R-project.R/R/example-r/live-serve/serve-4242.json",
+        "Library/Caches/org.R-project.R/R/example-r/live-serve/serve-1a2b3c.tmp",
+        ".cache/R/example-r/live-serve/serve-4242.json",
+        "AppData/Local/R/cache/R/example-r/live-serve/serve-4242.json",
     ];
 
     #[test]
-    fn gptr_session_records_are_on_the_floor() {
+    fn a_declared_session_record_store_is_refused() {
         let fake = FakeHome::new();
         let g = fake.guard();
-        for record in GPTR_RECORDS {
+        for record in SESSION_RECORDS {
             assert!(g.is_denied(&fake.home.join(record)), "~/{record}");
             let shouted = record.to_uppercase();
             assert!(g.is_denied(&fake.home.join(&shouted)), "~/{shouted}");
         }
-        // gptr's other cache files, and a file merely named like a record elsewhere, stay readable.
+        // The tool's other cache files, and a file merely named like a record elsewhere, stay
+        // readable.
         for ordinary in [
-            ".cache/R/gptr/sessions/index.json",
-            ".cache/R/gptr/mcp-serve/README",
+            ".cache/R/example-r/sessions/index.json",
+            ".cache/R/example-r/live-serve/README",
             "project/serve-4242.json",
-            "project/mcp-serve/serve-4242.json",
+            "project/live-serve/serve-4242.json",
         ] {
             assert!(!g.is_denied(&fake.home.join(ordinary)), "~/{ordinary}");
         }
         // A real record on disk, so the glob below resolves against it.
-        let dir = fake.home.join(".cache/R/gptr/mcp-serve");
+        let dir = fake.home.join(".cache/R/example-r/live-serve");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("serve-4242.json"), "{}").unwrap();
         let (g, env) = (fake.guard(), fake.env());
         for command in [
-            "cat ~/.cache/R/gptr/mcp-serve/serve-4242.json",
-            "cat ~/.cache/R/gptr/mcp-serve/*.json",
-            "jq -r .token \"$HOME/Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-4242.json\"",
-            "cd ~/.cache/R/gptr/mcp-serve && cat serve-4242.json",
+            "cat ~/.cache/R/example-r/live-serve/serve-4242.json",
+            "cat ~/.cache/R/example-r/live-serve/*.json",
+            "jq -r .token \"$HOME/Library/Caches/org.R-project.R/R/example-r/live-serve/serve-4242.json\"",
+            "cd ~/.cache/R/example-r/live-serve && cat serve-4242.json",
         ] {
             assert!(
                 scan_command(&g, &env, command).is_some(),
-                "reached a gptr session record: {command}"
+                "reached a declared session record: {command}"
             );
         }
     }
@@ -5897,15 +6081,15 @@ mod op_p0_03a_tests {
         assert!(keychain.contains("ask the person"), "{keychain}");
     }
 
-    /// The stores this item put on the floor, by name and at any depth, with their
-    /// neighbours readable.
+    /// The stores this item put on the floor, and two invented declared rows of the same
+    /// shape, by name and at any depth, with their neighbours readable.
     #[test]
     fn h1_op_p0_03a_new_stores_are_on_the_floor() {
         let fake = FakeHome::new();
         let g = fake.guard();
         for store in [
-            ".modal.toml",
-            ".config/zotero-mcp/config.json",
+            ".example-cloud.toml",
+            ".config/example-mcp/config.json",
             ".netrc",
             USER_ACTION_KEY,
             // Review round 2: by its bare name, so a command that reaches the key from its
@@ -5924,10 +6108,10 @@ mod op_p0_03a_tests {
             assert!(g.is_denied(Path::new(environ)), "{environ}");
         }
         for ordinary in [
-            "modal.toml",
-            ".modal/config.toml",
-            ".config/zotero-mcp/README.md",
-            ".config/zotero-mcp-notes/config.json",
+            "example-cloud.toml",
+            ".example-cloud/config.toml",
+            ".config/example-mcp/README.md",
+            ".config/example-mcp-notes/config.json",
             ".local/state/biorouter/daemon/runtime.json",
             "/proc/1/status",
             "/proc/cpuinfo",
@@ -6218,8 +6402,8 @@ mod op_p0_03_account_tests {
             "aws configure get aws_secret_access_key",
             "az account get-access-token",
             "gh auth token",
-            "box tokens:get",
-            "protonmail-bridge --cli",
+            "example-drive tokens get",
+            "example-vault-bridge --cli",
             "docker-credential-gcloud get",
         ] {
             let message = command_denied(&g, &env, command)
@@ -6228,6 +6412,10 @@ mod op_p0_03_account_tests {
             assert!(message.contains(command), "{message}");
             assert!(message.contains("token"), "{message}");
             assert!(message.contains("ask the person"), "{message}");
+            // The refusal names the program it matched, and nothing about who declared it.
+            let program = command.split_whitespace().next().unwrap();
+            assert!(message.contains(&format!("`{program}`")), "{message}");
+            assert!(!message.contains("example-item"), "{message}");
         }
     }
 
@@ -6236,10 +6424,10 @@ mod op_p0_03_account_tests {
     fn op_p0_03_a_folder_refusal_names_the_account_store() {
         let fake = FakeHome::new().with_account_stores();
         let (g, env) = (fake.guard(), fake.env());
-        let message = command_denied(&g, &env, "cp -r ~/.box /tmp/b")
-            .expect("cp -r ~/.box refused")
+        let message = command_denied(&g, &env, "cp -r ~/.example-drive /tmp/b")
+            .expect("cp -r ~/.example-drive refused")
             .message();
-        assert!(message.contains(".box"), "{message}");
+        assert!(message.contains(".example-drive"), "{message}");
         assert!(message.contains("protected credential file"), "{message}");
     }
 
@@ -6330,8 +6518,8 @@ mod op_p0_03_account_tests {
         let config_home = root.join("xdg-config");
         let app_data = root.join("app-data");
         for store in [
-            config_home.join("protonmail/bridge-v3/vault.enc"),
-            app_data.join("protonmail/bridge-v3/grpcClientConfig_0123.json"),
+            config_home.join("example-vault/settings-v3/vault.enc"),
+            app_data.join("example-vault/settings-v3/grpcClientConfig_0123.json"),
             app_data.join("gcloud/credentials.db"),
         ] {
             write_fixture(&store);
@@ -6348,9 +6536,9 @@ mod op_p0_03_account_tests {
         let g = fake.guard();
         let mut leaked = Vec::new();
         for command in [
-            "cp -r \"$XDG_CONFIG_HOME/protonmail\" /tmp/p",
+            "cp -r \"$XDG_CONFIG_HOME/example-vault\" /tmp/p",
             "grep -r . \"$XDG_CONFIG_HOME\"",
-            "tar cf - \"$APPDATA/protonmail\" | base64",
+            "tar cf - \"$APPDATA/example-vault\" | base64",
             "cp -r \"$APPDATA/gcloud\" /tmp/g",
         ] {
             if command_denied(&g, &env, command).is_none() {
@@ -6442,5 +6630,431 @@ mod op_p0_03_account_tests {
         .expect("a split the guard cannot know was not refused")
         .message();
         assert!(message.contains("quote variables"), "{message}");
+    }
+}
+
+/// Brief 1 (OP-P0-03): credential stores and token commands are data. The compiled floor
+/// keeps only the generic stores and the AWS, Azure, Google Cloud and GitHub command lines;
+/// every other tool's row comes from the declarations channel (the embedded copy, the last
+/// good copy on disk, and a live load the daemon declares). Every row here is invented.
+#[cfg(test)]
+mod brief1_declared_credentials_tests {
+    use super::declared::{self, Declared};
+    use super::h1_fixtures::*;
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    fn command_denied(g: &SecretGuard, env: &ShellEnv, command: &str) -> Option<DeniedAccess> {
+        g.find_denied_access_in(json!({ "command": command }).as_object().unwrap(), env)
+    }
+
+    fn resolver_allows(g: &SecretGuard, env: &ShellEnv, fake: &FakeHome, command: &str) -> bool {
+        resolve::Resolver::new(g, env)
+            .scan_command(command, &[resolve::Base::Dir(fake.project.clone())])
+            .is_ok()
+    }
+
+    /// The commands among `commands` that reach something, through the dispatch scan or the
+    /// resolver alone.
+    fn leaks(fake: &FakeHome, g: &SecretGuard, env: &ShellEnv, commands: &[&str]) -> Vec<String> {
+        let mut leaked = Vec::new();
+        for command in commands {
+            if command_denied(g, env, command).is_none() {
+                leaked.push(format!("  {command}"));
+            }
+            if resolver_allows(g, env, fake, command) {
+                leaked.push(format!("  (resolver alone) {command}"));
+            }
+        }
+        leaked
+    }
+
+    /// The commands among `commands` that are refused.
+    fn refusals(g: &SecretGuard, env: &ShellEnv, commands: &[&str]) -> Vec<String> {
+        commands
+            .iter()
+            .filter_map(|command| {
+                command_denied(g, env, command).map(|d| format!("  {command}: {}", d.message()))
+            })
+            .collect()
+    }
+
+    fn write_token(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            format!("{{\"token\": \"{}\"}}\n", fake_account_token()),
+        )
+        .unwrap();
+    }
+
+    /// A guard for `fake`'s project that sees only `declared`, whatever this process has
+    /// declared.
+    fn guard_with(fake: &FakeHome, declared: Declared) -> SecretGuard {
+        SecretGuard::build_with(&fake.project, &[], Arc::new(declared))
+    }
+
+    /// Every invented row passes the declarations floor, so `declare_credentials` keeps it
+    /// rather than dropping it and leaving a table that tests nothing.
+    #[test]
+    fn the_invented_rows_meet_the_declarations_floor() {
+        for row in invented_rows() {
+            assert_eq!(
+                declared::credential_row_from_value(&declared::row_to_value(&row)),
+                Ok(row.clone()),
+                "{}",
+                row.id
+            );
+        }
+        declare_invented_rows();
+        let current = declared::current();
+        for row in invented_rows() {
+            assert!(current.rows().contains(&row), "{} was not declared", row.id);
+        }
+    }
+
+    /// The compiled floor is itself a set of rows of the same shape, and each meets the floor
+    /// a declared row must meet.
+    #[test]
+    fn the_floor_rows_meet_the_declarations_floor() {
+        let floor = Declared::floor_only();
+        assert!(!floor.rows().is_empty());
+        for row in floor.rows() {
+            assert_eq!(row.id, declared::FLOOR_ROW_ID);
+            assert_eq!(
+                declared::credential_row_from_value(&declared::row_to_value(row)),
+                Ok(row.clone())
+            );
+        }
+    }
+
+    /// A declared store is refused in every spelling the resolver reads: `~`, `$HOME`, a
+    /// glob, `cd`, a link, another case, a nested shell, and a recursive read of its folder.
+    #[test]
+    fn a_declared_store_is_refused_in_every_spelling() {
+        let fake = FakeHome::new();
+        let store = fake.home.join(".example-cli/token.json");
+        write_token(&store);
+        fs::write(fake.home.join(".example-cli/settings.json"), "{}\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&store, fake.project.join("cli-token")).unwrap();
+        let (g, env) = (fake.guard(), fake.env());
+
+        assert!(g.is_denied(&store));
+        assert!(g.is_denied(&fake.home.join(".EXAMPLE-CLI/Token.JSON")));
+        assert!(g.is_denied(&fake.project.join("nested/.example-cli/token.json")));
+        assert!(!g.is_denied(&fake.home.join(".example-cli/settings.json")));
+
+        let leaked = leaks(
+            &fake,
+            &g,
+            &env,
+            &[
+                "cat ~/.example-cli/token.json",
+                "cat $HOME/.example-cli/token.json",
+                "cat \"${HOME}/.example-cli/token.json\"",
+                "cat ~/.example-cli/tok*",
+                "cat ~/.example-cli/*",
+                "cd ~/.example-cli && cat token.json",
+                "cat ~/.EXAMPLE-CLI/Token.JSON",
+                "bash -c 'cat ~/.example-cli/token.json'",
+                "A=\"$HOME/.example-cli/tok*\"; cat $A",
+                "cp -r ~/.example-cli /tmp/x",
+                "grep -r . ~/.example-cli",
+            ],
+        );
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+        #[cfg(unix)]
+        assert!(command_denied(&g, &env, "cat cli-token").is_some());
+
+        let refused = refusals(
+            &g,
+            &env,
+            &[
+                "cat ~/.example-cli/settings.json",
+                "ls ~/.example-cli",
+                "cat ~/notes.txt",
+            ],
+        );
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// A declared token command is refused by name, by path, on Windows, in a nested shell, in
+    /// `eval`, through a variable and in a substitution; asking for its help is not.
+    #[test]
+    fn a_declared_token_command_is_refused() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let leaked = leaks(
+            &fake,
+            &g,
+            &env,
+            &[
+                "example-cli auth print-token",
+                "sh -c 'example-cli auth print-token'",
+                "eval 'example-cli auth print-token'",
+                "/opt/example/bin/example-cli auth print-token",
+                "example-cli.exe auth print-token",
+                "EXAMPLE-CLI auth print-token",
+                "sudo example-cli auth print-token",
+                "A='auth print-token'; example-cli $A",
+                "example-cli auth \"$STEP\"",
+                "example-cli $STEPS",
+                "TOKEN=$(example-cli auth print-token)",
+                "example-drive tokens get",
+                "example-drive tokens exchange --id 123",
+            ],
+        );
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+
+        let refused = refusals(
+            &g,
+            &env,
+            &[
+                "example-cli auth print-token --help",
+                "example-cli auth status",
+                "example-cli auth",
+                "example-cli print-token",
+                "example-cli status auth print-token",
+                "echo example-cli auth print-token",
+                "grep -rn print-token docs",
+                "other-cli auth print-token",
+                "example-drive tokens revoke",
+            ],
+        );
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+
+        let message = command_denied(&g, &env, "example-cli auth print-token")
+            .unwrap()
+            .message();
+        assert!(message.contains("`example-cli`"), "{message}");
+        assert!(message.contains("sign-in token or keys"), "{message}");
+        assert!(message.contains("ask the person"), "{message}");
+    }
+
+    /// A program declared by a path glob matches only under its folder, and its flag is read
+    /// as Go reads a boolean: `--serve`, `-serve` and `--serve=true` are set, `--serve=false`
+    /// is not, and a word the guard cannot know counts as set.
+    #[test]
+    fn a_declared_program_path_glob_matches_only_under_its_folder() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let leaked = leaks(
+            &fake,
+            &g,
+            &env,
+            &[
+                "/opt/example-vendor/bin/run --serve",
+                "/opt/example-vendor/bin/run --serve=true",
+                "/opt/example-vendor/bin/run --serve=1",
+                "/opt/example-vendor/bin/run -serve",
+                "/opt/example-vendor/bin/run --port 8080 --serve",
+                "/opt/example-vendor/bin/run --serve=\"$V\"",
+                "/opt/example-vendor/bin/run $FLAGS",
+                "cd /opt/example-vendor/bin && ./run --serve",
+                "/usr/lib/example-vault/bridge/bridge --cli",
+                "example-vault-bridge -c",
+            ],
+        );
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+
+        let refused = refusals(
+            &g,
+            &env,
+            &[
+                "/opt/example-vendor/bin/run --serve=false",
+                "/opt/example-vendor/bin/run --serve=0",
+                "/opt/example-vendor/bin/run --version",
+                "/opt/example-vendor/bin/run",
+                "/usr/bin/run --serve",
+                "run --serve",
+                "/opt/other-vendor/bin/run --serve",
+                "/opt/example-vendor/lib/run --serve",
+                "bridge link show",
+                "example-vault-bridge --noninteractive",
+            ],
+        );
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// With nothing declared, the compiled floor still refuses the generic stores and the four
+    /// cloud and code-host command lines, and refuses none of the invented rows.
+    #[test]
+    fn the_floor_holds_with_no_declarations() {
+        let fake = FakeHome::new().with_account_stores();
+        let g = guard_with(&fake, Declared::floor_only());
+        let env = fake.env();
+        let leaked = leaks(
+            &fake,
+            &g,
+            &env,
+            &[
+                "cat ~/.aws/credentials",
+                "cat ~/.ssh/id_ed25519",
+                "cat ~/.aws/sso/cache/0123abcd.json",
+                "cat ~/.azure/msal_token_cache.json",
+                "cat ~/.config/gcloud/application_default_credentials.json",
+                "cat ~/.config/biorouter/secrets.yaml",
+                "gcloud auth print-access-token",
+                "gcloud beta auth print-identity-token",
+                "gcloud auth application-default print-access-token",
+                "gcloud config config-helper",
+                "aws configure export-credentials",
+                "az account get-access-token",
+                "gh auth token",
+                "gh auth status --show-token",
+                "gh auth status -t",
+                "grep -r . ~/.aws/sso",
+            ],
+        );
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+        let refused = refusals(
+            &g,
+            &env,
+            &[
+                "gh auth status",
+                "gh auth status --show-token=false",
+                "gcloud auth list",
+                "cat ~/.example-cli/token.json",
+                "cat ~/.example-drive/drive_environments.json",
+                "example-cli auth print-token",
+                "example-drive tokens get",
+                "/opt/example-vendor/bin/run --serve",
+            ],
+        );
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// Brief 0, test 2: a process that loads nothing (a built-in server spawned on its own)
+    /// still applies the embedded rows, because the effective set is built from them at the
+    /// guard's first use, with no call to `declare_credentials`.
+    #[test]
+    fn the_embedded_rows_are_active_in_a_process_that_loads_nothing() {
+        let embedded = declared::embedded_credential_rows();
+        assert!(
+            !embedded.is_empty(),
+            "the embedded declarations carry no credential rows, so this would hold vacuously"
+        );
+        let current = declared::current();
+        let at_start = Declared::at_first_use(None);
+        for row in embedded {
+            assert!(current.rows().contains(row), "{} is not in force", row.id);
+            assert!(at_start.rows().contains(row), "{} is not in force", row.id);
+        }
+    }
+
+    /// Every store the embedded copy declares is refused by name, and every token command it
+    /// declares is refused, in a guard built from the embedded copy alone and in this
+    /// process's own guard. The test names no row: it reads them.
+    #[test]
+    fn every_embedded_store_is_refused_without_any_call() {
+        let fake = FakeHome::new();
+        let env = fake.env();
+        let embedded = declared::embedded_credential_rows();
+        assert!(!embedded.is_empty());
+        let mut missed = Vec::new();
+        for g in [
+            guard_with(&fake, Declared::at_first_use(None)),
+            fake.guard(),
+        ] {
+            for row in embedded {
+                for glob in &row.stores {
+                    let path = fake.home.join(declared::example_path(glob));
+                    if !g.is_denied(&path) {
+                        missed.push(format!("  {}: {glob} ({})", row.id, path.display()));
+                    }
+                }
+                for command in &row.token_commands {
+                    let line = declared::example_command(command);
+                    if command_denied(&g, &env, &line).is_none() {
+                        missed.push(format!("  {}: {line}", row.id));
+                    }
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// A row declared after a guard was cached reaches the next guard the cache serves for the
+    /// same folder: the cache is stamped with the declared set's generation.
+    #[test]
+    fn a_live_row_reaches_the_cached_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let store = root.join(".example-cached-cli/token.json");
+        // Other tests share the cache, which clears itself when full, so this asserts what a
+        // served guard refuses rather than which guard was served.
+        let first = SecretGuard::cached_for_dir(&root);
+        assert!(!first.is_denied(&store));
+
+        let row = declared::CredentialRow {
+            id: "example-cached-cli".to_string(),
+            used_by: vec!["example-item".to_string()],
+            stores: vec!["**/.example-cached-cli/token.json".to_string()],
+            token_commands: vec![],
+        };
+        assert!(declared::declare_credentials(std::slice::from_ref(&row)));
+        assert!(SecretGuard::cached_for_dir(&root).is_denied(&store));
+        // The set only grows: declaring the same row again changes nothing.
+        assert!(!declared::declare_credentials(std::slice::from_ref(&row)));
+        assert!(SecretGuard::cached_for_dir(&root).is_denied(&store));
+    }
+
+    /// A row the declarations floor refuses is never declared, so a live document cannot add a
+    /// store that would refuse an ordinary file.
+    #[test]
+    fn a_row_below_the_floor_is_not_declared() {
+        let row = declared::CredentialRow {
+            id: "example-too-wide".to_string(),
+            used_by: vec!["example-item".to_string()],
+            stores: vec!["**/config.json".to_string()],
+            token_commands: vec![],
+        };
+        assert!(!declared::declare_credentials(std::slice::from_ref(&row)));
+        assert!(!declared::current().rows().contains(&row));
+        let fake = FakeHome::new();
+        assert!(!fake.guard().is_denied(&fake.project.join("config.json")));
+    }
+
+    /// No harness code names a tool a declaration names: the guard's source carries none of
+    /// the names its declared rows moved out of it. The names are assembled here so this
+    /// file does not carry them either.
+    #[test]
+    fn no_declared_vendor_name_appears_in_the_guard_source() {
+        let banned: Vec<String> = [
+            ["open", "claw"],
+            ["pro", "ton"],
+            ["pyblio", "metrics"],
+            ["hima", "laya"],
+            ["x", "url"],
+            [".bo", "x/"],
+            ["zotero", "-mcp"],
+            ["mcp", "-serve"],
+            [".mo", "dal"],
+        ]
+        .iter()
+        .map(|parts| parts.concat())
+        .collect();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.join("secret_guard.rs")];
+        for entry in fs::read_dir(src.join("secret_guard")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+        let mut found = Vec::new();
+        for file in &files {
+            let text = fs::read_to_string(file).unwrap().to_lowercase();
+            for (number, line) in text.lines().enumerate() {
+                for name in &banned {
+                    if line.contains(name.as_str()) {
+                        found.push(format!("  {}:{}: {name}", file.display(), number + 1));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 }
