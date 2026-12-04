@@ -48,7 +48,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 use super::declared;
-use super::expand::{self, Atom, ExpandCtx, ShellEnv, Template};
+use super::expand::{self, Atom, ExpandCtx, Globbing, ShellEnv, Template};
 use super::glob::{self, Tok};
 use super::lex::{self, Piece, Token, Word, UNKNOWN};
 use super::SecretGuard;
@@ -2746,14 +2746,17 @@ impl<'a> Resolver<'a> {
             self.dotglob = true;
         }
         let shown = format!("{name}={}", word_text(value));
-        let templates = self.expand(value, state, true);
-        for template in &templates {
+        // The value is judged as a path with its unquoted characters globbing, which no shell
+        // does to an assignment but which can only refuse more; it is stored as the text the
+        // shell stores, so its use decides whether it globs (`F=tok*; cd ~/.x; cat "$F"` reads
+        // the one name `tok*`).
+        for template in &self.expand(value, state, true) {
             self.check_template(template, state, &shown)?;
         }
         if append {
             self.push_var(state, name, vec![Atom::Unknown]);
         }
-        for template in templates {
+        for template in self.expand_as(value, state, true, Globbing::Stored) {
             self.push_var(state, name, template);
         }
         Ok(())
@@ -2788,6 +2791,16 @@ impl<'a> Resolver<'a> {
     // ---- words ------------------------------------------------------------
 
     fn expand(&self, word: &Word, state: &State, assignment: bool) -> Vec<Template> {
+        self.expand_as(word, state, assignment, Globbing::AtUse)
+    }
+
+    fn expand_as(
+        &self,
+        word: &Word,
+        state: &State,
+        assignment: bool,
+        globbing: Globbing,
+    ) -> Vec<Template> {
         let pwd: Vec<Template> = state
             .cwds
             .iter()
@@ -2801,7 +2814,7 @@ impl<'a> Resolver<'a> {
             vars: &state.vars,
             pwd: &pwd,
         };
-        match expand::expand_word(word, &ctx, assignment) {
+        match expand::expand_word(word, &ctx, assignment, globbing) {
             Ok(templates) => templates,
             Err(_) => {
                 self.expansion_incomplete.set(true);
