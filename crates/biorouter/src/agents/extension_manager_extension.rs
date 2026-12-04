@@ -352,6 +352,12 @@ pub const DELETE_EXTENSION_PACKAGE_TOOL_NAME: &str = "delete_extension_package";
 pub const REMOVE_EXTENSION_TOOL_NAME: &str = "remove_extension";
 pub const MANAGE_EXTENSIONS_TOOL_NAME_COMPLETE: &str = "extensionmanager__manage_extensions";
 
+/// The risk an install declares: it writes and destroys nothing, which is how
+/// its annotations grade it. The install card shows it, and the ordinary card
+/// may be skipped for a granted retry only while the tool grades it this turn.
+pub(super) const INSTALL_EXTENSION_RISK: crate::permission::tool_risk::ToolRisk =
+    crate::permission::tool_risk::ToolRisk::Medium;
+
 const MARKETPLACE_APPROVAL_TTL: Duration = Duration::from_secs(5 * 60);
 
 pub struct ExtensionManagerClient {
@@ -380,7 +386,7 @@ impl MarketplaceMutation {
 
     fn risk(self) -> crate::permission::tool_risk::ToolRisk {
         match self {
-            Self::Install => crate::permission::tool_risk::ToolRisk::Medium,
+            Self::Install => INSTALL_EXTENSION_RISK,
         }
     }
 }
