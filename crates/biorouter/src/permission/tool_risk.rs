@@ -564,6 +564,109 @@ mod tests {
         );
     }
 
+    /// Judge one call the way a Code Execution script's call is judged, with
+    /// nobody to ask.
+    async fn judged_by_the_script_gate(
+        gate: &crate::agents::script_call_gate::ScriptCallGate,
+        name: &str,
+        arguments: JsonObject,
+    ) -> crate::agents::script_call_gate::ScriptCallVerdict {
+        let call = rmcp::model::CallToolRequestParams {
+            task: None,
+            meta: None,
+            name: name.to_string().into(),
+            arguments: Some(arguments),
+        };
+        let risks = ToolRiskRegistry::new();
+        let stop = tokio_util::sync::CancellationToken::new();
+        crate::user_surface::without_human_surface(gate.judge(
+            call,
+            crate::privacy::CallCapability::for_test_restricted(),
+            &risks,
+            &stop,
+        ))
+        .await
+    }
+
+    /// J-P02: a Code Execution script's document call faces the script gate
+    /// the way a direct call faces the agent loop, in every mode that runs
+    /// tools and with the three tools set to always allow. A read runs, every
+    /// write is put to a person (refused at once here, where nobody can be
+    /// asked, never run), and an operation the gate does not know, a missing
+    /// one or one of the wrong type is refused outright.
+    #[tokio::test]
+    async fn a_scripts_document_write_is_put_to_a_person_and_an_unknown_operation_refused() {
+        use crate::agents::script_call_gate::{test_support::gate, ScriptCallVerdict};
+        use crate::config::permission::PermissionLevel;
+        use crate::config::BioRouterMode;
+
+        for mode in [
+            BioRouterMode::Auto,
+            BioRouterMode::Approve,
+            BioRouterMode::SmartApprove,
+        ] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let hooks = Arc::new(crate::hooks::HooksManager::with_config(
+                crate::hooks::HooksConfig::default(),
+                false,
+                Arc::new(tokio::sync::Mutex::new(None)),
+            ));
+            let (gate, permissions) = gate(dir.path(), mode, hooks, false).await;
+            for name in DOCUMENT_TOOLS {
+                permissions.update_user_permission(name, PermissionLevel::AlwaysAllow);
+            }
+
+            let read = judged_by_the_script_gate(
+                &gate,
+                "webdocuments__pdf_tool",
+                object!({"path": "report.pdf", "operation": "extract_text"}),
+            )
+            .await;
+            assert!(
+                matches!(read, ScriptCallVerdict::Run(_)),
+                "{mode:?}: {read:?}"
+            );
+
+            for (name, operation) in [
+                ("webdocuments__docx_tool", "update_doc"),
+                ("webdocuments__pdf_tool", "extract_images"),
+                ("webdocuments__xlsx_tool", "update_cell"),
+                ("webdocuments__xlsx_tool", "save"),
+            ] {
+                let verdict = judged_by_the_script_gate(
+                    &gate,
+                    name,
+                    object!({"path": "report", "operation": operation}),
+                )
+                .await;
+                let ScriptCallVerdict::Refuse(refusal) = verdict else {
+                    panic!("{mode:?}: a script's {name} {operation} ran unasked: {verdict:?}");
+                };
+                assert_eq!(
+                    refusal.kind, "approval_unavailable",
+                    "{mode:?}: {name} {operation} was not put to a person: {refusal:?}"
+                );
+            }
+
+            for arguments in [
+                object!({"path": "report.pdf", "operation": "render"}),
+                object!({"path": "report.pdf"}),
+                object!({"path": "report.pdf", "operation": 7}),
+            ] {
+                let verdict =
+                    judged_by_the_script_gate(&gate, "webdocuments__pdf_tool", arguments.clone())
+                        .await;
+                let ScriptCallVerdict::Refuse(refusal) = verdict else {
+                    panic!("{mode:?}: {arguments:?} ran: {verdict:?}");
+                };
+                assert_eq!(
+                    refusal.kind, "permission_denied",
+                    "{mode:?}: {arguments:?}: {refusal:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn unknown_sorts_above_every_graded_risk() {
         assert!(ToolRisk::Low < ToolRisk::Medium);
