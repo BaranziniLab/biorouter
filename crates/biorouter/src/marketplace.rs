@@ -992,67 +992,148 @@ mod tests {
         .unwrap()
     }
 
-    /// The fixture registry with `min_biorouter` set on its public row.
-    fn registry_with_floor(floor: serde_json::Value) -> Vec<u8> {
+    /// The fixture registry with one more public row, `example-notes`.
+    fn registry_with_example_notes() -> Vec<u8> {
         let mut value: serde_json::Value = serde_json::from_slice(&registry("public")).unwrap();
-        value["extensions"][0]["min_biorouter"] = floor;
+        let mut row = value["extensions"][0].clone();
+        row["id"] = json!("example-notes");
+        row["name"] = json!("Example Notes");
+        row["description"] = json!("An invented fixture");
+        row["github"] = json!("https://github.com/example/example-notes");
+        row["download"] = json!(
+            "https://github.com/example/example-notes/releases/download/v1.2.3/example-notes.brxt"
+        );
+        row["filename"] = json!("example-notes.brxt");
+        value["extensions"].as_array_mut().unwrap().push(row);
         serde_json::to_vec(&value).unwrap()
     }
 
-    #[test]
-    fn an_install_above_the_catalog_floor_is_refused_before_any_download() {
-        let catalog =
-            MarketplaceCatalog::from_bytes(&registry_with_floor(json!("99.0.0"))).unwrap();
-        let running = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
-        for caller in [ProviderTier::Public, ProviderTier::Private] {
-            let refusal = catalog
-                .resolve_extension_for_install("public-agent", caller)
-                .unwrap_err()
-                .to_string();
-            assert_eq!(
-                refusal,
-                format!(
-                    "This extension requires Biorouter 99.0.0 or later. You are running Biorouter {running}."
-                )
-            );
-            // Word for word the sentence the manifest check gives after a download, so a
-            // person reads one refusal whichever door they came through.
-            let manifest = crate::extension_install::brxt::check_host_version(
-                br#"{"minimum_biorouter_version":"99.0.0"}"#,
-            )
-            .unwrap_err()
-            .to_string();
-            assert_eq!(refusal, manifest);
-        }
-        // A floor on one row leaves the others alone.
-        assert!(catalog
-            .resolve_extension_for_install("private-agent", ProviderTier::Private)
-            .is_ok());
+    /// A declarations document that gives `id` the catalog floor `floor`.
+    fn declarations_document(id: &str, floor: &str) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "format": 1,
+            "extensions": { id: { "min_biorouter": floor } },
+            "tool_kinds": [],
+            "credentials": []
+        }))
+        .unwrap()
     }
 
-    #[test]
-    fn a_floor_at_or_below_the_running_version_resolves() {
-        for floor in ["0.1.0", env!("CARGO_PKG_VERSION")] {
-            let catalog =
-                MarketplaceCatalog::from_bytes(&registry_with_floor(json!(floor))).unwrap();
+    /// Declarations that give `id` the floor `floor`, read by the declarations
+    /// channel's own parser.
+    fn declarations_with_floor(
+        id: &str,
+        floor: &str,
+    ) -> crate::marketplace_declarations::Declarations {
+        let declarations = crate::marketplace_declarations::Declarations::from_bytes(
+            &declarations_document(id, floor),
+        )
+        .unwrap();
+        assert_eq!(
+            declarations
+                .min_biorouter(id)
+                .map(ToString::to_string)
+                .as_deref(),
+            Some(floor),
+            "the fixture's floor must pass the declarations parser"
+        );
+        declarations
+    }
+
+    /// The fixture catalog with `floor` declared for its public row.
+    fn catalog_with_floor(floor: &str) -> MarketplaceCatalog {
+        MarketplaceCatalog::from_bytes(&registry("public"))
+            .unwrap()
+            .with_declarations(declarations_with_floor("public-agent", floor))
+    }
+
+    /// The sentence `check_host_version` gives once a bundle whose manifest
+    /// declares `floor` has been downloaded.
+    fn manifest_refusal(floor: &str) -> String {
+        crate::extension_install::brxt::check_host_version(
+            format!(r#"{{"minimum_biorouter_version":"{floor}"}}"#).as_bytes(),
+        )
+        .unwrap_err()
+        .to_string()
+    }
+
+    /// OP-P0-07: the floor travels in the declarations channel, not in the
+    /// registry. A floor published live for a row refuses its install before
+    /// anything is downloaded, word for word as the manifest check would after
+    /// a download, so a person reads one refusal whichever check stops them.
+    #[tokio::test]
+    async fn a_floor_declared_live_refuses_before_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("declarations-last-good.json");
+        let (declarations, source) = load_sibling_document(
+            &FakeFetcher::bytes(declarations_document("example-notes", "99.0.0")),
+            &cache,
+            crate::marketplace_declarations::MAX_DECLARATIONS_BYTES,
+            crate::marketplace_declarations::EMBEDDED_DECLARATIONS,
+            crate::marketplace_declarations::Declarations::from_bytes,
+        )
+        .await
+        .unwrap();
+        assert_eq!(source, MarketplaceCatalogSource::Live);
+
+        let catalog = MarketplaceCatalog::from_bytes(&registry_with_example_notes())
+            .unwrap()
+            .with_declarations(declarations);
+        for caller in [ProviderTier::Public, ProviderTier::Private] {
+            let refusal = catalog
+                .resolve_extension_for_install("example-notes", caller)
+                .unwrap_err();
             assert!(
+                matches!(refusal, MarketplaceError::RequiresNewerBiorouter { .. }),
+                "{refusal}"
+            );
+            assert_eq!(refusal.to_string(), manifest_refusal("99.0.0"));
+            // Removal downloads nothing, so the floor does not hold it.
+            assert_eq!(
                 catalog
-                    .resolve_extension_for_install("public-agent", ProviderTier::Public)
-                    .is_ok(),
-                "{floor}"
+                    .resolve_extension_for_removal("example-notes", caller)
+                    .unwrap()
+                    .registry_id,
+                "example-notes"
             );
         }
-        let build = format!("{}+build.7", env!("CARGO_PKG_VERSION"));
-        let catalog = MarketplaceCatalog::from_bytes(&registry_with_floor(json!(build))).unwrap();
+        // A floor on one row leaves the others alone.
         assert!(catalog
             .resolve_extension_for_install("public-agent", ProviderTier::Public)
             .is_ok());
     }
 
+    /// Registry v2 is parsed strictly, so a key added to a row would make every
+    /// released app reject the live registry. A row never carries a floor; the
+    /// declarations channel does.
+    #[test]
+    fn a_registry_row_never_carries_a_floor() {
+        let mut value: serde_json::Value = serde_json::from_slice(&registry("public")).unwrap();
+        value["extensions"][0]["min_biorouter"] = json!("0.1.0");
+        let refusal = MarketplaceCatalog::from_bytes(&serde_json::to_vec(&value).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("unknown field `min_biorouter`"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_floor_at_or_below_the_running_version_resolves() {
+        for floor in ["0.1.0", env!("CARGO_PKG_VERSION")] {
+            assert!(
+                catalog_with_floor(floor)
+                    .resolve_extension_for_install("public-agent", ProviderTier::Public)
+                    .is_ok(),
+                "{floor}"
+            );
+        }
+    }
+
     #[test]
     fn removal_still_names_a_row_above_its_floor() {
-        let catalog =
-            MarketplaceCatalog::from_bytes(&registry_with_floor(json!("99.0.0"))).unwrap();
+        let catalog = catalog_with_floor("99.0.0");
         let entry = catalog
             .resolve_extension_for_removal("public-agent", ProviderTier::Public)
             .unwrap();
@@ -1060,31 +1141,50 @@ mod tests {
         assert_eq!(
             catalog
                 .extension_floor("public-agent")
-                .map(ToString::to_string),
+                .map(|floor| floor.to_string()),
             Some("99.0.0".to_owned())
         );
         assert_eq!(catalog.extension_floor("private-agent"), None);
         // A private row stays hidden from a public caller on removal too.
+        assert!(matches!(
+            catalog.resolve_extension_for_removal("private-agent", ProviderTier::Public),
+            Err(MarketplaceError::ExtensionUnavailableForCaller { .. })
+        ));
         assert!(catalog
-            .resolve_extension_for_removal("private-agent", ProviderTier::Public)
-            .is_err());
+            .resolve_extension_for_removal("private-agent", ProviderTier::Private)
+            .is_ok());
     }
 
-    /// The floor is one of the fields an approval compares: an install approved
-    /// against a row whose floor then changes is refused as a changed entry
-    /// (`ensure_descriptor_unchanged` compares whole descriptors) instead of
-    /// running against a row the person never saw.
+    /// Outside tests no catalog pins declarations, so every floor a catalog
+    /// applies is the declarations channel's loaded document: live, else last
+    /// good, else the copy this release embeds.
     #[test]
-    fn a_rows_floor_is_part_of_the_descriptor_an_approval_compares() {
-        let plain = MarketplaceCatalog::from_bytes(&registry("public")).unwrap();
-        let floored = MarketplaceCatalog::from_bytes(&registry_with_floor(json!("0.1.0"))).unwrap();
-        let approved = plain
-            .resolve_extension_for_install("public-agent", ProviderTier::Public)
-            .unwrap();
-        let current = floored
-            .resolve_extension_for_install("public-agent", ProviderTier::Public)
-            .unwrap();
-        assert_ne!(approved, current);
+    fn an_unpinned_catalog_reads_the_loaded_declarations() {
+        let catalog = MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).unwrap();
+        for id in catalog.extensions.keys() {
+            assert_eq!(
+                catalog.extension_floor(id),
+                crate::marketplace_declarations::min_biorouter(id),
+                "{id}"
+            );
+        }
+        // A pinned document stands for the loaded one, and only in a test.
+        let pinned = MarketplaceCatalog::from_bytes(&registry_with_example_notes())
+            .unwrap()
+            .with_declarations(declarations_with_floor("example-notes", "99.0.0"));
+        assert_eq!(
+            pinned
+                .extension_floor("example-notes")
+                .map(|floor| floor.to_string()),
+            Some("99.0.0".to_owned())
+        );
+    }
+
+    /// The fixture registry with `min_biorouter` set on its public row.
+    fn registry_with_floor(floor: serde_json::Value) -> Vec<u8> {
+        let mut value: serde_json::Value = serde_json::from_slice(&registry("public")).unwrap();
+        value["extensions"][0]["min_biorouter"] = floor;
+        serde_json::to_vec(&value).unwrap()
     }
 
     /// The registry ids of the rows that carry a `min_biorouter` while the
@@ -1154,22 +1254,6 @@ mod tests {
              build: a person on an older build could not uninstall it. Move that door to \
              resolve_extension_for_removal first, then publish the floor."
         );
-    }
-
-    #[test]
-    fn an_unreadable_floor_rejects_the_registry() {
-        for floor in [
-            json!("1.95"),
-            json!("v1.95.0"),
-            json!(""),
-            json!(195),
-            json!(["1.95.0"]),
-        ] {
-            assert!(
-                MarketplaceCatalog::from_bytes(&registry_with_floor(floor.clone())).is_err(),
-                "{floor}"
-            );
-        }
     }
 
     #[test]

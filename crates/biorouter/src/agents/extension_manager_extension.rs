@@ -4009,6 +4009,87 @@ mod tests {
         assert!(ensure_descriptor_unchanged(&approved, &changed).is_err());
     }
 
+    /// The fixture catalog with the catalog floor `floor` declared for its
+    /// public row, through the declarations channel's own parser.
+    fn floored_marketplace_catalog(floor: &str) -> crate::marketplace::MarketplaceCatalog {
+        let declarations = crate::marketplace_declarations::Declarations::from_bytes(
+            &serde_json::to_vec(&serde_json::json!({
+                "format": 1,
+                "extensions": { "manager-public-fixture": { "min_biorouter": floor } },
+                "tool_kinds": [],
+                "credentials": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        marketplace_catalog().with_declarations(declarations)
+    }
+
+    /// A row above its catalog floor is refused for install, since an install
+    /// downloads a bundle this build cannot run, and still resolves for removal,
+    /// which downloads nothing. The caller check holds on both.
+    #[test]
+    fn a_marketplace_row_above_its_floor_resolves_for_removal_only() {
+        let catalog = floored_marketplace_catalog("99.0.0");
+        for caller in [ProviderTier::Public, ProviderTier::Private] {
+            let refusal = resolve_marketplace_extension(&catalog, "manager-public-fixture", caller)
+                .unwrap_err()
+                .to_string();
+            assert!(refusal.contains("requires Biorouter 99.0.0"), "{refusal}");
+            let removal = resolve_marketplace_extension_for_removal(
+                &catalog,
+                "manager-public-fixture",
+                caller,
+            )
+            .unwrap();
+            assert_eq!(removal.registry_id, "manager-public-fixture");
+        }
+
+        // A private row stays refused to a public caller for removal too.
+        let hidden = resolve_marketplace_extension_for_removal(
+            &catalog,
+            "manager-private-fixture",
+            ProviderTier::Public,
+        )
+        .unwrap_err();
+        assert!(hidden.to_string().contains("unavailable"), "{hidden}");
+        assert!(resolve_marketplace_extension_for_removal(
+            &catalog,
+            "manager-private-fixture",
+            ProviderTier::Private,
+        )
+        .is_ok());
+    }
+
+    /// The floor is not part of the descriptor an approval binds, so a floor
+    /// that appears between the card and the click leaves the row "unchanged".
+    /// The install resolves the row again after the click
+    /// (`handle_install_extension`), and that resolution checks the floor, so
+    /// the install is refused rather than run on a build below it.
+    #[test]
+    fn an_install_approved_before_its_floor_appeared_is_refused_at_install() {
+        let before = marketplace_catalog()
+            .with_declarations(crate::marketplace_declarations::Declarations::default());
+        let approved =
+            resolve_marketplace_extension(&before, "manager-public-fixture", ProviderTier::Public)
+                .unwrap();
+
+        let after = floored_marketplace_catalog("99.0.0");
+        let same_row = resolve_marketplace_extension_for_removal(
+            &after,
+            &approved.registry_id,
+            ProviderTier::Public,
+        )
+        .unwrap();
+        assert!(ensure_descriptor_unchanged(&approved, &same_row).is_ok());
+
+        let refusal =
+            resolve_marketplace_extension(&after, &approved.registry_id, ProviderTier::Public)
+                .unwrap_err()
+                .to_string();
+        assert!(refusal.contains("requires Biorouter 99.0.0"), "{refusal}");
+    }
+
     #[tokio::test]
     async fn marketplace_install_and_delete_are_advertised_tools() {
         let (_dir, _manager, client, _session_id) = a_live_tool_client().await;
@@ -4194,6 +4275,16 @@ mod tests {
         let descriptor = trusted_marketplace_extension(registry_id, ProviderTier::Public)
             .await
             .unwrap_or_else(|error| panic!("the shipped {registry_id} descriptor loads: {error}"));
+        deletion_fixture_for(registry_id, &descriptor, label)
+    }
+
+    /// An installed package recorded as installed from `registry_id`, the row
+    /// `descriptor`: its directory, its configuration and its provenance.
+    fn deletion_fixture_for(
+        registry_id: &str,
+        descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
+        label: &str,
+    ) -> DeletionFixture {
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let extension_name = format!("ManagerDelete{label}{suffix}");
         let config_key = crate::config::extensions::name_to_key(&extension_name);
@@ -4222,6 +4313,41 @@ mod tests {
         };
         fixture.assert_provenance_present();
         fixture
+    }
+
+    /// The agent's uninstall door resolves rows for removal: a row above its
+    /// catalog floor still names the package a person installed from an older
+    /// catalog, and a private row stays refused to a public caller.
+    #[test]
+    fn marketplace_deletion_preflight_names_a_row_above_its_floor() {
+        let _path_root = pinned_path_root();
+        let catalog = floored_marketplace_catalog("99.0.0");
+        let descriptor = resolve_marketplace_extension_for_removal(
+            &catalog,
+            "manager-public-fixture",
+            ProviderTier::Public,
+        )
+        .unwrap();
+        let fixture = deletion_fixture_for("manager-public-fixture", &descriptor, "AboveFloor");
+
+        let plans = preflight_marketplace_deletions_in(
+            &catalog,
+            &["manager-public-fixture".to_owned()],
+            ProviderTier::Public,
+        )
+        .unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].descriptor.registry_id, "manager-public-fixture");
+        assert_eq!(plans[0].package.provenance.config_key, fixture.config_key);
+        fixture.assert_provenance_present();
+
+        let hidden = preflight_marketplace_deletions_in(
+            &catalog,
+            &["manager-private-fixture".to_owned()],
+            ProviderTier::Public,
+        )
+        .unwrap_err();
+        assert!(hidden.to_string().contains("unavailable"), "{hidden}");
     }
 
     fn tool_result_text(result: &CallToolResult) -> String {
