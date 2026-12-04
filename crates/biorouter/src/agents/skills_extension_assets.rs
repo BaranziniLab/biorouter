@@ -67,11 +67,22 @@ struct SkillAssets {
 const SHIPPED: &[SkillAssets] = &[SkillAssets {
     name: "develop-biorouter-skill",
     bundle: None,
-    assets: &[Asset {
-        name: "references/supporting-files.md",
-        text: include_str!("builtin_skills/develop-biorouter-skill/references/supporting-files.md"),
-        sha256: "54d4ece54810fa7571ffa0c69be9aa5c1e1a08dcff2f49e4246c14fb3ee0b8eb",
-    }],
+    assets: &[
+        Asset {
+            name: "references/supporting-files.md",
+            text: include_str!(
+                "builtin_skills/develop-biorouter-skill/references/supporting-files.md"
+            ),
+            sha256: "54d4ece54810fa7571ffa0c69be9aa5c1e1a08dcff2f49e4246c14fb3ee0b8eb",
+        },
+        Asset {
+            name: "references/optimizing-the-description.md",
+            text: include_str!(
+                "builtin_skills/develop-biorouter-skill/references/optimizing-the-description.md"
+            ),
+            sha256: "1052f08e14b23f4f0c52f8374a921537e6bd135db0c4379bfd57cd3ae34b52b2",
+        },
+    ],
 }];
 
 /// Every shipped file, as `(skill, path relative to the skill)`.
