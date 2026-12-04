@@ -21,7 +21,9 @@
 //!   the generation's manifest when it is written and are compared at load, so
 //!   a file swapped for another with the same bytes is still noticed.
 //! - **Repair only what Biorouter made.** A folder without the ownership
-//!   marker is somebody else's: it is refused and never written to.
+//!   marker is somebody else's: it is refused and never written to. The one
+//!   exception is an empty one, which is what a start that stopped between
+//!   creating the folder and writing its marker leaves; it is claimed.
 //! - **Never replace in place.** A repair writes a whole new generation and
 //!   switches the `current` pointer with one rename, so a read-only or
 //!   half-written old copy is never patched.
@@ -266,12 +268,17 @@ pub(super) fn on_disk_section(skill: &Skill) -> Option<String> {
 ///
 /// A copy that already verifies is left alone. A changed, missing or partly
 /// written copy is replaced by a new generation, but only inside a folder that
-/// carries [`OWNERSHIP_MARKER`]. A link, a folder other accounts can change,
-/// or a folder Biorouter did not create is refused and never written to.
+/// carries [`OWNERSHIP_MARKER`]. An empty folder without the marker is
+/// claimed first. A link, a folder other accounts can change, or a folder
+/// without the marker that holds anything is refused and never written to.
 pub fn materialise(skills_root: &Path) -> Result<Vec<ShippedFile>, AssetRefusal> {
     match AssetStore::open(skills_root) {
         Ok(store) => return store.files(),
-        Err(AssetRefusal::Missing(_)) | Err(AssetRefusal::Tampered(_)) => {}
+        // A folder without the marker is claimed only when it is empty; the
+        // writer judges that and refuses any other.
+        Err(AssetRefusal::Missing(_))
+        | Err(AssetRefusal::Tampered(_))
+        | Err(AssetRefusal::NotOurs(_)) => {}
         Err(other) => return Err(other),
     }
     imp::write_generation(skills_root)?;
@@ -741,23 +748,54 @@ mod imp {
     }
 
     /// Open the asset folder, creating it and its marker when it is absent.
-    /// An existing folder without the marker is refused.
+    /// An existing folder without the marker is refused unless it is empty
+    /// (see [`claim_empty`]).
     fn open_or_create_assets(root: &OwnedFd, skills_root: &Path) -> Result<OwnedFd, AssetRefusal> {
         let path = asset_dir(skills_root);
-        match open_assets(root, skills_root) {
-            Ok((assets, _)) => {
-                require_marker(&assets, &path)?;
-                Ok(assets)
-            }
+        let assets = match open_assets(root, skills_root) {
+            Ok((assets, _)) => assets,
             Err(AssetRefusal::Missing(_)) => {
-                sys::make_dir_at(root, ASSET_DIR)
-                    .map_err(|error| write_refusal(skills_root, &error))?;
-                let (assets, _) = open_assets(root, skills_root)?;
-                write_new_file(&assets, OWNERSHIP_MARKER, MARKER_TEXT.as_bytes())
-                    .map_err(|error| write_refusal(&path, &error))?;
+                match sys::make_dir_at(root, ASSET_DIR) {
+                    Ok(()) => {}
+                    // Another start made it first; it is judged below like
+                    // any folder that was already there.
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(write_refusal(skills_root, &error)),
+                }
+                open_assets(root, skills_root)?.0
+            }
+            Err(other) => return Err(other),
+        };
+        match require_marker(&assets, &path) {
+            Ok(()) => Ok(assets),
+            Err(AssetRefusal::NotOurs(not_ours)) => {
+                claim_empty(&assets, &path, not_ours)?;
                 Ok(assets)
             }
             Err(other) => Err(other),
+        }
+    }
+
+    /// Mark an asset folder that has no marker and holds nothing.
+    ///
+    /// The folder is made before its marker is written, so a start that
+    /// stopped in between (a crash, a kill, a full disk) leaves exactly this,
+    /// and so does another start caught between the two steps. Nothing in an
+    /// empty folder can be lost, so it is claimed; before this, the disk copy
+    /// stayed off until someone deleted the folder. A folder holding anything
+    /// is somebody else's and stays refused with `not_ours`.
+    fn claim_empty(assets: &OwnedFd, path: &Path, not_ours: String) -> Result<(), AssetRefusal> {
+        let names = sys::list_names(assets).map_err(|error| io_refusal(path, &error))?;
+        if !names.is_empty() {
+            return Err(AssetRefusal::NotOurs(not_ours));
+        }
+        match write_new_file(assets, OWNERSHIP_MARKER, MARKER_TEXT.as_bytes()) {
+            Ok(_) => Ok(()),
+            // Another start claimed it between the listing and the write.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                require_marker(assets, path)
+            }
+            Err(error) => Err(write_refusal(path, &error)),
         }
     }
 
@@ -1080,6 +1118,11 @@ mod sys {
             unsafe { libc::close(duplicate) };
             return Err(error);
         }
+        // The duplicate shares the held handle's position, so a second
+        // listing through the same handle would start where the first one
+        // ended and see nothing. Always read from the start.
+        // SAFETY: `stream` is a valid open stream.
+        unsafe { libc::rewinddir(stream) };
         let mut names = Vec::new();
         loop {
             // SAFETY: `stream` is a valid open stream.
