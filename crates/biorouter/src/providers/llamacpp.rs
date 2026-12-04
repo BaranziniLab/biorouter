@@ -1542,6 +1542,25 @@ mod tests {
         }
     }
 
+    /// OP-P0-04: the server renders the chat template and tokenises the result,
+    /// so a special-token spelling in message text can become the control token
+    /// itself. That holds for the bundled sidecar and for every external host,
+    /// loopback or not, unlike the tier and the affiliation above.
+    #[test]
+    fn the_server_reads_template_tokens_from_text_wherever_it_runs() {
+        for external in [
+            None,
+            Some("http://127.0.0.1:11543/"),
+            Some("http://gpu.lab.example.org:11543/"),
+            Some("https://inference.example.org/"),
+        ] {
+            assert!(
+                provider_with_external_base(external).reads_chat_template_tokens_from_text(),
+                "{external:?}"
+            );
+        }
+    }
+
     /// The product decision: the default is Qwen3.8 27B on every memory tier.
     /// A machine below the catalog minimum gets the same answer plus a
     /// below-minimum warning (in the route), never a different model.

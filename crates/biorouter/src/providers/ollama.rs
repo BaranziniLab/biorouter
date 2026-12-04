@@ -5121,6 +5121,24 @@ mod tests {
         )
     }
 
+    /// OP-P0-04: the server renders the chat template and tokenises the result,
+    /// so a special-token spelling in message text can become the control token
+    /// itself. That holds on any host, loopback or not, and under any name a
+    /// custom provider on this engine was given.
+    #[test]
+    fn the_server_reads_template_tokens_from_text_wherever_it_runs() {
+        for host in [
+            "http://127.0.0.1:11434",
+            "http://10.0.0.5:11434",
+            "https://inference.example.org",
+        ] {
+            let provider =
+                OllamaProvider::from_custom_config(ModelConfig::new_or_fail("qwen3"), config(host))
+                    .expect("test Ollama provider should construct");
+            assert!(provider.reads_chat_template_tokens_from_text(), "{host}");
+        }
+    }
+
     /// An Ollama cloud model runs on ollama.com even through a loopback
     /// `OLLAMA_HOST`: Ollama forwards the conversation there. The tier and the
     /// affiliation follow where the MODEL runs, not where the server is — by
