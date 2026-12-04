@@ -143,8 +143,9 @@ fn refuse_writes_into_protected_folders(targets: &[PathBuf]) -> Result<(), Error
         {
             return Err(file_error(format!(
                 "'{}' is inside {}, which Biorouter keeps read-only, so the text editor did not \
-                 change it. To change a skill you installed there, reinstall it with Add Skill on \
-                 the Skills page or with `biorouter skill install --force`.",
+                 change it. To write or change a skill, work on a copy in the working folder, \
+                 then install it with Add Skill on the Skills page or with \
+                 `biorouter skill install --force`.",
                 target.display(),
                 root.display()
             )));
@@ -1358,14 +1359,18 @@ impl DeveloperServer {
         let editor_model = create_editor_model();
 
         // J-P01: Biorouter's skills folder holds the shipped skills and the
-        // pinned, read-only copies of their supporting files. Every sandboxed
-        // shell this process starts keeps it read-only, even when the chat's
-        // working folder contains it, and the text editor never changes it in
-        // any mode (`refuse_writes_into_protected_folders`). With the shell
-        // sandbox off (the default), the shell runs with the user's own
-        // authority and can still change it; the supporting files are then
-        // guarded by their read-only mode and by the pin check at load, and a
-        // changed shipped SKILL.md is rewritten at the next start.
+        // pinned, read-only copies of their supporting files. Two writers in
+        // THIS process read the registry: every sandboxed shell keeps the
+        // folder read-only, even when the chat's working folder contains it,
+        // and this server's text editor refuses to change it in any mode
+        // (`refuse_writes_into_protected_folders`). Nothing else does. With
+        // the shell sandbox off (the default), the shell runs with the user's
+        // own authority and can still change the folder. The document tools
+        // of Web & Documents run in their own process, never read this
+        // registry, and ask the person before every write. The supporting
+        // files are then guarded only by their read-only mode and by the pin
+        // check at load, and a changed shipped SKILL.md is rewritten at the
+        // next start.
         biorouter_sandbox::shell_sandbox::protect_from_writes(crate::paths::in_config_dir(
             "skills",
         ));
@@ -1616,6 +1621,20 @@ impl DeveloperServer {
         let requested =
             absolute_file_path(&params.path, access.workspace.root()).map_err(file_error)?;
         let is_diff = params.command == "str_replace" && params.diff.is_some();
+        let is_mutation = params.command != "view";
+        if is_mutation {
+            // J-P01: judged first on the path as asked and on every file a
+            // diff names from it, before the path is bound, so a write into
+            // the skills folder gets this refusal whatever else would refuse
+            // it. A diff that does not parse is left to the checks below.
+            let mut asked = vec![requested.clone()];
+            if let Some(diff) = params.diff.as_deref().filter(|_| is_diff) {
+                if let Ok(targets) = super::text_editor::diff_target_paths(&requested, diff) {
+                    asked.extend(targets);
+                }
+            }
+            refuse_writes_into_protected_folders(&asked)?;
+        }
         let path = access.bind(
             &requested,
             if params.command == "view" || is_diff {
@@ -1625,11 +1644,10 @@ impl DeveloperServer {
             },
         )?;
 
-        let is_mutation = params.command != "view";
         if is_mutation {
-            // J-P01: judged on the path as asked, as bound, and on every file a
-            // diff names, before anything is read or written.
-            let mut targets = vec![requested.clone(), path.to_path_buf()];
+            // J-P01: judged again on the bound path and on every file a diff
+            // names from it, before anything is read or written.
+            let mut targets = vec![path.to_path_buf()];
             if let Some(diff) = params.diff.as_deref().filter(|_| is_diff) {
                 targets.extend(super::text_editor::diff_target_paths_bounded(&path, diff)?);
             }
