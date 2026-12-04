@@ -155,9 +155,9 @@ const OTHER_SECRET_NAMES: &[&str] = &[
 /// spellings OAuth responses, SDK caches and the AWS, Azure and Box CLIs' files use. These
 /// count as a secret's name only as a quoted key of a record (JSON, Python's dict repr,
 /// structured content), a NUL-framed `name=value` (a process's `environ`), or a parameter
-/// (`name=value` after a URL's `?`, `&`, `#` or `;`, a quote, a blank or a NUL;
-/// [`is_record_secret_name`]), because code spells them the same way
-/// (`access_token = self._session.access_token_value`).
+/// (`name=value` after a URL's `?`, `&`, `#` or `;`, a quote, a blank, a NUL, an option's
+/// dash, a colon, a slash or an outer pair's `=`; [`is_record_secret_name`]), because code
+/// spells them the same way (`access_token = self._session.access_token_value`).
 const OAUTH_SECRET_NAMES: &[&str] = &[
     "access_token",
     "accessToken",
@@ -389,10 +389,13 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
         // An OAuth token as a parameter (OP-P0-03): an implicit grant's redirect
         // (`#access_token=…`), a token request (`refresh_token=…`), a `curl -d` body, an
         // `export`, a `ps eww` line, a process's `environ`. The parameter starts the text or
-        // a line or follows `?`, `&`, `#`, `;`, a quote, a blank or a NUL, in either spelling
-        // of [`OAUTH_SECRET_NAMES`], and its value may be quoted. A keyword argument in code
-        // (`f(refresh_token=value)`) follows a bracket and is not read here; one after a comma
-        // and a space (`f(a, refresh_token=value2)`) is, and [`Check::UrlParameter`] keeps it.
+        // a line or follows `?`, `&`, `#`, `;`, a quote, a blank, a NUL, a dash (an option,
+        // `--refresh_token=…`), a colon (`env:refresh_token=…`), a slash or an `=` (an outer
+        // pair, `--env=access_token=…`), in either spelling of [`OAUTH_SECRET_NAMES`], and its
+        // value may be quoted. An attribute (`self.refresh_token=…`) and a keyword argument in
+        // code (`f(refresh_token=value)`) follow a dot or a bracket and are not read here; one
+        // after a comma and a space (`f(a, refresh_token=value2)`) is, and
+        // [`Check::UrlParameter`] keeps it.
         d(
             "secret-value",
             oauth_parameter_pattern().as_str(),
@@ -673,12 +676,12 @@ fn nul_secret_pair(field: &str) -> Option<&str> {
 }
 
 /// The pattern of [`Check::UrlParameter`]'s detector: an [`OAUTH_SECRET_NAMES`] name after
-/// the start of a line, `?`, `&`, `#`, `;`, a quote, a blank or a NUL, then `=` and a value
-/// in double quotes, in single quotes, or bare up to the next `&`, blank, `#`, quote, `<`,
-/// `>`, `;` or NUL.
+/// the start of a line, `?`, `&`, `#`, `;`, a quote, a blank, a NUL, `:`, `/`, `=` or `-`,
+/// then `=` and a value in double quotes, in single quotes, or bare up to the next `&`,
+/// blank, `#`, quote, `<`, `>`, `;` or NUL.
 fn oauth_parameter_pattern() -> String {
     format!(
-        r#"(?m)(?:^|[?&#;"' \t\x00])(?P<name>{})=(?P<value>"[^"\n\x00]*"|'[^'\n\x00]*'|[^&\s#"'<>;\x00]+)"#,
+        r#"(?m)(?:^|[?&#;"' \t\x00:/=-])(?P<name>{})=(?P<value>"[^"\n\x00]*"|'[^'\n\x00]*'|[^&\s#"'<>;\x00]+)"#,
         OAUTH_SECRET_NAMES.join("|")
     )
 }
