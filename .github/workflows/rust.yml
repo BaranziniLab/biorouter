@@ -22,7 +22,8 @@ name: Rust
 #                  that OS's FULL suite instead (scripts/ci/choose-os-suite.sh).
 #   website only   a pull request whose every changed path is under landing/
 #                  or docs/website/, none of them a website file the Rust build
-#                  reads (scripts/ci/website-only.sh), runs `guards`, `changes`
+#                  reads, a symbolic link or a submodule
+#                  (scripts/ci/website-only.sh), runs `guards`, `changes`
 #                  and the gate and skips every job that builds or tests Rust.
 #                  A push to main of only such paths starts no run at all
 #                  (`on.push.paths` below). frontend.yml runs the site's checks.
@@ -58,6 +59,9 @@ on:
     # by GitHub's word rather than a run of ours: the filter pattern cheat
     # sheet defines `**` as zero or more of any character, and its table of
     # file path patterns says `'**'` is the default when there is no path filter.
+    # The same docs say `**/` matches no folder too, so 'docs/website/*.md'
+    # repeats part of the line before it; it holds on any other reading, and
+    # the script derives it from that line.
     #
     # GitHub reads at most the first 3,000 files of a push's diff (older copies
     # of its docs say 300): a push of more files, whose first 3,000 are all
@@ -75,6 +79,7 @@ on:
       - 'landing/scripts/build-provider-catalog.mjs'
       - 'landing/marketplace-search.js'
       - 'docs/website/**/*.md'
+      - 'docs/website/*.md'
   schedule:
     - cron: "0 7 * * *"   # nightly: the full cross BUILD + glibc floor, and the full macOS/Windows suites
   # A schedule-only job is a job nobody can check. When this was written,
@@ -122,6 +127,8 @@ env:
   # scripts/ci/choose-os-suite.sh and scripts/ci/website-only.sh. Its name
   # starts with neither CARGO nor RUST on purpose: rust-cache hashes those
   # variables into its key, and a new one would make every cache miss.
+  # `website-only.sh --check` holds this line as it is, and fails when a job
+  # sets its own CI_FULL_SUITE or a step reads an env name nothing sets.
   CI_FULL_SUITE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
 # The repository's default token has been read-only since 2026-11-30, but that
