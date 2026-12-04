@@ -35,6 +35,8 @@ These are the pages on biorouter.ucsf.edu that explain Biorouter. The documentat
 - [Applications](https://biorouter.ucsf.edu/docs.html#apps): small web pages with their own agent, built by Application Drafter
 - [Crew](https://biorouter.ucsf.edu/docs.html#crew): channels, shared files and agent tasks for a lab, hosted on a shared Linux server
 - [The agent loop](https://biorouter.ucsf.edu/docs.html#agentloop): how model calls and tool calls run, and what the model sees
+- [Decision models](https://biorouter.ucsf.edu/docs.html#decisions): optional fast models that answer a fixed question with a probability for each answer, so a chat can check its own work, screen a large input and hold back the phases of a plan
+- [Subagents and orchestration](https://biorouter.ucsf.edu/docs.html#orchestration): hand parts of a task to subagents, work in several chats at once and run a plan in phases, with each part visible and stoppable
 - [Configuration](https://biorouter.ucsf.edu/docs.html#config): the settings file, the environment variables and which source wins
 - [Architecture](https://biorouter.ucsf.edu/docs.html#architecture): the interface, the agent and the extensions that give it tools
 
@@ -43,3 +45,4 @@ These are the pages on biorouter.ucsf.edu that explain Biorouter. The documentat
 - [GitHub repository](https://github.com/BaranziniLab/biorouter): source code and issues
 - [Releases](https://github.com/BaranziniLab/biorouter/releases): release notes and every installer
 - [BAAM registry](https://biorouter.ucsf.edu/registry.json): the machine-readable catalog of the extensions and skills BAAM lists
+- [Credits](https://biorouter.ucsf.edu/credits.json): who made each BAAM extension and skill, its license and, where it has any, its sources

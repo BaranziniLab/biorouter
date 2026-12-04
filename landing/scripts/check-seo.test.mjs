@@ -42,7 +42,7 @@ function fixture() {
     copy(page.file);
     copy(page.source);
   }
-  for (const rel of ['robots.txt', 'llms.txt', 'registry.json', 'icon.png', 'assets/og/biorouter-card.png']) copy(rel);
+  for (const rel of ['robots.txt', 'llms.txt', 'registry.json', 'credits.json', 'icon.png', 'assets/og/biorouter-card.png']) copy(rel);
   // The copy gets every block written, so the baseline below is clean even
   // while a page in the real tree is waiting for build-seo.mjs.
   for (const page of PAGES) {
