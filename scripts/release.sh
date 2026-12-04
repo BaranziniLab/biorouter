@@ -641,6 +641,61 @@ check_release_dmg() { # <dmg>
   log "$name: signed by team $TEAM_ID with a secure timestamp, ticket stapled, Gatekeeper: $(tr '\n' ' ' <<<"$assessment")✓"
 }
 
+# Staples the ticket of notarization submission <id> to <dmg>, riding out the race
+# described above sign_notarize_staple_dmg. After a failed `stapler staple` it
+# waits, then keeps the file if `stapler validate` accepts it now (the failed
+# attempt may have written a good ticket that its own validation checked too
+# early), and otherwise runs `stapler staple` again. The waits are 15, 30, 60, 90
+# and 105 seconds, 300 in all, so stapler staple runs at most 6 times. Tests alone
+# set BIOROUTER_TEST_STAPLE_WAIT_SECONDS, which replaces the length of every wait
+# and never the number of attempts. Nothing here signs or notarizes again, and a
+# file this accepts still has to pass check_release_dmg afterwards.
+staple_dmg_ticket() { # <dmg> <submission id>
+  local dmg="$1" id="$2" name out checked wait_s attempt=1 attempts
+  local test_wait="${BIOROUTER_TEST_STAPLE_WAIT_SECONDS:-}"
+  name="$(basename "$dmg")"
+  case "$test_wait" in
+    *[!0-9]*) die "BIOROUTER_TEST_STAPLE_WAIT_SECONDS must be a whole number of seconds, not '$test_wait'" ;;
+  esac
+  # The waits, in seconds, before each further attempt. `set --` here sets this
+  # function's own positional parameters, so no word splitting is involved.
+  set -- 15 30 60 90 105
+  attempts=$(($# + 1))
+  if out="$(xcrun stapler staple "$dmg" 2>&1)"; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  for wait_s in "$@"; do
+    printf '%s\n' "$out" >&2
+    wait_s="${test_wait:-$wait_s}"
+    log "stapler staple failed on attempt $attempt of $attempts for $name (submission $id); Apple may not have finished publishing the ticket, waiting ${wait_s}s"
+    sleep "$wait_s"
+    if checked="$(xcrun stapler validate "$dmg" 2>&1)"; then
+      log "$name: stapler validate now accepts the ticket attempt $attempt wrote, keeping it"
+      return 0
+    fi
+    printf '%s\n' "$checked" >&2
+    attempt=$((attempt + 1))
+    log "stapler validate still refuses $name, running stapler staple again (attempt $attempt of $attempts)"
+    if out="$(xcrun stapler staple "$dmg" 2>&1)"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+  done
+  die "could not staple the notarization ticket to $name after $attempts attempts (submission $id); last stapler output: $(tr '\n' ' ' <<<"$out")"
+}
+
+# Signs <dmg> with SIGN_IDENTITY and a secure timestamp, notarizes it under
+# TEAM_ID, staples the ticket and runs check_release_dmg on the result. Stapling
+# can lose a race with Apple: notarytool can report Accepted before the new ticket
+# is published everywhere `stapler` looks for it. On 1.94.8 (submission
+# c1fa2402-dee6-4d6a-859b-e1b7e0577992) `stapler staple` wrote the ticket, failed
+# its own immediate validation with "the written data did not validate" and
+# Error 73, and minutes later the same file read stapled, `stapler validate`
+# passed and spctl named it a notarized Developer ID. So stapling goes through
+# staple_dmg_ticket, which waits and checks or staples again for about 5 minutes
+# before it gives up. The checks that follow are unchanged, so a retry can never
+# accept a dmg they would refuse.
 sign_notarize_staple_dmg() { # <dmg>
   local dmg="$1" name force="" out rc=0 parsed id status
   name="$(basename "$dmg")"
@@ -690,7 +745,7 @@ print(data.get("status") if isinstance(data.get("status"), str) else "")
     die "notarization of $name did not succeed (status: ${status:-unknown}, notarytool exit $rc${id:+, submission $id})"
   fi
   log "$name notarized (submission $id, $status)"
-  xcrun stapler staple "$dmg" || die "could not staple the notarization ticket to $name"
+  staple_dmg_ticket "$dmg" "${id:-unknown}"
   check_release_dmg "$dmg" \
     || die "$name was signed, notarized and stapled but does not pass the dmg checks (above)"
 }

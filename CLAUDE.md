@@ -68,10 +68,47 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   dispatch on a throwaway branch at that commit, never re-run the cancelled `main` run (it would
   cancel the current one). `docs/testing/continuous-integration.md` has the commands. The nightly,
   dispatches, releases and the website deploy are never cancelled by a push.
+- **A change to the website only runs no Rust** (owner's rule, 2026-12-03). Website only means
+  every changed path is under `landing/` or `docs/website/` and none is a site file the Rust build
+  or its tests read (`RUST_READS` in `scripts/ci/website-only.sh`): `landing/registry.json`,
+  `landing/credits.json`, the Baseten fixture, the feed builder, `landing/marketplace-search.js`,
+  and every `.md` under `docs/website/`, because two lib tests walk every `.md` under `docs/`
+  (`RUST_WALKS`). The pages (`docs/website/pages/*.html`, `shell.html`) stay website only. A
+  symbolic link or a submodule, before or after the change, is never website only: those walks
+  follow a link, so `docs/website/loop -> ..` would lead them anywhere.
+  On such a pull request the `Changed paths` job answers true (false when the pull request carries
+  the `ci:full` label) and every Rust job in `rust.yml` is
+  skipped; `guards` and the gate still run, and the five required checks still report, because a
+  job skipped by its own `if:` counts as passing. On such a push to `main`, `rust.yml` and
+  `apps-smoke.yml` start no run (`on.push.paths`), so they cancel no older `main` run; `Frontend`
+  (the site's checks, no Rust) and the deploy still run, and the deploy now carries the
+  retired-name guard. It fails closed: the Rust jobs skip only on an answer of exactly `true`, so
+  a `Changed paths` that fails before it answers, or an unreadable diff, runs everything, and the
+  gate needs `Changed paths`, so any failure there is red. Never give `rust.yml`'s
+  `pull_request` trigger a path filter: a workflow that never starts leaves its required checks
+  pending forever.
+  Rust code that reads a new site file adds it to `RUST_READS` and to both push filters (a
+  pattern with `**/` is listed again with no folder there, as `docs/website/*.md`, a line the
+  script derives), and
+  Rust code that walks a folder holding site files (`docs/`, a site folder, or one inside it,
+  with `read_dir`, `WalkDir`, `include_dir!` and the like) gets a `RUST_WALKS` line, or
+  `website-only.sh --check` in `guards` fails. `--check` finds a site path written whole in one
+  string (a format placeholder before it is fine) and a string that is only a site folder's name,
+  as `join("landing")` has; a path put together any other way is not found, so write it whole.
+  It reads only `.rs` files and `Cargo.toml`, never `scripts/` or the desktop UI build, and it
+  finds a walk only where the folder's name and the call that lists files share a file, so a
+  walk helper defined in another file defeats it.
+  `--check` also holds `rust.yml`'s wiring: every job but `changes`, `guards` and the gate (the
+  nightly ones included) needs `changes` and joins `!cancelled()` and
+  `needs.changes.outputs.website_only != 'true'` to its `if:` with `&&`, the gate needs
+  `changes`, `guards` and every ubuntu Rust job a pull request runs and fails on any result but
+  success or skipped, and the workflow `env:` sets `CI_FULL_SUITE` (the `ci:full` label) as it
+  is, with no job setting its own. `--self-test` seeds each fault, the removed
+  wiring included, and fails if `--check` misses one. Both run in `guards`.
 - **Required checks** are gate jobs that fail unless every job they name passed:
-  `test (ubuntu-latest)` (guards, cross-check, socket gate, lib tests, the three shards) and
-  `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the registry
-  generator checks), plus
+  `test (ubuntu-latest)` (`Changed paths`, guards, cross-check, socket gate, lib tests, the three
+  shards) and `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the
+  registry generator checks), plus
   `test (macos-latest)`, `test (windows-latest)` and `no-ai-coauthor`. Those five names are what
   branch protection requires: renaming one blocks every merge.
 - Before 2026-09, `rust.yml` ran only the sandbox's integration target, so a green run said
