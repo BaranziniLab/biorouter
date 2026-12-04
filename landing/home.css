@@ -5,6 +5,17 @@
 /* Wide enough for the headline's second line to stay one line from 768px up;
    the lede keeps its own measure. */
 .hero-text { max-width: 1040px; }
+/* The lede's one link, to the acceptable use policy: ink, underlined by a 1px
+   coral rule, as prose links are on the about and guide pages (about.css a.inline). */
+a.inline {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--coral-bar);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  transition: color var(--dur-fast) var(--ease);
+}
+a.inline:hover { color: var(--coral); text-decoration-color: var(--coral); }
 .hero-meta { margin: 24px 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--subtle); }
 .hero-meta a { color: var(--subtle); }
 /* One quiet line under the meta that points to the newest update. */

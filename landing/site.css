@@ -288,11 +288,14 @@ code, kbd, pre, samp { font-family: var(--mono); }
   /* With scripts off, the menu is written out under the brand. The `js` class
      that turns this off is set by one line in every page's head, before the
      first paint: set from site.js at the end of the body, it came after a paint
-     of this taller header, and the page jumped up under it as it loaded. */
+     of this taller header, and the page jumped up under it as it loaded. The
+     same line takes the class back at the load event unless site.js has marked
+     the page `site-ready`, so if site.js never runs this layout returns (at
+     once: the menu's fade does not run) and the menu stays reachable. */
   html:not(.js) .site-header { position: static; }
   html:not(.js) .site-header .wrap { height: auto; padding-top: 16px; flex-wrap: wrap; }
   html:not(.js) .menu-btn, html:not(.js) .header-slack { display: none; }
-  html:not(.js) .nav { position: static; width: 100%; margin: 0; padding: 0 0 16px; visibility: visible; opacity: 1; transform: none; }
+  html:not(.js) .nav { position: static; width: 100%; margin: 0; padding: 0 0 16px; visibility: visible; opacity: 1; transform: none; transition: none; }
   html:not(.js) .nav .slack-link { display: inline-flex; align-self: flex-start; margin-top: 12px; }
 }
 

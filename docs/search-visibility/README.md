@@ -1,5 +1,9 @@
 # Search visibility
 
+> **What this is.** The index for the search-visibility documentation: the research, the plan, the owner's actions and their ready-to-paste text, and the before and after measurements for how search engines and AI answer engines find Biorouter.
+> **Status:** Current. The folder was started on 2026-12-03; each document's own header says what it covers and how current it is.
+> **Audience:** maintainers of the Biorouter website, the project owner, and anyone who writes about Biorouter in public.
+
 This folder covers how people and AI answer engines find Biorouter on the web: how the public site at <https://biorouter.ucsf.edu/> is made crawlable and understandable to Google, Bing, ChatGPT search, Claude, Perplexity and the others, what Biorouter's presence looks like off its own site (GitHub, lists, citations, university pages), and how both are measured. It holds the research the plan rests on, the plan itself, the actions that need the owner's accounts or approval, ready-to-paste text for those actions, and the before and after measurements.
 
 Come here when you are changing the site's metadata, robots or sitemap rules, structured data or landing copy, when you are about to post about Biorouter somewhere off the site, or when you want to know whether a past change helped. The work started on 2026-12-03.

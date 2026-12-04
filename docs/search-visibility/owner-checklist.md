@@ -286,7 +286,7 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 
 **Steps.**
 
-1. When the site changes merge and deploy, write the date in [measurement](measurement.md#after-live-pending).
+1. When the site changes from [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621) merge and deploy, write the date in [measurement](measurement.md#after-live-pending).
 2. The same day: the sitemap submissions and URL Inspection ([right after the deploy](#right-after-the-deploy-submit-the-sitemap-and-inspect-the-pages)), then live probes, Lighthouse, the head audit, Google's Rich Results Test and the schema.org validator.
 3. Deploy date plus 4 weeks: re-run the 33 queries, and read Search Console and Bing for the first time if they are set up.
 4. Deploy date plus 8 weeks: re-run the queries again and re-check the off-site items done by then.

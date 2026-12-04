@@ -1,7 +1,7 @@
 # Search visibility measurement
 
 > **What this is.** The baseline of how biorouter.ucsf.edu and Biorouter's off-site presence looked to search engines before the search-visibility work, the method for measuring again, the "after" results measured locally, and the live "after" results, which are pending.
-> **Status:** Current. The baseline was taken on 2026-12-03 (US Pacific time; the Lighthouse runs are dated 2026-12-04 UTC). The changes were measured locally on 2026-12-03, against copies of the site served from localhost. The live "after" section is pending: no change had been deployed as of 2026-12-03.
+> **Status:** Current. The baseline was taken on 2026-12-03 (US Pacific time; the Lighthouse runs are dated 2026-12-04 UTC). The changes were measured locally on 2026-12-03, against copies of the site served from localhost. The live "after" section stays pending until the changes from [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621) reach the live site and its deploy date is recorded.
 > **Audience:** whoever deploys the site changes or carries out an [owner checklist](owner-checklist.md) item, and anyone asking whether the work helped.
 
 The point of this page is a fair comparison. Each "after" measurement repeats a "before" measurement with the same tool, the same pages and the same queries, so record any change of method beside the result. The decisions being measured are in the [strategy](strategy.md); the findings cited by identifier (for example M3-02) are in the [research report](research-report.md).
@@ -293,9 +293,9 @@ In the after tree every JSON-LD block parses. The before tree has none on any pa
 
 ## After, live (pending)
 
-The deploy date was not set as of 2026-12-03. When the site changes deploy, write the date here and fill in each row on its date. Run the live Lighthouse and the head audit right after the deploy, so they compare with the local results above, and the query baseline four and eight weeks after it, since indexing takes time.
+The site changes land with [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621). When they deploy, write the date here and fill in each row on its date. Run the live Lighthouse and the head audit right after the deploy, so they compare with the local results above, and the query baseline four and eight weeks after it, since indexing takes time.
 
-Deploy date: not yet deployed.
+Deploy date: not yet recorded.
 
 | Measurement | When | Result |
 |---|---|---|

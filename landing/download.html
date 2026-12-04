@@ -45,7 +45,10 @@
 <meta name="theme-color" content="#1b1b19" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="icon-transparent.svg" type="image/svg+xml">
 <link rel="icon" href="icon-transparent-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
-<script>document.documentElement.classList.add('js');</script>
+<script>document.documentElement.classList.add('js');window.addEventListener('load',function(){var c=document.documentElement.classList;if(!c.contains('site-ready'))c.remove('js')});</script>
+<!-- download.js shows the installer offer once it has picked one, or after its own 2 s failsafe.
+     If download.js never runs, the offer shows as written 3 s after the page has loaded. -->
+<script>window.addEventListener('load',function(){setTimeout(function(){var g=document.querySelector('.get');if(g)g.classList.add('ready')},3000)});</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&text=Biorouter&display=swap">

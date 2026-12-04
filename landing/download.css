@@ -27,7 +27,8 @@
   align-items: center; justify-items: start;
 }
 /* Hidden until the script has picked an installer, so nothing jumps. Without
-   the script the static state below is shown as written. */
+   the script the static state below is shown as written, and if download.js
+   fails to run, a line in the page's head shows it 3 s after the page loads. */
 .js .get:not(.ready) { visibility: hidden; }
 .get [hidden] { display: none; }
 .get-btns { grid-area: btns; display: flex; flex-wrap: wrap; gap: 12px; }

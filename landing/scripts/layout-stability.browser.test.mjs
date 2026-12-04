@@ -29,6 +29,8 @@
 //      class on <html>, which every head now sets before the first paint (site.js set it after
 //      one, and Lighthouse measured CLS 0.42 on a phone, 1.4 on docs.html). site.js is held back
 //      so the first paint comes before it; with scripts off the written-out layout still shows.
+//      If site.js never runs, the head takes the class back once the page has loaded, and on
+//      download.html the installer offer shows even when download.js never runs.
 //
 // Playwright is resolved out of ui/desktop/node_modules, as the other browser tests here do.
 // LANDING_ROOT points the test at another copy of the site, which is how it was shown red
@@ -518,6 +520,7 @@ if (!existsSync(PLAYWRIGHT)) {
       firstPaint: performance.getEntriesByName('first-paint')[0]?.startTime ?? Infinity,
       siteJs: performance.getEntriesByType('resource').find((r) => /\/site\.js$/.test(r.name))?.responseEnd ?? 0,
       shownDocs: [...document.querySelectorAll('.doc-page')].filter((p) => getComputedStyle(p).display !== 'none').map((p) => p.id),
+      js: document.documentElement.classList.contains('js'),
     }));
     await ctx.close();
     return out;
@@ -525,7 +528,8 @@ if (!existsSync(PLAYWRIGHT)) {
 
   // The loads below cover a few pages; this covers every page that loads site.js. The line
   // goes before the stylesheets, since an inline script after a stylesheet waits for it to load.
-  const JS_CLASS_LINE = "<script>document.documentElement.classList.add('js');</script>";
+  // It also takes the class back at the load event unless site.js marked the page `site-ready`.
+  const JS_CLASS_LINE = "<script>document.documentElement.classList.add('js');window.addEventListener('load',function(){var c=document.documentElement.classList;if(!c.contains('site-ready'))c.remove('js')});</script>";
   test('every page that loads site.js sets the js class in its head, before its stylesheets', () => {
     const pages = readdirSync(ROOT).filter((name) => name.endsWith('.html'));
     const missing = [];
@@ -554,6 +558,7 @@ if (!existsSync(PLAYWRIGHT)) {
         const moved = r.shifts.map((s) => `${s.value.toFixed(3)} ${s.nodes.join(', ')}`).join('; ');
         assert.ok(cls < LOAD_SHIFT, `layout shift ${cls.toFixed(3)} while loading: ${moved}`);
         if (docPage) assert.deepEqual(r.shownDocs, [docPage], 'the docs show one page, the one the address names');
+        assert.ok(r.js, 'site.js ran, so the page keeps its js class after the load event');
       });
     }
   }
@@ -577,6 +582,50 @@ if (!existsSync(PLAYWRIGHT)) {
       return { all: pages.length, shown: pages.filter((p) => getComputedStyle(p).display !== 'none').length };
     });
     assert.ok(docs.all > 1 && docs.shown === docs.all, `without the page script every docs page shows, one after another (${docs.shown} of ${docs.all})`);
+    await ctx.close();
+  });
+
+  // The head sets `js` before site.js has run, so a site.js that never runs (blocked, or failed
+  // to load) would leave a phone with a hidden menu and a menu button that does nothing. Once the
+  // page has loaded, the head takes the class back unless site.js marked itself, and the page
+  // falls back to the scripts-off layout.
+  test('with site.js blocked the menu is written out once the page has loaded', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1[:/])/, (route) => route.abort());
+    await page.route(/\/site\.js(\?|$)/, (route) => route.abort());
+    await page.goto(`${BASE}/about.html`, { waitUntil: 'load' });
+    await page.waitForTimeout(200);
+    const header = await page.evaluate(() => ({
+      js: document.documentElement.classList.contains('js'),
+      navVisibility: getComputedStyle(document.querySelector('.nav')).visibility,
+      navOpacity: getComputedStyle(document.querySelector('.nav')).opacity,
+      links: [...document.querySelectorAll('.nav a')].filter((a) => a.getBoundingClientRect().height > 0 && getComputedStyle(a).visibility === 'visible').length,
+    }));
+    assert.equal(header.js, false, 'the js class is taken back when site.js did not run');
+    assert.equal(header.navVisibility, 'visible', 'the menu is not hidden behind a button that does nothing');
+    assert.equal(header.navOpacity, '1', 'the menu is drawn at once, not faded in');
+    assert.ok(header.links >= 6, `the menu's links are written out (${header.links} shown)`);
+    await ctx.close();
+  });
+
+  // download.html hides the installer offer until download.js has picked one. download.js has
+  // its own failsafe, which cannot help when download.js itself never runs.
+  test('with download.js blocked the installer offer still shows', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage();
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1[:/])/, (route) => route.abort());
+    await page.route(/\/download\.js(\?|$)/, (route) => route.abort());
+    await page.goto(`${BASE}/download.html`, { waitUntil: 'load' });
+    const shown = await page
+      .waitForFunction(() => getComputedStyle(document.querySelector('.get')).visibility === 'visible', null, { timeout: 6000 })
+      .then(() => true, () => false);
+    const state = await page.evaluate(() => ({
+      js: document.documentElement.classList.contains('js'),
+      visibility: getComputedStyle(document.querySelector('.get')).visibility,
+    }));
+    assert.equal(state.js, true, 'site.js ran, so the page keeps its js layout');
+    assert.ok(shown, `the installer offer is still ${state.visibility} six seconds after the page loaded`);
     await ctx.close();
   });
 }
