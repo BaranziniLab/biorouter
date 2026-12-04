@@ -8,8 +8,10 @@ body. The tests read the log to prove where each credential went.
 The certificate is made fresh for each run by ``make_test_ca``: a throwaway
 certificate authority and one server certificate for ``localhost``, 127.0.0.1
 and ::1. Nothing is installed in any trust store; a test trusts the authority by
-passing its file (``SSL_CERT_FILE`` for a subprocess, an ``ssl.SSLContext`` in
-process).
+passing an ``ssl.SSLContext`` in process, or, for a subprocess, by putting the
+directory ``write_network_hook`` returns on its ``PYTHONPATH``. Kit 1.2.0 reads
+no ``SSL_CERT_FILE`` and refuses loopback addresses unless told otherwise, so
+the hook is the one way a child adapter reaches these servers.
 
 Behaviour, selected by query parameters so it works under any route:
 
@@ -26,6 +28,10 @@ Behaviour, selected by query parameters so it works under any route:
 * ``__bad_gzip=1``: answer with a body labelled gzip that is not gzip.
 * ``__sleep=<seconds>``: wait before answering.
 * ``__status=<code>``: answer with that status.
+* ``__retry_after=<value>``: send that ``Retry-After`` header.
+* ``__once=<key>``: apply ``__status`` and ``__retry_after`` only the first time
+  this key is seen (the log keeps the keys across ``clear()``), so a retry gets
+  a 200.
 * ``__binary=1``: answer with binary content.
 * anything else: answer 200 with a JSON echo of the request, headers included,
   so a test can also prove the kit removes secrets from what it returns.
@@ -40,6 +46,7 @@ import datetime
 import gzip
 import ipaddress
 import json
+import os
 import ssl
 import threading
 import time
@@ -65,6 +72,7 @@ class RecordedRequest:
     query: list[tuple[str, str]]
     headers: list[tuple[str, str]]
     body: bytes
+    received_at: float = 0.0
 
     def header(self, name: str) -> Optional[str]:
         for key, value in self.headers:
@@ -85,10 +93,20 @@ class RecordedRequest:
 class EchoLog:
     requests: list[RecordedRequest] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    once_seen: set[str] = field(default_factory=set)
 
     def add(self, request: RecordedRequest) -> None:
         with self.lock:
             self.requests.append(request)
+
+    def first_time(self, key: str) -> bool:
+        """True the first time ``key`` is seen; ``clear()`` does not forget keys."""
+
+        with self.lock:
+            if key in self.once_seen:
+                return False
+            self.once_seen.add(key)
+            return True
 
     def clear(self) -> None:
         with self.lock:
@@ -235,9 +253,14 @@ class _Handler(BaseHTTPRequestHandler):
                 query=query,
                 headers=list(self.headers.items()),
                 body=body,
+                received_at=time.monotonic(),
             )
         )
         options = dict(query)
+        if "__once" in options and not echo.log.first_time(options["__once"]):
+            options.pop("__status", None)
+            options.pop("__retry_after", None)
+        self._retry_after = options.get("__retry_after")
         if "__sleep" in options:
             time.sleep(float(options["__sleep"]))
         if "__redirect_to" in options:
@@ -302,6 +325,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _reply(self, status: int, content_type: str, payload: bytes, encoding: Optional[str] = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        retry_after = getattr(self, "_retry_after", None)
+        if retry_after:
+            self.send_header("Retry-After", retry_after)
         if encoding:
             self.send_header("Content-Encoding", encoding)
         self.send_header("Content-Length", str(len(payload)))
@@ -376,6 +402,36 @@ class EchoFleet:
 
     def __exit__(self, *exc: Any) -> None:
         self.stop()
+
+
+# The module a released kit never imports: safe_http reads it from sys.modules,
+# and only when a client is built with neither a network policy nor a
+# certificate context. The adapter contract test refuses its name in adapter code.
+NETWORK_HOOK_MODULE = "brxt_kit_test_network"
+
+
+def write_network_hook(directory: Path, ca_file: Path) -> Path:
+    """Write a ``sitecustomize`` that lets a child adapter reach the echo servers.
+
+    Put the returned directory first on the child's ``PYTHONPATH``. The child
+    then trusts ``ca_file`` and allows loopback addresses; nothing else changes.
+    """
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    text = (
+        '"""Test only: lets a kit adapter started by the kit\'s tests reach loopback echo servers."""\n'
+        "import sys\n"
+        "import types\n\n"
+        f"_hook = types.ModuleType({NETWORK_HOOK_MODULE!r})\n"
+        f"_hook.ca_file = {str(Path(ca_file).resolve())!r}\n"
+        "_hook.allow_loopback = True\n"
+        f"sys.modules[{NETWORK_HOOK_MODULE!r}] = _hook\n"
+    )
+    path = directory / "sitecustomize.py"
+    path.write_text(text, encoding="utf-8")
+    os.chmod(path, 0o600)
+    return directory
 
 
 def main() -> None:

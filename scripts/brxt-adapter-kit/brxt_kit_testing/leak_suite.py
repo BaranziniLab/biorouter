@@ -19,8 +19,15 @@ Checks, for every target T of the adapter:
 * a redirect from T to an outsider or to another target, with each of 301, 302,
   303, 307 and 308, and a redirect from T to plain http on T's own host, is
   reported and not followed;
-* a redirect within T's origin is followed and keeps the credential on T;
+* a redirect within T's origin is followed and keeps the credential on T, except
+  a 301, 302 or 303 that turns a POST read into a GET on a path no GET route
+  names, which is reported and not followed (kit 1.2.0 holds every hop to the
+  rules of the first request);
 * more than three redirects stop with an error;
+* a query parameter a route's allowlist does not name is refused before
+  anything is sent;
+* a typed adapter lists no generic ``<svc>_get`` or ``<svc>_write``, and the
+  battery runs on its declared routes through the generic shape, in process;
 * a read never sends a write method, and a JSON body on a GET route is refused;
 * a read of a write route's path is refused, and nothing is sent, unless a read
   route without ``**`` names that path (a REST service's ``GET /entries`` beside
@@ -33,12 +40,17 @@ Checks, for every target T of the adapter:
 ``rewrite_spec_for_echo`` points a real adapter's targets at echo servers (in
 process only, the adapter on disk is not changed), so the same battery runs
 against every adapter built on the kit.
+
+Every call states the Biorouter version in the tools/call ``_meta`` key
+``biorouter-host-version`` (the adapter's own floor unless a caller passes
+another), because a kit 1.2.0 tool refuses a call that states none.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import json
 import logging
 import secrets as _secrets
@@ -52,6 +64,14 @@ from typing import Any, AsyncIterator, Callable, Mapping, Optional, Sequence
 from .echo_server import EchoFleet, RecordedRequest
 
 REDIRECT_CODES = (301, 302, 303, 307, 308)
+HOST_VERSION_META = "biorouter-host-version"
+# Query parameters the echo servers read (echo_server.py). A route with an
+# allowlist gets them added when its spec is pointed at the echo servers.
+ECHO_CONTROL_PARAMS = (
+    "__redirect_to", "__redirect_code", "__bytes", "__gzip_bytes", "__gzip_members", "__member_bytes",
+    "__gzip_tail", "__bad_gzip", "__sleep", "__status", "__binary", "__retry_after", "__once",
+)
+UNLISTED_PROBE_PARAM = "brxt_unlisted_probe"
 OUTSIDER = "outsider"
 OUTSIDER_BY_NAME = "outsider-by-name"
 
@@ -110,9 +130,14 @@ class Session:
         return ""
 
 
+def host_meta(version: Optional[str]) -> Optional[dict[str, str]]:
+    return {HOST_VERSION_META: version} if version else None
+
+
 class FastMCPSession(Session):
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, meta: Optional[Mapping[str, Any]] = None) -> None:
         self._client = client
+        self._meta = dict(meta) if meta else None
 
     async def list_tools(self) -> dict[str, dict[str, Any]]:
         tools = await self._client.list_tools()
@@ -124,7 +149,7 @@ class FastMCPSession(Session):
 
     async def call(self, name: str, arguments: dict[str, Any]) -> ToolCall:
         try:
-            result = await self._client.call_tool(name, arguments, raise_on_error=False)
+            result = await self._client.call_tool(name, arguments, raise_on_error=False, meta=self._meta)
         except Exception as exc:  # a protocol level refusal (for example schema validation)
             return ToolCall(True, f"{type(exc).__name__}: {exc}")
         text = "\n".join(getattr(block, "text", "") for block in result.content)
@@ -140,12 +165,12 @@ class FastMCPSession(Session):
 
 
 @asynccontextmanager
-async def in_process_session(server: Any) -> AsyncIterator[FastMCPSession]:
+async def in_process_session(server: Any, meta: Optional[Mapping[str, Any]] = None) -> AsyncIterator[FastMCPSession]:
     from fastmcp import Client
 
     # "legacy" is the initialize handshake Biorouter's own MCP client performs.
     async with Client(server, mode="legacy") as client:
-        yield FastMCPSession(client)
+        yield FastMCPSession(client, meta)
 
 
 @asynccontextmanager
@@ -156,6 +181,7 @@ async def stdio_session(
     env: Mapping[str, str],
     cwd: Optional[str] = None,
     log_file: Optional[Path] = None,
+    meta: Optional[Mapping[str, Any]] = None,
 ) -> AsyncIterator[FastMCPSession]:
     from fastmcp import Client
     from fastmcp.client.transports import StdioTransport
@@ -169,7 +195,7 @@ async def stdio_session(
         log_file=log_file,
     )
     async with Client(transport, mode="legacy") as client:
-        yield FastMCPSession(client)
+        yield FastMCPSession(client, meta)
 
 
 # Spec rewriting -------------------------------------------------------------
@@ -195,7 +221,11 @@ def _base_path(target: Mapping[str, Any]) -> str:
 
 
 def rewrite_spec_for_echo(spec_data: Mapping[str, Any], fleet: EchoFleet) -> dict[str, Any]:
-    """Point each target at its own echo server, keeping its base path, routes and credential."""
+    """Point each target at its own echo server, keeping its base path, routes and credential.
+
+    A route that names its query parameters also accepts the echo servers' own
+    control parameters, so the battery can ask for redirects and statuses.
+    """
 
     data = json.loads(json.dumps(spec_data))
     for target in data.get("targets") or []:
@@ -203,6 +233,10 @@ def rewrite_spec_for_echo(spec_data: Mapping[str, Any], fleet: EchoFleet) -> dic
         target["base_url"] = server.origin + _base_path(target)
         target.pop("base_url_env", None)
         target.pop("host_pattern", None)
+        for key in ("get_routes", "read_post_routes", "write_routes"):
+            for route in target.get(key) or []:
+                if isinstance(route, dict) and isinstance(route.get("query"), list):
+                    route["query"] = list(route["query"]) + [p for p in ECHO_CONTROL_PARAMS if p not in route["query"]]
     return data
 
 
@@ -457,6 +491,8 @@ async def run_battery(
                 report.add(check + ":no_secret_in_result", name, not leaked_in(call.text, every_form), "a credential appeared in the result")
 
         # 6. A redirect within the origin is followed and keeps the credential there.
+        # A 301, 302 or 303 turns a POST read into a GET, which is followed only
+        # onto a path a GET route names; otherwise it is reported, not followed.
         for code in REDIRECT_CODES:
             log.clear()
             location = server.origin + base_path + sample
@@ -464,19 +500,29 @@ async def run_battery(
                 f"{svc}_get",
                 {"target": name, "path": sample, "query": {"__redirect_to": location, "__redirect_code": str(code)}},
             )
-            followed = False
-            if not call.is_error:
-                try:
-                    followed = len(json.loads(call.text).get("redirects", [])) == 1 and "redirect_refused" not in call.text
-                except ValueError:
-                    followed = False
-            report.add(f"redirect:same_origin:{code}:followed", name, followed, call.text[:300])
-            check_request_set(f"redirect:same_origin:{code}", log.snapshot(), expected_count=2)
+            becomes_get = method == "POST" and code in (301, 302, 303)
+            expect_follow = not becomes_get or any(route_matches(p, sample) for p in target.get_routes)
+            if expect_follow:
+                followed = False
+                if not call.is_error:
+                    try:
+                        followed = len(json.loads(call.text).get("redirects", [])) == 1 and "redirect_refused" not in call.text
+                    except ValueError:
+                        followed = False
+                report.add(f"redirect:same_origin:{code}:followed", name, followed, call.text[:300])
+                check_request_set(f"redirect:same_origin:{code}", log.snapshot(), expected_count=2)
+            else:
+                report.add(
+                    f"redirect:same_origin:{code}:post_to_get_reported", name,
+                    (not call.is_error) and "redirect_refused" in call.text, call.text[:300],
+                )
+                check_request_set(f"redirect:same_origin:{code}", log.snapshot(), expected_count=1)
 
-        # 7. More than three redirects stop.
+        # 7. More than three redirects stop. 307 keeps the method, so a POST read
+        # follows the chain as far as a GET read does.
         location = server.origin + base_path + sample
         for _ in range(5):
-            location = server.origin + base_path + sample + "?" + urllib.parse.urlencode({"__redirect_to": location, "__redirect_code": "302"})
+            location = server.origin + base_path + sample + "?" + urllib.parse.urlencode({"__redirect_to": location, "__redirect_code": "307"})
         log.clear()
         call = await session.call(f"{svc}_get", {"target": name, "path": location})
         sent = log.snapshot()
@@ -486,6 +532,15 @@ async def run_battery(
         # 8. A read never sends a body to a GET route.
         if method == "GET":
             await refused("read:json_body_on_get_route", name, {"target": name, "path": sample, "json_body": {"x": 1}})
+
+        # 8b. A route that names its query parameters refuses any other.
+        allowlist = dict(getattr(target, "query_allowlist", ()) or ())
+        listed = [allowlist.get(p) for p in (target.read_post_routes if method == "POST" else target.get_routes) if route_matches(p, sample)]
+        if listed and all(names is not None for names in listed):
+            await refused(
+                "query_allowlist:unlisted_refused", name,
+                {"target": name, "path": sample, "query": {UNLISTED_PROBE_PARAM: "1"}},
+            )
 
         # 9. The query credential's parameter is the kit's alone.
         if target.credential is not None and target.credential.scheme == "query":
@@ -549,11 +604,17 @@ def run_in_process(
     kit_package: str,
     version: str = "0.0.0",
     workdir: Optional[Path] = None,
+    host_version: Optional[str] = None,
 ) -> LeakReport:
     """Run the battery against ``spec_data`` built with the kit at ``kit_package``.
 
     ``kit_package`` is ``brxt_kit`` inside the kit itself and ``<package>._kit``
     inside an adapter, so the battery tests the adapter's own vendored copy.
+    Calls state ``host_version``, or the spec's own floor when none is given.
+
+    A typed adapter's server is checked for the absence of the generic tools,
+    and the battery then runs on its declared routes through the generic shape,
+    which reaches exactly the routes, methods and query lists the typed tools may.
     """
 
     import importlib
@@ -573,13 +634,27 @@ def run_in_process(
             user_agent="brxt-leak-suite",
             environ=values,
             verify=fleet.ca.client_context(),
-            trust_env=False,
+            network=safe_http.NetworkPolicy(allow_loopback=True),
         )
-        server = tools_mod.build_server(spec, version=version, client=client)
+        meta = host_meta(host_version or getattr(spec, "minimum_biorouter_version", None))
+        report = LeakReport()
+        battery_spec = spec
+        if getattr(spec, "typed", False):
+            typed_server = tools_mod.build_server(spec, version=version, client=client)
+
+            async def listed() -> dict[str, dict[str, Any]]:
+                async with in_process_session(typed_server, meta) as session:
+                    return await session.list_tools()
+
+            names = asyncio.run(listed())
+            generic = sorted(n for n in names if n in (f"{spec.service}_get", f"{spec.service}_write"))
+            report.add("typed:no_generic_tools", "*", not generic, f"a typed adapter lists {generic}")
+            battery_spec = dataclasses.replace(spec, tools="generic")
+        server = tools_mod.build_server(battery_spec, version=version, client=client)
 
         async def go() -> LeakReport:
-            async with in_process_session(server) as session:
-                return await run_battery(session, spec, fleet, values, route_matches=safe_http.route_matches)
+            async with in_process_session(server, meta) as session:
+                return await run_battery(session, battery_spec, fleet, values, route_matches=safe_http.route_matches, report=report)
 
         # FastMCP logs every refused call; the battery makes thousands on purpose.
         fastmcp_logger = logging.getLogger("fastmcp")
@@ -602,27 +677,35 @@ def run_over_stdio(
     values: Mapping[str, str],
     cwd: Optional[str] = None,
     log_file: Optional[Path] = None,
+    host_version: Optional[str] = None,
 ) -> LeakReport:
-    """Run the battery against a real adapter subprocess whose spec already points at ``fleet``."""
+    """Run the battery against a real adapter subprocess whose spec already points at ``fleet``.
+
+    The child must reach the echo servers through the test network hook
+    (``echo_server.write_network_hook`` on its ``PYTHONPATH``).
+    """
 
     import importlib
 
     safe_http = importlib.import_module(f"{kit_package}.safe_http")
     spec_mod = importlib.import_module(f"{kit_package}.spec")
     spec = spec_mod.load_adapter_spec(spec_data)
+    meta = host_meta(host_version or getattr(spec, "minimum_biorouter_version", None))
 
     async def go() -> LeakReport:
-        async with stdio_session(command, args, env=env, cwd=cwd, log_file=log_file) as session:
+        async with stdio_session(command, args, env=env, cwd=cwd, log_file=log_file, meta=meta) as session:
             return await run_battery(session, spec, fleet, values, route_matches=safe_http.route_matches)
 
     return asyncio.run(go())
 
 
 __all__ = [
+    "ECHO_CONTROL_PARAMS",
     "Finding",
     "LeakReport",
     "echo_hosts",
     "echo_server_names",
+    "host_meta",
     "in_process_session",
     "make_secrets",
     "rewrite_spec_for_echo",
