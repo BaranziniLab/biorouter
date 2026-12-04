@@ -303,6 +303,14 @@ impl Agent {
             return SessionApproval::Ineligible;
         }
         let tool = SessionApprovedTool::InstallExtension;
+        // As a search's grant needs the search graded `Low`, this one needs the
+        // install graded this turn as the trusted extension declares it. A tool
+        // graded otherwise, or not offered this turn (`Unknown`), asks as before.
+        if self.tool_risks.risk_for(tool.prefixed())
+            != super::extension_manager_extension::INSTALL_EXTENSION_RISK
+        {
+            return SessionApproval::Ineligible;
+        }
         let Some(manager) = super::extension_manager::resolve_bundled_extension(tool.extension())
         else {
             return SessionApproval::Ineligible;
