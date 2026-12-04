@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download · Biorouter</title>
 <meta name="description" content="Download Biorouter v1.94.7 for macOS, Windows and Linux. The desktop app includes the biorouter command line tool; Linux servers can install the command line packages on their own.">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1b19" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="icon-transparent.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -92,7 +93,7 @@
             <td class="c-os" role="cell">Windows <span>Archive</span></td>
             <td class="c-file" role="cell"><a class="dl-link" href="https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/Biorouter-win32-x64-1.94.7.zip"><code class="file-name">Biorouter-win32-x64-1.94.7.zip</code></a></td>
             <td class="c-size num" role="cell"></td>
-            <td class="c-how" role="cell">Unzip it and run Biorouter.exe.</td>
+            <td class="c-how" role="cell">Unzip it into an empty folder and run Biorouter.exe.</td>
           </tr>
           <tr data-row="linux-deb" role="row">
             <td class="c-os" role="cell">Linux <span>Debian, Ubuntu</span></td>
@@ -209,6 +210,26 @@
     </div>
   </section>
 
+  <!-- Updates: the desktop app's own updater (ui/desktop/src/utils/autoUpdater.ts) -->
+  <section class="section wrap" id="updates" aria-labelledby="updates-h">
+    <div class="rule-line reveal"><h2 id="updates-h">Updates</h2></div>
+    <div class="dl-req reveal">
+      <div>
+        <h3>macOS</h3>
+        <p>Biorouter checks for a new release when it starts and every three hours, then downloads it in the background. If the connection drops, the download picks up where it stopped. Click the <strong>Update to</strong> row in the sidebar, and press <strong>Restart &amp; update</strong> when the update is ready. Biorouter reopens on the new version and keeps your settings, chats and extensions. If you press <strong>Later</strong>, it installs the next time you quit. If an update fails, the window says why and offers <strong>Try again</strong>.</p>
+      </div>
+      <div>
+        <h3>Windows</h3>
+        <p>Biorouter checks on the same schedule, but downloads only when you ask. Click the <strong>Update to</strong> row in the sidebar and press <strong>Download update</strong>. The installer goes to your Downloads folder. Press <strong>Install update</strong>, then <strong>Open Folder &amp; Quit</strong>, and run the installer once Biorouter has closed. It upgrades the app in place and keeps your shortcuts.</p>
+      </div>
+      <div>
+        <h3>Linux</h3>
+        <p>Download the new package from this page and install it with the same command you used the first time. Your settings, chats and extensions are kept.</p>
+      </div>
+    </div>
+    <p class="dl-note reveal">On macOS and Windows, <strong>Check for updates</strong> in <span class="nw">Settings → App</span> checks now. Every update window also offers <strong>Download from Biorouter</strong>, which opens this page.</p>
+  </section>
+
   <!-- Requirements -->
   <section class="section wrap" id="requirements" aria-labelledby="req-h">
     <div class="rule-line reveal"><h2 id="req-h">Requirements</h2></div>
@@ -219,11 +240,11 @@
       </div>
       <div>
         <h3>Windows</h3>
-        <p>x64, Windows&nbsp;10 or newer. The installer upgrades an existing install in place.</p>
+        <p>x64, Windows&nbsp;10 or newer. The installer upgrades an existing install in place. The zip holds the app's files at its top level, not inside a folder of their own.</p>
       </div>
       <div>
         <h3>Linux</h3>
-        <p>x86_64. The desktop packages need Debian&nbsp;12, Ubuntu&nbsp;22.04, Fedora or RHEL&nbsp;9 or newer. Local models need Debian&nbsp;12 or Ubuntu&nbsp;22.04 or newer. The command line packages also run on Debian&nbsp;11.</p>
+        <p>x86_64. The desktop packages need Debian&nbsp;12, Ubuntu&nbsp;22.04, Fedora or RHEL&nbsp;9 or newer. Local models need Debian&nbsp;12 or Ubuntu&nbsp;22.04 or newer. The desktop packages depend on zenity, which shows the window where you type the passphrase for Crew's vault. The apt and dnf commands above install it for you. The command line packages also run on Debian&nbsp;11.</p>
       </div>
     </div>
   </section>

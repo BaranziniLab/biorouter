@@ -506,15 +506,15 @@ if (!existsSync(PLAYWRIGHT)) {
   });
 
   test('both badges are a visible pill in dark as well as light', async () => {
-    // The site is light only (white paper, no theme toggle), so a visitor whose
-    // system asks for dark still gets the light page, and the badges must read
-    // as a pill there too. This used to assert that `.dark` followed the colour
-    // scheme, back when `landing/theme.js` set it pre-paint; a dark shelf is
-    // where the Private badge once lost its pill (a 7% navy literal over a dark
-    // card composites to within four counts of the card) while Public kept one,
-    // which is exactly backwards: private is the tier that has to stand out.
-    // So the pill check still runs under BOTH schemes, against whatever the
-    // page actually paints.
+    // The site follows the visitor's system setting, light or dark, with no
+    // toggle (owner ruling, 2026-12-03, replacing the September 2026 rule that
+    // it is light only). So a dark scheme must paint a dark page and a light
+    // scheme a light one, and the badges must read as a pill on either. A dark
+    // shelf is where the Private badge once lost its pill (a 7% navy literal
+    // over a dark card composites to within four counts of the card) while
+    // Public kept one, which is exactly backwards: private is the tier that has
+    // to stand out. So the pill check runs under BOTH schemes, against whatever
+    // the page actually paints.
     for (const scheme of ['light', 'dark']) {
       const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 1280, height: 900 } });
       const page = await ctx.newPage();
@@ -523,10 +523,10 @@ if (!existsSync(PLAYWRIGHT)) {
       const seen = await page.evaluate(() => {
         // Rasterise rather than parse. A computed background can come back as
         // `rgba(5,32,73,0.07)` or as `color(srgb 0.56 0.7 0.87 / 0.18)`, and a
-        // regex that assumes 0-255 reads the second one as almost no colour at
-        // all — which looks exactly like the bug being tested for. Painting the
-        // chip over the card and reading the pixel back asks the browser to do
-        // both the parsing and the alpha compositing.
+        // regex that assumes 0 to 255 reads the second one as almost no colour
+        // at all, which looks exactly like the bug being tested for. Painting
+        // the chip over the card and reading the pixel back asks the browser to
+        // do both the parsing and the alpha compositing.
         const cv = document.createElement('canvas');
         cv.width = cv.height = 1;
         const ctx2d = cv.getContext('2d', { willReadFrequently: true });
@@ -538,15 +538,23 @@ if (!existsSync(PLAYWRIGHT)) {
           }
           return [...ctx2d.getImageData(0, 0, 1, 1).data].slice(0, 3);
         };
+        // Relative luminance, 0 for black and 1 for white (WCAG 2).
+        const luminance = (rgb) => {
+          const [r, g, b] = rgb.map((c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        // The page ground, then the card painted over it, as the shelf shows them.
+        const ground = paint(getComputedStyle(document.body).backgroundColor);
         const card = getComputedStyle(document.querySelector('.ext-card')).backgroundColor;
-        const base = paint(card);
-        // The largest per-channel gap between the chip and the card under it.
+        const base = paint(`rgb(${ground.join(',')})`, card);
+        // The largest per channel gap between the chip and the card under it.
         const chip = (sel) => {
-          const on = paint(card, getComputedStyle(document.querySelector(sel)).backgroundColor);
+          const on = paint(`rgb(${base.join(',')})`, getComputedStyle(document.querySelector(sel)).backgroundColor);
           return Math.max(...on.map((c, i) => Math.abs(c - base[i])));
         };
         return {
-          dark: document.documentElement.classList.contains('dark'),
+          page: luminance(ground),
+          card: luminance(base),
           private: chip('.tag.private'),
           public: chip('.tag.public'),
           // The institution badge wears the same navy wash as the private tier
@@ -555,10 +563,16 @@ if (!existsSync(PLAYWRIGHT)) {
           affiliation: chip('.tag.affiliation'),
         };
       });
-      assert.equal(seen.dark, false, `the site is light only, but a ${scheme} colour scheme put .dark on the page`);
-      assert.ok(seen.private >= 8, `the Private badge is ${seen.private.toFixed(1)}/255 from the card in ${scheme} — no visible pill`);
-      assert.ok(seen.public >= 8, `the Public badge is ${seen.public.toFixed(1)}/255 from the card in ${scheme} — no visible pill`);
-      assert.ok(seen.affiliation >= 8, `the institution badge is ${seen.affiliation.toFixed(1)}/255 from the card in ${scheme} — no visible pill`);
+      if (scheme === 'dark') {
+        assert.ok(seen.page < 0.05, `a dark colour scheme painted a page of luminance ${seen.page.toFixed(3)}; the site follows the system setting, so the page must be dark`);
+        assert.ok(seen.card < 0.05, `a dark colour scheme painted a card of luminance ${seen.card.toFixed(3)}; cards step up from a dark page, they do not turn light`);
+      } else {
+        assert.ok(seen.page > 0.85, `a light colour scheme painted a page of luminance ${seen.page.toFixed(3)}; the light page is white`);
+        assert.ok(seen.card > 0.85, `a light colour scheme painted a card of luminance ${seen.card.toFixed(3)}; the light card is the subtle fill`);
+      }
+      assert.ok(seen.private >= 8, `the Private badge is ${seen.private.toFixed(1)}/255 from the card in ${scheme}: no visible pill`);
+      assert.ok(seen.public >= 8, `the Public badge is ${seen.public.toFixed(1)}/255 from the card in ${scheme}: no visible pill`);
+      assert.ok(seen.affiliation >= 8, `the institution badge is ${seen.affiliation.toFixed(1)}/255 from the card in ${scheme}: no visible pill`);
       await ctx.close();
     }
   });

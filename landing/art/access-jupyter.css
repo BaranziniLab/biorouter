@@ -192,7 +192,7 @@
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
 [data-art="access-jupyter"] .ajl-send-ic { width: 14px; height: 14px; }
-[data-art="access-jupyter"] .ajl.has-text .ajl-send { background: var(--coral); color: var(--paper); }
+[data-art="access-jupyter"] .ajl.has-text .ajl-send { background: var(--coral); color: var(--on-coral); }
 [data-art="access-jupyter"] .ajl.is-press .ajl-send { transform: scale(0.98); }
 
 /* The mention menu: a popover above the box, one persona, selected. */

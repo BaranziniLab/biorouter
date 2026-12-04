@@ -36,6 +36,9 @@
   --crew-person-bg: #d4d5ff;  /* the app's avatar hue 7 */
   --crew-person-fg: #41397d;
 }
+@media (prefers-color-scheme: dark) {
+  [data-art="crew"] .crew-stage { --crew-person-bg: #413d70; --crew-person-fg: #e3e3ff; } /* hue 7 in dark */
+}
 
 /* ── Channel header: # methods, and its classification ────────────────── */
 [data-art="crew"] .crew-head {
@@ -329,7 +332,7 @@
   display: inline-flex; align-items: center;
   height: var(--crew-ctl); padding: 0 11px;
   border-radius: var(--r-element);
-  background: var(--coral); color: var(--paper);
+  background: var(--coral); color: var(--on-coral);
   font-size: 12px; line-height: 1; white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
