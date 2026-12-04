@@ -71,6 +71,10 @@ You can write skills yourself, or install ready-made ones. Most users do the lat
 
 > **Note.** A skill's identity comes from the `name` in its frontmatter, not from its directory name. BioRouter parses each `SKILL.md` and keys the skill by `metadata.name`, so a skill stored in `run-gwas/` but declaring `name: gwas-pipeline` is known to BioRouter as `gwas-pipeline`. Keeping the two the same avoids confusion, but the frontmatter is what wins.
 
+## Skills that ship with BioRouter
+
+Some skills come with BioRouter, such as the office contexts above. At every start BioRouter writes each one's `SKILL.md` into `~/.config/biorouter/skills/`, and it always uses its own copy: if that file is changed, the change is ignored and the file is put back at the next start. To change how one behaves, write a skill of your own under another name, or switch the built-in one off. A built-in skill that comes with extra pages gives them to the agent as part of the skill's text, so they are never separate files on disk. If anything in that folder is a link, BioRouter does not write through it; it logs the link and leaves it alone. The details are in [The skill catalog](../skill-catalog.md#what-a-built-in-skill-is-served-from-and-the-files-it-ships-j-p01).
+
 ## Example usage
 
 Suppose BioRouter discovers this skill on startup at `~/.config/agents/skills/run-gwas/SKILL.md`:
