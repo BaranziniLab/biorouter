@@ -29,6 +29,15 @@ It refuses unless:
   a record (the README section, manifest credits, the curator line in NOTICE),
   so an adapter rendered before kit 1.1.0 still builds and deleting the record
   does not skip the check;
+* the network floor (kit 1.2.0): the adapter's own modules under src/<package>/
+  (the vendored kit aside) do not name NetworkPolicy, allow_loopback,
+  allow_private_network, address_refusal, the client's private parts or the
+  kit's testing half, pass no resolver= and construct no SafeHttpClient (the
+  kit's make_client builds the one client from adapter.json). There is no
+  opt-out line;
+* a target that sets allow_private_network is a service provenance.json names
+  in data_and_services (by the target's title or name), so a private network is
+  reached only where the record says so;
 * the bundled skills are exactly the ones the manifest declares, and every
   skill path in --previous is still present (an in place update never deletes a
   file, so a dropped skill would keep its old text forever);
@@ -43,12 +52,15 @@ same tree always gives the same bytes.
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import hashlib
 import importlib
+import io
 import json
 import re
 import sys
+import tokenize
 import tomllib
 import zipfile
 from pathlib import Path
@@ -205,6 +217,117 @@ def check_provenance(
         raise Refused(f"manifest.json credits must be {json.dumps(expected, ensure_ascii=False)} (PV17), found {json.dumps(manifest.get('credits'), ensure_ascii=False)}. {again}")
 
 
+# The network floor (kit 1.2.0). The kit's make_client builds the adapter's one
+# client from adapter.json, so the adapter's own code has no reason to name
+# these: each turns the address floor or the certificate store off, or reaches
+# around them. They are refused as code and as a string (getattr), never in a
+# comment or a docstring, and no line opts a file out.
+FLOOR_NAMES = frozenset(
+    {
+        "NetworkPolicy",
+        "allow_loopback",
+        "allow_private_network",
+        "address_refusal",
+        "_PinnedBackend",
+        "_pinned_transport",
+        "_vetted_addresses",
+        "_ssl_context",
+        "kit_testing",
+        "brxt_kit_testing",
+    }
+)
+# A client's private attributes, refused after a dot (http._network) or as a string.
+FLOOR_ATTRIBUTES = frozenset({"_network", "_verify"})
+_LAYOUT_TOKENS = frozenset(
+    {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING}
+)
+
+
+def floor_knob_offenders(root: Path, package: str) -> list[str]:
+    """Where the adapter's own code reaches for the network floor's knobs, as "path:line: what".
+
+    Reads every module under src/<package>/ except the vendored kit. A module
+    that cannot be read is an offender too, since it cannot be checked.
+    """
+
+    source = root / "src" / package
+    found: list[str] = []
+    for path in sorted(source.rglob("*.py")):
+        parts = path.relative_to(source).parts
+        if parts[0] == "_kit" or "__pycache__" in parts:
+            continue
+        relative = path.relative_to(root).as_posix()
+        try:
+            tokens = [
+                t for t in tokenize.tokenize(io.BytesIO(path.read_bytes()).readline) if t.type not in _LAYOUT_TOKENS
+            ]
+        except (OSError, SyntaxError, tokenize.TokenError, UnicodeDecodeError) as error:
+            found.append(f"{relative}: cannot be read ({type(error).__name__})")
+            continue
+        depth = 0
+        for i, token in enumerate(tokens):
+            before = tokens[i - 1].string if i else ""
+            after = tokens[i + 1].string if i + 1 < len(tokens) else ""
+            what = None
+            if token.type == tokenize.OP and token.string == "(":
+                depth += 1
+            elif token.type == tokenize.OP and token.string == ")":
+                depth = max(0, depth - 1)
+            elif token.type == tokenize.NAME:
+                if token.string in FLOOR_NAMES:
+                    what = token.string
+                elif token.string in FLOOR_ATTRIBUTES and before == ".":
+                    what = "." + token.string
+                elif token.string == "SafeHttpClient" and after == "(":
+                    what = "SafeHttpClient("
+                elif token.string == "resolver" and depth > 0 and before in ("(", ",") and after == "=":
+                    what = "resolver="
+            elif token.type == tokenize.STRING:
+                try:
+                    value = ast.literal_eval(token.string)
+                except (ValueError, SyntaxError):
+                    value = None
+                if isinstance(value, str) and (value in FLOOR_NAMES or value in FLOOR_ATTRIBUTES):
+                    what = repr(value)
+            if what:
+                found.append(f"{relative}:{token.start[0]}: {what}")
+    return found
+
+
+def _service_key(text: Any) -> str:
+    return " ".join(text.split()).casefold() if isinstance(text, str) else ""
+
+
+def private_network_refusal(adapter: dict[str, Any], record: Optional[dict[str, Any]]) -> Optional[str]:
+    """Why a target may not serve a private network, or None.
+
+    A target that sets allow_private_network must be a service provenance.json
+    (``record``, the file as read, or None when there is none) names in
+    source.data_and_services, matched by the target's title or name with case
+    and spacing ignored.
+    """
+
+    source = record.get("source") if isinstance(record, dict) else None
+    services = source.get("data_and_services") if isinstance(source, dict) else None
+    named = {_service_key(item.get("name")) for item in services or [] if isinstance(item, dict)}
+    named.discard("")
+    for target in adapter.get("targets") or []:
+        if not isinstance(target, dict) or not target.get("allow_private_network"):
+            continue
+        keys = {_service_key(target.get("title")), _service_key(target.get("name"))} - {""}
+        if keys & named:
+            continue
+        name = target.get("name")
+        title = target.get("title")
+        where = "provenance.json names no such service" if record is not None else "there is no provenance.json"
+        return (
+            f"target {name} sets allow_private_network, but {where} in source.data_and_services "
+            f"(looked for {title!r} and {name!r}). A private network is reached only for a service the "
+            "record names; add it there, or take allow_private_network off the target."
+        )
+    return None
+
+
 def check(
     root: Path,
     previous: Optional[Path] = None,
@@ -335,6 +458,19 @@ def check(
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise Refused(f"vendored kit file {relative} was changed or removed. Vendor the kit again.")
     check_provenance(root, manifest, package, kit_module, provenance_module, warn, list(dependencies))
+
+    offenders = floor_knob_offenders(root, package)
+    if offenders:
+        raise Refused(
+            "the network floor: the adapter's own code may not name the kit's network policy, its private parts or "
+            "its testing half, pass resolver= or construct a SafeHttpClient; make_client builds the client from "
+            f"adapter.json ({'; '.join(offenders)})."
+        )
+    record_path = root / "provenance.json"
+    raw_record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
+    refusal = private_network_refusal(json.loads((source / "adapter.json").read_text(encoding="utf-8")), raw_record)
+    if refusal:
+        raise Refused(refusal)
 
     skills_dir = root / "skills"
     found = sorted(p.parent.name for p in skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []

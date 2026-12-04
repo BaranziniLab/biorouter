@@ -11,10 +11,15 @@ leave this one as it is so every adapter keeps the same floor:
 * the leak suite: every credential reaches only its own host, a full URL or a
   redirect to another host is refused, reads never send a write method;
 * the adapter's own code opens no network connection and runs no command
-  except through the kit.
+  except through the kit;
+* the adapter's own code keeps the kit's network floor: it names no network
+  policy, no private part of the client and not the testing half, passes no
+  resolver= and constructs no SafeHttpClient (no line opts a file out), and a
+  target that sets allow_private_network is a service provenance.json names.
 """
 
 import hashlib
+import importlib.util
 import json
 import re
 import subprocess
@@ -38,14 +43,22 @@ HOST_VERSION = MANIFEST.get("minimum_biorouter_version")
 
 # The adapter's own modules reach the network and run programs only through the
 # kit. A file may opt out with a line "# brxt-kit: allow-direct-network <reason>",
-# which a reviewer must accept.
+# which a reviewer must accept. The opt-out never covers the network floor check
+# (test_adapter_code_keeps_the_network_floor).
 FORBIDDEN = re.compile(
     r"^\s*(?:import|from)\s+(httpx|requests|urllib\.request|urllib3|http\.client|aiohttp|pycurl|socket|subprocess)\b"
-    r"|\bos\.(?:system|popen|exec\w*|spawn\w*)\s*\("
-    # The kit's test network hook (loopback and a test certificate) is for the kit's own tests.
-    r"|\bbrxt_kit_test_network\b",
+    r"|\bos\.(?:system|popen|exec\w*|spawn\w*)\s*\(",
     re.M,
 )
+
+
+def build_script():
+    """scripts/build_brxt.py, whose network floor checks the two tests below run."""
+
+    spec = importlib.util.spec_from_file_location(f"{PACKAGE}_build_brxt", ROOT / "scripts" / "build_brxt.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class AdapterContract(unittest.TestCase):
@@ -125,6 +138,17 @@ class AdapterContract(unittest.TestCase):
             if FORBIDDEN.search(text):
                 offenders.append(path.relative_to(ROOT).as_posix())
         self.assertEqual(offenders, [], "use the kit's SafeHttpClient; the Developer shell is the one command runner")
+
+    def test_adapter_code_keeps_the_network_floor(self):
+        # No opt-out: the kit's make_client builds the one client from adapter.json.
+        offenders = build_script().floor_knob_offenders(ROOT, PACKAGE)
+        self.assertEqual(offenders, [], "the adapter's own code may not reach the kit's network floor")
+
+    def test_private_network_targets_are_named_in_the_record(self):
+        path = ROOT / "provenance.json"
+        record = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        refusal = build_script().private_network_refusal(SPEC_DATA, record)
+        self.assertIsNone(refusal, refusal)
 
 
 if __name__ == "__main__":
