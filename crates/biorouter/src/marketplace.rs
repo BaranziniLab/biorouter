@@ -21,7 +21,6 @@ pub const MAX_REGISTRY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4_096;
 const MAX_INSTITUTIONS: usize = 64;
 const MAX_AFFILIATIONS: usize = 32;
-const MAX_ID_BYTES: usize = 128;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -510,22 +509,12 @@ fn validate_skill(raw: RawSkill) -> Result<MarketplaceSkillDescriptor, Marketpla
     })
 }
 
+/// The catalog id rule. It has one definition, in the declarations parser
+/// (`biorouter_mcp::secret_guard::declared::is_catalog_id`), so the registry,
+/// the credits and the declarations channel judge every id alike, and the
+/// BAAM build check holds the same rule through the shared case table.
 pub(crate) fn validate_id(value: &str, field: &str) -> Result<(), MarketplaceError> {
-    if value.is_empty()
-        || value.len() > MAX_ID_BYTES
-        || !value
-            .bytes()
-            .next()
-            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        || !value
-            .bytes()
-            .last()
-            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        || value.contains("..")
-        || !value.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
-        })
-    {
+    if !biorouter_mcp::secret_guard::declared::is_catalog_id(value) {
         return invalid(format!("invalid {field} `{value}`"));
     }
     Ok(())
@@ -628,15 +617,19 @@ impl MarketplaceCatalogLoad {
     }
 }
 
+/// The registry, and beside it the declarations channel
+/// (`crate::marketplace_declarations`), fetched at once: a caller that reads the
+/// catalog to install from it then sees the floors published with it.
 pub async fn load_marketplace_catalog() -> Result<MarketplaceCatalogLoad, MarketplaceError> {
     let fetcher = ReqwestRegistryFetcher::new(REGISTRY_URL, MAX_REGISTRY_BYTES)?;
-    load_with(
-        &fetcher,
-        &Paths::in_state_dir("marketplace/registry-last-good.json"),
-        EMBEDDED_REGISTRY,
-        true,
-    )
-    .await
+    // Bound to a local: `join!` keeps the futures past the statement that
+    // builds them, so a temporary path would not live long enough.
+    let cache = Paths::in_state_dir("marketplace/registry-last-good.json");
+    let (catalog, _declarations) = tokio::join!(
+        load_with(&fetcher, &cache, EMBEDDED_REGISTRY, true),
+        crate::marketplace_declarations::refresh(),
+    );
+    catalog
 }
 
 /// Fetches one published document. The registry and its sibling `credits.json`
@@ -750,6 +743,58 @@ async fn load_with(
         source: MarketplaceCatalogSource::Embedded,
         cache_warning: None,
     })
+}
+
+/// A fetcher for a process with no HTTP client at all: every fetch fails, so a
+/// sibling document still loads from its last good copy or the embedded one.
+pub(crate) struct UnreachableFetcher;
+
+#[async_trait]
+impl RegistryFetcher for UnreachableFetcher {
+    async fn fetch(&self) -> Result<Vec<u8>, MarketplaceError> {
+        Err(MarketplaceError::Fetch("no HTTP client".to_owned()))
+    }
+}
+
+/// One document published beside the registry (`credits.json`,
+/// `declarations.json`), loaded by one rule: the live copy when it parses, else
+/// the last good copy on disk, else the copy this release embeds. The live
+/// bytes become the last good copy only after they parsed, written atomically,
+/// so a broken or newer-format document never replaces a good one. The last
+/// good copy is read with a bound of `cache_limit` bytes.
+pub(crate) async fn load_sibling_document<T, E>(
+    fetcher: &dyn RegistryFetcher,
+    cache_path: &Path,
+    cache_limit: usize,
+    embedded: &[u8],
+    parse: impl Fn(&[u8]) -> Result<T, E>,
+) -> Result<(T, MarketplaceCatalogSource), E> {
+    if let Ok(bytes) = fetcher.fetch().await {
+        if let Ok(value) = parse(&bytes) {
+            if let Err(error) = atomic_write(cache_path, &bytes) {
+                tracing::warn!(
+                    "could not keep the last good copy at {}: {error}",
+                    cache_path.display()
+                );
+            }
+            return Ok((value, MarketplaceCatalogSource::Live));
+        }
+    }
+    if let Some(value) = read_last_good(cache_path, cache_limit, &parse) {
+        return Ok((value, MarketplaceCatalogSource::LastGood));
+    }
+    parse(embedded).map(|value| (value, MarketplaceCatalogSource::Embedded))
+}
+
+/// The last good copy of a sibling document, read synchronously with a bound,
+/// when it exists and parses.
+pub(crate) fn read_last_good<T, E>(
+    cache_path: &Path,
+    cache_limit: usize,
+    parse: impl Fn(&[u8]) -> Result<T, E>,
+) -> Option<T> {
+    let bytes = biorouter_mcp::secret_guard::declared::read_bounded(cache_path, cache_limit)?;
+    parse(&bytes).ok()
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), MarketplaceError> {

@@ -12,33 +12,39 @@
 // change, after `node landing/scripts/write-credits.mjs` (which writes the
 // cards' credit lines and the skill cards' versions and licences this reads).
 //
-// A real run writes FIVE files, so the privacy annotations on the cards cannot
-// drift from what the app enforces, and the credits cannot drift from the
-// catalogs they are built from:
+// A real run writes SIX files, so the privacy annotations on the cards cannot
+// drift from what the app enforces, and the credits and declarations cannot
+// drift from the catalogs they are built from:
 //
 //   landing/registry.json                                  the published catalog
 //   ui/desktop/src/components/baam/registry.fallback.json  the bundled snapshot
 //   crates/biorouter/src/privacy/registry_private.rs       the compiled-in set
 //   landing/credits.json                                   the published credits
 //   ui/desktop/src/components/baam/credits.fallback.json   the app's copy of them
+//   landing/declarations.json                              the declarations channel
 //
 // The first three come from baam.html's cards. The two credits files come from
 // the BAAM catalogs in landing/catalog/ (landing/scripts/lib/credits.mjs, the
-// same bytes in both), built only after the catalog check below has passed.
-// All five are written together, staged and renamed into place under a lock,
+// same bytes in both), and declarations.json from extensions.json and
+// credentials.json there (landing/scripts/lib/declarations.mjs), all built only
+// after the catalog check below has passed. registry.json never gains a key:
+// every released app parses it with deny_unknown_fields, so item data a
+// released app needs (a version floor, tool kinds, credential rows) goes in
+// declarations.json, which the app's crates embed and fetch beside it.
+// All six are written together, staged and renamed into place under a lock,
 // so a reader never sees a half-written catalog and two generators cannot
 // interleave.
 //
 //   node scripts/build-registry.mjs --check
 //
-// regenerates all five in memory and fails if any committed copy differs,
+// regenerates all six in memory and fails if any committed copy differs,
 // which is how CI and `just check-everything` establish that they agree.
 //
 // Flags exist so the validations below can be exercised against the fixtures in
 // scripts/fixtures/ without touching any of that. `--out` is mandatory
 // alongside `--input`, and no run but the full one may write a published
-// artifact (any of the five), under any spelling of its path. A fixture run
-// never builds credits at all:
+// artifact (any of the six), under any spelling of its path. A fixture run
+// never builds credits or declarations at all:
 //
 //   node scripts/build-registry.mjs --input scripts/fixtures/happy.html \
 //                                   --out /tmp/happy-registry.json \
@@ -58,12 +64,13 @@
 // the outputs are never regenerated while a catalog disagrees with the page. A
 // fixture run skips that unless it passes `--catalog <dir>`, the same opt-in
 // shape as `--assert-private-set`; a real run refuses `--catalog`, because the
-// credits it publishes are built from the catalogs it checked.
+// credits and declarations it publishes are built from the catalogs it checked.
 
 import { closeSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, join, resolve } from 'node:path';
 import { CREDITS_PATHS, buildCredits, serializeCredits } from './lib/credits.mjs';
+import { buildDeclarations, serializeDeclarations } from './lib/declarations.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = join(ROOT, '..');
@@ -117,22 +124,24 @@ const FALLBACK_OUTPUT = join(REPO, 'ui/desktop/src/components/baam/registry.fall
 const RUST_OUTPUT = join(REPO, 'crates/biorouter/src/privacy/registry_private.rs');
 // The published credits and the app's copy of them, the same bytes.
 const CREDITS_OUTPUTS = CREDITS_PATHS.map((p) => join(REPO, p));
-// The five files a real run publishes. Nothing else may write any of them.
-const PUBLISHED = [DEFAULT_OUTPUT, FALLBACK_OUTPUT, RUST_OUTPUT, ...CREDITS_OUTPUTS];
+// The declarations channel, published beside registry.json.
+const DECLARATIONS_OUTPUT = join(ROOT, 'declarations.json');
+// The six files a real run publishes. Nothing else may write any of them.
+const PUBLISHED = [DEFAULT_OUTPUT, FALLBACK_OUTPUT, RUST_OUTPUT, ...CREDITS_OUTPUTS, DECLARATIONS_OUTPUT];
 const isPublished = (p) => PUBLISHED.some((q) => samePath(p, q));
 
 const INPUT = flag('--input', DEFAULT_INPUT);
 const OUTPUT = flag('--out', DEFAULT_OUTPUT);
-// A real run is the full one: the real page in, all five artifacts out. Its
-// four sibling outputs belong to it alone: a two-card fixture must never leave
-// the compiled-in private set holding two invented names, or a credits file
-// built from anything but the real catalogs.
+// A real run is the full one: the real page in, all six artifacts out. Its
+// five sibling outputs belong to it alone: a two-card fixture must never leave
+// the compiled-in private set holding two invented names, or a credits or
+// declarations file built from anything but the real catalogs.
 const IS_REAL_RUN = samePath(INPUT, DEFAULT_INPUT) && samePath(OUTPUT, DEFAULT_OUTPUT);
 
 if (isPublished(OUTPUT) && !IS_REAL_RUN) {
   console.error(
     `registry: --input requires an --out of its own — "${OUTPUT}" resolves to ` +
-      `${canonical(OUTPUT)}, which is one of the five published artifacts, and only a ` +
+      `${canonical(OUTPUT)}, which is one of the six published artifacts, and only a ` +
       `full run from ${DEFAULT_INPUT} may write those`
   );
   process.exit(1);
@@ -152,7 +161,7 @@ if (EMIT_RUST !== null && IS_REAL_RUN) {
 if (EMIT_RUST !== null && isPublished(EMIT_RUST)) {
   console.error(
     `registry: --emit-rust may not target "${EMIT_RUST}" — it resolves to ` +
-      `${canonical(EMIT_RUST)}, one of the five published artifacts`
+      `${canonical(EMIT_RUST)}, one of the six published artifacts`
   );
   process.exit(1);
 }
@@ -174,12 +183,12 @@ if (ASSERT_PRIVATE_SET && IS_REAL_RUN) {
 }
 
 // `--check` regenerates in memory and compares, writing nothing. It is what
-// makes "these five files agree with baam.html and the catalogs" a fact CI can
+// makes "these six files agree with baam.html and the catalogs" a fact CI can
 // establish rather than a claim the generated header used to make on its own
 // behalf.
 const CHECK = argv.includes('--check');
 if (CHECK && !IS_REAL_RUN) {
-  console.error('registry: --check reads the real baam.html and the five real outputs; it takes no --input/--out');
+  console.error('registry: --check reads the real baam.html and the six real outputs; it takes no --input/--out');
   process.exit(1);
 }
 
@@ -213,7 +222,7 @@ const RENAMES_SOURCE =
 const RENAMES_LABEL = RENAMES_FLAG ?? RENAMES_REAL_LABEL;
 
 // Two generators that read baam.html at different moments can interleave their
-// writes and leave the five outputs from two different generations. Held only
+// writes and leave the six outputs from two different generations. Held only
 // for the writes of a real run.
 const LOCK = join(ROOT, '.registry-build.lock');
 function withGenerationLock(body) {
@@ -1611,20 +1620,24 @@ const registry = {
 
 // ---- The BAAM catalogs agree with what this run built ---------------------
 // Before anything is written or compared: a catalog that disagrees with the
-// page stops the run, so the five outputs cannot be regenerated around it.
+// page stops the run, so the six outputs cannot be regenerated around it.
 //
-// The credits are built from the very catalogs the check read (a copy taken
-// before the check, so nothing the check does to its input can reach them), and
-// only on a real run: a fixture run never builds credits, so it can never
-// produce a credits file to write anywhere. No credits text is passed to the
-// check (its `creditsTexts`): this run writes both files itself, and `--check`
-// below compares them.
+// The credits and declarations are built from the very catalogs the check read
+// (copies taken before the check, so nothing the check does to its input can
+// reach them), and only on a real run: a fixture run never builds either, so it
+// can never produce one to write anywhere. No credits or declarations text is
+// passed to the check (its `creditsTexts`, `declarationsText`): this run writes
+// those files itself, and `--check` below compares them.
 let creditsText = null;
+let declarationsText = null;
 if (IS_REAL_RUN || CATALOG !== null) {
   const { checkCatalogs, loadCatalogs, readBuiltins } = await import('./check-catalog.mjs');
   const catalogs = loadCatalogs(CATALOG ?? undefined);
   const creditsInput = IS_REAL_RUN
     ? structuredClone({ extensions: catalogs.extensions, skills: catalogs.skills })
+    : null;
+  const declarationsInput = IS_REAL_RUN
+    ? structuredClone({ extensions: catalogs.extensions, credentials: catalogs.credentials })
     : null;
   const res = checkCatalogs({
     registry,
@@ -1642,11 +1655,20 @@ if (IS_REAL_RUN || CATALOG !== null) {
     } catch (err) {
       fail(`credits.json could not be built from landing/catalog/: ${err.message}`);
     }
+    try {
+      declarationsText = serializeDeclarations(buildDeclarations(declarationsInput));
+    } catch (err) {
+      fail(`declarations.json could not be built from landing/catalog/: ${err.message}`);
+    }
   }
 }
-// A real run never writes four of its five outputs: no credits, nothing at all.
+// A real run never writes some of its six outputs: no credits or declarations,
+// nothing at all.
 if (IS_REAL_RUN && violations.length === 0 && creditsText === null) {
   fail('credits.json was not built, so nothing is written');
+}
+if (IS_REAL_RUN && violations.length === 0 && declarationsText === null) {
+  fail('declarations.json was not built, so nothing is written');
 }
 
 if (violations.length) {
@@ -1674,7 +1696,7 @@ const tally =
   `${skills.filter((s) => s.category === 'Biomedical').length} biomedical)` +
   creditsTally;
 
-// ---- --check: are the five committed outputs what this run generates? ------
+// ---- --check: are the six committed outputs what this run generates? -------
 // "Written by one command from one source" is not the same as "in sync": an
 // interrupted run, a hand edit, or a rebase that took one side of a conflict
 // all leave a published catalog the app does not enforce, and until this mode
@@ -1694,12 +1716,13 @@ if (CHECK) {
   compare(FALLBACK_OUTPUT, out, 'baam.html');
   compare(RUST_OUTPUT, rustSource, 'baam.html');
   for (const path of CREDITS_OUTPUTS) compare(path, creditsText, 'the BAAM catalogs');
+  compare(DECLARATIONS_OUTPUT, declarationsText, 'the BAAM catalogs');
   if (drift.length) {
     for (const [d, from] of drift) console.error(`registry: ${d} is not what ${from} generates`);
     console.error('registry: run `node landing/scripts/build-registry.mjs` to regenerate');
     process.exit(1);
   }
-  console.log(`registry: all five outputs are current (${tally})`);
+  console.log(`registry: all six outputs are current (${tally})`);
   process.exit(0);
 }
 
@@ -1712,14 +1735,14 @@ if (!IS_REAL_RUN) {
     writeFileSync(EMIT_RUST, rustSource);
   }
 } else {
-  // Stage all five beside their destinations, then rename them into place.
+  // Stage all six beside their destinations, then rename them into place.
   // A rename is atomic, so no reader ever sees a half-written catalog, and a
-  // failure while writing (a full disk, a permission fault) leaves all five
+  // failure while writing (a full disk, a permission fault) leaves all six
   // real files untouched instead of one of them replaced.
   //
   // The lock closes the remaining window: two generators that read baam.html at
   // different moments could otherwise interleave their renames and leave the
-  // five outputs from two different generations.
+  // six outputs from two different generations.
   withGenerationLock(() => {
     const staged = [
       // The published catalog.
@@ -1736,6 +1759,10 @@ if (!IS_REAL_RUN) {
       // and the desktop app's copy of them, the same bytes (nothing in the app
       // reads it yet; it ships so the app's first reader has an offline copy).
       ...CREDITS_OUTPUTS.map((path) => [path, creditsText]),
+      // The declarations channel: item data a released app needs and
+      // registry.json cannot carry. The app's crates embed this file and
+      // fetch it beside registry.json.
+      [DECLARATIONS_OUTPUT, declarationsText],
     ].map(([path, contents]) => {
       const tmp = `${path}.tmp-${process.pid}`;
       writeFileSync(tmp, contents);
