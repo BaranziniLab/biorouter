@@ -9,7 +9,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import * as censusModule from './check-harness-decoupling.mjs';
 import { catalogNames, DEFAULT_BASELINE, main } from './check-harness-decoupling.mjs';
+
+// The ordinary words the census never reads from a credentials row, taken from
+// the module so that this file spells none of them.
+const ORDINARY_WORDS = censusModule.ORDINARY_WORDS ?? new Set();
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 
@@ -126,6 +131,83 @@ test('an invented credentials row: its program, id and store anchor are found', 
   assert.equal(result.status, 1);
   assert.match(result.err, /names catalog item "exampletoolcli" 1 time/);
   assert.match(result.err, /lib\.rs:1:28 {2}exampletool-cli/);
+});
+
+test('a home base folder is never a store anchor, even when only one row uses it', (t) => {
+  // Each base folder below is used by one row only; the anchor of each store
+  // is the tool's own folder after it.
+  const credentials = {
+    format: 1,
+    rows: [
+      { id: 'example-row-a', used_by: [], stores: ['**/.config/exampleatool/config.json'] },
+      { id: 'example-row-b', used_by: [], stores: ['**/.local/share/examplebtool/data.json'] },
+      { id: 'example-row-c', used_by: [], stores: ['**/.cache/examplectool/token'] },
+      { id: 'example-row-d', used_by: [], stores: ['**/Library/Application Support/exampledtool/auth.json'] },
+      { id: 'example-row-e', used_by: [], stores: ['**/AppData/Roaming/exampleetool/session.json'] },
+      {
+        id: 'example-row-f',
+        used_by: [],
+        stores: [],
+        token_commands: [{ programs: ['**/.local/bin/examplef-cli'], flag: { names: ['print'], boolean: true } }],
+      },
+    ],
+  };
+  const root = tree(t, {
+    [CREDENTIALS]: credentials,
+    [LIB]: [
+      'let dir = home.join(".config").join("settings.json");',
+      '// Library/Application Support, AppData/Roaming, .local/share, .local/bin and .cache',
+      'let local = Config::local(); let share = Share::new(); let bin = "bin";',
+    ].join('\n'),
+  });
+  const { names } = catalogNames(root);
+  for (const key of ['exampleatool', 'examplebtool', 'examplectool', 'exampledtool', 'exampleetool', 'examplefcli']) {
+    assert.ok(names.has(key), `expected the anchor ${key}`);
+  }
+  for (const key of ['config', 'local', 'share', 'bin', 'cache', 'library', 'applicationsupport', 'appdata', 'roaming']) {
+    assert.ok(!names.has(key), `did not expect the base folder ${key} as a name`);
+  }
+  const result = run(root);
+  assert.equal(result.status, 0, result.err);
+});
+
+test('an ordinary word read from a credentials row is not a name', (t) => {
+  assert.ok(ORDINARY_WORDS.size > 0, 'the census exports ORDINARY_WORDS with at least one word');
+  const word = [...ORDINARY_WORDS][0];
+  const credentials = {
+    format: 1,
+    rows: [
+      {
+        id: word,
+        used_by: ['example-ordinary-user'],
+        stores: [`**/.${word}.toml`, `**/.config/${word}/settings.json`],
+      },
+      { id: 'example-plain-row', used_by: [], stores: ['**/.exampleplain/credentials'] },
+    ],
+  };
+  const source = [
+    `let ${word} = Dialog::new(); // the ${word} closes on Escape`,
+    `const PLACE: &str = "${word}";`,
+    `struct ${word[0].toUpperCase()}${word.slice(1)}State;`,
+    'const USER: &str = "example-ordinary-user";',
+  ].join('\n');
+  const root = tree(t, { [CREDENTIALS]: credentials, [LIB]: source });
+  const { names } = catalogNames(root);
+  assert.ok(!names.has(word), 'the ordinary word is not a name');
+  // The segments after the word's own folder are that tool's layout, not names.
+  assert.ok(!names.has('settings'), 'did not expect the name settings');
+  // The rest of the row, and the other rows, are still read.
+  assert.ok(names.has('exampleordinaryuser'));
+  assert.ok(names.has('exampleplain'));
+  const result = run(root);
+  assert.equal(result.status, 1);
+  assert.match(result.err, /names catalog item "exampleordinaryuser" 1 time/);
+  assert.doesNotMatch(result.err, new RegExp(`catalog item "${word}"`));
+  assert.match(run(root, '--list-names').out, /\(ordinary word, not a name\)/);
+
+  // An extension that carries the same word still makes it a name.
+  const both = tree(t, { [CREDENTIALS]: credentials, [EXTENSIONS]: extensionCatalog(extension(word)), [LIB]: source });
+  assert.ok(catalogNames(both).names.has(word), 'an extension id is read whatever ORDINARY_WORDS says');
 });
 
 test('a stale baseline entry fails until the baseline shrinks', (t) => {

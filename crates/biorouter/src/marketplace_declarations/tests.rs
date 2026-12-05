@@ -360,3 +360,67 @@ fn the_floor_is_a_semver_version_and_reaches_only_its_id() {
     assert!(floor > &semver::Version::new(1, 94, 99));
     assert_eq!(declarations.min_biorouter("example-absent"), None);
 }
+
+// ---- The guard sees what a load declares (Brief 0 and Brief 1) ---------------
+
+/// Brief 0, test 1: a credential row the embedded copy does not carry arrives from the live
+/// document. The guard refuses its store only once the load is declared to it, and the load
+/// alone (before `declare_loaded`) changes nothing the guard does.
+#[tokio::test]
+async fn a_declaration_absent_from_the_embedded_copy_arrives_from_the_live_document() {
+    use biorouter_mcp::secret_guard::SecretGuard;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let cache = root.join("declarations-last-good.json");
+    let glob = "**/.example-live-cli/token.json";
+    let store = root.join("home/.example-live-cli/token.json");
+    assert!(
+        !declared::embedded_credential_rows()
+            .iter()
+            .any(|row| row.stores.iter().any(|s| s == glob)),
+        "the embedded copy must not carry the row under test"
+    );
+    assert!(!SecretGuard::for_dir(&root).is_denied(&store));
+
+    let live = document(vec![credential("example-live-cli", glob)]);
+    let load = load_with(&FakeFetcher::bytes(live), &cache, &document(vec![])).await;
+    assert_eq!(load.source, MarketplaceCatalogSource::Live);
+    assert_eq!(ids(&load.declarations.credentials), ["example-live-cli"]);
+    assert!(
+        !SecretGuard::for_dir(&root).is_denied(&store),
+        "loaded but not declared"
+    );
+
+    declare_loaded(&load);
+    assert!(SecretGuard::for_dir(&root).is_denied(&store));
+    assert!(SecretGuard::cached_for_dir(&root).is_denied(&store));
+}
+
+/// Brief 1: every store the embedded declarations carry is refused once they are loaded and
+/// declared, read from the data, naming no row.
+#[tokio::test]
+async fn every_store_in_the_embedded_declarations_is_refused_after_load() {
+    use biorouter_mcp::secret_guard::SecretGuard;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let cache = root.join("declarations-last-good.json");
+    let load = load_with(&FakeFetcher::offline(), &cache, EMBEDDED_DECLARATIONS).await;
+    assert_eq!(load.source, MarketplaceCatalogSource::Embedded);
+    assert!(
+        !load.declarations.credentials.is_empty(),
+        "the embedded declarations carry no credential rows, so this would hold vacuously"
+    );
+    declare_loaded(&load);
+
+    let guard = SecretGuard::for_dir(&root);
+    let mut missed = Vec::new();
+    for row in &load.declarations.credentials {
+        for glob in &row.stores {
+            let path = root.join("home").join(declared::example_path(glob));
+            if !guard.is_denied(&path) {
+                missed.push(format!("  {}: {glob} ({})", row.id, path.display()));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}

@@ -253,24 +253,19 @@
       "count": 1
     },
     {
-      "file": "crates/biorouter-mcp/src/secret_guard.rs",
+      "file": "crates/biorouter-mcp/src/secret_guard/declared/moved_entries_cases.json",
       "name": "gptr",
-      "count": 18
+      "count": 12
     },
     {
-      "file": "crates/biorouter-mcp/src/secret_guard.rs",
-      "name": "gptragent",
+      "file": "crates/biorouter-mcp/src/secret_guard/declared/moved_entries_cases.json",
+      "name": "zoteromcp",
+      "count": 9
+    },
+    {
+      "file": "crates/biorouter-mcp/src/secret_guard/declared/names_kept_out_of_source.json",
+      "name": "zoteromcp",
       "count": 1
-    },
-    {
-      "file": "crates/biorouter-mcp/src/secret_guard.rs",
-      "name": "zotero",
-      "count": 15
-    },
-    {
-      "file": "crates/biorouter-mcp/src/secret_guard/resolve.rs",
-      "name": "zotero",
-      "count": 2
     },
     {
       "file": "crates/biorouter-mcp/src/webdocuments/docx_tool.rs",

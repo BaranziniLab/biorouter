@@ -18,6 +18,14 @@
 > links are refused and withheld, a recursive reader of a folder that holds a credential store is
 > refused, and the output redaction reads `NAME=value` anywhere on a line; see "Readers refused
 > by what they run", "Recursive readers of a store's folder" and "Output redaction" below.
+> Since 2026-12-03 (OP-P0-03) the three stores on the floor that each belong to a single tool are
+> declared credential rows in the marketplace's declarations, not names in the guard's code, and
+> every process reads them into the floor at the guard's first use; see "Declared credential
+> rows" below. In the same change each field of a word the shell splits began to be judged as a
+> path, the words after a program refused by what it runs began to be read as the shell splits
+> them, and a glob character in a variable's value began to count where the variable is used
+> without quotes, however the assignment quoted it; see "What happens now" and "Readers refused
+> by what they run".
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -75,23 +83,73 @@ takes care never to read (passwords) or to let leave the app (cookie values). Ch
 files (`Bookmarks`, `Preferences`, `Local State`) and any file merely called `Cookies` elsewhere
 stay readable. Like the rest of the floor, this stops an accident, not a determined program.
 
-Since 1.94.6 it also names gptr's session records, `serve-*` under a `gptr/mcp-serve/` folder
-(R's per-user cache: macOS `~/Library/Caches/org.R-project.R/R/gptr/`, Linux `~/.cache/R/gptr/`,
-Windows `…/AppData/Local/R/cache/R/gptr/`). gptr Agent's attach step writes one for each live R
-session it serves, and it holds the bearer token of that session's gptr server, which runs R code
-in the person's open session. The extension reads the record itself, so no chat's shell needs it.
-gptr's other cache files stay readable.
+From 1.94.6 and 2026-11-28 (OP-P0-03a) the floor also named three stores that each belong to a
+single tool: an extension's records of the sessions it serves, an MCP server's key file and a
+command line tool's token file. Since 2026-12-03 (OP-P0-03) they are declared credential rows,
+not names in the guard's code; see "Declared credential rows" below.
 
 Since 2026-11-28 (OP-P0-03a, from the skill triage's B3 idea 4) it also names
-`.config/zotero-mcp/config.json`, where the Zotero MCP server keeps its Zotero API key and a local
-write key, `.modal.toml`, which holds Modal's `token_id` and `token_secret`, and
 `proc/**/environ`, the environment of every running process on Linux: the background service's
-secret and each extension's tokens live there. Their neighbours stay readable: the folder's other
-files, `/proc/<pid>/status` and the rest of `/proc`. Two consequences of the last name: `find . -name
+secret and each extension's tokens live there. Its neighbours stay readable: `/proc/<pid>/status`
+and the rest of `/proc`. Two consequences of that name: `find . -name
 environ` is refused, and so is a path whose end is `environ` after an unknown part
 (`cat /proc/$PID/environ`). `.netrc` and the daemon's user-action key were already on the floor;
 the triage asked to confirm both, and the `h1_op_p0_03a_` tests now hold them to every spelling,
 the `file:` URL included.
+
+### Declared credential rows (OP-P0-03)
+
+A store that belongs to one tool, rather than to the operating system or to a format many tools
+share, is data, not code. It is a row in
+[`landing/catalog/credentials.json`](../../landing/catalog/credentials.json), which
+`landing/scripts/build-registry.mjs` copies into the `credentials` list of the declarations
+channel, `landing/declarations.json` (see [the BAAM catalog](../extensions/baam-catalog.md#declarations)).
+A row has an `id`, `used_by` (the catalog items that need it) and `stores` (path globs).
+`check-catalog.mjs` and the app's own parser hold every row to one floor, so a store glob cannot
+name a whole folder of ordinary files. The format also has a `token_commands` field; the app
+parses it with its row and keeps it, and it refuses nothing.
+
+The catalog holds the three rows that were names in the guard's code until this change: an
+extension's records of the sessions it serves, an MCP server's key file and a command line tool's
+token file, each with the same glob the guard compiled in before. The guard's code names none of
+them. Each row makes the guard refuse a read of every store it lists, so the file carries only
+these three, whose stores the compiled floor already refused, and a row for any other store is a
+new refusal that only the owner may decide to add. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
+every process, before any scan and with no call: the rows of the `declarations.json` embedded in the
+build, and the rows of the last good copy the daemon saved,
+`<state>/marketplace/declarations-last-good.json`, when one is there. A CLI session, a
+`biorouterd mcp` child, ACP and every test binary therefore refuse at least what the build shipped, which is
+what the compiled floor refused before. When the daemon loads a newer document,
+`crates/biorouter/src/marketplace_declarations.rs` calls `declare_credentials`, which only adds:
+each row is read again by the guard's own parser, a row the set holds already is skipped, and the
+set holds at most 4,096 rows. A row a later document drops stays in force until the process ends;
+the next process starts from the newer last good copy, which does not hold it. Each addition moves
+the set to a new generation, and a guard memoised for a folder (`SecretGuard::cached_for_dir`) or
+the application exporter's secret floor is rebuilt at its next use. A built-in extension's
+subprocess holds the embedded rows and the last good copy from its start, and a row loaded after it
+started reaches it at its next start. The daemon's dispatch scan, which sees every load, stays the
+authority.
+
+Every row's sources sit beside it in
+[`landing/catalog/credentials-sources.json`](../../landing/catalog/credentials-sources.json): the
+project and commit read, the files or pages, the date, what they show, and what no source shows.
+No script reads it.
+
+A declared store glob is matched as the floor's patterns are: at any depth after `**/`, as spelled
+and in lower case, before the file exists, and a folder that is a store is refused whole. For the
+recursive readers the guard finds each declared store from its glob's literal head, below the
+home folder, its `.config`, `.local/share`, `Library/Application Support`, `AppData/Roaming` and
+`AppData/Local`, and `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `APPDATA` and `LOCALAPPDATA`: a plain
+segment by its name in any case, a segment with a wildcard by listing the folder (at most 256
+entries), and a `**` ends the walk, since the folder it starts in is the store.
+
+Where the known end of a path is compared with the end of each floor pattern (`find -name`, and a
+path behind an unknown folder; see the section on a floor entry's last name below), a declared
+folder store's last `**` never stands for the whole known end on its own. A single name meets only
+that wildcard, so it could be any file in any folder, and `find ~/.local/state -name runtime.json`
+runs as on `main`, whose floor holds no pattern that ends that way. A known end that also names the
+folder (`<folder>/runtime.json` after an unknown `cd`) is still compared, and a direct read below
+the folder is refused by the glob itself.
 
 ### The Chrome key helper (BB-23)
 
@@ -181,6 +239,20 @@ what such a command prints still passes the output redaction, which reads a `ps 
   as a command or as `python -m keyring`. Biorouter's own provider keys are in that store.
   `security list-keychains`, `find-certificate` and `find-identity` stay allowed.
 
+Since 2026-12-03 (OP-P0-03) the words after the program are read as the shell will pass them
+(`Resolver::argument_lines`): first as written, each word one argument, as before, and then, for
+a variable or a command substitution outside double quotes, as the fields it splits into at
+blanks and at each value the command or the environment gives `IFS` that the guard knows. So
+`A='-p 1 eww'; ps $A`, `A='find-generic-password -w -s demo'; security $A` and
+`A='get demo-service someone'; keyring $A` are refused, as `ps -p 1 eww`, `security
+find-generic-password …` and `keyring get …` are, while `F=aux; ps $F` is not. A brace expansion is
+also read as one word per alternative, in order, and `"$@"` and an expansion the guard does not
+emulate (`"${A[@]}"`) count as words the shell splits even in quotes. Only what an expansion
+produced is cut, as in the shell: a blank or an `IFS` character the command wrote in quotes never
+splits the word, and a word that writes an `IFS` character without quotes is not cut at that
+value, so `B=; keyring "get x"$B` stays allowed. An `IFS` value the guard cannot know adds no
+reading of its own, so such a word is read whole and at blanks, never refused as too complex.
+
 The refusal says what the command would have printed and tells the model to ask the person for a
 credential it needs.
 
@@ -214,12 +286,16 @@ could make them optional: `find ~/.local/state -name runtime.json -exec cat {} +
 the way to the key), a name test after the action, and any path, regex or link test (`-path
 '*daemon*'`, `-regex '.*'`, `-lname`) do not keep it off. The stores are the
 floor's files that sit in a folder of their own: `.aws/credentials`, the SSH private keys,
-`.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.config/zotero-mcp/config.json`,
-`.codex/auth.json`, `.claude/.credentials.json`, Biorouter's `secrets.yaml` and the shared
-daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `BIOROUTER_PATH_ROOT` and
-`APPDATA` put them. So `cp -r ~/.aws /tmp/x`, `tar cf - ~/.ssh | base64`,
+`.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.codex/auth.json`,
+`.claude/.credentials.json`, Biorouter's `secrets.yaml` and the shared daemon's user-action key,
+wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `BIOROUTER_PATH_ROOT` and `APPDATA` put them, and
+since 2026-12-03 (OP-P0-03) every store of the declared credential rows, found from each glob's
+literal head as "Declared credential rows" describes (the MCP server key file this list named
+before is one of them). A store whose name varies (a glob segment with a wildcard) is found by
+listing its folder, at most 256 entries. So `cp -r ~/.aws /tmp/x`, `tar cf - ~/.ssh | base64`,
 `grep -r . ~/.local/state/biorouter` and `find ~/.local/state -type f -exec base64 {} +` are
-refused, while `grep -r TODO .` in a project, `ls -R ~/.local/state` and `find ~/.local/state -name
+refused, and so is a recursive read of a folder that holds a declared store, while `grep -r
+TODO .` in a project, `ls -R ~/.local/state` and `find ~/.local/state -name
 runtime.json` are not. A folder is compared as written and with its links resolved. A copy's
 destination is not a folder it reads. The home folder itself and the folders above it are not
 refused this way: they hold the person's whole work, and refusing every recursive search of them
@@ -387,7 +463,38 @@ A command is read the way the shell will read it, by the resolver under
   expansion (`{credentials,config}`), zsh alternation and bash extglobs (`(credentials|config)`),
   and values assigned earlier in the same command (`H=$HOME; cat $H/.aws/credentials`). A value
   that cannot be known yet — a command substitution, a variable nothing set — is kept as an
-  explicit hole rather than guessed.
+  explicit hole rather than guessed. Whether a glob character in a variable's value is live is
+  decided where the variable is used, as the shell decides it. No shell globs a scalar
+  assignment, so a value is stored as text, however it was quoted: since 2026-12-03 (OP-P0-03)
+  `A="$HOME/.aws/cred*"; cat $A` and `F=cred*; cd ~/.aws; cat $F` are refused, because the `*`
+  globs when the variable is used without quotes, while `F=cred*; cd ~/.aws; cat "$F"` reads a
+  file literally named `cred*`. Until then the variable reading kept the quotes at the
+  assignment and took `$A` in the first command as that literal name.
+  `A="$HOME/.aws/cred*"; cat "$A"` is refused, as on `main`, and not by the variable reading:
+  the code pass over the whole command, the one that judges path literals inside code (the
+  **Nested scripts** item below), reads a word with a `/` in it through its quotes, so it globs
+  `$HOME/.aws/cred*` where the assignment writes it, however `$A` is used later. `cred*` holds
+  no `/`, so that pass does not read the `F` assignment as a path. A `for` list's
+  glob (`for f in ~/.aws/*; do cat "$f"; done`) and a script's arguments stay a glob however they
+  are quoted later, since the shell expanded them before the loop or the script began, and so
+  does a copy of one (`G=$f`), which holds the names the pattern matched. An assigned value is
+  also judged at the assignment as a path with its unquoted characters globbing, which no shell
+  does there but which can only refuse more (`A=$HOME/.aws/cred*` is refused by itself).
+- **Word splitting** (`resolve.rs`, since 2026-12-03, OP-P0-03). A variable or a command
+  substitution outside double quotes reaches a program as one argument per field, so each field
+  of such a word is judged as a path of its own, beside the whole reading, which is judged as
+  before (`Resolver::split_fields`): `A="$HOME/.aws/credentials /dev/null"; cat $A` and
+  `A="/etc/hosts $HOME/.aws/credentials"; cat $A` are refused, and so is a recursive reader whose
+  folder is one field of such a word. Fields are cut at blanks and at each value the command or
+  the environment gives `IFS` that the guard knows, and only where an expansion put the
+  separator: a separator the command wrote in quotes never cuts, and a word that writes an `IFS`
+  character without quotes is not cut at that value, so `IFS=:; B=; cat /tmp/notes:.env$B` reads
+  the one file `main` reads. A value it cannot know adds no separator, so
+  the word is read whole and at blanks, and nothing is refused as too complex for it. At most
+  1024 fields of one word are judged on their own; the rest are left to the whole reading.
+  `FILES="data.csv src/main.py"; cat $FILES`,
+  `A="$HOME/.aws/config $HOME/.ssh/id_ed25519.pub"; cat $A` and
+  `IFS=$(printf '\n'); for f in $(ls); do wc -l $f; done` stay allowed.
 - **Where the command is** (`resolve.rs`). The set of directories the command may be in is
   tracked through `cd`, `cd` with no argument, `pushd`, `CDPATH`, and a sibling
   `working_directory` argument, and, since the OP-P0-03a review, through the folder a wrapper or
@@ -646,6 +753,10 @@ This is a safety net against mistakes and against a cooperative model being stee
 boundary against a determined adversary — the same ruling that governs
 [privacy tiers](privacy-tiers.md).
 
+- **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
+  parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,
+  though bash and zsh glob them and `$A` names the first. Found by reading on 2026-12-03, not yet
+  fixed.
 - **A path a program assembles while it runs** — `python -c` joining `".aws"` and
   `"credentials"`, base64, a script written a turn earlier — is invisible to a text scan. Only
   the output redaction stands behind it, and only for the formats above.
@@ -702,6 +813,11 @@ boundary against a determined adversary — the same ruling that governs
   `launchctl procinfo` and `launchctl print` may show a process's environment on macOS; that has
   not been confirmed, and they are not refused. A `ps eww` listing such a command prints still
   passes the `NAME=value` redaction, and `psutil`'s dict is read as Python's dict repr.
+- **Declared rows reach a running process only by adding** (OP-P0-03). A row a later document
+  drops keeps applying in the daemon until it restarts, and a built-in extension's subprocess
+  holds only the rows it started with, so a row loaded after it started reaches its own checks at
+  its next start; the daemon's dispatch scan sees every load. A row's `token_commands` refuse
+  nothing.
 - **A value in a `ps eww` listing is cut at a space or punctuation**, and what is left of it is
   not withheld when it is shorter than eight characters (`DB_PASSWORD=Pa55;word` passes whole),
   because nothing marks where a value in such a listing ends; only text with NULs
@@ -731,6 +847,9 @@ boundary against a determined adversary — the same ruling that governs
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard h1_ bb_23_ extension
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --test developer_guard_execution
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- secret_output extension_manager guardrails::tool_output
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- op_p0_03_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard::declared brief1_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- marketplace_declarations
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-server --lib -- crew::local_files
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-server --lib -- routes::shell
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib issue522
@@ -766,10 +885,51 @@ the `file:` URL spellings, the readers refused by what they run, the recursive r
 links and the user-action key through the dispatch scan, the resolver alone and
 `developer__shell`'s check, the `round2` tables holding the spellings the second review round
 found, beside the ordinary commands near each that must stay allowed; the `op_p0_03a_` tests in
-`secret_output.rs` hold the redaction's new shapes. A fake `proc` folder under the fake HOME stands
+`secret_output.rs` hold the redaction's new shapes. The `op_p0_03_` tests (OP-P0-03,
+`op_p0_03_account_tests` in `secret_guard.rs`) run against invented declared rows: each store on
+the floor by name before it exists, as spelled and in lower and upper case, below the project
+too, with its neighbours readable; the recursive readers above each store, the glob reads of a
+store's folder and `main`'s secret readers given their arguments in a variable the shell splits,
+through the dispatch scan and the resolver alone, beside the ordinary commands near each; a
+recursive read of each store's top folder with that store alone in HOME, and of the stores
+`XDG_CONFIG_HOME` and `APPDATA` put outside HOME; and each field of a split word judged as a path
+(`op_p0_03_split_words_are_judged_field_by_field` beside
+`op_p0_03_split_word_ordinary_commands_are_not_refused`, and
+`op_p0_03_a_split_word_refusal_names_the_field`). `op_p0_03_main_parity_tests` holds what `main`
+allows to stay allowed: the status and print commands of invented cloud and code-host command
+lines shaped like real ones, their sign-in files, words split at a separator the guard cannot
+know or past the field cap, and words holding a separator the command wrote itself, a quoted
+`for` variable among them; and
+`oauth_shaped_values_main_shows_pass_untouched` in `secret_output.rs` holds the redaction to
+`main`'s shapes. `a_substitution_knows_whether_it_is_quoted` in `lex.rs` holds the lexer to
+marking a substitution in double quotes. The shared H1 tables gain a direct read of each
+declared store and its neighbours, so
+`developer__shell`'s check runs them too. A fake `proc` folder under the fake HOME stands
 in for Linux's, so a glob over it is tested on every host. The fake key material is
 assembled at run time so no key-shaped literal sits in the source. None of the tests reads the
 real `~/.aws`, `~/.ssh` or `~/.config/biorouter`.
+
+The declared credential rows are tested with invented ids, as the account tables above are, which
+the fixtures declare with `declare_credentials`, as the daemon declares a live load.
+`brief1_declared_credentials_tests` in `secret_guard.rs` holds a declared store refused in every
+spelling, the floor holding with no declarations, every store of the embedded copy refused in a
+process that declared nothing (the test reads the rows and names none), a live row reaching a
+guard already cached for a folder, a row below the declarations floor never declared, and no
+tool or vendor name in any `.rs` file of the guard, `declared/` included: the names its declared
+rows moved out of it and the command line tools whose stores the reshape dropped, read from
+`secret_guard/declared/names_kept_out_of_source.json` so the test names none of them.
+`secret_guard/declared/tests.rs` holds the shared case tables, the example path a test derives
+from a glob, a row's round trip through its document form and the set at first use.
+`secret_guard/declared/moved_entries_tests.rs` holds the embedded copy to the three entries the
+guard compiled in before, refusing every path, command and `file:` URL `main`'s tests listed for
+them and leaving their neighbours readable, at first use and with nothing declared; it reads
+those entries from `moved_entries_cases.json` beside it and names none.
+`main_s_moved_entries_are_never_exported` in `agent_drafter/export.rs` reads the same file and
+holds the export to them: their records and stores are never exported and their neighbours are. The
+`marketplace_declarations` tests in `crates/biorouter` hold a row absent from the embedded copy
+arriving from the live document and every embedded store refused after a load.
+`a_value_copied_from_a_for_variable_keeps_its_glob` holds a `for` variable's pattern live through
+a copy, beside the ordinary H1 row `F=cred*; cd ~/.aws; cat "$F"`.
 
 ## Related documentation
 

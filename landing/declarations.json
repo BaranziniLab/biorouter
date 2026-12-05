@@ -2,5 +2,37 @@
   "format": 1,
   "extensions": {},
   "tool_kinds": [],
-  "credentials": []
+  "credentials": [
+    {
+      "id": "gptr-session-records",
+      "used_by": [
+        "gptr",
+        "gptragent"
+      ],
+      "stores": [
+        "**/gptr/mcp-serve/serve-*"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "modal",
+      "used_by": [
+        "modalagent"
+      ],
+      "stores": [
+        "**/.modal.toml"
+      ],
+      "token_commands": []
+    },
+    {
+      "id": "zotero-mcp",
+      "used_by": [
+        "citation-library-management"
+      ],
+      "stores": [
+        "**/.config/zotero-mcp/config.json"
+      ],
+      "token_commands": []
+    }
+  ]
 }

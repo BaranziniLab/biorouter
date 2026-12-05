@@ -145,6 +145,26 @@ pub fn in_config_dir(sub: &str) -> PathBuf {
     config_dir().join(sub)
 }
 
+/// Resolve the state dir the way `biorouter::config::Paths::state_dir` does:
+/// `$BIOROUTER_PATH_ROOT/state` when the override is set and non-empty,
+/// otherwise the platform state dir, or the data dir where the platform has
+/// none (Windows). The secret guard reads the last good declarations copy from
+/// here (`secret_guard::declared`), which the daemon's loader writes through
+/// `Paths`; `tests/path_resolver_agreement.rs` pins the two together.
+pub fn state_dir() -> PathBuf {
+    if let Some(root) = path_root_override() {
+        return PathBuf::from(root).join("state");
+    }
+    platform_dirs()
+        .map(|dirs| dirs.state.unwrap_or(dirs.data))
+        .unwrap_or_else(|_| PathBuf::from(".local/state/biorouter"))
+}
+
+/// `<state>/<sub>`.
+pub fn in_state_dir(sub: &str) -> PathBuf {
+    state_dir().join(sub)
+}
+
 /// The pure core of [`config_dir`], split out so it is testable without
 /// mutating process env (which races every other test in the binary).
 pub fn resolve_config_dir(root_env: Option<&str>, platform_fallback: &Path) -> PathBuf {

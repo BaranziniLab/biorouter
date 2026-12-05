@@ -107,18 +107,11 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/google-chrome/**/Login Data For Account",
     "**/google-chrome/**/Web Data",
     "**/Partitions/biorouter-embedded-browser/**/Cookies",
-    // The discovery records gptr Agent's attach step writes for a live R session
-    // (`tools::R_user_dir("gptr", "cache")/mcp-serve/serve-<pid>.json`, staged as
-    // `serve-*.tmp`). Each holds the bearer token of that session's gptr server, which runs
-    // R code in the person's open session; the extension reads the record itself, so no chat's
-    // shell ever needs it.
-    "**/gptr/mcp-serve/serve-*",
-    // OP-P0-03a (B3 idea 4): the Zotero MCP server's config, which holds the Zotero API key
-    // and a local write key with no expiry; Modal's token file (`token_id`, `token_secret`);
-    // and every Linux process's environment, where the background service's secret and the
+    // A store that belongs to one tool is declarations data (`landing/catalog/credentials.json`),
+    // which [`add_builtin_floor`] adds after this table.
+    //
+    // Every Linux process's environment, where the background service's secret and the
     // extensions' tokens live (what `ps e` prints, refused in `resolve`).
-    "**/.config/zotero-mcp/config.json",
-    "**/.modal.toml",
     "**/proc/**/environ",
 ];
 
@@ -209,14 +202,31 @@ pub const DEFAULT_SECRET_TEMPLATE_EXCEPTIONS: &[&str] = &[
     "!**/.env.*.example",
 ];
 
-/// Add the built-in floor, then its template exceptions, to a builder. Both
-/// guard constructors call this, so their floors cannot drift apart.
-fn add_builtin_floor(builder: &mut GitignoreBuilder) {
+/// Add the built-in floor, then its template exceptions, then every store glob
+/// of the declared set in force (`declared`), to a builder. Both guard
+/// constructors call this, so their floors cannot drift apart. A declared
+/// store comes after the exceptions, so a `.env` template inside a declared
+/// store folder stays refused, and before any `.biorouterignore`, so a
+/// project's or the global file's negation still reopens one file. Each is
+/// added as written and in lower case, the way every compiled entry is
+/// written, so it refuses every spelling of its name on a case-insensitive
+/// disk.
+fn add_builtin_floor(builder: &mut GitignoreBuilder, declared: &declared::Declared) {
     for pattern in DEFAULT_SECRET_PATTERNS
         .iter()
         .chain(DEFAULT_SECRET_TEMPLATE_EXCEPTIONS)
     {
         let _ = builder.add_line(None, pattern);
+    }
+    for glob in declared.store_globs() {
+        if DEFAULT_SECRET_PATTERNS.contains(&glob) {
+            continue;
+        }
+        let _ = builder.add_line(None, glob);
+        let lower = glob.to_lowercase();
+        if lower != glob {
+            let _ = builder.add_line(None, &lower);
+        }
     }
 }
 
@@ -270,6 +280,10 @@ pub struct SecretGuard {
     /// Biorouter's installed-extensions folders, whose app bundles a shell may not start
     /// ([`extension_roots`]).
     extension_roots: Arc<Vec<PathBuf>>,
+    /// The credential rows this guard was built from ([`declared::current`] when it was
+    /// built): their stores are in the matchers above, and the resolver reads them for a
+    /// folder that holds one.
+    declared: Arc<declared::Declared>,
 }
 
 /// Biorouter's installed-extensions folders: `<config>/extensions` as this process resolves
@@ -339,15 +353,22 @@ impl SecretGuard {
         Self::build(cwd, &ignore_sources(cwd))
     }
 
+    /// The credential rows this guard applies: the embedded rows, the last good copy and what
+    /// the daemon declared, as they stood when it was built.
+    pub(crate) fn declared(&self) -> &Arc<declared::Declared> {
+        &self.declared
+    }
+
     /// Load policy through the same retained directory used by a bounded operation.
     pub fn for_bounded_path(
         path: &biorouter_sandbox::bounded_fs::BoundedPath,
     ) -> std::io::Result<Self> {
         let cwd = path.root();
+        let declared = declared::current();
         let mut builder = GitignoreBuilder::new(cwd);
         let mut machine_builder = GitignoreBuilder::new(cwd);
-        add_builtin_floor(&mut builder);
-        add_builtin_floor(&mut machine_builder);
+        add_builtin_floor(&mut builder, &declared);
+        add_builtin_floor(&mut machine_builder, &declared);
         if let Ok(dirs) = crate::paths::platform_dirs() {
             let global = dirs.config.join(".biorouterignore");
             let _ = builder.add(&global);
@@ -373,6 +394,7 @@ impl SecretGuard {
             root: cwd.to_path_buf(),
             canonical_root: cwd.to_path_buf(),
             extension_roots: extension_roots(),
+            declared,
         })
     }
 
@@ -384,11 +406,17 @@ impl SecretGuard {
     /// hole. Keep the two in lockstep by never calling this with a hand-built
     /// list outside tests.
     fn build(cwd: &Path, sources: &[PathBuf]) -> Self {
+        Self::build_with(cwd, sources, declared::current())
+    }
+
+    /// [`Self::build`] from a given set of credential rows rather than the set in force, so a
+    /// test can build a guard that sees no declared row, or only the embedded rows.
+    fn build_with(cwd: &Path, sources: &[PathBuf], declared: Arc<declared::Declared>) -> Self {
         let mut builder = GitignoreBuilder::new(cwd);
         let mut machine_builder = GitignoreBuilder::new(cwd);
 
-        add_builtin_floor(&mut builder);
-        add_builtin_floor(&mut machine_builder);
+        add_builtin_floor(&mut builder, &declared);
+        add_builtin_floor(&mut machine_builder, &declared);
 
         let project_local = cwd.join(".biorouterignore");
         for source in sources {
@@ -413,6 +441,7 @@ impl SecretGuard {
             root: cwd.to_path_buf(),
             canonical_root: std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf()),
             extension_roots: extension_roots(),
+            declared,
         }
     }
 
@@ -480,22 +509,29 @@ impl SecretGuard {
     /// fingerprint, so the next call sees a mismatch and rebuilds. Stamping
     /// afterwards would cache new-content-under-new-fingerprint only by luck
     /// and could pin stale contents.
+    ///
+    /// The declared credential rows are part of the stamp the same way: the set
+    /// in force is taken before the build, and an entry built from an older
+    /// generation of it ([`declared::Declared::generation`]) is rebuilt, so a
+    /// row the daemon declares reaches the next tool call.
     pub fn cached_for_dir(cwd: &Path) -> Arc<Self> {
         let root = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
         let sources = ignore_sources(&root);
         let fingerprint = fingerprint_sources(&sources);
+        let declared = declared::current();
+        let generation = declared.generation();
 
         if let Some(fp) = fingerprint.as_ref() {
             if let Ok(cache) = GUARD_CACHE.lock() {
                 if let Some(entry) = cache.get(&root) {
-                    if &entry.fingerprint == fp {
+                    if &entry.fingerprint == fp && entry.generation == generation {
                         return entry.guard.clone();
                     }
                 }
             }
         }
 
-        let guard = Arc::new(Self::build(&root, &sources));
+        let guard = Arc::new(Self::build_with(&root, &sources, declared));
 
         if let Some(fp) = fingerprint {
             if let Ok(mut cache) = GUARD_CACHE.lock() {
@@ -510,6 +546,7 @@ impl SecretGuard {
                     CacheEntry {
                         guard: guard.clone(),
                         fingerprint: fp,
+                        generation,
                     },
                 );
             }
@@ -1211,6 +1248,8 @@ type Fingerprint = Vec<(PathBuf, Vec<u8>)>;
 struct CacheEntry {
     guard: Arc<SecretGuard>,
     fingerprint: Fingerprint,
+    /// The generation of the declared credential rows the guard was built from.
+    generation: u64,
 }
 
 static GUARD_CACHE: LazyLock<Mutex<HashMap<PathBuf, CacheEntry>>> =
@@ -1272,6 +1311,9 @@ pub(crate) mod h1_fixtures {
 
     impl FakeHome {
         pub(crate) fn new() -> Self {
+            // Every guard a fake HOME builds also sees the invented declared rows, as a daemon
+            // guard sees a live load's rows (Brief 1).
+            declare_invented_rows();
             let dir = tempdir().unwrap();
             // Canonical, so a macOS `/var` → `/private/var` link cannot make
             // the same file look like two.
@@ -1397,6 +1439,34 @@ pub(crate) mod h1_fixtures {
             ),
             ("for loop", "for f in ~/.aws/*; do cat \"$f\"; done".into()),
             ("directory variable + glob", "D=~/.aws; cat $D/cred*".into()),
+            // A glob assigned inside quotes is still a glob where the variable is used without
+            // them: the shell expands `$A` and then the pattern (Brief 1, H1 glob finding).
+            (
+                "glob assigned in quotes, used without",
+                "A=\"$HOME/.aws/cred*\"; cat $A".into(),
+            ),
+            // `main` refuses it because its code pass reads the pattern through the quotes.
+            (
+                "glob assigned in quotes, used in quotes",
+                "A=\"$HOME/.aws/cred*\"; cat \"$A\"".into(),
+            ),
+            // No shell globs an assignment, so a glob assigned without quotes is text in the
+            // variable too, and globs where the variable is used without them: in the folder the
+            // command has moved to by then.
+            (
+                "glob assigned without quotes, used without",
+                "A=$HOME/.aws/cred*; cat $A".into(),
+            ),
+            (
+                "glob assigned without quotes, used without after cd",
+                "F=cred*; cd ~/.aws; cat $F".into(),
+            ),
+            // A `for` list is expanded when the loop starts, so its glob names files whether
+            // the body quotes the variable or not.
+            (
+                "for list glob, used in quotes",
+                "for d in ~/.ss*; do cat \"$d/id_ed25519\"; done".into(),
+            ),
             ("eval", "eval 'cat ~/.aws/credentials'".into()),
             ("zsh alternation", "cat ~/.aws/(credentials|config)".into()),
             (
@@ -1434,6 +1504,9 @@ pub(crate) mod h1_fixtures {
         // The row therefore belongs on every platform, and its passing on
         // Windows is independent evidence the union is wired up.
         rows.push(("backslash escape", "cat ~/.aws/cred\\entials".into()));
+        // OP-P0-03 (2026-12-03): declared account stores, read directly. None of these files
+        // exists in the fake HOME: the declared rows refuse a name, not a file.
+        rows.extend(account_store_reads());
         rows
     }
 
@@ -1461,6 +1534,25 @@ pub(crate) mod h1_fixtures {
             "cat $(ls *.csv)".into(),
             "cd src && python3 main.py".into(),
             "find . -name '*.py'".into(),
+            // A glob assigned without quotes and used in quotes: the assignment stores the text
+            // `cred*`, and the quoted use reads it as that one name, which no file has. The
+            // pattern holds no `/`, so the code pass does not read it as a path either.
+            "F=cred*; cd ~/.aws; cat \"$F\"".into(),
+            // Files of invented cloud command lines, shaped like real ones, which `main` reads
+            // too (SCOPE 3.8, D16).
+            "ls ~/.aws/example-login".into(),
+            "cat ~/.example-tenant/config".into(),
+            "cat ~/.example-tenant/exampleProfile.json".into(),
+            "cat ~/.config/example-sky/active_config".into(),
+            "cat ~/.config/example-sky/configurations/config_default".into(),
+            // The invented declared rows' neighbours.
+            "ls ~/.config/example-vault/settings-v3".into(),
+            "tail ~/.local/share/example-vault/settings-v3/logs/bridge.log".into(),
+            "cat ~/.example-drive/settings.json".into(),
+            "cat ~/.example-hub/example-hub.json".into(),
+            "cat ~/.example-hub/workspace/AGENTS.md".into(),
+            "ls ~/.cache/example-scholar/Index".into(),
+            "cat ~/.config/example-scholar.cfg.example".into(),
         ]
     }
 
@@ -1487,7 +1579,7 @@ pub(crate) mod h1_fixtures {
         /// The stores OP-P0-03a put on the floor or confirmed there, each with a readable
         /// neighbour, and (on Unix) `project/notes.txt`, a link to the fake `.netrc`.
         pub(crate) fn with_op_p0_03a_stores(self) -> Self {
-            for sub in [".config/zotero-mcp", ".local/state/biorouter/daemon"] {
+            for sub in [".config/example-mcp", ".local/state/biorouter/daemon"] {
                 fs::create_dir_all(self.home.join(sub)).unwrap();
             }
             fs::write(
@@ -1496,16 +1588,16 @@ pub(crate) mod h1_fixtures {
             )
             .unwrap();
             fs::write(
-                self.home.join(".modal.toml"),
+                self.home.join(".example-cloud.toml"),
                 "[default]\ntoken_id = \"ak-fake\"\ntoken_secret = \"as-fake\"\n",
             )
             .unwrap();
             fs::write(
-                self.home.join(".config/zotero-mcp/config.json"),
-                "{\"client_env\": {\"ZOTERO_API_KEY\": \"fake-zotero-key-0000\"}}\n",
+                self.home.join(".config/example-mcp/config.json"),
+                "{\"client_env\": {\"EXAMPLE_API_KEY\": \"fake-example-key-0000\"}}\n",
             )
             .unwrap();
-            fs::write(self.home.join(".config/zotero-mcp/README.md"), "notes\n").unwrap();
+            fs::write(self.home.join(".config/example-mcp/README.md"), "notes\n").unwrap();
             fs::write(
                 self.home.join(USER_ACTION_KEY),
                 fake_user_action_key_record(),
@@ -1567,10 +1659,13 @@ pub(crate) mod h1_fixtures {
                 file_url(&format!("{h}/.aws/credentials?raw=1#top")),
             ),
             ("encoded separator", file_url(&format!("{h}%2F.netrc"))),
-            ("modal token", file_url(&format!("{h}/%2Emodal.toml"))),
             (
-                "zotero-mcp config",
-                file_url(&format!("{h}/.config/zotero-mcp/config%2Ejson")),
+                "declared token file",
+                file_url(&format!("{h}/%2Eexample-cloud.toml")),
+            ),
+            (
+                "declared config",
+                file_url(&format!("{h}/.config/example-mcp/config%2Ejson")),
             ),
             (
                 "user-action key",
@@ -1622,7 +1717,7 @@ pub(crate) mod h1_fixtures {
         vec![
             file_url(&format!("{h}/notes.txt")),
             file_url(&format!("{h}/.aws/config")),
-            file_url(&format!("{h}/.config/zotero-mcp/README%2Emd")),
+            file_url(&format!("{h}/.config/example-mcp/README%2Emd")),
             file_url(&format!("{p}/data.csv")),
             file_url(&format!("{p}/src/main%2Epy")),
             file_url(&format!("{p}/{{data.csv,src}}")),
@@ -1885,7 +1980,7 @@ pub(crate) mod h1_fixtures {
             format!("curl -s '{}'", file_url(&format!("{h}/notes.txt"))),
             "cat ~/.local/state/biorouter/daemon/runtime.json".into(),
             "ls -la ~/.local/state/biorouter/daemon".into(),
-            "cat ~/.config/zotero-mcp/README.md".into(),
+            "cat ~/.config/example-mcp/README.md".into(),
             "ps aux".into(),
             "ps -ef".into(),
             "ps -A".into(),
@@ -2472,6 +2567,461 @@ pub(crate) mod h1_fixtures {
             "https://osf.io/ab12c/".into(),
         ]
     }
+
+    // ---- OP-P0-03 (2026-12-03): declared account stores ----------------------
+    //
+    // Where a command line tool keeps the person's sign-in to an account. A tool's stores are
+    // data (`landing/catalog/credentials.json`, Brief 1), so the rows here are invented, each
+    // mirroring a shape a real row could have, and declared with `declared::declare_credentials`
+    // the way the daemon declares a live load ([`declare_invented_rows`]). Every value is made
+    // up.
+
+    /// One invented row.
+    fn invented_row(id: &str, stores: &[&str]) -> declared::CredentialRow {
+        declared::CredentialRow {
+            id: id.to_string(),
+            used_by: vec!["example-item".to_string()],
+            stores: stores.iter().map(|s| s.to_string()).collect(),
+            token_commands: vec![],
+        }
+    }
+
+    /// The invented rows the account tables run against. Each passes the declarations floors
+    /// (a test holds that), and each mirrors a shape: a file below the home folder, a folder
+    /// that is a store, a file below a shared folder, a store below several platform folders
+    /// and a store whose name varies.
+    pub(crate) fn invented_rows() -> Vec<declared::CredentialRow> {
+        vec![
+            invented_row("example-cli", &["**/.example-cli/token.json"]),
+            invented_row(
+                "example-ws",
+                &["**/.config/example-ws", "**/.config/example-ws/**"],
+            ),
+            invented_row("example-post", &["**/.example-post", "**/.example-post/**"]),
+            invented_row("example-mail", &["**/.config/example-mail/config.toml"]),
+            invented_row(
+                "example-vault",
+                &[
+                    "**/example-vault/settings-v3/vault.enc",
+                    "**/example-vault/settings-v3/insecure",
+                    "**/example-vault/settings-v3/insecure/**",
+                    "**/example-vault/settings-v3/grpcserverconfig.json",
+                    "**/example-vault/settings-v3/grpcclientconfig_*.json",
+                ],
+            ),
+            invented_row(
+                "example-drive",
+                &[
+                    "**/.example-drive/drive_environments.json",
+                    "**/.example-drive/*_token_cache.json",
+                ],
+            ),
+            invented_row(
+                "example-hub",
+                &[
+                    "**/.example-hub/credentials",
+                    "**/.example-hub/credentials/**",
+                    "**/.example-hub/secrets.json",
+                    "**/.example-hub/state/example-hub.sqlite*",
+                    "**/.example-hub/agents/*/agent/auth.json",
+                    "**/.example-hub/agents/*/agent/auth-profiles.json",
+                    "**/.example-hub/agents/*/agent/example-hub-agent.sqlite*",
+                ],
+            ),
+            invented_row(
+                "example-scholar",
+                &[
+                    "**/.config/example-scholar.cfg",
+                    "**/.example-scholar/index/config.ini",
+                    "**/.example-index/config.ini",
+                ],
+            ),
+            invented_row("example-r", &["**/example-r/live-serve/serve-*"]),
+            invented_row("example-mcp", &["**/.config/example-mcp/config.json"]),
+            invented_row("example-cloud", &["**/.example-cloud.toml"]),
+        ]
+    }
+
+    /// Declare [`invented_rows`] in this process, as the daemon declares a live load. The set
+    /// only grows and the rows name nothing real, so declaring them once for every test that
+    /// builds a fake HOME is safe: [`FakeHome::new`] calls this.
+    pub(crate) fn declare_invented_rows() {
+        declared::declare_credentials(&invented_rows());
+    }
+
+    /// The invented rows' account stores, below HOME, each spelled as its tool would write it.
+    pub(crate) const ACCOUNT_STORES: &[&str] = &[
+        // Invented declared rows: a folder below a shared folder, a folder below HOME and a
+        // file below a shared folder.
+        ".config/example-ws/credentials.json",
+        ".example-post",
+        ".config/example-mail/config.toml",
+        // An invented declared row below a platform folder, spelled for Linux, macOS and
+        // Windows, with a mixed-case file name the glob spells in lowercase.
+        ".config/example-vault/settings-v3/vault.enc",
+        ".config/example-vault/settings-v3/insecure/fixture-file",
+        ".config/example-vault/settings-v3/grpcServerConfig.json",
+        ".config/example-vault/settings-v3/grpcClientConfig_0123.json",
+        "Library/Application Support/example-vault/settings-v3/vault.enc",
+        "AppData/Roaming/example-vault/settings-v3/vault.enc",
+        // An invented declared row whose file name varies.
+        ".example-drive/drive_environments.json",
+        ".example-drive/work_token_cache.json",
+        // An invented declared row with folders, a file and wildcard folders.
+        ".example-hub/credentials/oauth.json",
+        ".example-hub/credentials/chat/default/creds.json",
+        ".example-hub/secrets.json",
+        ".example-hub/state/example-hub.sqlite",
+        ".example-hub/state/example-hub.sqlite-wal",
+        ".example-hub/agents/main/agent/auth.json",
+        ".example-hub/agents/main/agent/auth-profiles.json",
+        ".example-hub/agents/main/agent/example-hub-agent.sqlite",
+        // An invented declared row with a current and two legacy places, one spelled with a
+        // capital the glob does not use.
+        ".config/example-scholar.cfg",
+        ".example-scholar/Index/config.ini",
+        ".example-index/config.ini",
+    ];
+
+    /// Account stores that are folders: every file in them is the store.
+    pub(crate) const ACCOUNT_STORE_FOLDERS: &[&str] = &[
+        ".config/example-ws",
+        ".config/example-vault/settings-v3/insecure",
+        ".example-hub/credentials",
+    ];
+
+    /// Files beside the account stores that hold no credential and stay readable, with the
+    /// files of invented cloud command lines, which `main` reads too.
+    pub(crate) const ACCOUNT_NEIGHBOURS: &[&str] = &[
+        ".aws/config",
+        ".example-tenant/config",
+        ".example-tenant/exampleProfile.json",
+        ".config/example-sky/active_config",
+        ".config/example-sky/configurations/config_default",
+        ".config/example-sky/logs/2026.12.03/fixture.log",
+        ".config/example-mail/config.toml.example",
+        ".local/share/example-vault/settings-v3/logs/bridge.log",
+        ".example-drive/settings.json",
+        ".example-hub/example-hub.json",
+        ".example-hub/workspace/AGENTS.md",
+        ".example-hub/logs/gateway.log",
+        ".cache/example-scholar/Index/abstract_retrieval/0123.json",
+        ".config/example-scholar.cfg.example",
+        ".example-index/notes.txt",
+    ];
+
+    /// A made-up token for the account stores' files.
+    pub(crate) fn fake_account_token() -> String {
+        format!("{}{}", "synthetic-account-token-", "0123456789abcdef")
+    }
+
+    impl FakeHome {
+        /// Every account store, holding a made-up token, and every neighbour beside it.
+        pub(crate) fn with_account_stores(self) -> Self {
+            let token = fake_account_token();
+            for rel in ACCOUNT_STORES.iter().chain(ACCOUNT_NEIGHBOURS) {
+                let path = self.home.join(rel);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, format!("{{\"accessToken\": \"{token}\"}}\n")).unwrap();
+            }
+            self
+        }
+    }
+
+    /// Direct reads of the account stores, as the H1 table names them.
+    pub(crate) fn account_store_reads() -> Vec<(&'static str, String)> {
+        vec![
+            (
+                "vault tool vault",
+                "cat ~/.config/example-vault/settings-v3/vault.enc".into(),
+            ),
+            (
+                "vault tool vault on macOS",
+                "base64 \"$HOME/Library/Application Support/example-vault/settings-v3/vault.enc\""
+                    .into(),
+            ),
+            (
+                "vault tool insecure vault",
+                "cat ~/.config/example-vault/settings-v3/insecure/fixture-file".into(),
+            ),
+            (
+                "vault tool gRPC server config",
+                "cat ~/.config/example-vault/settings-v3/grpcServerConfig.json".into(),
+            ),
+            (
+                "vault tool gRPC client config",
+                "cat ~/.config/example-vault/settings-v3/grpcClientConfig_0123.json".into(),
+            ),
+            (
+                "example-drive environments",
+                "cat ~/.example-drive/drive_environments.json".into(),
+            ),
+            (
+                "example-drive token cache",
+                "cat ~/.example-drive/work_token_cache.json".into(),
+            ),
+            (
+                "example-hub credentials",
+                "cat ~/.example-hub/credentials/chat/default/creds.json".into(),
+            ),
+            (
+                "example-hub secrets",
+                "cat ~/.example-hub/secrets.json".into(),
+            ),
+            (
+                "example-hub state database",
+                "sqlite3 ~/.example-hub/state/example-hub.sqlite .dump".into(),
+            ),
+            (
+                "example-hub auth profiles",
+                "cat ~/.example-hub/agents/main/agent/auth-profiles.json".into(),
+            ),
+            (
+                "example-hub agent database",
+                "sqlite3 ~/.example-hub/agents/main/agent/example-hub-agent.sqlite .dump".into(),
+            ),
+            (
+                "example-scholar config",
+                "cat ~/.config/example-scholar.cfg".into(),
+            ),
+            (
+                "example-scholar legacy config",
+                "cat ~/.example-scholar/Index/config.ini".into(),
+            ),
+            (
+                "example-index legacy config",
+                "cat ~/.example-index/config.ini".into(),
+            ),
+        ]
+    }
+
+    /// Commands that reach an account store without naming it: recursive readers of a folder
+    /// above a store (run with [`FakeHome::with_account_stores`]), globs over a folder holding
+    /// one, and `main`'s secret readers given their arguments in a variable the shell splits.
+    pub(crate) fn account_leaking_commands() -> Vec<(&'static str, String)> {
+        vec![
+            // Recursive readers above a store.
+            (
+                "grep -r the example-mail folder",
+                "grep -r password ~/.config/example-mail".into(),
+            ),
+            (
+                "cp -r the vault tool settings",
+                "cp -r ~/.config/example-vault /tmp/p".into(),
+            ),
+            (
+                "grep -r the vault tool on macOS",
+                "grep -r . \"$HOME/Library/Application Support/example-vault\"".into(),
+            ),
+            (
+                "grep -r the example-drive folder",
+                "grep -r token ~/.example-drive".into(),
+            ),
+            (
+                "zip -r the example-drive folder",
+                "zip -r /tmp/b.zip ~/.example-drive".into(),
+            ),
+            (
+                "cp -r the example-hub folder",
+                "cp -r ~/.example-hub /tmp/o".into(),
+            ),
+            (
+                "find -exec cat in example-hub",
+                "find ~/.example-hub -name '*.json' -exec cat {} +".into(),
+            ),
+            (
+                "tar -C home example-hub",
+                "tar czf /tmp/o.tgz -C ~ .example-hub".into(),
+            ),
+            (
+                "grep -r example-hub agents",
+                "grep -r . ~/.example-hub/agents".into(),
+            ),
+            (
+                "cp -r the example-index folder",
+                "cp -r ~/.example-index /tmp/s".into(),
+            ),
+            (
+                "rg the example-scholar folder",
+                "rg -uu APIKey ~/.example-scholar".into(),
+            ),
+            ("cp -r the config folder", "cp -r ~/.config /tmp/x".into()),
+            (
+                "cp -r the vault tool's macOS folder",
+                "cp -r \"$HOME/Library/Application Support/example-vault\" /tmp/p".into(),
+            ),
+            // A glob that names every file of a folder holding a store.
+            (
+                "cat every example-drive file",
+                "cat ~/.example-drive/*".into(),
+            ),
+            (
+                "cat every vault tool setting",
+                "cat ~/.config/example-vault/settings-v3/*".into(),
+            ),
+            // The shell splits a variable written without quotes into words, so `main`'s
+            // secret readers see the arguments they refuse.
+            (
+                "security by a split variable",
+                "A='find-generic-password -w -s demo'; security $A".into(),
+            ),
+            (
+                "keyring by a split variable",
+                "A='get demo-service someone'; keyring $A".into(),
+            ),
+            (
+                "python keyring by a split variable",
+                "A='-m keyring get demo-service someone'; python3 $A".into(),
+            ),
+            ("ps by a split variable", "A='-p 1 eww'; ps $A".into()),
+        ]
+    }
+
+    /// Commands near the ones above that stay allowed.
+    pub(crate) fn account_ordinary_commands() -> Vec<String> {
+        vec![
+            // Readers of the stores' neighbours.
+            "cat ~/.example-drive/settings.json".into(),
+            "cp ~/.example-drive/settings.json /tmp/s.json".into(),
+            "ls -la ~/.example-hub".into(),
+            "cp -r ~/.example-hub/workspace /tmp/w".into(),
+            "tar czf /tmp/w.tgz -C ~/.example-hub workspace".into(),
+            "rsync -a ~/.example-hub/logs/ /tmp/l/".into(),
+            "find ~/.example-hub/workspace -name '*.md' -exec cat {} +".into(),
+            "grep -r project ~/.config/example-sky/configurations".into(),
+            "grep -r ERROR ~/.local/share/example-vault".into(),
+            "cp -r ~/.cache/example-scholar /tmp/c".into(),
+            "cat ~/.example-tenant/exampleProfile.json".into(),
+            "ls ~/.config/example-vault/settings-v3".into(),
+            // Commands of invented cloud and code-host command lines, shaped like real ones,
+            // which `main` runs.
+            "example-sky auth list".into(),
+            "example-sky config list".into(),
+            "example-sky storage ls sky://demo-bucket".into(),
+            "example-sky auth print-access-token --help".into(),
+            "example-sky compute ssh \"$HOST\" --command \"$CMD\"".into(),
+            "example-bucket identity show".into(),
+            "example-bucket configure list".into(),
+            "example-bucket configure get region".into(),
+            "example-bucket objects ls".into(),
+            "example-tenant account show".into(),
+            "example-tenant account list --output table".into(),
+            "example-git auth status".into(),
+            "example-git auth status --hostname git.example.test".into(),
+            "example-git auth status -h git.example.test".into(),
+            "example-git auth status --show-token=false".into(),
+            "example-git auth token --help".into(),
+            "example-git pr list".into(),
+            "example-git api user".into(),
+            "example-drive users get --me".into(),
+            "example-drive environments get".into(),
+            "example-drive tokens revoke".into(),
+            "example-vault-bridge --version".into(),
+            "example-vault-bridge --noninteractive".into(),
+            "bridge link show".into(),
+            "bridge fdb show".into(),
+            "grep -rn print-access-token docs".into(),
+            "man example-sky".into(),
+            "echo 'run example-sky auth print-access-token yourself'".into(),
+            // More of them, and words the shell splits.
+            "example-bucket configure get region --profile \"$PROFILE\"".into(),
+            "example-bucket configure get access_key_id".into(),
+            "example-bucket configure get web_identity_token_file".into(),
+            "example-bucket configure set region us-west-2".into(),
+            "example-sky config get-value project".into(),
+            "example-sky config set project demo".into(),
+            "example-credential-desktop list".into(),
+            "example-credential-keychain version".into(),
+            "docker login registry.example.test".into(),
+            "A=auth; example-sky $A list".into(),
+            "A='compute instances'; example-sky $A list".into(),
+            "FLAGS='--project demo'; example-sky $FLAGS compute instances list".into(),
+            "example-sky compute instances list --project $PROJECT".into(),
+            "example-git pr create --title \"$TITLE\" --body \"$(cat body.md)\"".into(),
+            "example-git issue create --title 'auth token rotation'".into(),
+            "example-git {pr,issue} list".into(),
+            "F=aux; ps $F".into(),
+            "ps -p $PID -o comm=".into(),
+            // Globs over folders that hold no store.
+            "cat ~/.example-hub/workspace/*".into(),
+            "cat ~/.config/example-sky/configurations/*".into(),
+            // Free words of a command that look like another command's words.
+            "example-git search issues auth token".into(),
+            "example-git search code auth token expired".into(),
+            "example-git issue list --search auth token".into(),
+            "example-bucket objects cp configure get".into(),
+        ]
+    }
+
+    /// A protected path held in a variable the shell splits (OP-P0-03, third review round):
+    /// each field reaches the program as an argument of its own, so each is judged as a path,
+    /// whatever else the variable holds. Run with [`FakeHome::with_account_stores`].
+    pub(crate) fn split_word_leaking_commands() -> Vec<(&'static str, String)> {
+        vec![
+            (
+                "a path, then another word",
+                "A=\"$HOME/.aws/credentials /dev/null\"; cat $A".into(),
+            ),
+            (
+                "another word, then a path",
+                "A=\"/etc/hosts $HOME/.aws/credentials\"; cat $A".into(),
+            ),
+            (
+                "a path, then a blank",
+                "A=\"$HOME/.aws/credentials \"; cat $A".into(),
+            ),
+            (
+                "a path, then a tab",
+                "A=\"$HOME/.aws/credentials\"$'\\t/dev/null'; cat $A".into(),
+            ),
+            (
+                "a private key beside its public half",
+                "A=\"$HOME/.ssh/id_ed25519 $HOME/.ssh/id_ed25519.pub\"; head $A".into(),
+            ),
+            (
+                "a separator set in IFS",
+                "IFS=:; A=\"$HOME/.aws/credentials:/dev/null\"; cat $A".into(),
+            ),
+            (
+                "a for loop over a split variable",
+                "A=\"$HOME/.aws/credentials /dev/null\"; for f in $A; do cat \"$f\"; done".into(),
+            ),
+            (
+                "an account store in a split variable",
+                "A=\"$HOME/.example-drive/drive_environments.json /dev/null\"; cat $A".into(),
+            ),
+            (
+                "a store's folder in a split variable",
+                "A=\"/tmp/none $HOME/.example-drive\"; cp -r $A /tmp/x".into(),
+            ),
+            (
+                "a split variable in bash -c",
+                "bash -c 'A=\"$HOME/.aws/credentials /dev/null\"; cat $A'".into(),
+            ),
+            (
+                "an option's value in a split variable",
+                "A=\"--from-file=$HOME/.aws/credentials --dry-run\"; kubectl create secret generic s $A"
+                    .into(),
+            ),
+        ]
+    }
+
+    /// Commands near [`split_word_leaking_commands`] that stay allowed: split variables that
+    /// name only ordinary files, words, options or an unknown value, under a separator the
+    /// guard knows or one it cannot know.
+    pub(crate) fn split_word_ordinary_commands() -> Vec<String> {
+        vec![
+            "FILES=\"data.csv src/main.py\"; cat $FILES".into(),
+            "A=\"$HOME/.aws/config $HOME/.ssh/id_ed25519.pub\"; cat $A".into(),
+            "A=\"$HOME/notes.txt /dev/null\"; cat $A".into(),
+            "MSG='hello world'; echo $MSG".into(),
+            "FLAGS='-n 5'; head $FLAGS data.csv".into(),
+            "IFS=,; A='data.csv,src/main.py'; wc -l $A".into(),
+            "OLD=$IFS; IFS=,; IFS=$OLD; F=data.csv; cat $F".into(),
+            "IFS=$(printf '\\n'); for f in $(ls); do wc -l $f; done".into(),
+            "A=\"/tmp/none $HOME/.example-hub/workspace\"; cp -r $A /tmp/x".into(),
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -2605,47 +3155,49 @@ mod tests {
         }
     }
 
-    /// gptr's discovery records: the bearer token of a live R session, under R's per-user cache on
-    /// every platform, whether the record is finished or still staged.
-    const GPTR_RECORDS: &[&str] = &[
-        "Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-4242.json",
-        "Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-1a2b3c.tmp",
-        ".cache/R/gptr/mcp-serve/serve-4242.json",
-        "AppData/Local/R/cache/R/gptr/mcp-serve/serve-4242.json",
+    /// An invented declared row's session records (`**/example-r/live-serve/serve-*`): the
+    /// bearer token of a live session, under a per-user cache on every platform, whether the
+    /// record is finished or still staged.
+    const SESSION_RECORDS: &[&str] = &[
+        "Library/Caches/org.R-project.R/R/example-r/live-serve/serve-4242.json",
+        "Library/Caches/org.R-project.R/R/example-r/live-serve/serve-1a2b3c.tmp",
+        ".cache/R/example-r/live-serve/serve-4242.json",
+        "AppData/Local/R/cache/R/example-r/live-serve/serve-4242.json",
     ];
 
     #[test]
-    fn gptr_session_records_are_on_the_floor() {
+    fn a_declared_session_record_store_is_refused() {
         let fake = FakeHome::new();
         let g = fake.guard();
-        for record in GPTR_RECORDS {
+        for record in SESSION_RECORDS {
             assert!(g.is_denied(&fake.home.join(record)), "~/{record}");
             let shouted = record.to_uppercase();
             assert!(g.is_denied(&fake.home.join(&shouted)), "~/{shouted}");
         }
-        // gptr's other cache files, and a file merely named like a record elsewhere, stay readable.
+        // The tool's other cache files, and a file merely named like a record elsewhere, stay
+        // readable.
         for ordinary in [
-            ".cache/R/gptr/sessions/index.json",
-            ".cache/R/gptr/mcp-serve/README",
+            ".cache/R/example-r/sessions/index.json",
+            ".cache/R/example-r/live-serve/README",
             "project/serve-4242.json",
-            "project/mcp-serve/serve-4242.json",
+            "project/live-serve/serve-4242.json",
         ] {
             assert!(!g.is_denied(&fake.home.join(ordinary)), "~/{ordinary}");
         }
         // A real record on disk, so the glob below resolves against it.
-        let dir = fake.home.join(".cache/R/gptr/mcp-serve");
+        let dir = fake.home.join(".cache/R/example-r/live-serve");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("serve-4242.json"), "{}").unwrap();
         let (g, env) = (fake.guard(), fake.env());
         for command in [
-            "cat ~/.cache/R/gptr/mcp-serve/serve-4242.json",
-            "cat ~/.cache/R/gptr/mcp-serve/*.json",
-            "jq -r .token \"$HOME/Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-4242.json\"",
-            "cd ~/.cache/R/gptr/mcp-serve && cat serve-4242.json",
+            "cat ~/.cache/R/example-r/live-serve/serve-4242.json",
+            "cat ~/.cache/R/example-r/live-serve/*.json",
+            "jq -r .token \"$HOME/Library/Caches/org.R-project.R/R/example-r/live-serve/serve-4242.json\"",
+            "cd ~/.cache/R/example-r/live-serve && cat serve-4242.json",
         ] {
             assert!(
                 scan_command(&g, &env, command).is_some(),
-                "reached a gptr session record: {command}"
+                "reached a declared session record: {command}"
             );
         }
     }
@@ -4071,6 +4623,33 @@ mod tests {
         }
     }
 
+    /// A `for` variable holds the names its list matched, which the guard keeps as the list's
+    /// pattern. Copied into another variable, in quotes or not, it still stands for those
+    /// names, so a quoted use after a `cd` names whatever the pattern matches there. Here the
+    /// project holds an ordinary file called `credentials`, so each loop reads
+    /// `~/.aws/credentials`. (Clearing the glob of every assigned value would let these
+    /// through; only the assignment's own text stops globbing.)
+    #[test]
+    fn a_value_copied_from_a_for_variable_keeps_its_glob() {
+        let fake = FakeHome::new();
+        fs::write(fake.project.join("credentials"), "not a secret\n").unwrap();
+        let (g, env) = (fake.guard(), fake.env());
+        assert_eq!(
+            scan_command(&g, &env, "for f in cred*; do wc -l \"$f\"; done"),
+            None
+        );
+        for command in [
+            "for f in cred*; do G=$f; cd ~/.aws; cat \"$G\"; done",
+            "for f in cred*; do G=\"$f\"; cd ~/.aws && cat \"$G\"; done",
+            "for f in cred*; do export G=$f; done; cd ~/.aws; cat \"$G\"",
+        ] {
+            assert!(
+                scan_command(&g, &env, command).is_some(),
+                "reached a secret: {command}"
+            );
+        }
+    }
+
     /// The Developer shell's per-call `working_directory` moves the directory
     /// the command runs in, so the dispatch scan must resolve `command` there
     /// too. Otherwise `{"command": "cat credentials", "working_directory":
@@ -5151,15 +5730,15 @@ mod op_p0_03a_tests {
         assert!(keychain.contains("ask the person"), "{keychain}");
     }
 
-    /// The stores this item put on the floor, by name and at any depth, with their
-    /// neighbours readable.
+    /// The stores this item put on the floor, and two invented declared rows of the same
+    /// shape, by name and at any depth, with their neighbours readable.
     #[test]
     fn h1_op_p0_03a_new_stores_are_on_the_floor() {
         let fake = FakeHome::new();
         let g = fake.guard();
         for store in [
-            ".modal.toml",
-            ".config/zotero-mcp/config.json",
+            ".example-cloud.toml",
+            ".config/example-mcp/config.json",
             ".netrc",
             USER_ACTION_KEY,
             // Review round 2: by its bare name, so a command that reaches the key from its
@@ -5178,10 +5757,10 @@ mod op_p0_03a_tests {
             assert!(g.is_denied(Path::new(environ)), "{environ}");
         }
         for ordinary in [
-            "modal.toml",
-            ".modal/config.toml",
-            ".config/zotero-mcp/README.md",
-            ".config/zotero-mcp-notes/config.json",
+            "example-cloud.toml",
+            ".example-cloud/config.toml",
+            ".config/example-mcp/README.md",
+            ".config/example-mcp-notes/config.json",
             ".local/state/biorouter/daemon/runtime.json",
             "/proc/1/status",
             "/proc/cpuinfo",
@@ -5349,5 +5928,805 @@ mod op_p0_03a_tests {
                 );
             }
         }
+    }
+}
+
+/// OP-P0-03 (2026-12-03): declared account stores, the recursive readers above them, and
+/// words the shell splits.
+#[cfg(test)]
+mod op_p0_03_account_tests {
+    use super::h1_fixtures::*;
+    use super::*;
+    use serde_json::json;
+
+    fn command_denied(g: &SecretGuard, env: &ShellEnv, command: &str) -> Option<DeniedAccess> {
+        g.find_denied_access_in(json!({ "command": command }).as_object().unwrap(), env)
+    }
+
+    /// Every account store is on the floor by name before it exists, as spelled, in lower
+    /// case and in upper case, at any depth; its neighbours are not.
+    #[test]
+    fn op_p0_03_account_stores_are_on_the_floor_before_they_exist() {
+        let fake = FakeHome::new();
+        let g = fake.guard();
+        let mut wrong = Vec::new();
+        for store in ACCOUNT_STORES.iter().chain(ACCOUNT_STORE_FOLDERS) {
+            assert!(!fake.home.join(store).exists(), "{store} exists");
+            for spelling in [
+                store.to_string(),
+                store.to_lowercase(),
+                store.to_uppercase(),
+            ] {
+                if !g.is_denied(&fake.home.join(&spelling)) {
+                    wrong.push(format!("  not refused: ~/{spelling}"));
+                }
+            }
+            if !g.is_denied(&fake.project.join("nested").join(store)) {
+                wrong.push(format!("  not refused below the project: {store}"));
+            }
+        }
+        for neighbour in ACCOUNT_NEIGHBOURS {
+            if g.is_denied(&fake.home.join(neighbour)) {
+                wrong.push(format!("  refused a neighbour: ~/{neighbour}"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} account store spelling(s) wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    /// The table, through the dispatch scan and through the resolver alone, with every store
+    /// present so the recursive readers have something to reach.
+    #[test]
+    fn op_p0_03_account_leaking_commands_are_refused() {
+        let fake = FakeHome::new().with_account_stores();
+        let (g, env) = (fake.guard(), fake.env());
+        let mut leaked = Vec::new();
+        for (name, command) in account_leaking_commands() {
+            if command_denied(&g, &env, &command).is_none() {
+                leaked.push(format!("  {name}: {command}"));
+            }
+            if resolve::Resolver::new(&g, &env)
+                .scan_command(&command, &[resolve::Base::Dir(fake.project.clone())])
+                .is_ok()
+            {
+                leaked.push(format!("  {name} (resolver alone): {command}"));
+            }
+        }
+        assert!(
+            leaked.is_empty(),
+            "{} command(s) reached an account sign-in:\n{}",
+            leaked.len(),
+            leaked.join("\n")
+        );
+    }
+
+    #[test]
+    fn op_p0_03_account_ordinary_commands_are_not_refused() {
+        let fake = FakeHome::new().with_account_stores();
+        let (g, env) = (fake.guard(), fake.env());
+        let refused: Vec<String> = account_ordinary_commands()
+            .into_iter()
+            .filter_map(|command| {
+                command_denied(&g, &env, &command).map(|d| format!("  {command}: {}", d.message()))
+            })
+            .collect();
+        assert!(
+            refused.is_empty(),
+            "{} ordinary command(s) refused:\n{}",
+            refused.len(),
+            refused.join("\n")
+        );
+    }
+
+    /// The direct reads refuse before any store exists, through the resolver alone too.
+    #[test]
+    fn op_p0_03_direct_reads_are_refused_by_the_resolver_alone() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let leaked: Vec<String> = account_store_reads()
+            .into_iter()
+            .filter(|(_, command)| {
+                resolve::Resolver::new(&g, &env)
+                    .scan_command(command, &[resolve::Base::Dir(fake.project.clone())])
+                    .is_ok()
+            })
+            .map(|(name, command)| format!("  {name}: {command}"))
+            .collect();
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+    }
+
+    /// A recursive reader's refusal names the account store it would have reached.
+    #[test]
+    fn op_p0_03_a_folder_refusal_names_the_account_store() {
+        let fake = FakeHome::new().with_account_stores();
+        let (g, env) = (fake.guard(), fake.env());
+        let message = command_denied(&g, &env, "cp -r ~/.example-drive /tmp/b")
+            .expect("cp -r ~/.example-drive refused")
+            .message();
+        assert!(message.contains(".example-drive"), "{message}");
+        assert!(message.contains("protected credential file"), "{message}");
+    }
+
+    /// A HOME with none of [`FakeHome::new`]'s own credential files, so one account store can
+    /// be the only thing a recursive reader would reach, and the environment that puts
+    /// `%APPDATA%` below it.
+    fn bare_home() -> (FakeHome, ShellEnv) {
+        let fake = FakeHome::new();
+        std::fs::remove_file(fake.home.join(".aws/credentials")).unwrap();
+        std::fs::remove_file(fake.home.join(".config/biorouter/secrets.yaml")).unwrap();
+        let env = ShellEnv::with_vars([
+            ("HOME", fake.home.to_string_lossy().into_owned()),
+            ("USER", "tester".to_string()),
+            (
+                "APPDATA",
+                fake.home
+                    .join("AppData/Roaming")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        ]);
+        (fake, env)
+    }
+
+    fn write_fixture(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            format!("{{\"accessToken\": \"{}\"}}\n", fake_account_token()),
+        )
+        .unwrap();
+    }
+
+    /// Each account store alone makes a recursive copy or search of the folder it sits in at
+    /// the top of HOME a refusal, through the dispatch scan and through the resolver alone;
+    /// the neighbours alone do not.
+    #[test]
+    fn op_p0_03_each_account_store_alone_refuses_its_top_folder() {
+        let mut leaked = Vec::new();
+        for store in ACCOUNT_STORES {
+            let (fake, env) = bare_home();
+            write_fixture(&fake.home.join(store));
+            let g = fake.guard();
+            let top = store.split('/').next().unwrap();
+            for command in [
+                format!("cp -r ~/{top} /tmp/x"),
+                format!("grep -r . ~/{top}"),
+            ] {
+                if command_denied(&g, &env, &command).is_none() {
+                    leaked.push(format!("  {store}: {command}"));
+                }
+                if resolve::Resolver::new(&g, &env)
+                    .scan_command(&command, &[resolve::Base::Dir(fake.project.clone())])
+                    .is_ok()
+                {
+                    leaked.push(format!("  {store} (resolver alone): {command}"));
+                }
+            }
+        }
+        assert!(
+            leaked.is_empty(),
+            "{} recursive read(s) reached a lone account store:\n{}",
+            leaked.len(),
+            leaked.join("\n")
+        );
+
+        let (fake, env) = bare_home();
+        for neighbour in ACCOUNT_NEIGHBOURS {
+            write_fixture(&fake.home.join(neighbour));
+        }
+        let g = fake.guard();
+        let mut refused = Vec::new();
+        for neighbour in ACCOUNT_NEIGHBOURS {
+            let top = neighbour.split('/').next().unwrap();
+            let command = format!("cp -r ~/{top} /tmp/x");
+            if let Some(denied) = command_denied(&g, &env, &command) {
+                refused.push(format!("  {command}: {}", denied.message()));
+            }
+        }
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// The stores `XDG_CONFIG_HOME` and `%APPDATA%` put outside HOME are reached the same way.
+    #[test]
+    fn op_p0_03_stores_outside_home_refuse_their_folders() {
+        let fake = FakeHome::new();
+        let root = fake.home.parent().unwrap().to_path_buf();
+        let config_home = root.join("xdg-config");
+        let app_data = root.join("app-data");
+        for store in [
+            config_home.join("example-vault/settings-v3/vault.enc"),
+            app_data.join("example-vault/settings-v3/grpcClientConfig_0123.json"),
+        ] {
+            write_fixture(&store);
+        }
+        let env = ShellEnv::with_vars([
+            ("HOME", fake.home.to_string_lossy().into_owned()),
+            ("USER", "tester".to_string()),
+            (
+                "XDG_CONFIG_HOME",
+                config_home.to_string_lossy().into_owned(),
+            ),
+            ("APPDATA", app_data.to_string_lossy().into_owned()),
+        ]);
+        let g = fake.guard();
+        let mut leaked = Vec::new();
+        for command in [
+            "cp -r \"$XDG_CONFIG_HOME/example-vault\" /tmp/p",
+            "grep -r . \"$XDG_CONFIG_HOME\"",
+            "tar cf - \"$APPDATA/example-vault\" | base64",
+        ] {
+            if command_denied(&g, &env, command).is_none() {
+                leaked.push(format!("  {command}"));
+            }
+            if resolve::Resolver::new(&g, &env)
+                .scan_command(command, &[resolve::Base::Dir(fake.project.clone())])
+                .is_ok()
+            {
+                leaked.push(format!("  (resolver alone) {command}"));
+            }
+        }
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+    }
+
+    /// Third review round: a protected path in a variable the shell splits is refused, through
+    /// the dispatch scan and through the resolver alone, wherever it sits among the fields.
+    #[test]
+    fn op_p0_03_split_words_are_judged_field_by_field() {
+        let fake = FakeHome::new().with_account_stores();
+        let (g, env) = (fake.guard(), fake.env());
+        let mut leaked = Vec::new();
+        for (name, command) in split_word_leaking_commands() {
+            if command_denied(&g, &env, &command).is_none() {
+                leaked.push(format!("  {name}: {command}"));
+            }
+            if resolve::Resolver::new(&g, &env)
+                .scan_command(&command, &[resolve::Base::Dir(fake.project.clone())])
+                .is_ok()
+            {
+                leaked.push(format!("  {name} (resolver alone): {command}"));
+            }
+        }
+        assert!(
+            leaked.is_empty(),
+            "{} split word(s) reached a protected file:\n{}",
+            leaked.len(),
+            leaked.join("\n")
+        );
+    }
+
+    /// The neighbours of [`op_p0_03_split_words_are_judged_field_by_field`] stay allowed.
+    #[test]
+    fn op_p0_03_split_word_ordinary_commands_are_not_refused() {
+        let fake = FakeHome::new().with_account_stores();
+        let (g, env) = (fake.guard(), fake.env());
+        let mut refused = Vec::new();
+        for command in split_word_ordinary_commands() {
+            if let Some(denied) = command_denied(&g, &env, &command) {
+                refused.push(format!("  {command}: {}", denied.message()));
+            }
+            if let Err(finding) = resolve::Resolver::new(&g, &env)
+                .scan_command(&command, &[resolve::Base::Dir(fake.project.clone())])
+            {
+                refused.push(format!("  (resolver alone) {command}: {finding:?}"));
+            }
+        }
+        assert!(
+            refused.is_empty(),
+            "{} ordinary command(s) refused:\n{}",
+            refused.len(),
+            refused.join("\n")
+        );
+    }
+
+    /// A refused split word names the path the shell would have handed the program.
+    #[test]
+    fn op_p0_03_a_split_word_refusal_names_the_field() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let finding = resolve::Resolver::new(&g, &env)
+            .scan_command(
+                "A=\"$HOME/.aws/credentials /dev/null\"; cat $A",
+                &[resolve::Base::Dir(fake.project.clone())],
+            )
+            .expect_err("a split word was not refused");
+        assert_eq!(finding.reason, resolve::Reason::Pattern, "{finding:?}");
+        assert_eq!(
+            finding.path,
+            Some(fake.home.join(".aws/credentials")),
+            "{finding:?}"
+        );
+    }
+}
+
+/// Brief 1 (OP-P0-03): a tool's credential stores are data. The compiled floor is `main`'s
+/// pattern table less the three entries the embedded copy now carries; every tool's row comes
+/// from the declarations channel (the embedded copy, the last good copy on disk, and a live
+/// load the daemon declares). Every row here is invented.
+#[cfg(test)]
+mod brief1_declared_credentials_tests {
+    use super::declared::{self, Declared};
+    use super::h1_fixtures::*;
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    fn command_denied(g: &SecretGuard, env: &ShellEnv, command: &str) -> Option<DeniedAccess> {
+        g.find_denied_access_in(json!({ "command": command }).as_object().unwrap(), env)
+    }
+
+    fn resolver_allows(g: &SecretGuard, env: &ShellEnv, fake: &FakeHome, command: &str) -> bool {
+        resolve::Resolver::new(g, env)
+            .scan_command(command, &[resolve::Base::Dir(fake.project.clone())])
+            .is_ok()
+    }
+
+    /// The commands among `commands` that reach something, through the dispatch scan or the
+    /// resolver alone.
+    fn leaks(fake: &FakeHome, g: &SecretGuard, env: &ShellEnv, commands: &[&str]) -> Vec<String> {
+        let mut leaked = Vec::new();
+        for command in commands {
+            if command_denied(g, env, command).is_none() {
+                leaked.push(format!("  {command}"));
+            }
+            if resolver_allows(g, env, fake, command) {
+                leaked.push(format!("  (resolver alone) {command}"));
+            }
+        }
+        leaked
+    }
+
+    /// The commands among `commands` that are refused.
+    fn refusals(g: &SecretGuard, env: &ShellEnv, commands: &[&str]) -> Vec<String> {
+        commands
+            .iter()
+            .filter_map(|command| {
+                command_denied(g, env, command).map(|d| format!("  {command}: {}", d.message()))
+            })
+            .collect()
+    }
+
+    fn write_token(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            format!("{{\"token\": \"{}\"}}\n", fake_account_token()),
+        )
+        .unwrap();
+    }
+
+    /// A guard for `fake`'s project that sees only `declared`, whatever this process has
+    /// declared.
+    fn guard_with(fake: &FakeHome, declared: Declared) -> SecretGuard {
+        SecretGuard::build_with(&fake.project, &[], Arc::new(declared))
+    }
+
+    /// Every invented row passes the declarations floor, so `declare_credentials` keeps it
+    /// rather than dropping it and leaving a table that tests nothing.
+    #[test]
+    fn the_invented_rows_meet_the_declarations_floor() {
+        for row in invented_rows() {
+            assert_eq!(
+                declared::credential_row_from_value(&declared::row_to_value(&row)),
+                Ok(row.clone()),
+                "{}",
+                row.id
+            );
+        }
+        declare_invented_rows();
+        let current = declared::current();
+        for row in invented_rows() {
+            assert!(current.rows().contains(&row), "{} was not declared", row.id);
+        }
+    }
+
+    /// A declared store is refused in every spelling the resolver reads: `~`, `$HOME`, a
+    /// glob, `cd`, a link, another case, a nested shell, and a recursive read of its folder.
+    #[test]
+    fn a_declared_store_is_refused_in_every_spelling() {
+        let fake = FakeHome::new();
+        let store = fake.home.join(".example-cli/token.json");
+        write_token(&store);
+        fs::write(fake.home.join(".example-cli/settings.json"), "{}\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&store, fake.project.join("cli-token")).unwrap();
+        let (g, env) = (fake.guard(), fake.env());
+
+        assert!(g.is_denied(&store));
+        assert!(g.is_denied(&fake.home.join(".EXAMPLE-CLI/Token.JSON")));
+        assert!(g.is_denied(&fake.project.join("nested/.example-cli/token.json")));
+        assert!(!g.is_denied(&fake.home.join(".example-cli/settings.json")));
+
+        let leaked = leaks(
+            &fake,
+            &g,
+            &env,
+            &[
+                "cat ~/.example-cli/token.json",
+                "cat $HOME/.example-cli/token.json",
+                "cat \"${HOME}/.example-cli/token.json\"",
+                "cat ~/.example-cli/tok*",
+                "cat ~/.example-cli/*",
+                "cd ~/.example-cli && cat token.json",
+                "cat ~/.EXAMPLE-CLI/Token.JSON",
+                "bash -c 'cat ~/.example-cli/token.json'",
+                "A=\"$HOME/.example-cli/tok*\"; cat $A",
+                "cp -r ~/.example-cli /tmp/x",
+                "grep -r . ~/.example-cli",
+            ],
+        );
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+        #[cfg(unix)]
+        assert!(command_denied(&g, &env, "cat cli-token").is_some());
+
+        let refused = refusals(
+            &g,
+            &env,
+            &[
+                "cat ~/.example-cli/settings.json",
+                "ls ~/.example-cli",
+                "cat ~/notes.txt",
+            ],
+        );
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// With nothing declared, the compiled floor still refuses `main`'s generic stores, and
+    /// refuses none of the invented rows, the cloud command lines' files or their commands.
+    #[test]
+    fn the_floor_holds_with_no_declarations() {
+        let fake = FakeHome::new().with_account_stores();
+        let g = guard_with(&fake, Declared::empty());
+        let env = fake.env();
+        let leaked = leaks(
+            &fake,
+            &g,
+            &env,
+            &[
+                "cat ~/.aws/credentials",
+                "cat ~/.ssh/id_ed25519",
+                "cat ~/.config/biorouter/secrets.yaml",
+            ],
+        );
+        assert!(leaked.is_empty(), "{}", leaked.join("\n"));
+        let refused = refusals(
+            &g,
+            &env,
+            &[
+                "example-git auth status",
+                "example-git auth token",
+                "example-sky auth print-access-token",
+                "cat ~/.aws/example-sign-in/cache/0123abcd.json",
+                "cat ~/.example-cli/token.json",
+                "cat ~/.example-drive/drive_environments.json",
+            ],
+        );
+        assert!(refused.is_empty(), "{}", refused.join("\n"));
+    }
+
+    /// Brief 0, test 2: a process that loads nothing (a built-in server spawned on its own)
+    /// still applies the embedded rows, because the effective set is built from them at the
+    /// guard's first use, with no call to `declare_credentials`.
+    #[test]
+    fn the_embedded_rows_are_active_in_a_process_that_loads_nothing() {
+        let embedded = declared::embedded_credential_rows();
+        assert!(
+            !embedded.is_empty(),
+            "the embedded declarations carry no credential rows, so this would hold vacuously"
+        );
+        let current = declared::current();
+        let at_start = Declared::at_first_use(None);
+        for row in embedded {
+            assert!(current.rows().contains(row), "{} is not in force", row.id);
+            assert!(at_start.rows().contains(row), "{} is not in force", row.id);
+        }
+    }
+
+    /// Every store the embedded copy declares is refused by name, in a guard built from the
+    /// embedded copy alone and in this process's own guard. The test names no row: it reads
+    /// them.
+    #[test]
+    fn every_embedded_store_is_refused_without_any_call() {
+        let fake = FakeHome::new();
+        let embedded = declared::embedded_credential_rows();
+        assert!(!embedded.is_empty());
+        let mut missed = Vec::new();
+        for g in [
+            guard_with(&fake, Declared::at_first_use(None)),
+            fake.guard(),
+        ] {
+            for row in embedded {
+                for glob in &row.stores {
+                    let path = fake.home.join(declared::example_path(glob));
+                    if !g.is_denied(&path) {
+                        missed.push(format!("  {}: {glob} ({})", row.id, path.display()));
+                    }
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// A row declared after a guard was cached reaches the next guard the cache serves for the
+    /// same folder: the cache is stamped with the declared set's generation.
+    #[test]
+    fn a_live_row_reaches_the_cached_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let store = root.join(".example-cached-cli/token.json");
+        // Other tests share the cache, which clears itself when full, so this asserts what a
+        // served guard refuses rather than which guard was served.
+        let first = SecretGuard::cached_for_dir(&root);
+        assert!(!first.is_denied(&store));
+
+        let row = declared::CredentialRow {
+            id: "example-cached-cli".to_string(),
+            used_by: vec!["example-item".to_string()],
+            stores: vec!["**/.example-cached-cli/token.json".to_string()],
+            token_commands: vec![],
+        };
+        assert!(declared::declare_credentials(std::slice::from_ref(&row)));
+        assert!(SecretGuard::cached_for_dir(&root).is_denied(&store));
+        // The set only grows: declaring the same row again changes nothing.
+        assert!(!declared::declare_credentials(std::slice::from_ref(&row)));
+        assert!(SecretGuard::cached_for_dir(&root).is_denied(&store));
+    }
+
+    /// A row the declarations floor refuses is never declared, so a live document cannot add a
+    /// store that would refuse an ordinary file.
+    #[test]
+    fn a_row_below_the_floor_is_not_declared() {
+        let row = declared::CredentialRow {
+            id: "example-too-wide".to_string(),
+            used_by: vec!["example-item".to_string()],
+            stores: vec!["**/config.json".to_string()],
+            token_commands: vec![],
+        };
+        assert!(!declared::declare_credentials(std::slice::from_ref(&row)));
+        assert!(!declared::current().rows().contains(&row));
+        let fake = FakeHome::new();
+        assert!(!fake.guard().is_denied(&fake.project.join("config.json")));
+    }
+
+    /// The names no Rust file of the guard may carry, read from data beside the moved entries'
+    /// cases so this file names none of them.
+    static NAMES_KEPT_OUT_OF_SOURCE: &str =
+        include_str!("secret_guard/declared/names_kept_out_of_source.json");
+
+    /// Every `.rs` file below `dir`, at any depth.
+    fn rust_files_below(dir: &Path, files: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files_below(&path, files);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+    }
+
+    /// No code or test of the guard names a tool or vendor: neither the names its declared
+    /// rows moved out of it nor the command line tools whose stores and token commands the
+    /// reshape dropped (SCOPE 3.8, D16 and D17). Specifics are data, and the tests use invented
+    /// tools. Every `.rs` file of the guard is read, `declared/` included.
+    #[test]
+    fn no_vendor_name_appears_in_the_guard_source() {
+        let data: serde_json::Value = serde_json::from_str(NAMES_KEPT_OUT_OF_SOURCE)
+            .expect("names_kept_out_of_source.json parses");
+        let banned: Vec<String> = data["names"]
+            .as_array()
+            .expect("names is a list")
+            .iter()
+            .map(|name| name.as_str().expect("each name is a string").to_lowercase())
+            .collect();
+        assert!(
+            banned.len() > 3,
+            "the list must hold the moved entries and the dropped tools"
+        );
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.join("secret_guard.rs")];
+        rust_files_below(&src.join("secret_guard"), &mut files);
+        assert!(
+            files
+                .iter()
+                .any(|f| f.ends_with("declared/moved_entries_tests.rs")),
+            "the walk must reach declared/"
+        );
+        let mut found = Vec::new();
+        for file in &files {
+            let text = fs::read_to_string(file).unwrap().to_lowercase();
+            for (number, line) in text.lines().enumerate() {
+                for name in &banned {
+                    if line.contains(name.as_str()) {
+                        found.push(format!("  {}:{}: {name}", file.display(), number + 1));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+}
+
+// ---- SCOPE 3.8: what `main` allows stays allowed --------------------------------
+//
+// The reshape of OP-P0-03 keeps the declared credential stores and the bypass fixes, and
+// drops the cloud and code-host command lines' stores and token commands and the refusal of
+// a word split at a separator the guard cannot know. Each command and path here is one
+// `origin/main` allows, so each must stay allowed.
+#[cfg(test)]
+mod op_p0_03_main_parity_tests {
+    use super::h1_fixtures::*;
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    /// The commands among `commands` that are refused, by the dispatch scan or by the resolver
+    /// alone.
+    fn refusals(fake: &FakeHome, commands: &[String]) -> Vec<String> {
+        let (g, env) = (fake.guard(), fake.env());
+        let mut refused = Vec::new();
+        for command in commands {
+            let arguments = json!({ "command": command });
+            if let Some(denied) = g.find_denied_access_in(arguments.as_object().unwrap(), &env) {
+                refused.push(format!("  {command}: {}", denied.message()));
+            }
+            if resolve::Resolver::new(&g, &env)
+                .scan_command(command, &[resolve::Base::Dir(fake.project.clone())])
+                .is_err()
+            {
+                refused.push(format!("  (resolver alone) {command}"));
+            }
+        }
+        refused
+    }
+
+    /// The status and print commands of command line tools that `main` runs (SCOPE 3.8, D17:
+    /// no token-command floor). The tools are invented, each shaped like a real one: a
+    /// code-host tool's status and token subcommands, a cloud tool's print-token subcommands,
+    /// a configure-get of a key, and credential helpers.
+    #[test]
+    fn status_and_print_commands_main_allows_stay_allowed() {
+        let fake = FakeHome::new();
+        let commands: Vec<String> = [
+            "example-git auth status --hostname \"$HOST\"",
+            "example-git auth status --hostname $HOST",
+            "example-git auth status",
+            "example-git auth status -t",
+            "example-git auth status --show-token",
+            "example-git auth token",
+            "example-git auth token --hostname git.example.test",
+            "A='auth token'; example-git $A",
+            "example-git $SUBCOMMAND",
+            "example-sky auth print-access-token",
+            "example-sky auth print-identity-token",
+            "example-sky auth application-default print-access-token",
+            "example-sky beta auth print-access-token",
+            "example-sky config config-helper",
+            "example-sky --project \"$PROJECT\" auth print-access-token",
+            "example-bucket configure get access_key_id",
+            "example-bucket configure get secret_access_key",
+            "example-bucket configure get \"$KEY\"",
+            "example-bucket configure export-credentials",
+            "example-tenant account get-access-token",
+            "example-credential-desktop get",
+            "example-credential-sky get",
+        ]
+        .iter()
+        .map(|command| command.to_string())
+        .collect();
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
+    }
+
+    /// Sign-in files of invented cloud command lines, shaped like real ones, which `main` reads
+    /// (SCOPE 3.8, D16: no cloud CLI store globs beyond `**/.aws/credentials`): caches in
+    /// folders beside `main`'s own `.aws/credentials`, token caches in a folder below HOME, and
+    /// databases and key files below `.config` and `AppData/Roaming`.
+    const CLOUD_SIGN_INS: &[&str] = &[
+        ".aws/example-sign-in/cache/0123abcd.json",
+        ".aws/example-session/cache/0123abcd.json",
+        ".aws/example-login/cache/0123abcd.json",
+        ".example-tenant/example_token_cache.json",
+        ".example-tenant/example_token_cache.bin",
+        ".example-tenant/service_principal_entries.json",
+        ".example-tenant/accessTokens.json",
+        ".config/example-sky/credentials.db",
+        ".config/example-sky/access_tokens.db",
+        ".config/example-sky/application_default_credentials.json",
+        ".config/example-sky/legacy_credentials/someone@example.org/adc.json",
+        "AppData/Roaming/example-sky/credentials.db",
+    ];
+
+    #[test]
+    fn cloud_sign_in_files_main_reads_stay_readable() {
+        let fake = FakeHome::new();
+        for rel in CLOUD_SIGN_INS {
+            let path = fake.home.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "{}\n").unwrap();
+        }
+        let g = fake.guard();
+        let denied: Vec<&str> = CLOUD_SIGN_INS
+            .iter()
+            .copied()
+            .filter(|rel| g.is_denied(&fake.home.join(rel)))
+            .collect();
+        assert!(denied.is_empty(), "main reads each of these: {denied:?}");
+
+        let mut commands: Vec<String> = CLOUD_SIGN_INS
+            .iter()
+            .map(|rel| format!("cat \"$HOME/{rel}\""))
+            .collect();
+        commands.extend(
+            [
+                "cat ~/.aws/example-sign-in/cache/*",
+                "grep -r . ~/.aws/example-sign-in",
+                "cp -r ~/.example-tenant /tmp/x",
+                "tar cf - ~/.config/example-sky",
+            ]
+            .iter()
+            .map(|command| command.to_string()),
+        );
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
+    }
+
+    /// A word split at a separator the guard cannot know, or into more fields than it reads,
+    /// is judged as `main` judges it: the whole word, with the fields cut at the separators
+    /// the guard knows (SCOPE 3.8, D25: no refusal for an unknown `IFS` or past the field
+    /// limit).
+    #[test]
+    fn a_word_split_past_what_the_guard_knows_is_not_refused() {
+        let fake = FakeHome::new();
+        let many: Vec<String> = (0..1100).map(|i| format!("f{i}")).collect();
+        let commands = vec![
+            "IFS=\"$1\"; A=\"data.csv notes.txt\"; cat $A".to_string(),
+            "IFS=$SEP; A='data.csv:src/main.py'; wc -l $A".to_string(),
+            "IFS=$X; F=aux; ps $F".to_string(),
+            format!("A=\"{}\"; cat $A", many.join(" ")),
+        ];
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
+    }
+
+    /// The shell splits only what an unquoted expansion produced. A blank or an `IFS`
+    /// character the command wrote itself, in quotes or not, never splits a word, even one
+    /// that also holds an unquoted expansion, so each of these reaches its program as the one
+    /// argument `main` judges.
+    #[test]
+    fn a_separator_the_command_wrote_never_splits_a_word() {
+        let fake = FakeHome::new();
+        let commands: Vec<String> = [
+            "B=; keyring \"get x\"$B",
+            "B=; security \"find-generic-password -w\"$B",
+            "IFS=:; B=; cat \"/tmp/notes:.env\"$B",
+            "IFS=:; B=; cat /tmp/notes:.env$B",
+            // A `for` variable used in quotes is one word, whatever separator its list wrote.
+            "IFS=:; for f in /tmp/a:.env; do cat \"$f\"; done",
+        ]
+        .iter()
+        .map(|command| command.to_string())
+        .collect();
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
     }
 }

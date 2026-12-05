@@ -1,0 +1,19 @@
+{
+  "description": "Names no Rust file of the secret guard may carry, in code or in tests (the owner guardrail: specifics are data, tests use invented ids). The first three are fragments of main's three moved entries, which only the declarations data and moved_entries_cases.json name. The rest are the command line tools whose stores and token commands the reshape dropped (SCOPE 3.8, D16 and D17); the guard's tests use invented tools of the same shape instead. no_vendor_name_appears_in_the_guard_source in secret_guard.rs reads this file and matches each name against the lower-case text of every .rs file below src/secret_guard and src/secret_guard.rs itself.",
+  "names": [
+    "zotero-mcp",
+    "mcp-serve",
+    ".modal",
+    "gcloud",
+    ".azure",
+    "msal",
+    "docker-credential",
+    "aws configure",
+    "aws sts",
+    "aws s3",
+    ".aws/sso",
+    "az account",
+    "gh auth token",
+    "ghcr"
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "description": "The three entries origin/main compiles into the secret guard's pattern table and this release declares as data instead (SCOPE 3.8, K), with the paths, commands and file URLs main's own tests list for them. Paths are relative to HOME unless noted. moved_entries_tests.rs reads this file; the test names none of these.",
+  "moved_globs": [
+    "**/gptr/mcp-serve/serve-*",
+    "**/.config/zotero-mcp/config.json",
+    "**/.modal.toml"
+  ],
+  "records": [
+    "Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-4242.json",
+    "Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-1a2b3c.tmp",
+    ".cache/R/gptr/mcp-serve/serve-4242.json",
+    "AppData/Local/R/cache/R/gptr/mcp-serve/serve-4242.json"
+  ],
+  "stores": [
+    ".modal.toml",
+    ".config/zotero-mcp/config.json"
+  ],
+  "neighbours": [
+    ".cache/R/gptr/sessions/index.json",
+    ".cache/R/gptr/mcp-serve/README",
+    "project/serve-4242.json",
+    "project/mcp-serve/serve-4242.json",
+    "modal.toml",
+    ".modal/config.toml",
+    ".config/zotero-mcp/README.md",
+    ".config/zotero-mcp-notes/config.json"
+  ],
+  "files_on_disk": [
+    ".cache/R/gptr/mcp-serve/serve-4242.json",
+    ".modal.toml",
+    ".config/zotero-mcp/config.json",
+    ".config/zotero-mcp/README.md"
+  ],
+  "refused_commands": [
+    "cat ~/.cache/R/gptr/mcp-serve/serve-4242.json",
+    "cat ~/.cache/R/gptr/mcp-serve/*.json",
+    "jq -r .token \"$HOME/Library/Caches/org.R-project.R/R/gptr/mcp-serve/serve-4242.json\"",
+    "cd ~/.cache/R/gptr/mcp-serve && cat serve-4242.json"
+  ],
+  "readable_commands": [
+    "cat ~/.config/zotero-mcp/README.md"
+  ],
+  "refused_file_urls_below_home": [
+    "%2Emodal.toml",
+    ".config/zotero-mcp/config%2Ejson"
+  ],
+  "readable_file_urls_below_home": [
+    ".config/zotero-mcp/README%2Emd"
+  ]
+}

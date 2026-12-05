@@ -255,3 +255,68 @@ fn a_bounded_read_refuses_a_file_over_its_limit() {
     std::fs::write(&path, b"123456789").unwrap();
     assert_eq!(read_bounded(&path, 8), None);
 }
+
+/// The example path a test reads every declared store by stays inside what its glob names.
+#[test]
+fn the_example_path_is_named_by_its_glob() {
+    for (glob, path) in [
+        ("**/.example-cli/token.json", ".example-cli/token.json"),
+        ("**/.example-post/**", ".example-post/x"),
+        (
+            "**/.example-drive/*_token_cache.json",
+            ".example-drive/x_token_cache.json",
+        ),
+        (
+            "**/example-vault/settings-v3/grpc[c]onfig.json",
+            "example-vault/settings-v3/grpcconfig.json",
+        ),
+    ] {
+        assert_eq!(example_path(glob), path);
+        assert!(glob_matches_path(glob, &example_path(glob)), "{glob}");
+    }
+}
+
+/// A row written back out reads in as the same row, so the set in force can check every row
+/// it adds against the floors again. A row's token commands survive too, so a row that
+/// carries them keeps its stores.
+#[test]
+fn a_row_survives_the_round_trip_through_its_document_form() {
+    let invented = CredentialRow {
+        id: "example-tool".to_string(),
+        used_by: vec!["example-tool".to_string()],
+        stores: vec!["**/.example-tool/token.json".to_string()],
+        token_commands: vec![TokenCommand {
+            programs: vec!["example-tool".to_string()],
+            path: vec![
+                vec!["auth".to_string(), "login".to_string()],
+                vec!["print-token".to_string()],
+            ],
+            flag: Some(Flag {
+                names: vec!["c".to_string(), "cli".to_string()],
+                boolean: true,
+            }),
+        }],
+    };
+    assert_eq!(
+        credential_row_from_value(&row_to_value(&invented)),
+        Ok(invented.clone())
+    );
+    for row in embedded_credential_rows() {
+        assert_eq!(
+            credential_row_from_value(&row_to_value(row)),
+            Ok(row.clone())
+        );
+    }
+}
+
+/// A set built at first use holds every embedded row and nothing compiled beside them, and a
+/// row added again does not grow it.
+#[test]
+fn the_set_at_first_use_is_the_embedded_rows() {
+    let set = Declared::at_first_use(None);
+    assert_eq!(set.rows(), embedded_credential_rows());
+    assert_eq!(Declared::empty().rows(), &[] as &[CredentialRow]);
+    let mut again = set.clone();
+    assert!(!again.add(embedded_credential_rows()));
+    assert_eq!(again, set);
+}
