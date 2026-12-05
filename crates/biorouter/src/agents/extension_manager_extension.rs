@@ -2804,6 +2804,11 @@ impl ExtensionManagerClient {
     /// this chat incarnation. The admission rides that dispatch and is spent
     /// here, once, so the caller asks this first. A call from any other door,
     /// or made by another request, holds none.
+    ///
+    /// The admission is visible only to code polled inside that dispatch's
+    /// result future, so this is asked there, before anything the handler
+    /// starts. Asked from another task it finds none, and the install asks
+    /// on the pinned card.
     async fn take_loop_admission(&self, params: &InstallExtensionParams, session_id: &str) -> bool {
         use super::install_retry_approval::{InstallRetryAdmission, InstallRetryCall};
         match self.install_retry_context(session_id).await {

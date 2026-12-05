@@ -318,6 +318,13 @@ impl InstallRetryAdmission {
     /// Put this admission on the result of the dispatch it was made for, the
     /// moment that dispatch returns. A dispatch refused before its handler
     /// drops it here; otherwise it ends when the result returns or is dropped.
+    ///
+    /// Only the result is wrapped, because the extension manager builds the
+    /// call to its handler into that future, and the handler spends the
+    /// admission first, before anything it starts. Code polled on another
+    /// task holds none, so a handler moved off this future would ask on the
+    /// pinned card rather than skip it. No admitted install moves there: an
+    /// install cannot be started in the background.
     pub(super) fn carry(
         self,
         dispatched: Result<ToolCallResult, ErrorData>,
