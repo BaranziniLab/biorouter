@@ -71,12 +71,13 @@ name, in either order (see [One name, one meaning](#one-name-one-meaning)).
 
 A skill's identity is the `name:` in its frontmatter, never its directory name.
 
-Root 3 has one exception: there, only a built-in skill's seeded folder may
-answer to a built-in skill's name. A copy at the seeded place is served from
-the binary's text, and another folder in that root claiming the name is not
-loaded (see [What a built-in skill is served from](#what-a-built-in-skill-is-served-from-and-the-files-it-ships-j-p01)).
-A skill of that name in a later root still overrides it, which is how a person
-replaces a built-in skill for one project.
+In root 3, a built-in skill's seeded folder is served from the binary's text,
+whatever its file says (see [What a built-in skill is served from](#what-a-built-in-skill-is-served-from-and-the-files-it-ships-j-p01)).
+Another folder in that root whose frontmatter claims a built-in skill's name
+loads like any other skill. The list above does not order two folders of one
+name in one root, so which of them serves the name is decided by the order
+`read_dir` lists them. A skill of that name in a later root overrides both,
+which is how a person replaces a built-in skill for one project.
 
 ## Two scopes, and why they must not be confused
 
@@ -500,12 +501,14 @@ read-only skills folder: the agent's shell can write to
 (`BIOROUTER_SHELL_SANDBOX`) is off by default. So discovery does not trust the
 file there. A skill read from `<root>/<skill>/`, or from `<root>/<bundle>/<skill>/`
 for a bundled one, is served from the text this build ships whatever the file
-says, and the next start puts the file back. A changed body, a copy whose
-frontmatter renamed it, and the same folder spelled in another case are all
-refused, with one log line per file. A folder elsewhere in that root whose
-frontmatter claims a built-in skill's name is not loaded. This covers the
-skills in the two tables above; a skill another part of Biorouter seeds for a
-person to edit is not one of them.
+says, and the next start puts the file back. For a changed body, a copy whose
+frontmatter renamed it, and the same folder spelled in another case, the
+shipped text is served in place of the file, and a file that differs from it
+is logged once. A folder elsewhere in that root whose frontmatter claims a
+built-in skill's name is not a seeded place: it is read from its own file and
+loads like any other skill (see [The five roots](#the-five-roots-in-override-order)).
+This covers the skills in the two tables above; a skill another part of
+Biorouter seeds for a person to edit is not one of them.
 
 **Seeding never follows a link.** The skills root, the bundle folder, each
 skill's folder and each `SKILL.md` are checked before anything is written. A
@@ -519,6 +522,7 @@ an ordinary setup.
 
 Tests: `cargo test -p biorouter --lib -- builtin_skill_assets`, plus
 `a_shipped_skill_at_its_place_is_always_served_from_the_binary`,
+`a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does`,
 `seeding_never_writes_through_a_link_in_the_skills_folder` and
 `shipped_supporting_text_is_delivered_by_both_load_paths` in
 `skills_extension.rs`.

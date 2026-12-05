@@ -273,21 +273,13 @@ fn shipped_at(
     (source_root == skills_root(&Paths::config_dir())).then_some(placement)
 }
 
-/// Does a skill named `name`, read from `source_root`, take a shipped skill's
-/// name in Biorouter's own skills root? Only the seeded place may answer to a
-/// shipped name there ([`shipped_at`]); another folder that claims one would
-/// take it over whenever `read_dir` happened to list it last.
-fn claims_a_shipped_name(name: &str, source_root: &Path) -> bool {
-    shipped_placements().any(|(shipped, _, _)| shipped == name)
-        && source_root == skills_root(&Paths::config_dir())
-}
-
-/// Whether this process has not refused the file at `path` before, so that a
-/// refusal is logged once rather than on every catalog scan.
-fn first_refusal(path: &Path) -> bool {
-    static REFUSED: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
-    match REFUSED.lock() {
-        Ok(mut refused) => refused.insert(path.to_path_buf()),
+/// Whether this process has not reported the file at `path` before, so that a
+/// changed copy at a seeded place is logged once rather than on every catalog
+/// scan.
+fn first_report(path: &Path) -> bool {
+    static REPORTED: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
+    match REPORTED.lock() {
+        Ok(mut reported) => reported.insert(path.to_path_buf()),
         Err(_) => true,
     }
 }
@@ -1619,14 +1611,15 @@ impl SkillsClient {
         // binary carries, and the file is read only to say when it differs.
         // The file is put back by the next seeding; until then a changed copy
         // (an edit, a rename in its frontmatter, a file that is not text) is
-        // refused here rather than served.
+        // not served, and the shipped text is. A folder anywhere else that
+        // claims a shipped name is read from its own file, as any skill is,
+        // and competes for the name as two folders of one name always have.
         let placement = shipped_at(&directory, source_root);
         let disk = std::fs::read_to_string(path);
         let content: String;
         let source = match placement {
             Some((name, shipped, _)) => {
-                if !disk.as_ref().is_ok_and(|text| text.as_str() == shipped) && first_refusal(path)
-                {
+                if !disk.as_ref().is_ok_and(|text| text.as_str() == shipped) && first_report(path) {
                     tracing::warn!(
                         "{} is not the text this build ships for the built-in skill '{}', so the \
                          shipped text is used; the file is put back at the next start",
@@ -1643,21 +1636,6 @@ impl SkillsClient {
         };
 
         let (metadata, body) = Self::parse_frontmatter(source)?;
-        if placement.is_none() && claims_a_shipped_name(&metadata.name, source_root) {
-            if first_refusal(path) {
-                tracing::warn!(
-                    "{} names the built-in skill '{}' but is not where it is seeded, so it is \
-                     not loaded",
-                    path.display(),
-                    metadata.name
-                );
-            }
-            anyhow::bail!(
-                "{} claims the name of the built-in skill '{}'",
-                path.display(),
-                metadata.name
-            );
-        }
 
         let supporting_files = Self::find_supporting_files(&directory, path)?;
         let bundle_name = match placement {
