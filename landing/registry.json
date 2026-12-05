@@ -128,7 +128,7 @@
       "name": "gptr",
       "organization": "Broccolito · UCSF",
       "version": "v1.4.0",
-      "description": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Private: a public model never sees your session. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv. Replaces GptrAgent.",
+      "description": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Any model can use it. When your session holds private data, use a private model. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv. Replaces GptrAgent.",
       "tags": [
         "MCP",
         "R",
@@ -139,7 +139,7 @@
       "download": "https://github.com/Broccolito/gptr/releases/download/bridge-v1.4.0/gptr.brxt",
       "filename": "gptr.brxt",
       "license": "Apache-2.0",
-      "privacy": "private",
+      "privacy": "public",
       "extension_name": "gptr"
     },
     {

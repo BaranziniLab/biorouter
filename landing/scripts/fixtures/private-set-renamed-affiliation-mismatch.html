@@ -1,7 +1,7 @@
 <!--
-  Fixture: both ends of the real rename gptragent -> gptr have a private card,
-  and the two cards disagree about the affiliation: gptragent declares none,
-  gptr declares ucsf.
+  Fixture: both ends of the real rename cdwagent -> cdw have a private card,
+  and the two cards disagree about the affiliation: cdwagent declares ucsf,
+  cdw declares none.
 
   Expected: exit 1, by the rename rule, with the real map
   (crates/biorouter/src/config/extension_renames.json) and no extra flag.
@@ -11,33 +11,33 @@
 <div id="extensions-section">
   <div class="ext-grid" id="extensions-grid">
 
-    <div class="ext-card" data-license="Apache-2.0" data-privacy="private" data-extension-name="gptragent">
+    <div class="ext-card" data-license="Apache-2.0" data-privacy="private" data-extension-name="cdwagent" data-affiliation="ucsf">
       <div class="ext-card-header">
         <div class="ext-meta">
-          <h3>gptr Agent</h3>
-          <div class="ext-org">Fixtures · v0.1.0</div>
+          <h3>CDW Agent</h3>
+          <div class="ext-org">Fixtures · UCSF · v0.1.0</div>
         </div>
-        <a href="https://example.invalid/gptr-agent" class="ext-gh-link">GitHub</a>
+        <a href="https://example.invalid/cdw-agent" class="ext-gh-link">GitHub</a>
       </div>
-      <p class="ext-desc">The old id, private under no institution's agreements.</p>
+      <p class="ext-desc">The old id, private under UCSF's agreements.</p>
       <div class="ext-footer">
-        <div class="ext-tags"><span class="tag private" data-privacy-badge>Private</span><span class="tag mcp">MCP</span></div>
-        <a href="https://example.invalid/gptragent.brxt" class="brxt-chip">.brxt</a>
+        <div class="ext-tags"><span class="tag private" data-privacy-badge>Private</span><span class="tag affiliation" data-affiliation-badge="ucsf">UCSF data</span><span class="tag mcp">MCP</span></div>
+        <a href="https://example.invalid/cdwagent.brxt" class="brxt-chip">.brxt</a>
       </div>
     </div>
 
-    <div class="ext-card" data-license="Apache-2.0" data-privacy="private" data-extension-name="gptr" data-affiliation="ucsf">
+    <div class="ext-card" data-license="Apache-2.0" data-privacy="private" data-extension-name="cdw">
       <div class="ext-card-header">
         <div class="ext-meta">
-          <h3>gptr</h3>
-          <div class="ext-org">Fixtures · UCSF · v0.2.0</div>
+          <h3>CDW</h3>
+          <div class="ext-org">Fixtures · v0.2.0</div>
         </div>
-        <a href="https://example.invalid/gptr" class="ext-gh-link">GitHub</a>
+        <a href="https://example.invalid/cdw" class="ext-gh-link">GitHub</a>
       </div>
-      <p class="ext-desc">The new id of the same extension, re-affiliated by accident.</p>
+      <p class="ext-desc">The new id of the same extension, its affiliation dropped by accident.</p>
       <div class="ext-footer">
-        <div class="ext-tags"><span class="tag private" data-privacy-badge>Private</span><span class="tag affiliation" data-affiliation-badge="ucsf">UCSF data</span><span class="tag ucsf">UCSF</span><span class="tag mcp">MCP</span></div>
-        <a href="https://example.invalid/gptr.brxt" class="brxt-chip">.brxt</a>
+        <div class="ext-tags"><span class="tag private" data-privacy-badge>Private</span><span class="tag mcp">MCP</span></div>
+        <a href="https://example.invalid/cdw.brxt" class="brxt-chip">.brxt</a>
       </div>
     </div>
 

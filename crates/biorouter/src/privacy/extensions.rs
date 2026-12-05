@@ -452,28 +452,22 @@ mod tests {
     /// hand edit. The set is small, deliberate and reviewed by name, so its
     /// exact value belongs in an assertion rather than in a comment.
     ///
-    /// `gptragent` joined in the November 2026 BAAM refresh (owner decision 1):
-    /// a live R session holds whatever the person loaded, so it is private, and
-    /// it carries no affiliation, because no institution's agreements cover the
-    /// person's own machine.
+    /// Each private extension is listed under both of its ids: `cdw` and
+    /// `ucsfomop` were renamed from `cdwagent` and `ucsfomopagent`
+    /// (`config/extension_renames.json`), and the generator emits the other
+    /// end of each rename beside the card, so a store that still names the old
+    /// id, or a lookup that forgets to resolve a name, keeps the private tier
+    /// and loses only routing.
     ///
-    /// `gptr` is the same extension under the id it was renamed to on
-    /// 2026-11-28 (`config/extension_renames.json`). The generator emits it as
-    /// the rename partner of the private `gptragent` card, so BOTH names are in
-    /// the set: a store that still names the old id, or a lookup that forgets
-    /// to resolve a name, keeps the private tier and loses only routing.
+    /// gptr is not here. It was private (as `gptragent`, then `gptr`) from the
+    /// November 2026 BAAM refresh until owner decision 63 (2026-12-05) made it
+    /// public under both ids; `registry_live::RETRACTED_PRIVATE_EXTENSIONS`
+    /// drops it from the authority a daemon learned before that.
     #[test]
     fn the_generated_set_contains_both_ids_of_each_private_extension() {
         assert_eq!(
             private_extension_ids().collect::<Vec<_>>(),
-            vec![
-                "cdw",
-                "cdwagent",
-                "gptr",
-                "gptragent",
-                "ucsfomop",
-                "ucsfomopagent"
-            ],
+            vec!["cdw", "cdwagent", "ucsfomop", "ucsfomopagent"],
             "the compiled-in private set changed. It is generated from the \
              data-privacy annotations in landing/baam.html and the rename map in \
              crates/biorouter/src/config/extension_renames.json by \
@@ -513,19 +507,25 @@ mod tests {
             }
         }
 
-        // Equality holds for two Public names too. Check the unaffiliated private pair explicitly.
+        // Equality holds for two Public names too, so check one pair of each
+        // tier explicitly. gptr is public under both ids since owner decision
+        // 63 (2026-12-05); cdw is a private pair with a UCSF affiliation.
         let gptr = resolve_extension("gptr", None);
-        assert_eq!(gptr.tier, ProviderTier::Private);
+        assert_eq!(gptr.tier, ProviderTier::Public);
         assert_eq!(gptr.affiliation, ExtensionAffiliation::Any);
         assert_eq!(resolve_extension("gptragent", None), gptr);
+        let cdw = resolve_extension("cdw", None);
+        assert_eq!(cdw.tier, ProviderTier::Private);
+        assert_eq!(cdw.affiliation, owned_by(&["ucsf"]));
+        assert_eq!(resolve_extension("cdwagent", None), cdw);
     }
 
-    /// Gate C's own predicate, for every tool the renamed gptr Agent offers,
-    /// under its current and its old prefix. A public caller is refused both; a
-    /// private caller is refused neither, so the refusal follows the tier and
-    /// not a quirk of one spelling.
+    /// Gate C's own predicate, for every tool the renamed gptr offers, under
+    /// its current and its old prefix. gptr is public (owner decision 63,
+    /// 2026-12-05), so neither a public nor a private caller is refused under
+    /// either spelling.
     #[test]
-    fn a_tool_of_either_name_is_refused_to_a_public_caller() {
+    fn a_gptr_tool_of_either_name_reaches_a_public_caller() {
         use crate::config::extension_renames::{current_tool_name, tool_name_spellings};
         use crate::privacy::refusal::privacy_refusal;
         for tool in ["gptr__sessions", "gptr__inspect", "gptr__r"] {
@@ -541,6 +541,34 @@ mod tests {
                 assert_eq!(current_tool_name(spelling), tool);
                 let (prefix, _) = spelling.split_once("__").expect("a prefixed tool name");
                 let class = resolve_extension(prefix, None);
+                assert_eq!(class.tier, ProviderTier::Public, "{spelling}");
+                for caller in [ProviderTier::Public, ProviderTier::Private] {
+                    assert!(
+                        privacy_refusal(prefix, class.tier, caller).is_none(),
+                        "{spelling} must be callable from a {caller:?} caller"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The same predicate for a renamed PRIVATE extension: a public caller is
+    /// refused under the current and the old prefix, a private caller under
+    /// neither, so the refusal follows the tier and not a quirk of one
+    /// spelling.
+    #[test]
+    fn a_private_tool_of_either_name_is_refused_to_a_public_caller() {
+        use crate::config::extension_renames::tool_name_spellings;
+        use crate::privacy::refusal::privacy_refusal;
+        for tool in ["cdw__run_query", "ucsfomop__run_query"] {
+            let spellings: Vec<String> = tool_name_spellings(tool)
+                .into_iter()
+                .map(|alias| alias.into_owned())
+                .collect();
+            assert_eq!(spellings.len(), 2, "{tool} must have an old spelling");
+            for spelling in &spellings {
+                let (prefix, _) = spelling.split_once("__").expect("a prefixed tool name");
+                let class = resolve_extension(prefix, None);
                 assert!(
                     privacy_refusal(prefix, class.tier, ProviderTier::Public).is_some(),
                     "{spelling} must be refused to a public caller"
@@ -550,6 +578,23 @@ mod tests {
                     "{spelling} must be callable from a private caller"
                 );
             }
+        }
+    }
+
+    /// A daemon that loaded a registry from before owner decision 63 learned
+    /// gptr as private under both ids, and that authority only raises. The
+    /// retraction list is what lets such a machine treat gptr as public: the
+    /// learned entries are present and the resolver still answers Public.
+    #[test]
+    fn learned_private_authority_for_gptr_no_longer_counts() {
+        super::super::registry_live::insert_test_authority("gptr", None);
+        super::super::registry_live::insert_test_authority("gptragent", None);
+        for id in ["gptr", "gptragent", "GptrAgent"] {
+            let class = resolve_extension(id, None);
+            assert_eq!(class.tier, ProviderTier::Public, "{id}");
+            assert!(!is_registry_private(
+                &crate::config::extensions::name_to_key(id)
+            ));
         }
     }
 

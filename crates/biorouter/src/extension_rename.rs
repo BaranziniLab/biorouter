@@ -63,6 +63,11 @@ pub fn is_same_extension(manifest_name: &str, expected: &str) -> bool {
 /// naming the OLD id, which every such build has in its set, keeps it private
 /// there. A record can only raise a tier, so a stray one costs nothing.
 ///
+/// gptr, the example above, is public since owner decision 63 (2026-12-05), so
+/// its record now matters only to a build from before that decision, which
+/// still compiles `gptragent` as private. The rule is unchanged for every
+/// renamed extension that is private today.
+///
 /// No `source_url`: it is not a marketplace install, and a marketplace delete
 /// (`marketplace_installs_for_registry_id`) must not take it for one.
 fn identity_record(rename: &ExtensionRename, install_dir: Option<&Path>) -> ExtensionProvenance {
