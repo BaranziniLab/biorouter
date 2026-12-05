@@ -6900,6 +6900,69 @@ Working dir biorouter content
         skill_catalog::invalidate();
     }
 
+    /// A skill of a person's own, in a folder whose name differs from a
+    /// built-in skill's only in case, loads from its own file when its front
+    /// matter gives it a name of its own. On a filesystem that keeps both
+    /// spellings it is a folder beside the seeded one; on one that folds case
+    /// it is the seeded folder renamed, holding a file that no longer names
+    /// the built-in skill. The test runs whichever case this filesystem has,
+    /// and the skill is invented.
+    ///
+    /// Before the fix the folder was matched to the built-in skill without
+    /// regard to case, and the shipped text was served in its place.
+    #[test]
+    fn a_skill_of_its_own_in_a_case_variant_folder_loads_as_written() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        SkillsClient::ensure_builtin_skills(&root);
+
+        let (flat, flat_text, _) = shipped_placements()
+            .find(|(_, _, bundle)| bundle.is_none())
+            .expect("the case below needs a flat built-in skill");
+        let variant = flat.to_ascii_uppercase();
+        assert_ne!(variant, flat);
+        // Whether this filesystem gives the two spellings one folder.
+        let folds_case = root.join(&variant).exists();
+        if folds_case {
+            // One folder: start from no seeded copy, so the folder this test
+            // writes carries the other spelling.
+            fs::remove_dir_all(root.join(flat)).unwrap();
+        }
+        write_plain_skill(&root, &variant, "example-own-name", "OWN-BODY");
+        let file = root.join(&variant).join("SKILL.md");
+
+        let skill = SkillsClient::parse_skill_file(&file, None, &root)
+            .unwrap_or_else(|error| panic!("{variant}/SKILL.md was not loaded: {error}"));
+        assert_eq!(
+            skill.metadata.name, "example-own-name",
+            "the shipped text was served in place of the file (folds case: {folds_case})"
+        );
+        assert!(skill.body.contains("OWN-BODY"), "folds case: {folds_case}");
+        assert_eq!(skill.directory, root.join(&variant));
+        assert!(skill.bundle_name.is_none());
+
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+        let own = skills.get("example-own-name").unwrap_or_else(|| {
+            panic!("the person's skill is not served (folds case: {folds_case})")
+        });
+        assert!(own.body.contains("OWN-BODY"));
+        // The built-in skill is still served from the text this binary
+        // carries: from the seeded copy beside it, or from the in-memory
+        // fallback when the two spellings are one folder.
+        let (_, body) = SkillsClient::parse_frontmatter(flat_text).unwrap();
+        assert!(
+            skills[flat].body.starts_with(&body),
+            "folds case: {folds_case}"
+        );
+        skill_catalog::invalidate();
+    }
+
     /// Seeding never follows a link: not at a `SKILL.md`, not at a skill's
     /// folder, not at the bundle folder, not at the skills root, and not at a
     /// pre-bundle folder it would otherwise move. Each link is refused with a
