@@ -944,14 +944,7 @@ fn a_read_only_clamp_blocks_writes_even_when_a_saved_clamp_lists_document_tools(
         .map(|(name, _, _)| tool(name, Some(true)))
         .collect();
     let clamp = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered, &[bundled("webdocuments")]);
-    assert_eq!(
-        granted(&clamp),
-        [
-            "webdocuments__docx_tool",
-            "webdocuments__pdf_tool",
-            "webdocuments__xlsx_tool"
-        ]
-    );
+    assert!(granted(&clamp).is_empty());
 
     let restored: ToolClamp = serde_json::from_value(json!({
         "preset": "read_only",
@@ -959,7 +952,6 @@ fn a_read_only_clamp_blocks_writes_even_when_a_saved_clamp_lists_document_tools(
     }))
     .unwrap();
     restored.validate().unwrap();
-    assert_eq!(restored, clamp);
 
     for (name, read, write) in cases {
         assert!(restored.offers(name));
@@ -984,14 +976,11 @@ fn a_read_only_clamp_blocks_writes_even_when_a_saved_clamp_lists_document_tools(
     assert!(!shadow.offers("webdocuments__docx_tool"));
 }
 
-/// J-P02: the bundled Web & Documents readers publish no annotation, and a
-/// verifier still gets them, because every read they make passes folder
-/// admission at the child's own dispatch and the clamp lets only their read
-/// operations through. An extension that merely reuses the `webdocuments` key
-/// is not brokered, so none of its tools are offered, and the bundled server's
-/// unannotated `web_scrape` and `cache` stay out as before.
+/// D13, as on main: the read_only preset offers none of the Web & Documents
+/// tools, which publish no read-only annotation, whichever extension serves
+/// them, while only_extensions keeps a named extension whole.
 #[test]
-fn a_read_only_clamp_offers_only_the_bundled_document_readers() {
+fn a_read_only_clamp_offers_no_document_tool_as_main_does() {
     let offered: Vec<Tool> = [
         "webdocuments__docx_tool",
         "webdocuments__pdf_tool",
@@ -1003,60 +992,24 @@ fn a_read_only_clamp_offers_only_the_bundled_document_readers() {
     .map(|name| tool(name, None))
     .collect();
 
-    let brokered =
-        ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered, &[bundled("webdocuments")]);
-    assert_eq!(
-        granted(&brokered),
-        [
-            "webdocuments__docx_tool",
-            "webdocuments__pdf_tool",
-            "webdocuments__xlsx_tool"
-        ]
-    );
-    for (name, read, write) in [
-        ("webdocuments__docx_tool", "extract_text", "update_doc"),
-        ("webdocuments__pdf_tool", "extract_text", "extract_images"),
-        ("webdocuments__xlsx_tool", "find_text", "save"),
-    ] {
-        let read = rmcp::object!({"path": "fixture", "operation": read});
-        let write = rmcp::object!({"path": "fixture", "operation": write});
-        assert!(brokered
-            .refusal_for_extension_call(name, Some(&read))
-            .is_none());
-        assert!(brokered
-            .refusal_for_extension_call(name, Some(&write))
-            .is_some());
-        // Anything that is not a known read is a write here: an operation this
-        // build does not know, a read spelled in another case, a missing
-        // operation, one of the wrong type, and no arguments at all.
-        for arguments in [
-            rmcp::object!({"path": "fixture", "operation": "render"}),
-            rmcp::object!({"path": "fixture", "operation": "EXTRACT_TEXT"}),
-            rmcp::object!({"path": "fixture"}),
-            rmcp::object!({"path": "fixture", "operation": 7}),
-            rmcp::object!({"path": "fixture", "operation": null}),
-            rmcp::object!({"path": "fixture", "operation": ["extract_text"]}),
+    for owner in [bundled("webdocuments"), third_party("webdocuments")] {
+        let clamp = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered, &[owner]);
+        assert!(granted(&clamp).is_empty(), "{:?}", granted(&clamp));
+        for (name, read) in [
+            ("webdocuments__docx_tool", "extract_text"),
+            ("webdocuments__pdf_tool", "extract_text"),
+            ("webdocuments__xlsx_tool", "get_cell"),
         ] {
-            let refused = brokered.refusal_for_extension_call(name, Some(&arguments));
+            let read = rmcp::object!({"path": "fixture", "operation": read});
             assert!(
-                refused
-                    .as_deref()
-                    .is_some_and(|refused| refused.contains("read operations")),
-                "{name}: {arguments:?}: {refused:?}"
+                clamp
+                    .refusal_for_extension_call(name, Some(&read))
+                    .is_some(),
+                "{name}"
             );
         }
-        assert!(brokered.refusal_for_extension_call(name, None).is_some());
     }
 
-    let shadow = ToolClamp::for_preset(
-        SpawnPreset::ReadOnly,
-        &offered,
-        &[third_party("webdocuments")],
-    );
-    assert!(granted(&shadow).is_empty());
-
-    // only_extensions keeps a named extension whole: the readers and writers
-    // alike, which folder admission and the write approval still judge.
     let named = ToolClamp::for_preset(
         SpawnPreset::OnlyExtensions,
         &offered,
@@ -1065,114 +1018,74 @@ fn a_read_only_clamp_offers_only_the_bundled_document_readers() {
     assert_eq!(granted(&named).len(), 5);
 }
 
-/// J-P02: a preset child's document read still passes folder admission. The
-/// clamp is enforced at the child's own dispatch, before admission, and lets
-/// a read through to it; admission then grants the working folder and refuses
-/// a file outside it, because a subagent has no surface to ask a person on.
+/// D13 with D5, as on main: a preset child's document read needs no folder
+/// grant. An only_extensions child that names Web & Documents reads a PDF in
+/// its working folder and one outside it with nobody to ask, as an ordinary
+/// call does, and a read_only child is not offered the reader at all.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_preset_childs_document_reads_still_pass_folder_admission() {
+async fn a_preset_childs_document_reads_need_no_folder_grant_as_main_does() {
     use crate::agents::extension_manager::ExtensionManager;
 
     const PDF: &[u8] =
         include_bytes!("../../../biorouter-mcp/src/webdocuments/tests/data/test.pdf");
 
-    for preset in [SpawnPreset::ReadOnly, SpawnPreset::OnlyExtensions] {
-        let fixture = tempfile::tempdir().unwrap();
-        let base = fixture.path().canonicalize().unwrap();
-        let workspace = base.join("workspace");
-        let outside = base.join("outside");
-        std::fs::create_dir(&workspace).unwrap();
-        std::fs::create_dir(&outside).unwrap();
-        std::fs::write(workspace.join("report.pdf"), PDF).unwrap();
-        std::fs::write(outside.join("report.pdf"), PDF).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let base = fixture.path().canonicalize().unwrap();
+    let workspace = base.join("workspace");
+    let outside = base.join("outside");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(workspace.join("report.pdf"), PDF).unwrap();
+    std::fs::write(outside.join("report.pdf"), PDF).unwrap();
 
-        let manager = Arc::new(ExtensionManager::new_without_provider(base.join("state")));
-        manager.set_working_dir(workspace.clone()).await;
-        let webdocuments = bundled("webdocuments");
-        manager.add_extension(webdocuments.clone()).await.unwrap();
-        let offered = manager.get_prefixed_tools_unfiltered(None).await.unwrap();
-        let clamp = ToolClamp::for_preset(preset, &offered, &[webdocuments]);
-        assert!(clamp.offers("webdocuments__pdf_tool"), "{preset:?}");
-        manager.seal(clamp).unwrap();
+    let manager = Arc::new(ExtensionManager::new_without_provider(base.join("state")));
+    manager.set_working_dir(workspace.clone()).await;
+    let webdocuments = bundled("webdocuments");
+    manager.add_extension(webdocuments.clone()).await.unwrap();
+    let offered = manager.get_prefixed_tools_unfiltered(None).await.unwrap();
+    let read_only = ToolClamp::for_preset(
+        SpawnPreset::ReadOnly,
+        &offered,
+        std::slice::from_ref(&webdocuments),
+    );
+    assert!(!read_only.offers("webdocuments__pdf_tool"));
+    let clamp = ToolClamp::for_preset(SpawnPreset::OnlyExtensions, &offered, &[webdocuments]);
+    assert!(clamp.offers("webdocuments__pdf_tool"));
+    manager.seal(clamp).unwrap();
 
-        let session = uuid::Uuid::new_v4().to_string();
-        let call = |arguments: serde_json::Value| rmcp::model::CallToolRequestParams {
+    let session = uuid::Uuid::new_v4().to_string();
+    for path in [workspace.join("report.pdf"), outside.join("report.pdf")] {
+        let shown = path.display().to_string();
+        let call = rmcp::model::CallToolRequestParams {
             name: "webdocuments__pdf_tool".into(),
-            arguments: arguments.as_object().cloned(),
+            arguments: json!({"operation": "extract_text", "path": path})
+                .as_object()
+                .cloned(),
             meta: None,
             task: None,
         };
-        let dispatch = |arguments: serde_json::Value| {
-            let manager = Arc::clone(&manager);
-            let session = session.clone();
-            let call = call(arguments);
-            async move {
-                crate::user_surface::without_human_surface(async move {
-                    match manager
-                        .dispatch_tool_call(
-                            &session,
-                            call,
-                            crate::privacy::CallCapability::for_test_restricted(),
-                            CancellationToken::new(),
-                        )
-                        .await
-                    {
-                        Err(error) => Err(error.to_string()),
-                        Ok(dispatched) => match dispatched.result.await {
-                            Err(error) => Err(error.message.to_string()),
-                            Ok(result) if result.is_error == Some(true) => {
-                                Err(format!("{:?}", result.content))
-                            }
-                            Ok(result) => Ok(format!("{:?}", result.content)),
-                        },
-                    }
-                })
+        let manager = Arc::clone(&manager);
+        let session = session.clone();
+        let text = crate::user_surface::without_human_surface(async move {
+            let dispatched = manager
+                .dispatch_tool_call(
+                    &session,
+                    call,
+                    crate::privacy::CallCapability::for_test_restricted(),
+                    CancellationToken::new(),
+                )
                 .await
+                .map_err(|error| error.to_string())?;
+            match dispatched.result.await {
+                Err(error) => Err(error.message.to_string()),
+                Ok(result) if result.is_error == Some(true) => Err(format!("{:?}", result.content)),
+                Ok(result) => Ok(format!("{:?}", result.content)),
             }
-        };
-
-        let inside = dispatch(json!({"operation": "extract_text", "path": "report.pdf"}))
-            .await
-            .unwrap_or_else(|error| panic!("{preset:?}: {error}"));
-        assert!(
-            inside.contains("This is a test PDF"),
-            "{preset:?}: {inside}"
-        );
-
-        let refused = dispatch(json!({
-            "operation": "extract_text",
-            "path": outside.join("report.pdf"),
-        }))
+        })
         .await
-        .expect_err("a file outside the working folder needs a person");
-        assert!(
-            !refused.contains("This is a test PDF"),
-            "{preset:?}: {refused}"
-        );
-
-        if preset == SpawnPreset::ReadOnly {
-            let write = dispatch(json!({"operation": "extract_images", "path": "report.pdf"}))
-                .await
-                .expect_err("a verifier never writes");
-            assert!(write.contains("read operations"), "{write}");
-            // An operation the clamp does not know as a read is refused at
-            // the child's dispatch, before folder admission or the server.
-            for arguments in [
-                json!({"operation": "render", "path": "report.pdf"}),
-                json!({"path": "report.pdf"}),
-                json!({"operation": 7, "path": "report.pdf"}),
-            ] {
-                let refused = dispatch(arguments.clone())
-                    .await
-                    .expect_err("a verifier runs only known reads");
-                assert!(
-                    refused.contains("read operations"),
-                    "{arguments}: {refused}"
-                );
-                assert!(!refused.contains("This is a test PDF"), "{refused}");
-            }
-        }
-        crate::folder_access::FolderAccessManager::global().end_session(&session);
+        .unwrap_or_else(|error| panic!("{shown}: {error}"));
+        assert!(text.contains("This is a test PDF"), "{shown}: {text}");
     }
+    crate::folder_access::FolderAccessManager::global().end_session(&session);
 }

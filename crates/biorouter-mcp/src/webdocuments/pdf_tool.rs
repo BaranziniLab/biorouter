@@ -571,11 +571,11 @@ mod tests {
         assert_eq!(names_in(&cache), ["pdf_images"]);
     }
 
-    /// A link planted where the image folder goes is refused, not followed:
-    /// nothing is written where it points.
+    /// D14, as on main: a link planted where the image folder goes is
+    /// followed, and the image is saved where it points.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_linked_image_folder_is_refused() {
+    async fn a_linked_image_folder_is_followed_as_main_does() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().canonicalize().unwrap();
         let pdf = root.join("figure.pdf");
@@ -588,15 +588,15 @@ mod tests {
 
         let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
 
-        assert_cache_refused(result);
-        assert!(names_in(&outside).is_empty());
+        assert_saved(result);
+        assert_eq!(names_in(&outside).len(), 1);
     }
 
-    /// A link planted as the cache folder itself is refused too, so the image
-    /// folder is never created where it points.
+    /// D14, as on main: a link planted as the cache folder itself is
+    /// followed too, and the image folder is created where it points.
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_linked_cache_folder_is_refused() {
+    async fn a_linked_cache_folder_is_followed_as_main_does() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().canonicalize().unwrap();
         let pdf = root.join("figure.pdf");
@@ -608,21 +608,15 @@ mod tests {
 
         let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
 
-        assert_cache_refused(result);
-        assert!(names_in(&outside).is_empty());
+        assert_saved(result);
+        assert_eq!(names_in(&outside.join("pdf_images")).len(), 1);
     }
 
-    /// The refusal a link or junction at the cache or the image folder gets:
-    /// the cache cannot be made, so nothing is extracted.
-    fn assert_cache_refused(result: Result<Vec<Content>, ErrorData>) {
-        let error = result.expect_err("extraction followed a link out of the cache");
-        assert!(
-            error
-                .message
-                .starts_with("Failed to create image cache directory"),
-            "{}",
-            error.message
-        );
+    /// The answer an extraction that saved its image gives.
+    fn assert_saved(result: Result<Vec<Content>, ErrorData>) {
+        let content = result.unwrap_or_else(|error| panic!("{}", error.message));
+        let text = &content[0].as_text().unwrap().text;
+        assert!(text.contains("Saved image to:"), "{text}");
     }
 
     /// Make `link` a directory junction to `target`, which needs no
@@ -642,12 +636,12 @@ mod tests {
         );
     }
 
-    /// Windows: a junction planted at the image folder, or as the cache
-    /// folder itself, is refused the way a link is on Unix, and nothing is
-    /// written where it points.
+    /// D14 on Windows, as on main: a junction planted at the image folder,
+    /// or as the cache folder itself, is followed the way a link is on Unix,
+    /// and the image is saved where it points.
     #[cfg(windows)]
     #[tokio::test]
-    async fn a_junction_at_the_image_folder_or_the_cache_is_refused() {
+    async fn a_junction_at_the_image_folder_or_the_cache_is_followed_as_main_does() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path();
         let pdf = root.join("figure.pdf");
@@ -657,16 +651,16 @@ mod tests {
 
         let cache = root.join("cache");
         fs::create_dir(&cache).unwrap();
-        junction(&cache.join(PDF_IMAGE_DIRECTORY), &outside);
-        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
-        assert_cache_refused(result);
-        assert!(names_in(&outside).is_empty());
+        junction(&cache.join("pdf_images"), &outside);
+        assert_saved(pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await);
+        assert_eq!(names_in(&outside).len(), 1);
 
+        let elsewhere = root.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
         let linked_cache = root.join("linked-cache");
-        junction(&linked_cache, &outside);
-        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &linked_cache).await;
-        assert_cache_refused(result);
-        assert!(names_in(&outside).is_empty());
+        junction(&linked_cache, &elsewhere);
+        assert_saved(pdf_tool(pdf.to_str().unwrap(), "extract_images", &linked_cache).await);
+        assert_eq!(names_in(&elsewhere.join("pdf_images")).len(), 1);
     }
 
     #[tokio::test]
