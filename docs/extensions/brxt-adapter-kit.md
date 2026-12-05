@@ -347,7 +347,7 @@ uv sync --locked
 uv run --frozen python -m unittest discover -s tests -v
 ```
 
-Biorouter's CI runs this suite on every pull request, in the `guards` job of `.github/workflows/rust.yml`: uv 0.13.9 installs what `uv.lock` pins onto the runner's Python 3.12, and the tests run in a network namespace that holds nothing but loopback (`test_integration.py`, which needs PyPI, stays opt in and is skipped).
+Biorouter's CI runs this suite on every pull request, in the `guards` job of `.github/workflows/rust.yml`: uv 0.13.9 installs what `uv.lock` pins onto the runner's Python 3.12, and the tests run in a network namespace that holds nothing but loopback (`test_integration.py`, which needs the package index, stays opt in and is skipped).
 
 | File | What it proves |
 | --- | --- |

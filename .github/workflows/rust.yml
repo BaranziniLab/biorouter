@@ -317,10 +317,11 @@ jobs:
       # namespace holding nothing but loopback, as the integration step's do: the
       # echo servers they use listen on loopback, and a test that dials out fails
       # here instead of passing while the third party is up. test_integration.py
-      # runs uv against PyPI, so it is opt in (BRXT_KIT_INTEGRATION=1) and skipped
-      # here. Measured on 2026-12-05: 382 tests, 3 skipped, in 1.6 minutes on an
-      # Apple M4 Max with outbound network denied; on Linux the macOS quarantine
-      # test is skipped too (4), as a container with no network showed.
+      # runs uv against the package index, so it is opt in (BRXT_KIT_INTEGRATION=1)
+      # and skipped here. Measured on 2026-12-05: 382 tests, 3 skipped, in 1.6
+      # minutes on a 16-core developer laptop with outbound network denied; on
+      # Linux the macOS quarantine test is skipped too (4), as a container with no
+      # network showed.
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           version: "0.13.9"
