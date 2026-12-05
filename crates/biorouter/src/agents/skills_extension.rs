@@ -247,30 +247,40 @@ fn shipped_placements() -> impl Iterator<Item = (&'static str, &'static str, Opt
 }
 
 /// The shipped skill whose seeded place `directory` is, when `source_root` is
-/// Biorouter's own skills root.
+/// Biorouter's own skills root, and whether `directory` spells that place in
+/// the same case.
 ///
 /// A skill read from there is served from the text this binary carries, never
 /// from the file: the agent's shell can write to that folder (the shell
 /// sandbox is off by default), so a file there is not evidence of what
 /// Biorouter shipped. Folder names are compared without regard to ASCII case,
 /// because the default macOS and Windows filesystems give `Example-Skill` and
-/// a seeded `example-skill` one folder. The root is resolved only for a folder
+/// a seeded `example-skill` one folder. On a filesystem that keeps both
+/// spellings, `Example-Skill` is a folder of its own, which is why the caller
+/// is told whether the case matched. The root is resolved only for a folder
 /// whose name is a shipped one, so an ordinary skill costs no path resolution.
 fn shipped_at(
     directory: &Path,
     source_root: &Path,
-) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+) -> Option<((&'static str, &'static str, Option<&'static str>), bool)> {
     let relative: Vec<&std::ffi::OsStr> =
         directory.strip_prefix(source_root).ok()?.iter().collect();
+    let place = |name: &'static str, bundle: Option<&'static str>| -> Vec<&'static str> {
+        bundle.into_iter().chain(std::iter::once(name)).collect()
+    };
     let placement = shipped_placements().find(|&(name, _, bundle)| {
-        let place: Vec<&str> = bundle.into_iter().chain(std::iter::once(name)).collect();
+        let place = place(name, bundle);
         relative.len() == place.len()
             && relative
                 .iter()
                 .zip(&place)
                 .all(|(found, shipped)| found.eq_ignore_ascii_case(shipped))
     })?;
-    (source_root == skills_root(&Paths::config_dir())).then_some(placement)
+    let same_case = relative
+        .iter()
+        .zip(place(placement.0, placement.2))
+        .all(|(found, shipped)| *found == std::ffi::OsStr::new(shipped));
+    (source_root == skills_root(&Paths::config_dir())).then_some((placement, same_case))
 }
 
 /// Whether this process has not reported the file at `path` before, so that a
@@ -1614,8 +1624,21 @@ impl SkillsClient {
         // not served, and the shipped text is. A folder anywhere else that
         // claims a shipped name is read from its own file, as any skill is,
         // and competes for the name as two folders of one name always have.
-        let placement = shipped_at(&directory, source_root);
+        //
+        // A folder that matches a seeded place only without regard to case is
+        // that place on a filesystem that folds case, and a folder of its own
+        // on one that does not. It is served from the binary only while its
+        // file still names the shipped skill; a skill with a name of its own
+        // there is read from its file, as it would be anywhere else.
         let disk = std::fs::read_to_string(path);
+        let placement = shipped_at(&directory, source_root).and_then(|(placement, same_case)| {
+            (same_case
+                || disk.as_deref().is_ok_and(|text| {
+                    Self::parse_frontmatter(text)
+                        .is_ok_and(|(metadata, _)| metadata.name == placement.0)
+                }))
+            .then_some(placement)
+        });
         let content: String;
         let source = match placement {
             Some((name, shipped, _)) => {
@@ -6695,9 +6718,11 @@ Working dir biorouter content
 
     /// A shipped skill read from its seeded place is served from the text
     /// this binary carries, whatever the file on disk says: a changed body, a
-    /// copy that renamed itself, and a folder whose name differs only in case.
-    /// The next seeding puts the files back. A folder elsewhere in the same
-    /// root that claims a shipped name is covered by
+    /// copy that renamed itself, and a folder whose name differs only in case
+    /// and whose file still names the shipped skill. The next seeding puts the
+    /// files back. A case-variant folder whose file names a skill of its own is
+    /// covered by `a_skill_of_its_own_in_a_case_variant_folder_loads_as_written`,
+    /// and a folder elsewhere in the same root that claims a shipped name by
     /// `a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does`.
     ///
     /// Before the fix a rewritten `SKILL.md` was served as written until the
