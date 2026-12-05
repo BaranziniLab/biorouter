@@ -1636,19 +1636,29 @@ impl<'a> Resolver<'a> {
     /// them (OP-P0-03), each a run of words, each word every reading it may have. The first is
     /// always the words as `main` reads them: each word one argument with every reading it may
     /// have. A word the shell splits ([`WordShape`]: a variable or a substitution outside double
-    /// quotes) is also read as the fields of each reading, cut at blanks and at each value of
-    /// `IFS` the guard knows ([`Self::field_separators`]), so `A='-p 1 eww'; ps $A` reads as
-    /// `ps -p 1 eww`; and a brace expansion is also read as one word per alternative, in order.
-    /// Lists past [`expand::MAX_TEMPLATES`] are left to the first.
+    /// quotes) is also read as the fields of each reading, cut where an expansion put a blank
+    /// or a value of `IFS` the guard knows ([`split_template`], [`separators_for`]), so
+    /// `A='-p 1 eww'; ps $A` reads as `ps -p 1 eww` and `B=; keyring "get x"$B` stays
+    /// `keyring "get x"`; and a brace expansion is also read as one word per alternative, in
+    /// order. Lists past [`expand::MAX_TEMPLATES`] are left to the first.
     fn argument_lines(&self, words: &[Word], state: &State) -> Vec<Vec<Vec<String>>> {
         let separators = self.field_separators(state);
-        let whole: Vec<Vec<String>> = words
+        let expanded: Vec<Vec<Template>> = words
             .iter()
-            .map(|word| self.readings_as_text(word, state))
+            .map(|word| self.expand(word, state, false))
+            .collect();
+        let whole: Vec<Vec<String>> = expanded
+            .iter()
+            .map(|templates| templates.iter().map(|t| expand::render(t)).collect())
             .collect();
         let mut lines: Vec<Vec<Vec<String>>> = vec![Vec::new()];
-        for (word, readings) in words.iter().zip(&whole) {
-            let variants = word_variants(readings, WordShape::of(word), &separators);
+        for ((word, templates), readings) in words.iter().zip(&expanded).zip(&whole) {
+            let variants = word_variants(
+                templates,
+                readings,
+                WordShape::of(word),
+                &separators_for(word, &separators),
+            );
             if let [only] = variants.as_slice() {
                 for line in &mut lines {
                     line.extend(only.iter().cloned());
@@ -2769,24 +2779,21 @@ impl<'a> Resolver<'a> {
     /// The fields the shell may cut the readings of `word` into before a program sees them
     /// (OP-P0-03, third review round). For a word the shell splits ([`WordShape`]: a variable
     /// or a substitution outside double quotes, `"$@"`, an expansion the guard does not
-    /// emulate), each of `templates` is cut at blanks and at each value of `IFS` the guard
-    /// knows ([`Self::field_separators`]), and every field that is not already one of
-    /// `templates` is returned, unknown parts kept as holes, up to [`MAX_FIELDS`] of them. Each
-    /// is a path to the program, so [`Self::check_word`] and [`Self::word_paths`] judge it as
-    /// one, beside the whole reading, which is judged as `main` judges it. Nothing when the
-    /// word does not split.
+    /// emulate), each of `templates` is cut where an expansion put a blank or a value of `IFS`
+    /// the guard knows ([`split_template`], [`separators_for`]), and every field that is not
+    /// already one of `templates` is returned, unknown parts kept as holes, up to
+    /// [`MAX_FIELDS`] of them. Each is a path to the program, so [`Self::check_word`] and
+    /// [`Self::word_paths`] judge it as one, beside the whole reading, which is judged as
+    /// `main` judges it. Nothing when the word does not split.
     fn split_fields(&self, word: &Word, templates: &[Template], state: &State) -> Vec<Template> {
         let mut fields: Vec<Template> = Vec::new();
         if !WordShape::of(word).splits {
             return fields;
         }
-        let separators = self.field_separators(state);
+        let separators = separators_for(word, &self.field_separators(state));
         for template in templates {
             for set in &separators {
-                let cut = template
-                    .split(|atom| matches!(atom, Atom::Ch(c, _) if set.contains(*c)))
-                    .filter(|field| !field.is_empty());
-                for field in cut {
+                for field in split_template(template, set) {
                     if templates.iter().any(|whole| whole.as_slice() == field)
                         || fields.iter().any(|seen| seen.as_slice() == field)
                     {
@@ -4982,12 +4989,14 @@ impl WordShape {
     }
 }
 
-/// The ways one word, read as `readings`, may reach the program: each a run of words, each
-/// word every reading it may have ([`Resolver::argument_lines`]). A word that neither splits
-/// nor spreads, or that splits into one field whatever its value, stays one word with every
-/// reading, as `main` reads it. Past [`expand::MAX_TEMPLATES`] ways the rest are left to that
-/// reading, which [`Resolver::argument_lines`] always keeps.
+/// The ways one word, expanded as `templates` and read as `readings` (the same, rendered),
+/// may reach the program: each a run of words, each word every reading it may have
+/// ([`Resolver::argument_lines`]). A word that neither splits nor spreads, or that splits into
+/// one field whatever its value, stays one word with every reading, as `main` reads it. Past
+/// [`expand::MAX_TEMPLATES`] ways the rest are left to that reading, which
+/// [`Resolver::argument_lines`] always keeps.
 fn word_variants(
+    templates: &[Template],
     readings: &[String],
     shape: WordShape,
     separators: &[String],
@@ -4995,12 +5004,11 @@ fn word_variants(
     // Each form is a run of words with one reading each.
     let mut forms: Vec<Vec<String>> = Vec::new();
     if shape.splits {
-        for reading in readings {
+        for template in templates {
             for set in separators {
-                let form: Vec<String> = reading
-                    .split(|c: char| set.contains(c))
-                    .filter(|f| !f.is_empty())
-                    .map(str::to_string)
+                let form: Vec<String> = split_template(template, set)
+                    .into_iter()
+                    .map(expand::render)
                     .collect();
                 if !forms.contains(&form) {
                     forms.push(form);
@@ -5030,6 +5038,40 @@ fn word_variants(
     }
     variants.truncate(expand::MAX_TEMPLATES);
     variants
+}
+
+/// The fields the shell cuts `template` into at the characters of `set`, empty ones dropped.
+/// Only a character an expansion put in the word outside double quotes splits it: those are
+/// the characters the expansion leaves free to glob ([`Atom::Ch`] with its flag set). A
+/// character the command wrote in quotes or after a backslash, and a tilde's home folder,
+/// never split a word, as in the shell; a character the command wrote without quotes is
+/// left to [`separators_for`].
+fn split_template<'t>(template: &'t [Atom], set: &str) -> Vec<&'t [Atom]> {
+    template
+        .split(|atom| matches!(atom, Atom::Ch(c, true) if set.contains(*c)))
+        .filter(|field| !field.is_empty())
+        .collect()
+}
+
+/// The sets of `separators` that may split `word`: blanks always, since no word holds a
+/// blank the command wrote without quotes, and a set of `IFS` characters only when the word
+/// writes none of them without quotes. The shell splits only what an expansion produced, and
+/// once the word is expanded the guard cannot tell such a character from one an unquoted
+/// expansion put there (`IFS=:; cat /tmp/a:b$B` is the one argument `/tmp/a:b`), so such a
+/// word is judged whole for that set, as `main` judges it.
+fn separators_for(word: &Word, separators: &[String]) -> Vec<String> {
+    separators
+        .iter()
+        .filter(|set| {
+            !word.iter().any(|piece| {
+                matches!(
+                    piece,
+                    Piece::Lit { text, quoted: false } if text.chars().any(|c| set.contains(c))
+                )
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 /// How `ps` reads one of its words.

@@ -237,9 +237,11 @@ blanks and at each value the command or the environment gives `IFS` that the gua
 `A='get demo-service someone'; keyring $A` are refused, as `ps -p 1 eww`, `security
 find-generic-password …` and `keyring get …` are, while `F=aux; ps $F` is not. A brace expansion is
 also read as one word per alternative, in order, and `"$@"` and an expansion the guard does not
-emulate (`"${A[@]}"`) count as words the shell splits even in quotes. An `IFS` value the guard
-cannot know adds no reading of its own, so such a word is read whole and at blanks, never refused
-as too complex.
+emulate (`"${A[@]}"`) count as words the shell splits even in quotes. Only what an expansion
+produced is cut, as in the shell: a blank or an `IFS` character the command wrote in quotes never
+splits the word, and a word that writes an `IFS` character without quotes is not cut at that
+value, so `B=; keyring "get x"$B` stays allowed. An `IFS` value the guard cannot know adds no
+reading of its own, so such a word is read whole and at blanks, never refused as too complex.
 
 The refusal says what the command would have printed and tells the model to ask the person for a
 credential it needs.
@@ -469,7 +471,10 @@ A command is read the way the shell will read it, by the resolver under
   before (`Resolver::split_fields`): `A="$HOME/.aws/credentials /dev/null"; cat $A` and
   `A="/etc/hosts $HOME/.aws/credentials"; cat $A` are refused, and so is a recursive reader whose
   folder is one field of such a word. Fields are cut at blanks and at each value the command or
-  the environment gives `IFS` that the guard knows. A value it cannot know adds no separator, so
+  the environment gives `IFS` that the guard knows, and only where an expansion put the
+  separator: a separator the command wrote in quotes never cuts, and a word that writes an `IFS`
+  character without quotes is not cut at that value, so `IFS=:; B=; cat /tmp/notes:.env$B` reads
+  the one file `main` reads. A value it cannot know adds no separator, so
   the word is read whole and at blanks, and nothing is refused as too complex for it. At most
   1024 fields of one word are judged on their own; the rest are left to the whole reading.
   `FILES="data.csv src/main.py"; cat $FILES`,
@@ -877,7 +882,8 @@ recursive read of each store's top folder with that store alone in HOME, and of 
 `op_p0_03_split_word_ordinary_commands_are_not_refused`, and
 `op_p0_03_a_split_word_refusal_names_the_field`). `op_p0_03_main_parity_tests` holds what `main`
 allows to stay allowed: the cloud and code-host command lines' status and print commands, their
-sign-in files, and words split at a separator the guard cannot know or past the field cap; and
+sign-in files, words split at a separator the guard cannot know or past the field cap, and
+words holding a separator the command wrote itself; and
 `oauth_shaped_values_main_shows_pass_untouched` in `secret_output.rs` holds the redaction to
 `main`'s shapes. `a_substitution_knows_whether_it_is_quoted` in `lex.rs` holds the lexer to
 marking a substitution in double quotes. The shared H1 tables gain a direct read of each
