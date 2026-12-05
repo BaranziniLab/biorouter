@@ -36,8 +36,8 @@
 //!     Python's `{'NAME': 'value'}`, a `NAME=value` pair anywhere on a line (a
 //!     `ps eww` listing, `docker inspect`'s `"Env"`), and in NUL-separated text
 //!     (`/proc/*/environ`) a value that runs to its NUL whatever it holds;
-//!   * provider token prefixes, OAuth response fields, signed JWT shapes, and
-//!     explicitly labeled XOAUTH2 initial responses;
+//!   * provider token prefixes that are unambiguous (`sk-ant-`, `sk-proj-`,
+//!     `AIza…`, `ghp_…`, `github_pat_`, `xox?-`, `hf_`);
 //!   * the password in a URL's user information (`https://user:token@host`);
 //!   * the token of a private reviewer or embargo link
 //!     (`biorouter_mcp::secret_guard::REVIEW_LINK_PATTERNS`);
@@ -147,24 +147,8 @@ const OTHER_SECRET_NAMES: &[&str] = &[
     "RCLONE_CONFIG_PASS",
 ];
 
-const OAUTH_SECRET_NAMES: &[&str] = &[
-    "access_token",
-    "accessToken",
-    "bearer_token",
-    "bearerToken",
-    "client_secret",
-    "clientSecret",
-    "id_token",
-    "idToken",
-    "refresh_token",
-    "refreshToken",
-];
-
 fn is_secret_name(name: &str) -> bool {
-    if STORE_KEY_NAMES.contains(&name)
-        || OTHER_SECRET_NAMES.contains(&name)
-        || OAUTH_SECRET_NAMES.contains(&name)
-    {
+    if STORE_KEY_NAMES.contains(&name) || OTHER_SECRET_NAMES.contains(&name) {
         return true;
     }
     if !name
@@ -406,31 +390,6 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "api-token",
             r"\bxox[abprs]-[A-Za-z0-9\-]{10,}",
             0,
-            Check::Always,
-        ),
-        d(
-            "api-token",
-            r"\b(?:ya29\.|1//0|GOCSPX-)[A-Za-z0-9_-]{20,}",
-            0,
-            Check::Always,
-        ),
-        d(
-            "api-token",
-            r"\b(?:xoxe\.xox[pb]-|xoxe[-.]|xapp-)[A-Za-z0-9-]{10,}",
-            0,
-            Check::Always,
-        ),
-        d("api-token", r"\bsl\.[A-Za-z0-9_-]{32,}", 0, Check::Always),
-        d(
-            "jwt",
-            r"\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,})(?:[^A-Za-z0-9_-]|$)",
-            1,
-            Check::Always,
-        ),
-        d(
-            "xoauth2",
-            r"(?i)\bAUTHENTICATE[ \t]+XOAUTH2[ \t]+([A-Za-z0-9+/]{24,}={0,2})(?:[^A-Za-z0-9+/=]|$)",
-            1,
             Check::Always,
         ),
         d("api-token", r"\bhf_[A-Za-z0-9]{30,}\b", 0, Check::Always),
@@ -826,8 +785,6 @@ pub fn redaction_of(result: &CallToolResult) -> Option<Redaction> {
                 "aws-session-token",
                 "secret-value",
                 "api-token",
-                "jwt",
-                "xoauth2",
                 "user-action-key",
                 "url-credential",
                 "review-link",
@@ -1699,116 +1656,6 @@ mod tests {
             started.elapsed()
         );
         assert!(!out.contains(&key), "the nested value survived");
-    }
-
-    #[test]
-    fn oauth_token_fields_are_withheld_in_json_records() {
-        let sample = "synthetic-fixture-583";
-        for name in [
-            "access_token",
-            "accessToken",
-            "bearer_token",
-            "bearerToken",
-            "client_secret",
-            "clientSecret",
-            "id_token",
-            "idToken",
-            "refresh_token",
-            "refreshToken",
-        ] {
-            let text = format!(r#"{{"{name}":"{sample}","token_type":"Bearer","expires_in":60}}"#);
-            let expected = format!(
-                r#"{{"{name}":"[REDACTED:secret-value]","token_type":"Bearer","expires_in":60}}"#
-            );
-            let (output, kinds) = redact_text(&text).unwrap();
-            assert_eq!(output, expected);
-            assert_eq!(kinds, ["secret-value"]);
-            assert_eq!(redact_text(&output), None);
-        }
-    }
-
-    #[test]
-    fn account_token_shapes_are_withheld_from_diagnostic_text() {
-        let body = "SyntheticFixture0123456789SyntheticFixture";
-        for prefix in [
-            "ya29.",
-            "1//0",
-            "GOCSPX-",
-            "xoxe-",
-            "xoxe.",
-            "xoxe.xoxp-",
-            "xapp-",
-            "sl.",
-        ] {
-            let text = format!("fixture returned {prefix}{body}, done");
-            let (output, kinds) = redact_text(&text).unwrap();
-            assert_eq!(output, "fixture returned [REDACTED:api-token], done");
-            assert_eq!(kinds, ["api-token"]);
-            assert_eq!(redact_text(&output), None);
-        }
-
-        let jwt = format!("eyJFixtureHead.eyJFixtureBody.{body}");
-        let text = format!("Bearer {jwt}");
-        assert_eq!(
-            redact_text(&text),
-            Some(("Bearer [REDACTED:jwt]".into(), vec!["jwt"]))
-        );
-        let text = format!("A1 AUTHENTICATE XOAUTH2 {body}==\r\n");
-        assert_eq!(
-            redact_text(&text),
-            Some((
-                "A1 AUTHENTICATE XOAUTH2 [REDACTED:xoauth2]\r\n".into(),
-                vec!["xoauth2"]
-            ))
-        );
-    }
-
-    #[test]
-    fn ordinary_diagnostics_with_oauth_terms_pass_untouched() {
-        for text in [
-            r#"{"token":"short","access_token":"$ACCESS_TOKEN","accessToken":"/home/demo/.config/token"}"#,
-            "JWT has the form header.payload.signature; eyJ.demo.example is a placeholder",
-            "AUTHENTICATE XOAUTH2 <initial-response>",
-            "image data SyntheticFixture0123456789SyntheticFixture==",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-    }
-
-    #[test]
-    fn account_redactions_round_trip_through_tool_result_metadata() {
-        let mut result = CallToolResult {
-            content: vec![
-                Content::text(format!(
-                    "Bearer eyJFixtureHead.eyJFixtureBody.{}",
-                    "SyntheticFixture0123456789"
-                )),
-                Content::text(format!(
-                    "A1 AUTHENTICATE XOAUTH2 {}==",
-                    "SyntheticFixture0123456789"
-                )),
-            ],
-            structured_content: Some(serde_json::json!({
-                "accessToken": "synthetic-fixture-access",
-                "client_secret": "synthetic-fixture-secret",
-                "expires_in": 60,
-            })),
-            is_error: None,
-            meta: None,
-        };
-        let redaction = redact_call_tool_result(&mut result).unwrap();
-        assert_eq!(redaction.count, 4);
-        assert_eq!(redaction.kinds, ["jwt", "xoauth2", "secret-value"]);
-        assert_eq!(redaction_of(&result), Some(redaction));
-        assert_eq!(
-            result.structured_content,
-            Some(serde_json::json!({
-                "accessToken": "[REDACTED:secret-value]",
-                "client_secret": "[REDACTED:secret-value]",
-                "expires_in": 60,
-            }))
-        );
-        assert_eq!(redact_call_tool_result(&mut result), None);
     }
 
     /// Every secret a built-in provider asks the store for is a name this

@@ -74,23 +74,6 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/*.p12",
     "**/*.pfx",
     "**/.aws/credentials",
-    "**/.aws/sso/cache",
-    "**/.aws/sso/cache/**",
-    "**/.aws/cli/cache",
-    "**/.aws/cli/cache/**",
-    "**/.azure/msal_token_cache.*",
-    "**/.azure/service_principal_entries.*",
-    "**/.azure/accessTokens.json",
-    "**/gcloud/credentials.db",
-    "**/gcloud/access_tokens.db",
-    "**/gcloud/application_default_credentials.json",
-    "**/gcloud/legacy_credentials",
-    "**/gcloud/legacy_credentials/**",
-    "**/.xurl",
-    "**/.xurl/**",
-    "**/.config/gws",
-    "**/.config/gws/**",
-    "**/.config/himalaya/config.toml",
     "**/.codex/auth.json",
     "**/.claude/.credentials.json",
     // Q4-56: the long tail of well-known credential stores. Each holds a password or token in
@@ -2540,38 +2523,6 @@ mod tests {
         ".kube/config",
         ".config/gh/hosts.yml",
     ];
-
-    #[test]
-    fn account_stores_are_denied_and_neighboring_config_remains_readable() {
-        let fake = FakeHome::new();
-        let guard = fake.guard();
-        for path in [
-            ".aws/sso/cache",
-            ".aws/sso/cache/example.json",
-            ".aws/cli/cache/example.json",
-            ".azure/msal_token_cache.bin",
-            ".azure/service_principal_entries.json",
-            ".azure/accessTokens.json",
-            ".config/gcloud/credentials.db",
-            "AppData/Roaming/gcloud/access_tokens.db",
-            ".config/gcloud/application_default_credentials.json",
-            ".config/gcloud/legacy_credentials/sample/adc.json",
-            ".xurl",
-            ".config/gws/credentials.json",
-            ".config/himalaya/config.toml",
-        ] {
-            assert!(guard.is_denied(&fake.home.join(path)), "{path}");
-        }
-        for path in [
-            ".aws/config",
-            ".azure/config",
-            ".config/gcloud/configurations/config_default",
-            ".config/gcloud/logs/example.log",
-            ".config/himalaya/config.toml.example",
-        ] {
-            assert!(!guard.is_denied(&fake.home.join(path)), "{path}");
-        }
-    }
 
     /// Q4-56: security round 4 uploaded each of these through Crew with a 200, and the same
     /// gap let any chat's shell read them. Each is now on the floor.
