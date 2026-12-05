@@ -868,7 +868,7 @@ class LegacyBuild(Rendered):
             "SingleAgent\n"
             f"Copyright {new_adapter.datetime.date.today().year} Baranzini Lab, University of California, San Francisco\n\n"
             "Licensed under the Apache License, Version 2.0.\n\n"
-            "Built with the Biorouter BRXT adapter kit 1.2.1 (Apache-2.0), whose\n"
+            "Built with the Biorouter BRXT adapter kit 1.2.2 (Apache-2.0), whose\n"
             "files are vendored under src/singleagent/_kit/ and tests/kit_testing/.\n"
         ))
 

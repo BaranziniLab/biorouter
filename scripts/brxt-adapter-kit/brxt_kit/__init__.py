@@ -21,7 +21,7 @@ Modules:
   way Biorouter reduces them (kit 1.2.0).
 """
 
-KIT_VERSION = "1.2.1"
+KIT_VERSION = "1.2.2"
 
 # The first Biorouter release that sends biorouter-host-version; None while none does, so a release build refuses any floor.
 HOST_VERSION_RELEASE = None

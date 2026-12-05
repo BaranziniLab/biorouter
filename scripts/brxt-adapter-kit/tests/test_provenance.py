@@ -543,7 +543,7 @@ class SpecFixtures(unittest.TestCase):
         import tomllib
 
         project = tomllib.loads((KIT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-        self.assertEqual(KIT_VERSION, "1.2.1")
+        self.assertEqual(KIT_VERSION, "1.2.2")
         self.assertEqual(project["version"], KIT_VERSION)
 
 
