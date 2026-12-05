@@ -1185,18 +1185,79 @@ mod tests {
         );
         assert!(inside && !beside);
 
-        // Two dispatches each spend their own admission, once.
-        let (first, second) = tokio::join!(
-            admit("request-a", &turn).scope(spend_once(session.clone())),
-            admit("request-b", &turn).scope(spend_once(session.clone()))
+        // Two dispatches, one after the other, each spend their own admission,
+        // once.
+        assert!(
+            admit("request-a", &turn)
+                .scope(spend_once(session.clone()))
+                .await
         );
-        assert!(first && second);
+        assert!(
+            admit("request-b", &turn)
+                .scope(spend_once(session.clone()))
+                .await
+        );
 
         // A turn stopped before the handler asks spends nothing.
         let ended = CancellationToken::new();
         let admission = admit("request-c", &ended);
         ended.cancel();
         assert!(!admission.scope(async { take(&session, &call(true)) }).await);
+    }
+
+    /// One install call holds at most one admission at a time in a chat
+    /// incarnation. Two calls of the same install in one reply are both
+    /// admitted before either dispatch runs, so the second would skip its card
+    /// beside the first: it is not admitted, and asks on its ordinary card, as
+    /// a call with no grant does. The next call is admitted once the first
+    /// dispatch has ended, spent or refused.
+    #[tokio::test]
+    async fn one_install_call_is_admitted_once_at_a_time() {
+        let destination = tempfile::tempdir().unwrap();
+        let scope = scope_at(destination.path());
+        let session = key("in-flight-chat", 6);
+        let other = key("in-flight-other-chat", 6);
+        let approvals = InstallRetryApprovals::default();
+        let actions = Arc::new(PendingUserActions::default());
+        let turn = CancellationToken::new();
+        granted(&approvals, &actions, &session, &scope);
+        granted(&approvals, &actions, &other, &scope);
+        let admit = |session: &SessionKey, request: &str| {
+            approvals.admit(session, &call(true), request, &turn)
+        };
+
+        // The first call is admitted. A second call of the same install, while
+        // the first is in flight, is not. Another chat's grant is its own.
+        let first = admit(&session, "request-a").expect("a granted call is admitted");
+        assert!(
+            admit(&session, "request-b").is_none(),
+            "a second call of the same install while the first is in flight"
+        );
+        let beside = admit(&other, "request-c").expect("another chat's call is its own");
+        drop(beside);
+
+        // Spent, the admission is still in flight until its dispatch ends.
+        let mut dispatch =
+            Box::pin(first.scope(async { InstallRetryAdmission::take(&session, &call(true)) }));
+        assert!((&mut dispatch).await, "the dispatch spends its admission");
+        assert!(
+            admit(&session, "request-b").is_none(),
+            "a call while the first dispatch still runs"
+        );
+        drop(dispatch);
+        let next = admit(&session, "request-b").expect("admitted once the first dispatch ended");
+
+        // A dispatch refused before its handler releases it at once.
+        let refused = next.carry(Err(ErrorData::new(
+            rmcp::model::ErrorCode::INVALID_REQUEST,
+            "refused fixture",
+            None,
+        )));
+        assert!(refused.is_err());
+        assert!(
+            admit(&session, "request-c").is_some(),
+            "admitted once the refused dispatch dropped its admission"
+        );
     }
 
     /// The tool loop carries an admission on the result of the dispatch it was
