@@ -830,16 +830,19 @@ impl ExtensionInstallTransaction {
                 .and_then(|name| name.to_str())
                 .map_or_else(|| key.to_owned(), name_to_key);
             let previous = crate::privacy::provenance::extension_provenance_for_key(&receipt_key);
+            // Main's condition, as main writes it. Neither the tier the
+            // replaced receipt recorded nor the tier this install's row gave
+            // is read here: the receipt written below keeps a recorded
+            // private tier (`kept_over`), so a recorded tier refuses nothing
+            // main installs and lets through nothing main refuses.
             if crate::config::extension_renames::rename_touching(key)
                 .is_some_and(|rename| !rename.previous_ids.is_empty())
                 && previous.as_ref().is_some_and(|receipt| {
-                    receipt.private
-                        || crate::privacy::extensions::is_registry_private(&name_to_key(
-                            &receipt.registry_id,
-                        ))
+                    crate::privacy::extensions::is_registry_private(&name_to_key(
+                        &receipt.registry_id,
+                    ))
                 })
-                && !(self.recorded.private
-                    || crate::privacy::extensions::is_registry_private(&name_to_key(registry_id)))
+                && !crate::privacy::extensions::is_registry_private(&name_to_key(registry_id))
             {
                 anyhow::bail!(
                     "The marketplace identity would lower the installed package's privacy tier"
@@ -2329,5 +2332,202 @@ mod tests {
             manifest.env_vars.iter().any(|v| v.required || v.secret),
             "the passcode must still be able to raise one"
         );
+    }
+
+    const LOWERING_REFUSAL: &str =
+        "The marketplace identity would lower the installed package's privacy tier";
+
+    /// A rename that lists earlier ids, the only kind the lowering refusal in
+    /// `record_marketplace_provenance` reads. Taken from the compiled table,
+    /// so no id is written here.
+    fn rename_with_previous_ids() -> &'static crate::config::extension_renames::ExtensionRename {
+        crate::config::extension_renames::renames()
+            .iter()
+            .find(|rename| !rename.previous_ids.is_empty())
+            .expect("the compiled rename table holds a rename with earlier ids")
+    }
+
+    /// `record_marketplace_provenance` for a marketplace install of
+    /// `registry_id` whose row gave `recorded`, into the folder of `rename`'s
+    /// current id, over `previous`, the receipt the install replaces. It runs
+    /// in a receipt store of its own, so nothing reaches the shared
+    /// configuration or the live authority. Returns the result and the receipt
+    /// the store holds afterwards.
+    async fn provenance_over(
+        rename: &crate::config::extension_renames::ExtensionRename,
+        previous: crate::privacy::provenance::ExtensionProvenance,
+        registry_id: &str,
+        recorded: RecordedFacts,
+    ) -> (
+        anyhow::Result<()>,
+        Option<crate::privacy::provenance::ExtensionProvenance>,
+    ) {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = scratch
+            .path()
+            .join(crate::privacy::provenance::PROVENANCE_FILE);
+        let install_dir = scratch.path().join(&rename.to);
+        crate::privacy::provenance::with_store_at(store, async {
+            crate::privacy::provenance::record(&rename.to, previous).unwrap();
+            let mut install = ExtensionInstallTransaction::new(InstallSource::Marketplace {
+                registry_id: registry_id.to_owned(),
+                url: format!("https://example.test/{registry_id}.brxt"),
+            });
+            install.recorded = recorded;
+            let result = install.record_marketplace_provenance(&rename.to, &install_dir);
+            (
+                result,
+                crate::privacy::provenance::extension_provenance_for_key(&rename.to),
+            )
+        })
+        .await
+    }
+
+    /// Review sec-a M2, first half. A renamed extension's reinstall from a
+    /// public row, over a receipt that is private only by the tier it recorded
+    /// (neither the compiled set nor the live authority holds its registry
+    /// id), installs as it does on main, and the receipt stays private with
+    /// its institutions: the recorded tier raises, and refuses nothing.
+    #[tokio::test]
+    async fn a_renamed_reinstall_over_a_recorded_private_tier_installs_and_stays_private() {
+        let rename = rename_with_previous_ids();
+        let earlier = format!("example-recorded-private-{}", uuid::Uuid::new_v4().simple());
+        let public = format!("example-public-{}", uuid::Uuid::new_v4().simple());
+        assert!(!crate::privacy::extensions::is_registry_private(&earlier));
+        assert!(!crate::privacy::extensions::is_registry_private(&public));
+        let institutions = Some(vec!["example-institution".to_owned()]);
+        let previous = crate::privacy::provenance::ExtensionProvenance {
+            registry_id: earlier,
+            private: true,
+            institutions: institutions.clone(),
+            ..Default::default()
+        };
+        let (result, receipt) =
+            provenance_over(rename, previous, &public, RecordedFacts::default()).await;
+        if let Err(error) = result {
+            panic!("the recorded tier refused a reinstall main installs: {error}");
+        }
+        let receipt = receipt.expect("the reinstall wrote a receipt");
+        assert_eq!(receipt.registry_id, public);
+        assert!(
+            receipt.private,
+            "the reinstall lowered the recorded tier: {receipt:?}"
+        );
+        assert_eq!(receipt.institutions, institutions);
+    }
+
+    /// Review sec-a M2, second half. Over a receipt whose registry id the
+    /// compiled set holds private, a renamed extension's reinstall from a
+    /// registry id neither the compiled set nor the live authority holds is
+    /// refused, as main refuses it, even when the row this install read was
+    /// private. A row can be private while the id the install names is not
+    /// held: a retired id resolves to its current id's row, and the catalog
+    /// load raises the current id. The facts are set here directly, because
+    /// that route would list a real id as private in this binary's one live
+    /// authority, which only ever raises.
+    #[tokio::test]
+    async fn a_renamed_reinstall_that_would_lower_a_compiled_private_receipt_is_refused() {
+        let rename = rename_with_previous_ids();
+        let compiled = crate::privacy::private_extension_ids()
+            .next()
+            .expect("the compiled set holds a private id");
+        let incoming = format!(
+            "example-uncompiled-private-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        assert!(crate::privacy::extensions::is_registry_private(compiled));
+        assert!(!crate::privacy::extensions::is_registry_private(&incoming));
+        let previous = crate::privacy::provenance::ExtensionProvenance {
+            registry_id: compiled.to_owned(),
+            ..Default::default()
+        };
+        let recorded = RecordedFacts {
+            private: true,
+            institutions: Some(vec!["example-institution".to_owned()]),
+        };
+        let (result, receipt) = provenance_over(rename, previous, &incoming, recorded).await;
+        let error = match result {
+            Ok(()) => panic!("a reinstall main refuses was installed"),
+            Err(error) => error,
+        };
+        assert_eq!(error.to_string(), LOWERING_REFUSAL);
+        let receipt = receipt.expect("the earlier receipt is still there");
+        assert_eq!(receipt.registry_id, compiled, "{receipt:?}");
+    }
+
+    /// Review sec-a r1, M1. The registry-id check behind the lowering refusal
+    /// reads the compiled set and the live authority, as main's does, and no
+    /// receipt. Over a private receipt whose registry id the compiled set
+    /// holds, stored at the rename's current id, a renamed reinstall that
+    /// names the current id, which neither the compiled set nor the live
+    /// authority holds, is refused as main refuses it. The receipt at the
+    /// incoming id's key is the one being replaced, and it does not waive the
+    /// refusal.
+    #[tokio::test]
+    async fn the_receipt_being_replaced_does_not_waive_the_lowering_refusal() {
+        let rename = rename_with_previous_ids();
+        let compiled = crate::privacy::private_extension_ids()
+            .next()
+            .expect("the compiled set holds a private id");
+        let incoming = rename.to.clone();
+        assert!(crate::privacy::extensions::is_registry_private(compiled));
+        assert!(
+            !crate::privacy::extensions::is_registry_private(&incoming),
+            "this case needs a current id neither the compiled set nor the live authority holds"
+        );
+        let previous = crate::privacy::provenance::ExtensionProvenance {
+            registry_id: compiled.to_owned(),
+            private: true,
+            institutions: Some(vec!["example-institution".to_owned()]),
+            ..Default::default()
+        };
+        let (result, receipt) =
+            provenance_over(rename, previous, &incoming, RecordedFacts::default()).await;
+        let error = match result {
+            Ok(()) => panic!("the receipt being replaced waived a refusal main makes"),
+            Err(error) => error,
+        };
+        assert_eq!(error.to_string(), LOWERING_REFUSAL);
+        let receipt = receipt.expect("the earlier receipt is still there");
+        assert_eq!(receipt.registry_id, compiled, "{receipt:?}");
+        assert!(receipt.private, "{receipt:?}");
+    }
+
+    /// The reverse of the case above. A private receipt that names the
+    /// rename's current id, stored there, does not make the previous side of
+    /// the check private, because neither the compiled set nor the live
+    /// authority holds that id. A renamed reinstall from an invented public id
+    /// installs, as on main, and the receipt keeps the private tier and its
+    /// institutions.
+    #[tokio::test]
+    async fn a_private_receipt_at_the_previous_id_does_not_raise_the_lowering_refusal() {
+        let rename = rename_with_previous_ids();
+        let public = format!("example-public-{}", uuid::Uuid::new_v4().simple());
+        assert!(
+            !crate::privacy::extensions::is_registry_private(&rename.to),
+            "this case needs a current id neither the compiled set nor the live authority holds"
+        );
+        assert!(!crate::privacy::extensions::is_registry_private(&public));
+        let institutions = Some(vec!["example-institution".to_owned()]);
+        let previous = crate::privacy::provenance::ExtensionProvenance {
+            registry_id: rename.to.clone(),
+            private: true,
+            institutions: institutions.clone(),
+            ..Default::default()
+        };
+        let (result, receipt) =
+            provenance_over(rename, previous, &public, RecordedFacts::default()).await;
+        if let Err(error) = result {
+            panic!(
+                "a private receipt at the previous id refused a reinstall main installs: {error}"
+            );
+        }
+        let receipt = receipt.expect("the reinstall wrote a receipt");
+        assert_eq!(receipt.registry_id, public);
+        assert!(
+            receipt.private,
+            "the reinstall lowered the recorded tier: {receipt:?}"
+        );
+        assert_eq!(receipt.institutions, institutions);
     }
 }
