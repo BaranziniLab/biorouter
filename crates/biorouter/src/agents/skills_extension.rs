@@ -230,6 +230,9 @@ pub fn shipped_skills() -> impl Iterator<Item = &'static (&'static str, &'static
     BUILTIN_SKILLS.iter().chain(KNOWLEDGE_SKILLS.iter())
 }
 
+/// A shipped skill's name, its text, and the bundle folder it is seeded into.
+type ShippedPlacement = (&'static str, &'static str, Option<&'static str>);
+
 /// Every shipped skill with its text and the bundle folder it is seeded into:
 /// [`BUILTIN_SKILLS`] flat at the skills root, [`KNOWLEDGE_SKILLS`] in
 /// [`KNOWLEDGE_BUNDLE`]. The seeder, the in-memory fallback and the load-time
@@ -259,10 +262,7 @@ fn shipped_placements() -> impl Iterator<Item = (&'static str, &'static str, Opt
 /// spellings, `Example-Skill` is a folder of its own, which is why the caller
 /// is told whether the case matched. The root is resolved only for a folder
 /// whose name is a shipped one, so an ordinary skill costs no path resolution.
-fn shipped_at(
-    directory: &Path,
-    source_root: &Path,
-) -> Option<((&'static str, &'static str, Option<&'static str>), bool)> {
+fn shipped_at(directory: &Path, source_root: &Path) -> Option<(ShippedPlacement, bool)> {
     let relative: Vec<&std::ffi::OsStr> =
         directory.strip_prefix(source_root).ok()?.iter().collect();
     let place = |name: &'static str, bundle: Option<&'static str>| -> Vec<&'static str> {
