@@ -6486,23 +6486,50 @@ mod brief1_declared_credentials_tests {
         assert!(!fake.guard().is_denied(&fake.project.join("config.json")));
     }
 
-    /// No harness code names a tool a declaration names: the guard's source carries none of
-    /// the names its declared rows moved out of it. The names are assembled here so this
-    /// file does not carry them either.
-    #[test]
-    fn no_declared_vendor_name_appears_in_the_guard_source() {
-        let banned: Vec<String> = [["zot", "ero-mcp"], ["mcp", "-serve"], [".mo", "dal"]]
-            .iter()
-            .map(|parts| parts.concat())
-            .collect();
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = vec![src.join("secret_guard.rs")];
-        for entry in fs::read_dir(src.join("secret_guard")).unwrap() {
+    /// The names no Rust file of the guard may carry, read from data beside the moved entries'
+    /// cases so this file names none of them.
+    static NAMES_KEPT_OUT_OF_SOURCE: &str =
+        include_str!("secret_guard/declared/names_kept_out_of_source.json");
+
+    /// Every `.rs` file below `dir`, at any depth.
+    fn rust_files_below(dir: &Path, files: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().is_some_and(|e| e == "rs") {
+            if path.is_dir() {
+                rust_files_below(&path, files);
+            } else if path.extension().is_some_and(|e| e == "rs") {
                 files.push(path);
             }
         }
+    }
+
+    /// No code or test of the guard names a tool or vendor: neither the names its declared
+    /// rows moved out of it nor the command line tools whose stores and token commands the
+    /// reshape dropped (SCOPE 3.8, D16 and D17). Specifics are data, and the tests use invented
+    /// tools. Every `.rs` file of the guard is read, `declared/` included.
+    #[test]
+    fn no_vendor_name_appears_in_the_guard_source() {
+        let data: serde_json::Value = serde_json::from_str(NAMES_KEPT_OUT_OF_SOURCE)
+            .expect("names_kept_out_of_source.json parses");
+        let banned: Vec<String> = data["names"]
+            .as_array()
+            .expect("names is a list")
+            .iter()
+            .map(|name| name.as_str().expect("each name is a string").to_lowercase())
+            .collect();
+        assert!(
+            banned.len() > 3,
+            "the list must hold the moved entries and the dropped tools"
+        );
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.join("secret_guard.rs")];
+        rust_files_below(&src.join("secret_guard"), &mut files);
+        assert!(
+            files
+                .iter()
+                .any(|f| f.ends_with("declared/moved_entries_tests.rs")),
+            "the walk must reach declared/"
+        );
         let mut found = Vec::new();
         for file in &files {
             let text = fs::read_to_string(file).unwrap().to_lowercase();
