@@ -157,6 +157,8 @@ export async function fetchRegistryWithLastGood(options: {
   fetchImpl?: typeof fetch;
   now?: () => Date;
   onWriteError?: (err: Error) => void;
+  /** The caller's own stop (the extension updater's, at quit), beside the timeout. */
+  signal?: AbortSignal;
 }): Promise<RegistryFetchResult> {
   const {
     url,
@@ -165,10 +167,14 @@ export async function fetchRegistryWithLastGood(options: {
     fetchImpl = fetch,
     now = () => new Date(),
     onWriteError,
+    signal,
   } = options;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort(signal?.reason);
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const response = await fetchImpl(url, {
       headers: { 'User-Agent': 'Biorouter', Accept: 'application/json' },
@@ -179,11 +185,15 @@ export async function fetchRegistryWithLastGood(options: {
     // Validate BEFORE caching: a proxy's login page is a 200 with a body, and
     // caching it would poison every subsequent offline launch.
     if (!isRegistryDocument(json)) throw new Error('Response was not a marketplace catalog');
+    // A stopped caller writes nothing, the cache included.
+    signal?.throwIfAborted();
     const fetchedAt = now().toISOString();
     const writeError = await writeLastGoodRegistry(cachePath, json, fetchedAt);
     if (writeError) onWriteError?.(writeError);
     return { registry: json, fetchedAt, stale: false };
   } catch (err) {
+    // The caller stopped and will not read the answer.
+    if (signal?.aborted) return { error: (err as Error).message };
     const cached = await readLastGoodRegistry(cachePath);
     if (cached) {
       return { registry: cached.registry, fetchedAt: cached.fetchedAt, stale: true };
@@ -191,5 +201,6 @@ export async function fetchRegistryWithLastGood(options: {
     return { error: (err as Error).message };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
