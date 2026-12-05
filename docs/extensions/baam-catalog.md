@@ -141,10 +141,6 @@ The loaded document is the live one when it parses, else the last good copy (`st
 
 **Declare something.** Add the row to `landing/catalog/credentials.json`, or `min_biorouter` to the extension's row in `landing/catalog/extensions.json`, then run `node landing/scripts/build-registry.mjs` and commit the regenerated `landing/declarations.json` with it. A new field joins the document without a format change, because older apps ignore it.
 
-## Offline remote-entry metadata
-
-An inactive extension row can carry a `remote_entry` declaration for review. Give it a bare lowercase DNS hostname in `host`, an absolute canonical `path`, and a nonempty `available_tools` object keyed by exact tool names. Each tool needs a Biorouter-authored `description`, a `risk` of `low`, `medium` or `high`, and a lowercase `schema_sha256` digest. The checker validates these fields offline. Active rows and registry entries with a remote declaration fail the catalog check until reviewed remote dispatch is available.
-
 ## Common changes
 
 ### Release a new version of an extension

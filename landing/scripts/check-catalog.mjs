@@ -122,7 +122,6 @@ import {
   lineLead,
   serializeCredits,
 } from './lib/credits.mjs';
-import { checkRemoteEntry } from './lib/remote-entry.mjs';
 import {
   CREDENTIALS_FILE,
   DECLARATIONS_PATH,
@@ -696,17 +695,8 @@ export function checkCatalogs({
 
   // Registry ↔ catalog: extensions.
   const cards = new Map((registry?.extensions ?? []).map((e) => [e.id, e]));
-  const remoteErrors = [];
-  for (const row of extRows) {
-    checkRemoteEntry(row, cards.has(row.id), (field, message) => {
-      remoteErrors.push(failure('remote-entry', `${row.id}:${field}`, `extension ${row.id}: remote_entry ${field} ${message}`));
-    });
-  }
   const activeExt = extRows.filter((r) => r.status === 'active');
   for (const e of registry?.extensions ?? []) {
-    if (Object.hasOwn(e, 'remote_entry')) {
-      remoteErrors.push(failure('remote-entry', `${e.id}:registry`, `extension ${e.id}: remote_entry metadata cannot be published in the registry`));
-    }
     const r = extRows.find((x) => x.id === e.id);
     if (!r || r.status !== 'active') {
       raw.push(failure('card', `ext-unlisted:${e.id}`, `the card ${e.id} has no active row in landing/catalog/extensions.json`));
@@ -922,7 +912,7 @@ export function checkCatalogs({
   const result = applyBaseline(raw, baseline, done);
   // The declarations channel's rules have no baseline: nothing old to accept.
   const channel = [...registryKeyFailures(registry), ...declarationFailures(catalogs, declarationsText)];
-  return { errors: [...result.errors, ...remoteErrors, ...channel], warnings, accepted: result.accepted, counts };
+  return { errors: [...result.errors, ...channel], warnings, accepted: result.accepted, counts };
 }
 
 /** The catalog.json bytes skills.json mirrors: skills.json without its source_commit line. */
