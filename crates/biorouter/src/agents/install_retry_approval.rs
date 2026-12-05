@@ -20,10 +20,13 @@
 //!    is the one place that checks a managed ask, an always-confirm rule, a
 //!    security finding, a delegated or subagent chat and the tool's grade, and
 //!    the one place that admits a call ([`InstallRetryApprovals::admit`]).
-//!    Nothing is stored: the admission names its tool request, and the loop
-//!    carries it on that request's own dispatch ([`InstallRetryAdmission::carry`]).
-//!    It ends when that dispatch is refused before its handler, or when its
-//!    result returns or is dropped, so a normally finished turn leaves none.
+//!    Nothing is stored: the loop carries the admission on the admitted
+//!    request's own dispatch ([`InstallRetryAdmission::carry`]), as a
+//!    task-local around that dispatch's result. The scope is the whole
+//!    binding: the admission records its tool request's id for the log only,
+//!    and nothing compares it. It ends when that dispatch is refused before
+//!    its handler, or when its result returns or is dropped, so a normally
+//!    finished turn leaves none.
 //!    The extension spends it once, first ([`InstallRetryAdmission::take`]),
 //!    and honours the grant only with it, on a live turn, for the same call in
 //!    the same chat incarnation. A call that reaches the extension any other
@@ -289,13 +292,16 @@ tokio::task_local! {
 
 /// One call the agent's tool loop let past its ordinary card under a grant:
 /// one attempt, by one tool request. It is never stored. It lives in the
-/// dispatch of the request it names and ends with it, so nothing another door
-/// or another request runs can spend it.
+/// dispatch of that request ([`Self::carry`]) and ends with it, so nothing
+/// another door or another request runs can spend it.
 #[derive(Debug)]
 pub(super) struct InstallRetryAdmission {
     session: SessionKey,
     call: InstallRetryCall,
-    /// The tool request whose dispatch carries it.
+    /// The tool request whose dispatch carries it, for the log only. Nothing
+    /// compares it when the admission is spent: what ties the admission to
+    /// that dispatch is the task-local scope [`Self::carry`] puts around the
+    /// dispatch's result, which no other request's future runs inside.
     request_id: String,
     turn: CancellationToken,
     spent: AtomicBool,
