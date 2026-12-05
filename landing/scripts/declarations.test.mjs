@@ -199,6 +199,32 @@ test('the credentials source is strict where the app reader is tolerant', () => 
   assert.deepEqual([...CREDENTIAL_ROW_KEYS], ['id', 'used_by', 'stores', 'token_commands']);
 });
 
+test('a credentials row may carry id_is_ordinary_word: true, a source mark the build never copies', () => {
+  // The harness decoupling census (scripts/check-harness-decoupling.mjs) reads
+  // the mark: the row's id is an ordinary English word the harness also uses.
+  const sources = exampleSources();
+  const ids = new Set(['example-zeta', 'example-notes', 'example-retired-skill']);
+  const mark = (value) => ({ ...sources.credentials, rows: [{ ...sources.credentials.rows[0], id_is_ordinary_word: value }, sources.credentials.rows[1]] });
+  assert.deepEqual(credentialsSourceFailures(mark(true), ids), []);
+  // Only `true`: any other value is refused rather than read as no mark.
+  for (const value of [false, 'true', 1, null, []]) {
+    assert.deepEqual(
+      credentialsSourceFailures(mark(value), ids).map((f) => f.subject),
+      ['ordinary-word:example-tool-b'],
+      JSON.stringify(value)
+    );
+  }
+  // The mark stays in the source: the build writes the same document with or
+  // without it, and the app's floors ignore it as an unknown field.
+  const built = buildDeclarations({ ...sources, credentials: mark(true) });
+  assert.equal(serializeDeclarations(built), serializeDeclarations(buildDeclarations(sources)));
+  assert.ok(!serializeDeclarations(built).includes('id_is_ordinary_word'));
+  assert.equal(credentialRowRefusal(mark(true).rows[0]), null);
+  // A misspelt mark is still an unknown key.
+  const typo = { ...sources.credentials, rows: [{ ...sources.credentials.rows[0], id_is_ordinary_words: true }] };
+  assert.deepEqual(credentialsSourceFailures(typo, ids).map((f) => f.subject), ['row-key:example-tool-b:id_is_ordinary_words']);
+});
+
 test('declarations.json is deterministic and current', () => {
   const sources = {
     extensions: readJson('catalog/extensions.json'),
