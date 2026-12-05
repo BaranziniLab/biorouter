@@ -3934,39 +3934,74 @@ mod tests {
 
     /// Every skill Biorouter ships says where it came from (the owner's rule of
     /// 2026-11-27, step 6 of the provenance plan), in the words the BAAM page
-    /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes
-    /// exactly these two lines for an in-house and an ideas-derived record.
+    /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes one
+    /// form per origin, and this checks each skill's line against the form its
+    /// own origin calls for. Which skill has which origin is the skill file's
+    /// data, so no skill is named here. An adapted skill also credits its
+    /// sources by name in its body, under a "Sources and credits" heading.
     #[test]
     fn every_shipped_skill_states_its_origin_credit_and_curator() {
-        use crate::agents::skill_credits::SkillCredit;
         use crate::marketplace_credits::CreditOrigin;
         const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
+        const MADE_STEM: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from ";
         const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
+        const CREDIT_LINE_MAX: usize = 120;
         let shipped = shipped_skills().copied().chain(std::iter::once((
             crate::knowledge::soul::SOUL_SKILL_DIR,
             crate::knowledge::soul::SOUL_SKILL_MD,
         )));
         let mut seen = 0;
         for (name, content) in shipped {
-            let (metadata, _) = SkillsClient::parse_frontmatter(content).unwrap();
-            let want = if name == "develop-biorouter-skill" {
-                SkillCredit {
-                    origin: Some(CreditOrigin::IdeasDerived),
-                    credit: Some(
-                        "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from \
-                         skill-creator (Anthropic)."
-                            .to_owned(),
-                    ),
-                    curated_by: Some(CURATED.to_owned()),
+            let (metadata, body) = SkillsClient::parse_frontmatter(content).unwrap();
+            let credit = metadata
+                .credit
+                .unwrap_or_else(|| panic!("{name}: no credit"));
+            assert_eq!(credit.curated_by.as_deref(), Some(CURATED), "{name}");
+            let line = credit
+                .credit
+                .unwrap_or_else(|| panic!("{name}: no credit line"));
+            assert!(line.chars().count() <= CREDIT_LINE_MAX, "{name}: {line}");
+            match credit.origin {
+                Some(CreditOrigin::InHouse) => assert_eq!(line, MADE, "{name}"),
+                Some(CreditOrigin::IdeasDerived) => assert!(
+                    line.starts_with(MADE_STEM) && line.ends_with('.'),
+                    "{name}: {line}"
+                ),
+                Some(CreditOrigin::Adapted) => {
+                    let rest = line
+                        .strip_prefix("Adapted from ")
+                        .unwrap_or_else(|| panic!("{name}: {line}"));
+                    let (source, rest) = rest
+                        .split_once(" by ")
+                        .unwrap_or_else(|| panic!("{name}: {line}"));
+                    let (holder, rest) = rest
+                        .split_once(" (")
+                        .unwrap_or_else(|| panic!("{name}: {line}"));
+                    let (licence, tail) = rest
+                        .split_once(')')
+                        .unwrap_or_else(|| panic!("{name}: {line}"));
+                    assert!(
+                        !source.is_empty() && !holder.is_empty() && !licence.is_empty(),
+                        "{name}: {line}"
+                    );
+                    let more = tail
+                        .strip_suffix('.')
+                        .unwrap_or_else(|| panic!("{name}: {line}"));
+                    assert!(
+                        more.is_empty()
+                            || more
+                                .strip_prefix(" and ")
+                                .and_then(|n| n.strip_suffix(" more"))
+                                .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0)),
+                        "{name}: {line}"
+                    );
+                    assert!(
+                        body.contains("\n## Sources and credits\n"),
+                        "{name}: an adapted skill credits its sources in its body"
+                    );
                 }
-            } else {
-                SkillCredit {
-                    origin: Some(CreditOrigin::InHouse),
-                    credit: Some(MADE.to_owned()),
-                    curated_by: Some(CURATED.to_owned()),
-                }
-            };
-            assert_eq!(metadata.credit, Some(want), "{name}");
+                other => panic!("{name}: a shipped skill has origin {other:?}"),
+            }
             seen += 1;
         }
         assert_eq!(seen, 13, "twelve built-in skills and update-soul");

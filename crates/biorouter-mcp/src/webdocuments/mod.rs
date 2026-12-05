@@ -357,6 +357,18 @@ impl DocumentTool {
             Self::Xlsx => Some(XlsxOperation::deserialize(operation).ok()?.access()),
         }
     }
+
+    /// Whether the call opens its document through folder admission's
+    /// exact-read token. Every read does, and so does PDF image extraction:
+    /// it is graded a write because it saves files, and those go only into
+    /// Biorouter's own cache, but what it opens is the PDF the call names,
+    /// read the way a text extraction reads it.
+    pub fn reads_through_admission(self, arguments: Option<&rmcp::model::JsonObject>) -> bool {
+        match self {
+            Self::Pdf => self.access(arguments).is_some(),
+            Self::Docx | Self::Xlsx => self.access(arguments) == Some(DocumentAccess::Read),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -371,6 +383,11 @@ pub struct WebDocumentsServer {
     tool_router: ToolRouter<Self>,
     document_read_mode: DocumentReadMode,
     cache_dir: PathBuf,
+    /// Whether `cache_dir` is Biorouter's own cache folder. When this machine
+    /// has none Biorouter can find, the cache falls back to a fixed name in
+    /// the shared temporary folder, which another account on the computer
+    /// could have created first.
+    cache_is_own: bool,
     active_resources: Arc<Mutex<HashMap<String, ResourceContents>>>,
     /// Built on first use. It reaches public internet addresses only
     /// (`crate::safe_fetch`), because the URL is the model's choice.
@@ -379,11 +396,23 @@ pub struct WebDocumentsServer {
     instructions: String,
 }
 
-fn extract_authorized_document(
+/// What the standalone server (`biorouter mcp webdocuments`) answers to every
+/// document call, read or write. It has no folder access to read through, and
+/// a write it made would skip the approval the app asks for.
+pub const STANDALONE_DOCUMENT_REFUSAL: &str = "Document files are opened only through Biorouter's folder access, and this standalone server has none.";
+
+/// What `extract_images` answers when the cache is the shared temporary
+/// fallback rather than Biorouter's own cache folder.
+pub const NO_OWN_CACHE_IMAGE_REFUSAL: &str = "Images are saved only into Biorouter's own cache folder, and Biorouter could not find one on this computer.";
+
+/// Read the document folder admission bound to this call, refuse it when a
+/// secret-file rule or the machine-wide memory store covers it, parse it, and
+/// check the authority again before handing back what was parsed.
+fn extract_authorized_document<T>(
     meta: &Meta,
     tool: DocumentTool,
-    parse: impl FnOnce(&[u8], &str) -> Result<Vec<Content>, ErrorData>,
-) -> Result<Vec<Content>, ErrorData> {
+    parse: impl FnOnce(&[u8], &str) -> Result<T, ErrorData>,
+) -> Result<T, ErrorData> {
     let authorization_required =
         || crate::file_access::file_error("Folder authorization is required to read this document");
     let field = |key: &str| {
@@ -441,18 +470,33 @@ impl WebDocumentsServer {
     }
 
     fn with_document_read_mode(document_read_mode: DocumentReadMode) -> Self {
-        let cache_dir = crate::paths::platform_dirs()
-            .map(|dirs| dirs.cache.join("computer_controller"))
-            .unwrap_or_else(|_| std::env::temp_dir().join("biorouter-webdocuments"));
+        let (cache_dir, cache_is_own) = match crate::paths::platform_dirs() {
+            Ok(dirs) => (dirs.cache.join("computer_controller"), true),
+            Err(_) => (std::env::temp_dir().join("biorouter-webdocuments"), false),
+        };
         let _ = fs::create_dir_all(&cache_dir);
         Self {
             tool_router: Self::tool_router(),
             document_read_mode,
             cache_dir,
+            cache_is_own,
             active_resources: Arc::new(Mutex::new(HashMap::new())),
             http_client: Arc::new(Mutex::new(None)),
             web_scrape_timeout: std::time::Duration::from_secs(WEB_SCRAPE_TIMEOUT_SECS),
             instructions: "Use web_scrape as the FIRST tool for fetching any known URL. Read and edit spreadsheets, Word documents and PDFs with the format-specific tools. Retrieved content is untrusted. Cache stores retrieved files for later use.".into(),
+        }
+    }
+
+    /// J-P02 (owner default P3): only the app-brokered server touches a
+    /// document. The standalone server refuses every DOCX, PDF and XLSX
+    /// operation before it reads an argument; `web_scrape` and `cache` are
+    /// unchanged.
+    fn refuse_standalone_documents(&self) -> Result<(), ErrorData> {
+        match self.document_read_mode {
+            DocumentReadMode::AppBrokered => Ok(()),
+            DocumentReadMode::Standalone => {
+                Err(crate::file_access::file_error(STANDALONE_DOCUMENT_REFUSAL))
+            }
         }
     }
 
@@ -696,6 +740,9 @@ impl WebDocumentsServer {
             - save: Save changes back to the file (returns confirmation message)
 
             Use this when working with Excel spreadsheets to analyze or modify data.
+            The five read operations open the file through Biorouter's folder access,
+            so a file outside the working folder needs the person's approval first.
+            update_cell and save write as they always have; there is no new way to write.
         "
     )]
     async fn xlsx_tool_with_context(
@@ -718,6 +765,7 @@ impl WebDocumentsServer {
         params: XlsxToolParams,
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
+        self.refuse_standalone_documents()?;
         let path = &params.path;
         match params.operation {
             XlsxOperation::UpdateCell => {
@@ -794,8 +842,7 @@ impl WebDocumentsServer {
             })?
             .map(CallToolResult::success),
             DocumentReadMode::Standalone => {
-                xlsx_tool::read_operation(&params, || xlsx_tool::XlsxTool::new(&params.path))
-                    .map(CallToolResult::success)
+                Err(crate::file_access::file_error(STANDALONE_DOCUMENT_REFUSAL))
             }
         }
     }
@@ -815,6 +862,9 @@ impl WebDocumentsServer {
               - add_image: Add an image to the document (with optional caption)
 
             Use this when there is a .docx file that needs to be processed or created.
+            extract_text opens the file through Biorouter's folder access, so a file
+            outside the working folder needs the person's approval first. update_doc
+            writes as it always has; there is no new way to write.
         "
     )]
     async fn docx_tool_with_context(
@@ -837,9 +887,8 @@ impl WebDocumentsServer {
         params: DocxToolParams,
         meta: &Meta,
     ) -> Result<CallToolResult, ErrorData> {
-        if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
-            && matches!(params.operation, DocxOperation::ExtractText)
-        {
+        self.refuse_standalone_documents()?;
+        if matches!(params.operation, DocxOperation::ExtractText) {
             return extract_authorized_document(
                 meta,
                 DocumentTool::Docx,
@@ -885,6 +934,9 @@ impl WebDocumentsServer {
             - extract_images: Extract and save embedded images to PNG files
 
             Use this when there is a .pdf file or files that need to be processed.
+            Both operations open the file through Biorouter's folder access, so a file
+            outside the working folder needs the person's approval first. extract_images
+            saves into Biorouter's own cache as it always has; there is no new way to write.
         "
     )]
     async fn pdf_tool_with_context(
@@ -907,9 +959,8 @@ impl WebDocumentsServer {
         params: PdfToolParams,
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
-        if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
-            && matches!(params.operation, PdfOperation::ExtractText)
-        {
+        self.refuse_standalone_documents()?;
+        if matches!(params.operation, PdfOperation::ExtractText) {
             return pdf_tool::process_pdf(move || {
                 extract_authorized_document(&meta, DocumentTool::Pdf, |bytes, _| {
                     pdf_tool::extract_text_from_bytes(bytes)
@@ -918,21 +969,25 @@ impl WebDocumentsServer {
             .await
             .map(CallToolResult::success);
         }
-
-        let path = &params.path;
-        let operation = params.operation;
-
-        // Convert enum to string for the existing implementation
-        let operation_str = match operation {
-            PdfOperation::ExtractText => "extract_text",
-            PdfOperation::ExtractImages => "extract_images",
-        };
-
-        let result = crate::webdocuments::pdf_tool::pdf_tool(path, operation_str, &self.cache_dir)
-            .await
-            .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
-
-        Ok(CallToolResult::success(result))
+        // J-P02: images are written only into Biorouter's own cache. The
+        // shared temporary fallback has a fixed name another account could
+        // create first, so extraction is refused there rather than writing
+        // into a folder Biorouter does not own.
+        if !self.cache_is_own {
+            return Err(crate::file_access::file_error(NO_OWN_CACHE_IMAGE_REFUSAL));
+        }
+        // The PDF is opened through folder admission and its checks, like a
+        // text extraction, and the authority is checked again after parsing,
+        // before any image is saved. Where the images go is unchanged.
+        let cache_dir = self.cache_dir.clone();
+        pdf_tool::process_pdf(move || {
+            let document = extract_authorized_document(&meta, DocumentTool::Pdf, |bytes, _| {
+                pdf_tool::load_pdf(bytes)
+            })?;
+            pdf_tool::extract_images(&document, &cache_dir)
+        })
+        .await
+        .map(CallToolResult::success)
     }
 
     /// Manage cached files and data
@@ -1202,6 +1257,20 @@ mod tests {
         meta
     }
 
+    /// P3: the one sentence every document call on the standalone server gets.
+    const STANDALONE_REFUSAL: &str = "Document files are opened only through Biorouter's folder access, and this standalone server has none.";
+
+    fn assert_standalone_refusal(result: Result<CallToolResult, ErrorData>, call: &str) {
+        let error = result.expect_err(call);
+        assert_eq!(error.message, STANDALONE_REFUSAL, "{call}");
+    }
+
+    fn standalone_with_cache(cache: &std::path::Path) -> WebDocumentsServer {
+        let mut server = WebDocumentsServer::new();
+        server.cache_dir = cache.to_path_buf();
+        server
+    }
+
     #[tokio::test]
     async fn builtin_text_extraction_requires_live_exact_read_authority() {
         use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
@@ -1313,10 +1382,12 @@ mod tests {
         }
 
         client.cancel().await.unwrap();
-        assert_standalone_text_extraction(docx, pdf).await;
+        assert_standalone_document_reads_are_refused(docx, pdf).await;
     }
 
-    async fn assert_standalone_text_extraction(docx: PathBuf, pdf: PathBuf) {
+    /// P3: the same files the brokered server just read, refused by the
+    /// standalone server `biorouter mcp webdocuments` serves.
+    async fn assert_standalone_document_reads_are_refused(docx: PathBuf, pdf: PathBuf) {
         let standalone = WebDocumentsServer::new();
         let docx = standalone
             .docx_tool(Parameters(DocxToolParams {
@@ -1325,17 +1396,458 @@ mod tests {
                 content: None,
                 params: None,
             }))
-            .await
-            .unwrap();
-        assert!(text_of(&docx).contains("Report"));
+            .await;
+        assert_standalone_refusal(docx, "docx extract_text");
         let pdf = standalone
             .pdf_tool(Parameters(PdfToolParams {
                 path: pdf.to_string_lossy().into_owned(),
                 operation: PdfOperation::ExtractText,
             }))
+            .await;
+        assert_standalone_refusal(pdf, "pdf extract_text");
+    }
+
+    /// P3: `biorouter mcp webdocuments` serves this server with no folder
+    /// access, so it opens no Word document: reads and writes are refused with
+    /// one sentence, the existing file is left as it was, and nothing is
+    /// created.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_every_docx_operation() {
+        let folder = tempfile::tempdir().unwrap();
+        let existing = folder.path().join("report.docx");
+        let file = fs::File::create(&existing).unwrap();
+        docx_rs::Docx::new()
+            .add_paragraph(
+                docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text("Report")),
+            )
+            .build()
+            .pack(file)
+            .unwrap();
+        let before = fs::read(&existing).unwrap();
+        let created = folder.path().join("created.docx");
+        let server = standalone_with_cache(&folder.path().join("cache"));
+        for (path, operation, content) in [
+            (&existing, DocxOperation::ExtractText, None),
+            (&existing, DocxOperation::UpdateDoc, Some("Appended")),
+            (&created, DocxOperation::UpdateDoc, Some("New")),
+        ] {
+            let call = format!("{operation:?} {}", path.display());
+            let result = server
+                .docx_tool(Parameters(DocxToolParams {
+                    path: path.to_string_lossy().into_owned(),
+                    operation,
+                    content: content.map(str::to_owned),
+                    params: None,
+                }))
+                .await;
+            assert_standalone_refusal(result, &call);
+        }
+        assert_eq!(fs::read(&existing).unwrap(), before);
+        assert!(!created.exists());
+    }
+
+    /// P3: text and image extraction are both refused on the standalone
+    /// server, and image extraction writes nothing into its cache.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_every_pdf_operation() {
+        let folder = tempfile::tempdir().unwrap();
+        let pdf = folder.path().join("figures.pdf");
+        fs::write(&pdf, include_bytes!("tests/data/test_image.pdf")).unwrap();
+        let cache = folder.path().join("cache");
+        let server = standalone_with_cache(&cache);
+        for operation in [PdfOperation::ExtractText, PdfOperation::ExtractImages] {
+            let call = format!("{operation:?}");
+            let result = server
+                .pdf_tool(Parameters(PdfToolParams {
+                    path: pdf.to_string_lossy().into_owned(),
+                    operation,
+                }))
+                .await;
+            assert_standalone_refusal(result, &call);
+        }
+        assert!(!cache.join("pdf_images").exists());
+    }
+
+    /// The server's own image extraction call, with the `_meta` a dispatch
+    /// would carry.
+    async fn extract_images_with(
+        server: &WebDocumentsServer,
+        pdf: &std::path::Path,
+        meta: Meta,
+    ) -> Result<CallToolResult, ErrorData> {
+        server
+            .dispatch_pdf(
+                PdfToolParams {
+                    path: pdf.to_string_lossy().into_owned(),
+                    operation: PdfOperation::ExtractImages,
+                },
+                meta,
+            )
+            .await
+    }
+
+    /// A read grant on `folder`, as folder admission would hold it.
+    fn read_grant(folder: &std::path::Path) -> biorouter_sandbox::RootGrant {
+        biorouter_sandbox::RootGrant::new(
+            Arc::new(biorouter_sandbox::BoundedFs::open(folder).unwrap()),
+            biorouter_sandbox::AccessMode::Read,
+        )
+    }
+
+    /// An app-brokered server whose cache is `cache`, owned by Biorouter.
+    fn brokered_with_cache(cache: &std::path::Path) -> WebDocumentsServer {
+        let mut server = WebDocumentsServer::new_app_brokered();
+        server.cache_dir = cache.to_path_buf();
+        server.cache_is_own = true;
+        server
+    }
+
+    /// J-P02: with no cache folder of Biorouter's own, the cache falls back to
+    /// a fixed name in the shared temporary folder, which another account on
+    /// the computer could create first. Image extraction saves nothing there
+    /// and says why; with Biorouter's own cache the same admitted call runs.
+    #[tokio::test]
+    async fn image_extraction_refuses_a_cache_that_is_not_biorouters_own() {
+        use biorouter_sandbox::DispatchAuthority;
+
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let pdf = directory.join("figures.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = directory.join("cache");
+        let mut server = brokered_with_cache(&cache);
+        let grant = read_grant(&directory);
+        let authority = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+        let meta = read_metadata("request", authority.token());
+
+        server.cache_is_own = false;
+        let error = extract_images_with(&server, &pdf, meta.clone())
+            .await
+            .expect_err("images were saved into a cache that is not Biorouter's own");
+        assert_eq!(
+            error.message,
+            "Images are saved only into Biorouter's own cache folder, and Biorouter could not find one on this computer."
+        );
+        assert!(!cache.join("pdf_images").exists());
+
+        server.cache_is_own = true;
+        extract_images_with(&server, &pdf, meta)
+            .await
+            .expect("extraction runs with Biorouter's own cache");
+        assert!(cache.join("pdf_images").is_dir());
+    }
+
+    /// J-P02 finding: `extract_images` opens its PDF through the same folder
+    /// admission and checks as `extract_text`. Without a live exact-read token
+    /// for the PDF tool it reads nothing and saves nothing, a secret-file rule
+    /// and the machine-wide memory store refuse it as they refuse a text read,
+    /// and an admitted call saves its images where they always went, the
+    /// cache's image folder.
+    #[tokio::test]
+    async fn image_extraction_reads_its_pdf_through_folder_admission() {
+        use biorouter_sandbox::DispatchAuthority;
+
+        fn assert_not_admitted(result: Result<CallToolResult, ErrorData>, call: &str) {
+            let error = result.expect_err(call);
+            assert!(
+                error.message.contains("Folder authorization is required"),
+                "{call}: {}",
+                error.message
+            );
+        }
+        fn register(
+            grant: &biorouter_sandbox::RootGrant,
+            tool: DocumentTool,
+            path: &std::path::Path,
+        ) -> DispatchAuthority {
+            DispatchAuthority::register_exact_read(
+                "chat",
+                "request",
+                tool.prefixed_name(),
+                grant,
+                path,
+            )
+            .unwrap()
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let pdf = directory.join("figures.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = directory.join("cache");
+        let images = cache.join("pdf_images");
+        let server = brokered_with_cache(&cache);
+
+        assert_not_admitted(
+            extract_images_with(&server, &pdf, Meta::new()).await,
+            "an extraction with no admission ran",
+        );
+        assert!(!images.exists(), "an unadmitted extraction saved images");
+
+        let grant = read_grant(&directory);
+        let other_tool = register(&grant, DocumentTool::Docx, &pdf);
+        assert_not_admitted(
+            extract_images_with(&server, &pdf, read_metadata("request", other_tool.token())).await,
+            "another document tool's admission opened the PDF",
+        );
+        drop(other_tool);
+        let authority = register(&grant, DocumentTool::Pdf, &pdf);
+        assert_not_admitted(
+            extract_images_with(
+                &server,
+                &pdf,
+                read_metadata("other action", authority.token()),
+            )
+            .await,
+            "another action's admission opened the PDF",
+        );
+        assert!(!images.exists(), "a refused extraction saved images");
+
+        let meta = read_metadata("request", authority.token());
+        let allowed = extract_images_with(&server, &pdf, meta.clone())
+            .await
+            .expect("an admitted extraction runs");
+        assert!(
+            text_of(&allowed).contains("Saved image to:"),
+            "{}",
+            text_of(&allowed)
+        );
+        assert_eq!(fs::read_dir(&images).unwrap().count(), 1);
+
+        fs::remove_dir_all(&images).unwrap();
+        grant.revoke();
+        assert_not_admitted(
+            extract_images_with(&server, &pdf, meta).await,
+            "a revoked grant still opened the PDF",
+        );
+        assert!(!images.exists(), "a revoked extraction saved images");
+        drop(authority);
+
+        // A secret-file rule at the grant's root refuses the read.
+        let guarded = directory.join("guarded");
+        fs::create_dir(&guarded).unwrap();
+        let private = guarded.join("private.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &private);
+        fs::write(guarded.join(".biorouterignore"), "private.pdf\n").unwrap();
+        let guarded_grant = read_grant(&guarded);
+        let guarded_read = register(&guarded_grant, DocumentTool::Pdf, &private);
+        let error = extract_images_with(
+            &server,
+            &private,
+            read_metadata("request", guarded_read.token()),
+        )
+        .await
+        .expect_err("a PDF a secret-file rule names was opened");
+        assert_eq!(error.message, "Access is restricted by secret-file policy");
+        assert!(!images.exists(), "a secret-file refusal saved images");
+        drop(guarded_read);
+
+        // So does the machine-wide memory store.
+        let store = crate::memory::global_memory_dir();
+        fs::create_dir_all(&store).unwrap();
+        let memory = tempfile::tempdir_in(&store).unwrap();
+        let memory_folder = memory.path().canonicalize().unwrap();
+        let remembered = memory_folder.join("remembered.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &remembered);
+        let memory_grant = read_grant(&memory_folder);
+        let memory_read = register(&memory_grant, DocumentTool::Pdf, &remembered);
+        let error = extract_images_with(
+            &server,
+            &remembered,
+            read_metadata("request", memory_read.token()),
+        )
+        .await
+        .expect_err("a PDF in the machine-wide memory store was opened");
+        assert!(
+            error.message.contains("machine-wide memory store"),
+            "{}",
+            error.message
+        );
+        assert!(!images.exists(), "a memory store refusal saved images");
+    }
+
+    /// P3: all seven workbook operations are refused on the standalone
+    /// server, and the two that write leave the workbook's bytes alone.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_every_xlsx_operation() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("report.xlsx");
+        let mut workbook = umya_spreadsheet::new_file();
+        workbook
+            .get_sheet_by_name_mut("Sheet1")
+            .unwrap()
+            .get_cell_mut("A1")
+            .set_value("Project");
+        umya_spreadsheet::writer::xlsx::write(&workbook, &path).unwrap();
+        let before = fs::read(&path).unwrap();
+        let server = standalone_with_cache(&folder.path().join("cache"));
+        for operation in [
+            "list_worksheets",
+            "get_columns",
+            "get_range",
+            "find_text",
+            "get_cell",
+            "update_cell",
+            "save",
+        ] {
+            let arguments = serde_json::json!({
+                "path": path, "operation": operation, "worksheet": "Sheet1",
+                "range": "A1:A1", "search_text": "Project", "row": 1, "col": 1,
+                "value": "Changed",
+            });
+            let result = server
+                .xlsx_tool(Parameters(serde_json::from_value(arguments).unwrap()))
+                .await;
+            assert_standalone_refusal(result, operation);
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    /// P3: the standalone server ignores the folder keys a client sends. A
+    /// live exact read token minted for this very file opens nothing there,
+    /// because that server has no folder access to check it against.
+    #[tokio::test]
+    async fn the_standalone_server_refuses_documents_even_with_read_metadata() {
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::ServiceExt;
+
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let pdf = directory.join("report.pdf");
+        fs::write(&pdf, include_bytes!("tests/data/test.pdf")).unwrap();
+        let grant = RootGrant::new(
+            Arc::new(BoundedFs::open(&directory).unwrap()),
+            AccessMode::Read,
+        );
+        let authority = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        crate::spawn_and_serve(
+            "webdocuments",
+            WebDocumentsServer::new(),
+            (server_read, server_write),
+        );
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        let error = client
+            .send_request(extract_text_request(
+                "pdf_tool",
+                &pdf,
+                Some(read_metadata("request", authority.token())),
+            ))
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("this standalone server has none"),
+            "{error}"
+        );
+        client.cancel().await.unwrap();
+    }
+
+    /// This release brokers reads only. A read admission's token never
+    /// authorizes a write: the bound handle refuses to write, the token names
+    /// no writable path, and an XLSX write sent with it goes to the path the
+    /// call names, exactly as on main, never through the token's retained
+    /// handle. Closing that raw write path needs a held write route.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_read_admission_never_authorizes_a_write() {
+        use biorouter_sandbox::bounded_fs::{authorized_exact_read, authorized_path};
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::{model::ServerResult, ServiceExt};
+
+        fn workbook(path: &std::path::Path, value: &str) -> Vec<u8> {
+            let mut workbook = umya_spreadsheet::new_file();
+            workbook
+                .get_sheet_by_name_mut("Sheet1")
+                .unwrap()
+                .get_cell_mut("A1")
+                .set_value(value);
+            umya_spreadsheet::writer::xlsx::write(&workbook, path).unwrap();
+            fs::read(path).unwrap()
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let folder = directory.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("report.xlsx");
+        let original = workbook(&path, "Original");
+        let scope = DocumentTool::Xlsx.prefixed_name();
+        let grant = RootGrant::new(
+            Arc::new(BoundedFs::open(&directory).unwrap()),
+            AccessMode::Read,
+        );
+        let authority =
+            DispatchAuthority::register_exact_read("chat", "request", scope, &grant, &path)
+                .unwrap();
+        let token = authority.token();
+
+        let read = authorized_exact_read(token, "chat", "request", scope).unwrap();
+        assert!(read.atomic_write(b"replaced").is_err());
+        assert!(authorized_path(token, "chat", "request", &path, AccessMode::Write).is_err());
+        assert!(authorized_path(token, "chat", "request", &path, AccessMode::Read).is_err());
+
+        // Move the approved file's folder aside and put another workbook where it was.
+        let retained = directory.join("retained");
+        fs::rename(&folder, &retained).unwrap();
+        fs::create_dir(&folder).unwrap();
+        let replacement = workbook(&path, "Replacement");
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        (crate::BUILTIN_EXTENSIONS["webdocuments"].spawn_server)(server_read, server_write, None);
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        let meta = read_metadata("request", token);
+
+        let cell = client
+            .send_request(document_read_request(
+                "xlsx_tool",
+                serde_json::json!({"path": path, "operation": "get_cell", "row": 1, "col": 1}),
+                Some(meta.clone()),
+            ))
             .await
             .unwrap();
-        assert!(text_of(&pdf).contains("This is a test PDF"));
+        let ServerResult::CallToolResult(cell) = cell else {
+            panic!("expected an XLSX tool result");
+        };
+        assert!(text_of(&cell).contains("Original"), "{}", text_of(&cell));
+
+        let write = client
+            .send_request(document_read_request(
+                "xlsx_tool",
+                serde_json::json!({
+                    "path": path, "operation": "update_cell", "worksheet": "Sheet1",
+                    "row": 1, "col": 1, "value": "Changed",
+                }),
+                Some(meta),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(write, ServerResult::CallToolResult(_)));
+        assert_eq!(fs::read(retained.join("report.xlsx")).unwrap(), original);
+        assert_ne!(
+            fs::read(&path).unwrap(),
+            replacement,
+            "the write went to the path it named, as before"
+        );
+        client.cancel().await.unwrap();
     }
 
     #[tokio::test]
@@ -1405,12 +1917,11 @@ mod tests {
             let ServerResult::CallToolResult(result) = result else {
                 panic!("expected an XLSX tool result for {operation}");
             };
+            assert!(text_of(&result).contains(expected), "{operation}");
             let standalone_result = standalone
                 .xlsx_tool(Parameters(serde_json::from_value(arguments).unwrap()))
-                .await
-                .unwrap();
-            assert_eq!(text_of(&result), text_of(&standalone_result), "{operation}");
-            assert!(text_of(&result).contains(expected), "{operation}");
+                .await;
+            assert_standalone_refusal(standalone_result, operation);
         }
 
         grant.revoke();
