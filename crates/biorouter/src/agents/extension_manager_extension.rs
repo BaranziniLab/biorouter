@@ -8117,12 +8117,26 @@ mod install_retry_wiring_tests {
         Once,
         /// "Allow for this session", through the agent's own door.
         ForThisSession,
+        /// "Deny", through the proof gate.
+        Deny,
     }
 
     /// Wait for the install card an attempt parks in `session_id`, and answer
     /// it as the person would.
     async fn answer_card(daemon: &Daemon, session_id: &str, answer: Answer) -> Card {
+        answer_card_after(daemon, session_id, answer, || {}).await
+    }
+
+    /// [`answer_card`], running `between` once the card is parked and before
+    /// the person answers it: something that changes while the card waits.
+    async fn answer_card_after(
+        daemon: &Daemon,
+        session_id: &str,
+        answer: Answer,
+        between: impl FnOnce(),
+    ) -> Card {
         let card = parked_card(session_id).await;
+        between();
         let proven = DecisionAuthority::for_test_proven();
         match answer {
             Answer::Once => assert_eq!(
@@ -8131,6 +8145,17 @@ mod install_retry_wiring_tests {
                     &card.id,
                     UserActionOutcome::Approved {
                         permission: crate::permission::Permission::AllowOnce,
+                    },
+                    proven,
+                ),
+                ResolveOutcome::Delivered
+            ),
+            Answer::Deny => assert_eq!(
+                PendingUserActions::global().resolve_in_session(
+                    session_id,
+                    &card.id,
+                    UserActionOutcome::Denied {
+                        permission: crate::permission::Permission::DenyOnce,
                     },
                     proven,
                 ),
@@ -8793,6 +8818,61 @@ mod install_retry_wiring_tests {
             card.expect("a new attempt asks").assert_ordinary();
             assert!(failure(result).contains(BUILD_FAILED));
         }
+
+        /// Pin the row's archive, with no grant: the first install asks on
+        /// the ordinary card, reads the archive and fails its build.
+        async fn pin(&self) {
+            self.bundles.fail_builds(1);
+            let (card, result) = self.call(Some(Answer::Once)).await;
+            card.expect("the first install asks").assert_ordinary();
+            assert!(failure(result).contains(BUILD_FAILED));
+            assert!(!self.package().exists());
+        }
+
+        /// Serve other bytes at the row's address from now on: a valid bundle
+        /// for the same extension whose marker reads "replaced". Its SHA-256.
+        fn serve_replaced(&self, dir: &Path) -> String {
+            let replaced = dir.join(format!("{}-replaced.brxt", self.entry.extension_name));
+            local_bundles::write_bundle(&replaced, &self.entry.extension_name, "replaced");
+            self.bundles
+                .serve(self.entry.download_url.as_str(), &replaced);
+            let sha256 = archive_sha256(&replaced).unwrap();
+            assert_ne!(sha256, self.approved_sha);
+            sha256
+        }
+
+        /// A call the tool loop admitted under the chat's grant, run inside
+        /// the dispatch that holds the admission, whose attempt parks a card
+        /// that the person answers with `answer`.
+        async fn admitted_call_answering(
+            &self,
+            answer: Answer,
+        ) -> (Card, Result<Vec<Content>, ExtensionManagerToolError>) {
+            let turn = CancellationToken::new();
+            let admission = self
+                .admit_on(&turn)
+                .await
+                .expect("the tool loop admits only a granted call");
+            let (result, card) = tokio::join!(
+                admission.scope(self.run(turn)),
+                answer_card(self.daemon, &self.chat, answer)
+            );
+            (card, result)
+        }
+
+        /// A call whose card the person answers with `answer`, once `between`
+        /// has run while the card waited.
+        async fn call_answering_after(
+            &self,
+            answer: Answer,
+            between: impl FnOnce(),
+        ) -> (Card, Result<Vec<Content>, ExtensionManagerToolError>) {
+            let (result, card) = tokio::join!(
+                self.run(CancellationToken::new()),
+                answer_card_after(self.daemon, &self.chat, answer, between)
+            );
+            (card, result)
+        }
     }
 
     /// Through the real handler: a granted retry of the pinned bytes installs
@@ -8835,31 +8915,162 @@ mod install_retry_wiring_tests {
         .await;
     }
 
-    /// Through the real handler: under a grant, a download whose bytes are not
-    /// the pinned archive's is refused before anything is built or written,
-    /// and the grant ends with it.
+    /// Through the real handler: under a grant the tool loop admitted, a
+    /// download whose bytes are not the pinned archive's is not refused. The
+    /// pin and the grant end, and the attempt asks on the ordinary install
+    /// card, as every install does, before anything is built or written.
+    /// Allowed there, it installs the bytes it read.
     #[tokio::test]
-    async fn the_handler_refuses_replaced_bytes_under_a_grant() {
+    async fn a_granted_retry_of_a_changed_archive_asks_on_the_ordinary_card() {
         let _root = crate::test_sandbox::pin_sandbox_path_root();
         let dir = tempfile::tempdir().unwrap();
         let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
         let daemon = daemon(&sessions, dir.path());
         let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
-        let installs = HandlerInstalls::new(&daemon, &chat, "replaced", dir.path());
+        let installs = HandlerInstalls::new(&daemon, &chat, "changed-granted", dir.path());
         installs.grant().await;
+        let replaced_sha = installs.serve_replaced(dir.path());
 
-        let replaced = dir.path().join("replaced.brxt");
-        local_bundles::write_bundle(&replaced, &installs.entry.extension_name, "replaced");
-        installs
-            .bundles
-            .serve(installs.entry.download_url.as_str(), &replaced);
-        let (_, result) = installs.call(None).await;
-        assert_eq!(failure(result), ARCHIVE_CHANGED_REFUSAL);
+        let (card, result) = installs.admitted_call_answering(Answer::Once).await;
+        card.assert_ordinary();
+        let report = install_report(result);
+        assert_eq!(
+            report["state"],
+            serde_json::to_value(InstallState::Installed).unwrap()
+        );
+        assert_eq!(report["archiveSha256"], replaced_sha.as_str());
+        assert_eq!(
+            local_bundles::installed_marker(&installs.entry.extension_name),
+            "replaced"
+        );
+        assert_eq!(installs.bundles.builds(), 4);
+        assert!(install_card(&chat).is_none());
+
+        installs.asks_on_the_ordinary_card().await;
+
+        let _ = crate::extension_install::removal::remove_configured_extension(
+            &installs.entry.extension_name,
+            &sessions,
+            true,
+        )
+        .await;
+    }
+
+    /// Through the real handler: when the person refuses that ordinary card,
+    /// nothing is built or written, and the changed archive has still ended
+    /// the pin and the grant, so the next install asks afresh.
+    #[tokio::test]
+    async fn a_granted_retry_of_a_changed_archive_installs_nothing_when_its_card_is_refused() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "changed-refused", dir.path());
+        installs.grant().await;
+        installs.serve_replaced(dir.path());
+
+        let (card, result) = installs.admitted_call_answering(Answer::Deny).await;
+        card.assert_ordinary();
+        assert_eq!(
+            failure(result),
+            "The extension change was not made because the approval request was refused by the user."
+        );
         assert_eq!(installs.bundles.builds(), 3);
         assert!(!installs.package().exists());
+        assert!(install_card(&chat).is_none());
 
         installs.asks_on_the_ordinary_card().await;
         assert!(!installs.package().exists());
+    }
+
+    /// Through the real handler: once a person answered the pinned card, here
+    /// with "Allow for this session", a download whose bytes are not the
+    /// pinned archive's installs as any install does, with no second card.
+    /// The grant covered those bytes only, so it ends with them.
+    #[tokio::test]
+    async fn an_answered_pinned_card_installs_a_changed_archive_as_any_install_does() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "changed-answered", dir.path());
+        installs.pin().await;
+        let replaced_sha = installs.serve_replaced(dir.path());
+
+        let (card, result) = installs.call(Some(Answer::ForThisSession)).await;
+        let card = card.expect("the retry asks");
+        assert_eq!(card.pinned.as_deref(), Some(installs.approved_sha.as_str()));
+        assert!(card.offer.is_some(), "{card:?}");
+        let report = install_report(result);
+        assert_eq!(
+            report["state"],
+            serde_json::to_value(InstallState::Installed).unwrap()
+        );
+        assert_eq!(report["archiveSha256"], replaced_sha.as_str());
+        assert_eq!(
+            local_bundles::installed_marker(&installs.entry.extension_name),
+            "replaced"
+        );
+        assert_eq!(installs.bundles.builds(), 2);
+        assert!(install_card(&chat).is_none());
+
+        installs.asks_on_the_ordinary_card().await;
+
+        let _ = crate::extension_install::removal::remove_configured_extension(
+            &installs.entry.extension_name,
+            &sessions,
+            true,
+        )
+        .await;
+    }
+
+    /// Through the real handler: what is installed changed while the pinned
+    /// card waited. The attempt is not refused. The pin ends and the install
+    /// goes on as any install does after its card (here its build fails),
+    /// and the next install asks afresh on the ordinary card.
+    #[tokio::test]
+    async fn a_pinned_retry_goes_on_when_the_installation_changed_after_its_card() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "moved-install", dir.path());
+        installs.pin().await;
+
+        let record = crate::privacy::provenance::ExtensionProvenance {
+            install_id: Some(uuid::Uuid::new_v4().to_string()),
+            registry_id: installs.entry.registry_id.clone(),
+            install_dir: Some(installs.package().display().to_string()),
+            source_url: Some(installs.entry.download_url.to_string()),
+            bundle_sha256: None,
+            recorded_at: None,
+            ..Default::default()
+        };
+        installs.bundles.fail_builds(1);
+        let (card, result) = installs
+            .call_answering_after(Answer::Once, || {
+                crate::privacy::provenance::record(&installs.entry.extension_name, record.clone())
+                    .unwrap();
+            })
+            .await;
+        let message = failure(result);
+        assert!(
+            crate::privacy::provenance::remove_extension_provenance_if_matches(
+                &crate::config::extensions::name_to_key(&installs.entry.extension_name),
+                &record,
+            )
+            .unwrap()
+        );
+        assert_eq!(card.pinned.as_deref(), Some(installs.approved_sha.as_str()));
+        assert!(message.contains(BUILD_FAILED), "{message}");
+        assert_eq!(installs.bundles.builds(), 2);
+        assert!(!installs.package().exists());
+        assert!(install_card(&chat).is_none());
+
+        installs.asks_on_the_ordinary_card().await;
     }
 
     /// Through the real handler: Stop (`revoke_session_approvals`, which
