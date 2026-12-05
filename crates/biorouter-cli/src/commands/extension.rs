@@ -189,6 +189,10 @@ fn install_notes(report: &InstallReport) -> Vec<String> {
         // OP-P0-11: the bundle shipped no uv.lock.
         notes.push(biorouter::extension_install::pinning::UNPINNED_NOTICE.to_owned());
     }
+    if let Some(notice) = &report.registry_notice {
+        // The registry could not be read, so no tier was recorded from it.
+        notes.push(notice.clone());
+    }
     notes
 }
 
@@ -604,6 +608,7 @@ mod tests {
             operator_pinned_off: false,
             archive_sha256: None,
             dependencies_unpinned: false,
+            registry_notice: None,
         }
     }
 
@@ -669,6 +674,17 @@ mod tests {
         pinned.configured_keys = vec!["SPOKEAGENT_PASSCODE".to_string()];
         assert_eq!(install_notes(&pinned), ["configured SPOKEAGENT_PASSCODE"]);
         assert!(install_notes(&report(InstallState::Attached)).is_empty());
+    }
+
+    /// An install that could not read the marketplace registry went ahead and
+    /// recorded no tier from it; the command prints why under the install line.
+    #[test]
+    fn an_install_that_could_not_read_the_registry_says_why() {
+        let notice = "The marketplace registry could not be read: example failure";
+        let mut unread = report(InstallState::Installed);
+        unread.registry_notice = Some(notice.to_owned());
+        assert_eq!(install_notes(&unread), [notice]);
+        assert!(report_install(&unread, false).is_ok());
     }
 
     #[test]

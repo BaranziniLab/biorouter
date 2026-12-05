@@ -38,6 +38,9 @@ use crate::privacy::decision_axes::{DecisionAxes, HostLabel, LoweredBy, NameSour
 const NEUTRALIZE: SpecialTokenPolicy = SpecialTokenPolicy::NeutralizeForLocalModel;
 const PRESERVE: SpecialTokenPolicy = SpecialTokenPolicy::Preserve;
 
+/// A fixture that puts one provider inside a wrapper.
+type Wrap = fn(Arc<dyn Provider>) -> Arc<dyn Provider>;
+
 /// A custom provider on the local-model engine, named `example-local`, at a
 /// host on another machine.
 fn example_local() -> Arc<dyn Provider> {
@@ -157,7 +160,7 @@ fn a_provider_that_declares_nothing_is_preserved() {
 /// is neutralised, around a hosted provider it is preserved.
 #[test]
 fn a_local_provider_inside_a_wrapper_is_neutralised() {
-    let wrappers: [(&str, fn(Arc<dyn Provider>) -> Arc<dyn Provider>); 3] = [
+    let wrappers: [(&str, Wrap); 3] = [
         ("the decision-bound wrapper", decision_bound),
         ("a provider profile", profiled),
         ("the recording test provider", recording),

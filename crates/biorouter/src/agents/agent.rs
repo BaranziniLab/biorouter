@@ -9270,14 +9270,7 @@ impl Agent {
         // is bound to says its server reads chat-template tokens out of text,
         // and left alone otherwise. The policy is read off the bound instance,
         // never off a name.
-        let special_tokens = self.bound_provider_unchecked().await.map_or(
-            crate::guardrails::special_tokens::SpecialTokenPolicy::Preserve,
-            |provider| {
-                crate::guardrails::special_tokens::SpecialTokenPolicy::for_provider(
-                    provider.as_ref(),
-                )
-            },
-        );
+        let special_tokens = self.bound_special_token_policy().await;
         let projection = crate::guardrails::tool_output::project_tool_result_for_model(
             output,
             request_to_tool_name.get(&request_id).map(String::as_str),
@@ -9338,6 +9331,22 @@ impl Agent {
                 .clone()
                 .with_tool_response_with_metadata(request_id, output, metadata);
         }
+    }
+
+    /// OP-P0-04: the special-token policy of the provider this chat is bound
+    /// to, read off the bound instance and never off a name. With no provider
+    /// bound the bytes are kept.
+    async fn bound_special_token_policy(
+        &self,
+    ) -> crate::guardrails::special_tokens::SpecialTokenPolicy {
+        self.bound_provider_unchecked().await.map_or(
+            crate::guardrails::special_tokens::SpecialTokenPolicy::Preserve,
+            |provider| {
+                crate::guardrails::special_tokens::SpecialTokenPolicy::for_provider(
+                    provider.as_ref(),
+                )
+            },
+        )
     }
 
     fn post_tool_result_payload(

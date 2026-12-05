@@ -73,11 +73,6 @@ extraction. Use it for supported inspection, checking incomplete extraction agai
 the rendered page. Extracting embedded images is not page rendering. For creation,
 page operations, forms, or unsupported extraction, use the Python workflow below.
 
-Both operations open the file through Biorouter's folder access: a file outside the
-working folder needs the person's approval before it is read, and the standalone
-`biorouter mcp webdocuments` server reads no PDF at all. `extract_images` saves into
-Biorouter's own cache as it always has; there is no new way to write a document.
-
 Use `pypdf` for page operations, metadata, text extraction, and ordinary forms;
 `pdfplumber` for layout-aware text/table extraction; `reportlab` for new PDFs.
 Check the page count and encryption status first. Encrypted files require an
@@ -239,6 +234,6 @@ from:
   Contributors: Jalil (reachjalil) and ben. Used: the rules for reading long and
   scanned PDFs.
 
-Changes: rewritten for Biorouter's tools, folder access and privacy tiers. None of
+Changes: rewritten for Biorouter's tools and privacy tiers. None of
 the upstream scripts are used. Biorouter's NOTICE file carries the licence
 notices.

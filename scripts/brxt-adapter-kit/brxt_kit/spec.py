@@ -8,10 +8,13 @@ dropping a credential binding or a host rule.
 
 Kit 1.2.0 adds:
 
-* ``minimum_biorouter_version``, required for an adapter and a sunset release:
-  the oldest Biorouter that may run the adapter's tools. Every tool refuses a
-  call whose ``_meta`` does not state a Biorouter at least that new
-  (``tools.HostGate``).
+* ``minimum_biorouter_version``, optional (kit 1.2.0 required it for an
+  adapter and a sunset release; kit 1.2.1 does not): the oldest Biorouter that
+  may run the adapter's tools. When it is declared, every tool refuses a call
+  whose ``_meta`` does not state a Biorouter at least that new
+  (``tools.HostGate``). When it is not, the tools run whatever the host states.
+  Declare only a released Biorouter that sends ``biorouter-host-version``; no
+  release sends it yet, so leave the floor out for now.
 * ``tools``: ``"generic"`` (the default: ``<svc>_status``, ``<svc>_get`` and,
   with write routes, ``<svc>_write``) or ``"typed"`` (``<svc>_status`` and the
   typed tools the author registers). A typed target has no default
@@ -430,12 +433,8 @@ def load_adapter_spec(source: Union[str, bytes, Mapping[str, Any]]) -> AdapterSp
     tool_variant = data.get("tools", "generic")
     if tool_variant not in TOOL_VARIANTS:
         raise SpecError(f"tools must be one of {', '.join(TOOL_VARIANTS)}.")
+    # Optional since kit 1.2.1: with none, the tools run whatever the host states.
     floor = data.get("minimum_biorouter_version")
-    if floor is None and kind != "tombstone":
-        raise SpecError(
-            "minimum_biorouter_version is required: the oldest Biorouter that sends biorouter-host-version "
-            "and that this adapter supports, for example 1.95.0. Every tool refuses an older Biorouter."
-        )
     if floor is not None and parse_version(floor) is None:
         raise SpecError("minimum_biorouter_version must be a version such as 1.95.0, with no leading v or space.")
     raw_targets = data.get("targets") or []

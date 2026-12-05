@@ -15,6 +15,9 @@
 //! (`biorouter::marketplace_declarations`) parses the live document's rows
 //! through these same functions, so the two crates cannot disagree.
 //!
+//! The rows are parsed and held, nothing more. No guard decision reads them
+//! yet, so a declared row changes nothing the guard allows or refuses.
+//!
 //! The reader is tolerant where registry v2 is strict:
 //!
 //! - unknown fields are ignored at every level, so a newer document never
@@ -250,7 +253,7 @@ pub fn credential_rows(document: &Map<String, Value>) -> Vec<CredentialRow> {
 }
 
 /// The rows of the copy this release embeds, parsed once per process at first
-/// use. Active in every process that links the guard, with no call needed.
+/// use and held for a reader. No guard decision reads them yet.
 pub fn embedded_credential_rows() -> &'static [CredentialRow] {
     static ROWS: LazyLock<Vec<CredentialRow>> =
         LazyLock::new(|| match parse_document(EMBEDDED_DECLARATIONS) {

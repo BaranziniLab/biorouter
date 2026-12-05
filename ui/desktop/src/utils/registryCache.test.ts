@@ -293,6 +293,51 @@ describe('fetchRegistryWithLastGood — the handler, end to end', () => {
     expect(result.registry).toEqual(catalogue);
   });
 
+  /**
+   * The extension updater's stop at quit. The caller will not read the answer,
+   * so nothing is replayed from the cache and nothing is written to it.
+   */
+  it('stops when the caller’s signal aborts, and replays nothing', async () => {
+    await writeLastGoodRegistry(cachePath, catalogue, '2026-01-02T03:04:05.000Z');
+    const caller = new AbortController();
+    const hangs = ((_url: string, init?: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        caller.abort();
+      })) as unknown as typeof fetch;
+
+    const result = await fetchRegistryWithLastGood({
+      url,
+      cachePath,
+      fetchImpl: hangs,
+      signal: caller.signal,
+    });
+
+    expect(result).toEqual({ error: 'aborted' });
+  });
+
+  it('writes no cache when the caller stopped as the document arrived', async () => {
+    const caller = new AbortController();
+    const arrivesAsTheCallerStops = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        caller.abort(new Error('stopped'));
+        return catalogue;
+      },
+    })) as unknown as typeof fetch;
+
+    const result = await fetchRegistryWithLastGood({
+      url,
+      cachePath,
+      fetchImpl: arrivesAsTheCallerStops,
+      signal: caller.signal,
+    });
+
+    expect(result).toEqual({ error: 'stopped' });
+    expect(await readLastGoodRegistry(cachePath)).toBeNull();
+  });
+
   it('ships a ten-second budget, below the renderer’s eleven', () => {
     expect(REGISTRY_FETCH_TIMEOUT_MS).toBe(10_000);
   });

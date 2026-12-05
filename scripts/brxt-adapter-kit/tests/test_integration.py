@@ -21,7 +21,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from support import HOST_VERSION, load_source
+from support import HOST_VERSION, release_source
 import new_adapter
 from brxt_kit_testing import leak_suite, stdio_probe
 from brxt_kit_testing.echo_server import EchoFleet, write_network_hook
@@ -48,7 +48,8 @@ class RealUvPath(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="brxt-integration-"))
-        source = load_source("sample-adapter.json")
+        # The release build refuses a Biorouter floor until a released Biorouter sends the host version (kit 1.2.2).
+        source = release_source("sample-adapter.json")
         adapter = dict(source["adapter"], id="sampleagent", display_name="SampleAgent")
         cls.fleet = EchoFleet(cls.tmp / "ca", leak_suite.echo_server_names(adapter), hosts=leak_suite.echo_hosts(adapter))
         cls.spec_data = leak_suite.rewrite_spec_for_echo(adapter, cls.fleet)

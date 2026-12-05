@@ -95,7 +95,7 @@ const bundledPrivate = privateKeysOf(
 );
 const compiledPrivate = rustPrivateKeys();
 // The compiled set also holds both ends of every local id rename whose other
-// end is published private (`gptr` beside `gptragent`), which build-registry.mjs
+// end is published private (`cdwagent` beside `cdw`), which build-registry.mjs
 // emits from crates/biorouter/src/config/extension_renames.json so that an
 // install keeps its tier under either id. registry.json lists only BAAM's ids.
 const renames = JSON.parse(source('crates/biorouter/src/config/extension_renames.json')).renames || [];

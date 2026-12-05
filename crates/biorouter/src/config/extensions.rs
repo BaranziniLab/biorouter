@@ -325,7 +325,7 @@ fn project_renamed_extensions(
         let key = entry.config.key();
         let target = match rename_of(&key) {
             // An old id. While the map holds the current id too, leave it as it
-            // was: both stay private by name and load under their own keys.
+            // was: each keeps the tier of its own name and loads under its own key.
             Some(rename) => {
                 if rename.has_multiple_ids(&config_keys)
                     || taken_by_another(&rename.to, &stored_key)

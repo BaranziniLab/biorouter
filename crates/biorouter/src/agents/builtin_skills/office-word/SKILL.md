@@ -80,11 +80,6 @@ simple document updates. Read its actual schema and use it when the operation fi
 use Python for richer tables/layouts or when that tool is unavailable. Verify feature
 preservation whichever route is used.
 
-Its `extract_text` opens the file through Biorouter's folder access: a file outside
-the working folder needs the person's approval before it is read, and the standalone
-`biorouter mcp webdocuments` server reads no document at all. Its `update_doc` writes
-as it always has; there is no new way to write a document.
-
 Use `python-docx` (`from docx import Document`) for ordinary DOCX paragraphs,
 styles, tables, sections, headers, and footers. Read tables as well as paragraphs;
 text boxes, tracked changes, comments, equations, and drawings may require direct
@@ -303,6 +298,6 @@ from:
   Contributor: ben. Used: reading every part of a document and flagging hidden
   text.
 
-Changes: rewritten for Biorouter's tools, folder access and privacy tiers. None of
+Changes: rewritten for Biorouter's tools and privacy tiers. None of
 the upstream scripts, the npm route, the accept script or the schema files are
 used. Biorouter's NOTICE file carries the licence notices.

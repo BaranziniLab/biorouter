@@ -615,14 +615,19 @@ mod workspace_file_authority_tests {
         crate::folder_access::FolderAccessManager::global().end_session(&session);
     }
 
+    /// D5, equal to main: the bundled document tools never ask for folder
+    /// access. A read or a write inside the working folder or in a folder no
+    /// grant covers is admitted with no folder card and no grant, and the
+    /// server reads or writes the path it names, as on main
+    /// (`docs/security/folder-access.md`: "document tools do not ask").
     #[tokio::test]
-    async fn bundled_document_extract_admits_one_relative_read_target() {
-        use biorouter_sandbox::bounded_fs::authorized_exact_read;
-
+    async fn a_document_call_needs_no_folder_admission() {
         let fixture = tempfile::tempdir().unwrap();
         let directory = fixture.path().canonicalize().unwrap();
         let workspace = directory.join("workspace");
+        let elsewhere = directory.join("elsewhere");
         std::fs::create_dir(&workspace).unwrap();
+        std::fs::create_dir(&elsewhere).unwrap();
         let manager = ExtensionManager::new_without_provider(directory.join("state"));
         manager.set_working_dir(workspace.clone()).await;
         let config = ExtensionConfig::Builtin {
@@ -633,67 +638,49 @@ mod workspace_file_authority_tests {
             bundled: None,
             available_tools: vec![],
         };
-        for (tool, prefixed_name, relative_path, operation) in [
-            (
-                "docx_tool",
-                "webdocuments__docx_tool",
-                "report.docx",
-                "extract_text",
-            ),
-            (
-                "pdf_tool",
-                "webdocuments__pdf_tool",
-                "report.pdf",
-                "extract_text",
-            ),
-            // Image extraction saves into Biorouter's own cache, and opens its
-            // PDF through the same exact-read admission as a text extraction.
-            (
-                "pdf_tool",
-                "webdocuments__pdf_tool",
-                "figures.pdf",
-                "extract_images",
-            ),
-            (
-                "xlsx_tool",
-                "webdocuments__xlsx_tool",
-                "report.xlsx",
-                "list_worksheets",
-            ),
+        for (tool, file, operation) in [
+            ("docx_tool", "report.docx", "extract_text"),
+            ("docx_tool", "report.docx", "update_doc"),
+            ("pdf_tool", "report.pdf", "extract_text"),
+            ("pdf_tool", "report.pdf", "extract_images"),
+            ("xlsx_tool", "report.xlsx", "list_worksheets"),
+            ("xlsx_tool", "report.xlsx", "get_cell"),
+            ("xlsx_tool", "report.xlsx", "update_cell"),
         ] {
-            let document = workspace.join(relative_path);
-            std::fs::write(&document, b"ordinary document fixture").unwrap();
-            let call = CallToolRequestParams {
-                name: prefixed_name.into(),
-                arguments: serde_json::json!({"operation":operation,"path":relative_path})
-                    .as_object()
-                    .cloned(),
-                meta: None,
-                task: None,
-            };
-            let session = uuid::Uuid::new_v4().to_string();
-            let admission = crate::user_surface::without_human_surface(manager.admit_file_access(
-                &session,
-                prefixed_name,
-                tool,
-                &config,
-                &call,
-                &CancellationToken::new(),
-            ))
-            .await
-            .unwrap()
-            .unwrap();
-
-            let token = admission.authority.token();
-            let action = &admission.action_id;
-            let read = authorized_exact_read(token, &session, action, prefixed_name).unwrap();
-            assert_eq!(read.absolute_path(), document);
-            assert_eq!(read.read().unwrap(), b"ordinary document fixture");
-            assert!(authorized_path(token, &session, action, &document, AccessMode::Read).is_err());
-            assert!(read.atomic_write(b"no write access").is_err());
-
-            crate::folder_access::FolderAccessManager::global().end_session(&session);
-            assert!(read.read().is_err());
+            let prefixed_name = format!("webdocuments__{tool}");
+            std::fs::write(workspace.join(file), b"ordinary document fixture").unwrap();
+            std::fs::write(elsewhere.join(file), b"ordinary document fixture").unwrap();
+            for path in [std::path::PathBuf::from(file), elsewhere.join(file)] {
+                let call = CallToolRequestParams {
+                    name: prefixed_name.clone().into(),
+                    arguments: serde_json::json!({"operation": operation, "path": path})
+                        .as_object()
+                        .cloned(),
+                    meta: None,
+                    task: None,
+                };
+                let session = uuid::Uuid::new_v4().to_string();
+                let admission =
+                    crate::user_surface::without_human_surface(manager.admit_file_access(
+                        &session,
+                        &prefixed_name,
+                        tool,
+                        &config,
+                        &call,
+                        &CancellationToken::new(),
+                    ))
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!("{prefixed_name} {operation} on {path:?} was refused: {error}")
+                    });
+                assert!(
+                    admission.is_none(),
+                    "{prefixed_name} {operation} on {path:?} asked for folder access"
+                );
+                assert!(!crate::pending_user_action::PendingUserActions::global()
+                    .has_pending_in_session(&session));
+                crate::folder_access::FolderAccessManager::global().end_session(&session);
+            }
         }
     }
 
@@ -5313,21 +5300,10 @@ impl ExtensionManager {
         call: &CallToolRequestParams,
         cancel: &CancellationToken,
     ) -> Result<Option<crate::folder_access::FileAdmission>> {
-        use biorouter_mcp::webdocuments::DocumentTool;
-
-        let document = DocumentTool::from_prefixed_name(prefixed_name);
-        // Every document read, and PDF image extraction, which opens its PDF
-        // the same way and saves only into Biorouter's own cache.
-        let brokered_document_read = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "webdocuments")
-            && matches!(
-                (document, tool_name),
-                (Some(DocumentTool::Docx), "docx_tool")
-                    | (Some(DocumentTool::Pdf), "pdf_tool")
-                    | (Some(DocumentTool::Xlsx), "xlsx_tool")
-            )
-            && document.is_some_and(|tool| tool.reads_through_admission(call.arguments.as_ref()));
-        if !brokered_document_read
-            && !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
+        // Only the Developer and Files tools ask for folder access. The
+        // bundled document tools never do, as on main: their calls are
+        // admitted with no card and no grant (docs/security/folder-access.md).
+        if !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
         {
             return Ok(None);
         }
@@ -5336,14 +5312,57 @@ impl ExtensionManager {
             (binding.directory.clone(), binding.filesystem.clone())
         };
         let arguments = serde_json::Value::Object(call.arguments.clone().unwrap_or_default());
-        let planner_name = if brokered_document_read {
-            prefixed_name
-        } else {
-            tool_name
-        };
-        let Some(plan) = biorouter_mcp::file_access_plan(planner_name, &arguments, &cwd)? else {
+        let Some(plan) = biorouter_mcp::file_access_plan(tool_name, &arguments, &cwd)? else {
             return Ok(None);
         };
+        Self::ensure_file_access_permitted(prefixed_name, tool_name, call, &plan, &cwd)?;
+        biorouter_mcp::preflight_file_access(&plan, &cwd)?;
+        let filesystem = filesystem.ok_or_else(|| {
+            crate::folder_access::authorization_required(
+                &cwd,
+                biorouter_sandbox::AccessMode::Write,
+                "The workspace was unavailable when this chat was bound. Select an available folder before retrying.",
+            )
+        })?;
+        let manager = crate::folder_access::FolderAccessManager::global();
+        manager.pin_workspace_handle(session_id, &cwd, filesystem);
+        let analysis_depth = if tool_name == "analyze" {
+            let params: biorouter_mcp::developer::analyze::types::AnalyzeParams =
+                serde_json::from_value(arguments)?;
+            Some(params.max_depth)
+        } else {
+            None
+        };
+        // H-1: in a subagent, a folder card is also shown where a person is
+        // watching, and a direct subagent may use its parent's session grants.
+        Ok(Some(
+            manager
+                .admit_in_tree(
+                    session_id,
+                    prefixed_name,
+                    &cwd,
+                    &plan,
+                    cancel,
+                    analysis_depth,
+                    &self.context.session_manager,
+                )
+                .await?,
+        ))
+    }
+
+    /// The refusals [`Self::admit_file_access`] makes before any folder card,
+    /// in this order: the never-allow preference, managed policy, an explicit
+    /// denial of the call, and a denial for a requested directory. Split out
+    /// only so that function stays under the `clippy::too_many_lines`
+    /// baseline; it is still called before the preflight and before any
+    /// folder is admitted.
+    fn ensure_file_access_permitted(
+        prefixed_name: &str,
+        tool_name: &str,
+        call: &CallToolRequestParams,
+        plan: &biorouter_mcp::FileAccessPlan,
+        cwd: &Path,
+    ) -> Result<()> {
         let permissions = crate::config::permission::PermissionManager::instance();
         for principal in [
             prefixed_name,
@@ -5384,45 +5403,14 @@ impl ExtensionManager {
                     .iter()
                     .map(|request| request.path.clone())
                     .collect::<Vec<_>>(),
-                &cwd,
+                cwd,
                 Config::global()
                     .get_param::<bool>("PERMISSION_SCOPED_GRANTS")
                     .unwrap_or(true),
             ),
             "This file operation was denied for a requested directory"
         );
-        biorouter_mcp::preflight_file_access(&plan, &cwd)?;
-        let filesystem = filesystem.ok_or_else(|| {
-            crate::folder_access::authorization_required(
-                &cwd,
-                biorouter_sandbox::AccessMode::Write,
-                "The workspace was unavailable when this chat was bound. Select an available folder before retrying.",
-            )
-        })?;
-        let manager = crate::folder_access::FolderAccessManager::global();
-        manager.pin_workspace_handle(session_id, &cwd, filesystem);
-        let analysis_depth = if tool_name == "analyze" {
-            let params: biorouter_mcp::developer::analyze::types::AnalyzeParams =
-                serde_json::from_value(arguments)?;
-            Some(params.max_depth)
-        } else {
-            None
-        };
-        // H-1: in a subagent, a folder card is also shown where a person is
-        // watching, and a direct subagent may use its parent's session grants.
-        Ok(Some(
-            manager
-                .admit_in_tree(
-                    session_id,
-                    prefixed_name,
-                    &cwd,
-                    &plan,
-                    cancel,
-                    analysis_depth,
-                    &self.context.session_manager,
-                )
-                .await?,
-        ))
+        Ok(())
     }
 
     /// Gate C's ratchet: a permitted dispatch into a PRIVATE extension classifies

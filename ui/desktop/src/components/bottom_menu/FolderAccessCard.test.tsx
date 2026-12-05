@@ -583,13 +583,10 @@ describe('what the card says', () => {
 
   it('says exactly which tools ask for folder approval, and never that everything asks', async () => {
     // Folder approval gates the Developer and Files extensions' editor, analysis and image tools
-    // and, since J-P02, the bundled document readers (`file_access_plan`); a shell command or a
-    // document write reaches another folder without one. So no sentence may say Biorouter as a
-    // whole asks.
-    expect(FOLDER_ACCESS_COPY.whoAsks).toMatch(
-      /file editor, file analysis and image tools, and the document readers, ask/
-    );
-    expect(FOLDER_ACCESS_COPY.whoAsks).toMatch(/Shell commands and document writes do not ask/);
+    // only (`file_access_plan`); a shell command or a document tool reads another folder without
+    // one. So no sentence may say Biorouter as a whole asks.
+    expect(FOLDER_ACCESS_COPY.whoAsks).toMatch(/file editor, file analysis and image tools ask/);
+    expect(FOLDER_ACCESS_COPY.whoAsks).toMatch(/Shell commands and document tools do not ask/);
     expect(FOLDER_ACCESS_COPY.whoAsks).not.toMatch(/Biorouter (asks|needs)|Built-in file tools/);
     mocks.list.mockResolvedValue({ data: [] });
     const user = userEvent.setup();

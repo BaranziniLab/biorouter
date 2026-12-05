@@ -43,7 +43,9 @@ against every adapter built on the kit.
 
 Every call states the Biorouter version in the tools/call ``_meta`` key
 ``biorouter-host-version`` (the adapter's own floor unless a caller passes
-another), because a kit 1.2.0 tool refuses a call that states none.
+another), because a kit tool with a floor refuses a call that states none. An
+adapter with no floor (kit 1.2.1) gets calls that state no version, as every
+released Biorouter makes them.
 """
 
 from __future__ import annotations

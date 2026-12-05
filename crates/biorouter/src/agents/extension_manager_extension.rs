@@ -7373,6 +7373,7 @@ mod tests {
             operator_pinned_off: false,
             archive_sha256: None,
             dependencies_unpinned: false,
+            registry_notice: None,
         };
         let cap = CallCapability::for_test(ProviderTier::Public, true);
         let payload: serde_json::Value =
@@ -7412,6 +7413,7 @@ mod tests {
             operator_pinned_off: false,
             archive_sha256: None,
             dependencies_unpinned: false,
+            registry_notice: None,
         };
         let payload: serde_json::Value = serde_json::from_str(
             &client
@@ -7450,6 +7452,7 @@ mod tests {
                 operator_pinned_off: false,
                 archive_sha256: None,
                 dependencies_unpinned: unpinned,
+                registry_notice: None,
             };
             let payload: serde_json::Value = serde_json::from_str(
                 &client
@@ -8140,6 +8143,7 @@ mod install_retry_wiring_tests {
             operator_pinned_off: false,
             archive_sha256: archive.map(str::to_owned),
             dependencies_unpinned: false,
+            registry_notice: None,
         }
     }
 

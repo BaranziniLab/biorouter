@@ -636,6 +636,7 @@ mod tests {
             operator_pinned_off: false,
             archive_sha256: Some("cd".repeat(32)),
             dependencies_unpinned: false,
+            registry_notice: None,
         };
         let offer = || {
             let (_, first) = approvals.plan(&key, scope.clone());
@@ -767,6 +768,7 @@ mod tests {
                 operator_pinned_off: false,
                 archive_sha256: Some("ef".repeat(32)),
                 dependencies_unpinned: false,
+                registry_notice: None,
             },
             false,
         );

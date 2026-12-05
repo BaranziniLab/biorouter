@@ -5,9 +5,12 @@ A typed tool returns what a service holds (messages, files, comments) through
 author passed through the same reduction Biorouter applies to labels it did not
 choose (``sanitize_untrusted_label``, ported from
 ``crates/biorouter-mcp/src/untrusted_text.rs``), and a body whose frame close
-tag is neutralised the way Biorouter's tool-output frame does it. The tool's
-own sentence names counts and services only: no body, subject, sender name,
-file name or comment ever reaches it.
+tag, in any ASCII letter case, is rewritten to the text Biorouter's tool-output
+frame writes for it. The frame is the authority: it also folds look-alike
+characters and separators, so the kit's rule is a narrower pre-pass and every
+spelling it rewrites the app rewrites too. The tool's own sentence names counts
+and services only: no body, subject, sender name, file name or comment ever
+reaches it.
 """
 
 import json
@@ -20,6 +23,7 @@ from brxt_kit import results
 REPO_ROOT = KIT_ROOT.parents[1]
 UNTRUSTED_TEXT_RS = REPO_ROOT / "crates" / "biorouter-mcp" / "src" / "untrusted_text.rs"
 TOOL_OUTPUT_RS = REPO_ROOT / "crates" / "biorouter" / "src" / "guardrails" / "tool_output.rs"
+CONNECTOR_FOLD_RS = REPO_ROOT / "crates" / "biorouter" / "src" / "guardrails" / "connector_fold.rs"
 
 # A Rust string, raw string or character literal, in the order a Rust lexer meets them.
 _RUST_LITERAL = re.compile(
@@ -100,6 +104,13 @@ def rust_framed_label_cases(source: str) -> list[tuple[str, int, str]]:
     return cases
 
 
+def rust_fn_body(source: str, function: str) -> str:
+    """A top-level Rust function, from ``fn <function>(`` to its closing brace."""
+
+    start = source.index(f"fn {function}(")
+    return source[start:source.index("\n}\n", start)]
+
+
 def rust_char_ranges(source: str, function: str) -> list[tuple[int, int]]:
     """The characters a Rust predicate's ``matches!`` names, as inclusive code point ranges."""
 
@@ -156,9 +167,10 @@ class RustSourceParity(unittest.TestCase):
     """The ports read against the Rust files themselves, so a change on either side fails here.
 
     ``LabelParity`` above holds copies of the cases; this class reads the cases,
-    the character ranges and the close token out of untrusted_text.rs and
-    tool_output.rs. Each check also counts what it read, so a parser that stops
-    matching fails instead of passing on nothing.
+    the character ranges, the close token, its replacement and the case fold out
+    of untrusted_text.rs, tool_output.rs and connector_fold.rs. Each check also
+    counts what it read, so a parser that stops matching fails instead of
+    passing on nothing.
     """
 
     def test_every_framed_label_case_in_the_rust_tests(self):
@@ -181,15 +193,48 @@ class RustSourceParity(unittest.TestCase):
                 self.fail(f"U+{code:04X}: the kit says {not in_rust(code)}, Rust says {in_rust(code)}")
 
     def test_the_close_token_and_its_replacement_are_the_rust_ones(self):
-        source = TOOL_OUTPUT_RS.read_text(encoding="utf-8")
-        token = re.search(r'const TOOL_OUTPUT_CLOSE_TOKEN: &str = "([^"]*)";', source)
+        """The kit's rule is a narrower pre-pass of the app's, never a wider one.
+
+        The frame (tool_output.rs) neutralises a close token in every tool
+        result through connector_fold.rs, which also folds look-alike
+        characters and separators that the kit leaves alone. What must hold is
+        that the kit's token and replacement are the Rust literals and that the
+        Rust rule still folds ASCII case, so every spelling the kit rewrites
+        the app rewrites too, to the same text.
+        """
+
+        frame = TOOL_OUTPUT_RS.read_text(encoding="utf-8")
+        token = re.search(r'const TOOL_OUTPUT_CLOSE_TOKEN: &str = "([^"]*)";', frame)
         self.assertIsNotNone(token)
         self.assertEqual(results.TOOL_OUTPUT_CLOSE_TOKEN, token.group(1))
-        start = source.index("fn neutralize_frame_close(")
-        body = source[start:source.index("\n}\n", start)]
-        self.assertIn("to_ascii_lowercase()", body)
-        replacement = re.findall(r'out\.push_str\("([^"]*)"\)', body)
-        self.assertEqual(replacement, [results.NEUTRALIZED_CLOSE_TOKEN])
+        frame_close = re.search(r'pub const TOOL_OUTPUT_FRAME_CLOSE: &str = "([^"]*)";', frame)
+        self.assertIsNotNone(frame_close)
+        self.assertEqual(frame_close.group(1), results.TOOL_OUTPUT_CLOSE_TOKEN + ">")
+        self.assertIn(
+            "connector_fold::neutralize_spoofed_frame_close(text)",
+            rust_fn_body(frame, "neutralize_frame_close"),
+        )
+
+        fold = CONNECTOR_FOLD_RS.read_text(encoding="utf-8")
+        replacement = re.search(r'const NEUTRALIZED_CLOSE: &str = "([^"]*)";', fold)
+        self.assertIsNotNone(replacement)
+        self.assertEqual(results.NEUTRALIZED_CLOSE_TOKEN, replacement.group(1))
+        rewrite = rust_fn_body(fold, "neutralize_spoofed_frame_close")
+        self.assertEqual(re.findall(r"push_str\(([A-Za-z_]+)\)", rewrite), ["NEUTRALIZED_CLOSE"])
+        self.assertIn("units(text)", rewrite)
+        self.assertIn("close_token_at(&units, at)", rewrite)
+        # Every character is lowered (ASCII only) before it is compared.
+        self.assertIn("ch: folded.to_ascii_lowercase()", rust_fn_body(fold, "units"))
+
+        # What close_token_at compares, in order: '<', '/', "tool", the
+        # separators it skips, "output". Joined with '-' that is the kit's token.
+        compared = re.findall(r"'([^'\\])'|\"([^\"\\]*)\"", rust_fn_body(fold, "close_token_at"))
+        pieces = [char or text for char, text in compared]
+        self.assertGreaterEqual(len(pieces), 5, pieces)
+        tool, output = pieces.index("tool"), pieces.index("output")
+        self.assertEqual(pieces[: tool + 1], ["<", "/", "tool"])
+        self.assertIn("-", pieces[tool + 1 : output])
+        self.assertEqual("".join(pieces[: tool + 1]) + "-" + pieces[output], results.TOOL_OUTPUT_CLOSE_TOKEN)
 
     def test_the_reader_handles_the_literal_forms_rust_uses(self):
         cases = rust_framed_label_cases(

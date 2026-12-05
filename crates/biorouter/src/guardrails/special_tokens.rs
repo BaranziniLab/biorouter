@@ -19,10 +19,15 @@
 //! matched token is replaced with [`SPECIAL_TOKEN_REPLACEMENT`], which leaves
 //! a visible trace that something was there and cannot itself form a token.
 //!
-//! ⚠ Nothing in the agent loop calls it yet. `Agent::integrate_tool_result`
-//! still runs the guard with no special-token step, so neutralisation is off
-//! for the parent model until the integration patch described in
-//! `docs/security/connector-tool-output.md` derives the policy there.
+//! Where it runs: `Agent::integrate_tool_result`, the funnel every completed
+//! tool result of the parent model passes through, reads the policy with
+//! `Agent::bound_special_token_policy` (the provider instance the chat is
+//! bound to, or `SpecialTokenPolicy::Preserve` when none is bound) and hands
+//! it to `tool_output::project_tool_result_for_model` in its
+//! `ProjectionPolicy`. Under `NeutralizeForLocalModel` the projection
+//! neutralises every text the model reads, in every guardrail mode. Every
+//! other caller of the guard keeps `Preserve`: the coding-agent bridge runs
+//! `ProjectionPolicy::guard_only`, and `guard_tool_result` takes no policy.
 //!
 //! ## Provenance
 //!

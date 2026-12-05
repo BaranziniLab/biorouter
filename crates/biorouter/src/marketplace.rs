@@ -235,7 +235,8 @@ impl MarketplaceCatalog {
     /// caller check is the install's, so a private row stays hidden from a
     /// public caller here too. Every door that removes resolves through this
     /// one, the agent's uninstall preflight (`preflight_marketplace_deletions`)
-    /// included.
+    /// included. An install's receipt reads its row's facts through this one
+    /// too (`resolve_marketplace_row`), since that read refuses nothing.
     pub fn resolve_extension_for_removal(
         &self,
         id: &str,

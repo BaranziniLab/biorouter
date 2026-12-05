@@ -15,10 +15,12 @@ A typed adapter (``"tools": "typed"`` in adapter.json, kit 1.2.0) has no
 ``<svc>_get`` or ``<svc>_write``: only ``<svc>_status`` and the tools its author
 registers with :func:`typed_tool`, each making the requests its code names.
 
-Every tool of an adapter or sunset release runs only for a Biorouter that states
-its version in the tools/call ``_meta`` key ``biorouter-host-version`` at or
-above the floor adapter.json declares (``minimum_biorouter_version``). Older
+When adapter.json declares a floor (``minimum_biorouter_version``), every tool of
+an adapter or sunset release runs only for a Biorouter that states its version
+in the tools/call ``_meta`` key ``biorouter-host-version`` at or above it. Older
 Biorouter builds send no version, so they get "Update Biorouter to X or later".
+With no floor declared (optional since kit 1.2.1), the tools run whatever the
+host states.
 
 There is no ``allow_mutation`` flag and no local command runner: what a tool may
 do is decided by which tool it is, and the Developer shell is the one place a
@@ -95,7 +97,8 @@ _call = run_request
 def host_refusal(spec: AdapterSpec, host_version: Any) -> Optional[str]:
     """Why this Biorouter may not run the spec's tools, or None when it may.
 
-    A missing or unreadable version is refused without being repeated; a readable
+    A spec with no floor, and a tombstone, run for any host. Against a floor, a
+    missing or unreadable version is refused without being repeated; a readable
     one older than the floor is named.
     """
 
@@ -123,7 +126,10 @@ def _request_host_version() -> Any:
 
 
 class HostGate(Middleware):
-    """Refuses every tool call from a Biorouter older than the spec's floor, or one that states no version."""
+    """Refuses every tool call from a Biorouter older than the spec's floor, or one that states no version.
+
+    A spec that declares no floor passes every call.
+    """
 
     def __init__(self, spec: AdapterSpec) -> None:
         self._spec = spec
@@ -305,6 +311,9 @@ def _status_payload(spec: AdapterSpec, version: str, client: Optional[SafeHttpCl
     }
     if spec.minimum_biorouter_version is not None:
         payload["minimum_biorouter_version"] = spec.minimum_biorouter_version
+    if spec.kind != "tombstone" or spec.minimum_biorouter_version is not None:
+        # An adapter or sunset names its tool variant with or without a floor; a
+        # tombstone only when it declares one, as in kit 1.2.0.
         payload["tool_variant"] = spec.tools
     if spec.notice is not None:
         payload["notice"] = {

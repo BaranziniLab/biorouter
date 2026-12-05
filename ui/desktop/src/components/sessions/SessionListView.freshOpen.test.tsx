@@ -12,7 +12,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SessionListView, { HISTORY_SKELETON_DELAY_MS } from './SessionListView';
 import { clearSessionListCache, updateCachedSessionList } from '../../utils/sessionListCache';
 import type { Session } from '../../api';
@@ -38,7 +38,10 @@ vi.mock('../ui/scroll-area', () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-const NOW = Date.now();
+// A fixed local noon, not the wall clock: the rows are minutes old and the list buckets them
+// against today's date, so a run in the first minute after midnight put every row under
+// Yesterday and found no Today. Only Date is faked; timers stay real for the skeleton delay.
+const NOW = new Date(2026, 9, 9, 12, 0).getTime();
 const session = (id: string, name: string, minutesAgo: number): Session =>
   ({
     id,
@@ -83,6 +86,8 @@ function renderHistory() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   vi.clearAllMocks();
   clearSessionListCache();
   // A warm cache holding the order from before the tab opened the older chat.
@@ -91,6 +96,10 @@ beforeEach(() => {
     platform: 'darwin',
     on: () => () => {},
   };
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('Chat history opens on its first fresh page', () => {

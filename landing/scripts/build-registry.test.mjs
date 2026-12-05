@@ -247,12 +247,8 @@ const REJECTED = [
     ['--assert-private-set'],
   ],
   // A private extension the set records with NO affiliation (`null`) may not
-  // gain one by editing its card: absent and ["ucsf"] are different answers.
-  [
-    'private-set-unaffiliated-gains-affiliation',
-    /^registry: .*"gptragent" is private with affiliation \[ucsf\], but the closed private set records \(absent\)/m,
-    ['--assert-private-set'],
-  ],
+  // gain one by editing its card: that case runs below, beside the other
+  // unaffiliated tests, because no real entry is unaffiliated any more.
   [
     'private-set-foreign-affiliation',
     /^registry: .*"cdwagent" is private with affiliation \[stanford\], but the closed private set records \[ucsf\]/m,
@@ -267,11 +263,11 @@ const REJECTED = [
   // map, not of the closed list.
   [
     'private-set-renamed-tier-mismatch',
-    /^registry: the rename gptragent -> gptr .*has a card at both ends, and they disagree: "gptragent" is private with affiliation \(absent\), "gptr" is public with affiliation \(absent\)/m,
+    /^registry: the rename cdwagent -> cdw .*has a card at both ends, and they disagree: "cdwagent" is private with affiliation \[ucsf\], "cdw" is public with affiliation \(absent\)/m,
   ],
   [
     'private-set-renamed-affiliation-mismatch',
-    /^registry: the rename gptragent -> gptr .*has a card at both ends, and they disagree: "gptragent" is private with affiliation \(absent\), "gptr" is private with affiliation \[ucsf\]/m,
+    /^registry: the rename cdwagent -> cdw .*has a card at both ends, and they disagree: "cdwagent" is private with affiliation \[ucsf\], "cdw" is private with affiliation \(absent\)/m,
   ],
 ];
 
@@ -380,7 +376,7 @@ function assertReviewedPrivateSet(rust) {
   const normalized = rust.replace(/\s+/g, ' ').replace(/,\s*\]/g, ']').replace(/\[\s+/g, '[');
   assert.match(
     normalized,
-    /PRIVATE_EXTENSIONS: &\[&str\] = &\["cdw", "cdwagent", "gptr", "gptragent", "ucsfomop", "ucsfomopagent"\];/
+    /PRIVATE_EXTENSIONS: &\[&str\] = &\["cdw", "cdwagent", "ucsfomop", "ucsfomopagent"\];/
   );
   assert.match(
     normalized,
@@ -388,18 +384,35 @@ function assertReviewedPrivateSet(rust) {
   );
 }
 
-test('the closed private set is exactly the six keys the operator named', () => {
+test('the closed private set is exactly the four keys the operator named', () => {
   // The assertion inside the generator is checked against fixtures above; this
   // is the other half — that the list it holds is still the right list, read
   // off the committed security artifact rather than off the generator's own
   // constant. A run that widened both together would pass every fixture here.
-  // gptragent is the third extension (owner decision 1 of the November 2026
-  // BAAM refresh): private, with no affiliation row, because no institution's
-  // agreements cover a person's own R session. gptr is the same extension
-  // under the id it was renamed to on 2026-11-28, emitted from the rename map
-  // so that both ids stay private; it has no affiliation row either.
+  // Two extensions under both of their ids. gptr (and its old id gptragent)
+  // was a third, private with no affiliation, from the November 2026 BAAM
+  // refresh until owner decision 63 (2026-12-05) made it public.
   const rust = readFileSync(join(REAL_REPO, 'crates/biorouter/src/privacy/registry_private.rs'), 'utf8');
   assertReviewedPrivateSet(rust);
+});
+
+test('gptr is public everywhere the real run publishes it (owner decision 63)', () => {
+  // A regression guard for the decision itself: neither id in the compiled set
+  // or the generator's closed list, and the card public in both published
+  // copies of the registry.
+  const rust = readFileSync(join(REAL_REPO, 'crates/biorouter/src/privacy/registry_private.rs'), 'utf8');
+  assert.doesNotMatch(rust, /"gptr(agent)?"/);
+  const generator = readFileSync(join(REAL_REPO, 'landing/scripts/build-registry.mjs'), 'utf8');
+  const list = /const EXPECTED_PRIVATE_EXTENSIONS = \[([\s\S]*?)\];/.exec(generator);
+  assert.ok(list, 'EXPECTED_PRIVATE_EXTENSIONS must still be one array literal');
+  assert.doesNotMatch(list[1], /'gptr(agent)?'/);
+  for (const rel of ['landing/registry.json', 'ui/desktop/src/components/baam/registry.fallback.json']) {
+    const reg = JSON.parse(readFileSync(join(REAL_REPO, rel), 'utf8'));
+    const row = reg.extensions.find((e) => e.id === 'gptr');
+    assert.ok(row, `${rel} lists gptr`);
+    assert.equal(row.privacy, 'public', rel);
+    assert.equal('affiliation' in row, false, rel);
+  }
 });
 
 test('--assert-private-set is refused on a real run, which always asserts it', () => {
@@ -1218,62 +1231,13 @@ test('a featured card that repeats nothing in the grids is refused by name', () 
 
 // ---- A private extension with no institution ------------------------------
 // EXPECTED_PRIVATE_EXTENSIONS spells "private, under no institution's
-// agreements" as `null`, never as an empty list. The fixture below is the set
-// exactly as named; the mutant is the same generator with gptragent's entry
-// rewritten to `[]`, which must refuse that same fixture. Without the mutant, a
+// agreements" as `null`, never as an empty list. No real entry uses `null` any
+// more (gptr did until owner decision 63, 2026-12-05, made it public), so these
+// tests run a copy of the generator whose closed list adds an invented
+// unaffiliated extension and its rename partner, with a rename map that holds
+// the two real UCSF renames and the invented one. The mutants then change one
+// of those added entries and must refuse the same fixture. Without them, a
 // generator that read `null` and `[]` alike would pass every other test here.
-test('the closed set accepts a private extension with no affiliation, and emits no affiliation row for it', () => {
-  // With the real rename map, read from disk with no flag: the gptragent card
-  // also puts its new id, gptr, into the compiled set, and neither id gets an
-  // affiliation row.
-  const out = outPath();
-  const rs = rustPath();
-  const r = run({ input: fixture('private-set-unaffiliated'), out, args: ['--assert-private-set', '--emit-rust', rs] });
-  assert.equal(r.code, 0, r.both);
-  const rust = readFileSync(rs, 'utf8');
-  assertReviewedPrivateSet(rust);
-  assert.doesNotMatch(rust, /\("gptragent", &\[/, 'an unaffiliated private extension gets no affiliation row');
-  assert.doesNotMatch(rust, /\("gptr", &\[/, 'nor does the id it was renamed to');
-  const reg = JSON.parse(readFileSync(out, 'utf8'));
-  const gptr = reg.extensions.find((e) => e.id === 'gptragent');
-  assert.equal(gptr.privacy, 'private');
-  assert.equal('affiliation' in gptr, false, 'absent means unconstrained, so the registry omits the field');
-  // A rename partner is a name for the compiled set, never a catalog row.
-  assert.deepEqual(
-    reg.extensions.map((e) => e.id),
-    ['cdwagent', 'ucsfomopagent', 'gptragent']
-  );
-});
-
-test('mutant caught: a closed-set entry of [] is not the same as null', () => {
-  const src = readFileSync(GENERATOR, 'utf8');
-  const entry = "['gptragent', null],";
-  assert.ok(src.includes(entry), 'the gptragent entry must still read exactly this for the mutant to apply');
-  const copy = join(SCRIPTS, `.build-registry.null-mutant-${tmpSeq++}.mjs`);
-  copies.add(copy);
-  try {
-    writeFileSync(copy, src.replace(entry, "['gptragent', []],"));
-    const r = run({ input: fixture('private-set-unaffiliated'), out: outPath(), args: ['--assert-private-set'], script: copy });
-    assert.equal(r.code, 1, `the mutant must refuse the unaffiliated card\n${r.both}`);
-    assert.match(r.stderr, /"gptragent" is private with affiliation \(absent\), but the closed private set records \[\]/);
-  } finally {
-    rmSync(copy, { force: true });
-    copies.delete(copy);
-  }
-});
-
-// ---- Renamed extensions keep their tier under both ids ---------------------
-// crates/biorouter/src/config/extension_renames.json maps an old extension id
-// to its new one (gptragent -> gptr). The generator reads it from disk, at a
-// path relative to its own file, so the mutant copies below read the real map
-// too. When either end of a rename is a private card, BOTH ids go into the
-// compiled set with that card's affiliation: a store that still names the old
-// id, or a lookup that forgets to resolve a name, keeps the private tier.
-//
-// Each mutant is the generator with one closed-set entry changed, run against
-// the fixture that is the set exactly as named. Without the mutants, a
-// generator that ignored the gptr entry, or read `null` and `[]` alike for it,
-// would pass every other test here.
 
 const renamesFixture = (name) => join(FIXTURES, `renames-${name}.json`);
 
@@ -1292,19 +1256,104 @@ function withMutant(tag, from, to, body) {
   }
 }
 
-test('mutant caught (m1): a rename partner nobody listed is refused as not in the closed set', () => {
-  const r = withMutant('gptr-deleted', "  ['gptr', null],\n", '', (script) =>
+// The last entry of the real closed list, which the copies below append to.
+const CLOSED_LIST_TAIL = "  ['ucsfomop', ['ucsf']],\n];";
+const UNAFFILIATED_PAIR = "  ['livesessionagent', null],\n  ['livesession', null],\n";
+
+/**
+ * Run the unaffiliated fixture `name` against a copy of the generator whose
+ * closed list ends with `entries`, under renames-unaffiliated.json.
+ */
+function runUnaffiliated(tag, entries, { name = 'private-set-unaffiliated', out = outPath(), args = [] } = {}) {
+  return withMutant(tag, CLOSED_LIST_TAIL, `  ['ucsfomop', ['ucsf']],\n${entries}];`, (script) =>
     run({
-      input: fixture('private-set-unaffiliated'),
-      out: outPath(),
-      args: ['--assert-private-set'],
+      input: fixture(name),
+      out,
+      args: ['--assert-private-set', '--renames', renamesFixture('unaffiliated'), ...args],
       script,
     })
   );
-  assert.equal(r.code, 1, `the mutant must refuse the derived gptr entry\n${r.both}`);
+}
+
+test('the closed set accepts a private extension with no affiliation, and emits no affiliation row for it', () => {
+  // The livesessionagent card also puts its new id, livesession, into the
+  // compiled set through the rename map, and neither id gets an affiliation row.
+  const out = outPath();
+  const rs = rustPath();
+  const r = runUnaffiliated('unaffiliated', UNAFFILIATED_PAIR, { out, args: ['--emit-rust', rs] });
+  assert.equal(r.code, 0, r.both);
+  const rust = readFileSync(rs, 'utf8');
+  const normalized = rust.replace(/\s+/g, ' ').replace(/,\s*\]/g, ']').replace(/\[\s+/g, '[');
+  assert.match(
+    normalized,
+    /PRIVATE_EXTENSIONS: &\[&str\] = &\["cdw", "cdwagent", "livesession", "livesessionagent", "ucsfomop", "ucsfomopagent"\];/
+  );
+  assert.doesNotMatch(rust, /\("livesessionagent", &\[/, 'an unaffiliated private extension gets no affiliation row');
+  assert.doesNotMatch(rust, /\("livesession", &\[/, 'nor does the id it was renamed to');
+  assert.match(rust, /\("cdw", &\["ucsf"\]\)/, 'the UCSF rows are still emitted beside it');
+  const reg = JSON.parse(readFileSync(out, 'utf8'));
+  const live = reg.extensions.find((e) => e.id === 'livesessionagent');
+  assert.equal(live.privacy, 'private');
+  assert.equal('affiliation' in live, false, 'absent means unconstrained, so the registry omits the field');
+  // A rename partner is a name for the compiled set, never a catalog row.
+  assert.deepEqual(
+    reg.extensions.map((e) => e.id),
+    ['cdwagent', 'ucsfomopagent', 'livesessionagent']
+  );
+});
+
+test('the real closed list refuses the unaffiliated fixture, so the copy above is what admits it', () => {
+  const r = run({
+    input: fixture('private-set-unaffiliated'),
+    out: outPath(),
+    args: ['--assert-private-set', '--renames', renamesFixture('unaffiliated')],
+  });
+  assert.equal(r.code, 1, r.both);
+  assert.match(r.stderr, /"livesessionagent" is not in the closed private set/);
+});
+
+test('an unaffiliated private extension may not gain an affiliation by editing its card', () => {
+  // Absent and ["ucsf"] are different answers.
+  const out = outPath();
+  const r = runUnaffiliated('gains-affiliation', UNAFFILIATED_PAIR, {
+    name: 'private-set-unaffiliated-gains-affiliation',
+    out,
+  });
+  assert.equal(r.code, 1, r.both);
   assert.match(
     r.stderr,
-    /^registry: gptr: declares data-privacy="private" through the rename gptragent -> gptr .*but "gptr" is not in the closed private set/m
+    /^registry: .*"livesessionagent" is private with affiliation \[ucsf\], but the closed private set records \(absent\)/m
+  );
+  assert.equal(existsSync(out), false, 'a rejected run must leave the file it was asked to write absent');
+});
+
+test('mutant caught: a closed-set entry of [] is not the same as null', () => {
+  const r = runUnaffiliated(
+    'null-mutant',
+    "  ['livesessionagent', []],\n  ['livesession', null],\n"
+  );
+  assert.equal(r.code, 1, `the mutant must refuse the unaffiliated card\n${r.both}`);
+  assert.match(r.stderr, /"livesessionagent" is private with affiliation \(absent\), but the closed private set records \[\]/);
+});
+
+// ---- Renamed extensions keep their tier under both ids ---------------------
+// crates/biorouter/src/config/extension_renames.json maps an old extension id
+// to its new one (cdwagent -> cdw). When either end of a rename is a private
+// card, BOTH ids go into the compiled set with that card's affiliation: a store
+// that still names the old id, or a lookup that forgets to resolve a name,
+// keeps the private tier.
+//
+// Each mutant below changes the invented unaffiliated pair, run against the
+// fixture that is that set exactly as named. Without the mutants, a generator
+// that ignored the rename partner, or read `null` and `[]` alike for it, would
+// pass every other test here.
+
+test('mutant caught (m1): a rename partner nobody listed is refused as not in the closed set', () => {
+  const r = runUnaffiliated('partner-deleted', "  ['livesessionagent', null],\n");
+  assert.equal(r.code, 1, `the mutant must refuse the derived livesession entry\n${r.both}`);
+  assert.match(
+    r.stderr,
+    /^registry: livesession: declares data-privacy="private" through the rename livesessionagent -> livesession .*but "livesession" is not in the closed private set/m
   );
   // The advice names the map as well as the list, because either edit is the
   // decision being made.
@@ -1312,37 +1361,36 @@ test('mutant caught (m1): a rename partner nobody listed is refused as not in th
 });
 
 test('mutant caught (m2): the rename partner of an unaffiliated card is null, not []', () => {
-  const r = withMutant('gptr-empty-affiliation', "['gptr', null],", "['gptr', []],", (script) =>
-    run({
-      input: fixture('private-set-unaffiliated'),
-      out: outPath(),
-      args: ['--assert-private-set'],
-      script,
-    })
+  const r = runUnaffiliated(
+    'partner-empty-affiliation',
+    "  ['livesessionagent', null],\n  ['livesession', []],\n"
   );
-  assert.equal(r.code, 1, `the mutant must refuse the derived gptr entry\n${r.both}`);
+  assert.equal(r.code, 1, `the mutant must refuse the derived livesession entry\n${r.both}`);
   assert.match(
     r.stderr,
-    /"gptr" is private with affiliation \(absent\), but the closed private set records \[\]/
+    /"livesession" is private with affiliation \(absent\), but the closed private set records \[\]/
   );
 });
 
-test('mutant caught (m3): without the rename map, the closed set names gptr and no card declares it', () => {
+test('mutant caught (m3): without the rename map, the closed set names the partners and no card declares them', () => {
   const out = outPath();
-  const r = run({
-    input: fixture('private-set-unaffiliated'),
-    out,
-    args: ['--assert-private-set', '--renames', renamesFixture('empty')],
-  });
-  assert.equal(r.code, 1, `an empty map must leave gptr unaccounted for\n${r.both}`);
+  const r = withMutant('no-map', CLOSED_LIST_TAIL, `  ['ucsfomop', ['ucsf']],\n${UNAFFILIATED_PAIR}];`, (script) =>
+    run({
+      input: fixture('private-set-unaffiliated'),
+      out,
+      args: ['--assert-private-set', '--renames', renamesFixture('empty')],
+      script,
+    })
+  );
+  assert.equal(r.code, 1, `an empty map must leave the partners unaccounted for\n${r.both}`);
   assert.match(
     r.stderr,
-    /^registry: the closed private set names "gptr", but no card in this catalog declares data-privacy="private" with that data-extension-name/m
+    /^registry: the closed private set names "livesession", but no card in this catalog declares data-privacy="private" with that data-extension-name/m
   );
   const missingKeys = [...r.stderr.matchAll(/the closed private set names "([^"]+)"/g)]
     .map((match) => match[1])
     .sort();
-  assert.deepEqual(missingKeys, ['cdw', 'gptr', 'ucsfomop']);
+  assert.deepEqual(missingKeys, ['cdw', 'livesession', 'ucsfomop']);
   assert.equal(existsSync(out), false, 'a rejected run must leave the file it was asked to write absent');
 });
 

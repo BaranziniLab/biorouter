@@ -46,7 +46,7 @@ function gptragentRow(overrides: Record<string, unknown> = {}) {
     github: 'https://github.com/Broccolito/gptr',
     download: 'https://github.com/Broccolito/gptr/releases/download/bridge-v1.4.0/gptragent.brxt',
     filename: 'gptragent.brxt',
-    privacy: 'private',
+    privacy: 'public',
     extension_name: 'gptragent',
     ...overrides,
   };

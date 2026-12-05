@@ -16,10 +16,11 @@
 //! - `credentials`, credential stores and token commands
 //!   ([`credential_rows`]), parsed by the guard's own parser
 //!   (`biorouter_mcp::secret_guard::declared`) so the two crates cannot
-//!   disagree. The effective set is the embedded rows plus the loaded rows,
-//!   with no persisted union: a row added live and later removed from the
-//!   catalog stops applying at the next load, and a row that shipped in a
-//!   release is never lost before the next release.
+//!   disagree. The set held is the embedded rows plus the loaded rows, with
+//!   no persisted union: a row added live and later removed from the catalog
+//!   leaves the set at the next load, and a row that shipped in a release is
+//!   never lost before the next release. The rows are parsed and held only:
+//!   no guard decision reads them yet.
 //!
 //! The reader is tolerant where the registry is strict. Unknown fields are
 //! ignored; a row whose known fields fail the floors is dropped alone and
@@ -425,9 +426,9 @@ pub fn tool_kind_rows() -> ToolKindRows {
     }
 }
 
-/// The declared credential rows in force: every row the release embedded, plus
-/// every row of the loaded document. The guard's compiled floor is added by
-/// the guard itself.
+/// The declared credential rows held: every row the release embedded, plus
+/// every row of the loaded document. They are parsed and held only; no guard
+/// decision reads them yet.
 pub fn credential_rows() -> Vec<CredentialRow> {
     merged_credential_rows(declared::embedded_credential_rows(), &loaded())
 }

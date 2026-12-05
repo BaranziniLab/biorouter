@@ -1,7 +1,7 @@
 # The BAAM catalog
 
 > **What this is.** How the tracking system behind BAAM (the Biorouter AI Agent Marketplace) works: the catalog files in `landing/catalog/`, the files generated from them (the declarations channel among them), the checks that hold them to the page, and how to add, update, merge, retire or rename an extension or a skill.
-> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03. 66 extension rows (28 active) and 186 skill rows (174 active), both catalogs in format 2.
+> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03; the released floor check added 2026-12-04. 66 extension rows (28 active) and 186 skill rows (174 active), both catalogs in format 2.
 > **Audience:** anyone who changes a BAAM card, releases an extension or a skill, or reviews such a change.
 
 ## Why there is a catalog
@@ -12,7 +12,7 @@
 
 | File | What it holds |
 | --- | --- |
-| `landing/catalog/extensions.json` | One row per BAAM extension, active or not: id, display name, repository, group (`ucsf`, `tools` or `adapters`), version, status, aliases, job, licence, privacy and affiliation, the release (tag, asset, SHA-256), bundled skills, a provenance record (`source` and `contributors`), boundaries with look-alikes and a history. Retired rows say why and what to use instead. A row whose id Biorouter renamed locally records the new id in `renamed_locally_to`. An optional `min_biorouter` (a plain `MAJOR.MINOR.PATCH`) names the oldest Biorouter the item needs; it is published only in `declarations.json`. |
+| `landing/catalog/extensions.json` | One row per BAAM extension, active or not: id, display name, repository, group (`ucsf`, `tools` or `adapters`), version, status, aliases, job, licence, privacy and affiliation, the release (tag, asset, SHA-256), bundled skills, a provenance record (`source` and `contributors`), boundaries with look-alikes and a history. Retired rows say why and what to use instead. A row whose id Biorouter renamed locally records the new id in `renamed_locally_to`. An optional `min_biorouter` (a plain `MAJOR.MINOR.PATCH`) names the oldest Biorouter the item needs; it must be a published stable Biorouter release at or below the latest one, and it is published only in `declarations.json`. |
 | `landing/catalog/skills.json` | A mirror of `catalog.json` in BaranziniLab/biorouter-skills, byte for byte, with one line added: `source_commit`, the commit it was copied from. Each row carries the same provenance record. Skills are tracked where their content lives, so a pull request there changes a skill and its row together. |
 | `landing/catalog/credentials.json` | The credential rows of `declarations.json`: each names a credential store or token command a command line tool keeps, and the catalog items that use it. See [Declarations](#declarations). |
 | `landing/catalog/jobs.json` | The job vocabulary, the jobs Biorouter itself owns (built-in extensions and skills), the required jobs with their owner or the round that plans one (the gap list), and the look-alike screen settings. |
@@ -72,8 +72,8 @@ The shared rules are in `landing/scripts/lib/catalog-rules.mjs`, a verbatim copy
 | --- | --- |
 | `node landing/scripts/check-catalog.mjs` | The check above. |
 | `node landing/scripts/check-catalog.mjs --skills-repo <biorouter-skills checkout>` | Compares the mirror with that checkout's `catalog.json` at `source_commit`, and `landing/scripts/lib/catalog-rules.mjs` with that checkout's `scripts/lib/catalog-rules.mjs` at the same commit. |
-| `node landing/scripts/check-catalog.mjs --remote` | The same two comparisons against the copies on GitHub at `source_commit`. The landing deploy runs this. |
-| `node landing/scripts/check-catalog.mjs --released-private` | Checks that every active private extension row is covered by the published app release pinned in `RELEASED_PRIVATE`: that release compiled the row's key into `registry_private.rs`, or it is at or above `RECORDS_TIER_AT_INSTALL_SINCE` (see [Add an extension or a skill](#add-an-extension-or-a-skill)). |
+| `node landing/scripts/check-catalog.mjs --remote` | The same two comparisons against the copies on GitHub at `source_commit`, and the released floor check below. The landing deploy runs this. |
+| `node landing/scripts/check-catalog.mjs --released-private` | Checks that every active private extension row is covered by the published app release pinned in `RELEASED_PRIVATE`: that release compiled the row's key into `registry_private.rs`, or it is at or above `RECORDS_TIER_AT_INSTALL_SINCE` (see [Add an extension or a skill](#add-an-extension-or-a-skill)). It also runs the released floor check: every extension row's `min_biorouter`, retired rows included, must name a published, non-draft, non-prerelease Biorouter release (tag `v<min_biorouter>`) at or below the latest one (rule `released-floor`), because the app refuses an install on any version below the floor. With both flags it runs once; with no row carrying a floor it makes no request. |
 | `node landing/scripts/check-catalog.mjs --remote-repos` | PV16: each active extension repository's `README.md`, `NOTICE` and `manifest.json` on its default branch, against its row ([Provenance and credits](provenance.md#pv16-the-extension-repositories)). Opt-in, and not part of the deploy's run. |
 | `node --test landing/scripts/check-catalog.test.mjs` | The calibration of D3 against the baseline catalog, and one mutant per rule, PV14, PV15 and PV16 included. |
 | `node landing/scripts/write-credits.mjs` | Writes the credit lines, the curator lines and the skill cards' `data-version` and `data-license` into `landing/baam.html`. |
@@ -116,9 +116,9 @@ Format 1, with invented names:
 | --- | --- | --- |
 | `extensions.<id>.min_biorouter` | The optional `min_biorouter` of a row in `extensions.json`. | From the loaded document only, to refuse an install before the download. The manifest check stays authoritative. |
 | `tool_kinds` | Nothing yet; the build writes an empty list. | The embedded rows and the loaded rows, kept apart for the rules that read them. |
-| `credentials` | The rows of `credentials.json`. | The compiled floor, plus the rows of the copy the release embeds, plus the rows of the loaded document. A row added live and later removed from the catalog stops applying when the next document loads; a row a release shipped stays until the next release. Nothing is kept as a union across loads. |
+| `credentials` | The rows of `credentials.json`. | Parsed and held as data: the rows of the copy the release embeds, plus the rows of the loaded document. No guard decision reads them yet, so a row changes nothing the secret guard allows or refuses. A row added live and later removed from the catalog leaves the held set when the next document loads; a row a release shipped stays until the next release. Nothing is kept as a union across loads. |
 
-**How the app reads it.** `crates/biorouter-mcp/src/secret_guard/declared.rs` embeds the file at build time (`EMBEDDED_DECLARATIONS`) and parses its credential rows at first use, so they apply in every process with no call. `crates/biorouter/src/marketplace_declarations.rs` parses the other fields and reads credential rows through the same parser, so the two cannot disagree. The reader is tolerant where registry v2 is strict:
+**How the app reads it.** `crates/biorouter-mcp/src/secret_guard/declared.rs` embeds the file at build time (`EMBEDDED_DECLARATIONS`) and parses its credential rows at first use, so any process can read them with no call to load anything. No guard decision reads them yet. `crates/biorouter/src/marketplace_declarations.rs` parses the other fields and reads credential rows through the same parser, so the two cannot disagree. The reader is tolerant where registry v2 is strict:
 
 - an unknown field, at any level, is ignored;
 - a row whose known fields fail the floors below is dropped on its own, and the drop is logged once;
@@ -135,11 +135,11 @@ The loaded document is the live one when it parses, else the last good copy (`st
 - A token command has 1 to 16 programs, each a bare name of `[A-Za-z0-9._+-]` (at most 64 characters) or a `**/` glob with a literal folder segment and a bare last segment; a `path` of up to 4 levels of 1 to 8 words, at least one level unless a `flag` is given; and an optional `flag` of 1 to 8 names and a `boolean`. A row holds at most 16 commands.
 - A credential row names 1 to 64 items in `used_by` and has at least one store or token command.
 - A tool kinds row has an exact semantic version (at most 64 characters), 1 to 512 tools, each named in at most 128 characters with no `__` and kinded `read` or `consequential`, and a `bundle_sha256` of 64 lowercase hex, required when any tool is `read`.
-- `min_biorouter` is a plain `MAJOR.MINOR.PATCH`, with no prefix, pre-release or build.
+- `min_biorouter` is a plain `MAJOR.MINOR.PATCH`, with no prefix, pre-release or build. The plain check reads only that shape; `--remote` and `--released-private` also refuse a floor that is not a published stable Biorouter release at or below the latest one (rule `released-floor`), so a data push cannot refuse an install on the latest release.
 
 `build-registry.mjs` refuses to build a row the floors refuse, and writes nothing; `check-catalog.mjs` is stricter still about the source, refusing a key in `credentials.json` the app would ignore, so a typo cannot silently weaken a row.
 
-**Declare something.** Add the row to `landing/catalog/credentials.json`, or `min_biorouter` to the extension's row in `landing/catalog/extensions.json`, then run `node landing/scripts/build-registry.mjs` and commit the regenerated `landing/declarations.json` with it. A new field joins the document without a format change, because older apps ignore it.
+**Declare something.** Add the row to `landing/catalog/credentials.json`, or `min_biorouter` (only a Biorouter version already released) to the extension's row in `landing/catalog/extensions.json`, then run `node landing/scripts/build-registry.mjs` and commit the regenerated `landing/declarations.json` with it. A new field joins the document without a format change, because older apps ignore it.
 
 ## Common changes
 
