@@ -208,13 +208,12 @@ fn an_id_two_folders_hold_is_refused_and_nothing_is_touched() {
 fn install_failing_program(home: &Path) {
     let bin = home.join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
-    let program = bin.join("biorouter-crew");
-    fs::write(
-        &program,
+    // Written by a child process: the restart runs it while sibling tests fork (ETXTBSY).
+    write_executable(
+        &bin.join("biorouter-crew"),
         b"#!/bin/sh\necho 'boom: the new program could not start' >&2\nexit 3\n",
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
 }
 
 #[test]
@@ -617,7 +616,12 @@ mod linux {
         let (home, store) = home("restart-real");
         let bin = home.path().join(".local/bin");
         fs::create_dir_all(&bin).unwrap();
-        fs::copy(BINARY, bin.join("biorouter-crew")).unwrap();
+        // Copied by a child process: the restart runs it while sibling tests fork (ETXTBSY).
+        write_executable(
+            &bin.join("biorouter-crew"),
+            &fs::read(BINARY).unwrap(),
+            0o755,
+        );
         let json_of = |output: std::process::Output| -> Value {
             assert!(
                 output.status.success(),
