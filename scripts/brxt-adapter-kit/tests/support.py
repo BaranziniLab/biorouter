@@ -47,6 +47,15 @@ def adapter_data(name: str) -> dict[str, Any]:
     return data
 
 
+# The Biorouter version every test call states in its tools/call _meta, and the
+# floor the fixtures declare (kit 1.2.0, OP-P0-07).
+HOST_VERSION = "1.95.0"
+HOST_META = {"biorouter-host-version": HOST_VERSION}
+
+# Echo servers listen on loopback, which the kit's address floor refuses unless
+# a test says otherwise.
+LOOPBACK = safe_http.NetworkPolicy(allow_loopback=True)
+
 SECRETS = {
     "A_TOKEN": "alpha-token-7f3c9a1e5b",
     "B_KEY": "beta-key-2d8e4f6a0c",
@@ -84,7 +93,7 @@ class EchoTestCase(unittest.TestCase):
             user_agent="brxt-kit-tests/1",
             environ=dict(SECRETS if env is None else env),
             verify=self.fleet.ca.client_context(),
-            trust_env=False,
+            network=LOOPBACK,
         )
 
     def sent(self, server: Optional[str] = None) -> list[Any]:
