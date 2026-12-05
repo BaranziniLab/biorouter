@@ -3736,11 +3736,16 @@ mod tests {
     /// 2026-11-27, step 6 of the provenance plan), in the words the BAAM page
     /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes
     /// exactly these two lines for an in-house and an ideas-derived record.
+    /// `knowledge-ingest-okf` is adapted, as the owner chose, and its line
+    /// names the work it adapts; those names are data, so only the line's
+    /// fixed parts are pinned here.
     #[test]
     fn every_shipped_skill_states_its_origin_credit_and_curator() {
         use crate::agents::skill_credits::SkillCredit;
         use crate::marketplace_credits::CreditOrigin;
+        const LAB: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF)";
         const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
+        const ADAPTED_FROM: &str = ", with guidance adapted from ";
         const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
         let shipped = shipped_skills().copied().chain(std::iter::once((
             crate::knowledge::soul::SOUL_SKILL_DIR,
@@ -3749,6 +3754,22 @@ mod tests {
         let mut seen = 0;
         for (name, content) in shipped {
             let (metadata, _) = SkillsClient::parse_frontmatter(content).unwrap();
+            if name == "knowledge-ingest-okf" {
+                let stated = metadata
+                    .credit
+                    .unwrap_or_else(|| panic!("{name}: no credit"));
+                assert_eq!(stated.origin, Some(CreditOrigin::Adapted), "{name}");
+                assert_eq!(stated.curated_by.as_deref(), Some(CURATED), "{name}");
+                let line = stated.credit.unwrap_or_default();
+                let adapted = line
+                    .strip_prefix(LAB)
+                    .and_then(|rest| rest.strip_prefix(ADAPTED_FROM))
+                    .and_then(|rest| rest.strip_suffix('.'))
+                    .unwrap_or_else(|| panic!("{name}: {line:?}"));
+                assert!(!adapted.trim().is_empty(), "{name}: {line:?}");
+                seen += 1;
+                continue;
+            }
             let want = if name == "develop-biorouter-skill" {
                 SkillCredit {
                     origin: Some(CreditOrigin::IdeasDerived),
