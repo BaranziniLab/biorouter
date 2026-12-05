@@ -35,6 +35,7 @@ import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { PAGES, SITE } from './seo-pages.mjs';
+import { SITE_VERIFICATION_FILES } from './check-seo.mjs';
 
 export const LANDING = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -77,6 +78,8 @@ export const KEEP = [
   ]),
   // For crawlers and agents.
   'robots.txt', 'llms.txt', 'sitemap.xml',
+  // Search engines' site verification files; check-seo.mjs holds each one's exact text.
+  ...SITE_VERIFICATION_FILES.keys(),
   // Read by the installed app and by the BAAM page.
   'registry.json', 'credits.json',
   // Sets the custom domain on every deploy.
@@ -95,6 +98,8 @@ export const REQUIRED = [
   ...PAGE_FILES,
   'robots.txt', 'llms.txt', 'sitemap.xml', 'registry.json', 'credits.json', 'CNAME',
   'assets/og/biorouter-card.png',
+  // Losing one unverifies the site in that search engine's console.
+  ...SITE_VERIFICATION_FILES.keys(),
 ];
 
 // Tracked under landing/, not excluded by a rule below, and still not

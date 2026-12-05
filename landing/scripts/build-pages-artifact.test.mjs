@@ -20,6 +20,7 @@ import {
   references, REQUIRED, stage, walk, WHEN_PRESENT,
 } from './build-pages-artifact.mjs';
 import { PAGES } from './seo-pages.mjs';
+import { SITE_VERIFICATION_FILES } from './check-seo.mjs';
 
 // What the real tree holds today that must never be published, one of each kind.
 const NOT_THE_WEBSITE = [
@@ -112,6 +113,7 @@ test('the contract: what a deploy may never go without', () => {
     assert.ok(REQUIRED.includes(rel), `${rel} is not required`);
   }
   for (const page of PAGES) assert.ok(REQUIRED.includes(page.file), `${page.file} is not required`);
+  for (const rel of SITE_VERIFICATION_FILES.keys()) assert.ok(REQUIRED.includes(rel), `${rel} is not required`);
   assert.deepEqual(WHEN_PRESENT, ['provider-catalogs/baseten.json']);
   assert.deepEqual(GENERATED, ['sitemap.xml']);
   for (const rel of NOT_THE_WEBSITE) assert.ok(excludedReason(rel), `${rel} is not excluded`);
