@@ -28,11 +28,15 @@ biorouter session --resume -n gwas-followup --history</code></pre>
     <tr><td><kbd>Shift+Enter</kbd></td><td>New line. <kbd>Ctrl+J</kbd> also works.</td></tr>
     <tr><td><kbd>Ctrl+C</kbd></td><td>Stop the running turn. With nothing running, clear the text; on an empty line, leave. <kbd>Ctrl+D</kbd> also leaves.</td></tr>
     <tr><td><kbd>Up</kbd></td><td>Recall a message you sent earlier. <kbd>Down</kbd> goes back.</td></tr>
-    <tr><td><kbd>PageUp</kbd></td><td>Scroll the conversation. <kbd>PageDown</kbd> scrolls back.</td></tr>
+    <tr><td><kbd>PageUp</kbd></td><td>Scroll the conversation. <kbd>PageDown</kbd> scrolls back. The mouse wheel scrolls three lines at a time.</td></tr>
     <tr><td><kbd>/</kbd></td><td>List commands, skills, extensions and knowledge bases. <kbd>Tab</kbd> or <kbd>Enter</kbd> picks one.</td></tr>
     <tr><td><kbd>Ctrl+T</kbd></td><td>Start or stop dictation. The text lands at the cursor and is not sent until you press <kbd>Enter</kbd>. <kbd>Esc</kbd> cancels the recording only.</td></tr>
+    <tr><td><kbd>Ctrl+B</kbd></td><td>Show or hide the subagent pane.</td></tr>
+    <tr><td><kbd>Ctrl+O</kbd></td><td>Move into the subagent pane and back. <kbd>Up</kbd> and <kbd>Down</kbd> choose a subagent, <kbd>Enter</kbd> opens its chat to read, and <kbd>Esc</kbd> returns.</td></tr>
   </tbody>
 </table></div>
+<p>Two status lines sit above the input. The first shows the chat's model and provider, and <strong>Private</strong> for a private chat. The second counts the chat's skills, extensions and knowledge bases and shows how full the context window is. Messages waiting to be sent are listed above the status lines, in the order they will run. Replies are drawn from their Markdown, tables included, and each tool call starts with a <strong>tool call</strong> badge and the tool's name.</p>
+<p>In the full screen chat, when the next tool call starts, the previous tool result folds to one line that says how many lines it folded. A one line result and a result that shows an artifact stay as they are, and nothing folds with <code class="code-token">--debug</code>. Biorouter captures the mouse so the wheel scrolls the conversation. To use your terminal's own text selection, hold the key your terminal uses to bypass mouse capture while you drag. Which key that is depends on the terminal.</p>
 
 <h3 id="cli-dictate">Dictate</h3>
 <p>In the full screen chat, the classic prompt and a shared chat, press <kbd>Ctrl+T</kbd> or type <code>/dictate</code>. In <code>biorouter session attach</code>, <code>/dictate</code> asks <code>Send? [y/N]</code> before anything is sent. Outside a chat, <code>biorouter dictate</code> records, shows the text for you to check, then prints it, so nothing you have not read reaches another command. The first time, macOS asks for your terminal app, not for Biorouter. See <a href="#app-dictation">Dictation</a> for the model and your dictionary.</p>
@@ -59,12 +63,23 @@ biorouter transcribe memo.m4a</code></pre>
     <tr><td><code>/goal</code></td><td><code>/goal &lt;condition&gt;</code> keeps working until it holds. <code>/goal clear</code> drops it.</td></tr>
     <tr><td><code>/loop</code></td><td><code>/loop 5m &lt;prompt&gt;</code> repeats a prompt. <code>/loop stop &lt;id&gt;</code> ends it.</td></tr>
     <tr><td><code>/schedule</code></td><td><code>/schedule @daily &lt;prompt&gt;</code> schedules a prompt. <code>/schedule list</code> shows the jobs.</td></tr>
-    <tr><td><code>/bug</code></td><td><code>/bug &lt;what went wrong&gt;</code> reports a Biorouter bug. The agent checks the chat, the docs and the source code, then shows you the issue to approve. Nothing is filed without your approval.</td></tr>
+    <tr><td><code>/bug</code></td><td><code>/bug &lt;what went wrong&gt;</code> reports a Biorouter bug. The agent checks the chat, the docs and the source code, then shows you the exact issue to approve. Nothing is filed without your approval. <a href="#cli-bug">How it is filed</a> depends on this computer.</td></tr>
     <tr><td><code>/ext:</code></td><td><code>/ext:developer</code> points the next reply at one extension, and <code>/skill:</code> and <code>/kb:</code> at a skill or a knowledge base. A name with spaces goes in parentheses: <code>/skill(literature review)</code>.</td></tr>
     <tr><td><code>/&lt;shortcut&gt;</code></td><td>Run a workflow you gave a slash shortcut.</td></tr>
   </tbody>
 </table></div>
-<p>The terminal adds <code>/rename &lt;name&gt;</code>, <code>/diverge [name]</code> to copy the chat into a new one, <code>/dictate</code> and <code>/dictionary</code> (see <a href="#cli-dictate">Dictate</a>), <code>/help</code> and <code>/exit</code>. The classic prompt also has <code>/mode auto|approve|smart_approve|chat</code>, <code>/plan</code> and <code>/endplan</code>, <code>/workflow [file.yaml]</code> to save the chat as a workflow, <code>/builtin</code> and <code>/extension</code> to add extensions, <code>/t</code> for the color theme and <code>/r</code> for full tool output.</p>
+<p>The terminal adds <code>/rename &lt;name&gt;</code>, <code>/diverge [name]</code> to copy the chat into a new one, <code>/model</code> to show the chat's model, <code>/folder-access</code> to list the folders outside the working folder this chat may use (<code>/folder-access revoke &lt;id&gt;</code> takes one back), <code>/dictate</code> and <code>/dictionary</code> (see <a href="#cli-dictate">Dictate</a>), <code>/help</code> and <code>/exit</code>. A running terminal chat cannot switch its model, so <code>/model</code> also prints the <code>session --resume</code> command that starts it again on another model.</p>
+<p>The full screen chat also has <code>/subagents</code> to show or hide the subagent pane (<code>/subagents list</code> numbers the subagents), <code>/attach &lt;number&gt;</code> to read one subagent's chat until you press <kbd>Esc</kbd> (an ID or name works too), and <code>/decisions</code> for this chat's decision model calls by source and by turn, where <kbd>Enter</kbd> on a source shows its last calls. The classic prompt answers these three with the <code>biorouter session</code> command that does the job from another terminal. The classic prompt also has <code>/mode auto|approve|smart_approve|chat</code>, <code>/plan</code> and <code>/endplan</code>, <code>/workflow [file.yaml]</code> to save the chat as a workflow, <code>/builtin</code> and <code>/extension</code> to add extensions, <code>/t</code> for the color theme and <code>/r</code> for full tool output.</p>
+<p id="cli-bug">After you approve a <code>/bug</code> report, Biorouter files it in one of three ways. The approval card says which one before you approve.</p>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>On this computer</th><th>What approving does</th></tr></thead>
+  <tbody>
+    <tr><td>The GitHub CLI (<code>gh</code>) is installed and signed in</td><td>Creates the public issue at once, under your own GitHub account. If <code>gh</code> fails before it posts, the new issue page opens instead.</td></tr>
+    <tr><td>No signed in <code>gh</code></td><td>Opens a new issue page in your browser with the report filled in, or prints its link when no browser opens. Nothing is posted until you submit it there.</td></tr>
+    <tr><td>No signed in <code>gh</code>, and the report is too long for a link</td><td>Saves the report as a Markdown file and opens the new issue page, for you to paste it. Nothing is posted.</td></tr>
+  </tbody>
+</table></div>
+<p>In a chat connected to Crew, or where nobody can approve a report, such as a <code>biorouter serve</code> browser, <code>/bug</code> says it cannot file and gives the new issue link. To add the chat's diagnostics zip, make it with <code>biorouter session diagnostics</code> or the app's <strong>Report a problem</strong> dialog (<a href="#app-bug-report">Reporting a bug</a>), and read it first: it holds the whole conversation. Leave it off the issue for a private chat, because the issue is public. In that dialog, <strong>File a bug on GitHub</strong> always opens a page with your system details for you to fill in, and never uses <code>gh</code>.</p>
 
 <h3 id="cli-sessions">Sessions</h3>
 <p>Every chat is a session in one local store that the app and the command line share. The <code>session</code> commands come in two kinds. Four of them, <code>subagents</code>, <code>decisions</code>, <code>monitors</code> and <code>gates</code>, work either way: they read the running service when there is one, and the stored chat otherwise.</p>
@@ -110,6 +125,7 @@ biorouter session watch 20260929_2 --follow
 biorouter session attach 20260929_2
 biorouter session cancel 20260929_2</code></pre>
 <p>On a chat that is running, use <code>attach</code>, not <code>session --resume</code>: resuming opens a second agent on the same chat. <code>send --no-wait</code> returns at once, but the service stops a turn that nothing has been attached to for five minutes, so leave it off for long turns. A service started by hand has no user action key, so it refuses to steer a turn already running and says so; stopping still works.</p>
+<p>If a private chat would start in this terminal on a public model, Biorouter stops before anything is sent. The message says where that model came from (the <code class="code-token">--provider</code> flag, the chat's saved model, a workflow that pins it, or your default), lists the private models on this install, and prints the <code>biorouter session --resume</code> command that runs the chat on one of them. With no private model set up, it says to run <code>biorouter configure</code>. It also prints <code>biorouter session declassify SESSION_ID</code>, for a chat whose contents are not private after all.</p>
 
 <h3 id="cli-run">Run one task</h3>
 <p><code>biorouter run</code> sends one request and exits. Use it in scripts, on a cluster or in CI.</p>
@@ -122,7 +138,18 @@ biorouter run --workflow variants.yaml --explain</code></pre>
 <pre>
 <code>biorouter run --no-session --provider llamacpp --model qwen3.8-27b \
   --output-format json --max-turns 10 \
-  -t "Check samples.csv for duplicate sample IDs"</code></pre>
+  --require-file duplicates.csv \
+  -t "Check samples.csv for duplicate sample IDs and list them in duplicates.csv"</code></pre>
+<p>A run without <code class="code-token">--interactive</code> has nobody to approve a tool call, so any approval it needs is refused at once and the agent is told why. Nobody can type <code>/effort</code> either: set <code class="code-token">BIOROUTER_RUN_EFFORT</code> instead (<a href="#cli-ref-env">terminal settings</a>). <code class="code-token">--require-file</code> names a file the run must leave behind; while it is missing or empty, the agent is sent back to write it.</p>
+<p>When the agent runs a Code Execution script, the terminal chat and <code>biorouter run</code>'s text output list the calls the script really made, with their evaluated arguments, ahead of its output: one line per call, or every argument in full with <code class="code-token">--debug</code>. In the classic prompt, <code>/r</code> also shows every argument in full. Credential values are withheld either way.</p>
+<p>With <code>--output-format json</code>, the document's <code>metadata</code> has <code>status</code> (<code>completed</code> or <code>failed</code>) and these fields, which <code>stream-json</code> puts on its final <code>complete</code> event:</p>
+<ul>
+  <li><code>stop_reason</code>: why the turn ended, such as <code>end_turn</code>, <code>turn_limit</code>, <code>tool_call_limit</code>, <code>monitor_stop</code> or <code>cancelled</code>.</li>
+  <li><code>actions</code> and <code>tool_calls</code>: the model requests and tool calls the turn made.</li>
+  <li><code>wall_s</code>: the seconds the turn took.</li>
+  <li><code>missing_files</code>: with <code class="code-token">--require-file</code>, each required file the run ended without, and why.</li>
+  <li><code>store_degraded</code> and <code>unsaved_rows</code>: present only when the chat store ran out of space during the run. <code>store_degraded</code> is <code>true</code>, and <code>unsaved_rows</code> counts the rows still not saved when the run ended; <code>0</code> means every row was saved once space came back. Rows still unsaved make the run exit 5.</li>
+</ul>
 
 <h3 id="cli-workflows">Workflows and schedules</h3>
 <p>A workflow is a saved recipe for a chat, and a schedule runs one on a cron expression. <a href="#workflows">Workflows and scheduling</a> explains how to write both.</p>
@@ -147,6 +174,7 @@ biorouter schedule remove --schedule-id review-weekly</code></pre>
 <code>biorouter doctor
 biorouter doctor --fix
 biorouter doctor --fix uv</code></pre>
+<p>The desktop app has the same help. When an install fails in its <strong>Install missing dependencies</strong> dialog, or an extension update fails, <strong>Debug with Biorouter</strong> opens a new chat window that holds the error and details of this computer, so the agent can work on it.</p>
 
 <h2 id="cli-reference">Reference</h2>
 <p>Short names: <code>s</code> and <code>sessions</code> for <code>session</code>, <code>kb</code> for <code>knowledge</code>, <code>ext</code> for <code>extension</code>, <code>sched</code> for <code>schedule</code>, <code>p</code> and <code>ps</code> for <code>project</code> and <code>projects</code>, <code>install-cli</code> for <code>setup-path</code>, <code>headless</code> for <code>serve</code>. The <code>workflow</code>, <code>schedule</code> and <code>doctor</code> commands are covered above. Environment variables are on <a href="#config-env">Configuration</a>, except <a href="#cli-ref-env">terminal settings</a> only the command line reads and the ones under <a href="#cli-serve">Browser access</a>.</p>
@@ -210,6 +238,7 @@ biorouter doctor --fix uv</code></pre>
     <tr><td><code class="code-token">--no-session</code></td><td>Store nothing. <code>-n NAME</code> names the session instead, and <code>-r</code> resumes a previous run.</td></tr>
     <tr><td><code class="code-token">--quiet</code></td><td>Print only the answer (<code>-q</code>).</td></tr>
     <tr><td><code class="code-token">--output-format</code></td><td><code>text</code>, <code>json</code> for one result at the end, or <code>stream-json</code> for events as they happen.</td></tr>
+    <tr><td><code class="code-token">--require-file</code></td><td>A file the run must leave behind, not empty. While it is missing or empty, the agent is sent back to write it, up to three times by default (<code class="code-token">BIOROUTER_DONE_GATE_MAX_ITERATIONS</code>). A run that still ends without it exits 4. A relative path is read from the chat's working folder. Repeatable. Not with <code class="code-token">--interactive</code> or <code class="code-token">--shared-daemon</code>.</td></tr>
   </tbody>
 </table></div>
 <p>The model, limit and extension flags, <code class="code-token">--decision-model</code> and <code class="code-token">--monitors</code> work as they do for <code>session</code>. <code class="code-token">--local</code> is for <code>session</code> only.</p>
@@ -275,7 +304,7 @@ biorouter doctor --fix uv</code></pre>
 <p>The ingest, query and lint commands take <code class="code-token">--provider</code> and <code class="code-token">--model</code>. See <a href="#knowledge">Knowledge bases</a>.</p>
 
 <h3 id="cli-ref-env">Settings only the command line reads</h3>
-<p>The first three settings can be written in <code>config.yaml</code> or set as a variable. The variable wins. <code class="code-token">BIOROUTER_CLI_CLASSIC</code> and <code class="code-token">BIOROUTER_CLI_DICTATION_KEY</code> work only from the environment.</p>
+<p>The first three settings can be written in <code>config.yaml</code> or set as a variable. The variable wins. <code class="code-token">BIOROUTER_CLI_CLASSIC</code>, <code class="code-token">BIOROUTER_CLI_DICTATION_KEY</code> and <code class="code-token">BIOROUTER_RUN_EFFORT</code> work only from the environment.</p>
 <div class="doc-table-scroll"><table class="ref doc-options">
   <colgroup><col style="width: min(208px, 32vw)"><col></colgroup>
   <thead><tr><th>Setting</th><th>What it does</th></tr></thead>
@@ -285,6 +314,7 @@ biorouter doctor --fix uv</code></pre>
     <tr><td><code class="code-token">BIOROUTER_WORKFLOW_GITHUB_REPO</code></td><td>A GitHub <code>owner/repo</code> to find workflows in by name. It needs the <code>gh</code> command, signed in. <code>configure</code> can set it.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_CLI_CLASSIC</code></td><td>Any value selects the classic terminal prompt instead of the full screen chat.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_CLI_DICTATION_KEY</code></td><td>The <kbd>Ctrl</kbd> letter that starts and stops dictation in a terminal chat, <code>t</code> by default. An empty value turns the chord off, and <code>/dictate</code> still works. The full screen chat does not offer a letter it already uses (B, C, D or O). When it matches <code class="code-token">BIOROUTER_CLI_NEWLINE_KEY</code>, the newline key wins.</td></tr>
+    <tr><td><code class="code-token">BIOROUTER_RUN_EFFORT</code></td><td>How hard the model thinks in <code>biorouter run</code> without <code class="code-token">--interactive</code>: <code>quick</code>, <code>normal</code> or <code>deep</code>, or <code>low</code>, <code>medium</code> or <code>high</code>. Unset, the run keeps the chat's effort. A value that names no effort is ignored with a warning. A chat you type in ignores it; use <code>/effort</code> there.</td></tr>
   </tbody>
 </table></div>
 
@@ -296,6 +326,9 @@ biorouter doctor --fix uv</code></pre>
     <tr><td><code>0</code></td><td>Finished.</td></tr>
     <tr><td><code>1</code></td><td>Any other error.</td></tr>
     <tr><td><code>2</code></td><td>The command needs a person at a terminal and found none, for example <code>configure</code>, or <code>session remove</code> without <code class="code-token">--yes</code>.</td></tr>
+    <tr><td><code>3</code></td><td><code>biorouter run</code> stopped before its work was done. A monitor stopped the turn, a phase gate held the plan or a phase was left blocked, or the run reached a limit: <code class="code-token">--max-turns</code>, the tool call limit, the stall check, the budget for one reply or a usage limit. The line it prints says how to carry on.</td></tr>
+    <tr><td><code>4</code></td><td><code>biorouter run</code> ended without a file named by <code class="code-token">--require-file</code>: missing, empty, not a regular file, or unreadable.</td></tr>
+    <tr><td><code>5</code></td><td><code>biorouter run</code> finished, but the chat store ran out of space and some of the run could not be saved. The answer is there; the stored chat is not whole.</td></tr>
     <tr><td><code>70</code></td><td>The provider call failed for a reason other than credentials, for example a network error, a server error or a rate limit.</td></tr>
     <tr><td><code>75</code></td><td>The provider rejected the credentials.</td></tr>
     <tr><td><code>76</code></td><td>The model kept calling one tool until the loop guard stopped the turn.</td></tr>
@@ -306,6 +339,7 @@ biorouter doctor --fix uv</code></pre>
     <tr><td><code>81</code></td><td>A signed turn was cut off during a tool call and rolled back. Run it again.</td></tr>
   </tbody>
 </table></div>
+<p>When more than one applies, <code>biorouter run</code> exits with the first in this order: 70 and up, then 4, then 3, then 5. It prints a line on standard error for each one that applies.</p>
 
 <h2 id="cli-serve">Browser access</h2>
 <p><code>biorouter serve</code> shows the desktop app's interface in a web browser. Use it on a Linux server, in a container, or on a machine you reach over SSH. It starts its own <code>biorouterd</code>, which serves the interface and its API from one address.</p>
@@ -324,7 +358,8 @@ sudo dnf install ./biorouter-cli-*-1.x86_64.rpm</code></pre></li>
 <pre>
 <code>  Biorouter is serving at
 
-      http://127.0.0.1:8765/?t=1f4c9e02...</code></pre></li>
+      http://127.0.0.1:8765/?t=1f4c9e02...</code></pre>
+The token is in that address only when <code>serve</code> made it for this launch and its output is a terminal. Otherwise run <code>biorouter serve url</code> to see the whole address (<a href="#cli-serve-token">The access token</a>).</li>
 </ol>
 <p><kbd>Ctrl+C</kbd> stops <code>serve</code> and its service and frees the port. Past chats show in both <code>serve</code> and the desktop app, since both read the same chat store, but a turn running in one does not show in the other.</p>
 <div class="doc-table-scroll"><table class="ref doc-options">
@@ -336,8 +371,9 @@ sudo dnf install ./biorouter-cli-*-1.x86_64.rpm</code></pre></li>
     <tr><td><code class="code-token">--open</code></td><td>Open a browser when the server is ready, without putting the token on a command line.</td></tr>
     <tr><td><code class="code-token">--token</code></td><td>Use a fixed token instead of a new one. Other accounts can read it in <code>ps</code>; <a href="#cli-serve-token">The access token</a> has a safer way.</td></tr>
     <tr><td><code class="code-token">--no-token</code></td><td>Serve with no token. Refused unless the address is local.</td></tr>
+    <tr><td><code class="code-token">--print-url</code></td><td>Print the address with its token wherever the output goes, even when the token came from <code class="code-token">--token</code> or <code class="code-token">BIOROUTER_BROWSER_TOKEN</code>. Anything that keeps that output, such as a service log, can open Biorouter until the token changes.</td></tr>
     <tr><td><code class="code-token">--web-dir</code></td><td>The folder holding the built interface, when <code>serve</code> cannot find it. It must contain an <code>index.html</code>. <code class="code-token">BIOROUTER_SERVE_UI</code> does the same.</td></tr>
-    <tr><td><code class="code-token">--public-url</code></td><td>The <code>https://</code> address a reverse proxy serves the interface at, path included. <code>serve</code> prints it with the token. <code class="code-token">BIOROUTER_PUBLIC_URL</code> does the same.</td></tr>
+    <tr><td><code class="code-token">--public-url</code></td><td>The <code>https://</code> address a reverse proxy serves the interface at, path included. <code>serve</code> prints it as the address to open. <code class="code-token">BIOROUTER_PUBLIC_URL</code> does the same.</td></tr>
     <tr><td><code class="code-token">--no-dictation-install</code></td><td>Stop browsers on this service from installing speech models. The host can still run <code>biorouter dictation install</code>. <code class="code-token">BIOROUTER_DICTATION_BROWSER_INSTALL=false</code> and managed policy also stop browser installs.</td></tr>
     <tr><td><code class="code-token">--computer-use-approval</code></td><td>Set a Biorouter Copilot approval key of at least 16 characters, typed at the terminal. It is never saved.</td></tr>
     <tr><td><code class="code-token">--folder-access-approval</code></td><td>Set a folder approval key of at least 16 characters, typed at the terminal. A person types it in the browser's <strong>Folder approval key</strong> field to let a chat use a folder outside its working folder, or to revoke that access. It is never saved, and it is separate from the Biorouter Copilot key.</td></tr>
@@ -347,11 +383,16 @@ sudo dnf install ./biorouter-cli-*-1.x86_64.rpm</code></pre></li>
 
 <h3 id="cli-serve-token">The access token</h3>
 <ul>
-  <li>The address ends in <code>?t=</code> and a token. Unless you set a fixed one, the token is new on every launch and shown once.</li>
+  <li>The address ends in <code>?t=</code> and a token. Unless you set a fixed one, the token is new on every launch.</li>
+  <li><code>serve</code> prints the token only when it made the token for this launch and its output is a terminal, so a token stays out of service logs. <code class="code-token">--print-url</code> prints it anyway.</li>
+  <li><code>biorouter serve url</code> prints the whole address, token included, of the <code>serve</code> running for this account. Run it on the same computer, as the same account, with <code>--port N</code> when <code>serve</code> is not on 8765. The address is kept where only this account can read it and removed when <code>serve</code> stops.</li>
   <li>Opening the address gives the browser a cookie and removes the token from the address bar.</li>
   <li>The token is not used up. Anyone with the address can open it until <code>serve</code> stops, so stopping <code>serve</code> is how you revoke it.</li>
   <li>To keep one address across restarts, set <code class="code-token">BIOROUTER_BROWSER_TOKEN</code> to a long random value, for example from <code>openssl rand -hex 32</code>.</li>
 </ul>
+<pre>
+<code>biorouter serve url
+biorouter serve url --port 9000</code></pre>
 
 <h3 id="cli-serve-remote">Reach it from another machine</h3>
 <p>For one person, keep the local address and forward the port over SSH, then open the printed address in a browser on your own computer.</p>
@@ -361,9 +402,9 @@ sudo dnf install ./biorouter-cli-*-1.x86_64.rpm</code></pre></li>
 <pre>
 <code>biorouter serve --port 8765 \
   --public-url https://hub.example.org/biorouter/</code></pre>
-<p><code>serve</code> prints that address with the token; open it with its trailing slash. A link opened at another address says so and names this one. A plain <code>http://</code> address on the network is refused, even with the token, so <code class="code-token">--host 0.0.0.0</code> is only for a proxy on another machine. On JupyterHub, jupyter-server-proxy can start <code>serve</code> for each person; the <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/deployment/browser-access.md#jupyterhub">browser access guide</a> has the configuration.</p>
+<p><code>serve</code> prints that address as the one to open, and <code>biorouter serve url</code> prints it with the token; open it with its trailing slash. A link opened at another address says so and names this one. A plain <code>http://</code> address on the network is refused, even with the token, so <code class="code-token">--host 0.0.0.0</code> is only for a proxy on another machine. On JupyterHub, jupyter-server-proxy can start <code>serve</code> for each person; the <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/deployment/browser-access.md#jupyterhub">browser access guide</a> has the configuration.</p>
 <div class="note warn"><p><strong>Exposing the port exposes the agent.</strong> The browser can do what the desktop app does: run shell commands, read and write files, and spend your model credits, on the serving machine, as the account that started <code>serve</code>. There is one token and no user accounts. <code>serve</code> itself speaks plain HTTP, so limit who can reach the port and the proxy.</p></div>
-<p>For a service that restarts on its own, keep the fixed token in an environment file that only the service account can read. The <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/deployment/headless-linux.md">headless Linux guide</a> has a systemd unit.</p>
+<p>For a service that restarts on its own, keep the fixed token in an environment file that only the service account can read. Its log does not show the token; <code>biorouter serve url</code>, run as the service account, prints the address. The <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/deployment/headless-linux.md">headless Linux guide</a> has a systemd unit.</p>
 
 <h3 id="cli-serve-model">Choosing the model</h3>
 <p>The person in the page <code>serve</code> printed can choose, add and edit the host's providers and its default model, in the same catalog as the desktop app: on the first page when nothing is configured, and later in <strong>Settings&nbsp;→&nbsp;Models</strong>. Keys typed there go to the serving machine's secret store and are never shown again. <code>biorouter configure</code> still works before or while <code>serve</code> runs. A change made at the terminal reaches new chats after <code>serve</code> restarts; a change made in the browser applies at once.</p>
@@ -384,6 +425,7 @@ sudo dnf install ./biorouter-cli-*-1.x86_64.rpm</code></pre></li>
     <tr><td>Stop, and Stop &amp; send</td><td>Yes</td></tr>
     <tr><td>Steering a turn while it runs</td><td>No. What you type waits and is sent when the turn ends.</td></tr>
     <tr><td>A subagent's own tab</td><td>Read only.</td></tr>
+    <tr><td>Diverge</td><td>Yes. The branch opens in the page you are using, not in a new window.</td></tr>
     <tr><td>Model and provider selection</td><td>Yes, for the host's providers and its default model, from the page <code>serve</code> printed at a secure address. An open chat keeps its model. See <a href="#cli-serve-model">Choosing the model</a>.</td></tr>
     <tr><td>Dictation and Dictionary</td><td>Yes. The browser records from its own microphone and sends the audio to the machine running <code>serve</code>, which transcribes it. <strong>Settings&nbsp;→&nbsp;Models&nbsp;→&nbsp;Speech models</strong> installs a speech model on that machine, unless <code>serve</code> started with <code class="code-token">--no-dictation-install</code>, <code class="code-token">BIOROUTER_DICTATION_BROWSER_INSTALL=false</code> is set, or managed policy stops it. The Dictionary page adds, edits, accepts and deletes terms, and the dictionary's options are rows in <strong>Settings&nbsp;→&nbsp;Models&nbsp;→&nbsp;Speech models</strong>. Making a term public or private, raising <strong>Agent's terms</strong>, and turning <strong>Suggest dictionary words from my chats</strong> or <strong>Suggest words from my messages</strong> on are done on the host with <code>biorouter dictionary</code>. A private add needs private standing. <strong>Show in Finder</strong> is unavailable, because the model folder belongs to the host.</td></tr>
     <tr><td>Usage and limits</td><td>No. <strong>Settings&nbsp;→&nbsp;App&nbsp;→&nbsp;Usage</strong> reads nothing and says this month's usage and limits are in the desktop app.</td></tr>
@@ -425,7 +467,7 @@ sudo dnf install ./biorouter-cli-*-1.x86_64.rpm</code></pre></li>
     <tr><td><code>project</code></td><td>Continue in your last project folder. <code>projects</code> lists recent ones to pick from.</td></tr>
     <tr><td><code>apps</code></td><td>Open an application the agent built in your browser: <code>apps list</code>, then <code>apps open ID</code> or <code>apps serve ID</code>. See <a href="#apps">Applications</a>.</td></tr>
     <tr><td><code>crew</code></td><td>Crew workspaces from a terminal. See <a href="#crew">Crew</a>.</td></tr>
-    <tr><td><code>mcp</code></td><td>A bundled MCP server over standard input and output, for a host to start: <code>autovisualiser</code>, <code>computercontroller</code>, <code>webdocuments</code>, <code>developer</code> or <code>memory</code>.</td></tr>
+    <tr><td><code>mcp</code></td><td>A bundled MCP server over standard input and output, for a host to start: <code>autovisualiser</code>, <code>computercontroller</code>, <code>webdocuments</code>, <code>developer</code> or <code>memory</code>. Started this way, <code>memory</code> refuses global memory, because nothing in front of it can ask you to approve; memory for one project works as usual.</td></tr>
     <tr><td><code>acp</code></td><td>An Agent Client Protocol server for editors such as Zed. <code class="code-token">--ws</code> serves a WebSocket on <code>127.0.0.1:11577</code>.</td></tr>
     <tr><td><code>completion</code></td><td>A completion script for bash, zsh, fish, powershell or elvish.</td></tr>
     <tr><td><code>bench</code></td><td>Benchmark a model setup on a set of tasks.</td></tr>

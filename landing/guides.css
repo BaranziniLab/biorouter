@@ -1,0 +1,93 @@
+/* Guide pages: faq.html, local-models.html, mcp-client.html, browser-access.html,
+   knowledge-bases.html, r-and-python.html. A short breadcrumb, an intro drawn
+   like the About page's, then one reading column drawn like a docs page.
+   Tokens and shared parts live in site.css. Every colour, font and size here is
+   a var() from site.css, so a dark theme can re-point the tokens. */
+
+/* Links inside prose: ink, underlined by a 1px coral rule (about.css a.inline).
+   A bare link in the article gets the same look without the class. */
+a.inline, .guide a:not([class]) {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--coral-bar);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  transition: color var(--dur-fast) var(--ease);
+}
+a.inline:hover, .guide a:not([class]):hover { color: var(--coral); text-decoration-color: var(--coral); }
+
+/* ── Breadcrumb ─────────────────────────────────────────── */
+.guide-crumbs { padding-top: 32px; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--subtle); }
+.guide-crumbs ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.guide-crumbs li { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.guide-crumbs li + li::before { content: '/'; content: '/' / ''; color: var(--subtle); }
+.guide-crumbs a { color: var(--muted); }
+.guide-crumbs a:hover { color: var(--ink); }
+.guide-crumbs [aria-current="page"] { color: var(--ink); }
+
+/* ── Intro ──────────────────────────────────────────────── */
+.guide-intro { padding-top: 32px; }
+.guide-intro .display { max-width: 920px; text-wrap: balance; }
+.guide-intro .lede { max-width: 640px; text-wrap: pretty; }
+@media (max-width: 760px) {
+  .guide-crumbs { padding-top: 20px; }
+  .guide-intro { padding-top: 24px; }
+}
+
+/* ── Article: the docs page's reading column ────────────── */
+.guide { max-width: 720px; padding: 48px 0 96px; overflow-wrap: break-word; }
+@media (max-width: 680px) { .guide { padding: 40px 0 64px; } }
+.guide > :first-child { margin-top: 0; }
+.guide h2 {
+  position: relative; font-size: var(--fs-h2); font-weight: 400; letter-spacing: var(--tr-h); line-height: var(--lh-h2);
+  margin: 56px 0 16px; padding-top: 20px; border-top: 1px solid var(--line); text-wrap: balance;
+}
+.guide h2::before { content: ''; position: absolute; left: 0; top: -1px; width: 32px; height: 2px; background: var(--coral-bar); }
+.guide h3 { font-size: var(--fs-h3); font-weight: 400; letter-spacing: var(--tr-h); line-height: var(--lh-h3); margin: 32px 0 8px; color: var(--ink); }
+.guide p, .guide li { font-size: var(--fs-body); line-height: 1.75; color: var(--ink-2); }
+.guide p { margin: 0 0 16px; text-wrap: pretty; }
+.guide ul, .guide ol { margin: 0 0 18px; padding-left: 22px; }
+.guide li { margin: 0 0 6px; }
+.guide li::marker { color: var(--subtle); }
+.guide strong { font-weight: 700; color: var(--ink); }
+.guide pre { background: var(--wash); border-radius: var(--r-container); padding: 16px 18px; margin: 0 0 20px; overflow-x: auto; font-size: var(--fs-sm); line-height: 1.7; color: var(--ink); }
+.guide pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+.guide kbd { font-size: var(--fs-xs); border-radius: var(--r-inner); padding: 1px 6px; background: var(--fill-strong); }
+
+/* Tables: hairlines and a quiet header. Wrap a wide one in .table-scroll. */
+.guide .table-scroll { margin: 0 0 24px; }
+.guide table { width: 100%; border-collapse: collapse; margin: 0 0 24px; font-size: var(--fs-md); line-height: 1.55; }
+.guide .table-scroll table { margin: 0; }
+.guide th { text-align: left; font-weight: 400; font-size: var(--fs-xs); color: var(--subtle); padding: 0 16px 9px 0; border-bottom: 1px solid var(--line-2); vertical-align: bottom; }
+.guide td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
+.guide tr > :last-child { padding-right: 0; }
+@media (max-width: 640px) { .guide td { padding-right: 12px; } }
+
+/* A note: the subtle fill, no outline (docs.css .note). */
+.guide .note { background: var(--fill); border-radius: var(--r-container); padding: 14px 18px; margin: 0 0 20px; }
+.guide .note, .guide .note p { color: var(--muted); font-size: var(--fs-md); line-height: 1.7; }
+.guide .note p:last-child { margin: 0; }
+.guide .note code, .guide .note kbd { background: var(--paper); }
+
+/* Numbered steps: <ol class="steps"><li><strong>Title</strong> text</li></ol> */
+.guide ol.steps { list-style: none; counter-reset: step; padding: 0; margin: 0 0 24px; }
+.guide ol.steps > li { counter-increment: step; position: relative; padding: 0 0 14px 40px; margin: 0; }
+.guide ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--coral-wash); color: var(--coral-ink); font-size: var(--fs-xs); line-height: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.guide ol.steps > li > strong:first-child { display: block; font-weight: 400; color: var(--ink); margin-bottom: 2px; }
+
+/* Related: <ul class="guide-related"><li><a href>Title</a><span>One line.</span></li></ul> */
+.guide .guide-related { list-style: none; padding: 0; margin: 0; }
+.guide .guide-related li { margin: 0; padding: 12px 0; font-size: var(--fs-md); line-height: 1.5; }
+.guide .guide-related li + li { border-top: 1px solid var(--line); }
+.guide .guide-related li:first-child { padding-top: 4px; }
+.guide .guide-related a { color: var(--ink); text-decoration: none; }
+.guide .guide-related a:hover { color: var(--coral); text-decoration: underline; text-decoration-color: var(--coral); }
+/* The coral arrow of a .text-link, so a related link reads as a link at rest, not
+   only by its place. Inline-block keeps the hover underline off the arrow, and
+   the empty alternative text keeps screen readers from announcing it. */
+.guide .guide-related a::after { content: '→'; content: '→' / ''; display: inline-block; margin-left: 8px; color: var(--coral); }
+.guide .guide-related span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-sm); }
+
+@media (forced-colors: active) {
+  .guide .note { border: 1px solid CanvasText; }
+}

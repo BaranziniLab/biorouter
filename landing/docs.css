@@ -78,6 +78,10 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 @media (max-width: 880px) { .docs-main { max-width: none; } }
 .js .doc-page { display: none; }
 .js .doc-page.active { display: block; }
+/* The page script at the end of the document picks a page. Until it runs, the
+   first page shows (the one a bare docs.html opens on), so the column is never
+   painted empty with the footer under the header and then pushed down. */
+.js .docs-main:not(:has(> .doc-page.active)) > .doc-page:first-child { display: block; }
 .doc-page + .doc-page { margin-top: 96px; }
 .js .doc-page + .doc-page { margin-top: 0; }
 .doc-page h1 { font-size: var(--fs-title); font-weight: 400; letter-spacing: var(--tr-title); line-height: 1.15; margin: 0 0 16px; }
@@ -111,10 +115,10 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
    scrolling edge says so (the classic scroll-shadow backgrounds). */
 .doc-table-scroll {
   background:
-    linear-gradient(to right, var(--paper) 30%, rgba(255, 255, 255, 0)),
-    linear-gradient(to left, var(--paper) 30%, rgba(255, 255, 255, 0)) 100% 0,
-    radial-gradient(farthest-side at 0 50%, rgba(42, 37, 32, .14), rgba(42, 37, 32, 0)),
-    radial-gradient(farthest-side at 100% 50%, rgba(42, 37, 32, .14), rgba(42, 37, 32, 0)) 100% 0;
+    linear-gradient(to right, var(--paper) 30%, transparent),
+    linear-gradient(to left, var(--paper) 30%, transparent) 100% 0,
+    radial-gradient(farthest-side at 0 50%, var(--shade), transparent),
+    radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) 100% 0;
   background-repeat: no-repeat;
   background-size: 36px 100%, 36px 100%, 12px 100%, 12px 100%;
   background-attachment: local, local, scroll, scroll;

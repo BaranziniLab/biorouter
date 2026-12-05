@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Biorouter link preview card</title>
+<!-- The source of biorouter-card.png, the 1200 x 630 image every page names as
+     og:image and twitter:image. Edit this file, then run
+       node landing/scripts/render-og-card.mjs
+     and commit both. Colors and type are site.css's light tokens. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&text=Biorouter&display=block">
+<style>
+  :root {
+    --paper: #ffffff;
+    --fill: #f4f4f2;
+    --ink: #2a2520;
+    --subtle: #6e6760;
+    --coral-bar: #cf6d47;
+    --font: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --brand-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--paper); }
+  body { font-family: var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; }
+  .card { position: relative; box-sizing: border-box; width: 1200px; height: 630px; display: flex; flex-direction: column; }
+  .main { flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 0 96px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand img { width: 184px; height: 184px; flex: none; margin: -24px 0 -24px -36px; }
+  .word { font-family: var(--brand-font); font-weight: 600; font-size: 112px; line-height: 1; letter-spacing: -0.01em; }
+  .line { margin: 48px 0 0; max-width: 940px; font-size: 48px; line-height: 1.22; letter-spacing: -0.025em; font-weight: 400; }
+  .foot { height: 112px; display: flex; align-items: center; padding: 0 96px; background: var(--fill); font-size: 30px; color: var(--subtle); }
+  .foot::before { content: ''; width: 40px; height: 4px; margin-right: 24px; background: var(--coral-bar); border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="main">
+    <div class="brand"><img src="../../icon-transparent.svg" alt="" width="184" height="184"><span class="word">Biorouter</span></div>
+    <p class="line">The open-source AI research environment for biomedical science</p>
+  </div>
+  <div class="foot">biorouter.ucsf.edu · Baranzini Lab, UCSF</div>
+</div>
+</body>
+</html>
