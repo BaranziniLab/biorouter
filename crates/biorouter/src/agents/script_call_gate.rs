@@ -1848,6 +1848,78 @@ mod tests {
         }
     }
 
+    /// D7, equal to main: the card a script's call raises carries the tool's
+    /// own grade (`risk_for` by name), as a direct call's card does. It never
+    /// depends on the call's operation: the bundled document tools publish no
+    /// annotation, so a document write's card says Unknown, not High.
+    #[tokio::test]
+    async fn a_scripts_document_write_card_carries_the_tools_own_grade() {
+        use super::test_support::gate;
+        use super::ScriptCallVerdict;
+        use crate::permission::tool_risk::{ToolRisk, ToolRiskRegistry};
+
+        const DOCX: &str = "webdocuments__docx_tool";
+        let dir = tempfile::TempDir::new().expect("a scratch directory");
+        let hooks = Arc::new(crate::hooks::HooksManager::with_config(
+            crate::hooks::HooksConfig::default(),
+            false,
+            Arc::new(tokio::sync::Mutex::new(None)),
+        ));
+        let (gate, _permissions) = gate(dir.path(), BioRouterMode::Approve, hooks, false).await;
+        let call = CallToolRequestParams {
+            task: None,
+            meta: None,
+            name: DOCX.into(),
+            arguments: Some(object!({
+                "path": "report.docx",
+                "operation": "update_doc",
+                "content": "Draft",
+            })),
+        };
+        let risks = ToolRiskRegistry::new();
+        let stop = CancellationToken::new();
+        let judge = gate.judge(
+            call,
+            crate::privacy::CallCapability::for_test_restricted(),
+            &risks,
+            &stop,
+        );
+        tokio::pin!(judge);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let risk = 'card: loop {
+            tokio::select! {
+                verdict = &mut judge => {
+                    panic!("the write was judged without a card: {verdict:?}")
+                }
+                () = tokio::time::sleep(Duration::from_millis(10)) => {}
+            }
+            for message in ActionRequiredManager::global().drain_requests(&gate.session.id) {
+                for content in &message.content {
+                    let MessageContent::ActionRequired(action) = content else {
+                        continue;
+                    };
+                    match &action.data {
+                        ActionRequiredData::ToolConfirmation {
+                            tool_name, risk, ..
+                        } if tool_name == DOCX => break 'card *risk,
+                        _ => {}
+                    }
+                }
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no approval card within 60s"
+            );
+        };
+        stop.cancel();
+        let verdict = judge.await;
+        assert!(
+            !matches!(verdict, ScriptCallVerdict::Run(_)),
+            "an unanswered card must not run the call: {verdict:?}"
+        );
+        assert_eq!(risk, Some(ToolRisk::Unknown));
+    }
+
     /// `execute_code` through the door a PERSON's dispatch takes —
     /// `ExtensionManager::dispatch_tool_call`, with no judge scope anywhere
     /// above it. The only way to reach the handler the way a lost scope would.
