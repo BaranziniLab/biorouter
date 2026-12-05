@@ -185,6 +185,12 @@ through it (`package_component_skill_files`). A folder inferred from structure
 alone is the package folder itself, so a plain `pack/alpha/SKILL.md` bundle
 installs as `pack/alpha/SKILL.md`, not `pack/pack/alpha`.
 
+A bundle also keeps the `PROVENANCE.md`, `README.md` and `LICENSE` at its root,
+byte for byte, beside its record, so the credits its components share and its
+licence text travel with it; they are read last, from what the skill files leave
+of the 256 MB limit, and one that does not fit, or whose name a component folder
+also holds, is left out rather than refusing the import.
+
 A **single** skill installs at `~/.config/biorouter/skills/<slug>/SKILL.md` with
 no record. One skill in one folder is not a package of one, and installing it as
 a bundle would put it a level deeper than every other single-skill install.
