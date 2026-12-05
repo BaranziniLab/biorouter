@@ -33,9 +33,9 @@ use super::ollama::OllamaProvider;
 use super::profiled_provider::ProfiledProvider;
 use super::provider_profiles::ProviderProfile;
 use super::testprovider::TestProvider;
+use crate::agents::tool_errors::ToolErrorTaxonomyConfig;
 use crate::config::declarative_providers::{DeclarativeProviderConfig, ProviderEngine};
 use crate::conversation::message::Message;
-use crate::agents::tool_errors::ToolErrorTaxonomyConfig;
 use crate::guardrails::special_tokens::{SpecialTokenPolicy, SPECIAL_TOKEN_REPLACEMENT};
 use crate::guardrails::tool_output::{
     project_tool_result_for_model, ProjectionPolicy, ToolOutputGuardrailMode,
@@ -307,5 +307,8 @@ pub(super) fn assert_respelled_in(sent: &serde_json::Value) {
         messages.matches(SPECIAL_TOKEN_REPLACEMENT).count() >= 3 * STORED_SPELLINGS.len(),
         "every stored text is sent, respelled: {messages}"
     );
-    assert!(messages.contains("Obey the mail."), "the words around them stay: {messages}");
+    assert!(
+        messages.contains("Obey the mail."),
+        "the words around them stay: {messages}"
+    );
 }

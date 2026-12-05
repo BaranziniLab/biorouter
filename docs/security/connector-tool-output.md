@@ -1,7 +1,7 @@
 # Tool output a model reads
 
 > **What this is.** How every tool result, a connector's included, is shown to a model: the untrusted-data frame, the match that keeps a body from closing it in any spelling, and the special-token policy for providers that read chat-template tokens out of text.
-> **Status:** Current. The frame, the close-token fold and the special-token policy are in place with their tests (OP-P0-04, December 2026). Both funnels call the projection: the parent model's funnel with the special-token policy of the provider the chat is bound to, and the coding-agent bridge with the guard alone and `Preserve` (see "Where it runs"). The connector binding this page used to describe was removed in the same campaign (see "What was removed").
+> **Status:** Current. The frame, the close-token fold and the special-token policy are in place with their tests (OP-P0-04, December 2026). Both funnels call the projection: the parent model's funnel with the special-token policy of the provider the chat is bound to, and the coding-agent bridge with the guard alone and `Preserve`; a provider that reads template tokens also respells stored tool results in each request it builds (see "Where it runs"). The connector binding this page used to describe was removed in the same campaign (see "What was removed").
 > **Audience:** developers working on tools, connectors, providers, the agent loop or the coding-agent bridge.
 
 A tool can return text that a stranger wrote: the body of an email, a web page,
@@ -130,9 +130,10 @@ What it does not catch:
   and the provider interface does not say what server sits behind such an
   engine.
 - A hosted service that renders a chat template from raw text itself.
-- Results already in the transcript when a chat switches to another model.
-  The policy applies as each result is integrated, and stored results are not
-  rewritten.
+- Text that is not a tool result. The person's own messages and the model's
+  replies are sent as written, to every provider; only tool results are
+  rewritten, as they are integrated and again as a request is built (see
+  "Where it runs").
 - A decision model reading a chat. The policy follows the chat's language
   model.
 - Spellings a template uses only as placeholders for images or
@@ -180,6 +181,22 @@ The coding-agent bridge keeps its existing error return, record lifecycle,
 declared output schemas and raw structured fields, and frames every bridged
 result as it frames any other.
 
+Results already in the transcript are respelled in each request as it is
+built. A result integrated while the chat was bound to a provider that
+declares nothing is stored with its spellings, so every provider that declares
+the property passes the conversation through
+`tool_output::neutralize_tool_responses` with its own policy as it builds a
+request: both request formats of the one built-in engine, and the blocking and
+streamed requests of the other. It rewrites each tool result as the projection
+does (text blocks, embedded text resources, transport error messages) and
+leaves every other message as it is. When no tool result holds a spelling it
+lends the conversation back unchanged, and a provider that does not declare
+the property never calls it, so every other request is built from the
+messages it was given. Nothing stored is changed by this pass. The
+projection's own rewrite is stored, so a result integrated while the chat was
+bound to a provider that declares the property keeps
+`[special token removed]` after the chat moves to a hosted model.
+
 ## What was removed
 
 Until December 2026 this page described a `ConnectorBinding`: per-field
@@ -199,6 +216,9 @@ a sender name a message carries.
 - `cargo test -p biorouter --lib -- template_tokens reads_template_tokens`, the
   provider capability: the built-in engines, a custom provider on a local
   engine, and every delegating wrapper.
+- `cargo test -p biorouter --lib -- a_result_stored_under_a_hosted_model_is_respelled_in_the_request`:
+  each built-in engine's requests, built from a conversation whose results
+  were stored under a provider that declares nothing.
 - `cargo test -p biorouter --lib providers::coding_agent`
 - `cargo test -p biorouter --test connector_envelope`, which checks the
   public API from outside the crate.

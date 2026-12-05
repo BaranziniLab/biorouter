@@ -55,6 +55,8 @@ use crate::config::declarative_providers::DeclarativeProviderConfig;
 use crate::config::BioRouterMode;
 use crate::conversation::message::{Message, MessageContent};
 use crate::conversation::Conversation;
+use crate::guardrails::special_tokens::SpecialTokenPolicy;
+use crate::guardrails::tool_output::neutralize_tool_responses;
 use crate::model::ModelConfig;
 use crate::privacy::ProviderTier;
 use crate::providers::formats::openai::{create_request, get_usage, response_to_message};
@@ -2405,10 +2407,13 @@ impl OllamaProvider {
         let think = self.think_for(facts.as_ref(), model_config, purpose);
         let num_predict =
             Self::num_predict_for(model_config, purpose, think.as_ref(), facts.as_ref());
+        // This server reads template tokens out of text, and a tool result
+        // stored while the chat was bound elsewhere still holds its spellings.
+        let messages = neutralize_tool_responses(messages, SpecialTokenPolicy::for_provider(self));
         let request = ChatRequest {
             model: &model_config.model_name,
             system,
-            messages,
+            messages: &messages,
             tools,
             stream: true,
             num_ctx,
@@ -2612,10 +2617,11 @@ impl OllamaProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
+        let messages = neutralize_tool_responses(messages, SpecialTokenPolicy::for_provider(self));
         let payload = create_request(
             model_config,
             system,
-            messages,
+            &messages,
             tools,
             &super::utils::ImageFormat::OpenAi,
             false,
@@ -2667,10 +2673,11 @@ impl OllamaProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<MessageStream, ProviderError> {
+        let messages = neutralize_tool_responses(messages, SpecialTokenPolicy::for_provider(self));
         let payload = create_request(
             &self.model,
             system,
-            messages,
+            &messages,
             tools,
             &super::utils::ImageFormat::OpenAi,
             true,

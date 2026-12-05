@@ -39,6 +39,8 @@ use crate::agents::effort::ReasoningEffort;
 use crate::config::BioRouterMode;
 use crate::conversation::message::Message;
 use crate::conversation::Conversation;
+use crate::guardrails::special_tokens::SpecialTokenPolicy;
+use crate::guardrails::tool_output::neutralize_tool_responses;
 use crate::model::ModelConfig;
 use crate::privacy::ProviderTier;
 use crate::providers::formats::openai::{create_request, get_usage, response_to_message};
@@ -1106,11 +1108,14 @@ impl LlamaCppProvider {
         let (client, lease) = self.ensure_client(&model_config.model_name).await?;
 
         // The sidecar runs with `--no-mmproj`, so images cannot reach the model.
-        let messages = &strip_images(messages);
+        let messages = strip_images(messages);
+        // This server reads template tokens out of text, and a tool result
+        // stored while the chat was bound elsewhere still holds its spellings.
+        let messages = neutralize_tool_responses(&messages, SpecialTokenPolicy::for_provider(self));
         let mut payload = create_request(
             model_config,
             system,
-            messages,
+            &messages,
             filtered_tools,
             &super::utils::ImageFormat::OpenAi,
             false,
@@ -1342,11 +1347,12 @@ impl Provider for LlamaCppProvider {
         let filtered_tools = Self::filtered_tools(tools);
         let (client, lease) = self.ensure_client(&self.model.model_name).await?;
 
-        let messages = &strip_images(messages);
+        let messages = strip_images(messages);
+        let messages = neutralize_tool_responses(&messages, SpecialTokenPolicy::for_provider(self));
         let mut payload = create_request(
             &self.model,
             system,
-            messages,
+            &messages,
             filtered_tools,
             &super::utils::ImageFormat::OpenAi,
             true,
