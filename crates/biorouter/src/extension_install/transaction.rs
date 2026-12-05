@@ -995,14 +995,8 @@ impl ExtensionInstallTransaction {
             // registry id that receipt names, except a retracted one.
             let facts = self.recorded.kept_over(registry_id, previous.as_ref());
             let sha = self.archive_sha256.clone();
-            let receipt = record_provenance(
-                &receipt_key,
-                registry_id,
-                url,
-                install_dir,
-                &facts,
-                sha,
-            )?;
+            let receipt =
+                record_provenance(&receipt_key, registry_id, url, install_dir, &facts, sha)?;
             self.undo.provenance = Some((receipt_key, receipt, previous));
         }
         Ok(())
