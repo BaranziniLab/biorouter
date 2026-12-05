@@ -68,10 +68,47 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   dispatch on a throwaway branch at that commit, never re-run the cancelled `main` run (it would
   cancel the current one). `docs/testing/continuous-integration.md` has the commands. The nightly,
   dispatches, releases and the website deploy are never cancelled by a push.
+- **A change to the website only runs no Rust** (owner's rule, 2026-12-03). Website only means
+  every changed path is under `landing/` or `docs/website/` and none is a site file the Rust build
+  or its tests read (`RUST_READS` in `scripts/ci/website-only.sh`): `landing/registry.json`,
+  `landing/credits.json`, the Baseten fixture, the feed builder, `landing/marketplace-search.js`,
+  and every `.md` under `docs/website/`, because two lib tests walk every `.md` under `docs/`
+  (`RUST_WALKS`). The pages (`docs/website/pages/*.html`, `shell.html`) stay website only. A
+  symbolic link or a submodule, before or after the change, is never website only: those walks
+  follow a link, so `docs/website/loop -> ..` would lead them anywhere.
+  On such a pull request the `Changed paths` job answers true (false when the pull request carries
+  the `ci:full` label) and every Rust job in `rust.yml` is
+  skipped; `guards` and the gate still run, and the five required checks still report, because a
+  job skipped by its own `if:` counts as passing. On such a push to `main`, `rust.yml` and
+  `apps-smoke.yml` start no run (`on.push.paths`), so they cancel no older `main` run; `Frontend`
+  (the site's checks, no Rust) and the deploy still run, and the deploy now carries the
+  retired-name guard. It fails closed: the Rust jobs skip only on an answer of exactly `true`, so
+  a `Changed paths` that fails before it answers, or an unreadable diff, runs everything, and the
+  gate needs `Changed paths`, so any failure there is red. Never give `rust.yml`'s
+  `pull_request` trigger a path filter: a workflow that never starts leaves its required checks
+  pending forever.
+  Rust code that reads a new site file adds it to `RUST_READS` and to both push filters (a
+  pattern with `**/` is listed again with no folder there, as `docs/website/*.md`, a line the
+  script derives), and
+  Rust code that walks a folder holding site files (`docs/`, a site folder, or one inside it,
+  with `read_dir`, `WalkDir`, `include_dir!` and the like) gets a `RUST_WALKS` line, or
+  `website-only.sh --check` in `guards` fails. `--check` finds a site path written whole in one
+  string (a format placeholder before it is fine) and a string that is only a site folder's name,
+  as `join("landing")` has; a path put together any other way is not found, so write it whole.
+  It reads only `.rs` files and `Cargo.toml`, never `scripts/` or the desktop UI build, and it
+  finds a walk only where the folder's name and the call that lists files share a file, so a
+  walk helper defined in another file defeats it.
+  `--check` also holds `rust.yml`'s wiring: every job but `changes`, `guards` and the gate (the
+  nightly ones included) needs `changes` and joins `!cancelled()` and
+  `needs.changes.outputs.website_only != 'true'` to its `if:` with `&&`, the gate needs
+  `changes`, `guards` and every ubuntu Rust job a pull request runs and fails on any result but
+  success or skipped, and the workflow `env:` sets `CI_FULL_SUITE` (the `ci:full` label) as it
+  is, with no job setting its own. `--self-test` seeds each fault, the removed
+  wiring included, and fails if `--check` misses one. Both run in `guards`.
 - **Required checks** are gate jobs that fail unless every job they name passed:
-  `test (ubuntu-latest)` (guards, cross-check, socket gate, lib tests, the three shards) and
-  `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the registry
-  generator checks), plus
+  `test (ubuntu-latest)` (`Changed paths`, guards, cross-check, socket gate, lib tests, the three
+  shards) and `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the
+  registry generator checks), plus
   `test (macos-latest)`, `test (windows-latest)` and `no-ai-coauthor`. Those five names are what
   branch protection requires: renaming one blocks every merge.
 - Before 2026-09, `rust.yml` ran only the sandbox's integration target, so a green run said
@@ -169,8 +206,9 @@ just generate-openapi   # Regenerate OpenAPI spec from server routes
 
 **Automated path (preferred): `scripts/release.sh` and the `release` workflow.**
 The pipeline — version bump → compile all 4 backends → sign + **notarize** the
-app inside both macOS dmgs (the dmg containers themselves are neither signed nor
-notarized, measured on v1.94.7) → package Windows zip + Linux deb/rpm + CLI-only deb/rpm →
+app inside both macOS dmgs, then sign, **notarize** and staple each dmg container
+itself (since v1.94.8; through v1.94.7 the containers were plain disk images) →
+package Windows zip + Linux deb/rpm + CLI-only deb/rpm →
 verify → **draft** the GitHub release — is encoded in
 [`scripts/release.sh`](scripts/release.sh). Note where it stops: `all` ends at a
 *draft*, not a published release, because publication is gated on a native
@@ -189,7 +227,7 @@ scripts/release.sh bump patch          # major | minor | patch also accepted
 scripts/release.sh mac-backends 1.80.1 # mac arm64/x64 + signed helpers; adopt-ci supplies Linux/Windows
 # scripts/release.sh backends 1.80.1   # optional: build all four targets locally
 scripts/release.sh linux-backend 1.80.1 # just the linux x86_64 backend (re-runnable)
-scripts/release.sh mac-arm64 1.80.1    # sign + notarize
+scripts/release.sh mac-arm64 1.80.1    # sign + notarize the app, then the dmg
 scripts/release.sh mac-intel 1.80.1
 scripts/release.sh windows 1.80.1
 scripts/release.sh linux 1.80.1        # GUI deb + rpm; run LAST (corrupts node_modules)
@@ -224,7 +262,7 @@ The detailed manual steps and the reasoning behind each invariant follow.
 - **Runtime CLI-vs-app drift** (the "Biorouter CLI Update 1.20.0 → 1.85.1" prompt): the GUI bundles a `biorouterd` that always matches the app, but the user's terminal `biorouter` is a *separately installed* binary that can lag. This is an install-state mismatch, not a source-version bug — the in-app "Biorouter CLI Update" card re-installs/symlinks the matching CLI (in a dev tree it points `~/.local/bin/biorouter` at `target/debug/biorouter`). The source versions are already linked; only the on-PATH install can be stale.
 - **macOS dmg maker needs hermit's Node *and* hermit's npm**: the `macos-alias` / `appdmg` native modules only build under hermit's Node (v24), not a newer Homebrew Node — run all packaging under `source bin/activate-hermit`. ⚠ **The npm version matters as much as the node version**, which this line said nothing about until a 1.89.5 phase died on it: `appdmg` is an *optional* dependency of `electron-installer-dmg`, npm skips an optional dep whose install fails rather than failing the install, and a newer npm blocks native install scripts by default — so a **green `npm ci` does not imply `appdmg` is present**. Check `npm --version` is hermit's (11.x), not the system npm. If the dmg maker dies with `Cannot find module 'appdmg'` or a `NODE_MODULE_VERSION` mismatch: `(cd ui/desktop && npm ci && npm rebuild macos-alias ds-store)` — **`ci`, not `install`**, for the same lockfile reason as the bullet below; this line recommended `install` for a long time and was wrong.
 - **Cross-compile link fixes** (windows-gnu / linux-gnu, in the Justfile + `release.sh`): `aws-lc-sys` needs winpthread appended *after* the rlibs on the mingw link line (linker wrapper); `lzma-sys` (via `xz2`, the `.brkb` path) needs `LZMA_API_STATIC=1` so it statically builds bundled liblzma instead of the host one. Run the docker cross builds with the system docker (hermit does **not** shadow it).
-- **macOS sign + notarize**: set `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD` on the `npm run bundle:default` / `bundle:intel` invocation. Signing identity is the UCSF Developer ID Application (team `F3YYBXAFJ8`).
+- **macOS sign + notarize**: set `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD` on the `npm run bundle:default` / `bundle:intel` invocation. Signing identity is the UCSF Developer ID Application (team `F3YYBXAFJ8`). That signs and notarizes the **app**; the dmg forge's maker writes around it is unsigned. `release.sh mac-arm64` / `mac-intel` then sign that dmg with the same identity, notarize it with `notarytool` and staple it (`sign_notarize_staple_dmg`, since v1.94.8), before its bytes are recorded, and `verify` refuses a dmg that is not signed by the team, stapled and assessed by `spctl` as a notarized Developer ID. A dmg built by an npm script alone (`bundle:default`, `bundle:intel`, `bundle:dmg`, `bundle:intel-dmg`) is not signed. ⚠ The `spctl` check reads the `source=` line, not only the exit status: with Gatekeeper assessments turned off (`spctl --status` reads "assessments disabled", as on the release Mac in December 2026) `spctl` accepts any file, an unsigned dmg included.
 - **Intel macOS requires `just release-intel` first**. `bundle:intel` does NOT cross-compile the Rust backend — it repackages whatever is in `ui/desktop/src/bin/`. Without `target/x86_64-apple-darwin/release/{biorouter,biorouterd}`, `prepare-platform-binaries.js` falls through to the arm64 build and ships an Intel dmg that crashes on Intel Macs with "bad CPU type." Always run `just release-intel` (or have a recent `target/x86_64-apple-darwin/release/` build) immediately before `npm run bundle:intel`. Verify with `file ui/desktop/out/Biorouter-darwin-x64/Biorouter.app/Contents/Resources/bin/biorouter` — must say `x86_64`, not `arm64`. Same rule applies symmetrically: `bundle:default` needs `target/release/` to be the arm64 build (`just release-binary` or `just copy-binary`).
 - **Build platforms one at a time** — every bundle writes to `ui/desktop/src/bin/` and clobbers the others. After any non-mac build, run `just release-binary` (or `just copy-binary`) to restore the local arm64 binary.
 - **After Linux/Windows Docker builds**, the on-disk `ui/desktop/node_modules` is Linux-flavored — the macOS bundle then fails with `@rollup/rollup-darwin-arm64` missing, and so does `npx vitest`, with a `MODULE_NOT_FOUND` inside `rollup/dist/native.js` that looks nothing like a platform problem. Fix: `cd ui/desktop && rm -rf node_modules && npm ci`.

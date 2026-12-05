@@ -1,0 +1,143 @@
+<div class="doc-page" id="doc-orchestration">
+<h1>Subagents and orchestration</h1>
+<p class="doc-lede">The agent can hand parts of a task to subagents, work in several chats at once and run a plan in phases. You can watch each part, steer it and stop it.</p>
+
+<h2 id="orchestration-start">Start a subagent</h2>
+<p>A subagent is a separate chat that runs one task and reports back to the chat that started it. Ask in plain language, for example “Have a subagent check the QC report while you draft the methods.” The agent decides how to split the work, and can run several subagents one after another or in parallel.</p>
+<ul>
+  <li>In the desktop app each subagent is listed in the <a href="#app-chat">chat summary</a>, under <strong>Agents</strong>, or under <strong>Plan</strong> when the chat has a plan. Point at a row to preview its card, and choose the row to keep the card open.</li>
+  <li>A subagent runs in the background and opens no tab unless you ask for one. To give every new subagent its own tab, turn on <strong>Settings → App → General → Open subagent tabs automatically</strong>, which is off by default. No tab opens when <strong>Never open tabs automatically</strong> is on, or when no window is open. The subagent still runs.</li>
+  <li>In History, turn on <strong>Show subagent runs</strong> to see past subagents under the chat that started them. Deleting that chat keeps their runs.</li>
+</ul>
+<p>If a request for a subagent gets an ordinary answer instead, see <a href="#orchestration-conditions">When no subagent or plan starts</a>.</p>
+
+<h2 id="orchestration-model">Which model a subagent runs on</h2>
+<ol>
+  <li>A model you or the agent name for it, as in “Use a smaller model for the subagents.” A provider that is not set up is refused. A decision model is refused too, because it answers with probabilities and cannot carry out a task: nothing starts, and the agent is pointed to the <code>decide</code> tool instead.</li>
+  <li>The default worker model, if you set one and it differs from the chat's model.</li>
+  <li>The chat's own model.</li>
+</ol>
+<p>To set the default worker model:</p>
+<ol class="steps">
+  <li><strong>Open the setting</strong> In <strong>Settings → Models</strong>, under <strong>Default model</strong>, find <strong>Default worker model</strong>. It reads “Same as the chat’s model” until you choose one.</li>
+  <li><strong>Choose a model</strong> Choose <strong>Change…</strong>, then a model from <strong>Models for subagents</strong>. A lighter model saves tokens.</li>
+</ol>
+<p>In a terminal, run <code>biorouter configure</code>, choose <strong>Biorouter settings</strong>, then <strong>Default Worker Model</strong>. The setting is two keys, <code class="code-token">BIOROUTER_WORKER_PROVIDER</code> and <code class="code-token">BIOROUTER_WORKER_MODEL</code>, and counts only when both are set. It is read each time a subagent starts, so a change applies to the next one. The worker runs at the chat's reasoning effort.</p>
+<p>The default worker model never fails a spawn. When it cannot run a subagent, that subagent runs on the chat's model, and the agent is told once why: the worker model is private and the chat public, or the other way round; the two models are covered by different institutions' agreements; the worker is a decision model, which cannot carry out a task; or it could not be started. Settings shows “… isn’t set up, so subagents use the chat’s model.” when its provider is gone. The default worker model replaced lead and worker mode, and an older lead and worker setup moves over once: the lead becomes the chat's model and the worker becomes the default worker model.</p>
+
+<h2 id="orchestration-starts-with">What a subagent starts with</h2>
+<ul>
+  <li><strong>Extensions and capabilities.</strong> The chat's own, as they are when the subagent starts, so a capability you turned off for the chat stays off.</li>
+  <li><strong>Skills and Contexts.</strong> A copy of the chat's own.</li>
+  <li><strong>Changes for one subagent.</strong> The agent can leave out extensions and skills, or add skills installed here, and none of that needs a privacy check. Adding an extension the chat does not have passes the same checks as turning it on yourself: privacy, institution, and any extension turned off in Settings. The spawn is refused when it leaves out an extension the subagent would not have (one that ships with Biorouter is fine), adds one it cannot be given, names a skill or Context that is not installed, or names Workspace Control or Crew, which are never switched per subagent. The refusal ends “Nothing was started.”</li>
+  <li><strong>Never given.</strong> Workspace Control. Crew comes only from a Crew grant or a Crew task.</li>
+  <li><strong>Limits.</strong> 25 turns by default (<code class="code-token">BIOROUTER_SUBAGENT_MAX_TURNS</code>). A subagent cannot start subagents of its own, and it cannot use any Workspace Control tool.</li>
+  <li><strong>Monitors.</strong> Copies of the chat's monitors set to <strong>Also watch the subagents this chat starts</strong>, the monitors of the <a href="#orchestration-phases">plan phase</a> it starts in, and any the agent gives it. See <a href="#decisions-monitors">Add a monitor</a>.</li>
+</ul>
+<h3 id="orchestration-presets">Presets</h3>
+<p>A preset narrows what a subagent can use for its whole run. Ask for one in plain words, for example “Start a read only subagent to verify the results.”</p>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Preset</th><th>What the subagent keeps</th></tr></thead>
+  <tbody>
+    <tr><td><code>no_tools</code></td><td>No extension tools. It works only from its instructions, as a reviewer.</td></tr>
+    <tr><td><code>only_extensions</code></td><td>Exactly the extensions the agent names from the chat's own, with the tools they had. Of Biorouter's own platform tools it keeps only the one that reads back its own earlier results that were too large to show in full.</td></tr>
+    <tr><td><code>read_only</code></td><td>Only tools marked as reading. Code Execution, Biorouter Copilot, the Biorouter Browser, application control, Crew and Workspace Control are removed whole. Developer's text editor stays, for viewing files only, and so does the tool that reads back its own results that were too large to show in full. Its result says whether any file in the working folder changed while it ran.</td></tr>
+  </tbody>
+</table></div>
+<p>Every preset keeps the tool a subagent uses to return a result in a fixed shape when a workflow asks for one. A preset that conflicts with the rest of the request is refused, and nothing starts. <code>no_tools</code> cannot be combined with a list of extensions, with added extensions or with added skills. <code>only_extensions</code> needs a list that names the chat's own extensions, cannot be combined with added extensions, and takes added skills only when <strong>Skills</strong> is in that list.</p>
+<p>A preset only takes away. It never changes the subagent's privacy, and nothing can be added to the subagent later: “This subagent was started with a tool preset, which fixed its tools when it started: no extension or tool can be added to it.” Read only means the subagent changes nothing. It does not mean it stays on this computer: a reader may still ask a decision model or read a remote source.</p>
+
+<h2 id="orchestration-tier">A subagent's privacy</h2>
+<p>A subagent runs at the privacy level its chat has when it starts. When the agent names a model for it, a chat on a public model cannot start a subagent on a private model, a private chat cannot start one on a public model, and a model covered by another institution's agreements is refused too. A <a href="#orchestration-model">default worker model</a> that breaks one of these rules is not refused: the subagent runs on the chat's own model, and the agent is told why. A public subagent starts without the chat's private extensions, and the agent is told which were left out. A chat that a public decision model made public counts as public, and so does every subagent it starts, even one on a private model. A refused spawn says why, and retrying will not help: switch the chat's model, or start a new chat. <a href="#privacy-refused">What Biorouter refuses</a> has the full table.</p>
+<p>A subagent that reaches private material during its run becomes private while its chat stays public. Its result is then withheld from the chat's plan: the summary of results a phase passes on shows “(result withheld)” in its place, and a phase gate never reads it.</p>
+
+<h2 id="orchestration-watch">Watch, steer and stop</h2>
+<ul>
+  <li><strong>Watch.</strong> A subagent's card shows its task, model, extensions, skills, knowledge bases and result. <strong>Open in a tab</strong> opens the subagent as a tab, where you read it as it works.</li>
+  <li><strong>Steer.</strong> Type in the subagent's tab. Your message reaches it like a message in any chat, and the chat that started it is told that you typed into it. Closing the tab does not stop the subagent.</li>
+  <li><strong>Approve.</strong> An action the starting chat's own permissions already allow or deny is decided once, without a card. When a subagent needs your approval, the card appears in the subagent's tab and in the chat you started. Answer in either place and the subagent continues. The model that started the subagent never sees the card. If nobody answers in time (an hour by default), the call is not run and the subagent is told so.</li>
+  <li><strong>Answer a question.</strong> A subagent that cannot tell what its task points at is told to stop before it changes anything and to return one question that names the candidates it found. History shows the run as <strong>Blocked</strong>. The chat that started it is told to answer the question, or to ask you.</li>
+  <li><strong>Stop.</strong> Stop in the subagent's tab stops it. Stop in the chat that started it stops that chat's turn and every subagent it started that still has work in flight. <strong>Stop &amp; send</strong> leaves the subagents running. A monitor that stops the chat stops them too, and the chat waits up to 30 seconds to collect what they had done.</li>
+</ul>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Limit</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>Subagents running at once</td><td>8. More wait for a free place (<code class="code-token">BIOROUTER_SUBAGENT_MAX_CONCURRENT</code>).</td></tr>
+    <tr><td>Subagents started and not yet finished</td><td>64. A spawn past it is refused (<code class="code-token">BIOROUTER_SUBAGENT_MAX_INFLIGHT</code>).</td></tr>
+    <tr><td>Subagents waiting for a free place</td><td>56. A spawn past it is refused (<code class="code-token">BIOROUTER_SUBAGENT_MAX_PENDING</code>). At the default limits the 64 above is reached first.</td></tr>
+    <tr><td>Subagent tabs from one chat at once</td><td>4 (<code class="code-token">BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS</code>). A subagent past it runs without a tab and is never refused.</td></tr>
+    <tr><td>Usage limits</td><td>A chat or a month at its usage limit starts no subagent, and a chat's subagents count toward its limit. See <a href="#agentloop-limits">Loop limits</a>.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="orchestration-conditions">When no subagent or plan starts</h2>
+<p>The agent is offered the <code>subagent</code> tool, and the <code>workspace_orchestrate</code> tool that makes a plan in phases, only when all five of these hold. When one fails there is no error: the agent answers the request itself, or says it cannot start a subagent, and nothing appears in the chat summary. Check them in this order.</p>
+<ol>
+  <li>The chat is not an application that hands work to its own worker profiles.</li>
+  <li>The approval mode is <strong>Autonomous</strong>, the default. It is set in <strong>Settings → Chat → Approvals</strong>; <strong>Manual</strong>, <strong>Smart</strong> and <strong>Chat only</strong> offer no subagents. After you change it, start a new chat: a chat already in use may keep the mode it started with.</li>
+  <li>The chat's model name does not start with <code>gemini</code>.</li>
+  <li>The chat is not itself a subagent.</li>
+  <li>At least one extension or capability is on besides <strong>Workspace Control</strong>, <strong>Decisions</strong>, <strong>Dictionary</strong> and <strong>Biorouter Browser</strong>. Those four are on by default, and they never count toward this condition. A chat with every other extension and capability off has no <code>subagent</code> tool.</li>
+</ol>
+
+<h2 id="orchestration-workspace">Work across several chats</h2>
+<p><strong>Workspace Control</strong> lets the agent work across your chats. It is on by default. To turn it off for new chats, use <strong>Settings → Chat → Capabilities</strong>, or run <code>biorouter configure</code>, choose <strong>Toggle Extensions</strong>, then <code>workspace</code>.</p>
+<p>With it off, a chat that meets the <a href="#orchestration-conditions">five conditions</a> still starts subagents and runs plans. The agent then keeps only eight tools: <code>subagent</code>, <code>workspace_list</code>, <code>workspace_read_conversation</code>, <code>workspace_send_prompt</code>, <code>workspace_close</code>, <code>workspace_watch</code>, <code>workspace_orchestrate</code> and <code>workspace_monitor</code>. Reading, closing and watching then reach only the subagents its chat started. It cannot change another chat's tools, open tabs or read the preview panel.</p>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Tool</th><th>What the agent can do</th></tr></thead>
+  <tbody>
+    <tr><td><code>workspace_list</code></td><td>List chats, the ones running now, and their subagents.</td></tr>
+    <tr><td><code>workspace_read_conversation</code></td><td>Read another chat as a summary, a transcript, its tool calls, or a subagent's starting instructions.</td></tr>
+    <tr><td><code>workspace_send_prompt</code></td><td>Send a message into another chat as a new turn, add it to a running turn, or leave a note that starts nothing. It can wait for the final reply.</td></tr>
+    <tr><td><code>workspace_watch</code></td><td>Wait for one or all of up to 32 chats to finish, for 120 seconds by default and at most 600.</td></tr>
+    <tr><td><code>workspace_open</code></td><td>Open a chat in a tab, a split pane or a new window. New tabs open in the background and start in your working folder.</td></tr>
+    <tr><td><code>workspace_close</code></td><td>Close a tab, stop a running turn, or stop a chat's agent. The chat itself is kept.</td></tr>
+    <tr><td><code>workspace_set_tools</code></td><td>Change another chat's extensions, skills, model or knowledge bases. Skills change for that chat only.</td></tr>
+    <tr><td><code>workspace_read_panel</code></td><td>Read what the preview panel shows, as text, or as a screenshot with <code>capture: true</code>. For a local HTML preview, <code>rendered: true</code> returns the text and layout the page reports for the file revision on screen. A capture of that page records that it was taken, not that the page looks right.</td></tr>
+    <tr><td><code>workspace_orchestrate</code></td><td>Declare and run a plan in phases, offered only under the <a href="#orchestration-conditions">five conditions</a>, like <code>subagent</code>. See <a href="#orchestration-phases">Plans in phases</a>.</td></tr>
+    <tr><td><code>workspace_monitor</code></td><td>List, add or remove monitors on its own chat or on a subagent it started. It stays when the five conditions do not hold, because it reaches only subagents that already exist.</td></tr>
+    <tr><td><code>subagent</code></td><td>Start a subagent, offered only under the <a href="#orchestration-conditions">five conditions</a>.</td></tr>
+  </tbody>
+</table></div>
+<p>A window holds at most 6 panes, and each pane holds tabs. One chat can drive at most 4 other chats at once (<code class="code-token">BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS</code>). A chat the agent changed shows who changed what.</p>
+
+<h2 id="orchestration-phases">Plans in phases</h2>
+<p>For larger work the agent can declare a plan with up to 12 phases, each with a title, a goal and a kind such as research, implementation or review. It starts subagents into a phase, at most 64 in one plan, and gives each a short role such as “reviewer”. A phase can also carry up to 4 monitors, which every subagent started into it begins with. A change to them reaches only the subagents started after it. The agent can make a plan only where it can start subagents; see <a href="#orchestration-conditions">When no subagent or plan starts</a>.</p>
+<ul>
+  <li><strong>A phase closes only over finished work.</strong> The agent cannot complete a phase while any of its subagents is still queued, running or stopping.</li>
+  <li><strong>Results move forward through the chat.</strong> Subagents cannot read each other. A subagent in a later phase starts with the results of the phases its phase depends on, up to 12,000 characters.</li>
+  <li><strong>Where to see it.</strong> The chat summary's <strong>Plan</strong> section shows each phase with its progress and its gate. In a terminal, <code>biorouter session subagents ID</code> prints the plan above the subagents.</li>
+</ul>
+<h3 id="orchestration-gates">Phase gates</h3>
+<p>A gate holds a phase, and every phase listed after it, until a decision model is confident the phase met its goal, question by question. The agent cannot change, remove or skip a gate, whoever set it. A gate can come from the agent, with a threshold of at least 0.5, from you, or from a workflow. A gate does not need a decision model: one that names no model is judged by the chat's own model when no decision model can be used. <a href="#decisions-none">With no decision model</a> says exactly when.</p>
+<ol class="steps">
+  <li><strong>Find the phase</strong> In the chat summary's <strong>Plan</strong> section, find an open phase.</li>
+  <li><strong>Add the gate</strong> Choose <strong>Add gate</strong>. In <strong>Add a phase gate</strong>, write each of the <strong>Questions</strong> as a yes or no question, and set the <strong>Threshold</strong>. <strong>More options</strong> holds the <strong>Attempts</strong>, from 1 to 5, the <strong>Model</strong> and <strong>Accept uncalibrated probabilities</strong>.</li>
+  <li><strong>Save</strong> Choose <strong>Save gate</strong>. The gate is yours, and its attempts start over.</li>
+</ol>
+<p>The gate's mark on its phase opens the <strong>Phase gate</strong> dialog. It shows the gate's state, such as <strong>Not asked yet</strong>, <strong>Passed</strong>, <strong>Not passed</strong>, <strong>Blocked</strong> or <strong>Blocked: needs you</strong>, and offers <strong>Pass this phase</strong>, <strong>Skip this phase</strong>, <strong>Try again</strong>, <strong>Edit gate</strong> and <strong>Remove gate…</strong>. A pass or skip given while subagents of the phase are still working stands until they finish and the agent completes the phase. A gate that did not pass sends its failing questions back to the agent. After its attempts, 3 by default, or after two evaluation errors in a row, the phase is blocked and waits for you. In a terminal, <code>biorouter session gates ID</code> lists the gates and takes <code>set</code>, <code>remove</code>, <code>pass</code>, <code>skip</code> and <code>retry</code>.</p>
+
+<h2 id="orchestration-privacy">Privacy across chats</h2>
+<ul>
+  <li><strong>A public chat cannot reach a private one.</strong> It cannot read it, write into it or change its tools.</li>
+  <li><strong>A private chat writing into a public one asks you first.</strong> Before it sends a message into a public chat or changes its tools, Biorouter shows you exactly what it would send and waits, in every approval mode. The button is <strong>Allow</strong>, and approving stops the asking for that pair of chats until Biorouter restarts. A write into a subagent that this chat started while it was public asks every time, with <strong>Allow once</strong>.</li>
+  <li><strong>Some changes always ask.</strong> In every approval mode, Biorouter asks before the agent gives another chat an extension that can start programs or that sends the chat's traffic to a remote endpoint, removes one that matters for security or that you set up yourself, switches its provider (any model change names one), or adds a skill.</li>
+  <li><strong>A chat keeps its privacy level.</strong> The agent can move another chat only between models at that chat's own level. Moving a public chat to a private model is your decision, in that chat's model picker.</li>
+</ul>
+
+<h2 id="orchestration-terminal">From a terminal</h2>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>What you want</th><th>Command</th></tr></thead>
+  <tbody>
+    <tr><td>List chats with their subagents</td><td><code>biorouter session list --subagents</code></td></tr>
+    <tr><td>Read a chat</td><td><code>biorouter session export --session-id ID --format json</code></td></tr>
+    <tr><td>See a chat's plan and subagents</td><td><code>biorouter session subagents ID --watch</code></td></tr>
+    <tr><td>Send a message</td><td><code>biorouter session send ID "text"</code></td></tr>
+    <tr><td>Follow a turn</td><td><code>biorouter session watch ID --follow</code></td></tr>
+    <tr><td>Join a running chat, or its subagent</td><td><code>biorouter session attach ID</code>, or <code>--of PARENT_ID</code> for its running subagent, with <code class="code-token">--read-only</code> to only watch</td></tr>
+    <tr><td>Stop a turn</td><td><code>biorouter session cancel ID</code></td></tr>
+    <tr><td>Monitors and gates</td><td><code>biorouter session monitors ID</code> and <code>biorouter session gates ID</code></td></tr>
+  </tbody>
+</table></div>
+<p>No command starts a subagent or changes another chat's tools: the agent does those. <code>send</code>, <code>watch</code>, <code>attach</code> and <code>cancel</code> need a <code>biorouterd</code> this terminal can reach, and the desktop app's own service is not one. <a href="#cli-sessions">Command line</a> shows how to start one, and the <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/agent-loop/workspace-control.md">workspace control guide</a> covers every tool.</p>
+</div>

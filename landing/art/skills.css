@@ -154,7 +154,7 @@
 }
 .art-skills .sk-send-ic { width: 16px; height: 16px; }
 .art-skills.has-text .sk-send,
-.art-skills.has-ref .sk-send { background: var(--coral); color: var(--paper); }
+.art-skills.has-ref .sk-send { background: var(--coral); color: var(--on-coral); }
 .art-skills.is-press .sk-send { transform: scale(0.98); }
 
 /* The slash picker: a popover above the composer. */

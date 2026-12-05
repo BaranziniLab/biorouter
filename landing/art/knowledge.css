@@ -25,6 +25,17 @@
   --kn-name-lh: 15px;
   --kn-sub-lh: 15px;
 }
+/* The app's dark graph fills (GRAPH_PALETTE.dark): each is solved against the dark
+   ground, so a type keeps its rung and reads as lighter where light read darker. */
+@media (prefers-color-scheme: dark) {
+  [data-art="knowledge"] .kn {
+    --kn-molecule: #007b66;
+    --kn-disease: #a83d64;
+    --kn-gene: #5060b6;
+    --kn-pub: #3b4d41;
+    --kn-peer: #5fa1e4;
+  }
+}
 [data-art="knowledge"] .kn.kn-sm { --kn-name: 12px; --kn-name-lh: 14px; --kn-sub-lh: 14px; }
 [data-art="knowledge"] .kn.kn-xs { --kn-name: 12px; }
 [data-art="knowledge"] .kn.kn-still,
