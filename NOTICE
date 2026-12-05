@@ -224,9 +224,10 @@ skill-creator, in develop-biorouter-skill
 -----------------------------------------
   Used for:  the evaluation loop and the description optimization in the
              built-in develop-biorouter-skill skill
-             (crates/biorouter/src/agents/builtin_skills/develop-biorouter-skill/SKILL.md),
-             which follow the skill-creator skill's method, rewritten for
-             Biorouter's runs, subagents, side panel and skill catalog
+             (crates/biorouter/src/agents/builtin_skills/develop-biorouter-skill/SKILL.md
+             and its references/optimizing-the-description.md), which follow
+             the skill-creator skill's method, rewritten for Biorouter's runs,
+             subagents, side panel and skill catalog
   Licence:   Apache License 2.0 (Biorouter's LICENSE carries the same text)
   Copyright: published by Anthropic; the upstream licence names no copyright
              holder and the source ships no NOTICE file
@@ -248,6 +249,75 @@ skill-creator, in develop-biorouter-skill
   ordinary phrases. No text is kept, so the skill's front matter states it as
   ideas-derived: "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from
   skill-creator (Anthropic)."
+
+
+ara-compiler, in knowledge-ingest-okf
+-------------------------------------
+  Used for:  the evidence guidance in the built-in knowledge-ingest-okf skill
+             (crates/biorouter/src/agents/builtin_skills/knowledge-ingest-okf/SKILL.md):
+             keeping what a source says apart from interpretation, labelling
+             derived figures and keeping conflicting accounts visible,
+             rewritten for Biorouter's Knowledge tools
+  Licence:   MIT
+  Copyright: Copyright (c) 2025 Claude AI Research Skills Contributors
+  Upstream:  https://github.com/Orchestra-Research/AI-Research-SKILLs, path
+             22-agent-native-research-artifact/compiler/SKILL.md
+  Version:   pinned at commit 773a52944ba4747a18bd4ae9ade53fff041adcbc
+  Licence text:
+    upstream             LICENSE at that commit; not redistributed, because
+                         no upstream text is kept
+
+  Measured on 2026-12-03 against the upstream at that commit, with front
+  matter and HTML comments removed, text lowercased and whitespace
+  collapsed: none of the 1,911 distinct six-word runs in SKILL.md occur
+  upstream, and the longest shared run is four ordinary words.
+
+
+notion-knowledge-capture, in knowledge-ingest-okf
+-------------------------------------------------
+  Used for:  the capture and meeting guidance in the built-in
+             knowledge-ingest-okf skill
+             (crates/biorouter/src/agents/builtin_skills/knowledge-ingest-okf/SKILL.md):
+             a scoped excerpt before filing, decisions kept apart from
+             proposals, owners only when assigned, rewritten for local
+             Knowledge bases
+  Licence:   MIT
+  Copyright: Copyright 2025 Notion Labs, Inc.
+  Upstream:  https://github.com/openai/skills, path
+             skills/.curated/notion-knowledge-capture
+  Version:   pinned at commit 49f948faa9258a0c61caceaf225e179651397431
+  Licence text:
+    upstream             skills/.curated/notion-knowledge-capture/LICENSE.txt
+                         at that commit; not redistributed, because no
+                         upstream text is kept
+
+  The licence is MIT, as the upstream LICENSE.txt at the pinned commit
+  states; an earlier work order named Apache 2.0, which was wrong.
+  Measured on 2026-12-03 against all 17 text files of that folder at that
+  commit (SKILL.md, agents, evaluations, examples and reference), the same
+  way: none of the 1,911 distinct six-word runs in SKILL.md occur upstream.
+
+
+open-knowledge-vault and learning-vault, in knowledge-ingest-okf
+----------------------------------------------------------------
+  Used for:  the checkpoint and study conventions in the built-in
+             knowledge-ingest-okf skill
+             (crates/biorouter/src/agents/builtin_skills/knowledge-ingest-okf/SKILL.md):
+             capturing an ongoing source one range at a time, resuming from
+             the last recorded range, and learning notes in the learner's own
+             words, rewritten for OKF pages
+  Licence:   MIT
+  Copyright: Copyright (c) 2025-2026 Gleb Kalinin
+  Upstream:  https://github.com/glebis/claude-skills, paths
+             open-knowledge-vault/ and learning-vault/
+  Version:   pinned at commit 6ad40256007c8085389440616fb3bfdc63cdbe61
+  Licence text:
+    upstream             LICENSE at that commit; not redistributed, because
+                         no upstream text is kept
+
+  Measured on 2026-12-03 against every text file of both folders at that
+  commit, the same way: none of the 1,911 distinct six-word runs in
+  SKILL.md occur upstream.
 
 
 OUTSIDE WORK IN THE TOOL-OUTPUT GUARDRAIL
