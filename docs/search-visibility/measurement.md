@@ -300,14 +300,14 @@ Deploy date: 2026-12-04. Deploy run [47293430954](https://github.com/BaranziniLa
 | Measurement | When | Result |
 |---|---|---|
 | Live probes | 2026-12-04, 19:10 UTC, curl | 200 for `/`, `robots.txt`, `sitemap.xml`, `llms.txt`, the preview card and all 14 pages; a missing path answers 404 with the site's own 404 page, which carries `noindex`. `robots.txt`, `llms.txt` and all 14 pages are byte for byte the merged tree. The sitemap lists the 11 indexed pages, each 200. |
-| Sitemap submitted to Search Console and Bing, URL Inspection on the home page and each guide page ([owner checklist](owner-checklist.md#right-after-the-deploy-submit-the-sitemap-and-inspect-the-pages)) | After the owner verifies the site | Pending: neither account exists yet |
-| Lighthouse, eleven pages, mobile and desktop, against the live site | Deploy week | Pending: not run on the deploy day, because the machine was reserved for a release build |
+| Sitemap submitted to Search Console and Bing, URL Inspection on the home page and each guide page ([owner checklist](owner-checklist.md#right-after-the-deploy-submit-the-sitemap-and-inspect-the-pages)) | After the owner verifies the site | Pending. The Search Console property exists, and its HTML verification file (added in [pull request #625](https://github.com/BaranziniLab/biorouter/pull/625)) answered 200, byte for byte the repository's file, on 2026-12-05 at 00:58 UTC. The owner presses Verify, then submits the sitemap. Bing is not set up yet. |
+| Lighthouse, eleven pages, mobile and desktop, against the live site | Deploy week | Pending: not run on the deploy day, because the machine was reserved for a release build, and still not run on 2026-12-05, because the machine's load stayed too high for timings to mean anything |
 | Head audit on pages saved from the live site | 2026-12-04, `check-head.mjs` | 14 pages, 2 of them redirect stubs: 0 errors, 0 warnings, 2 info lines (the stubs). JSON-LD on each page as in [JSON-LD on each page](#json-ld-on-each-page). |
 | Rich Results Test, Schema.org validator | 2026-12-04 | Schema.org validator: 0 errors and 0 warnings on the home page (SoftwareApplication, WebSite) and the FAQ (BreadcrumbList). Rich Results Test: the home page has "1 valid item detected" (Software Apps), with `aggregateRating` listed as a missing optional field; the FAQ has one valid breadcrumb. See the note on ratings below. |
 | Key facts in the static HTML | 2026-12-04, saved pages read without JavaScript | Every indexed page states free, open source, Apache 2.0, macOS, Windows and Linux and carries a download link, except the about page, which never says "free". No page has a robots meta tag or an `X-Robots-Tag` header. |
 | Link check | 2026-12-04 | 422 unique links from the 14 pages, `llms.txt`, the README and the documentation under `docs/`: 81 to the site, 341 elsewhere. Every link to the site answers 200 and every fragment exists, except `http://biorouter.ucsf.edu/workflow-generator` in [Creating and sharing workflows](../workflows/creating-and-sharing-workflows.md), which is 404, and this page's own deliberate `no-such-page` check. Two outside links cannot be judged by a script: the Slack invite (Slack answers "browser not supported") and a UCSF video on the about page that needs a UCSF sign-in. |
-| Consistency of the short descriptions | 2026-12-04 | All seven surfaces fail; see the table below. |
-| Files served that are not the website | 2026-12-04 | 127 files in `landing/` that are not part of the site answer 200, among them agent instruction files, an internal design spec, build scripts, tests and the marketplace's source catalogues. A change that publishes only the site's own files is prepared and waits for the owner. |
+| Consistency of the short descriptions | 2026-12-04 and 2026-12-05 | On 2026-12-05 one of seven surfaces passes (`llms.txt`); see the table below. |
+| Files served that are not the website | 2026-12-04 | 127 files in `landing/` that are not part of the site answer 200, among them agent instruction files, an internal design spec, build scripts, tests and the marketplace's source catalogues. The owner approved a change that publishes only the site's own files from an explicit list, [pull request #624](https://github.com/BaranziniLab/biorouter/pull/624); these paths stop answering once it deploys. |
 | `check-seo.test.mjs`, `build-seo.mjs --check`, `check-seo.mjs` | Every pull request and every deploy | Run by CI; all three passed on the branch on 2026-12-03 and in the 2026-12-04 deploy run |
 | Query baseline (33 queries plus the verifier's) | 2027-01-01, deploy day plus 4 weeks | Pending |
 | Query baseline, second run | 2027-01-29, deploy day plus 8 weeks | Pending |
@@ -325,19 +325,19 @@ Each short description of Biorouter, tested with fixed case-insensitive patterns
 
 On 2026-12-04 the owner chose the wording these patterns test. The one-line description is "Biorouter is an open-source AI research environment for biomedical science, built at UCSF.", so the lab's name is no longer one of the required words. The owner also dropped "free", because open source already implies it, so it is not required either. The privacy sentence is "Once a chat has used a private model or private data, Biorouter keeps it off public models while privacy protection is on; this helps prevent accidental disclosure and is not a compliance certification." Later the same day the owner chose the README tagline "An open-source AI research environment for biomedical science, built for protected health data" in place of "A secure AI-native biomedical research environment", and a HIPAA sentence for the README, the FAQ and the site, so HIPAA is stated with its limit rather than left out: "Used with local models or models your institution hosts and has approved, Biorouter can be part of a HIPAA-compliant workflow; compliance depends on your institution's setup and agreements, and Biorouter itself is not certified." The patterns allow HIPAA, compliant, compliance and certified inside that sentence, word for word, on the README and `llms.txt` only, and nowhere else. It goes live only once UCSF's privacy office has read the exact wording or the owner decides that check is not needed. Other parts of the wording still wait on the owner ([owner checklist](owner-checklist.md)).
 
-Read on 2026-12-04 at 23:46 UTC, after those choices: the live site, the repository files at `origin/main` `a1bec930e`, and the GitHub About and release pages:
+Read on 2026-12-05 at 01:46 UTC: the live site, the repository files at `origin/main` `f7e0fe3f2`, and the GitHub About and release pages:
 
 | Surface | Missing | Forbidden word | Privacy sentence | Result |
 |---|---|---|---|---|
 | Home page meta description | open-source | none | not mentioned | Fail |
 | Home page JSON-LD `SoftwareApplication.description` | UCSF | none | not mentioned | Fail |
-| `llms.txt` summary | none | none | mentions privacy without the sentence | Fail |
+| `llms.txt` summary | none | none | word for word | Pass |
 | README tagline and opening paragraph | open-source, UCSF | secure | mentions privacy without the sentence | Fail |
 | GitHub About | open-source, UCSF | secure | not mentioned | Fail |
 | Newest release notes (v1.94.9), first paragraph | all three | none | not mentioned | Fail |
 | GitHub release v1.94.9, first paragraph | all three | none | not mentioned | Fail |
 
-The home page rows change only in the January batch, because the page text stays as it is until the four-week reading. The other rows change as the owner approves each surface.
+The `llms.txt` row passes since [pull request #630](https://github.com/BaranziniLab/biorouter/pull/630) deployed on 2026-12-05. The README row passes on the text of [pull request #629](https://github.com/BaranziniLab/biorouter/pull/629), which the owner approved and which changes it on `main` when it merges. The home page rows change only in the January batch, because the page text stays as it is until the four-week reading. The GitHub About changes when the owner approves its text, and the release rows from the next release on, whose notes open with the approved one-line description.
 
 ## Related documentation
 
