@@ -14,8 +14,6 @@ use crate::permission::tool_risk::{SmartApproveConfig, ToolRisk, ToolRiskRegistr
 use crate::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
 use anyhow::Result;
 use async_trait::async_trait;
-use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
-use rmcp::model::JsonObject;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -545,7 +543,6 @@ impl PermissionInspector {
                 working_dir,
                 risks,
             );
-            let verdict = document_verdict(verdict, &tool_call.name, tool_call.arguments.as_ref());
             match always_confirm(verdict, session, &tool_call.name) {
                 Verdict::Decided(action, reason) => results.push(InspectionResult {
                     tool_request_id: request.id.clone(),
@@ -592,35 +589,6 @@ impl PermissionInspector {
 /// What a person sees on the approval card for a tool the chat always confirms.
 pub const APP_ALWAYS_CONFIRM_REASON: &str =
     "This app asks for your approval each time it uses this tool.";
-
-fn document_verdict(verdict: Verdict, name: &str, arguments: Option<&JsonObject>) -> Verdict {
-    let Some(tool) = DocumentTool::from_prefixed_name(name) else {
-        return verdict;
-    };
-    if matches!(verdict, Verdict::Decided(InspectionAction::Deny, _)) {
-        return verdict;
-    }
-    match tool.access(arguments) {
-        Some(DocumentAccess::Read) => verdict,
-        Some(DocumentAccess::Write) => {
-            if matches!(
-                verdict,
-                Verdict::Decided(InspectionAction::RequireApproval(Some(_)), _)
-            ) {
-                return verdict;
-            }
-            let reason = "This document operation writes files and requires approval.";
-            Verdict::Decided(
-                InspectionAction::RequireApproval(Some(reason.to_string())),
-                reason.to_string(),
-            )
-        }
-        None => Verdict::Decided(
-            InspectionAction::Deny,
-            "The document tool requires a valid operation.".to_string(),
-        ),
-    }
-}
 
 /// rq2-193/198/211: the chat's always-confirm set (an application's
 /// `guardrails.needs_approval`, [`crate::config::permission::set_session_always_confirm`])

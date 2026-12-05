@@ -28,8 +28,7 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
-use rmcp::model::{JsonObject, Tool, ToolAnnotations};
+use rmcp::model::{Tool, ToolAnnotations};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -216,17 +215,6 @@ impl ToolRiskRegistry {
             .ok()
             .and_then(|risks| risks.get(tool_name).copied())
             .unwrap_or(ToolRisk::Unknown)
-    }
-
-    pub fn risk_for_call(&self, tool_name: &str, arguments: Option<&JsonObject>) -> ToolRisk {
-        let Some(tool) = DocumentTool::from_prefixed_name(tool_name) else {
-            return self.risk_for(tool_name);
-        };
-        match tool.access(arguments) {
-            Some(DocumentAccess::Read) => self.risk_for(tool_name),
-            Some(DocumentAccess::Write) => ToolRisk::High,
-            None => ToolRisk::Unknown,
-        }
     }
 
     /// Test/diagnostic helper: number of graded tools.

@@ -379,6 +379,14 @@ pub struct WebDocumentsServer {
     instructions: String,
 }
 
+/// Whether a call carries a folder grant from Biorouter's own dispatcher.
+/// The dispatcher grants none to the document tools, which never ask for
+/// folder access (as on main), so an in-app call normally carries none and is
+/// read from the path it names, exactly as the standalone server reads it.
+fn carries_folder_grant(meta: &Meta) -> bool {
+    meta.0.contains_key("biorouter-file-access-token")
+}
+
 fn extract_authorized_document(
     meta: &Meta,
     tool: DocumentTool,
@@ -779,21 +787,25 @@ impl WebDocumentsServer {
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
         match self.document_read_mode {
-            DocumentReadMode::AppBrokered => tokio::task::spawn_blocking(move || {
-                extract_authorized_document(&meta, DocumentTool::Xlsx, |bytes, _| {
-                    xlsx_tool::read_operation(&params, || xlsx_tool::XlsxTool::from_bytes(bytes))
+            DocumentReadMode::AppBrokered if carries_folder_grant(&meta) => {
+                tokio::task::spawn_blocking(move || {
+                    extract_authorized_document(&meta, DocumentTool::Xlsx, |bytes, _| {
+                        xlsx_tool::read_operation(&params, || {
+                            xlsx_tool::XlsxTool::from_bytes(bytes)
+                        })
+                    })
                 })
-            })
-            .await
-            .map_err(|error| {
-                ErrorData::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    format!("XLSX processing task failed: {error}"),
-                    None,
-                )
-            })?
-            .map(CallToolResult::success),
-            DocumentReadMode::Standalone => {
+                .await
+                .map_err(|error| {
+                    ErrorData::new(
+                        ErrorCode::INTERNAL_ERROR,
+                        format!("XLSX processing task failed: {error}"),
+                        None,
+                    )
+                })?
+                .map(CallToolResult::success)
+            }
+            DocumentReadMode::AppBrokered | DocumentReadMode::Standalone => {
                 xlsx_tool::read_operation(&params, || xlsx_tool::XlsxTool::new(&params.path))
                     .map(CallToolResult::success)
             }
@@ -838,6 +850,7 @@ impl WebDocumentsServer {
         meta: &Meta,
     ) -> Result<CallToolResult, ErrorData> {
         if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(meta)
             && matches!(params.operation, DocxOperation::ExtractText)
         {
             return extract_authorized_document(
@@ -908,6 +921,7 @@ impl WebDocumentsServer {
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
         if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(&meta)
             && matches!(params.operation, PdfOperation::ExtractText)
         {
             return pdf_tool::process_pdf(move || {

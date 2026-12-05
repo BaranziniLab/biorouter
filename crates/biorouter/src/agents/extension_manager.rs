@@ -5284,20 +5284,10 @@ impl ExtensionManager {
         call: &CallToolRequestParams,
         cancel: &CancellationToken,
     ) -> Result<Option<crate::folder_access::FileAdmission>> {
-        use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
-
-        let document = DocumentTool::from_prefixed_name(prefixed_name);
-        let brokered_document_read = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "webdocuments")
-            && matches!(
-                (document, tool_name),
-                (Some(DocumentTool::Docx), "docx_tool")
-                    | (Some(DocumentTool::Pdf), "pdf_tool")
-                    | (Some(DocumentTool::Xlsx), "xlsx_tool")
-            )
-            && document.and_then(|tool| tool.access(call.arguments.as_ref()))
-                == Some(DocumentAccess::Read);
-        if !brokered_document_read
-            && !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
+        // Only the Developer and Files tools ask for folder access. The
+        // bundled document tools never do, as on main: their calls are
+        // admitted with no card and no grant (docs/security/folder-access.md).
+        if !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
         {
             return Ok(None);
         }
@@ -5306,12 +5296,7 @@ impl ExtensionManager {
             (binding.directory.clone(), binding.filesystem.clone())
         };
         let arguments = serde_json::Value::Object(call.arguments.clone().unwrap_or_default());
-        let planner_name = if brokered_document_read {
-            prefixed_name
-        } else {
-            tool_name
-        };
-        let Some(plan) = biorouter_mcp::file_access_plan(planner_name, &arguments, &cwd)? else {
+        let Some(plan) = biorouter_mcp::file_access_plan(tool_name, &arguments, &cwd)? else {
             return Ok(None);
         };
         Self::ensure_file_access_permitted(prefixed_name, tool_name, call, &plan, &cwd)?;
