@@ -6273,6 +6273,27 @@ mod op_p0_03_account_tests {
             "{finding:?}"
         );
     }
+
+    /// A split word that only its code reading refuses stays refused, named by that reading:
+    /// naming the field changes no refusal.
+    #[test]
+    fn op_p0_03_a_split_word_refused_only_as_code_keeps_the_code_refusal() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let finding = resolve::Resolver::new(&g, &env)
+            .scan_command(
+                "A=\"open('~/.aws/credentials') x\"; cat $A",
+                &[resolve::Base::Dir(fake.project.clone())],
+            )
+            .expect_err("the code reading's refusal was lost");
+        assert_eq!(finding.reason, resolve::Reason::Pattern, "{finding:?}");
+        assert_eq!(finding.shown, "~/.aws/credentials", "{finding:?}");
+        assert_eq!(
+            finding.path,
+            Some(fake.home.join(".aws/credentials")),
+            "{finding:?}"
+        );
+    }
 }
 
 /// Brief 1 (OP-P0-03): a tool's credential stores are data. The compiled floor is `main`'s

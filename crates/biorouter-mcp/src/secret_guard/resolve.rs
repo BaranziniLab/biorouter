@@ -2756,24 +2756,70 @@ impl<'a> Resolver<'a> {
             if template.is_empty() {
                 continue;
             }
-            if matches!(template.first(), Some(Atom::Ch('-', _))) {
-                // `--config=~/.aws/credentials`: the value is a path.
-                if let Some(eq) = template
-                    .iter()
-                    .position(|a| *a == Atom::Ch('=', true) || *a == Atom::Ch('=', false))
-                {
-                    let value = tilde_at_start(&template[eq + 1..], self.env);
-                    self.check_template(&value, state, shown)?;
+            let option = matches!(template.first(), Some(Atom::Ch('-', _)));
+            self.check_reading(template, state, shown)?;
+            // A field is part of a whole reading, whose code has been read already. An option's
+            // code is not read: only its value is a path.
+            if whole && !option && has_code_chars(template) {
+                if let Err(code) = self.scan_code_in(&expand::render(template), state) {
+                    return Err(self.name_split_field(&fields, state, shown, code));
                 }
-                continue;
-            }
-            self.check_template(template, state, shown)?;
-            // A field is part of a whole reading, whose code has been read already.
-            if whole && has_code_chars(template) {
-                self.scan_code_in(&expand::render(template), state)?;
             }
         }
         Ok(())
+    }
+
+    /// Judge one reading of a word as the path a program receives: an option's value after
+    /// `=` (`--config=~/.aws/credentials`, its `~` expanded as the program may), any other
+    /// reading whole. An option with no `=` names no path.
+    fn check_reading(&mut self, template: &Template, state: &State, shown: &str) -> Scan {
+        if !matches!(template.first(), Some(Atom::Ch('-', _))) {
+            return self.check_template(template, state, shown);
+        }
+        match template
+            .iter()
+            .position(|a| *a == Atom::Ch('=', true) || *a == Atom::Ch('=', false))
+        {
+            Some(eq) => {
+                let value = tilde_at_start(&template[eq + 1..], self.env);
+                self.check_template(&value, state, shown)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// The refusal for a word whose whole reading [`Self::scan_code_in`] refused (`code`),
+    /// named for the field of it the program receives.
+    ///
+    /// The code reading takes path-shaped literals out of the text, and a literal stops at a
+    /// backslash. For a split word whose value holds one, such as every Windows home folder
+    /// (`C:\Users\…`), it found only the tail after the last backslash and resolved it against
+    /// the working folder: `A="$HOME/.aws/credentials /dev/null"; cat $A` was refused as
+    /// `<cwd>/home/.aws/credentials`, a file the command never reads. In POSIX `sh` a backslash
+    /// a parameter expansion produces is a plain character, so the program receives
+    /// `<HOME>/.aws/credentials`, which is what [`Self::split_fields`] gives. The fields are
+    /// judged after the whole readings, so the code reading refused first and its name stood.
+    ///
+    /// Only the NAME changes, as in [`Self::name_inside_script`]: this runs only once the word
+    /// is refused, it returns a refusal on every arm, and the checks that decide whether the
+    /// word is refused run in the order they always did. Each field is judged as
+    /// [`Self::check_word`] judges it, and the first refused for a reason other than
+    /// [`Reason::TooComplex`] is named; with none, the code reading's refusal stands.
+    fn name_split_field(
+        &mut self,
+        fields: &[Template],
+        state: &State,
+        shown: &str,
+        code: Finding,
+    ) -> Finding {
+        for field in fields {
+            if let Err(finding) = self.check_reading(field, state, shown) {
+                if finding.reason != Reason::TooComplex {
+                    return finding;
+                }
+            }
+        }
+        code
     }
 
     /// The fields the shell may cut the readings of `word` into before a program sees them
