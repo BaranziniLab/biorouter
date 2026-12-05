@@ -830,16 +830,19 @@ impl ExtensionInstallTransaction {
                 .and_then(|name| name.to_str())
                 .map_or_else(|| key.to_owned(), name_to_key);
             let previous = crate::privacy::provenance::extension_provenance_for_key(&receipt_key);
+            // Main's condition, as main writes it. Neither the tier the
+            // replaced receipt recorded nor the tier this install's row gave
+            // is read here: the receipt written below keeps a recorded
+            // private tier (`kept_over`), so a recorded tier refuses nothing
+            // main installs and lets through nothing main refuses.
             if crate::config::extension_renames::rename_touching(key)
                 .is_some_and(|rename| !rename.previous_ids.is_empty())
                 && previous.as_ref().is_some_and(|receipt| {
-                    receipt.private
-                        || crate::privacy::extensions::is_registry_private(&name_to_key(
-                            &receipt.registry_id,
-                        ))
+                    crate::privacy::extensions::is_registry_private(&name_to_key(
+                        &receipt.registry_id,
+                    ))
                 })
-                && !(self.recorded.private
-                    || crate::privacy::extensions::is_registry_private(&name_to_key(registry_id)))
+                && !crate::privacy::extensions::is_registry_private(&name_to_key(registry_id))
             {
                 anyhow::bail!(
                     "The marketplace identity would lower the installed package's privacy tier"
