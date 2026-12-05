@@ -1267,6 +1267,15 @@ impl Provider for LlamaCppProvider {
         }
     }
 
+    /// The server renders the model's chat template into one string and
+    /// tokenises it, so a special-token spelling in message text can become
+    /// the control token itself. True for the bundled sidecar and for every
+    /// external host, loopback or not, unlike the tier and the affiliation
+    /// above.
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        true
+    }
+
     fn get_model_config(&self) -> ModelConfig {
         // Prefer the running model's real context window (read from `/props`)
         // over the construction-time fallback, so callers (token accounting,
@@ -1538,6 +1547,25 @@ mod tests {
                 provider_with_external_base(Some(remote)).affiliation(),
                 None,
                 "{remote} must not inherit Local's blanket permission"
+            );
+        }
+    }
+
+    /// OP-P0-04: the server renders the chat template and tokenises the result,
+    /// so a special-token spelling in message text can become the control token
+    /// itself. That holds for the bundled sidecar and for every external host,
+    /// loopback or not, unlike the tier and the affiliation above.
+    #[test]
+    fn the_server_reads_template_tokens_from_text_wherever_it_runs() {
+        for external in [
+            None,
+            Some("http://127.0.0.1:11543/"),
+            Some("http://gpu.lab.example.org:11543/"),
+            Some("https://inference.example.org/"),
+        ] {
+            assert!(
+                provider_with_external_base(external).reads_chat_template_tokens_from_text(),
+                "{external:?}"
             );
         }
     }
