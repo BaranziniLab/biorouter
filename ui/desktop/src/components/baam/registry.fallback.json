@@ -569,6 +569,34 @@
       "license": "Apache-2.0 AND MIT"
     },
     {
+      "id": "literature-landscape-review",
+      "name": "Literature Landscape Review",
+      "category": "Core",
+      "type": "User-invocable · /literature-landscape-review",
+      "description": "Searches the scholarly and biomedical literature, writes a narrative landscape of a field, checks whether an idea is novel and sets up a scheduled digest with retraction alerts. Retrieves only through installed extensions, logs every query and verifies every reference it keeps.",
+      "tags": [
+        "Literature",
+        "Novelty",
+        "Monitoring"
+      ],
+      "keywords": [
+        "literature-landscape-review",
+        "literature-search",
+        "literature-landscape",
+        "novelty-check",
+        "literature-monitoring",
+        "citation-chaining",
+        "concept-blocks",
+        "seed-papers",
+        "preprints",
+        "retraction-alerts",
+        "search-log"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-literature-landscape-review/literature-landscape-review.zip",
+      "filename": "literature-landscape-review.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
       "id": "empirical-research-router",
       "name": "Empirical Research Router",
       "category": "Core",
