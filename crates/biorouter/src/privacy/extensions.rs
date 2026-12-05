@@ -39,11 +39,7 @@ const REGISTRY: RegistrySnapshot = RegistrySnapshot {
 };
 
 pub(crate) fn is_registry_private(id: &str) -> bool {
-    REGISTRY.private.contains(&id)
-        || super::registry_live::resolve(&[id.to_owned()]).is_some()
-        || super::provenance::receipts_for(&[id.to_owned()], &[])
-            .iter()
-            .any(|receipt| receipt.private)
+    REGISTRY.private.contains(&id) || super::registry_live::resolve(&[id.to_owned()]).is_some()
 }
 
 /// What the registry says about one installed extension: its tier, and — DR-26's

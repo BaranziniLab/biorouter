@@ -1689,8 +1689,7 @@ const REGISTRY: &[Guard] = &[
     Guard {
         ident: "is_registry_private",
         defined_in: EXTENSIONS,
-        decides: "whether the compiled or live registry, or the receipt an install recorded \
-                  from it (Brief 11), classifies an extension ID as private",
+        decides: "whether the compiled or live registry classifies an extension ID as private",
         status: Status::Wired,
         sites: &[
             Site {
