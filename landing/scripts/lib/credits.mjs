@@ -247,7 +247,11 @@ export function buildCredits({ extensions, skills }) {
     skills: {},
   };
   for (const row of list(extensions?.items)) out.extensions[row.id] = creditsEntry(row, 'extensions');
-  for (const row of list(skills?.items)) out.skills[row.id] = creditsEntry(row, 'skills', { skillsCommit });
+  const addition = skills?.appAddition;
+  for (const row of list(skills?.items)) {
+    const commit = addition?.id === row.id ? addition.commit : skillsCommit;
+    out.skills[row.id] = creditsEntry(row, 'skills', { skillsCommit: commit });
+  }
   return out;
 }
 

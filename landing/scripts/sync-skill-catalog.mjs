@@ -8,12 +8,12 @@
 //   node landing/scripts/sync-skill-catalog.mjs --skills-repo <checkout> [--commit <sha>] --mirror-only
 //   node landing/scripts/sync-skill-catalog.mjs ... --landing-dir <dir>
 //
-// The mirror is catalog.json at one commit, byte for byte, with one line added
-// after the opening brace: "source_commit": "<sha>". check-catalog.mjs removes
-// that line and compares the rest with the commit it names (--skills-repo, and
-// --remote in the deploy workflow), so the mirror cannot drift unnoticed. The
-// rules file is copied verbatim from the same commit, and check-catalog.mjs
-// compares it the same way. The commit defaults to the checkout's origin/main,
+// The mirror records the base commit in "source_commit". It applies app holds
+// and, if configured, adds one approved row pinned to a second commit.
+// check-catalog.mjs compares the mirror against the same sources (--skills-repo
+// and --remote in the deploy workflow). The rules file is copied verbatim from
+// the base commit, and check-catalog.mjs compares it the same way. The base
+// commit defaults to the checkout's origin/main,
 // because a mirror of a commit that was never pushed could not be checked by
 // the deploy.
 //
@@ -35,7 +35,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
+import { heldIdsMissingUpstream, readHeldIds } from './lib/app-holds.mjs';
+import { projectSkillsCatalog, readAppSkillAddition } from './lib/app-skill-addition.mjs';
 import { fileURLToPath } from 'node:url';
 
 const USAGE =
@@ -98,7 +99,15 @@ const unmatched = heldIdsMissingUpstream(text, held);
 if (unmatched.length) {
   die(1, `landing/catalog/app-holds.json holds ${unmatched.join(', ')}, which catalog.json at ${commit} does not list; correct the id or delete the hold, and nothing was written`);
 }
-const kept = withoutHeld(text, held);
+let addition;
+let kept;
+try {
+  addition = readAppSkillAddition(join(landing, 'catalog'));
+  const supplemental = addition ? show(addition.commit, 'catalog.json') : null;
+  kept = projectSkillsCatalog(text, held, addition, supplemental);
+} catch (e) {
+  die(1, `could not project the skills catalog: ${e.message}; nothing was written`);
+}
 const out = `{\n  "source_commit": "${commit}",\n${kept.slice(2)}`;
 JSON.parse(out);
 
@@ -108,6 +117,7 @@ mkdirSync(join(landing, 'scripts', 'lib'), { recursive: true });
 writeFileSync(join(landing, 'catalog', 'skills.json'), out);
 writeFileSync(join(landing, 'scripts', 'lib', 'catalog-rules.mjs'), rules);
 console.log(`landing/catalog/skills.json mirrors catalog.json at ${commit}${held.length ? ` without the held skills ${held.join(', ')}` : ''}`);
+if (addition) console.log(`landing/catalog/skills.json also includes ${addition.id} at ${addition.commit}`);
 console.log(`landing/scripts/lib/catalog-rules.mjs is ${RULES} at ${commit}`);
 if (mirrorOnly) process.exit(0);
 

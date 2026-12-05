@@ -1164,13 +1164,111 @@ function cliWithFakeFetchEnv(env, mode, ...args) {
   }
 }
 
+test('a pinned app addition copies only its row and verifies both source catalogs', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'app-skill-addition-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { repo, commit } = skillsRepo(root);
+  const landing = landingCopy(root);
+  const dir = join(landing, 'catalog');
+  for (const name of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', name), join(dir, name));
+
+  const serialize = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
+  const baseRow = {
+    id: 'fixture-app-base',
+    display_name: 'Fixture app base',
+    category: 'core',
+    status: 'active',
+    source: { origin: 'in-house' },
+    licence: 'MIT',
+  };
+  const id = 'fixture-app-addition';
+  const sha256 = 'a'.repeat(64);
+  const added = {
+    ...baseRow,
+    id,
+    display_name: 'Fixture app addition',
+    version: '1.0.1',
+    release: { tag: `skill-${id}`, asset: `${id}.zip`, sha256 },
+  };
+  const base = { format: 2, description: 'base', items: [baseRow] };
+  const supplement = {
+    format: 2,
+    description: 'changed upstream description',
+    items: [{ ...baseRow, licence: 'Apache-2.0' }, added, { ...baseRow, id: 'fixture-app-unrelated' }],
+  };
+  const baseCommit = commit({ 'catalog.json': serialize(base), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'base');
+  const addCommit = commit({ 'catalog.json': serialize(supplement) }, 'addition with unrelated changes');
+  const pin = { format: 1, id, commit: addCommit, version: added.version, sha256 };
+  const pinFile = join(dir, 'app-skill-addition.json');
+  writeFileSync(pinFile, serialize(pin));
+  const syncBase = (sha = baseCommit) => sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
+  const run = syncBase();
+  assert.equal(run.status, 0, run.stderr);
+  const mirrorPath = join(dir, 'skills.json');
+  const mirror = readFileSync(mirrorPath, 'utf8');
+  const expected = { source_commit: baseCommit, ...base, items: [baseRow, added] };
+  assert.equal(mirror, serialize(expected));
+
+  const credits = buildCredits(loadCatalogs(dir));
+  const previousCredits = buildCredits({ skills: { source_commit: baseCommit, ...base } });
+  assert.equal(credits.skills_commit, baseCommit);
+  assert.deepEqual(credits.skills[baseRow.id], previousCredits.skills[baseRow.id]);
+  assert.ok(credits.skills[id].record.includes(`/blob/${addCommit}/`));
+  assert.ok(credits.skills[id].licence_files.includes(`/blob/${addCommit}/`));
+
+  const catalogs = join(root, 'remote-catalogs');
+  mkdirSync(catalogs);
+  writeFileSync(join(catalogs, `${baseCommit}.json`), serialize(base));
+  writeFileSync(join(catalogs, `${addCommit}.json`), serialize(supplement));
+  const args = ['--json', '--catalog', dir];
+  const checkLocal = () => spawnSync(
+    process.execPath, [join(SCRIPTS, 'check-catalog.mjs'), ...args, '--skills-repo', repo],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+  );
+  const checkRemote = () => cliWithFakeFetchEnv({ PV16_FAKE_FETCH_CATALOGS: catalogs }, 'mirror', ...args, '--remote');
+  const mirrorErrors = (result) => {
+    assert.ok(result.stdout, result.stderr);
+    return JSON.parse(result.stdout).errors.filter((error) => error.rule === 'mirror');
+  };
+  assert.deepEqual(mirrorErrors(checkLocal()), []);
+  const remote = checkRemote();
+  assert.deepEqual(mirrorErrors(remote), []);
+  const requestedCommits = remote.urls.filter((url) => url.endsWith('/catalog.json')).map((url) => url.split('/').at(-2));
+  assert.deepEqual(requestedCommits, [baseCommit, addCommit]);
+  writeFileSync(mirrorPath, serialize({ ...expected, items: [baseRow, { ...added, summary: 'tampered' }] }));
+  for (const checkSource of [checkLocal, checkRemote]) {
+    assert.match(mirrorErrors(checkSource()).at(0)?.message ?? '', /skills\.json differs/);
+  }
+  writeFileSync(mirrorPath, mirror);
+
+  const missingSupplement = join(catalogs, `${addCommit}.json`);
+  rmSync(missingSupplement);
+  assert.match(mirrorErrors(checkRemote()).at(0)?.message ?? '', /HTTP 404/);
+
+  const heldOverlap = catalogCheck.compareMirror('base', serialize(base), mirror, [id], pin, serialize(supplement));
+  assert.match(heldOverlap.find((error) => error.subject === `addition:${id}`)?.message ?? '', /held by the app/);
+
+  const baseCollision = syncBase(addCommit);
+  assert.equal(baseCollision.status, 1);
+  assert.match(baseCollision.stderr, /already in the base catalog/);
+  writeFileSync(pinFile, serialize({ ...pin, sha256: 'b'.repeat(64) }));
+  const wrongHash = syncBase();
+  assert.equal(wrongHash.status, 1);
+  assert.match(wrongHash.stderr, /matching the pinned release/);
+  writeFileSync(pinFile, serialize({ ...pin, commit: 'main' }));
+  const mutablePin = syncBase();
+  assert.equal(mutablePin.status, 1);
+  assert.match(mutablePin.stderr, /must pin one skill/);
+  assert.equal(readFileSync(mirrorPath, 'utf8'), mirror);
+});
+
 test('PV16 is opt-in: a default run fetches nothing, --remote fetches only the mirror', { skip: !!process.env.LANDING_ROOT }, () => {
   const plain = cliWithFakeFetch('refuse');
   assert.equal(plain.status, 0, plain.stdout + plain.stderr);
   assert.deepEqual(plain.urls, []);
   const remote = cliWithFakeFetch('mirror', '--remote');
   assert.equal(remote.status, 0, remote.stdout + remote.stderr);
-  assert.equal(remote.urls.length, 2);
+  assert.equal(remote.urls.length, CATALOGS.skills.appAddition ? 3 : 2);
   assert.ok(remote.urls.every((u) => u.startsWith('https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/')));
   assert.doesNotMatch(remote.stdout, /PV16/);
 });
@@ -1475,7 +1573,7 @@ test('--released-private reads the GitHub API with GITHUB_TOKEN or GH_TOKEN, and
   // The mirror on raw.githubusercontent.com never gets it.
   const remote = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'mirror', '--remote');
   assert.equal(remote.status, 0, remote.stdout + remote.stderr);
-  assert.equal(remote.auth.length, 2);
+  assert.equal(remote.auth.length, CATALOGS.skills.appAddition ? 3 : 2);
   assert.ok(remote.auth.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), remote.auth.join('\n'));
   // A 403 fails the run, and nothing it prints quotes the token.
   const denied = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'forbidden', '--released-private');
@@ -1647,7 +1745,7 @@ test('the released floor check sends the GitHub token with its API reads only', 
         assert.equal(run.status, 1, run.stdout + run.stderr);
         assert.deepEqual(run.auth.filter(isApi), [`${LATEST_RELEASE_URL} ${mark}`]);
         const others = run.auth.filter((line) => !isApi(line));
-        assert.equal(others.length, 2, run.auth.join('\n'));
+        assert.equal(others.length, CATALOGS.skills.appAddition ? 3 : 2, run.auth.join('\n'));
         assert.ok(others.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), others.join('\n'));
         assert.ok(!(run.stdout + run.stderr).includes(FAKE_TOKEN));
       }
