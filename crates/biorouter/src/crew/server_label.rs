@@ -549,7 +549,6 @@ host second # trailing comment
         table: &[(&str, &str, &str, u16, &str)],
         config: &str,
     ) -> env_lock::EnvGuard<'static> {
-        use std::os::unix::fs::PermissionsExt;
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let mut cases = String::new();
@@ -558,14 +557,13 @@ host second # trailing comment
                 "    {name}) printf 'user {user}\\nhostname {host}\\nport {port}\\n{extra}' ;;\n"
             ));
         }
-        std::fs::write(
+        crate::test_sandbox::write_executable(
             bin.join("ssh"),
             format!(
                 "#!/bin/sh\n[ \"$1\" = \"-G\" ] || exit 1\nport=22\nprev=\nfor last; do [ \"$prev\" = \"-p\" ] && port=$last; prev=$last; done\nhost=${{last##*@}}\ncase \"$last\" in *@*) user=${{last%@*}} ;; *) user=localme ;; esac\ncase \"$host\" in\n{cases}    *) printf 'user %s\\nhostname %s\\nport %s\\n' \"$user\" \"$host\" \"$port\" ;;\nesac\n{POLICY_DEFAULTS}"
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(bin.join("ssh"), std::fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
         let profile = root.join("profile");
         std::fs::create_dir_all(profile.join("home/.ssh")).unwrap();
         std::fs::write(profile.join("home/.ssh/config"), config).unwrap();

@@ -703,12 +703,12 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn codex_probe_does_not_trust_stale_or_inaccessible_saved_auth() {
-        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
         let exe = home.path().join("fake-codex");
+        // A child writes the executable so concurrently forked test processes cannot
+        // inherit a writable descriptor and cause a transient ETXTBSY at exec.
         let write_cli = |body: &str| {
-            std::fs::write(&exe, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::test_sandbox::write_executable(&exe, format!("#!/bin/sh\n{body}\n"), 0o700);
         };
         std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
         write_cli("echo 'Not logged in' >&2; exit 1");

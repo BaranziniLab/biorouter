@@ -834,14 +834,16 @@ mod tests {
         assert!(!body.contains("PRIVATE_OUTPUT_SENTINEL"), "{body}");
     }
 
+    /// A stand-in `gh`. On Unix a child process writes it
+    /// ([`crate::test_sandbox::write_executable`]): several tests here run it, and
+    /// a write from this process could leave a forked sibling holding it open for
+    /// writing, which Linux refuses to `exec` (`ETXTBSY`).
     fn fake_gh(dir: &Path, contents: &str) -> PathBuf {
         let program = dir.join(if cfg!(windows) { "gh.exe" } else { "gh" });
-        std::fs::write(&program, contents).unwrap();
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
+        crate::test_sandbox::write_executable(&program, contents, 0o700);
+        #[cfg(not(unix))]
+        std::fs::write(&program, contents).unwrap();
         program
     }
 
