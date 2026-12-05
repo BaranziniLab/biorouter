@@ -1534,8 +1534,9 @@ pub(crate) mod h1_fixtures {
             "cat $(ls *.csv)".into(),
             "cd src && python3 main.py".into(),
             "find . -name '*.py'".into(),
-            // The same with the glob assigned without quotes: the assignment stores the text
-            // `cred*`, and the quoted use reads it as that one name, which no file has.
+            // A glob assigned without quotes and used in quotes: the assignment stores the text
+            // `cred*`, and the quoted use reads it as that one name, which no file has. The
+            // pattern holds no `/`, so the code pass does not read it as a path either.
             "F=cred*; cd ~/.aws; cat \"$F\"".into(),
             // Files of invented cloud command lines, shaped like real ones, which `main` reads
             // too (SCOPE 3.8, D16).

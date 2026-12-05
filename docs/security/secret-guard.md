@@ -465,9 +465,14 @@ A command is read the way the shell will read it, by the resolver under
   decided where the variable is used, as the shell decides it. No shell globs a scalar
   assignment, so a value is stored as text, however it was quoted: since 2026-12-03 (OP-P0-03)
   `A="$HOME/.aws/cred*"; cat $A` and `F=cred*; cd ~/.aws; cat $F` are refused, because the `*`
-  globs when the variable is used without quotes, while `A="$HOME/.aws/cred*"; cat "$A"` and
-  `F=cred*; cd ~/.aws; cat "$F"` read a file literally named `cred*`. Until then the quotes at
-  the assignment were kept, and the first command was read as that literal name. A `for` list's
+  globs when the variable is used without quotes, while `F=cred*; cd ~/.aws; cat "$F"` reads a
+  file literally named `cred*`. Until then the variable reading kept the quotes at the
+  assignment and took `$A` in the first command as that literal name.
+  `A="$HOME/.aws/cred*"; cat "$A"` is refused, as on `main`, and not by the variable reading:
+  the code pass over the whole command, the one that judges path literals inside code (the
+  **Nested scripts** item below), reads a word with a `/` in it through its quotes, so it globs
+  `$HOME/.aws/cred*` where the assignment writes it, however `$A` is used later. `cred*` holds
+  no `/`, so that pass does not read the `F` assignment as a path. A `for` list's
   glob (`for f in ~/.aws/*; do cat "$f"; done`) and a script's arguments stay a glob however they
   are quoted later, since the shell expanded them before the loop or the script began, and so
   does a copy of one (`G=$f`), which holds the names the pattern matched. An assigned value is
