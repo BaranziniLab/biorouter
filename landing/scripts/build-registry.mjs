@@ -306,28 +306,33 @@ const INSTITUTION_NAMES = Object.fromEntries(INSTITUTIONS.map((i) => [i.id, i.na
 // extension whose card declares NO data-affiliation: private, but under no
 // institution's agreements (DR-26's "unconstrained", reachable from any private
 // model). `null` is a distinct answer, not an empty list, so it is spelled out
-// here rather than inferred from a missing value.
+// here rather than inferred from a missing value. No current entry uses `null`;
+// the generator keeps the rule, and its tests exercise it on a fixture.
 //
 // ⚠ **A renamed extension is listed under every id it has had.** The rename map
 // (crates/biorouter/src/config/extension_renames.json, read below) is one
 // extension under two ids, so when either id is a private card the generator
 // emits BOTH into the compiled set, with that card's affiliation. Both ids are
 // listed here too, so a rename is still two reviewed edits: one to the map, one
-// to this list. Today the card is `gptragent` and `gptr` is its partner; on the
-// day the catalog moves to a `gptr` card the same rule emits `gptragent` from
-// it, and this list does not change.
+// to this list. Today the card is `cdw` and `cdwagent` is its partner; a card
+// under either id emits the other through the same rule, and this list does
+// not change.
+//
+// gptr (and its old id `gptragent`) is not here. It was private from the
+// November 2026 BAAM refresh until owner decision 63 (2026-12-05) made it
+// public: any model may use it, and a chat that carries private data still
+// needs a private model, as with every public extension. A chat that already
+// used it stays private, because a session's classification never drops.
+// Builds before that decision compiled both ids as private, and a daemon or
+// desktop that learned them from an earlier registry drops them through the
+// retraction lists (`RETRACTED_PRIVATE_EXTENSIONS` in
+// crates/biorouter/src/privacy/registry_live.rs and its renderer mirror in
+// ui/desktop/src/components/baam/privateSet.ts).
 const EXPECTED_PRIVATE_EXTENSIONS = [
   ['cdwagent', ['ucsf']],
   ['cdw', ['ucsf']],
   ['ucsfomopagent', ['ucsf']],
   ['ucsfomop', ['ucsf']],
-  // gptr Agent: a live R session holds whatever the person loaded, so it is
-  // withheld from public models; it is the person's own machine, so no
-  // institution's agreements apply (BAAM refresh, owner decision 1, 2026-11).
-  ['gptragent', null],
-  // gptr Agent again, under the id it was renamed to on 2026-11-28 (owner
-  // approval). The rename partner of the gptragent card, with its affiliation.
-  ['gptr', null],
 ];
 
 // Every closed-list failure carries this. A gate that says only "unexpected"
@@ -1057,10 +1062,10 @@ const affiliationLabel = (insts) =>
  * that card's affiliation (`rename` and `card` say where such an entry came
  * from; both are null for a card's own entry).
  *
- * ⚠ **Symmetric, so it survives the catalog moving to the new id.** Today the
- * card is the old id (`gptragent`) and the partner is the new one (`gptr`).
- * When the catalog later carries a `gptr` card instead, the same rule emits
- * `gptragent` from it, and the set does not change.
+ * ⚠ **Symmetric, so it survives the catalog moving between ids.** Today the
+ * card is the new id (`cdw`) and the partner is the old one (`cdwagent`). A
+ * catalog that carried a `cdwagent` card instead would emit `cdw` from it by
+ * the same rule, and the set would not change.
  *
  * ⚠ **Two cards on one rename must agree.** A rename is one extension under two
  * ids, so a page that gives the two ids different tiers or affiliations would

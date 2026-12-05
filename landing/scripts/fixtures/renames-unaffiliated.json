@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "renames": [
+    { "from": "cdwagent", "to": "cdw", "note": "The real rename, so the UCSF cards emit their partners." },
+    { "from": "ucsfomopagent", "to": "ucsfomop", "note": "The real rename, so the UCSF cards emit their partners." },
+    { "from": "livesessionagent", "to": "livesession", "note": "An invented unaffiliated private extension and its new id." }
+  ]
+}

@@ -2540,14 +2540,24 @@ mechanism that used to be claimed here no longer exists.
    re-affiliated one are each a named failure. A card therefore **cannot make itself private**:
    doing so takes two edits, the list and the page, and the second is what makes somebody review the
    first.
-   The set includes both ids for each private extension. The UCSF pairs are `cdwagent` and `cdw`,
-   and `ucsfomopagent` and `ucsfomop`. The unaffiliated pair is `gptragent` and `gptr`.
+   The set includes both ids for each private extension. It holds two pairs, both UCSF:
+   `cdwagent` and `cdw`, and `ucsfomopagent` and `ucsfomop`.
    The generator emits the new id from `crates/biorouter/src/config/extension_renames.json` with the
    card's affiliation, so a lookup that misses the rename loses routing, never the tier. A build
-   older than the rename, which knows only `gptragent`, classifies the moved entry by a provenance
-   record keyed `gptr` that names the registry id `gptragent`; a local install, which records no
+   older than a rename, which knows only the old id, classifies the moved entry by a provenance
+   record keyed by the new id that names the old registry id; a local install, which records no
    provenance, is given one. See
    [Extension id renames](../extensions/extension-renames.md#privacy).
+   gptr, under `gptr` and under its old id `gptragent`, left the set by owner decision 63
+   (2026-12-05) and is public: any model can use it, and a chat that holds private data uses it on
+   a private model. A desktop that learned the old set keeps every private key it learned, so both
+   halves carry one compiled retraction list, `RETRACTED_PRIVATE_EXTENSIONS` in
+   `crates/biorouter/src/privacy/registry_live.rs` and `RETRACTED_PRIVATE_EXTENSION_KEYS` in
+   `ui/desktop/src/components/baam/privateSet.ts`. A retracted id is dropped when the learned file
+   or the renderer's stored set is read and is never learned again, while every other learned key
+   still only grows. A test reads the Rust list so the two cannot differ. Nothing declassifies a
+   chat: one that already used gptr stays private. A build older than this change still treats
+   gptr as private.
 
 ⚠ **What neither mechanism covers, and what was given up to get here.** This section previously
 asserted a third: that the generator hard-fails when a card's description matches a clinical keyword
