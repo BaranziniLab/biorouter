@@ -18,7 +18,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from support import load_source
+from support import load_source, release_source
 import new_adapter
 import vendor_kit
 
@@ -82,7 +82,8 @@ class Rendered(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="brxt-render-"))
-        self.source = load_source(self.fixture)
+        # A release declares no Biorouter floor yet (kit 1.2.2); test_host_gate.py builds with one.
+        self.source = release_source(self.fixture)
         self.render()
 
     def render(self):

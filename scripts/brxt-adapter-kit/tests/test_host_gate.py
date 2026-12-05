@@ -10,11 +10,19 @@ runs no service and is not gated.
 Kit 1.2.1 (PD3) makes the floor optional. No released Biorouter sends the key
 yet, so an adapter that declares no floor loads, and its tools run whatever the
 host states, as they did before kit 1.2.0.
+
+Kit 1.2.2 holds the release to that: build_brxt.py refuses a spec that declares
+a floor while the kit names no Biorouter release that sends the key
+(HOST_VERSION_RELEASE, unset in this kit). A later kit names that release, and
+then a floor at or above it builds and one below it is refused.
 """
 
 import asyncio
+import hashlib
+import itertools
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +35,10 @@ from brxt_kit.safe_http import SafeHttpClient, SpecError
 
 FLOOR = "1.95.0"
 REFUSAL = f"Update Biorouter to {FLOOR} or later"
+# What build_brxt.py says to a floor while the kit names no Biorouter release that sends the host version.
+NO_FLOOR_YET = "Declare no floor until a released Biorouter sends the host version"
+# The line of brxt_kit/__init__.py that names no such release (kit 1.2.2).
+UNSET_RELEASE = "HOST_VERSION_RELEASE = None"
 
 
 async def _calls(server, calls):
@@ -276,6 +288,8 @@ class ManifestFloor(unittest.TestCase):
             _, files = new_adapter.plan(source)
             new_adapter.write(root, files, force=False)
             fake_lock(root, "sampleagent", "0.2.0")
+            # A floor builds only once the kit names a release that sends the host version.
+            name_a_release(root, "sampleagent", FLOOR)
             build_script = load_script(root, "build_brxt")
             build_script.check(root)
             manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
@@ -292,6 +306,145 @@ class ManifestFloor(unittest.TestCase):
 
             for name in [m for m in sys.modules if m.split(".")[0] == "sampleagent"]:
                 del sys.modules[name]
+
+
+def name_a_release(root, package, release):
+    """Make the adapter's vendored kit a later kit's, one that names `release`.
+
+    `release` is what that kit's HOST_VERSION_RELEASE says: the first Biorouter
+    release that sends biorouter-host-version. The digest in vendored.json moves
+    with the file, as vendoring that kit would write it.
+    """
+
+    init = root / "src" / package / "_kit" / "__init__.py"
+    text = init.read_text(encoding="utf-8")
+    if text.count(UNSET_RELEASE) != 1:
+        raise AssertionError(f"the vendored kit has no line {UNSET_RELEASE!r}")
+    init.write_text(text.replace(UNSET_RELEASE, f"HOST_VERSION_RELEASE = {release!r}", 1), encoding="utf-8")
+    record_path = root / "src" / package / "_kit" / "vendored.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["files"][f"src/{package}/_kit/__init__.py"] = hashlib.sha256(init.read_bytes()).hexdigest()
+    record_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
+# The fixtures a release build renders: an adapter, a sunset and a tombstone.
+BUILT_FIXTURES = ("sample-adapter.json", "sunset-adapter.json", "tombstone-adapter.json")
+
+
+class ReleaseBuildFloor(unittest.TestCase):
+    """Kit 1.2.2: the release build refuses a floor until the kit names a Biorouter release that sends the host version."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="brxt-release-floor-"))
+        self.renders = itertools.count()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        for name in [m for m in sys.modules if m.split(".")[0] in {"sampleagent", "oldsearchagent", "retiredagent"}]:
+            del sys.modules[name]
+
+    def render(self, fixture, floor):
+        """Render `fixture` with `floor` as its spec's floor (None: none) and return the root, package and build script."""
+
+        from test_templates import fake_lock, load_script
+
+        source = load_source(fixture)
+        source["adapter"].pop("minimum_biorouter_version", None)
+        source["manifest"].pop("minimum_biorouter_version", None)
+        if floor is not None:
+            source["adapter"]["minimum_biorouter_version"] = floor
+        name = source["manifest"]["name"]
+        root = self.tmp / str(next(self.renders)) / name
+        _, files = new_adapter.plan(source)
+        new_adapter.write(root, files, force=False)
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("minimum_biorouter_version"), floor)
+        fake_lock(root, name, manifest["version"])
+        return root, name.replace("-", "_"), load_script(root, "build_brxt")
+
+    def refusal(self, build_script, root):
+        with self.assertRaises(SystemExit) as caught:
+            build_script.check(root, warn=[].append)
+        return str(caught.exception)
+
+    def test_this_kit_names_no_release_that_sends_the_host_version(self):
+        import brxt_kit
+
+        self.assertIsNone(brxt_kit.HOST_VERSION_RELEASE)
+        self.assertIn("HOST_VERSION_RELEASE", brxt_kit.__all__)
+        source = (Path(brxt_kit.__file__).parent / "__init__.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count(UNSET_RELEASE), 1)
+
+    def test_a_floor_is_refused_while_the_kit_names_no_release(self):
+        for fixture in BUILT_FIXTURES:
+            for floor in (FLOOR, "0.0.1", "99.0.0"):
+                with self.subTest(fixture=fixture, floor=floor):
+                    root, _, build_script = self.render(fixture, floor)
+                    message = self.refusal(build_script, root)
+                    self.assertIn(NO_FLOOR_YET, message)
+                    self.assertIn(f"minimum_biorouter_version {floor}", message)
+
+    def test_a_spec_with_no_floor_builds_with_this_kit_and_a_later_one(self):
+        for fixture in BUILT_FIXTURES:
+            with self.subTest(fixture=fixture):
+                root, package, build_script = self.render(fixture, None)
+                manifest, _ = build_script.check(root, warn=[].append)
+                self.assertNotIn("minimum_biorouter_version", manifest)
+                name_a_release(root, package, FLOOR)
+                manifest, _ = build_script.check(root, warn=[].append)
+                self.assertNotIn("minimum_biorouter_version", manifest)
+
+    def test_a_later_kit_builds_a_floor_at_or_above_its_release(self):
+        cases = (
+            ("sample-adapter.json", "1.95.0", "1.95.0"),
+            ("sample-adapter.json", "1.95.0", "1.95.1"),
+            ("sample-adapter.json", "1.95.0", "1.96.0"),
+            ("sample-adapter.json", "1.95.0", "2.0.0"),
+            ("sunset-adapter.json", "1.95.0", "1.95.0"),
+            ("tombstone-adapter.json", "1.95.0", "1.96.0"),
+        )
+        for fixture, release, floor in cases:
+            with self.subTest(fixture=fixture, release=release, floor=floor):
+                root, package, build_script = self.render(fixture, floor)
+                name_a_release(root, package, release)
+                manifest, _ = build_script.check(root, warn=[].append)
+                self.assertEqual(manifest["minimum_biorouter_version"], floor)
+
+    def test_a_later_kit_refuses_a_floor_below_its_release(self):
+        cases = (
+            ("sample-adapter.json", "1.95.0", "1.94.9"),
+            ("sample-adapter.json", "1.95.0", "1.9.99"),
+            ("sample-adapter.json", "1.95.0", "0.0.1"),
+            ("sample-adapter.json", "1.95.0", "1.95.0-rc.1"),
+            ("sample-adapter.json", "2.0.0", "1.99.99"),
+            ("sunset-adapter.json", "1.95.0", "1.94.0"),
+            ("tombstone-adapter.json", "1.95.0", "1.0.0"),
+        )
+        for fixture, release, floor in cases:
+            with self.subTest(fixture=fixture, release=release, floor=floor):
+                root, package, build_script = self.render(fixture, floor)
+                name_a_release(root, package, release)
+                message = self.refusal(build_script, root)
+                self.assertIn(f"minimum_biorouter_version {floor} is below {release}", message)
+                self.assertNotIn(NO_FLOOR_YET, message)
+
+    def test_a_later_kit_whose_release_is_not_a_version_refuses_a_floor(self):
+        for release in ("1.95", "v1.95.0", "", "latest", " 1.95.0", 195, ["1.95.0"]):
+            with self.subTest(release=release):
+                root, package, build_script = self.render("sample-adapter.json", FLOOR)
+                name_a_release(root, package, release)
+                message = self.refusal(build_script, root)
+                self.assertIn("HOST_VERSION_RELEASE", message)
+                self.assertIn("is not a version", message)
+
+    def test_the_command_line_refuses_a_floor_with_the_sentence(self):
+        root, _, build_script = self.render("sample-adapter.json", FLOOR)
+        build_script.ROOT = root
+        with self.assertRaises(SystemExit) as caught:
+            build_script.main(["--check"])
+        self.assertIn("build_brxt: refused: ", str(caught.exception))
+        self.assertIn(NO_FLOOR_YET, str(caught.exception))
+        self.assertFalse((root / "dist").exists())
 
 
 if __name__ == "__main__":
