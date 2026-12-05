@@ -141,6 +141,14 @@ home folder, its `.config`, `.local/share`, `Library/Application Support`, `AppD
 segment by its name in any case, a segment with a wildcard by listing the folder (at most 256
 entries), and a `**` ends the walk, since the folder it starts in is the store.
 
+Where the known end of a path is compared with the end of each floor pattern (`find -name`, and a
+path behind an unknown folder; see the section on a floor entry's last name below), a declared
+folder store's last `**` never stands for the whole known end on its own. A single name meets only
+that wildcard, so it could be any file in any folder, and `find ~/.local/state -name runtime.json`
+runs as on `main`, whose floor holds no pattern that ends that way. A known end that also names the
+folder (`<folder>/runtime.json` after an unknown `cd`) is still compared, and a direct read below
+the folder is refused by the glob itself.
+
 ### The Chrome key helper (BB-23)
 
 One command is refused by what it runs rather than by a path: `biorouterd browser-key`, the

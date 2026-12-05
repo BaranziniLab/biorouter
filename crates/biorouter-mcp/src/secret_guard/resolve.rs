@@ -3232,7 +3232,7 @@ impl<'a> Resolver<'a> {
                     .all(|((candidate, dot_rule), denied)| {
                         component_could_match(candidate, *dot_rule, denied)
                     });
-            if matches_end {
+            if matches_end && !only_the_folder_wildcard_lines_up(k, pattern) {
                 return Err(self.finding(shown, None, Reason::PatternTail));
             }
         }
@@ -6023,6 +6023,18 @@ fn component_could_match(candidate: &[Tok], dot_rule: bool, denied: &[Tok]) -> b
         return glob::matches(candidate, &name, dot_rule);
     }
     false
+}
+
+/// Whether a known tail of `known` components lines up with `pattern` ([`Resolver::tails`])
+/// only through a last component that matches every name (`**`, or a lone `*`): the files of
+/// the folder before it, as a declared folder store's `<folder>/**` writes them. A tail of one
+/// name then meets that wildcard alone, and the folder is never seen, so every name would
+/// count: `find ~/.local/state -name runtime.json` would be refused for each declared folder
+/// store. `main`'s floor holds no pattern that ends this way, so such a tail is not refused,
+/// as on `main`; a tail that also names the folder (`<folder>/runtime.json` after an unknown
+/// `cd`) still lines up, and a direct read below the folder is refused by the pattern itself.
+fn only_the_folder_wildcard_lines_up(known: usize, pattern: &[Vec<Tok>]) -> bool {
+    known < 2 && pattern.len() > 1 && matches!(pattern.last().map(Vec::as_slice), Some([Tok::Star]))
 }
 
 fn literal_of(tokens: &[Tok]) -> Option<String> {
