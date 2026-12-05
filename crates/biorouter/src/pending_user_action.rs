@@ -89,7 +89,8 @@ use uuid::Uuid;
 use rmcp::model::JsonObject;
 
 use crate::conversation::message::{
-    CrewStepRequest, Message, MessageContent, SecretDestination, SecretKeyRequest,
+    ActionRequired, ActionRequiredData, CrewStepRequest, Message, MessageContent,
+    SecretDestination, SecretKeyRequest,
 };
 use crate::conversation::tool_preview::ToolPreview;
 use crate::permission::tool_risk::ToolRisk;
@@ -475,17 +476,27 @@ struct Entry {
     /// role, else its chat's name. Only those copies carry it; the card's home
     /// is the asker's own chat.
     requested_by: Option<String>,
+    /// The token "Allow for this session" posts on a proof-backed approval
+    /// that offers a chat-scoped grant ([`PendingUserActions::park_offering_session_approval`]).
+    /// Only the card's own chat shows it.
+    session_approval_token: Option<String>,
 }
 
 impl Entry {
     /// The card as `session_id` shows it: an escalated copy names who asks.
     fn card_for(&self, id: &str, session_id: &str) -> Message {
-        let requested_by = if self.session_id.as_deref() == Some(session_id) {
+        let home = self.session_id.as_deref() == Some(session_id);
+        let requested_by = if home {
             None
         } else {
             self.requested_by.as_deref()
         };
-        request_message(id, &self.request, requested_by)
+        let offer = if home {
+            self.session_approval_token.as_deref()
+        } else {
+            None
+        };
+        offered_request_message(id, &self.request, requested_by, offer)
     }
 
     /// May a decision posted from `session_id` release this call?
@@ -660,6 +671,36 @@ impl PendingUserActions {
         owner: Option<&str>,
         request: UserActionRequest,
     ) -> PendingUserAction {
+        self.park_with(session_id, owner, request, None)
+    }
+
+    /// [`Self::park`] a proof-backed approval card in `session_id` that also
+    /// offers a chat-scoped grant. The card carries `token`, which "Allow for
+    /// this session" posts in place of the card's id, and only
+    /// [`Self::resolve_session_approval_offer`] answers through it, under the
+    /// same proof gate as any other approval. A request that is not a
+    /// proof-backed tool approval is parked without the offer.
+    pub fn park_offering_session_approval(
+        self: &Arc<Self>,
+        session_id: &str,
+        request: UserActionRequest,
+        token: &str,
+    ) -> PendingUserAction {
+        let offer = matches!(
+            &request,
+            UserActionRequest::ToolApproval(approval) if approval.requires_user_proof
+        )
+        .then(|| token.to_owned());
+        self.park_with(Some(session_id), None, request, offer)
+    }
+
+    fn park_with(
+        self: &Arc<Self>,
+        session_id: Option<&str>,
+        owner: Option<&str>,
+        request: UserActionRequest,
+        session_approval_token: Option<String>,
+    ) -> PendingUserAction {
         let id = Uuid::new_v4().to_string();
 
         // ⚠ Refuse to park where there is nobody to answer. A card raised
@@ -696,11 +737,14 @@ impl PendingUserActions {
                 },
                 escalated_to: Vec::new(),
                 requested_by: None,
+                session_approval_token: session_approval_token.clone(),
             },
         );
 
-        crate::action_required_manager::ActionRequiredManager::global()
-            .publish(session_id, request_message(&id, &request, None));
+        crate::action_required_manager::ActionRequiredManager::global().publish(
+            session_id,
+            offered_request_message(&id, &request, None, session_approval_token.as_deref()),
+        );
 
         PendingUserAction {
             id,
@@ -914,6 +958,38 @@ impl PendingUserActions {
             // ended. Nothing to do and nothing to blame.
             Err(_) => ResolveOutcome::Unknown,
         }
+    }
+
+    /// "Allow for this session" on a card that offered it: resolve the card
+    /// whose offer is `token`, from that card's own chat only, through the same
+    /// proof gate as every approval. Any other card, chat or answer is
+    /// [`ResolveOutcome::Unknown`].
+    pub(crate) fn resolve_session_approval_offer(
+        &self,
+        session_id: &str,
+        token: &str,
+        authority: DecisionAuthority,
+    ) -> ResolveOutcome {
+        let offered = |entry: &Entry| {
+            entry.session_id.as_deref() == Some(session_id)
+                && entry.session_approval_token.as_deref() == Some(token)
+        };
+        let id = self
+            .lock()
+            .iter()
+            .find(|(_, entry)| offered(entry))
+            .map(|(id, _)| id.clone());
+        let Some(id) = id else {
+            return ResolveOutcome::Unknown;
+        };
+        self.resolve_matching(
+            &id,
+            UserActionOutcome::Approved {
+                permission: Permission::AllowOnce,
+            },
+            authority,
+            offered,
+        )
     }
 
     /// Bind an unscoped card to the first session that drains it.
@@ -1355,6 +1431,32 @@ impl Drop for PendingUserAction {
 /// understands, so an approval raised from the bridge draws the *same* dialog as
 /// one raised by the agent's own loop rather than a second, subtly different
 /// one.
+/// [`request_message`], with a chat-scoped approval offer on a tool approval
+/// card when `offer` is set.
+fn offered_request_message(
+    id: &str,
+    request: &UserActionRequest,
+    requested_by: Option<&str>,
+    offer: Option<&str>,
+) -> Message {
+    let mut message = request_message(id, request, requested_by);
+    if let Some(offer) = offer {
+        for content in &mut message.content {
+            if let MessageContent::ActionRequired(ActionRequired {
+                data:
+                    ActionRequiredData::ToolConfirmation {
+                        session_approval_token,
+                        ..
+                    },
+            }) = content
+            {
+                *session_approval_token = Some(offer.to_owned());
+            }
+        }
+    }
+    message
+}
+
 fn request_message(id: &str, request: &UserActionRequest, requested_by: Option<&str>) -> Message {
     let content = match request {
         UserActionRequest::FolderAccess(r) => MessageContent::action_required_with_context(
@@ -1434,7 +1536,6 @@ pub fn is_ephemeral_card(message: &Message) -> bool {
 /// The ID of the decision prompt `message` carries, when it carries one ([`is_ephemeral_card`]):
 /// the ID its [`CardEnded`] names, which lets a stream match a card frame to its end.
 pub fn ephemeral_card_id(message: &Message) -> Option<&str> {
-    use crate::conversation::message::ActionRequiredData;
     message.content.iter().find_map(|content| match content {
         MessageContent::ActionRequired(action) => match &action.data {
             ActionRequiredData::ToolConfirmation { id, .. }
@@ -2653,6 +2754,80 @@ mod decision_authority_tests {
         UserActionOutcome::Approved {
             permission: crate::permission::Permission::AllowOnce,
         }
+    }
+
+    /// A chat-scoped approval offer rides only a proof-backed approval card, is
+    /// shown only in that card's own chat, and answers only for a proven person
+    /// there. Every refusal leaves the caller parked.
+    #[tokio::test]
+    async fn a_session_approval_offer_is_proof_bound_and_shown_only_at_home() {
+        let registry = Arc::new(PendingUserActions::default());
+        let token = "synthetic-offer";
+        let offer_on = |session: &str, id: &str| -> Option<String> {
+            registry
+                .pending_cards_for_session(session)
+                .iter()
+                .flat_map(|message| message.content.iter())
+                .find_map(|content| match content {
+                    MessageContent::ActionRequired(ActionRequired {
+                        data:
+                            ActionRequiredData::ToolConfirmation {
+                                id: card,
+                                session_approval_token,
+                                ..
+                            },
+                    }) if card == id => session_approval_token.clone(),
+                    _ => None,
+                })
+        };
+
+        let offered =
+            registry.park_offering_session_approval("chat", a_proof_backed_approval(), token);
+        assert_eq!(offer_on("chat", offered.id()).as_deref(), Some(token));
+        assert!(offered.also_surface_in("parent"));
+        assert!(registry
+            .pending_cards_for_session("parent")
+            .iter()
+            .any(|card| ephemeral_card_id(card) == Some(offered.id())));
+        assert_eq!(offer_on("parent", offered.id()), None);
+
+        let proven = DecisionAuthority::from_user_action_proof();
+        assert_eq!(
+            registry.resolve_session_approval_offer("parent", token, proven),
+            ResolveOutcome::Unknown
+        );
+        assert_eq!(
+            registry.resolve_session_approval_offer("chat", token, DecisionAuthority::unproven()),
+            ResolveOutcome::Unproven
+        );
+        assert_eq!(
+            registry.resolve_session_approval_offer(
+                "chat",
+                token,
+                DecisionAuthority::from_folder_access_proof()
+            ),
+            ResolveOutcome::Unproven
+        );
+        assert_eq!(
+            registry.resolve_session_approval_offer("chat", "another-offer", proven),
+            ResolveOutcome::Unknown
+        );
+        assert!(registry.is_pending(offered.id()));
+        assert_eq!(
+            registry.resolve_session_approval_offer("chat", token, proven),
+            ResolveOutcome::Delivered
+        );
+        assert_eq!(offered.wait(Duration::from_secs(5), None).await, allow());
+
+        // A card that is not a proof-backed approval never carries an offer.
+        let ordinary =
+            registry.park_offering_session_approval("chat", an_ordinary_approval(), token);
+        assert_eq!(offer_on("chat", ordinary.id()), None);
+        assert_eq!(
+            registry.resolve_session_approval_offer("chat", token, proven),
+            ResolveOutcome::Unknown
+        );
+        assert!(registry.is_pending(ordinary.id()));
     }
 
     #[tokio::test]

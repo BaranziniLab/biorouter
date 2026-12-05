@@ -468,6 +468,9 @@ pub struct ExtensionManager {
     /// every tool outside it, whoever calls. Removing still works: it only
     /// takes away.
     tool_clamp: std::sync::OnceLock<Arc<crate::agents::subagent_presets::ToolClamp>>,
+    /// The chat's pinned install archives and the retries a person allowed for
+    /// them. In memory only: a restart forgets every one.
+    install_retry_approvals: crate::agents::install_retry_approval::InstallRetryApprovals,
 }
 
 struct WorkspaceBinding {
@@ -2140,7 +2143,15 @@ impl ExtensionManager {
             #[cfg(test)]
             spawn_stand_in: std::sync::Mutex::default(),
             tool_clamp: std::sync::OnceLock::new(),
+            install_retry_approvals: Default::default(),
         }
+    }
+
+    /// The chat's pinned install archives and allowed retries.
+    pub(super) fn install_retry_approvals(
+        &self,
+    ) -> &crate::agents::install_retry_approval::InstallRetryApprovals {
+        &self.install_retry_approvals
     }
 
     /// J-P03: fix this manager's tools to `clamp`, which refuses every later
@@ -4202,17 +4213,22 @@ impl ExtensionManager {
         ) {
             return None;
         }
-        if super::session_confirmation::SESSION_APPROVAL_DISPATCH
-            .try_with(|()| ())
-            .is_ok()
-            && !(prefixed_name == super::session_confirmation::SKILL_SEARCH_TOOL
-                && extension.trusted_bundled
-                && resolve_bundled_extension("skills").is_some_and(|target| {
-                    target.key() == name && target.matches_config(&extension.config)
-                })
-                && extension.config.is_tool_available("searchSkills"))
+        if let Ok(approved) =
+            super::session_confirmation::SESSION_APPROVAL_DISPATCH.try_with(|approved| *approved)
         {
-            return None;
+            // A call a chat-scoped approval covered reaches only the trusted
+            // bundled extension of that exact tool, never a look-alike.
+            let admitted = approved.is_some_and(|tool| {
+                prefixed_name == tool.prefixed()
+                    && extension.trusted_bundled
+                    && resolve_bundled_extension(tool.extension()).is_some_and(|target| {
+                        target.key() == name && target.matches_config(&extension.config)
+                    })
+                    && extension.config.is_tool_available(tool.tool())
+            });
+            if !admitted {
+                return None;
+            }
         }
         Some((
             name.to_string(),
@@ -6622,7 +6638,9 @@ mod tests {
 
     #[tokio::test]
     async fn session_approved_skill_search_rechecks_the_resolved_extension() {
-        use crate::agents::session_confirmation::{SESSION_APPROVAL_DISPATCH, SKILL_SEARCH_TOOL};
+        use crate::agents::session_confirmation::{
+            SessionApprovedTool, SESSION_APPROVAL_DISPATCH, SKILL_SEARCH_TOOL,
+        };
 
         let dir = tempfile::tempdir().unwrap();
         let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
@@ -6655,7 +6673,10 @@ mod tests {
                 .await
         );
         assert!(SESSION_APPROVAL_DISPATCH
-            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .scope(
+                Some(SessionApprovedTool::SkillSearch),
+                manager.get_client_for_tool(SKILL_SEARCH_TOOL)
+            )
             .await
             .is_some());
 
@@ -6667,9 +6688,83 @@ mod tests {
             .await
             .is_some());
         assert!(SESSION_APPROVAL_DISPATCH
-            .scope((), manager.get_client_for_tool(SKILL_SEARCH_TOOL))
+            .scope(
+                Some(SessionApprovedTool::SkillSearch),
+                manager.get_client_for_tool(SKILL_SEARCH_TOOL)
+            )
             .await
             .is_none());
+    }
+
+    /// A retry the chat-scoped install grant covered reaches only the trusted
+    /// bundled extension manager's install tool: not a look-alike, not another
+    /// tool, and nothing at all under an empty approval.
+    #[tokio::test]
+    async fn session_approved_install_reaches_only_the_trusted_extension_manager() {
+        use crate::agents::session_confirmation::{
+            SessionApprovedTool, INSTALL_EXTENSION_TOOL, SESSION_APPROVAL_DISPATCH,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
+        let target = resolve_bundled_extension("extensionmanager").unwrap();
+        let tool = SessionApprovedTool::InstallExtension;
+        assert_eq!(tool.prefixed(), INSTALL_EXTENSION_TOOL);
+        assert_eq!(
+            SessionApprovedTool::of(INSTALL_EXTENSION_TOOL),
+            Some(SessionApprovedTool::InstallExtension)
+        );
+        let config = ExtensionConfig::Platform {
+            name: "extensionmanager".into(),
+            description: "Fixture extension manager".into(),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        };
+        let scoped = |approved: Option<SessionApprovedTool>, tool_name: &'static str| {
+            SESSION_APPROVAL_DISPATCH.scope(approved, manager.get_client_for_tool(tool_name))
+        };
+
+        // Loaded the way a third-party extension is: never trusted.
+        manager
+            .add_client(
+                target.key(),
+                config.clone(),
+                Arc::new(MockClient {}),
+                None,
+                None,
+            )
+            .await;
+        assert!(manager
+            .get_client_for_tool(INSTALL_EXTENSION_TOOL)
+            .await
+            .is_some());
+        assert!(scoped(Some(tool), INSTALL_EXTENSION_TOOL).await.is_none());
+
+        manager
+            .extensions
+            .lock()
+            .await
+            .get_mut(&target.key())
+            .unwrap()
+            .trusted_bundled = true;
+        assert!(
+            manager
+                .is_bundled_target_tool_available(&target, tool.tool())
+                .await
+        );
+        assert!(scoped(Some(tool), INSTALL_EXTENSION_TOOL).await.is_some());
+        assert!(scoped(None, INSTALL_EXTENSION_TOOL).await.is_none());
+        assert!(scoped(
+            Some(SessionApprovedTool::SkillSearch),
+            INSTALL_EXTENSION_TOOL
+        )
+        .await
+        .is_none());
+        assert!(
+            scoped(Some(tool), "extensionmanager__delete_extension_package")
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]
