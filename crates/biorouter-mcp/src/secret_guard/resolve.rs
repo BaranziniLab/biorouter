@@ -503,6 +503,22 @@ impl<'a> Resolver<'a> {
         self.scan_command_under(&[windows], command, bases)
     }
 
+    /// [`Self::scan_code`] against an explicit host's grammar set, for the reason
+    /// [`Self::scan_command_as_host`] exists.
+    #[cfg(test)]
+    pub(crate) fn scan_code_as_host(
+        &mut self,
+        text: &str,
+        bases: &[Base],
+        windows_host: bool,
+    ) -> Scan {
+        self.under_grammars(grammars_for(text, windows_host), |me| {
+            let state = State::new(bases);
+            me.scan_code_in(text, &state)
+        })?;
+        self.refuse_helper()
+    }
+
     fn scan_command_under(&mut self, grammars: &[bool], command: &str, bases: &[Base]) -> Scan {
         // The text with the shell's quoting taken out (`bio"router"d`, `browser\-key`), for the
         // spellings no word reading recovers, such as a substitution the expander leaves unknown.
@@ -6207,6 +6223,14 @@ fn unescape_code_string(s: &str) -> String {
     out
 }
 
+/// The paths a run of code text written with `\` can name where `\` separates a path, each
+/// spelled with `/` so it is judged exactly as a [`Resolver::scan_code_in`] literal written with
+/// `/` is. Empty when the run reads as something other than a path.
+#[allow(dead_code)]
+fn backslash_code_path_readings(_literal: &str) -> Vec<String> {
+    Vec::new()
+}
+
 /// Expand a leading `~` or `~/` that no shell expanded.
 fn tilde_at_start(template: &[Atom], env: &ShellEnv) -> Template {
     let is_sep = |a: Option<&Atom>| matches!(a, None | Some(Atom::Ch('/', _)));
@@ -6632,5 +6656,96 @@ mod boundary_tests {
         assert_eq!(candidates().unwrap().unwrap().len(), expand::MAX_TEMPLATES);
         std::fs::write(dir.path().join("fixture-extra"), []).unwrap();
         assert_eq!(candidates().unwrap_err().reason, Reason::TooComplex);
+    }
+}
+
+#[cfg(test)]
+mod backslash_code_path_tests {
+    use super::backslash_code_path_readings as readings;
+
+    /// A path written with `\` in code reads as its `/` spelling: rooted at a drive, a
+    /// share, `~`, `.` or a variable, or two names deep, and escaped (`\\`) or not.
+    #[test]
+    fn a_backslash_path_in_code_reads_as_its_forward_slash_spelling() {
+        for (literal, expected) in [
+            (
+                r"C:\Users\me\.aws\credentials",
+                &["C:/Users/me/.aws/credentials"][..],
+            ),
+            (
+                r"C:\\Users\\me\\.aws\\credentials",
+                &["C:/Users/me/.aws/credentials"],
+            ),
+            (
+                r"%USERPROFILE%\.aws\credentials",
+                &["%USERPROFILE%/.aws/credentials"],
+            ),
+            (
+                r"$env:USERPROFILE\.aws\credentials",
+                &["$env:USERPROFILE/.aws/credentials"],
+            ),
+            (r"$HOME\.ssh\id_rsa", &["$HOME/.ssh/id_rsa"]),
+            (r"~\.ssh\id_rsa", &["~/.ssh/id_rsa"]),
+            (r".\project\.env", &["./project/.env"]),
+            (r".aws\credentials", &[".aws/credentials"]),
+            (r"{home}\.aws\credentials", &["{home}/.aws/credentials"]),
+            (r"/home/me\.ssh\id_rsa", &["/home/me/.ssh/id_rsa"]),
+            (
+                r"\\fileserver\share\.netrc",
+                &["/fileserver/share/.netrc", "//fileserver/share/.netrc"],
+            ),
+            // A verbatim prefix, and a raw string's `r` left on the path once the shell
+            // took the quote away: the path starts at the drive or the `~`.
+            (
+                r"\\?\C:\Users\me\.aws\credentials",
+                &["C:/Users/me/.aws/credentials"],
+            ),
+            (
+                r"rC:\Users\me\.aws\credentials",
+                &[
+                    "C:/Users/me/.aws/credentials",
+                    "rC:/Users/me/.aws/credentials",
+                ],
+            ),
+            (r"r~\.ssh\id_rsa", &["~/.ssh/id_rsa", "r~/.ssh/id_rsa"]),
+            // A one-letter escape after the path (`\n`) may end it.
+            (
+                r"C:\Users\me\.aws\credentials\n",
+                &[
+                    "C:/Users/me/.aws/credentials/n",
+                    "C:/Users/me/.aws/credentials",
+                ],
+            ),
+        ] {
+            assert_eq!(readings(literal), expected, "{literal}");
+        }
+    }
+
+    /// Text where `\` escapes something reads as no path: a regular expression, a string
+    /// escape, LaTeX, and a run with no `\` in it, which the `/` scan reads.
+    #[test]
+    fn escapes_regular_expressions_and_markup_read_as_no_path() {
+        for literal in [
+            r".*\.pem",
+            r"\.env",
+            r"\\.env",
+            r"\.env$",
+            r"\d\.env",
+            r"\w+\.pem",
+            r"[a-z]\.pem",
+            r"/\.env/",
+            r"\frac",
+            r"\section{Intro}",
+            r"\\",
+            r"line1\n",
+            r"a\b\c",
+            "plain/slashes/only",
+        ] {
+            assert!(
+                readings(literal).is_empty(),
+                "{literal}: {:?}",
+                readings(literal)
+            );
+        }
     }
 }
