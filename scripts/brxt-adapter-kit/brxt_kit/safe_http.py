@@ -34,9 +34,10 @@ enforces:
    a read POST route that could reach a write route otherwise is refused when
    it is declared.
 6. Request bodies, response bodies and waits are capped. One time limit (the
-   target's ``timeout_s``, or the shorter one a caller passes) covers the whole
-   call: every connection, redirect hop, Retry-After wait and read of the body
-   draws on it, so no single wait gets a fresh limit of its own (kit 1.2.1).
+   target's ``timeout_s``, or the one a caller passes: shorter for a request,
+   at most ``MAX_TIMEOUT_S`` for a download) covers the whole call: every
+   connection, redirect hop, Retry-After wait and read of the body draws on it,
+   so no single wait gets a fresh limit of its own (kit 1.2.1).
    The system's name lookup is the one wait the kit cannot cut short; no hop
    starts one after the limit has passed. Compressed responses
    are inflated in bounded steps, the raw bytes read are capped as well, and
