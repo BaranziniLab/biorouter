@@ -3810,9 +3810,9 @@ mod tests {
         }
     }
 
-    /// OP-P0-03 through the Developer server's own check: recursive readers above each account
-    /// sign-in and the commands that print an account's token, with the same rows and fake HOME
-    /// as `secret_guard`'s table. Its invented declared rows reach this server's guard because
+    /// OP-P0-03 through the Developer server's own check: recursive readers above each declared
+    /// account store, and `main`'s secret readers given their arguments in a variable the shell
+    /// splits, with the same rows and fake HOME as `secret_guard`'s table. Its invented declared rows reach this server's guard because
     /// `FakeHome::new` declares them with `declared::declare_credentials`, as a live load does.
     #[test]
     fn h1_developer_shell_refuses_op_p0_03_account_commands() {
@@ -3831,7 +3831,7 @@ mod tests {
             .collect();
         assert!(
             leaked.is_empty(),
-            "{} command(s) reached an account sign-in through developer__shell:\n{}",
+            "{} command(s) reached an account store through developer__shell:\n{}",
             leaked.len(),
             leaked.join("\n")
         );

@@ -63,8 +63,9 @@ const MAX_WALK_DIRS: usize = 256;
 const MAX_WALK_ENTRIES: usize = 8192;
 const MAX_WALK_DEPTH: usize = 8;
 const MAX_CODE_LITERALS: usize = 2048;
-/// The fields one word the shell splits may have before it is refused as too complex
-/// ([`Resolver::split_fields`]). A list of file names in a variable stays well under it.
+/// The most fields of one word the shell splits that are judged on their own
+/// ([`Resolver::split_fields`]); the rest are left to the whole word, as `main` judges every
+/// field. A list of file names in a variable stays well under it.
 const MAX_FIELDS: usize = 1024;
 
 /// The lexical grammars one input has to be judged under, most likely first.
@@ -141,9 +142,6 @@ pub(crate) struct Finding {
     /// refusal says so, because the model wrote the body as text and would
     /// otherwise look for the word among its commands.
     pub heredoc: Option<BodyReading>,
-    /// For [`Reason::AccountToken`], the program the refused command runs, as its row names
-    /// it (a path glob's last segment): the refusal names it, and never the row's items.
-    pub program: Option<String>,
 }
 
 /// How the here-document body that held a refused word was read.
@@ -191,10 +189,6 @@ pub(crate) enum Reason {
     /// The command reads, copies or archives every file in a folder that holds a credential
     /// store (OP-P0-03a). See [`Resolver::refuse_store_folder_read`].
     StoreFolder,
-    /// The command prints the sign-in token or keys of a command line tool (OP-P0-03): a token
-    /// command of the declared set in force, `aws configure get` of a secret setting, or a
-    /// Docker credential helper's `get`. See [`Resolver::refuse_secret_reader`].
-    AccountToken,
 }
 
 /// What a scan has seen of the browser-key helper (BB-23), across every word, nested script
@@ -424,7 +418,6 @@ impl<'a> Resolver<'a> {
                 path: None,
                 reason: Reason::CopilotEngine,
                 heredoc: None,
-                program: None,
             });
         }
         if self.helper.seen() {
@@ -433,7 +426,6 @@ impl<'a> Resolver<'a> {
                 path: None,
                 reason: Reason::BrowserKeyHelper,
                 heredoc: None,
-                program: None,
             });
         }
         Ok(())
@@ -577,7 +569,6 @@ impl<'a> Resolver<'a> {
                 path: None,
                 reason: Reason::TooComplex,
                 heredoc: None,
-                program: None,
             });
         }
         let tokens = lex::lex_for(script, self.windows_lexing);
@@ -1238,26 +1229,19 @@ impl<'a> Resolver<'a> {
     }
 
     /// The programs a program word with glob characters in its last component names, as the
-    /// shell expands it: the files the glob matches in its folder, each as a path when the word
-    /// names a folder (so a declared program known by its folder still matches it) and as a
-    /// name otherwise. When that folder is too large to list, each program the scan knows
-    /// ([`KNOWN_PROGRAMS`], and the last part of every declared token command's program) the
-    /// glob could match.
+    /// shell expands it: the files the glob matches in its folder. When that folder is too
+    /// large to list, each program the scan knows ([`KNOWN_PROGRAMS`]) the glob could match.
     fn program_glob_names(&mut self, text: &str, state: &State) -> Vec<String> {
         let template = expand::literal(text);
-        let last_separator = template
-            .iter()
-            .rposition(|atom| matches!(atom, Atom::Ch(c, _) if is_separator(*c)));
         let mut names: Vec<String> = self
             .concrete_paths(&template, state)
             .iter()
-            .filter_map(|path| match last_separator {
-                Some(_) => Some(path.to_string_lossy().into_owned()),
-                None => path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned()),
-            })
+            .filter_map(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
             .collect();
+        let last_separator = template
+            .iter()
+            .rposition(|atom| matches!(atom, Atom::Ch(c, _) if is_separator(*c)));
         let folders: Vec<PathBuf> = match last_separator {
             None => state
                 .cwds
@@ -1275,23 +1259,12 @@ impl<'a> Resolver<'a> {
             .any(|folder| matches!(self.list(folder), Listing::Unverifiable));
         if too_large {
             let pattern = glob::parse_pattern(basename(text));
-            let declared = Arc::clone(self.guard.declared());
-            let known: Vec<String> = KNOWN_PROGRAMS
-                .iter()
-                .map(|known| known.to_string())
-                .chain(declared.program_names())
-                .filter(|known| glob::matches(&pattern, known, false))
-                .collect();
-            for name in known {
-                match last_separator {
-                    Some(_) => names.extend(
-                        folders
-                            .iter()
-                            .map(|folder| folder.join(&name).to_string_lossy().into_owned()),
-                    ),
-                    None => names.push(name),
-                }
-            }
+            names.extend(
+                KNOWN_PROGRAMS
+                    .iter()
+                    .filter(|known| glob::matches(&pattern, known, false))
+                    .map(|known| known.to_string()),
+            );
         }
         names.sort();
         names.dedup();
@@ -1477,10 +1450,9 @@ impl<'a> Resolver<'a> {
     /// (the AWS keys, SSH private keys, the Kubernetes and Docker configs, the GitHub CLI's
     /// hosts, the coding agents' sign-ins, Biorouter's `secrets.yaml`), the shared daemon's
     /// user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and `BIOROUTER_PATH_ROOT`
-    /// put it, the AWS, Azure and Google Cloud CLIs' sign-ins (OP-P0-03), and every store glob
-    /// of the declared set in force, found below each folder a tool keeps its sign-in in
-    /// ([`Self::declared_store_files`]). A folder that is a store itself (`.aws/sso/cache`)
-    /// counts as one.
+    /// put it, and every store glob of the declared set in force, found below each folder a
+    /// tool keeps its sign-in in ([`Self::declared_store_files`]). A folder that is a store
+    /// itself counts as one.
     fn store_files(&self) -> Vec<(PathBuf, PathBuf)> {
         const BELOW_HOME: &[&str] = &[
             ".aws/credentials",
@@ -1495,26 +1467,6 @@ impl<'a> Resolver<'a> {
             ".claude/.credentials.json",
             ".config/biorouter/secrets.yaml",
             ".local/state/biorouter/daemon/user-action-key.json",
-            // OP-P0-03: account sign-ins.
-            ".aws/sso/cache",
-            ".aws/cli/cache",
-            ".aws/login/cache",
-            ".azure/msal_token_cache.json",
-            ".azure/msal_token_cache.bin",
-            ".azure/service_principal_entries.json",
-            ".azure/service_principal_entries.bin",
-            ".azure/accessTokens.json",
-            ".config/gcloud/credentials.db",
-            ".config/gcloud/access_tokens.db",
-            ".config/gcloud/application_default_credentials.json",
-            ".config/gcloud/legacy_credentials",
-        ];
-        // Google Cloud's sign-ins, below its configuration folder.
-        const GCLOUD: &[&str] = &[
-            "credentials.db",
-            "access_tokens.db",
-            "application_default_credentials.json",
-            "legacy_credentials",
         ];
         let mut files: Vec<PathBuf> = Vec::new();
         if let Some(home) = self.env.home() {
@@ -1539,7 +1491,6 @@ impl<'a> Resolver<'a> {
         if let Some(app_data) = var("APPDATA") {
             files.push(app_data.join("UCSF/biorouter/config/secrets.yaml"));
             files.push(app_data.join("UCSF/biorouter/data/daemon/user-action-key.json"));
-            files.extend(GCLOUD.iter().map(|rel| app_data.join("gcloud").join(rel)));
         }
         files.extend(self.declared_store_files());
         let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
@@ -1656,11 +1607,8 @@ impl<'a> Resolver<'a> {
         files
     }
 
-    /// [`Self::refuse_secret_reader`] for one program, `name`, and the words after it: the
-    /// operating system's credential readers ([`Reader`]), and every token command of the
-    /// declared set in force ([`declared::Declared`]: the compiled floor's rows, the rows this
-    /// release embeds, the last good copy and what the daemon declared since), read by one
-    /// generic reader ([`declared_command_prints`]).
+    /// [`Self::refuse_secret_reader`] for one program, `name`, and the words after it, read as
+    /// every argument list the shell may give it ([`Self::argument_lines`]).
     fn refuse_reader_at(
         &mut self,
         name: &str,
@@ -1668,108 +1616,39 @@ impl<'a> Resolver<'a> {
         rest: &[Word],
         state: &State,
     ) -> Scan {
-        let bare = [".exe", ".cmd", ".bat"]
-            .iter()
-            .find_map(|suffix| name.strip_suffix(suffix))
-            .unwrap_or(name);
-        let reader = Reader::of(bare);
-        let commands = self.declared_commands_for(bare, program, state);
-        if reader.is_none() && commands.is_empty() {
+        let Some(reader) = Reader::of(name.strip_suffix(".exe").unwrap_or(name)) else {
             return Ok(());
-        }
-        let shown = || {
-            std::iter::once(program)
-                .chain(rest)
-                .map(word_text)
-                .collect::<Vec<_>>()
-                .join(" ")
         };
-        let Some(lines) = self.argument_lines(rest, state) else {
-            return Err(self.finding(&shown(), None, Reason::TooComplex));
-        };
-        for words in &lines {
-            if let Some(reason) = reader.and_then(|reader| reader.prints_a_secret(words)) {
-                let mut finding = self.finding(&shown(), None, reason);
-                finding.program = Some(bare.to_string());
-                return Err(finding);
-            }
-            for (command, shown_program) in &commands {
-                if declared_command_prints(command, words) {
-                    let mut finding = self.finding(&shown(), None, Reason::AccountToken);
-                    finding.program = Some(shown_program.clone());
-                    return Err(finding);
-                }
+        for words in self.argument_lines(rest, state) {
+            if let Some(reason) = reader.prints_a_secret(&words) {
+                let shown = std::iter::once(program)
+                    .chain(rest)
+                    .map(word_text)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                return Err(self.finding(&shown, None, reason));
             }
         }
         Ok(())
     }
 
-    /// The declared token commands whose program `program` may be, each with the name the
-    /// refusal shows. A bare program in a row matches the word's file name (`bare`, folded,
-    /// without `.exe`, `.cmd` or `.bat`) wherever it lives. A `**/` program glob matches only a
-    /// word with a separator, resolved against the folders the command may run in, as written
-    /// and with its links resolved, so a program known only by its folder
-    /// (`**/example-vendor/bin/run`) is never a bare `run` from `PATH`.
-    fn declared_commands_for(
-        &mut self,
-        bare: &str,
-        program: &Word,
-        state: &State,
-    ) -> Vec<(declared::TokenCommand, String)> {
-        let declared = Arc::clone(self.guard.declared());
-        let by_path = plain_text(program).is_some_and(|text| text.contains(['/', '\\']));
-        let paths: Vec<String> = if by_path && declared.has_program_globs() {
-            let mut paths = Vec::new();
-            for path in self.word_paths(program, state, true) {
-                let lexical = lexical_normalize(&path);
-                let physical = canonical_prefix(&lexical);
-                for spelling in [lexical, physical] {
-                    let text = program_path_text(&spelling);
-                    if !paths.contains(&text) {
-                        paths.push(text);
-                    }
-                }
-            }
-            paths
-        } else {
-            Vec::new()
-        };
-        let mut out = Vec::new();
-        for command in declared.token_commands() {
-            let matched = command.programs.iter().find(|wanted| {
-                if wanted.starts_with("**/") {
-                    paths
-                        .iter()
-                        .any(|path| declared::glob_matches_exactly(wanted, path))
-                } else {
-                    wanted.eq_ignore_ascii_case(bare)
-                }
-            });
-            if let Some(wanted) = matched {
-                let shown = wanted.rsplit('/').next().unwrap_or(wanted).to_string();
-                out.push((command.clone(), shown));
-            }
-        }
-        out
-    }
-
     /// The argument lists the words after a program may become once the shell has expanded
-    /// them (OP-P0-03): each list a run of words, each word every reading it may have. A word
-    /// the shell splits ([`WordShape`]: a variable or a substitution outside double quotes)
-    /// becomes the fields of each reading, cut at blanks and at each value the command gives
-    /// `IFS` ([`Self::field_separators`]), so `A='auth token'; gh $A` reads as `gh auth token`;
-    /// a field holding a value that cannot be known is followed by more such words, up to
-    /// [`declared::MAX_PATH_LEVELS`] in all, since that value may itself be several words
-    /// (`gh $SUBCOMMAND`); and a brace expansion is also
-    /// read as one word per alternative, in order (`gh {auth,token}`). `None` when there are
-    /// more than [`expand::MAX_TEMPLATES`] lists, or a word splits while a value of `IFS`
-    /// cannot be known.
-    fn argument_lines(&self, words: &[Word], state: &State) -> Option<Vec<Vec<Vec<String>>>> {
+    /// them (OP-P0-03), each a run of words, each word every reading it may have. The first is
+    /// always the words as `main` reads them: each word one argument with every reading it may
+    /// have. A word the shell splits ([`WordShape`]: a variable or a substitution outside double
+    /// quotes) is also read as the fields of each reading, cut at blanks and at each value of
+    /// `IFS` the guard knows ([`Self::field_separators`]), so `A='-p 1 eww'; ps $A` reads as
+    /// `ps -p 1 eww`; and a brace expansion is also read as one word per alternative, in order.
+    /// Lists past [`expand::MAX_TEMPLATES`] are left to the first.
+    fn argument_lines(&self, words: &[Word], state: &State) -> Vec<Vec<Vec<String>>> {
         let separators = self.field_separators(state);
+        let whole: Vec<Vec<String>> = words
+            .iter()
+            .map(|word| self.readings_as_text(word, state))
+            .collect();
         let mut lines: Vec<Vec<Vec<String>>> = vec![Vec::new()];
-        for word in words {
-            let readings = self.readings_as_text(word, state);
-            let variants = word_variants(&readings, WordShape::of(word), separators.as_deref())?;
+        for (word, readings) in words.iter().zip(&whole) {
+            let variants = word_variants(readings, WordShape::of(word), &separators);
             if let [only] = variants.as_slice() {
                 for line in &mut lines {
                     line.extend(only.iter().cloned());
@@ -1777,10 +1656,10 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             let mut grown = Vec::with_capacity(lines.len() * variants.len());
-            for line in &lines {
+            'grow: for line in &lines {
                 for variant in &variants {
                     if grown.len() >= expand::MAX_TEMPLATES {
-                        return None;
+                        break 'grow;
                     }
                     let mut next = line.clone();
                     next.extend(variant.iter().cloned());
@@ -1789,13 +1668,17 @@ impl<'a> Resolver<'a> {
             }
             lines = grown;
         }
-        Some(lines)
+        if !lines.contains(&whole) {
+            lines.insert(0, whole);
+        }
+        lines
     }
 
     /// The sets of characters the shell may split an unquoted expansion at: blanks (space,
-    /// tab, newline), and each value the command gives `IFS` or the environment holds for it.
-    /// `None` when a value of `IFS` cannot be known.
-    fn field_separators(&self, state: &State) -> Option<Vec<String>> {
+    /// tab, newline), and each value the command gives `IFS`, or the environment holds for it,
+    /// that the guard knows. A value it cannot know adds no set, so a word split at it is
+    /// judged whole, as `main` judges it, and at blanks.
+    fn field_separators(&self, state: &State) -> Vec<String> {
         let mut sets = vec![" \t\n".to_string()];
         let values: Vec<String> = match state.vars.get("IFS") {
             Some(templates) => templates.iter().map(|t| expand::render(t)).collect(),
@@ -1807,14 +1690,11 @@ impl<'a> Resolver<'a> {
                 .collect(),
         };
         for value in values {
-            if value.contains(UNKNOWN) {
-                return None;
-            }
-            if !value.is_empty() && !sets.contains(&value) {
+            if !value.is_empty() && !value.contains(UNKNOWN) && !sets.contains(&value) {
                 sets.push(value);
             }
         }
-        Some(sets)
+        sets
     }
 
     // ---- extension apps ---------------------------------------------------
@@ -1889,11 +1769,8 @@ impl<'a> Resolver<'a> {
         let mut out = Vec::new();
         let templates = self.expand(word, state, false);
         // Each field of a word the shell splits is a path of its own (`A="/tmp/x $HOME/.y";
-        // cp -r $A /dest`). A split the guard cannot know leaves the word whole here;
-        // [`Self::check_word`] refuses such a word among a command's arguments.
-        let fields = self
-            .split_fields(word, &templates, state)
-            .unwrap_or_default();
+        // cp -r $A /dest`), beside the whole word.
+        let fields = self.split_fields(word, &templates, state);
         for template in templates.into_iter().chain(fields) {
             if matches!(template.first(), Some(Atom::Ch('-', _))) {
                 continue;
@@ -2860,9 +2737,7 @@ impl<'a> Resolver<'a> {
         let templates = self.expand(word, state, false);
         // Each field of a word the shell splits reaches the program as an argument of its own:
         // `A="$HOME/.aws/credentials /dev/null"; cat $A` reads the credentials.
-        let Some(fields) = self.split_fields(word, &templates, state) else {
-            return Err(self.finding(shown, None, Reason::TooComplex));
-        };
+        let fields = self.split_fields(word, &templates, state);
         let readings = templates
             .iter()
             .map(|template| (template, true))
@@ -2894,30 +2769,18 @@ impl<'a> Resolver<'a> {
     /// The fields the shell may cut the readings of `word` into before a program sees them
     /// (OP-P0-03, third review round). For a word the shell splits ([`WordShape`]: a variable
     /// or a substitution outside double quotes, `"$@"`, an expansion the guard does not
-    /// emulate), each of `templates` is cut at blanks and at each value the command gives
-    /// `IFS` ([`Self::field_separators`]), and every field that is not already one of
-    /// `templates` is returned, unknown parts kept as holes. Each is a path to the program, so
-    /// [`Self::check_word`] and [`Self::word_paths`] judge it as one, beside the whole reading.
-    /// Nothing when the word does not split. `None` when the word splits, a value of `IFS`
-    /// cannot be known and a reading holds a character the guard knows (a reading that is only
-    /// an unknown value is a hole however it splits), or the word has more than
-    /// [`MAX_FIELDS`] fields.
-    fn split_fields(
-        &self,
-        word: &Word,
-        templates: &[Template],
-        state: &State,
-    ) -> Option<Vec<Template>> {
-        if !WordShape::of(word).splits {
-            return Some(Vec::new());
-        }
-        let Some(separators) = self.field_separators(state) else {
-            let known = templates
-                .iter()
-                .any(|template| template.iter().any(|atom| matches!(atom, Atom::Ch(..))));
-            return (!known).then(Vec::new);
-        };
+    /// emulate), each of `templates` is cut at blanks and at each value of `IFS` the guard
+    /// knows ([`Self::field_separators`]), and every field that is not already one of
+    /// `templates` is returned, unknown parts kept as holes, up to [`MAX_FIELDS`] of them. Each
+    /// is a path to the program, so [`Self::check_word`] and [`Self::word_paths`] judge it as
+    /// one, beside the whole reading, which is judged as `main` judges it. Nothing when the
+    /// word does not split.
+    fn split_fields(&self, word: &Word, templates: &[Template], state: &State) -> Vec<Template> {
         let mut fields: Vec<Template> = Vec::new();
+        if !WordShape::of(word).splits {
+            return fields;
+        }
+        let separators = self.field_separators(state);
         for template in templates {
             for set in &separators {
                 let cut = template
@@ -2930,13 +2793,13 @@ impl<'a> Resolver<'a> {
                         continue;
                     }
                     if fields.len() >= MAX_FIELDS {
-                        return None;
+                        return fields;
                     }
                     fields.push(field.to_vec());
                 }
             }
         }
-        Some(fields)
+        fields
     }
 
     fn extend_readings(&self, out: &mut Vec<String>, readings: impl IntoIterator<Item = String>) {
@@ -3530,7 +3393,6 @@ impl<'a> Resolver<'a> {
             path,
             reason,
             heredoc: None,
-            program: None,
         }
     }
 }
@@ -4449,9 +4311,7 @@ const MAX_RUNNER_DEPTH: u8 = 6;
 
 /// The programs a glob in a program word is matched against ([`Resolver::program_lines`]):
 /// every program the secret readers' rules name, the recursive readers, the runners and
-/// wrappers, and the shells, with every declared token command's program added where the
-/// folder is too large to list. A glob that could name none of them is read as no program
-/// here.
+/// wrappers, and the shells. A glob that could name none of them is read as no program here.
 const KNOWN_PROGRAMS: &[&str] = &[
     // Readers.
     "ps",
@@ -4472,18 +4332,6 @@ const KNOWN_PROGRAMS: &[&str] = &[
     "python3",
     "py",
     "pypy3",
-    "gcloud",
-    "aws",
-    "az",
-    "gh",
-    "docker-credential-desktop",
-    "docker-credential-ecr-login",
-    "docker-credential-gcloud",
-    "docker-credential-gcr",
-    "docker-credential-osxkeychain",
-    "docker-credential-pass",
-    "docker-credential-secretservice",
-    "docker-credential-wincred",
     // Recursive readers.
     "grep",
     "egrep",
@@ -5045,15 +4893,6 @@ enum Reader {
     Keyring,
     /// A Python interpreter, which runs `keyring` as `-m keyring`.
     Python,
-    /// The AWS CLI's `configure get`, which prints the value of a setting, the secret key or
-    /// session token among them. Its token commands (`configure export-credentials`) are rows
-    /// of the compiled floor ([`declared::Declared::floor_only`]), read by
-    /// [`declared_command_prints`] like every declared row.
-    Aws,
-    /// A Docker credential helper (`docker-credential-gcloud`, `-osxkeychain`, `-desktop`,
-    /// `-ecr-login` and the like): `get` prints the user name and secret Docker keeps for the
-    /// registry named on its standard input, or a token it fetches for the signed-in account.
-    DockerCredential,
 }
 
 impl Reader {
@@ -5070,17 +4909,12 @@ impl Reader {
             name if name == "py" || name.starts_with("python") || name.starts_with("pypy") => {
                 Self::Python
             }
-            "aws" => Self::Aws,
-            name if name.starts_with("docker-credential-") => Self::DockerCredential,
             _ => return None,
         })
     }
 
     /// Why the program prints a secret given every reading of each word after it, or `None`.
     fn prints_a_secret(self, words: &[Vec<String>]) -> Option<Reason> {
-        if let Some(prints) = self.prints_an_account_token(words) {
-            return (prints && !asks_for_help(words)).then_some(Reason::AccountToken);
-        }
         let every_reading = || words.iter().flatten();
         let reads_store = match self {
             Self::Ps => {
@@ -5109,20 +4943,8 @@ impl Reader {
             }),
             Self::Keyring => keyring_cli_reads(words),
             Self::Python => python_keyring_reads(words),
-            Self::Aws | Self::DockerCredential => false,
         };
         reads_store.then_some(Reason::CredentialStore)
-    }
-
-    /// For `aws configure get` and a Docker credential helper, whether these words run a
-    /// command of it that prints a token, keys or a password; `None` for the other readers.
-    /// Every other token command is a declared row ([`declared_command_prints`]).
-    fn prints_an_account_token(self, words: &[Vec<String>]) -> Option<bool> {
-        Some(match self {
-            Self::Aws => aws_configure_get_prints_a_secret(words),
-            Self::DockerCredential => runs_subcommand(words, &[&["get"]]),
-            _ => return None,
-        })
     }
 }
 
@@ -5163,34 +4985,23 @@ impl WordShape {
 /// The ways one word, read as `readings`, may reach the program: each a run of words, each
 /// word every reading it may have ([`Resolver::argument_lines`]). A word that neither splits
 /// nor spreads, or that splits into one field whatever its value, stays one word with every
-/// reading, as it was read before the shell's splitting was followed. `None` when the word
-/// splits and `separators` cannot be known, or it has more than [`expand::MAX_TEMPLATES`]
-/// ways.
+/// reading, as `main` reads it. Past [`expand::MAX_TEMPLATES`] ways the rest are left to that
+/// reading, which [`Resolver::argument_lines`] always keeps.
 fn word_variants(
     readings: &[String],
     shape: WordShape,
-    separators: Option<&[String]>,
-) -> Option<Vec<Vec<Vec<String>>>> {
+    separators: &[String],
+) -> Vec<Vec<Vec<String>>> {
     // Each form is a run of words with one reading each.
     let mut forms: Vec<Vec<String>> = Vec::new();
     if shape.splits {
         for reading in readings {
-            for set in separators? {
-                let mut form = Vec::new();
-                for field in reading
+            for set in separators {
+                let form: Vec<String> = reading
                     .split(|c: char| set.contains(c))
                     .filter(|f| !f.is_empty())
-                {
-                    form.push(field.to_string());
-                    // A value that cannot be known may be several words: as many as the
-                    // longest subcommand a reader looks for, a declared token command's
-                    // path included.
-                    if field.contains(UNKNOWN) {
-                        for _ in 1..declared::MAX_PATH_LEVELS {
-                            form.push(UNKNOWN.to_string());
-                        }
-                    }
-                }
+                    .map(str::to_string)
+                    .collect();
                 if !forms.contains(&form) {
                     forms.push(form);
                 }
@@ -5217,236 +5028,8 @@ fn word_variants(
     if shape.spreads && readings.len() > 1 {
         variants.push(readings.iter().map(|r| vec![r.clone()]).collect());
     }
-    (variants.len() <= expand::MAX_TEMPLATES).then_some(variants)
-}
-
-/// Whether a word of the command line is exactly `--help`, which a token command answers with
-/// its help and nothing else.
-fn asks_for_help(words: &[Vec<String>]) -> bool {
-    words
-        .iter()
-        .any(|readings| !readings.is_empty() && readings.iter().all(|r| r == "--help"))
-}
-
-/// Whether the words after a program run the subcommand `path`: each step is the next word
-/// that is not an option, where the tool reads its subcommand, so free words that spell a
-/// printer elsewhere on the line (`gh search issues auth token`, `gh issue list --search auth
-/// token`, `aws s3 cp configure get`) run none. Option words (`-x`, `--name`, `--name=value`)
-/// may sit before and between the steps, and a word right after an option written without
-/// `=` may be that option's value (`gcloud --project demo auth print-access-token`,
-/// `gcloud auth --account demo print-access-token`). A word whose value cannot be known
-/// stands for the step in its place, as a subcommand built while the command runs would
-/// (`gcloud auth "$(…)"`), and may also be an option or an option's value
-/// (`gcloud --project "$P" auth print-access-token`); so may an option with a part that cannot
-/// be known, which may hold a blank and the step after it (`gcloud --project=$P`). Each
-/// reading of a word is followed on its own, so a variable that is an option on one branch
-/// and a word on another (`F=--quiet` or `F=demo`) is read both ways. A word in a step's
-/// place that is neither its name, an option nor unknown ends that reading
-/// (`gcloud compute ssh "$HOST"`).
-fn runs_subcommand(words: &[Vec<String>], path: &[&[&str]]) -> bool {
-    !subcommand_ends(words, path).is_empty()
-}
-
-/// Where the subcommand `path` may end in `words`, as [`runs_subcommand`] reads it: the index
-/// of the word after its last step, once for each place a reading of the words ends it, in
-/// order. Empty when no reading of the words runs it.
-fn subcommand_ends(words: &[Vec<String>], path: &[&[&str]]) -> Vec<usize> {
-    if path.is_empty() {
-        return vec![0];
-    }
-    let mut ends = Vec::new();
-    // Each reading of the words so far: the steps it has matched, and whether the word before
-    // was an option that may take the next word as its value.
-    let mut states: Vec<(usize, bool)> = vec![(0, false)];
-    for (index, readings) in words.iter().enumerate() {
-        let mut next: Vec<(usize, bool)> = Vec::new();
-        let mut add = |state: (usize, bool)| {
-            if !next.contains(&state) {
-                next.push(state);
-            }
-        };
-        // A word with no reading is one the guard could not expand, which may be anything.
-        let unread = readings.is_empty().then(|| UNKNOWN.to_string());
-        for &(step, after_option) in &states {
-            for reading in readings.iter().chain(&unread) {
-                // A part that cannot be known may hold a blank and the step after it, even in
-                // an option (`--project=$P`), so such a reading may also be the step.
-                let unknown = reading.contains(UNKNOWN);
-                if unknown || path[step].contains(&reading.as_str()) {
-                    if step + 1 == path.len() {
-                        if !ends.contains(&(index + 1)) {
-                            ends.push(index + 1);
-                        }
-                    } else {
-                        add((step + 1, false));
-                    }
-                }
-                if unknown {
-                    // An option, which may take the next word, or an option's value.
-                    add((step, true));
-                } else if reading.starts_with('-') {
-                    // `--name=value` carries its value; `-x` and `--name` may take the next.
-                    add((step, !reading.contains('=')));
-                } else if after_option {
-                    // The value of the option before it.
-                    add((step, false));
-                }
-            }
-        }
-        if next.is_empty() {
-            break;
-        }
-        states = next;
-    }
-    ends
-}
-
-/// Whether `aws configure get` prints a secret: the setting it reads (the first word after
-/// `get` that is neither an option nor the value of one) is the secret key, the session
-/// token or any other setting whose last dotted part names a secret, a password or a token
-/// (`aws_secret_access_key`, `profile.demo.aws_session_token`), or cannot be known. The key
-/// ID, the region and a file's path (`web_identity_token_file`) stay allowed.
-fn aws_configure_get_prints_a_secret(words: &[Vec<String>]) -> bool {
-    // The AWS CLI's global options that take a value.
-    const TAKES_VALUE: &[&str] = &[
-        "--profile",
-        "--region",
-        "--output",
-        "--endpoint-url",
-        "--query",
-        "--color",
-        "--ca-bundle",
-        "--cli-read-timeout",
-        "--cli-connect-timeout",
-        "--cli-binary-format",
-    ];
-    subcommand_ends(words, &[&["configure"], &["get"]])
-        .into_iter()
-        .any(|end| {
-            let mut skip_next = false;
-            for readings in &words[end..] {
-                if std::mem::take(&mut skip_next) {
-                    continue;
-                }
-                if !readings.is_empty() && readings.iter().all(|r| r.starts_with('-')) {
-                    skip_next = readings.iter().any(|r| TAKES_VALUE.contains(&r.as_str()));
-                    continue;
-                }
-                return readings
-                    .iter()
-                    .any(|setting| aws_setting_is_secret(setting));
-            }
-            false
-        })
-}
-
-/// Whether an AWS CLI setting's name (`aws_secret_access_key`, `profile.demo.region`) names
-/// a secret, a password or a token, or cannot be known.
-fn aws_setting_is_secret(setting: &str) -> bool {
-    if setting.contains(UNKNOWN) {
-        return true;
-    }
-    let last = setting
-        .rsplit('.')
-        .next()
-        .unwrap_or(setting)
-        .to_ascii_lowercase();
-    last.contains("secret") || last.contains("password") || last.ends_with("token")
-}
-
-/// Whether `words`, the words after a declared token command's program, run it: each level of
-/// its `path` in order, read where the tool reads its subcommand ([`subcommand_ends`]), then
-/// its flag set when it names one ([`flag_is_set`]), and no word asking for help. One reader
-/// for every declared row, the compiled floor's included: no row is a special case.
-fn declared_command_prints(command: &declared::TokenCommand, words: &[Vec<String>]) -> bool {
-    let levels: Vec<Vec<&str>> = command
-        .path
-        .iter()
-        .map(|level| level.iter().map(String::as_str).collect())
-        .collect();
-    let path: Vec<&[&str]> = levels.iter().map(Vec::as_slice).collect();
-    if subcommand_ends(words, &path).is_empty() {
-        return false;
-    }
-    let flagged = command
-        .flag
-        .as_ref()
-        .is_none_or(|flag| flag_is_set(words, flag));
-    flagged && !asks_for_help(words)
-}
-
-/// Whether any word sets `flag`, read without knowing which of the tool's options take a value
-/// (so a value that looks like the flag counts as it, failing closed):
-///
-/// - `--name` or `-name`, or with `=value`, for any of its names. A boolean flag is set by no
-///   value or a value Go's `strconv.ParseBool` reads as true (`--serve=false` is not set); any
-///   other flag is set by its presence.
-/// - A single-dash group (`-at`) holding a one-letter name, as a group of short options reads
-///   (`gh auth status -at`). A Go program reads `-at` as one long name instead, so this only
-///   refuses more.
-/// - A word whose value cannot be known, or that the guard could not expand, which could be
-///   the flag (`gh auth status $FLAGS`, `… --hostname "$HOST"`).
-fn flag_is_set(words: &[Vec<String>], flag: &declared::Flag) -> bool {
-    words.iter().any(|readings| {
-        readings.is_empty()
-            || readings
-                .iter()
-                .any(|reading| reading_sets_flag(reading, flag))
-    })
-}
-
-fn reading_sets_flag(reading: &str, flag: &declared::Flag) -> bool {
-    if reading.contains(UNKNOWN) {
-        return true;
-    }
-    let Some(body) = reading.strip_prefix('-') else {
-        return false;
-    };
-    let (single, body) = match body.strip_prefix('-') {
-        Some(rest) => (false, rest),
-        None => (true, body),
-    };
-    let (name, value) = match body.split_once('=') {
-        Some((name, value)) => (name, Some(value)),
-        None => (body, None),
-    };
-    if name.is_empty() {
-        return false;
-    }
-    if flag.names.iter().any(|wanted| wanted == name) {
-        return !flag.boolean || value.is_none_or(go_bool_is_true);
-    }
-    single
-        && name.chars().count() > 1
-        && name.chars().any(|letter| {
-            flag.names
-                .iter()
-                .any(|wanted| wanted.len() == 1 && wanted.starts_with(letter))
-        })
-}
-
-/// A program path as a declared program glob is matched against it: `/` between its parts,
-/// and no `.exe`, `.cmd` or `.bat` on its last one.
-fn program_path_text(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    for suffix in [".exe", ".cmd", ".bat"] {
-        let Some(cut) = text.len().checked_sub(suffix.len()) else {
-            continue;
-        };
-        if cut > 0
-            && text
-                .get(cut..)
-                .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
-        {
-            return text[..cut].to_string();
-        }
-    }
-    text
-}
-
-/// A value Go's `strconv.ParseBool` reads as true.
-fn go_bool_is_true(value: &str) -> bool {
-    matches!(value, "1" | "t" | "T" | "true" | "TRUE" | "True")
+    variants.truncate(expand::MAX_TEMPLATES);
+    variants
 }
 
 /// How `ps` reads one of its words.
@@ -6225,14 +5808,14 @@ fn word_text(word: &Word) -> String {
 /// How many entries [`listed`] reads from one folder.
 const MAX_STORE_LISTING: usize = 256;
 
-/// The entries of `dir` whose lower-case name `keep` accepts, reading at most
-/// [`MAX_STORE_LISTING`] entries. A folder that cannot be read lists nothing.
 /// Whether a declared store glob's segment has a wildcard in it, as the declarations floor
 /// reads one.
 fn declared_has_wildcard(segment: &str) -> bool {
     segment.contains(['*', '?', '['])
 }
 
+/// The entries of `dir` whose lower-case name `keep` accepts, reading at most
+/// [`MAX_STORE_LISTING`] entries. A folder that cannot be read lists nothing.
 fn listed(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();

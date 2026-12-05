@@ -35,14 +35,13 @@
 //! The guard reads one set of rows, [`Declared`], built in every process at the
 //! guard's first use ([`current`]) and never shrinking while the process runs:
 //!
-//! 1. the compiled floor ([`Declared::floor_only`]): the AWS, Azure and Google
-//!    Cloud command lines' stores and the four cloud and code-host command
-//!    lines' token commands, as rows of the same shape as any other, so one
-//!    reader judges them all;
-//! 2. the rows of the copy this release embeds ([`embedded_credential_rows`]);
-//! 3. the rows of the last good copy on disk, when one loads;
-//! 4. each row the daemon declares after a live load
+//! 1. the rows of the copy this release embeds ([`embedded_credential_rows`]);
+//! 2. the rows of the last good copy on disk, when one loads;
+//! 3. each row the daemon declares after a live load
 //!    ([`declare_credentials`], called by `biorouter::marketplace_declarations`).
+//!
+//! The guard reads each row's stores. A row's token commands are parsed and
+//! kept with it, and refuse nothing.
 //!
 //! A row a newer document no longer carries keeps applying until the process
 //! ends; the next process starts from the copies on disk. Every row is checked
@@ -281,97 +280,12 @@ pub fn embedded_credential_rows() -> &'static [CredentialRow] {
     &ROWS
 }
 
-/// The id of every row of the compiled floor.
-pub const FLOOR_ROW_ID: &str = "compiled-floor";
-/// The catalog item the compiled floor's rows are used by: Biorouter itself.
-const FLOOR_USED_BY: &str = "biorouter";
 /// The most rows the set in force holds. A row past it is dropped and logged,
 /// so a hostile document cannot grow the guard's matchers without limit.
 pub const MAX_EFFECTIVE_ROWS: usize = 4096;
 
-/// The account stores compiled into the guard (OP-P0-03): the AWS CLI's
-/// IAM Identity Center, role and `aws login` caches, the Azure CLI's token
-/// caches and service principal secrets, and the Google Cloud CLI's sign-ins.
-/// `DEFAULT_SECRET_PATTERNS` carries each of them too, a test holds that, and
-/// this row repeats them so the floor is a row like any declared one.
-pub const FLOOR_STORES: &[&str] = &[
-    "**/.aws/sso/cache",
-    "**/.aws/sso/cache/**",
-    "**/.aws/cli/cache",
-    "**/.aws/cli/cache/**",
-    "**/.aws/login/cache",
-    "**/.aws/login/cache/**",
-    "**/.azure/msal_token_cache.*",
-    "**/.azure/service_principal_entries.*",
-    "**/.azure/accesstokens.json",
-    "**/gcloud/credentials.db",
-    "**/gcloud/access_tokens.db",
-    "**/gcloud/application_default_credentials.json",
-    "**/gcloud/legacy_credentials",
-    "**/gcloud/legacy_credentials/**",
-];
-
-/// The token commands compiled into the guard: the Google Cloud CLI's
-/// `auth print-access-token`, `auth print-identity-token`, their
-/// `application-default` forms and `config config-helper`, each also on a
-/// release track (`gcloud beta auth print-access-token`); the AWS CLI's
-/// `configure export-credentials`; the Azure CLI's `account get-access-token`;
-/// and the GitHub CLI's `auth token`, and `auth status` with `--show-token`
-/// (`-t`).
-fn floor_token_commands() -> Vec<TokenCommand> {
-    const TRACKS: &[&str] = &["alpha", "beta", "preview"];
-    const PRINTS: &[&str] = &["print-access-token", "print-identity-token"];
-    fn command(program: &str, path: &[&[&str]], flag: Option<Flag>) -> TokenCommand {
-        TokenCommand {
-            programs: vec![program.to_string()],
-            path: path
-                .iter()
-                .map(|level| level.iter().map(|word| word.to_string()).collect())
-                .collect(),
-            flag,
-        }
-    }
-    let mut commands = Vec::new();
-    for path in [
-        &[&["auth"][..], PRINTS][..],
-        &[&["auth"][..], &["application-default"][..], PRINTS][..],
-        &[&["config"][..], &["config-helper"][..]][..],
-    ] {
-        commands.push(command("gcloud", path, None));
-        let mut on_a_track: Vec<&[&str]> = vec![TRACKS];
-        on_a_track.extend_from_slice(path);
-        commands.push(command("gcloud", &on_a_track, None));
-    }
-    commands.push(command(
-        "aws",
-        &[&["configure"], &["export-credentials"]],
-        None,
-    ));
-    commands.push(command("az", &[&["account"], &["get-access-token"]], None));
-    commands.push(command("gh", &[&["auth"], &["token"]], None));
-    commands.push(command(
-        "gh",
-        &[&["auth"], &["status"]],
-        Some(Flag {
-            names: vec!["show-token".to_string(), "t".to_string()],
-            boolean: true,
-        }),
-    ));
-    commands
-}
-
-/// The compiled floor as rows.
-fn floor_rows() -> Vec<CredentialRow> {
-    vec![CredentialRow {
-        id: FLOOR_ROW_ID.to_string(),
-        used_by: vec![FLOOR_USED_BY.to_string()],
-        stores: FLOOR_STORES.iter().map(|glob| glob.to_string()).collect(),
-        token_commands: floor_token_commands(),
-    }]
-}
-
-/// The credential rows in force: the compiled floor's, then each declared row
-/// in the order it was added, each kept once. See the module documentation.
+/// The credential rows in force: each declared row in the order it was added,
+/// each kept once. See the module documentation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declared {
     rows: Vec<CredentialRow>,
@@ -381,19 +295,19 @@ pub struct Declared {
 }
 
 impl Declared {
-    /// The compiled floor alone.
-    pub fn floor_only() -> Self {
+    /// A set that holds no row.
+    pub fn empty() -> Self {
         Self {
-            rows: floor_rows(),
+            rows: Vec::new(),
             generation: 0,
         }
     }
 
-    /// The set a process starts with: the floor, the rows this release embeds,
-    /// and the rows of the last good copy at `last_good`, when one is given and
-    /// loads. A copy that does not load is logged and the rest stand.
+    /// The set a process starts with: the rows this release embeds, and the
+    /// rows of the last good copy at `last_good`, when one is given and loads.
+    /// A copy that does not load is logged and the rest stand.
     pub fn at_first_use(last_good: Option<&Path>) -> Self {
-        let mut set = Self::floor_only();
+        let mut set = Self::empty();
         set.add(embedded_credential_rows());
         if let Some(bytes) = last_good.and_then(|path| read_bounded(path, MAX_DECLARATIONS_BYTES)) {
             match parse_document(&bytes) {
@@ -438,7 +352,7 @@ impl Declared {
         self.generation
     }
 
-    /// Every row, the floor's first.
+    /// Every row, in the order it was added.
     pub fn rows(&self) -> &[CredentialRow] {
         &self.rows
     }
@@ -449,36 +363,10 @@ impl Declared {
             .iter()
             .flat_map(|row| row.stores.iter().map(String::as_str))
     }
-
-    /// Every token command of every row.
-    pub fn token_commands(&self) -> impl Iterator<Item = &TokenCommand> {
-        self.rows.iter().flat_map(|row| row.token_commands.iter())
-    }
-
-    /// The file name of every token command's program, a program glob's last
-    /// segment included, each once: what a program glob in a command could
-    /// name where its folder is too large to list.
-    pub fn program_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for program in self.token_commands().flat_map(|c| c.programs.iter()) {
-            let name = program.rsplit('/').next().unwrap_or(program).to_string();
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
-    }
-
-    /// Whether any token command names its program by a path glob.
-    pub fn has_program_globs(&self) -> bool {
-        self.token_commands()
-            .flat_map(|c| c.programs.iter())
-            .any(|program| program.starts_with("**/"))
-    }
 }
 
-/// The set in force in this process, built at first use from the floor, the
-/// embedded rows and the last good copy under the state folder.
+/// The set in force in this process, built at first use from the embedded
+/// rows and the last good copy under the state folder.
 static EFFECTIVE: LazyLock<RwLock<Arc<Declared>>> = LazyLock::new(|| {
     let last_good = crate::paths::in_state_dir(LAST_GOOD_SUBPATH);
     RwLock::new(Arc::new(Declared::at_first_use(Some(&last_good))))
@@ -958,28 +846,6 @@ pub fn glob_matches_path(glob: &str, path: &str) -> bool {
     go(&pattern, &parts)
 }
 
-/// Does `glob` match `path` itself, a `/`-separated path, absolute or not? A
-/// `**` segment matches zero or more segments and every other segment one,
-/// without ASCII case. For a program glob, which names a file and never a
-/// folder above it.
-pub fn glob_matches_exactly(glob: &str, path: &str) -> bool {
-    fn go(pattern: &[&str], parts: &[&str]) -> bool {
-        let Some((first, rest)) = pattern.split_first() else {
-            return parts.is_empty();
-        };
-        if *first == "**" {
-            return go(rest, parts) || (!parts.is_empty() && go(pattern, &parts[1..]));
-        }
-        match parts.split_first() {
-            Some((part, others)) => segment_matches(first, part) && go(rest, others),
-            None => false,
-        }
-    }
-    let pattern: Vec<&str> = glob.split('/').collect();
-    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    go(&pattern, &parts)
-}
-
 /// The segments a store glob names below the folder it is found in, for a
 /// reader that walks folders: its segments after the leading `**/`, up to the
 /// first `**`, since a folder whose whole tree is a store is the store.
@@ -1023,58 +889,6 @@ fn example_segment(segment: &str) -> String {
         }
     }
     out
-}
-
-/// The first of [`example_commands`]: the command line for a token command's first program.
-pub fn example_command(command: &TokenCommand) -> String {
-    example_commands(command)
-        .into_iter()
-        .next()
-        .unwrap_or_default()
-}
-
-/// The command lines a token command names, one per program in the row's order: the program
-/// (a program glob written below `/opt`, as one shell word), the first word of each level of
-/// its path, and its flag by its first name, so a test can run every program of every declared
-/// token command without naming one.
-pub fn example_commands(command: &TokenCommand) -> Vec<String> {
-    let mut rest: Vec<String> = command
-        .path
-        .iter()
-        .filter_map(|level| level.first().cloned())
-        .collect();
-    if let Some(name) = command.flag.as_ref().and_then(|flag| flag.names.first()) {
-        let dashes = if name.len() == 1 { "-" } else { "--" };
-        rest.push(format!("{dashes}{name}"));
-    }
-    command
-        .programs
-        .iter()
-        .map(|program| {
-            let word = match program.strip_prefix("**/") {
-                Some(_) => shell_word(&format!("/opt/{}", example_path(program))),
-                None => program.clone(),
-            };
-            std::iter::once(word)
-                .chain(rest.iter().cloned())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .collect()
-}
-
-/// `text` as one shell word: as it is when every character is one a shell reads as itself in
-/// a path, else in single quotes, each `'` written `'\''`. A program glob's folders may hold
-/// blanks and other printable characters.
-fn shell_word(text: &str) -> String {
-    let plain = text
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'/' | b'-'));
-    if plain {
-        text.to_string()
-    } else {
-        format!("'{}'", text.replace('\'', "'\\''"))
-    }
 }
 
 /// A row's name for the log: its id when it has a string one, else its index.

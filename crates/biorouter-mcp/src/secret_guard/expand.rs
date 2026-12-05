@@ -577,18 +577,6 @@ fn hole_values(
             None => values.push(vec![Atom::Unknown]),
         },
         "PWD" => values.extend(ctx.pwd.iter().cloned()),
-        // A shell starts with `IFS` set to a blank, a tab and a newline when its environment
-        // has none (POSIX lets one start with it unset, which reads as empty). Both readings
-        // keep `OLD=$IFS; …; IFS=$OLD` a separator the guard knows, where a hole would make
-        // every later split unknowable ([`super::resolve`]'s field splitting).
-        "IFS" => match ctx.env.get("IFS") {
-            Some(value) => values.push(as_template(value)),
-            None if values.is_empty() => {
-                values.push(Vec::new());
-                values.push(as_template(" \t\n"));
-            }
-            None => {}
-        },
         name if name.len() == 1 && !name.chars().all(|c| c.is_ascii_alphabetic() || c == '_') => {
             values.push(vec![Atom::Unknown]);
         }
@@ -725,18 +713,6 @@ mod tests {
         assert_eq!(
             expand("~/.aws/$'cred\\x65ntials'"),
             vec!["/h/.aws/credentials"]
-        );
-    }
-
-    /// OP-P0-03, third review round: `IFS` that neither the command nor the environment sets
-    /// reads as the empty string and as the value a shell starts with, never as a hole, so a
-    /// separator saved and restored (`OLD=$IFS; …; IFS=$OLD`) is still one the guard knows.
-    #[test]
-    fn an_unset_ifs_reads_as_empty_and_as_the_default() {
-        assert_eq!(expand("$IFS"), vec!["".to_string(), " \t\n".to_string()]);
-        assert_eq!(
-            expand("${IFS}x"),
-            vec!["x".to_string(), " \t\nx".to_string()]
         );
     }
 

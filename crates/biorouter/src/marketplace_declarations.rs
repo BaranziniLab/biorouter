@@ -18,8 +18,9 @@
 //!   (`biorouter_mcp::secret_guard::declared`) so the two crates cannot
 //!   disagree. Each load that stands is declared to the guard of this process
 //!   ([`refresh`] calls `declared::declare_credentials`), whose set in force is
-//!   the compiled floor, the embedded rows, the last good copy and every row
-//!   declared since, and only grows while the process runs. So a row added
+//!   the embedded rows, the last good copy and every row declared since, and
+//!   only grows while the process runs. The guard reads each row's stores; a
+//!   token command is parsed with its row and refuses nothing. So a row added
 //!   live applies from the next tool call, a row later removed from the
 //!   catalog keeps applying until the process ends (the next process starts
 //!   from the copies on disk), and a row that shipped in a release is never
@@ -440,9 +441,9 @@ pub fn tool_kind_rows() -> ToolKindRows {
 }
 
 /// The declared credential rows of the documents: every row the release
-/// embedded, plus every row of the loaded document. The guard applies these,
-/// its compiled floor, the last good copy and every row declared earlier in
-/// this process (`declared::current`).
+/// embedded, plus every row of the loaded document. The guard applies their
+/// stores beside its compiled pattern table, with the last good copy and
+/// every row declared earlier in this process (`declared::current`).
 pub fn credential_rows() -> Vec<CredentialRow> {
     merged_credential_rows(declared::embedded_credential_rows(), &loaded())
 }
