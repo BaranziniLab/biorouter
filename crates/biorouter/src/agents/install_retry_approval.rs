@@ -1249,6 +1249,33 @@ mod tests {
         assert!(!InstallRetryAdmission::take(&session, &call(true)));
     }
 
+    /// The admission rides only its dispatch's result
+    /// ([`InstallRetryAdmission::carry`]), the future the extension's handler
+    /// runs in, and the handler spends it first. Nothing moves an admitted
+    /// install's handler onto another task, where it would hold none: an
+    /// install can never be started in the background, and a call that carries
+    /// the background option is not an exact install call, so the loop never
+    /// admits one.
+    #[test]
+    fn an_admitted_install_never_runs_on_another_task() {
+        use super::super::reply_parts::{can_request_background, BACKGROUND_FIELD};
+
+        assert!(!can_request_background(INSTALL_EXTENSION_TOOL));
+        let mut arguments = serde_json::json!({"registry_id": "retry-fixture"})
+            .as_object()
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            InstallRetryCall::exact(INSTALL_EXTENSION_TOOL, &arguments),
+            Some(call(true))
+        );
+        arguments.insert(BACKGROUND_FIELD.to_owned(), Value::Bool(true));
+        assert_eq!(
+            InstallRetryCall::exact(INSTALL_EXTENSION_TOOL, &arguments),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn an_offer_ends_with_its_turn_its_pin_or_a_revocation() {
         let destination = tempfile::tempdir().unwrap();
