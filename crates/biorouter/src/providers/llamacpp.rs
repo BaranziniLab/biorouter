@@ -39,6 +39,8 @@ use crate::agents::effort::ReasoningEffort;
 use crate::config::BioRouterMode;
 use crate::conversation::message::Message;
 use crate::conversation::Conversation;
+use crate::guardrails::special_tokens::SpecialTokenPolicy;
+use crate::guardrails::tool_output::neutralize_tool_responses;
 use crate::model::ModelConfig;
 use crate::privacy::ProviderTier;
 use crate::providers::formats::openai::{create_request, get_usage, response_to_message};
@@ -1106,11 +1108,14 @@ impl LlamaCppProvider {
         let (client, lease) = self.ensure_client(&model_config.model_name).await?;
 
         // The sidecar runs with `--no-mmproj`, so images cannot reach the model.
-        let messages = &strip_images(messages);
+        let messages = strip_images(messages);
+        // This server reads template tokens out of text, and a tool result
+        // stored while the chat was bound elsewhere still holds its spellings.
+        let messages = neutralize_tool_responses(&messages, SpecialTokenPolicy::for_provider(self));
         let mut payload = create_request(
             model_config,
             system,
-            messages,
+            &messages,
             filtered_tools,
             &super::utils::ImageFormat::OpenAi,
             false,
@@ -1342,11 +1347,12 @@ impl Provider for LlamaCppProvider {
         let filtered_tools = Self::filtered_tools(tools);
         let (client, lease) = self.ensure_client(&self.model.model_name).await?;
 
-        let messages = &strip_images(messages);
+        let messages = strip_images(messages);
+        let messages = neutralize_tool_responses(&messages, SpecialTokenPolicy::for_provider(self));
         let mut payload = create_request(
             &self.model,
             system,
-            messages,
+            &messages,
             filtered_tools,
             &super::utils::ImageFormat::OpenAi,
             true,
@@ -2427,6 +2433,69 @@ mod tests {
         );
         let answer: String = messages.iter().map(Message::as_concat_text).collect();
         assert_eq!(answer, "No.");
+    }
+
+    /// A result stored while the chat was bound to a provider that declares
+    /// nothing keeps its template-token spellings, and a chat that switches to
+    /// this engine sends it again. This engine declares that its server reads
+    /// them out of text, so both of its request paths carry them respelled.
+    #[tokio::test]
+    async fn a_result_stored_under_a_hosted_model_is_respelled_in_the_request() {
+        use crate::providers::template_tokens_tests::{
+            assert_respelled_in, conversation_stored_under_a_hosted_model,
+        };
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let messages = conversation_stored_under_a_hosted_model();
+        let sse = [
+            r#"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":"Two mails."}}],"model":"m","object":"chat.completion.chunk"}"#,
+            r#"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}],"model":"m","object":"chat.completion.chunk"}"#,
+            r#"data: {"choices":[],"model":"m","object":"chat.completion.chunk","usage":{"completion_tokens":3,"prompt_tokens":400,"total_tokens":403}}"#,
+            "data: [DONE]",
+        ]
+        .join("\n\n")
+            + "\n\n";
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "model": "m",
+                "choices": [{"index": 0, "finish_reason": "stop",
+                             "message": {"role": "assistant", "content": "Two mails."}}],
+                "usage": {"prompt_tokens": 400, "completion_tokens": 3, "total_tokens": 403}
+            })))
+            .mount(&server)
+            .await;
+        let provider = provider_with_external_base(Some(&format!("{}/", server.uri())));
+        assert!(provider.reads_chat_template_tokens_from_text());
+
+        let mut stream = provider.stream("system", &messages, &[]).await.unwrap();
+        while let Some(item) = stream.next().await {
+            item.unwrap();
+        }
+        provider
+            .complete_with_model(&provider.get_model_config(), "system", &messages, &[])
+            .await
+            .unwrap();
+
+        let sent: Vec<Value> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+        assert_eq!(sent.len(), 2, "one streamed request and one blocking one");
+        for body in &sent {
+            assert_respelled_in(body);
+        }
     }
 
     /// A call the model wrote as the whole reply's TEXT — the shape

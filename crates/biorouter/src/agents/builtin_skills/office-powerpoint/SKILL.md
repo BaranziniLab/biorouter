@@ -169,8 +169,8 @@ figure beneath it, and credit its source in a small caption on that slide. Keep 
 per slide, and roughly one to two minutes of talk per slide for a live deck. Give
 every slide a visual element (chart, figure, table, or a large number with a
 label), vary the layouts, keep body text left aligned, and keep titles at the
-same place and size on slides of the same kind. Choose colours with enough
-contrast for text (WCAG AA at least) and a colour-blind safe palette for data
+same place and size on slides of the same kind. Choose colors with enough
+contrast for text (WCAG AA at least) and a color-blind safe palette for data
 series.
 
 ## Rendering
@@ -268,30 +268,3 @@ Keep titles and subtitles in separate non-overlapping regions; shorten labels
 before shrinking them into unreadable text. Inspect chart-center labels, legends,
 timeline milestones, and decision callouts in the final render. Prefer an installed
 font and verify font substitution rather than relying on authoring-library metrics.
-
-## Sources and credits
-
-This skill is written for Biorouter. Some of its rules are adapted, in new words,
-from:
-
-- The `pptx` skill of anthropics/skills (path `skills/pptx`, commit
-  `e4bb5d960d87126ff3b3a8af1a104b7db67560ba`), Apache License 2.0 from commit
-  `2c5958ecac` on, copyright Anthropic, PBC (the upstream appendix line is left
-  unfilled). Contributors: Peter Lai, Mahesh Murag, Keith Lazuka and ant-andi.
-  Used: the template workflow, the deck design rules and the visual check list.
-- The `pptx-generation` skill of aipoch/open-science (path
-  `resources/skills/pptx-generation`, commit
-  `d50562b5b9611b5a324f653d7e4063cb3ab102f2`), Apache License 2.0, copyright 2026
-  AIPOCH. Contributor: cyj1116. aipoch credits its design guidance to the same
-  anthropics/skills `pptx` skill. Used: the python-pptx rules, claim titles for
-  research slides, and the layout checks.
-- Ideas only, no text: the Office outline reader of different-ai/openwork (paths
-  `packages/workbook/src/office-text.ts` and `office-outline.ts`, commit
-  `de0f88b56ee7f26d0093c80c08d0a9934bb06efe`), MIT, copyright Different AI, Inc.
-  Contributor: ben. Used: slide order from the slide id list, notes beside their
-  slide, and flagging hidden slides.
-
-Changes: rewritten for Biorouter's tools and privacy tiers; the
-palette table is replaced by contrast rules. None of the upstream scripts, the
-Node route or the schema files are used. Biorouter's NOTICE file carries the
-licence notices.

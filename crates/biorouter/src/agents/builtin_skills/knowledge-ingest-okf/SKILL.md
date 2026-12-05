@@ -230,7 +230,7 @@ Confidence: 3 of 5, self-reported.
 [^tutorial-ch3]: Mixed models tutorial, chapter 3, sections 3.1 to 3.4.
 ```
 
-**Labelling what is not the source's own words.** "About a third of the batch
+**Labeling what is not the source's own words.** "About a third of the batch
 was re-run (approximate, derived from the counts in turns 70 to 74)" says it is
 derived. Add `verified: { by: "human:sam", at: 2026-03-05T09:00:00Z }` only after
 Sam has actually checked the page; a page that passed `kb_validate_page` is

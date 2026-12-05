@@ -124,7 +124,7 @@ openpyxl gotchas that silently lose data:
   none, and without one a date appears as a serial number and a percentage as a
   plain decimal.
 - When editing someone's workbook, match its conventions. Find the input cells
-  first (often marked by a font colour or fill), write only there, and leave
+  first (often marked by a font color or fill), write only there, and leave
   existing formulas alone.
 
 ## Formula safety
@@ -200,9 +200,9 @@ names, validation, links, and objects. Prefer local edits to rebuilding a workbo
 
 For research workbooks, add a README or data dictionary sheet that names each
 sheet, column and unit; keep data tables free of merged cells; and, when the
-person will analyse the data elsewhere, write a CSV beside each analysis table.
+person will analyze the data elsewhere, write a CSV beside each analysis table.
 Document every assumption and typed-in number where a reader will see it, in a
-cell note or a labelled cell, with its source.
+cell note or a labeled cell, with its source.
 
 ## Calculation and verification
 
@@ -323,26 +323,3 @@ not save it again afterward. If any subsequent repair is needed, recalculate aga
 Use explicit widths for data columns rather than measuring merged title text;
 wrap long notes and allocate enough row height. Chart axis titles must match the
 actual axes, and data labels should not repeat redundant series/category text.
-
-## Sources and credits
-
-This skill is written for Biorouter. Some of its rules are adapted, in new words,
-from:
-
-- The `xlsx` skill of anthropics/skills (path `skills/xlsx`, commit
-  `e4bb5d960d87126ff3b3a8af1a104b7db67560ba`), Apache License 2.0 from commit
-  `2c5958ecac` on, copyright Anthropic, PBC (the upstream appendix line is left
-  unfilled). Contributors: Peter Lai, Mahesh Murag, Keith Lazuka and ant-andi.
-  Used: the recalculation rules, the formula portability rules and the openpyxl
-  pitfalls.
-- Ideas only, no text: the workbook reader of different-ai/openwork (path
-  `packages/workbook/src/xlsx-workbook.ts`, commit
-  `de0f88b56ee7f26d0093c80c08d0a9934bb06efe`), MIT, copyright Different AI, Inc.
-  Contributors: Jalil (reachjalil), Suvrakamal Das (JaynouOliver), Pooja Gosika
-  (poojagosika) and ben. Used: the list of formulas that reach outside a workbook,
-  the type rules, durations and phonetic text, and the sheet-name rules.
-
-Changes: rewritten for Biorouter's tools and privacy tiers; the
-financial-model conventions are recast as general input and formula rules, and
-the research workbook rules are Biorouter's own. None of the upstream scripts are
-used. Biorouter's NOTICE file carries the licence notices.
