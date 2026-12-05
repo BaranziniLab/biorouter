@@ -33,7 +33,12 @@ enforces:
    pattern opens such a path to a read, and never with the write's own method;
    a read POST route that could reach a write route otherwise is refused when
    it is declared.
-6. Request bodies, response bodies and waits are capped. Compressed responses
+6. Request bodies, response bodies and waits are capped. One time limit (the
+   target's ``timeout_s``, or the shorter one a caller passes) covers the whole
+   call: every connection, redirect hop, Retry-After wait and read of the body
+   draws on it, so no single wait gets a fresh limit of its own (kit 1.2.1).
+   The system's name lookup is the one wait the kit cannot cut short; no hop
+   starts one after the limit has passed. Compressed responses
    are inflated in bounded steps, the raw bytes read are capped as well, and
    nothing after the end of the compressed data is read or kept (a gzip body
    may hold several members, which are inflated in turn). Every secret value
@@ -63,7 +68,10 @@ Kit 1.2.0 adds a network floor under every request:
 11. A route may name the query parameters it accepts (``query_allowlist``, a
     write route's ``query``); any other parameter is refused before anything is
     sent. Every redirect hop is held to the rules of the first request: it stays
-    under the base path, has no dot segment, lands on a read route (a read, or a
+    on the target's origin, so it reaches only the address the first request
+    vetted, stays under the base path, has no dot segment, backslash or control
+    character, a path of at most ``MAX_PATH_LENGTH`` characters and at most
+    ``MAX_QUERY_ITEMS`` query parameters (kit 1.2.1), lands on a read route (a read, or a
     write that the redirect turned into GET) or on a declared write route with
     the same method (a write that keeps its method), reaches no write route a
     read may not reach, and names only accepted query parameters. Otherwise it
@@ -889,19 +897,42 @@ class PreparedRequest:
 # Pinned connections ------------------------------------------------------------
 
 
+def _wait_within(
+    deadline: Optional[float],
+    timeout: Optional[float],
+    expired: type[httpx.TimeoutException],
+    what: str,
+) -> Optional[float]:
+    """How long one socket wait may take: httpx's own limit, cut to what is left before ``deadline``.
+
+    A call has one deadline for its whole run (kit 1.2.1), so a wait never gets
+    a fresh limit of its own. Past the deadline the wait does not start.
+    """
+
+    if deadline is None:
+        return timeout
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise expired(what)
+    return left if timeout is None else min(float(timeout), left)
+
+
 class _PinnedStream:
     """A socket stream for httpcore, the same as its SyncStream, made from a socket the kit connected itself.
 
     It raises httpx's own exceptions, which httpx passes through unchanged, so
-    every failure still reaches the kit as an ``httpx.HTTPError``.
+    every failure still reaches the kit as an ``httpx.HTTPError``. Every read,
+    write and handshake waits at most until the call's ``deadline``.
     """
 
-    def __init__(self, sock: socket.socket) -> None:
+    def __init__(self, sock: socket.socket, deadline: Optional[float] = None) -> None:
         self._sock = sock
+        self._deadline = deadline
 
     def read(self, max_bytes: int, timeout: Optional[float] = None) -> bytes:
+        wait = _wait_within(self._deadline, timeout, httpx.ReadTimeout, "The time limit ran out while reading.")
         try:
-            self._sock.settimeout(timeout)
+            self._sock.settimeout(wait)
             return self._sock.recv(max_bytes)
         except socket.timeout:
             raise httpx.ReadTimeout("The service stopped answering.") from None
@@ -911,7 +942,8 @@ class _PinnedStream:
     def write(self, buffer: bytes, timeout: Optional[float] = None) -> None:
         try:
             while buffer:
-                self._sock.settimeout(timeout)
+                wait = _wait_within(self._deadline, timeout, httpx.WriteTimeout, "The time limit ran out while sending.")
+                self._sock.settimeout(wait)
                 sent = self._sock.send(buffer)
                 buffer = buffer[sent:]
         except socket.timeout:
@@ -932,15 +964,19 @@ class _PinnedStream:
             self.close()
             raise httpx.ConnectError("TLS inside TLS is not used by the kit.")
         try:
-            self._sock.settimeout(timeout)
+            wait = _wait_within(self._deadline, timeout, httpx.ConnectTimeout, "The time limit ran out before TLS.")
+            self._sock.settimeout(wait)
             sock = ssl_context.wrap_socket(self._sock, server_hostname=server_hostname)
+        except httpx.ConnectTimeout:
+            self.close()
+            raise
         except socket.timeout:
             self.close()
             raise httpx.ConnectTimeout("The TLS handshake did not finish in time.") from None
         except OSError as exc:
             self.close()
             raise httpx.ConnectError(f"The TLS handshake failed: {exc}") from None
-        return _PinnedStream(sock)
+        return _PinnedStream(sock, self._deadline)
 
     def get_extra_info(self, info: str) -> Any:
         if info == "ssl_object" and isinstance(self._sock, ssl.SSLSocket):
@@ -973,11 +1009,13 @@ class _PinnedBackend:
 
     It never resolves a name. httpcore hands it the host and port of the URL it
     is about to request; a pair the kit did not pin is refused, so a request can
-    reach no address the address floor did not pass.
+    reach no address the address floor did not pass. Its connections, and the
+    streams they make, wait at most until the call's ``deadline``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, deadline: Optional[float] = None) -> None:
         self._pins: dict[tuple[str, int], tuple[str, ...]] = {}
+        self._deadline = deadline
 
     def pin(self, host: str, port: int, addresses: Sequence[str]) -> None:
         self._pins[(host.lower(), int(port))] = tuple(addresses)
@@ -998,16 +1036,19 @@ class _PinnedBackend:
             raise httpx.ConnectError(f"{host}:{port} was not checked for this request, so nothing was sent to it.")
         failure: Optional[httpx.TransportError] = None
         for address in addresses:
+            wait = _wait_within(
+                self._deadline, timeout, httpx.ConnectTimeout, f"The time limit ran out before {host}:{port} answered."
+            )
             ip = ipaddress.ip_address(address)
             family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
             sock = socket.socket(family, socket.SOCK_STREAM)
             try:
-                sock.settimeout(timeout)
+                sock.settimeout(wait)
                 sock.connect((address, int(port)) if family == socket.AF_INET else (address, int(port), 0, 0))
                 for option in socket_options or ():
                     sock.setsockopt(*option)
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                return _PinnedStream(sock)
+                return _PinnedStream(sock, self._deadline)
             except socket.timeout:
                 sock.close()
                 failure = httpx.ConnectTimeout(f"{host}:{port} did not accept a connection in time.")
@@ -1551,7 +1592,13 @@ class SafeHttpClient:
         next_url: httpx.URL,
         reserved: set[str],
     ) -> Optional[str]:
-        """Why a same-origin redirect hop is not followed, or None when it may be."""
+        """Why a same-origin redirect hop is not followed, or None when it may be.
+
+        The caller has already held the hop to the target's origin. This holds
+        its path and query to the rules ``_prepare`` and ``_check_query`` hold
+        the first request to (kit 1.2.1 adds the backslash, the length, the
+        parameter count and the control characters in the query).
+        """
 
         raw = next_url.raw_path.decode("ascii", errors="replace").split("?", 1)[0]
         if not base.path:
@@ -1562,10 +1609,23 @@ class SafeHttpClient:
             rel = raw[len(base.path):]
         else:
             return "The service redirected outside the target's base path, so the extension did not follow it."
+        if len(rel) > MAX_PATH_LENGTH:
+            return "The service redirected to a path longer than the extension sends, so it did not follow it."
+        unsafe_path = (
+            "The service redirected to a path with a dot segment, a backslash or a control character, so the "
+            "extension did not follow it."
+        )
+        if "\\" in rel:
+            return unsafe_path
         try:
             _check_rel_path(rel)
         except KitError:
-            return "The service redirected to a path with a dot segment or a control character, so the extension did not follow it."
+            return unsafe_path
+        pairs = [(k, v) for k, v in next_url.params.multi_items() if k.lower() not in reserved]
+        if len(pairs) > MAX_QUERY_ITEMS:
+            return "The service redirected with more query parameters than the extension sends, so it did not follow it."
+        if any(_CONTROL.search(k) or _CONTROL.search(v) for k, v in pairs):
+            return "The service redirected with a control character in the query, so the extension did not follow it."
         if method == "GET" or (kind == "read" and method == "POST"):
             patterns = target.get_routes if method == "GET" else target.read_post_routes
             if not any(route_matches(p, rel) for p in patterns):
@@ -1579,8 +1639,7 @@ class SafeHttpClient:
             query_kind = "write"
         allowed = _accepted_query(target, method, rel, query_kind)
         if allowed is not None:
-            keys = [k for k, _ in next_url.params.multi_items() if k.lower() not in reserved]
-            if any(k not in allowed for k in keys):
+            if any(k not in allowed for k, _ in pairs):
                 return "The service redirected with a query parameter this route does not accept, so the extension did not follow it."
         return None
 
@@ -1635,7 +1694,8 @@ class SafeHttpClient:
             ):
                 raise RequestRefused(f"{target.name}: the request does not resolve under {base.url}.")
             # Resolve once and pin: every hop stays on this origin, so this is the only resolution.
-            backend = _PinnedBackend()
+            # Every connection and every wait on it ends by the call's one deadline.
+            backend = _PinnedBackend(deadline)
             backend.pin(
                 base.origin.host,
                 base.origin.port,
@@ -1653,6 +1713,8 @@ class SafeHttpClient:
                 while True:
                     if _origin_of(url) != base.origin:
                         raise RequestRefused(f"{target.name}: refusing to send to another host.")
+                    if time.monotonic() >= deadline:
+                        raise UpstreamError(f"{target.name}: no answer within {limit:g} seconds.")
                     headers = {
                         "User-Agent": self._user_agent,
                         "Accept": accept.strip() if accept else "application/json",
@@ -1821,10 +1883,15 @@ class SafeHttpClient:
         error_type: type[KitError] = UpstreamError
         saved: Optional[dict[str, Any]] = None
         try:
-            backend = _PinnedBackend()
+            # One deadline for every hop, connection and read of the file.
+            backend = _PinnedBackend(deadline)
             transport = _pinned_transport(self._ssl_context(), backend)
             with httpx.Client(transport=transport, timeout=httpx.Timeout(limit), follow_redirects=False, trust_env=False) as client:
                 for hop in range(MAX_REDIRECTS + 1):
+                    if time.monotonic() >= deadline:
+                        raise UpstreamError(
+                            f"{target.name}: the download did not finish within {limit:g} seconds. Nothing was saved."
+                        )
                     origin = _origin_of(current)
                     assert origin is not None
                     if not backend.pinned(origin.host, origin.port):
