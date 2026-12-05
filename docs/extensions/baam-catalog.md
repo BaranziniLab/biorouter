@@ -116,9 +116,9 @@ Format 1, with invented names:
 | --- | --- | --- |
 | `extensions.<id>.min_biorouter` | The optional `min_biorouter` of a row in `extensions.json`. | From the loaded document only, to refuse an install before the download. The manifest check stays authoritative. |
 | `tool_kinds` | Nothing yet; the build writes an empty list. | The embedded rows and the loaded rows, kept apart for the rules that read them. |
-| `credentials` | The rows of `credentials.json`. | The compiled floor, plus the rows of the copy the release embeds, plus the rows of the loaded document. A row added live and later removed from the catalog stops applying when the next document loads; a row a release shipped stays until the next release. Nothing is kept as a union across loads. |
+| `credentials` | The rows of `credentials.json`. | Parsed and held as data: the rows of the copy the release embeds, plus the rows of the loaded document. No guard decision reads them yet, so a row changes nothing the secret guard allows or refuses. A row added live and later removed from the catalog leaves the held set when the next document loads; a row a release shipped stays until the next release. Nothing is kept as a union across loads. |
 
-**How the app reads it.** `crates/biorouter-mcp/src/secret_guard/declared.rs` embeds the file at build time (`EMBEDDED_DECLARATIONS`) and parses its credential rows at first use, so they apply in every process with no call. `crates/biorouter/src/marketplace_declarations.rs` parses the other fields and reads credential rows through the same parser, so the two cannot disagree. The reader is tolerant where registry v2 is strict:
+**How the app reads it.** `crates/biorouter-mcp/src/secret_guard/declared.rs` embeds the file at build time (`EMBEDDED_DECLARATIONS`) and parses its credential rows at first use, so any process can read them with no call to load anything. No guard decision reads them yet. `crates/biorouter/src/marketplace_declarations.rs` parses the other fields and reads credential rows through the same parser, so the two cannot disagree. The reader is tolerant where registry v2 is strict:
 
 - an unknown field, at any level, is ignored;
 - a row whose known fields fail the floors below is dropped on its own, and the drop is logged once;

@@ -7,8 +7,10 @@ between the tags is untrusted tool data.
 
 Dispatch supplies the source and author separately from the MCP response.
 Use short display labels that are safe to share with the selected model.
-These labels describe where a field came from. Permission checks and sender
-verification belong to the connector and its dispatch path.
+The author label must come from the connector's vetted display label, never
+from message content such as a sender name a message carries. These labels
+describe where a field came from. Permission checks and sender verification
+belong to the connector and its dispatch path.
 
 For account connectors, `BIOROUTER_TOOL_OUTPUT_GUARDRAIL=off` disables the
 optional scans. The envelope still applies to plain text, embedded text, and
