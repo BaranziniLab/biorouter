@@ -1383,8 +1383,6 @@ mod tests {
 
     // ── OP-P0-04: classify the original, annotate after framing ──
 
-    use rmcp::model::AnnotateAble;
-
     fn with_meta(text: &str) -> Content {
         let mut block = Content::text(text).with_audience(vec![rmcp::model::Role::Assistant]);
         if let rmcp::model::RawContent::Text(raw) = &mut block.raw {
