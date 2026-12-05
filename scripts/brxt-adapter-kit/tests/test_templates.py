@@ -22,6 +22,12 @@ from support import load_source
 import new_adapter
 import vendor_kit
 
+# An invented repository rename for the release rules: sampleagent moved from
+# OLD_REPOSITORY to NEW_REPOSITORY. No real adapter or organisation is named.
+OLD_REPOSITORY = "https://github.com/example-old/sampleagent"
+NEW_REPOSITORY = "https://github.com/example-org/biorouter-sample"
+RENAME = (OLD_REPOSITORY, NEW_REPOSITORY)
+
 
 def fake_lock(root: Path, name: str, version: str, fastmcp: str = "4.2.3") -> None:
     (root / "uv.lock").write_text(
@@ -55,6 +61,9 @@ class Rendered(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="brxt-render-"))
         self.source = load_source(self.fixture)
+        self.render()
+
+    def render(self):
         self.root = self.tmp / self.source["manifest"]["name"]
         spec, files = new_adapter.plan(self.source)
         new_adapter.write(self.root, files, force=False)
@@ -68,12 +77,14 @@ class Rendered(unittest.TestCase):
         for name in [m for m in sys.modules if m.split(".")[0] in {"sampleagent", "oldsearchagent", "retiredagent", "singleagent"}]:
             del sys.modules[name]
 
-    def check(self, previous=None):
-        return self.build.check(self.root, previous)
+    def check(self, previous=None, rename=None):
+        if rename is None:
+            return self.build.check(self.root, previous)
+        return self.build.check(self.root, previous, approved_repository_rename=rename)
 
-    def assertRefused(self, fragment, previous=None):
+    def assertRefused(self, fragment, previous=None, rename=None):
         with self.assertRaises(SystemExit) as caught:
-            self.check(previous)
+            self.check(previous, rename)
         self.assertIn(fragment, str(caught.exception))
 
     def edit(self, relative, old, new):
@@ -193,9 +204,13 @@ class BuildRules(Rendered):
         (self.root / "src" / "sampleagent" / "linked.py").symlink_to(self.root / "src" / "sampleagent" / "cli.py")
         self.assertRefused("symbolic link")
 
-    def make_previous(self, *, skills=("sample-tools",), version="0.1.0", repository=None, name="sampleagent"):
+    def make_previous(
+        self, *, skills=("sample-tools",), version="0.1.0", repository=None, name="sampleagent", omit_version=False,
+    ):
         path = self.tmp / "previous.brxt"
-        manifest = {"name": name, "version": version, "repository": repository or self.manifest["repository"]}
+        manifest = {"name": name, "repository": repository or self.manifest["repository"]}
+        if not omit_version:
+            manifest["version"] = version
         with zipfile.ZipFile(path, "w") as archive:
             archive.writestr("manifest.json", json.dumps(manifest))
             for skill in skills:
@@ -208,9 +223,131 @@ class BuildRules(Rendered):
             self.check(self.make_previous(skills=("sample-tools", "dropped-skill")))
         self.assertIn("skills/dropped-skill/SKILL.md", str(caught.exception))
 
-    def test_identity_strings_never_move(self):
+    def test_unapproved_identity_changes_are_refused(self):
         self.assertRefused("repository changed", self.make_previous(repository="https://github.com/Someone/Else"))
         self.assertRefused("name changed", self.make_previous(name="otheragent"))
+
+    def render_renamed(self, version):
+        """Render sampleagent again at `version`, its manifest naming NEW_REPOSITORY."""
+
+        shutil.rmtree(self.root)
+        self.source["manifest"]["repository"] = NEW_REPOSITORY
+        self.source["version"] = version
+        self.render()
+
+    def test_the_build_script_carries_no_rename_table(self):
+        script = (self.root / "scripts" / "build_brxt.py").read_text(encoding="utf-8")
+        self.assertFalse(hasattr(self.build, "APPROVED_REPOSITORY_RENAMES"))
+        self.assertNotIn("github.com/", script)
+
+    def test_a_repository_rename_without_the_argument_is_refused(self):
+        self.render_renamed("0.2.1")
+
+        self.assertRefused("repository changed", self.make_previous(repository=OLD_REPOSITORY, version="0.2.0"))
+        self.check(self.make_previous(repository=NEW_REPOSITORY, version="0.2.0"))
+
+    def test_a_mismatched_rename_pair_is_refused(self):
+        self.render_renamed("0.2.1")
+        previous = self.make_previous(repository=OLD_REPOSITORY, version="0.2.0")
+
+        for rename in (
+            ("https://github.com/example-old/othersample", NEW_REPOSITORY),
+            (OLD_REPOSITORY, "https://github.com/example-org/biorouter-other"),
+            (NEW_REPOSITORY, OLD_REPOSITORY),
+            (OLD_REPOSITORY + ".git", NEW_REPOSITORY),
+            (OLD_REPOSITORY, NEW_REPOSITORY + "/"),
+        ):
+            with self.subTest(rename=rename):
+                self.assertRefused("does not match", previous, rename)
+
+        self.assertRefused(
+            "does not match",
+            self.make_previous(repository="https://github.com/example-old/othersample", version="0.2.0"),
+            RENAME,
+        )
+        # A release that keeps NEW_REPOSITORY must not carry the pair again.
+        self.assertRefused("does not match", self.make_previous(repository=NEW_REPOSITORY, version="0.2.0"), RENAME)
+        for rename in ((NEW_REPOSITORY, NEW_REPOSITORY), ("", NEW_REPOSITORY), (OLD_REPOSITORY, " ")):
+            with self.subTest(rename=rename):
+                self.assertRefused("two different repository URLs", previous, rename)
+
+        self.edit_manifest(lambda m: m.update(repository=NEW_REPOSITORY + ".git"))
+        self.assertRefused("does not match", self.make_previous(repository=OLD_REPOSITORY, version="0.2.0"), RENAME)
+
+    def test_a_rename_outside_a_patch_release_is_refused(self):
+        for version in ("0.3.0", "1.0.0"):
+            with self.subTest(version=version):
+                self.render_renamed(version)
+                self.assertRefused(
+                    "requires a patch release",
+                    self.make_previous(repository=OLD_REPOSITORY, version="0.2.0"),
+                    RENAME,
+                )
+
+        self.render_renamed("0.2.1")
+        for version in ("0.1.9", "1.2.0", "0.2.0-rc1", "invalid"):
+            with self.subTest(previous=version):
+                self.assertRefused(
+                    "requires a patch release",
+                    self.make_previous(repository=OLD_REPOSITORY, version=version),
+                    RENAME,
+                )
+
+    def test_the_rename_argument_needs_previous(self):
+        self.render_renamed("0.2.1")
+
+        self.assertRefused("needs --previous", None, RENAME)
+        with self.assertRaises(SystemExit) as caught:
+            self.build.main(["--check", "--approved-repository-rename", OLD_REPOSITORY, NEW_REPOSITORY])
+        self.assertIn("needs --previous", str(caught.exception))
+
+    def test_the_approved_rename_passes_in_its_patch_release(self):
+        self.render_renamed("0.2.1")
+        previous = self.make_previous(repository=OLD_REPOSITORY, version="0.2.0")
+
+        manifest, _ = self.check(previous, RENAME)
+        self.assertEqual(manifest["repository"], NEW_REPOSITORY)
+        self.assertEqual(
+            self.build.main(
+                ["--check", "--previous", str(previous), "--approved-repository-rename", OLD_REPOSITORY, NEW_REPOSITORY]
+            ),
+            0,
+        )
+
+        # Every other rule of a release still holds under the argument.
+        self.assertRefused(
+            "name changed", self.make_previous(name="otheragent", repository=OLD_REPOSITORY, version="0.2.0"), RENAME,
+        )
+        self.assertRefused(
+            "does not move forward", self.make_previous(repository=OLD_REPOSITORY, version="0.2.1"), RENAME,
+        )
+        self.assertRefused(
+            "skills/dropped-skill/SKILL.md",
+            self.make_previous(repository=OLD_REPOSITORY, version="0.2.0", skills=("sample-tools", "dropped-skill")),
+            RENAME,
+        )
+
+    def test_an_approved_rename_needs_an_explicit_previous_version_at_zero(self):
+        self.render_renamed("0.0.1")
+
+        self.check(self.make_previous(repository=OLD_REPOSITORY, version="0.0.0"), RENAME)
+        self.assertRefused(
+            "requires a patch release", self.make_previous(repository=OLD_REPOSITORY, omit_version=True), RENAME,
+        )
+        for version in (None, 0, ["0.0.0"]):
+            with self.subTest(version=version):
+                self.assertRefused(
+                    "requires a patch release", self.make_previous(repository=OLD_REPOSITORY, version=version), RENAME,
+                )
+
+    def test_an_approved_rename_cannot_stay_at_or_move_back_to_zero(self):
+        self.render_renamed("0.0.0")
+
+        for version in ("0.0.0", "0.0.1"):
+            with self.subTest(version=version):
+                self.assertRefused(
+                    "does not move forward", self.make_previous(repository=OLD_REPOSITORY, version=version), RENAME,
+                )
 
     def test_version_moves_forward(self):
         self.assertRefused("does not move forward", self.make_previous(version="0.2.0"))
