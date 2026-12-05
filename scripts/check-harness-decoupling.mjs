@@ -569,7 +569,8 @@ export function baselineDocument(hits) {
       'Recorded exceptions to the harness decoupling census (scripts/check-harness-decoupling.mjs): ' +
       'each entry is a source file in the four harness crates, a catalog name by its comparison key ' +
       '(letters and digits, lower case) and how many times it appears there today. This file may only ' +
-      'shrink: a hit it does not hold fails the check, and an entry with more hits than exist fails too. ' +
+      'shrink: a hit it does not hold fails the check, and an entry that records more hits than exist ' +
+      '(a stale entry) fails too. ' +
       'Regenerate with --write-baseline and explain any growth in review.',
     hits: countHits(hits),
   };
