@@ -1107,6 +1107,7 @@ mod tests {
     /// `tool_execution.rs` are defence in depth: removing one changes no
     /// outcome, and the census below is what keeps them in place.
     #[test]
+    #[allow(clippy::string_slice)] // every index comes from `find`: a char boundary
     fn each_install_guard_in_the_tool_loop_is_implied_by_the_skip() {
         use super::super::install_retry_approval::{fixture_call, InstallRetryCall};
         use crate::tool_inspection::{
@@ -1142,12 +1143,12 @@ mod tests {
         for name in NON_DELEGABLE_APPROVAL_INSPECTORS {
             asks.push(on(
                 "request-a",
-                *name,
+                name,
                 InspectionAction::RequireApproval(None),
             ));
             asks.push(on(
                 "request-a",
-                *name,
+                name,
                 InspectionAction::RequireApproval(Some(format!("{name} asks"))),
             ));
         }
@@ -1227,6 +1228,7 @@ mod tests {
     /// and the extension honours a grant only inside the dispatch the skip
     /// admitted.
     #[test]
+    #[allow(clippy::string_slice)] // every index comes from `find`: a char boundary
     fn the_tool_loop_skips_an_install_card_only_through_its_guards() {
         // Whitespace never decides a match, so rustfmt cannot break the census.
         fn flat(text: &str) -> String {
