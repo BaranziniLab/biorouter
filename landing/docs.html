@@ -113,7 +113,7 @@
   <main class="docs-main" id="docs-main">
 <div class="doc-page" id="doc-getstarted">
 <h1>Getting started</h1>
-<p class="doc-lede">Install the app, connect a model and start a chat. These docs describe <code style="white-space: nowrap">biorouter v1.94.8</code> on Windows, macOS and Linux.</p>
+<p class="doc-lede">Install the app, connect a model and start a chat. These docs describe <code style="white-space: nowrap">biorouter v1.94.9</code> on Windows, macOS and Linux.</p>
 
 <h2 id="getstarted-install">Install</h2>
 <p>Download the file for your computer from the <a href="download.html">Download page</a> or from <a href="https://github.com/BaranziniLab/biorouter/releases">GitHub Releases</a>.</p>
@@ -864,7 +864,7 @@ biorouter serve url --port 9000</code></pre>
 <p>Choose a provider's row, then <strong>Configure</strong>, and enter its credentials. Biorouter checks a new key with the provider before it saves it. If the provider rejects the key, nothing is saved and the key you had stays in place. If the provider cannot be reached or does not answer in time, the key is saved anyway. A few providers, such as xAI and Snowflake, have no way to be asked, and their key is saved without a check. In a terminal, <code>biorouter configure</code> lists the same providers as one list: Llama Server and Ollama first, then UCSF's two, then the rest by name. <a href="#vaulting">Security</a> explains where credentials are kept.</p>
 <p>The first time the app opens, it shows these tabs under <strong>Choose a provider</strong>. To look around before you set one up, choose <strong>Explore Biorouter first</strong>. Until you choose a model, the composer reads <strong>No model selected</strong> and cannot send, and <strong>Choose a model</strong> beside it opens the providers.</p>
 <p>A chat becomes private once a turn runs on a private model. <a href="#privacy">Private and public</a> explains what that changes.</p>
-<div class="note"><p>The model picker reads each provider's live list of models, so it is the place to see what you can use today. The defaults below are what Biorouter picks when you configure a provider without naming a model. The newest release is v1.94.8; where a local, UCSF or agent default changed after v1.92.1, the page names both. The API providers table gives only the newest defaults. An existing setup keeps its saved main model.</p></div>
+<div class="note"><p>The model picker reads each provider's live list of models, so it is the place to see what you can use today. The defaults below are what Biorouter picks when you configure a provider without naming a model. The newest release is v1.94.9; where a local, UCSF or agent default changed after v1.92.1, the page names both. The API providers table gives only the newest defaults. An existing setup keeps its saved main model.</p></div>
 <p>The app shows each model by one readable name, such as Claude Haiku 5.5 or GPT-5.6 Sol, in the composer, Settings and the usage tables, and keeps the exact id in the model's tooltip and under its name in lists. A name you set in <code>BIOROUTER_PREDEFINED_MODELS</code> is shown instead, and where two models would read the same, the provider and then the id follow. The ids in this page's tables are what the CLI, workflows and config files use; they do not change.</p>
 
 <h2 id="providers-local">Local</h2>
@@ -1364,7 +1364,7 @@ biorouter run --provider versa_azure -t "Summarize ./notes.md"</code></pre>
 <p>Before it starts an extension through <code>npx</code> or <code>uvx</code>, Biorouter looks the package up in the OSV database of known malicious packages and refuses to start one that is listed.</p>
 
 <h2 id="extensions-built-in">Built-in extensions</h2>
-<p>These ship with Biorouter, so there is nothing to install. Defaults are those of biorouter v1.94.8. <a href="#extensions-switches">Turn extensions on and off</a> says where each one is switched.</p>
+<p>These ship with Biorouter, so there is nothing to install. Defaults are those of biorouter v1.94.9. <a href="#extensions-switches">Turn extensions on and off</a> says where each one is switched.</p>
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Extension</th><th>Default</th><th>What it does</th></tr></thead>
   <tbody>

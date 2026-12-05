@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkSeo } from './check-seo.mjs';
+import { checkSeo, SITE_VERIFICATION_FILES } from './check-seo.mjs';
 import { applyBlock, BEGIN, END, renderSitemap } from './build-seo.mjs';
 import { OG_IMAGE, PAGES } from './seo-pages.mjs';
 
@@ -42,7 +42,7 @@ function fixture() {
     copy(page.file);
     copy(page.source);
   }
-  for (const rel of ['robots.txt', 'llms.txt', 'registry.json', 'icon.png', 'assets/og/biorouter-card.png']) copy(rel);
+  for (const rel of ['robots.txt', 'llms.txt', 'registry.json', 'credits.json', 'icon.png', 'assets/og/biorouter-card.png']) copy(rel);
   // The copy gets every block written, so the baseline below is clean even
   // while a page in the real tree is waiting for build-seo.mjs.
   for (const page of PAGES) {
@@ -51,6 +51,8 @@ function fixture() {
       if (existsSync(path)) writeFileSync(path, applyBlock(readFileSync(path, 'utf8'), page));
     }
   }
+  // Search engine verification files are not pages; copy them as they are.
+  for (const rel of SITE_VERIFICATION_FILES.keys()) copy(rel);
   const path = (rel) => resolve(root, rel);
   return {
     root,
@@ -109,6 +111,14 @@ const mutants = [
   // ── The manifest and the folder ─────────────────────────────────────────────
   { name: 'a page that is not in the manifest', mutate: (fx) => fx.write('extra.html', '<!doctype html>\n<html>\n<head>\n</head>\n</html>\n'), expect: 'extra.html: is not in landing/scripts/seo-pages.mjs' },
   { name: 'a manifest page that is missing', mutate: (fx) => fx.remove('about.html'), expect: 'about.html: is in seo-pages.mjs but the page does not exist' },
+  // The verification exemption names one file exactly: a look-alike is still an unlisted page.
+  { name: 'a look-alike of the verification file', mutate: (fx) => fx.write('google0123456789abcdef.html', 'google-site-verification: google0123456789abcdef.html'), expect: 'google0123456789abcdef.html: is not in landing/scripts/seo-pages.mjs' },
+  { name: 'the verification file removed', mutate: (fx) => fx.remove('google4be095823cb5a1f9.html'), expect: 'google4be095823cb5a1f9.html: is a site verification file and is missing (the verification lapses without it)' },
+  {
+    name: 'the verification file edited',
+    mutate: (fx) => fx.write('google4be095823cb5a1f9.html', '<!doctype html>\n<html><head><title>Biorouter</title></head></html>\n'),
+    expect: 'google4be095823cb5a1f9.html: is a site verification file and no longer holds exactly "google-site-verification: google4be095823cb5a1f9.html"',
+  },
 
   // ── The generated block ─────────────────────────────────────────────────────
   { name: 'a block edited by hand', mutate: (fx) => fx.edit('about.html', (h) => replaceOnce(h, `<title>${ABOUT.title}</title>`, '<title>About · Biorouter</title>')), expect: 'about.html: its SEO block or head is stale' },
