@@ -401,6 +401,19 @@ pub struct McpMeta {
     pub browser_permit: Option<crate::security::browser_use::BrowserPermit>,
 }
 
+/// The `_meta` key every tools/call carries, naming the running Biorouter's version, so a server
+/// can tell which host it serves. The value is [`host_version`], a plain version string.
+pub const HOST_VERSION_META_KEY: &str = "biorouter-host-version";
+
+/// The version Biorouter reports to an MCP server: as `clientInfo.version` in `initialize`, and
+/// under [`HOST_VERSION_META_KEY`] in every tools/call's `_meta`. One function, so the two never
+/// disagree. `BIOROUTER_MCP_CLIENT_VERSION` overrides it for the replay tests, which keeps a
+/// recorded session independent of the version being built.
+pub fn host_version() -> String {
+    std::env::var("BIOROUTER_MCP_CLIENT_VERSION")
+        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned())
+}
+
 impl McpMeta {
     pub fn new(session_id: impl Into<String>, capability: CallCapability) -> Self {
         Self {
@@ -453,6 +466,15 @@ impl McpMeta {
 
     pub(crate) fn inject_into_extensions(&self, extensions: Extensions) -> Extensions {
         let mut extensions = inject_session_id_into_extensions(extensions, &self.session_id);
+        // On every call, to every server, in the SAME `_meta` object the session id rides in.
+        // It sets this one key and touches no other, so a key the caller set survives; a host
+        // version already present is replaced, so a stale one never reaches the server.
+        let mut meta = extensions.get::<Meta>().cloned().unwrap_or_default();
+        meta.0.insert(
+            HOST_VERSION_META_KEY.to_string(),
+            serde_json::Value::String(host_version()),
+        );
+        extensions.insert(meta);
         if self.post_edit_diagnostics {
             let mut meta = extensions.get::<Meta>().cloned().unwrap_or_default();
             meta.0.insert(
@@ -1014,8 +1036,7 @@ impl ClientHandler for BioRouterClient {
                 .build(),
             client_info: Implementation {
                 name: "biorouter".to_string(),
-                version: std::env::var("BIOROUTER_MCP_CLIENT_VERSION")
-                    .unwrap_or(env!("CARGO_PKG_VERSION").to_owned()),
+                version: host_version(),
                 icons: None,
                 title: None,
                 website_url: None,
