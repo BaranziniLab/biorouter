@@ -22,6 +22,8 @@
 
 biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
+mod executable_support;
+
 use biorouter::conversation::message::{Message, MessageContent};
 use biorouter::providers::base::Provider;
 use biorouter::providers::coding_agent::mirror::{self, Execution};
@@ -125,39 +127,6 @@ fn api_provider_turn(tool: &str, failed: bool) -> Vec<Message> {
     ]
 }
 
-/// Write `contents` to `path` with mode 0755 from a child `/bin/sh`, so this test
-/// process never holds the file open for writing. Only the write has to happen
-/// in the child: a sibling test that forks while this process holds a write
-/// descriptor gives its child a copy until that child execs, and an `exec` of the
-/// file meanwhile fails with `ETXTBSY` on Linux.
-#[cfg(unix)]
-fn write_executable(path: &std::path::Path, contents: &str) {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut writer = Command::new("/bin/sh")
-        .args(["-c", r#"cat > "$1" && chmod 755 "$1""#, "sh"])
-        .arg(path)
-        .env("PATH", "/usr/bin:/bin")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start /bin/sh to write the fake CLI");
-    let written = writer
-        .stdin
-        .take()
-        .expect("sh's standard input is piped")
-        .write_all(contents.as_bytes());
-    let output = writer.wait_with_output().expect("wait for /bin/sh");
-    assert!(
-        output.status.success() && written.is_ok(),
-        "/bin/sh could not write {} ({}; feeding its input: {written:?}):\n{}",
-        path.display(),
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 /// The equivalent turn as the **coding-agent** path really produces it: a fake
 /// `claude` replays a recorded fixture cell through the actual provider.
 ///
@@ -178,9 +147,10 @@ async fn mirrored_turn_from_fixture(cell: &str) -> Vec<Message> {
     // hands its child a copy. macOS allows it, so this fails only on Linux CI.
     let dir = tempfile::tempdir().expect("temp dir");
     let script = dir.path().join("fake-claude");
-    write_executable(
+    executable_support::write_executable(
         &script,
-        &format!("#!/bin/sh\ncat {}\ncat > /dev/null\n", fixture.display()),
+        format!("#!/bin/sh\ncat {}\ncat > /dev/null\n", fixture.display()),
+        0o755,
     );
 
     let provider = biorouter::providers::claude_code::ClaudeCodeProvider::for_tests(

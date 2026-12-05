@@ -2,9 +2,10 @@
 
 biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
+mod executable_support;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -32,7 +33,9 @@ fn sandbox() -> &'static Path {
         let uv = bin.join("uv");
         // Model uv's absolute interpreter paths and a sync that fails after
         // changing its environment, without resolving any real dependencies.
-        std::fs::write(
+        // Written by a child process: the install code runs it while sibling
+        // tests spawn processes (`executable_support`).
+        executable_support::write_executable(
             &uv,
             r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -58,9 +61,8 @@ if [ -f fail-sync ]; then
   exit 19
 fi
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
         let mut paths = vec![bin];
         paths.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),

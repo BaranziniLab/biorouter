@@ -373,6 +373,86 @@ fn utf8(path: &std::path::Path) -> String {
     path.to_str().expect("a UTF-8 temp path").to_owned()
 }
 
+/// Write `contents` to `path` and give it permission bits `mode`, from a child
+/// `/bin/sh`, for a test (or the daemon it drives) that then runs the file. An
+/// existing file is truncated and rewritten in place.
+///
+/// ⚠ Linux refuses to `exec` a file that any process holds open for writing
+/// (`ETXTBSY`, "Text file busy", os error 26). A file this process writes with
+/// `std::fs::write` is open here while the write runs, and close-on-exec acts
+/// only at exec: a test on another thread that forks or `posix_spawn`s in that
+/// moment hands its child a copy of the write descriptor that lives until the
+/// child's own exec, and running the file in that window fails. macOS allows
+/// the exec, so the race shows only on Linux CI, at random (measured on Linux
+/// 6.12: 690 to 732 of 12,000 runs failed with the write in process, none of
+/// 12,000 with a child writing). A file a child shell writes is never open in
+/// this process, so no fork here can carry its descriptor. A fake written in a
+/// `#[ctor]` (no other thread exists yet) or as the first step of a test in a
+/// process of its own goes through here too, so that moving the write later
+/// cannot bring the race back.
+///
+/// It returns the failure rather than panicking, because most callers are a
+/// fixture `#[ctor]` that reports a failed setup itself and aborts. When the
+/// file cannot be opened or written, the shell still reads its input to the end
+/// before it fails, so this process never writes into a closed pipe: in a
+/// `#[ctor]`, which runs before the Rust runtime ignores SIGPIPE, that would
+/// end the process with no message.
+///
+/// `test` in the gate is redundant for the compiler (this module is declared
+/// only under `#[cfg(test)]`), but the console-window census reads this file on
+/// its own and would otherwise count the spawn below as a shipped one.
+#[cfg(all(test, unix))]
+#[allow(dead_code)] // `#[path]`-included by integration binaries that run no fake program
+pub(crate) fn write_executable(
+    path: &std::path::Path,
+    contents: impl AsRef<[u8]>,
+    mode: u32,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"if cat > "$1"; then chmod "$2" "$1"; else cat > /dev/null; exit 1; fi"#,
+            "sh",
+        ])
+        .arg(path)
+        .arg(format!("{mode:o}"))
+        // The system's own `cat` and `chmod`, never a stand-in a test put on `PATH`.
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            std::io::Error::other(format!(
+                "could not start /bin/sh to write {}: {error}",
+                path.display()
+            ))
+        })?;
+    // The standard input is dropped at the end of this statement, which is the
+    // end of file `cat` waits for.
+    let written = writer
+        .stdin
+        .take()
+        .expect("sh's standard input is piped")
+        .write_all(contents.as_ref());
+    let output = writer.wait_with_output().map_err(|error| {
+        std::io::Error::other(format!(
+            "could not wait for /bin/sh writing {}: {error}",
+            path.display()
+        ))
+    })?;
+    if output.status.success() && written.is_ok() {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "/bin/sh could not write {} with mode {mode:o} ({}; sending the contents: {written:?}): {}",
+        path.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
 #[ctor::dtor]
 fn remove_the_sandbox() {
     if OWNED.load(Ordering::SeqCst) {
@@ -539,5 +619,54 @@ mod tests {
              be the ambient root when it ran.)",
             pinned.display()
         );
+    }
+
+    /// [`super::write_executable`] writes exactly the bytes it is given, at a
+    /// path with a space in it, sets the mode asked for, and a rewrite replaces
+    /// the whole file and its mode.
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_writes_a_program_that_runs_with_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("a fake program");
+        let script = "#!/bin/sh\nprintf 'ran %s' \"$1\"\n";
+        super::write_executable(&program, script, 0o700).unwrap();
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), script);
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(&program), 0o700);
+        let output = std::process::Command::new(&program)
+            .arg("once")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"ran once");
+
+        super::write_executable(&program, "#!/bin/sh\nexit 3\n", 0o755).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&program).unwrap(),
+            "#!/bin/sh\nexit 3\n"
+        );
+        assert_eq!(mode(&program), 0o755);
+        let status = std::process::Command::new(&program).status().unwrap();
+        assert_eq!(status.code(), Some(3));
+    }
+
+    /// A file that cannot be written is an error naming the path, never a
+    /// silent success that leaves a later spawn to trip over a missing program.
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_reports_a_file_it_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("missing folder/program");
+        let error = super::write_executable(&program, "#!/bin/sh\n", 0o700)
+            .expect_err("a folder that does not exist cannot hold the program");
+        let message = error.to_string();
+        assert!(
+            message.contains("could not write") && message.contains("missing folder/program"),
+            "{message}"
+        );
+        assert!(!program.exists());
     }
 }

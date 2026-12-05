@@ -2145,11 +2145,10 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_sidecar_binary(root: &std::path::Path) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-
         let binary = root.join("llama-server");
-        std::fs::write(&binary, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Written by a child process: Linux refuses to run a file this process
+        // still holds open for writing (`test_sandbox::write_executable`).
+        crate::test_sandbox::write_executable(&binary, "#!/bin/sh\nexec /bin/sleep 30\n", 0o700);
         binary
     }
 

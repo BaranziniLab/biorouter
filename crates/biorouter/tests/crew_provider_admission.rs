@@ -26,6 +26,8 @@
 
 biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
+mod executable_support;
+
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,9 +131,10 @@ exec env {FAKE_BROKER}='{log}' '{exe}'
         exe = exe.display(),
     );
     let ssh = bin.join("ssh");
-    std::fs::write(&ssh, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Written by a child process, though no other thread exists yet, so that a
+    // later move of this write cannot bring back the ETXTBSY race
+    // (`executable_support`).
+    executable_support::write_executable(&ssh, script, 0o700);
     let path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{}:{path}", bin.display()));
     let _ = SANDBOX.set(root);
