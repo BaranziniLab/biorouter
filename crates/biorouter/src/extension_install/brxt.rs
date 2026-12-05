@@ -15,7 +15,7 @@ use anyhow::{anyhow, bail, ensure, Result};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use super::archive::CheckedArchive;
+use super::archive::{CheckedArchive, MAX_ARCHIVE_BYTES};
 use super::pinning::BundleLock;
 use crate::conversation::message::SecretKeyRequest;
 
@@ -122,6 +122,101 @@ pub struct BundledSkill {
     pub description: String,
 }
 
+/// A `.brxt` file read once: the SHA-256 of every byte, and those same bytes
+/// for [`BrxtBundle`] to check and extract.
+///
+/// ⚠ An install that reports or pins an archive by its digest opens THESE
+/// bytes, never the path again. Hashing the path and then opening it read the
+/// file twice, so a file replaced between the reads installed bytes nobody
+/// approved under the digest of bytes somebody did.
+pub struct BrxtFile {
+    /// `None` when the file is larger than `bound`: the digest still names it,
+    /// and [`Self::open`] refuses it.
+    bytes: Option<Vec<u8>>,
+    sha256: String,
+    /// The most bytes a bundle may have: [`MAX_ARCHIVE_BYTES`], the bound
+    /// [`CheckedArchive::read`] holds a path to, outside a test.
+    bound: u64,
+}
+
+impl BrxtFile {
+    /// Read `path` in one pass, hashing every byte and keeping them while they
+    /// fit the bundle bound.
+    pub fn read(path: &Path) -> Result<Self> {
+        Self::read_within(path, MAX_ARCHIVE_BYTES)
+    }
+
+    /// [`Self::read`] against `bound`, so a test can reach the bound with a
+    /// small file. A file of exactly `bound` bytes fits, as it does for
+    /// [`CheckedArchive::read`].
+    fn read_within(path: &Path, bound: u64) -> Result<Self> {
+        if !path.exists() {
+            bail!("File not found: {}", path.display());
+        }
+        let (sha256, bytes) = read_and_hash(path, Some(bound))?;
+        Ok(Self {
+            bytes,
+            sha256,
+            bound,
+        })
+    }
+
+    /// The lowercase hex SHA-256 of the file as it was read.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// Check the bytes that were hashed as a bundle, without reading the file
+    /// again. These are the checks [`BrxtBundle::open`] runs on a path: both
+    /// hand their archive to `BrxtBundle::from_archive`, the one place a
+    /// bundle's checks run.
+    pub fn open(self) -> Result<BrxtBundle> {
+        let Some(bytes) = self.bytes else {
+            bail!("The bundle is larger than {} bytes", self.bound);
+        };
+        BrxtBundle::from_archive(CheckedArchive::from_bytes(&bytes, MAX_ARCHIVE_BYTES)?)
+    }
+}
+
+/// The lowercase hex SHA-256 of the file at `path`, read in pieces and kept
+/// nowhere.
+pub fn file_sha256(path: &Path) -> Result<String> {
+    Ok(read_and_hash(path, None)?.0)
+}
+
+/// One pass over `path`: its SHA-256 and, with `keep_within`, its bytes while
+/// there are no more than that many.
+fn read_and_hash(path: &Path, keep_within: Option<u64>) -> Result<(String, Option<Vec<u8>>)> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut bytes = keep_within.map(|_| Vec::new());
+    let bound = keep_within.unwrap_or(0);
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let chunk = &buffer[..read];
+        hasher.update(chunk);
+        if bytes
+            .as_ref()
+            .is_some_and(|kept| (kept.len() + read) as u64 > bound)
+        {
+            bytes = None;
+        }
+        if let Some(kept) = bytes.as_mut() {
+            kept.extend_from_slice(chunk);
+        }
+    }
+    Ok((format!("{:x}", hasher.finalize()), bytes))
+}
+
 impl BrxtBundle {
     /// Whether this bundle ships its own `uv.lock` (OP-P0-11), read off the
     /// archive [`Self::extract_to`] writes.
@@ -129,18 +224,28 @@ impl BrxtBundle {
         BundleLock::of(&self.archive)
     }
 
-    /// Open and validate `path`, returning a friendly message if it is not a
-    /// bundle. The four structural checks and the required-field list mirror the
-    /// desktop validator exactly — a bundle the GUI accepts and the CLI refuses
-    /// (or the reverse) is a bug report nobody can reproduce.
+    /// Read `path` once and validate it, returning a friendly message if it is
+    /// not a bundle. The checks are `from_archive`'s, the same ones an
+    /// install runs on the bytes it hashed ([`BrxtFile::open`]); this adds
+    /// none of its own. Their four structural checks and the required-field
+    /// list mirror the desktop validator exactly: a bundle the GUI accepts and
+    /// the CLI refuses (or the reverse) is a bug report nobody can reproduce.
     pub fn open(path: &Path) -> Result<Self> {
         if !path.exists() {
             bail!("File not found: {}", path.display());
         }
-        // The one read of the file. Every check below and the extraction use
-        // this map (`archive` module docs), and the entry rule has already
-        // refused the whole bundle if any name is not one plain path.
-        let archive = CheckedArchive::read(path)?;
+        // The one read of the file. `from_archive`'s checks and the
+        // extraction use this map (`archive` module docs), and the entry rule
+        // has already refused the whole bundle if any name is not one plain
+        // path.
+        Self::from_archive(CheckedArchive::read(path)?)
+    }
+
+    /// The one place a bundle's checks run, over an archive already read.
+    /// [`Self::open`] reads a path into it and [`BrxtFile::open`] the bytes it
+    /// hashed; neither checks anything of its own, so a check added here holds
+    /// for both.
+    fn from_archive(archive: CheckedArchive) -> Result<Self> {
         let names: Vec<&str> = archive
             .entries()
             .iter()
@@ -199,10 +304,11 @@ impl BrxtBundle {
         &self.skills
     }
 
-    /// Extract every entry under `dest` from the map [`Self::open`] checked,
-    /// refusing any entry whose path would leave it, and refusing the install
-    /// when a file on disk is not the entry that was checked
-    /// ([`CheckedArchive::extract_to`]).
+    /// Extract every entry under `dest` from the map the bundle's checks ran
+    /// over (`from_archive`, reached through [`Self::open`] or
+    /// [`BrxtFile::open`]), refusing any entry whose path would leave it, and
+    /// refusing the install when a file on disk is not the entry that was
+    /// checked ([`CheckedArchive::extract_to`]).
     pub fn extract_to(&self, dest: &Path) -> Result<()> {
         self.archive.extract_to(dest)
     }
@@ -505,6 +611,151 @@ mod tests {
         }
         zip.finish().unwrap();
         path
+    }
+
+    /// The four required entries, with `manifest` as `manifest.json`.
+    fn bundle_with_manifest(dir: &Path, manifest: &[u8]) -> PathBuf {
+        use std::io::Write as _;
+        let path = dir.join("manifest-fixture.brxt");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        let options = zip::write::FileOptions::default();
+        for (entry, body) in [
+            ("manifest.json", manifest),
+            ("README.md", b"# Fixture\n".as_slice()),
+            (
+                "pyproject.toml",
+                b"[project]\nname = \"fixture\"\n".as_slice(),
+            ),
+            ("src/main.py", b"pass\n".as_slice()),
+        ] {
+            zip.start_file(entry, options).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    /// The CLI opens a bundle by path ([`BrxtBundle::open`]) and an install
+    /// opens the bytes it hashed ([`BrxtFile::open`]). Both are wrappers over
+    /// [`BrxtBundle::from_archive`], the one place a bundle's checks run, so
+    /// they accept and refuse the same manifests with the same words. A check
+    /// added to one wrapper alone fails here.
+    #[test]
+    fn opening_by_path_and_by_hashed_bytes_run_the_same_manifest_checks() {
+        let manifest = |name: &str, entry_point: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "name": name,
+                "display_name": "Fixture",
+                "description": "a fixture bundle",
+                "version": "0.0.1",
+                "entry_point": entry_point,
+                "repository": "https://example.test/fixture",
+                "env_vars": [],
+            }))
+            .unwrap()
+        };
+        let cases = [
+            manifest("fixture", "main.py"),
+            b"not a manifest".to_vec(),
+            br#"{"name":"fixture"}"#.to_vec(),
+            manifest(" ", "main.py"),
+            manifest("a/b", "main.py"),
+            manifest("..", "main.py"),
+            manifest("fixture", " "),
+        ];
+        let (mut accepted, mut refused) = (0, 0);
+        for case in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = bundle_with_manifest(dir.path(), &case);
+            let by_path = BrxtBundle::open(&path)
+                .map(|bundle| bundle.manifest().name.clone())
+                .map_err(|error| error.to_string());
+            let by_bytes = BrxtFile::read(&path)
+                .and_then(BrxtFile::open)
+                .map(|bundle| bundle.manifest().name.clone())
+                .map_err(|error| error.to_string());
+            assert_eq!(by_path, by_bytes, "{}", String::from_utf8_lossy(&case));
+            match by_path {
+                Ok(_) => accepted += 1,
+                Err(_) => refused += 1,
+            }
+        }
+        assert_eq!((accepted, refused), (1, 6));
+    }
+
+    /// A [`BrxtFile`] opens the bytes it hashed: replacing the file after the
+    /// read changes neither its digest nor the bundle it opens.
+    #[test]
+    fn a_brxt_file_opens_the_bytes_it_hashed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = bundle_declaring(dir.path(), "first");
+        let digest = file_sha256(&path).unwrap();
+        let file = BrxtFile::read(&path).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        fs::copy(bundle_declaring(other.path(), "second"), &path).unwrap();
+        assert_ne!(file_sha256(&path).unwrap(), digest);
+        assert_eq!(file.sha256(), digest);
+        assert_eq!(file.open().unwrap().manifest().name, "first");
+    }
+
+    /// A [`BrxtFile`] opens a bundle of exactly its bound, as
+    /// [`CheckedArchive::read`] accepts one, and refuses a bundle one byte
+    /// over it. The digest names the whole file either way.
+    #[test]
+    fn a_brxt_file_opens_up_to_its_bound_and_refuses_past_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = bundle_declaring(dir.path(), "bounded");
+        let size = fs::metadata(&path).unwrap().len();
+        let digest = file_sha256(&path).unwrap();
+        assert_eq!(BrxtFile::read(&path).unwrap().bound, MAX_ARCHIVE_BYTES);
+
+        // A bound one byte over the file's size, and exactly its size.
+        for bound in [size + 1, size] {
+            let file = BrxtFile::read_within(&path, bound).unwrap();
+            assert_eq!(file.sha256(), digest, "bound {bound}");
+            assert_eq!(file.open().unwrap().manifest().name, "bounded");
+        }
+
+        // A file one byte over its bound.
+        let file = BrxtFile::read_within(&path, size - 1).unwrap();
+        assert_eq!(file.sha256(), digest);
+        let Err(refusal) = file.open() else {
+            panic!("a bundle larger than its bound must be refused");
+        };
+        assert_eq!(
+            refusal.to_string(),
+            format!("The bundle is larger than {} bytes", size - 1)
+        );
+    }
+
+    /// One pass over a file several reads long: the digest covers every
+    /// byte whatever the bound, and the bytes are kept whole while there are
+    /// no more than the bound and dropped past it, wherever in the file the
+    /// bound falls.
+    #[test]
+    fn read_and_hash_keeps_a_whole_file_only_within_its_bound() {
+        use sha2::Digest as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("several-reads.bin");
+        let contents: Vec<u8> = (0..(3 * 64 * 1024 + 17_u32))
+            .map(|index| (index.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        fs::write(&path, &contents).unwrap();
+        let size = contents.len() as u64;
+        let digest = format!("{:x}", sha2::Sha256::digest(&contents));
+        assert_eq!(file_sha256(&path).unwrap(), digest);
+
+        for bound in [size + 1, size, size - 1, 100_000, 64 * 1024, 1] {
+            let (sha256, kept) = read_and_hash(&path, Some(bound)).unwrap();
+            assert_eq!(sha256, digest, "bound {bound}");
+            if size <= bound {
+                assert_eq!(kept.as_deref(), Some(contents.as_slice()), "bound {bound}");
+            } else {
+                assert_eq!(kept, None, "bound {bound}");
+            }
+        }
+        assert_eq!(read_and_hash(&path, None).unwrap(), (digest, None));
     }
 
     const EVIL_MANIFEST: &[u8] =

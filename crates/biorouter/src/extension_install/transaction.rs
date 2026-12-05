@@ -47,7 +47,7 @@ use crate::pending_user_action::UserActionOutcome;
 
 use super::brxt::{
     extensions_root, run_uv_sync, secret_already_stored, uv_available, uv_missing_message,
-    BrxtBundle, BrxtEnvVar, BrxtManifest, BundledSkill,
+    BrxtBundle, BrxtEnvVar, BrxtFile, BrxtManifest, BundledSkill,
 };
 use super::claim::{self, ClaimSource, InstallClaim};
 use super::credentials::{request_credentials, CredentialSpec, DEFAULT_CREDENTIAL_TTL};
@@ -153,6 +153,10 @@ pub struct InstallReport {
     /// install half-failed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub operator_pinned_off: bool,
+    /// Hex SHA-256 of the archive this run read, once it had one: absent when
+    /// the run stopped before a download finished. A chat pins a retry to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive_sha256: Option<String>,
     /// The bundle shipped no `uv.lock`, so its Python packages were resolved
     /// during install from its `pyproject.toml` ranges rather than pinned by its
     /// author (OP-P0-11, [`UNPINNED_NOTICE`]). Absent when the lock was shipped.
@@ -178,10 +182,25 @@ impl InstallReport {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            archive_sha256: None,
             dependencies_unpinned: false,
             registry_notice: None,
         }
     }
+}
+
+/// What a pinned run asks when the archive it read is not the pinned one,
+/// given the SHA-256 it read ([`ExtensionInstallTransaction::on_other_archive`]).
+/// `Ok` installs those bytes as any install does; an error stops the run with
+/// its message, before anything is locked or written. `Sync` because a run
+/// holds its transaction across awaits that must stay `Send`.
+pub type OtherArchive = Box<
+    dyn FnOnce(String) -> futures::future::BoxFuture<'static, anyhow::Result<()>> + Send + Sync,
+>;
+
+/// The lowercase hex SHA-256 of the file at `path`, read in pieces.
+pub fn archive_sha256(path: &Path) -> anyhow::Result<String> {
+    super::brxt::file_sha256(path)
 }
 
 /// One install, from a source to a registered (and possibly attached) extension.
@@ -228,6 +247,12 @@ pub struct ExtensionInstallTransaction {
     /// refused before anything is written. See
     /// [`ExtensionInstallTransaction::expect_extension`].
     expected_extension: Option<String>,
+    /// The archive a chat pinned this run to, and what to ask when it reads
+    /// other bytes ([`Self::on_other_archive`]). Asked before anything is
+    /// locked or written.
+    pinned_archive: Option<(String, OtherArchive)>,
+    /// The SHA-256 of the archive this run read, once it read one.
+    archive_sha256: Option<String>,
     /// What the receipt records about the marketplace row, read from the
     /// registry before anything is downloaded. Default for a local file.
     recorded: RecordedFacts,
@@ -238,6 +263,10 @@ pub struct ExtensionInstallTransaction {
     /// path of its last good copy ([`Self::read_registry_from`]).
     #[cfg(test)]
     registry_for_test: Option<(Box<dyn crate::marketplace::RegistryFetcher + Send>, PathBuf)>,
+    /// A registry a test already parsed, read in place of loading one
+    /// ([`Self::read_catalog_for_test`]).
+    #[cfg(test)]
+    catalog_for_test: Option<std::sync::Arc<crate::marketplace::MarketplaceCatalog>>,
     /// A load failure a test hands the install in place of any registry
     /// ([`Self::fail_registry_load_with`]).
     #[cfg(test)]
@@ -464,10 +493,14 @@ impl ExtensionInstallTransaction {
             manager: None,
             attach_guard: None,
             expected_extension: None,
+            pinned_archive: None,
+            archive_sha256: None,
             recorded: RecordedFacts::default(),
             registry_notice: None,
             #[cfg(test)]
             registry_for_test: None,
+            #[cfg(test)]
+            catalog_for_test: None,
             #[cfg(test)]
             registry_load_error_for_test: None,
             #[cfg(test)]
@@ -485,6 +518,18 @@ impl ExtensionInstallTransaction {
         cache: PathBuf,
     ) -> Self {
         self.registry_for_test = Some((Box::new(fetcher), cache));
+        self
+    }
+
+    /// Read the marketplace row from `catalog`, a registry the test already
+    /// parsed (the one a handler test pins for its caller), instead of from
+    /// the network.
+    #[cfg(test)]
+    pub(crate) fn read_catalog_for_test(
+        mut self,
+        catalog: std::sync::Arc<crate::marketplace::MarketplaceCatalog>,
+    ) -> Self {
+        self.catalog_for_test = Some(catalog);
         self
     }
 
@@ -560,6 +605,15 @@ impl ExtensionInstallTransaction {
         self.expected_extension.as_deref()
     }
 
+    /// Pin this run to the archive whose SHA-256 is `sha256`, the bytes an
+    /// earlier attempt in a chat read. Other bytes are not refused: the run
+    /// asks `ask`, with the SHA-256 it read, before anything is locked or
+    /// written, and goes on with those bytes only when `ask` lets it.
+    pub fn on_other_archive(mut self, sha256: impl Into<String>, ask: OtherArchive) -> Self {
+        self.pinned_archive = Some((sha256.into(), ask));
+        self
+    }
+
     pub fn install_id(&self) -> &str {
         &self.install_id
     }
@@ -574,6 +628,14 @@ impl ExtensionInstallTransaction {
         mut policy: CredentialPolicy,
         cancel: Option<&CancellationToken>,
     ) -> InstallReport {
+        #[cfg(test)]
+        if let Some(bundles) = local_bundles::current() {
+            return self
+                .run_with_source(None, &mut policy, cancel, move |_, lock| async move {
+                    local_bundles::build(&bundles, lock)
+                })
+                .await;
+        }
         self.run_with_source(None, &mut policy, cancel, |dir, lock| async move {
             run_uv_sync(&dir, lock)
         })
@@ -609,7 +671,7 @@ impl ExtensionInstallTransaction {
                     Ok(()) => format!("{e:#}"),
                     Err(undo_error) => format!("{e:#}; {undo_error:#}"),
                 };
-                InstallReport::failed(self.install_id.clone(), reason)
+                self.failed_report(reason)
             }
         }
     }
@@ -627,7 +689,7 @@ impl ExtensionInstallTransaction {
     {
         let interactive = reviewed.is_some();
         self.resolve_marketplace_row().await;
-        if !interactive && !uv_available() {
+        if !interactive && !can_build() {
             anyhow::bail!("{}", uv_missing_message());
         }
         let (bundle_path, _temp) = match (&self.source, reviewed) {
@@ -639,15 +701,21 @@ impl ExtensionInstallTransaction {
             }
         };
 
+        // ── pin ───────────────────────────────────────────────────────────
+        // One read: the bytes hashed here are the bytes validated and
+        // extracted below, never a second read of the path.
+        let archive = self.read_archive(&bundle_path)?;
+        self.ask_about_other_archive(archive.sha256()).await?;
+
         // ── validate ──────────────────────────────────────────────────────
-        let bundle = BrxtBundle::open(&bundle_path)?;
+        let bundle = archive.open()?;
         // From here `manifest.name` is the name this install registers, which
         // for a renamed id is the current one (`extension_renames`). Every
         // later use (key, folder, lock, switch, attach guard, config entry,
         // claim, catalogue event, provenance) reads it.
         let manifest = match self.manifest_to_install(&bundle) {
             Ok(manifest) => manifest,
-            Err(refusal) => return Ok(InstallReport::failed(self.install_id.clone(), refusal)),
+            Err(refusal) => return Ok(self.failed_report(refusal)),
         };
         let skills = bundle.skills().to_vec();
         let key = name_to_key(&manifest.name);
@@ -856,8 +924,42 @@ impl ExtensionInstallTransaction {
                 }
                 return Ok(loaded);
             }
+            if let Some(catalog) = &self.catalog_for_test {
+                return Ok(crate::marketplace::MarketplaceCatalogLoad {
+                    catalog: (**catalog).clone(),
+                    source: crate::marketplace::MarketplaceCatalogSource::Live,
+                    cache_warning: None,
+                });
+            }
         }
         crate::marketplace::load_marketplace_catalog().await
+    }
+
+    /// Read the archive once, keeping its digest for the report. What is
+    /// returned is the bytes that were hashed, for the install to open.
+    fn read_archive(&mut self, path: &Path) -> anyhow::Result<BrxtFile> {
+        let archive = BrxtFile::read(path)?;
+        #[cfg(test)]
+        local_bundles::digest_taken(path);
+        self.archive_sha256 = Some(archive.sha256().to_owned());
+        Ok(archive)
+    }
+
+    /// A pinned run that read other bytes asks its caller, once, before a
+    /// lease, a claim or a file exists ([`Self::on_other_archive`]). An
+    /// error stops the run there. The pinned bytes ask nothing.
+    async fn ask_about_other_archive(&mut self, read: &str) -> anyhow::Result<()> {
+        match self.pinned_archive.take() {
+            Some((pinned, ask)) if !pinned.eq_ignore_ascii_case(read) => ask(read.to_owned()).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// A failed run's report, with the digest of any archive it read.
+    fn failed_report(&self, reason: impl Into<String>) -> InstallReport {
+        let mut report = InstallReport::failed(self.install_id.clone(), reason);
+        report.archive_sha256 = self.archive_sha256.clone();
+        report
     }
 
     fn record_marketplace_provenance(
@@ -892,7 +994,9 @@ impl ExtensionInstallTransaction {
             // Raise-only over any receipt this install replaces, whatever
             // registry id that receipt names, except a retracted one.
             let facts = self.recorded.kept_over(registry_id, previous.as_ref());
-            let receipt = record_provenance(&receipt_key, registry_id, url, install_dir, &facts)?;
+            let sha = self.archive_sha256.clone();
+            let receipt =
+                record_provenance(&receipt_key, registry_id, url, install_dir, &facts, sha)?;
             self.undo.provenance = Some((receipt_key, receipt, previous));
         }
         Ok(())
@@ -1410,6 +1514,7 @@ impl ExtensionInstallTransaction {
             configured_keys: configured_keys.to_vec(),
             skills: skills.to_vec(),
             operator_pinned_off: pinned_off,
+            archive_sha256: self.archive_sha256.clone(),
             dependencies_unpinned: self.bundle_lock.is_some_and(BundleLock::is_missing),
             registry_notice: self.registry_notice.clone(),
         }
@@ -1838,13 +1943,14 @@ fn record_provenance(
     url: &str,
     install_dir: &std::path::Path,
     facts: &RecordedFacts,
+    bundle_sha256: Option<String>,
 ) -> std::io::Result<crate::privacy::provenance::ExtensionProvenance> {
     let provenance = crate::privacy::provenance::ExtensionProvenance {
         install_id: None,
         registry_id: registry_id.to_string(),
         install_dir: Some(install_dir.display().to_string()),
         source_url: Some(url.to_string()),
-        bundle_sha256: None,
+        bundle_sha256,
         recorded_at: Some(chrono::Utc::now().to_rfc3339()),
         private: facts.private,
         institutions: facts.institutions.clone(),
@@ -1853,11 +1959,26 @@ fn record_provenance(
     Ok(provenance)
 }
 
+/// Whether this machine can build a bundle's environment: `uv` is on it, or,
+/// in a unit test, the scope's stand-in build runs instead
+/// ([`local_bundles`]).
+fn can_build() -> bool {
+    #[cfg(test)]
+    if local_bundles::current().is_some() {
+        return true;
+    }
+    uv_available()
+}
+
 /// A downloaded bundle, and the temp dir that owns it.
 async fn download_bundle(url: &str) -> anyhow::Result<(PathBuf, tempfile::TempDir)> {
     let parsed = url::Url::parse(url).map_err(|_| anyhow::anyhow!("Not a valid URL: {url}"))?;
     if parsed.scheme() != "https" {
         anyhow::bail!("Refusing to download an extension over {}", parsed.scheme());
+    }
+    #[cfg(test)]
+    if let Some(bundles) = local_bundles::current() {
+        return local_bundles::download(&bundles, url);
     }
     let response = reqwest::get(url)
         .await
@@ -1896,6 +2017,169 @@ pub async fn write_bounded_response(
     }
     file.flush().await?;
     Ok(())
+}
+
+/// What a unit test puts in place of the two steps it cannot take: the
+/// download over HTTPS and `uv sync`.
+///
+/// Held in a task-local, so only a run awaited inside [`LocalBundles::scope`]
+/// sees it, and every other run in the test binary downloads and builds as it
+/// does in production. A URL the scope does not serve fails the download; it
+/// never reaches the network.
+#[cfg(test)]
+pub(crate) mod local_bundles {
+    use std::collections::HashMap;
+    use std::io::Write as _;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+    use super::BundleLock;
+
+    /// Why a stand-in build failed, as the install's report says.
+    pub(crate) const BUILD_FAILED: &str = "The stand-in build failed, as the test asked.";
+
+    type AfterDigest = Arc<dyn Fn(&Path) + Send + Sync>;
+
+    #[derive(Default)]
+    struct Served {
+        files: HashMap<String, PathBuf>,
+        downloads: Vec<String>,
+        builds: usize,
+        failing_builds: usize,
+        after_digest: Option<AfterDigest>,
+    }
+
+    /// Local files served for bundle URLs, and a build that runs nothing.
+    #[derive(Clone, Default)]
+    pub(crate) struct LocalBundles(Arc<Mutex<Served>>);
+
+    tokio::task_local! {
+        static BUNDLES: LocalBundles;
+    }
+
+    impl LocalBundles {
+        fn served(&self) -> MutexGuard<'_, Served> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// Serve the bytes of `file` at `url`, read when a run downloads it.
+        pub(crate) fn serve(&self, url: &str, file: &Path) {
+            self.served()
+                .files
+                .insert(url.to_owned(), file.to_path_buf());
+        }
+
+        /// Fail the next `count` builds.
+        pub(crate) fn fail_builds(&self, count: usize) {
+            self.served().failing_builds = count;
+        }
+
+        /// Call `hook` with the archive's path right after its digest is taken.
+        pub(crate) fn after_digest(&self, hook: impl Fn(&Path) + Send + Sync + 'static) {
+            self.served().after_digest = Some(Arc::new(hook));
+        }
+
+        /// The URLs downloaded so far, in order.
+        pub(crate) fn downloads(&self) -> Vec<String> {
+            self.served().downloads.clone()
+        }
+
+        /// How many builds ran, failed ones included.
+        pub(crate) fn builds(&self) -> usize {
+            self.served().builds
+        }
+
+        /// Run `future` with these stand-ins.
+        pub(crate) async fn scope<F: std::future::Future>(&self, future: F) -> F::Output {
+            BUNDLES.scope(self.clone(), future).await
+        }
+    }
+
+    pub(super) fn current() -> Option<LocalBundles> {
+        BUNDLES.try_with(LocalBundles::clone).ok()
+    }
+
+    /// The file served at `url`, copied into a new folder as a download is.
+    pub(super) fn download(
+        bundles: &LocalBundles,
+        url: &str,
+    ) -> anyhow::Result<(PathBuf, tempfile::TempDir)> {
+        let file = {
+            let mut served = bundles.served();
+            served.downloads.push(url.to_owned());
+            served.files.get(url).cloned()
+        };
+        let Some(file) = file else {
+            anyhow::bail!("Could not download the bundle: this test serves nothing at {url}");
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bundle.brxt");
+        std::fs::copy(&file, &path)?;
+        Ok((path, dir))
+    }
+
+    pub(super) fn build(bundles: &LocalBundles, _lock: BundleLock) -> anyhow::Result<()> {
+        let mut served = bundles.served();
+        served.builds += 1;
+        if served.failing_builds > 0 {
+            served.failing_builds -= 1;
+            anyhow::bail!("{BUILD_FAILED}");
+        }
+        Ok(())
+    }
+
+    pub(super) fn digest_taken(path: &Path) {
+        let Some(bundles) = current() else {
+            return;
+        };
+        let hook = bundles.served().after_digest.clone();
+        if let Some(hook) = hook {
+            hook(path);
+        }
+    }
+
+    /// A valid `.brxt` for extension `name` at `path`, shipping its `uv.lock`,
+    /// whose `src/marker.txt` holds `marker`, so a test can tell which bytes
+    /// were installed.
+    pub(crate) fn write_bundle(path: &Path, name: &str, marker: &str) {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::FileOptions::default();
+        let manifest = serde_json::json!({
+            "name": name,
+            "display_name": "Fixture",
+            "description": "a fixture bundle",
+            "version": "0.0.1",
+            "entry_point": "main.py",
+            "repository": "https://example.test/fixture",
+            "env_vars": [],
+        });
+        for (entry, body) in [
+            ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
+            ("README.md", b"# Fixture\n".to_vec()),
+            (
+                "pyproject.toml",
+                b"[project]\nname = \"fixture\"\n".to_vec(),
+            ),
+            ("uv.lock", b"version = 1\n".to_vec()),
+            ("src/main.py", b"pass\n".to_vec()),
+            ("src/marker.txt", marker.as_bytes().to_vec()),
+        ] {
+            zip.start_file(entry, options).unwrap();
+            zip.write_all(&body).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    /// The `src/marker.txt` of the package installed for `name`.
+    pub(crate) fn installed_marker(name: &str) -> String {
+        std::fs::read_to_string(
+            super::family_install_dir(&super::extensions_root(), name)
+                .unwrap()
+                .join("src")
+                .join("marker.txt"),
+        )
+        .unwrap()
+    }
 }
 
 #[cfg(test)]
@@ -1959,6 +2243,7 @@ mod tests {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            archive_sha256: None,
             dependencies_unpinned: false,
             registry_notice: None,
         };
@@ -2373,6 +2658,168 @@ mod tests {
             manifest.env_vars.iter().any(|v| v.required || v.secret),
             "the passcode must still be able to raise one"
         );
+    }
+
+    /// An [`OtherArchive`] that records each SHA-256 it is asked about and
+    /// answers `answer`.
+    fn other_archive(
+        asked: &std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        answer: Result<(), &'static str>,
+    ) -> OtherArchive {
+        let asked = std::sync::Arc::clone(asked);
+        Box::new(
+            move |read: String| -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+                asked.lock().unwrap().push(read);
+                Box::pin(async move { answer.map_err(|reason| anyhow::anyhow!(reason)) })
+            },
+        )
+    }
+
+    /// A pinned run that reads other bytes is not refused. It asks its caller
+    /// once, with the SHA-256 it read, before a lease, a claim, a build or a
+    /// package file exists. A refusal there stops it with the caller's reason
+    /// and writes nothing; an answer that lets it go on installs those bytes
+    /// as any install does.
+    #[tokio::test]
+    async fn a_pinned_run_asks_before_installing_other_bytes() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("other-archive-{}", uuid::Uuid::new_v4().simple());
+        let archive = dir.path().join("bundle.brxt");
+        local_bundles::write_bundle(&archive, &name, "read");
+        let read = archive_sha256(&archive).unwrap();
+        let pinned = "0".repeat(64);
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let run = |answer: Result<(), &'static str>| {
+            ExtensionInstallTransaction::new(InstallSource::LocalFile {
+                path: archive.clone(),
+            })
+            .enabled(false)
+            .on_other_archive(pinned.clone(), other_archive(&asked, answer))
+            .run(CredentialPolicy::Refuse, None)
+        };
+
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(Err("the card was refused"))).await;
+        assert_eq!(
+            report.state,
+            InstallState::Failed {
+                reason: "the card was refused".to_owned()
+            }
+        );
+        assert_eq!(report.archive_sha256.as_deref(), Some(read.as_str()));
+        assert_eq!(*asked.lock().unwrap(), vec![read.clone()]);
+        assert_eq!(bundles.builds(), 0);
+        assert!(!extensions_root().join(&name).exists());
+
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(Ok(()))).await;
+        assert_eq!(report.state, InstallState::Installed, "{report:?}");
+        assert_eq!(report.archive_sha256.as_deref(), Some(read.as_str()));
+        assert_eq!(*asked.lock().unwrap(), vec![read.clone(), read]);
+        assert_eq!(bundles.builds(), 1);
+        assert_eq!(local_bundles::installed_marker(&name), "read");
+
+        remove_extension(&name_to_key(&name));
+        let _ = std::fs::remove_dir_all(extensions_root().join(&name));
+    }
+
+    /// Every run reports the digest of what it read, even when the bundle is
+    /// then refused, and a pin that matches (in either case) reads on without
+    /// asking.
+    #[tokio::test]
+    async fn the_archive_digest_is_reported_and_a_matching_pin_reads_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("fixture.brxt");
+        std::fs::write(&archive, b"inert bytes that are not a bundle").unwrap();
+        let digest = archive_sha256(&archive).unwrap();
+        assert_eq!(
+            digest,
+            format!("{:x}", Sha256::digest(b"inert bytes that are not a bundle"))
+        );
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        for pin in [None, Some(digest.clone()), Some(digest.to_uppercase())] {
+            let mut transaction = ExtensionInstallTransaction::new(InstallSource::LocalFile {
+                path: archive.clone(),
+            });
+            if let Some(pin) = pin {
+                transaction =
+                    transaction.on_other_archive(pin, other_archive(&asked, Err("asked")));
+            }
+            let report = transaction
+                .run_reviewed_file(archive.clone(), |_, _| async { Ok(()) })
+                .await;
+            let InstallState::Failed { reason } = &report.state else {
+                panic!("an archive that is not a bundle is refused: {report:?}");
+            };
+            assert_ne!(reason, "asked");
+            assert_eq!(report.archive_sha256.as_deref(), Some(digest.as_str()));
+        }
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    /// The marketplace provenance record keeps the archive's digest as evidence.
+    #[test]
+    fn marketplace_provenance_records_the_archive_digest() {
+        let install_dir = extensions_root().join("digest-evidence-fixture");
+        let receipt = record_provenance(
+            "digest-evidence-fixture",
+            "digest-evidence-fixture",
+            "https://example.invalid/digest-evidence-fixture.brxt",
+            &install_dir,
+            &RecordedFacts::default(),
+            Some("ab".repeat(32)),
+        )
+        .unwrap();
+        assert_eq!(receipt.bundle_sha256, Some("ab".repeat(32)));
+        assert_eq!(
+            crate::privacy::provenance::extension_provenance_for_key("digest-evidence-fixture")
+                .and_then(|record| record.bundle_sha256),
+            Some("ab".repeat(32))
+        );
+    }
+
+    /// One read of the archive feeds both its digest and what is installed. A
+    /// file replaced on disk after it was hashed must not reach the package,
+    /// pinned or not, so the digest a report carries (and a retry is pinned
+    /// to) always names the bytes that were installed.
+    #[tokio::test]
+    async fn an_install_extracts_the_bytes_it_hashed() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("single-read-{}", uuid::Uuid::new_v4().simple());
+        let hashed = dir.path().join("hashed.brxt");
+        local_bundles::write_bundle(&hashed, &name, "hashed");
+        let swapped = dir.path().join("swapped.brxt");
+        local_bundles::write_bundle(&swapped, &name, "swapped");
+        let hashed_sha = archive_sha256(&hashed).unwrap();
+        assert_ne!(archive_sha256(&swapped).unwrap(), hashed_sha);
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        for pin in [None, Some(hashed_sha.clone())] {
+            let archive = dir.path().join("bundle.brxt");
+            std::fs::copy(&hashed, &archive).unwrap();
+            let bundles = local_bundles::LocalBundles::default();
+            let replacement = swapped.clone();
+            bundles.after_digest(move |path| {
+                std::fs::copy(&replacement, path).unwrap();
+            });
+            let mut transaction =
+                ExtensionInstallTransaction::new(InstallSource::LocalFile { path: archive })
+                    .enabled(false);
+            if let Some(pin) = pin {
+                transaction =
+                    transaction.on_other_archive(pin, other_archive(&asked, Err("asked")));
+            }
+            let report = bundles
+                .scope(transaction.run(CredentialPolicy::Refuse, None))
+                .await;
+            assert_eq!(report.state, InstallState::Installed, "{report:?}");
+            assert_eq!(report.archive_sha256.as_deref(), Some(hashed_sha.as_str()));
+            assert_eq!(local_bundles::installed_marker(&name), "hashed");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        remove_extension(&name_to_key(&name));
+        let _ = std::fs::remove_dir_all(extensions_root().join(&name));
     }
 
     const LOWERING_REFUSAL: &str =

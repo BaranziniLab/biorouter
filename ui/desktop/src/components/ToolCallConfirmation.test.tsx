@@ -191,13 +191,55 @@ describe('ToolCallConfirmation (BR-63)', () => {
     );
   });
 
+  it('offers Allow for this session on a pinned install retry and shows its archive', async () => {
+    const sha256 = 'ab'.repeat(32);
+    renderCard({
+      toolName: 'install_extension',
+      risk: 'medium',
+      sessionApprovalToken: '5d0c4f7e-2f53-4f0e-9a43-8c3f2a1b6e10',
+      arguments: { registryId: 'retry-fixture', archiveSha256: sha256 },
+      preview: {
+        kind: 'arguments',
+        json: JSON.stringify(
+          {
+            operation: 'install, then attach to this chat',
+            extensionId: 'retry-fixture',
+            version: 'v1.0.0',
+            archiveSha256: sha256,
+          },
+          null,
+          2
+        ),
+        truncated: false,
+      },
+    });
+
+    expect(screen.getByText(sha256)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Always allow' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow for this session' }));
+    await waitFor(() =>
+      expect(mocks.confirmToolAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          headers: { 'X-User-Action': 'proof-of-user' },
+          body: expect.objectContaining({
+            action: 'allow_session',
+            id: '5d0c4f7e-2f53-4f0e-9a43-8c3f2a1b6e10',
+            sessionId: 's1',
+          }),
+        })
+      )
+    );
+  });
+
   it('keeps ordinary choices when the daemon has offered no session approval', () => {
     renderCard({ toolName: 'skills__searchSkills', risk: 'low' });
 
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Always allow' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Allow for this session' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Allow for this session' })
+    ).not.toBeInTheDocument();
   });
 
   it('waits for the server acknowledgement and prevents duplicate decisions', async () => {
