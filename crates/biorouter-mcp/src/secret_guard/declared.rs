@@ -1118,3 +1118,6 @@ pub fn read_bounded(path: &Path, limit: usize) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod moved_entries_tests;

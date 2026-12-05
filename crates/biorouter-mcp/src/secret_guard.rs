@@ -7130,3 +7130,154 @@ mod brief1_declared_credentials_tests {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 }
+
+// ---- SCOPE 3.8: what `main` allows stays allowed --------------------------------
+//
+// The reshape of OP-P0-03 keeps the declared credential stores and the bypass fixes, and
+// drops the cloud and code-host command lines' stores and token commands and the refusal of
+// a word split at a separator the guard cannot know. Each command and path here is one
+// `origin/main` allows, so each must stay allowed.
+#[cfg(test)]
+mod op_p0_03_main_parity_tests {
+    use super::h1_fixtures::*;
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    /// The commands among `commands` that are refused, by the dispatch scan or by the resolver
+    /// alone.
+    fn refusals(fake: &FakeHome, commands: &[String]) -> Vec<String> {
+        let (g, env) = (fake.guard(), fake.env());
+        let mut refused = Vec::new();
+        for command in commands {
+            let arguments = json!({ "command": command });
+            if let Some(denied) = g.find_denied_access_in(arguments.as_object().unwrap(), &env) {
+                refused.push(format!("  {command}: {}", denied.message()));
+            }
+            if resolve::Resolver::new(&g, &env)
+                .scan_command(command, &[resolve::Base::Dir(fake.project.clone())])
+                .is_err()
+            {
+                refused.push(format!("  (resolver alone) {command}"));
+            }
+        }
+        refused
+    }
+
+    /// The status and print commands of command line tools that `main` runs (SCOPE 3.8, D17:
+    /// no token-command floor).
+    #[test]
+    fn status_and_print_commands_main_allows_stay_allowed() {
+        let fake = FakeHome::new();
+        let commands: Vec<String> = [
+            "gh auth status --hostname \"$HOST\"",
+            "gh auth status --hostname $HOST",
+            "gh auth status",
+            "gh auth status -t",
+            "gh auth status --show-token",
+            "gh auth token",
+            "gh auth token --hostname github.com",
+            "A='auth token'; gh $A",
+            "gh $SUBCOMMAND",
+            "gcloud auth print-access-token",
+            "gcloud auth print-identity-token",
+            "gcloud auth application-default print-access-token",
+            "gcloud beta auth print-access-token",
+            "gcloud config config-helper",
+            "gcloud --project \"$PROJECT\" auth print-access-token",
+            "aws configure get aws_access_key_id",
+            "aws configure get aws_secret_access_key",
+            "aws configure get \"$KEY\"",
+            "aws configure export-credentials",
+            "az account get-access-token",
+            "docker-credential-desktop get",
+            "docker-credential-gcloud get",
+        ]
+        .iter()
+        .map(|command| command.to_string())
+        .collect();
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
+    }
+
+    /// The cloud command lines' sign-in files, which `main` reads (SCOPE 3.8, D16: no cloud
+    /// CLI store globs beyond `**/.aws/credentials`).
+    const CLOUD_SIGN_INS: &[&str] = &[
+        ".aws/sso/cache/0123abcd.json",
+        ".aws/cli/cache/0123abcd.json",
+        ".aws/login/cache/0123abcd.json",
+        ".azure/msal_token_cache.json",
+        ".azure/msal_token_cache.bin",
+        ".azure/service_principal_entries.json",
+        ".azure/accessTokens.json",
+        ".config/gcloud/credentials.db",
+        ".config/gcloud/access_tokens.db",
+        ".config/gcloud/application_default_credentials.json",
+        ".config/gcloud/legacy_credentials/someone@example.org/adc.json",
+        "AppData/Roaming/gcloud/credentials.db",
+    ];
+
+    #[test]
+    fn cloud_sign_in_files_main_reads_stay_readable() {
+        let fake = FakeHome::new();
+        for rel in CLOUD_SIGN_INS {
+            let path = fake.home.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "{}\n").unwrap();
+        }
+        let g = fake.guard();
+        let denied: Vec<&str> = CLOUD_SIGN_INS
+            .iter()
+            .copied()
+            .filter(|rel| g.is_denied(&fake.home.join(rel)))
+            .collect();
+        assert!(denied.is_empty(), "main reads each of these: {denied:?}");
+
+        let mut commands: Vec<String> = CLOUD_SIGN_INS
+            .iter()
+            .map(|rel| format!("cat \"$HOME/{rel}\""))
+            .collect();
+        commands.extend(
+            [
+                "cat ~/.aws/sso/cache/*",
+                "grep -r . ~/.aws/sso",
+                "cp -r ~/.azure /tmp/x",
+                "tar cf - ~/.config/gcloud",
+            ]
+            .iter()
+            .map(|command| command.to_string()),
+        );
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
+    }
+
+    /// A word split at a separator the guard cannot know, or into more fields than it reads,
+    /// is judged as `main` judges it: the whole word, with the fields cut at the separators
+    /// the guard knows (SCOPE 3.8, D25: no refusal for an unknown `IFS` or past the field
+    /// limit).
+    #[test]
+    fn a_word_split_past_what_the_guard_knows_is_not_refused() {
+        let fake = FakeHome::new();
+        let many: Vec<String> = (0..1100).map(|i| format!("f{i}")).collect();
+        let commands = vec![
+            "IFS=\"$1\"; A=\"data.csv notes.txt\"; cat $A".to_string(),
+            "IFS=$SEP; A='data.csv:src/main.py'; wc -l $A".to_string(),
+            "IFS=$X; F=aux; ps $F".to_string(),
+            format!("A=\"{}\"; cat $A", many.join(" ")),
+        ];
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
+    }
+}
