@@ -360,6 +360,19 @@ impl ExtensionAffiliation {
     pub fn institutions(ids: impl IntoIterator<Item = InstitutionId>) -> Self {
         Self::Institutions(ids.into_iter().collect())
     }
+
+    /// The allowlist as institution names, in a stable order: `None` for
+    /// [`Self::Any`], which names no constraint, and a list otherwise, an
+    /// empty one included (it permits no institution). This is what an
+    /// install receipt records. It reads one affiliation and compares none,
+    /// so a caller that only records or reports the allowlist needs neither
+    /// this type's variants nor [`compatible`].
+    pub fn allowlist_names(&self) -> Option<Vec<String>> {
+        match self {
+            Self::Any => None,
+            Self::Institutions(ids) => Some(ids.iter().map(|id| id.as_str().to_owned()).collect()),
+        }
+    }
 }
 
 /// Keep only the institutions permitted by both extension-side authorities.

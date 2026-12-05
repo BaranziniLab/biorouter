@@ -1289,7 +1289,7 @@ mod tests {
             let narrowed = resolve_extension_with(compiled, None, |_, _| vec![elsewhere], |_| None);
             assert_eq!(narrowed.tier, ProviderTier::Private, "{compiled}");
             assert!(
-                matches!(narrowed.affiliation, ExtensionAffiliation::Institutions(_)),
+                narrowed.affiliation.allowlist_names().is_some(),
                 "{compiled}: a receipt naming an institution left the row unconstrained"
             );
             assert!(

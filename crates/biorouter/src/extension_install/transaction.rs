@@ -267,19 +267,12 @@ impl RecordedFacts {
     /// list rather than refused: the install goes ahead as it would with no
     /// recorded tier, and the receipt never reads wider than the row.
     fn of(row: &crate::marketplace::MarketplaceExtensionDescriptor) -> Self {
-        use crate::privacy::affiliation::ExtensionAffiliation;
         if !row.privacy.is_private() {
             return Self::default();
         }
-        let institutions = match &row.affiliation {
-            ExtensionAffiliation::Any => None,
-            ExtensionAffiliation::Institutions(ids) => {
-                Some(ids.iter().map(|id| id.as_str().to_owned()).collect())
-            }
-        };
         Self {
             private: true,
-            institutions,
+            institutions: row.affiliation.allowlist_names(),
         }
     }
 

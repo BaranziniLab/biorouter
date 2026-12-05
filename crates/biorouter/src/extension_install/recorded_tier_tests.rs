@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use crate::config::extensions::{get_extension_entry_by_name, name_to_key, remove_extension};
 use crate::marketplace::FakeFetcher;
-use crate::privacy::affiliation::{ExtensionAffiliation, InstitutionId};
 use crate::privacy::provenance::{
     extension_provenance_for_key, remove_extension_provenance_if_matches, with_store_at,
     ExtensionProvenance, PROVENANCE_FILE,
@@ -195,8 +194,8 @@ async fn an_install_from_an_uncompiled_private_row_is_private() {
     let classification = crate::privacy::resolve_extension(&key, Some(&entry.config));
     assert_eq!(classification.tier, ProviderTier::Private);
     assert_eq!(
-        classification.affiliation,
-        ExtensionAffiliation::institutions([InstitutionId::new(INSTITUTION)])
+        classification.affiliation.allowlist_names(),
+        Some(vec![INSTITUTION.to_owned()])
     );
     forget(&id, Some(&receipt));
 
@@ -244,8 +243,8 @@ async fn a_private_row_that_permits_no_institution_installs_and_permits_none() {
     let classification = crate::privacy::resolve_extension(&key, Some(&entry.config));
     assert_eq!(classification.tier, ProviderTier::Private);
     assert_eq!(
-        classification.affiliation,
-        ExtensionAffiliation::Institutions(Default::default())
+        classification.affiliation.allowlist_names(),
+        Some(Vec::new())
     );
     forget(&id, Some(&receipt));
 }
