@@ -191,11 +191,13 @@ pub struct ExtensionProvenance {
     /// on it, so the tier outlives a registry that later drops the row.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
-    /// The institution ids a private row named, written only when it named
-    /// some. A reader intersects them with every other answer and never unions
-    /// them in. Empty means the row named none, which constrains nothing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub institutions: Vec<String>,
+    /// The allowlist a private row named, written only when it named one. A
+    /// reader intersects it with every other answer and never unions it in.
+    /// Absent (`None`) means the row named no allowlist, which constrains
+    /// nothing. Present and empty means the row permits no institution, and is
+    /// kept as such: reading it as "no constraint" would widen the row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub institutions: Option<Vec<String>>,
 }
 
 /// The non-secret identity needed to validate deletion of one marketplace
@@ -1920,7 +1922,7 @@ mod tests {
             install_dir: Some("/fixtures/brief-eleven/example-private".to_owned()),
             source_url: Some("https://example.invalid/example-private.brxt".to_owned()),
             private: true,
-            institutions: vec!["example-institution".to_owned()],
+            institutions: Some(vec!["example-institution".to_owned()]),
             ..Default::default()
         };
         let written = serde_json::to_value(&private).unwrap();
@@ -1951,15 +1953,26 @@ mod tests {
             r#"{"registry_id":"example-public","install_dir":"/fixtures/brief-eleven/x"}"#,
         )
         .unwrap();
-        assert!(!read.private && read.institutions.is_empty());
+        assert!(!read.private && read.institutions.is_none());
 
-        // Through the journal and back, the fields survive.
+        // Through the journal and back, the fields survive, and a row that
+        // permits no institution keeps its empty list (M1).
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(PROVENANCE_FILE);
         record_at(&path, "example-private", private.clone()).unwrap();
+        let permits_none = ExtensionProvenance {
+            install_id: Some("example-install-none".to_owned()),
+            registry_id: "example-private-none".to_owned(),
+            private: true,
+            institutions: Some(Vec::new()),
+            ..Default::default()
+        };
+        record_at(&path, "example-private-none", permits_none.clone()).unwrap();
+        let store = read_store_at(&path);
+        assert_eq!(store.extensions.get("example-private"), Some(&private));
         assert_eq!(
-            read_store_at(&path).extensions.get("example-private"),
-            Some(&private)
+            store.extensions.get("example-private-none"),
+            Some(&permits_none)
         );
     }
 }

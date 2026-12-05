@@ -2190,7 +2190,8 @@ where
     match report.state {
         InstallState::Installed | InstallState::Attached => Ok(serde_json::json!({
             "success": true, "enrolled": true, "enabled": report.enabled, "installDir": path_string(&install_dir_for(name)?), "manifest": manifest,
-            "dependenciesUnpinned": report.dependencies_unpinned
+            "dependenciesUnpinned": report.dependencies_unpinned,
+            "registryNotice": report.registry_notice
         })),
         InstallState::Failed { reason } => anyhow::bail!("{reason}"),
         other => anyhow::bail!("Package enrollment stopped: {other:?}"),

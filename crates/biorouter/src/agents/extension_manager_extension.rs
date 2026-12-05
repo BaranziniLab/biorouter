@@ -6802,6 +6802,7 @@ mod tests {
             enabled: true,
             operator_pinned_off: false,
             dependencies_unpinned: false,
+            registry_notice: None,
         };
         let cap = CallCapability::for_test(ProviderTier::Public, true);
         let payload: serde_json::Value =
@@ -6840,6 +6841,7 @@ mod tests {
             enabled: false,
             operator_pinned_off: false,
             dependencies_unpinned: false,
+            registry_notice: None,
         };
         let payload: serde_json::Value = serde_json::from_str(
             &client
@@ -6877,6 +6879,7 @@ mod tests {
                 enabled: false,
                 operator_pinned_off: false,
                 dependencies_unpinned: unpinned,
+                registry_notice: None,
             };
             let payload: serde_json::Value = serde_json::from_str(
                 &client

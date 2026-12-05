@@ -158,6 +158,11 @@ pub struct InstallReport {
     /// author (OP-P0-11, [`UNPINNED_NOTICE`]). Absent when the lock was shipped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dependencies_unpinned: bool,
+    /// Set when the install could not read the marketplace registry, so it
+    /// recorded no privacy tier from the row (Brief 11): why, in words. The
+    /// install went ahead as it does with no recorded tier. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry_notice: Option<String>,
 }
 
 impl InstallReport {
@@ -174,6 +179,7 @@ impl InstallReport {
             enabled: false,
             operator_pinned_off: false,
             dependencies_unpinned: false,
+            registry_notice: None,
         }
     }
 }
@@ -225,10 +231,17 @@ pub struct ExtensionInstallTransaction {
     /// What the receipt records about the marketplace row, read from the
     /// registry before anything is downloaded. Default for a local file.
     recorded: RecordedFacts,
+    /// Why this run recorded no tier from the registry, when it could not be
+    /// read. Read only by [`ExtensionInstallTransaction::report`].
+    registry_notice: Option<String>,
     /// The registry a test hands the install instead of the network, and the
     /// path of its last good copy ([`Self::read_registry_from`]).
     #[cfg(test)]
     registry_for_test: Option<(Box<dyn crate::marketplace::RegistryFetcher + Send>, PathBuf)>,
+    /// A load failure a test hands the install in place of any registry
+    /// ([`Self::fail_registry_load_with`]).
+    #[cfg(test)]
+    registry_load_error_for_test: Option<String>,
     /// Everything this run created, in the order it created it, so a failure
     /// undoes exactly its own work and nothing else.
     undo: Undo,
@@ -242,33 +255,60 @@ pub struct ExtensionInstallTransaction {
 pub(crate) struct RecordedFacts {
     /// The row is private.
     pub(crate) private: bool,
-    /// The institutions a private row may be used with, in a stable order;
-    /// empty when the row names no constraint.
-    pub(crate) institutions: Vec<String>,
+    /// The allowlist a private row names, in a stable order: `None` when the
+    /// row names no constraint, and an empty list when it permits no
+    /// institution, which the receipt keeps as such.
+    pub(crate) institutions: Option<Vec<String>>,
 }
 
 impl RecordedFacts {
-    /// The facts a row carries. A private row whose allowlist is empty permits
-    /// no institution, which a receipt cannot record (its empty list means "no
-    /// constraint"), so it is refused rather than recorded wider than the row.
-    fn of(row: &crate::marketplace::MarketplaceExtensionDescriptor) -> Result<Self, &'static str> {
-        use crate::privacy::affiliation::ExtensionAffiliation;
+    /// The facts a row carries, its allowlist exactly as the row states it.
+    /// An empty allowlist permits no institution, and is recorded as an empty
+    /// list rather than refused: the install goes ahead as it would with no
+    /// recorded tier, and the receipt never reads wider than the row.
+    fn of(row: &crate::marketplace::MarketplaceExtensionDescriptor) -> Self {
         if !row.privacy.is_private() {
-            return Ok(Self::default());
+            return Self::default();
         }
-        let institutions = match &row.affiliation {
-            ExtensionAffiliation::Any => Vec::new(),
-            ExtensionAffiliation::Institutions(ids) if ids.is_empty() => {
-                return Err("names no institution it may be used with");
-            }
-            ExtensionAffiliation::Institutions(ids) => {
-                ids.iter().map(|id| id.as_str().to_owned()).collect()
-            }
-        };
-        Ok(Self {
+        Self {
             private: true,
-            institutions,
-        })
+            institutions: row.affiliation.allowlist_names(),
+        }
+    }
+
+    /// The facts to record over `previous`, the receipt this install replaces.
+    /// A receipt only ever raises: over a private receipt the new one stays
+    /// private, and keeps only the institutions both it and the new row
+    /// permit. So a reinstall from any row, under any registry id, never
+    /// lowers the recorded tier or widens its institutions.
+    fn kept_over(
+        &self,
+        previous: Option<&crate::privacy::provenance::ExtensionProvenance>,
+    ) -> Self {
+        match previous {
+            Some(previous) if previous.private => Self {
+                private: true,
+                institutions: narrower(
+                    previous.institutions.as_deref(),
+                    self.institutions.as_deref(),
+                ),
+            },
+            _ => self.clone(),
+        }
+    }
+}
+
+/// The narrower of two allowlists. `None` names no constraint, so the other
+/// list stands; two lists keep only the institutions both name, sorted.
+fn narrower(a: Option<&[String]>, b: Option<&[String]>) -> Option<Vec<String>> {
+    match (a, b) {
+        (None, None) => None,
+        (Some(list), None) | (None, Some(list)) => Some(list.to_vec()),
+        (Some(a), Some(b)) => {
+            let both: std::collections::BTreeSet<&String> =
+                a.iter().filter(|id| b.contains(id)).collect();
+            Some(both.into_iter().cloned().collect())
+        }
     }
 }
 
@@ -407,8 +447,11 @@ impl ExtensionInstallTransaction {
             attach_guard: None,
             expected_extension: None,
             recorded: RecordedFacts::default(),
+            registry_notice: None,
             #[cfg(test)]
             registry_for_test: None,
+            #[cfg(test)]
+            registry_load_error_for_test: None,
             undo: Undo::default(),
         }
     }
@@ -422,6 +465,15 @@ impl ExtensionInstallTransaction {
         cache: PathBuf,
     ) -> Self {
         self.registry_for_test = Some((Box::new(fetcher), cache));
+        self
+    }
+
+    /// Make the catalog load this install reads its row through fail with a
+    /// cache error carrying `message`, as the load does when the live private
+    /// authority cannot be saved.
+    #[cfg(test)]
+    pub(crate) fn fail_registry_load_with(mut self, message: &str) -> Self {
+        self.registry_load_error_for_test = Some(message.to_owned());
         self
     }
 
@@ -543,7 +595,7 @@ impl ExtensionInstallTransaction {
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         let interactive = reviewed.is_some();
-        self.resolve_marketplace_row().await?;
+        self.resolve_marketplace_row().await;
         if !interactive && !uv_available() {
             anyhow::bail!("{}", uv_missing_message());
         }
@@ -704,35 +756,51 @@ impl ExtensionInstallTransaction {
     /// anything is downloaded or written: the row's tier and institutions go
     /// into the receipt, so a private row no build compiled is Private from its
     /// first install, and stays so when a later registry drops it. Loading the
-    /// catalog also raises the live authority, as every load does. A row no
-    /// copy of the registry lists (live, last good, embedded) has no knowable
-    /// tier, and the install is refused rather than guessed Public.
-    async fn resolve_marketplace_row(&mut self) -> anyhow::Result<()> {
+    /// catalog also raises the live authority, as every load does.
+    ///
+    /// It refuses nothing (second review, M2). A row no copy of the registry
+    /// lists (live, last good, embedded), such as an id an older app recorded
+    /// or a row a later registry dropped, and a catalog that could not be
+    /// loaded at all (the live authority could not be saved) both leave the
+    /// install as it is on main: nothing new is recorded, and the compiled
+    /// private set, the live authority and the registry-id join still decide
+    /// the tier. A caller that must refuse an unlisted id resolves the row
+    /// itself before it builds the transaction, as the agent's install does. A
+    /// load that failed is logged and said in the report's `registry_notice`,
+    /// in the loader's own words.
+    async fn resolve_marketplace_row(&mut self) {
         let InstallSource::Marketplace { registry_id, .. } = &self.source else {
-            return Ok(());
+            return;
         };
         let registry_id = registry_id.clone();
-        let loaded = self.load_marketplace_catalog().await;
+        let loaded = match self.load_marketplace_catalog().await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                warn!(
+                    registry_id = %registry_id,
+                    "could not read the marketplace registry, so the install records no tier \
+                     from it: {error}"
+                );
+                self.registry_notice = Some(format!(
+                    "The marketplace registry could not be read, so this install recorded no \
+                     privacy tier from it: {error}"
+                ));
+                return;
+            }
+        };
         // The caller authorised this install already; the row is read only for
         // its facts, so every row is visible here.
-        let row = loaded.as_ref().ok().and_then(|loaded| {
-            loaded
-                .catalog
-                .resolve_extension_for_install(&registry_id, crate::privacy::ProviderTier::Private)
-                .ok()
-        });
-        let Some(row) = row else {
-            anyhow::bail!(
-                "No copy of the marketplace this app can read lists `{registry_id}`, so its \
-                 privacy tier cannot be known. Nothing was installed."
-            );
-        };
-        self.recorded = RecordedFacts::of(row).map_err(|why| {
-            anyhow::anyhow!(
-                "The marketplace row `{registry_id}` is private but {why}. Nothing was installed."
-            )
-        })?;
-        Ok(())
+        match loaded
+            .catalog
+            .resolve_extension_for_install(&registry_id, crate::privacy::ProviderTier::Private)
+        {
+            Ok(row) => self.recorded = RecordedFacts::of(row),
+            Err(_) => debug!(
+                registry_id = %registry_id,
+                "no copy of the marketplace registry lists this id, so the install records no \
+                 tier from it"
+            ),
+        }
     }
 
     async fn load_marketplace_catalog(
@@ -741,6 +809,9 @@ impl ExtensionInstallTransaction {
     {
         #[cfg(test)]
         {
+            if let Some(message) = &self.registry_load_error_for_test {
+                return Err(crate::marketplace::MarketplaceError::Cache(message.clone()));
+            }
             if let Some((fetcher, cache)) = &self.registry_for_test {
                 return crate::marketplace::load_marketplace_catalog_from(&**fetcher, cache).await;
             }
@@ -774,8 +845,10 @@ impl ExtensionInstallTransaction {
                     "The marketplace identity would lower the installed package's privacy tier"
                 );
             }
-            let receipt =
-                record_provenance(&receipt_key, registry_id, url, install_dir, &self.recorded)?;
+            // Raise-only over any receipt this install replaces, whatever
+            // registry id that receipt names.
+            let facts = self.recorded.kept_over(previous.as_ref());
+            let receipt = record_provenance(&receipt_key, registry_id, url, install_dir, &facts)?;
             self.undo.provenance = Some((receipt_key, receipt, previous));
         }
         Ok(())
@@ -1294,6 +1367,7 @@ impl ExtensionInstallTransaction {
             skills: skills.to_vec(),
             operator_pinned_off: pinned_off,
             dependencies_unpinned: self.bundle_lock.is_some_and(BundleLock::is_missing),
+            registry_notice: self.registry_notice.clone(),
         }
     }
 }
@@ -1842,6 +1916,7 @@ mod tests {
             enabled: false,
             operator_pinned_off: false,
             dependencies_unpinned: false,
+            registry_notice: None,
         };
         let json = serde_json::to_string(&report).unwrap();
         assert!(json.contains("SPOKEAGENT_PASSCODE"));
