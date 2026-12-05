@@ -29,6 +29,14 @@
 //! other caller of the guard keeps `Preserve`: the coding-agent bridge runs
 //! `ProjectionPolicy::guard_only`, and `guard_tool_result` takes no policy.
 //!
+//! A result integrated while the chat was bound to a provider that declares
+//! nothing is stored with its spellings. So each provider that declares the
+//! property also passes the conversation through
+//! `tool_output::neutralize_tool_responses` with its own policy as it builds
+//! a request, which rewrites the tool results the same way and leaves every
+//! other message as it is. Every other provider's request is built from the
+//! messages it was given.
+//!
 //! ## Provenance
 //!
 //! The token families are adapted from OpenClaw,
@@ -115,6 +123,11 @@ const SPECIAL_TOKEN_PATTERN: &str = concat!(
     // Tool and reasoning tags some templates treat as special.
     r"|</?(?:tool_call|tool_response|think)>",
 );
+
+/// Whether `text` holds a spelling [`neutralize_special_tokens`] replaces.
+pub fn holds_special_token(text: &str) -> bool {
+    SPECIAL_TOKEN.is_match(text)
+}
 
 /// `text` with every special-token spelling replaced when `policy` says the
 /// text is bound for a local model, and borrowed unchanged otherwise.

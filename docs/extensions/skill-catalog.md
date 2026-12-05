@@ -501,12 +501,16 @@ read-only skills folder: the agent's shell can write to
 (`BIOROUTER_SHELL_SANDBOX`) is off by default. So discovery does not trust the
 file there. A skill read from `<root>/<skill>/`, or from `<root>/<bundle>/<skill>/`
 for a bundled one, is served from the text this build ships whatever the file
-says, and the next start puts the file back. For a changed body, a copy whose
-frontmatter renamed it, and the same folder spelled in another case, the
-shipped text is served in place of the file, and a file that differs from it
-is logged once. A folder elsewhere in that root whose frontmatter claims a
-built-in skill's name is not a seeded place: it is read from its own file and
-loads like any other skill (see [The five roots](#the-five-roots-in-override-order)).
+says, and the next start puts the file back. For a changed body and a copy
+whose frontmatter renamed it, the shipped text is served in place of the file,
+and a file that differs from it is logged once. A folder whose name differs
+from the seeded one only in case is the same folder on a filesystem that folds
+case and a folder of its own on one that does not, so it is served from the
+binary only while its file still names the built-in skill; a skill with a name
+of its own there loads from its file. A folder elsewhere in that root whose
+frontmatter claims a built-in skill's name is not a seeded place: it is read
+from its own file and loads like any other skill (see
+[The five roots](#the-five-roots-in-override-order)).
 This covers the skills in the two tables above; a skill another part of
 Biorouter seeds for a person to edit is not one of them.
 
@@ -523,6 +527,7 @@ an ordinary setup.
 Tests: `cargo test -p biorouter --lib -- builtin_skill_assets`, plus
 `a_shipped_skill_at_its_place_is_always_served_from_the_binary`,
 `a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does`,
+`a_skill_of_its_own_in_a_case_variant_folder_loads_as_written`,
 `seeding_never_writes_through_a_link_in_the_skills_folder` and
 `shipped_supporting_text_is_delivered_by_both_load_paths` in
 `skills_extension.rs`.

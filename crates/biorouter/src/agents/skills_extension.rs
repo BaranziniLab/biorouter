@@ -230,6 +230,9 @@ pub fn shipped_skills() -> impl Iterator<Item = &'static (&'static str, &'static
     BUILTIN_SKILLS.iter().chain(KNOWLEDGE_SKILLS.iter())
 }
 
+/// A shipped skill's name, its text, and the bundle folder it is seeded into.
+type ShippedPlacement = (&'static str, &'static str, Option<&'static str>);
+
 /// Every shipped skill with its text and the bundle folder it is seeded into:
 /// [`BUILTIN_SKILLS`] flat at the skills root, [`KNOWLEDGE_SKILLS`] in
 /// [`KNOWLEDGE_BUNDLE`]. The seeder, the in-memory fallback and the load-time
@@ -247,30 +250,37 @@ fn shipped_placements() -> impl Iterator<Item = (&'static str, &'static str, Opt
 }
 
 /// The shipped skill whose seeded place `directory` is, when `source_root` is
-/// Biorouter's own skills root.
+/// Biorouter's own skills root, and whether `directory` spells that place in
+/// the same case.
 ///
 /// A skill read from there is served from the text this binary carries, never
 /// from the file: the agent's shell can write to that folder (the shell
 /// sandbox is off by default), so a file there is not evidence of what
 /// Biorouter shipped. Folder names are compared without regard to ASCII case,
 /// because the default macOS and Windows filesystems give `Example-Skill` and
-/// a seeded `example-skill` one folder. The root is resolved only for a folder
+/// a seeded `example-skill` one folder. On a filesystem that keeps both
+/// spellings, `Example-Skill` is a folder of its own, which is why the caller
+/// is told whether the case matched. The root is resolved only for a folder
 /// whose name is a shipped one, so an ordinary skill costs no path resolution.
-fn shipped_at(
-    directory: &Path,
-    source_root: &Path,
-) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+fn shipped_at(directory: &Path, source_root: &Path) -> Option<(ShippedPlacement, bool)> {
     let relative: Vec<&std::ffi::OsStr> =
         directory.strip_prefix(source_root).ok()?.iter().collect();
+    let place = |name: &'static str, bundle: Option<&'static str>| -> Vec<&'static str> {
+        bundle.into_iter().chain(std::iter::once(name)).collect()
+    };
     let placement = shipped_placements().find(|&(name, _, bundle)| {
-        let place: Vec<&str> = bundle.into_iter().chain(std::iter::once(name)).collect();
+        let place = place(name, bundle);
         relative.len() == place.len()
             && relative
                 .iter()
                 .zip(&place)
                 .all(|(found, shipped)| found.eq_ignore_ascii_case(shipped))
     })?;
-    (source_root == skills_root(&Paths::config_dir())).then_some(placement)
+    let same_case = relative
+        .iter()
+        .zip(place(placement.0, placement.2))
+        .all(|(found, shipped)| *found == std::ffi::OsStr::new(shipped));
+    (source_root == skills_root(&Paths::config_dir())).then_some((placement, same_case))
 }
 
 /// Whether this process has not reported the file at `path` before, so that a
@@ -1614,8 +1624,21 @@ impl SkillsClient {
         // not served, and the shipped text is. A folder anywhere else that
         // claims a shipped name is read from its own file, as any skill is,
         // and competes for the name as two folders of one name always have.
-        let placement = shipped_at(&directory, source_root);
+        //
+        // A folder that matches a seeded place only without regard to case is
+        // that place on a filesystem that folds case, and a folder of its own
+        // on one that does not. It is served from the binary only while its
+        // file still names the shipped skill; a skill with a name of its own
+        // there is read from its file, as it would be anywhere else.
         let disk = std::fs::read_to_string(path);
+        let placement = shipped_at(&directory, source_root).and_then(|(placement, same_case)| {
+            (same_case
+                || disk.as_deref().is_ok_and(|text| {
+                    Self::parse_frontmatter(text)
+                        .is_ok_and(|(metadata, _)| metadata.name == placement.0)
+                }))
+            .then_some(placement)
+        });
         let content: String;
         let source = match placement {
             Some((name, shipped, _)) => {
@@ -3915,13 +3938,62 @@ mod tests {
     /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes one
     /// form per origin, and this checks each skill's line against the form its
     /// own origin calls for. Which skill has which origin is the skill file's
-    /// data, so no skill is named here. An adapted skill in the catalog's form
-    /// also credits its sources by name in its body, under a "Sources and
-    /// credits" heading. An adapted skill may instead keep the lab's line and
-    /// name the work it adapts, as the owner chose for one built-in skill;
-    /// those names are data, so only that line's fixed parts are pinned here.
+    /// data, so no skill is named here. The front matter's origin, credit line
+    /// and curator are what is required; the per-source detail of an adapted
+    /// skill (paths, commits, licences, contributors) is in `NOTICE`, not in
+    /// the text the model reads. An adapted skill may instead keep the lab's
+    /// line and name the work it adapts, as the owner chose for one built-in
+    /// skill; those names are data, so only that line's fixed parts are pinned
+    /// here.
     #[test]
     fn every_shipped_skill_states_its_origin_credit_and_curator() {
+        let shipped = shipped_skills().copied().chain(std::iter::once((
+            crate::knowledge::soul::SOUL_SKILL_DIR,
+            crate::knowledge::soul::SOUL_SKILL_MD,
+        )));
+        let mut seen = 0;
+        for (name, content) in shipped {
+            assert_states_origin_credit_and_curator(name, content);
+            seen += 1;
+        }
+        assert_eq!(seen, 13, "twelve built-in skills and update-soul");
+    }
+
+    /// The check above fails a skill whose front matter lacks its credit line,
+    /// its curator or its origin, and passes one that has all three and no
+    /// credits section in its body. The skill is invented.
+    #[test]
+    fn the_credit_check_fails_a_skill_missing_a_credit_field() {
+        const ORIGIN: &str = "  origin: \"adapted\"\n";
+        const LINE: &str = "  credit: \"Adapted from example/skills by Example Org (MIT).\"\n";
+        const CURATOR: &str =
+            "  curated_by: \"Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.\"\n";
+        let skill = |fields: &[&str]| {
+            format!(
+                "---\nname: example-adapted\ndescription: An invented skill.\nmetadata:\n{}---\n\n# Example\n\nBody only.\n",
+                fields.concat()
+            )
+        };
+        assert_states_origin_credit_and_curator(
+            "example-adapted",
+            &skill(&[ORIGIN, LINE, CURATOR]),
+        );
+        for (missing, fields) in [
+            ("credit line", [ORIGIN, CURATOR]),
+            ("curator", [ORIGIN, LINE]),
+            ("origin", [LINE, CURATOR]),
+        ] {
+            let text = skill(&fields);
+            let checked = std::panic::catch_unwind(|| {
+                assert_states_origin_credit_and_curator("example-adapted", &text)
+            });
+            assert!(checked.is_err(), "a skill with no {missing} passed: {text}");
+        }
+    }
+
+    /// Panics unless `content`'s front matter states the origin, the credit
+    /// line in the form that origin calls for, and the curator.
+    fn assert_states_origin_credit_and_curator(name: &str, content: &str) {
         use crate::marketplace_credits::CreditOrigin;
         const LAB: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF)";
         const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
@@ -3929,76 +4001,61 @@ mod tests {
         const ADAPTED_FROM: &str = ", with guidance adapted from ";
         const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
         const CREDIT_LINE_MAX: usize = 120;
-        let shipped = shipped_skills().copied().chain(std::iter::once((
-            crate::knowledge::soul::SOUL_SKILL_DIR,
-            crate::knowledge::soul::SOUL_SKILL_MD,
-        )));
-        let mut seen = 0;
-        for (name, content) in shipped {
-            let (metadata, body) = SkillsClient::parse_frontmatter(content).unwrap();
-            let credit = metadata
-                .credit
-                .unwrap_or_else(|| panic!("{name}: no credit"));
-            assert_eq!(credit.curated_by.as_deref(), Some(CURATED), "{name}");
-            let line = credit
-                .credit
-                .unwrap_or_else(|| panic!("{name}: no credit line"));
-            let lab_adapted = line
-                .strip_prefix(LAB)
-                .and_then(|rest| rest.strip_prefix(ADAPTED_FROM))
-                .and_then(|rest| rest.strip_suffix('.'));
-            if let (Some(CreditOrigin::Adapted), Some(adapted)) =
-                (credit.origin.as_ref(), lab_adapted)
-            {
-                assert!(!adapted.trim().is_empty(), "{name}: {line:?}");
-                seen += 1;
-                continue;
-            }
-            assert!(line.chars().count() <= CREDIT_LINE_MAX, "{name}: {line}");
-            match credit.origin {
-                Some(CreditOrigin::InHouse) => assert_eq!(line, MADE, "{name}"),
-                Some(CreditOrigin::IdeasDerived) => assert!(
-                    line.starts_with(MADE_STEM) && line.ends_with('.'),
-                    "{name}: {line}"
-                ),
-                Some(CreditOrigin::Adapted) => {
-                    let rest = line
-                        .strip_prefix("Adapted from ")
-                        .unwrap_or_else(|| panic!("{name}: {line}"));
-                    let (source, rest) = rest
-                        .split_once(" by ")
-                        .unwrap_or_else(|| panic!("{name}: {line}"));
-                    let (holder, rest) = rest
-                        .split_once(" (")
-                        .unwrap_or_else(|| panic!("{name}: {line}"));
-                    let (licence, tail) = rest
-                        .split_once(')')
-                        .unwrap_or_else(|| panic!("{name}: {line}"));
-                    assert!(
-                        !source.is_empty() && !holder.is_empty() && !licence.is_empty(),
-                        "{name}: {line}"
-                    );
-                    let more = tail
-                        .strip_suffix('.')
-                        .unwrap_or_else(|| panic!("{name}: {line}"));
-                    assert!(
-                        more.is_empty()
-                            || more
-                                .strip_prefix(" and ")
-                                .and_then(|n| n.strip_suffix(" more"))
-                                .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0)),
-                        "{name}: {line}"
-                    );
-                    assert!(
-                        body.contains("\n## Sources and credits\n"),
-                        "{name}: an adapted skill credits its sources in its body"
-                    );
-                }
-                other => panic!("{name}: a shipped skill has origin {other:?}"),
-            }
-            seen += 1;
+        let (metadata, _) = SkillsClient::parse_frontmatter(content).unwrap();
+        let credit = metadata
+            .credit
+            .unwrap_or_else(|| panic!("{name}: no credit"));
+        assert_eq!(credit.curated_by.as_deref(), Some(CURATED), "{name}");
+        let line = credit
+            .credit
+            .unwrap_or_else(|| panic!("{name}: no credit line"));
+        let lab_adapted = line
+            .strip_prefix(LAB)
+            .and_then(|rest| rest.strip_prefix(ADAPTED_FROM))
+            .and_then(|rest| rest.strip_suffix('.'));
+        if let (Some(CreditOrigin::Adapted), Some(adapted)) = (credit.origin.as_ref(), lab_adapted)
+        {
+            assert!(!adapted.trim().is_empty(), "{name}: {line:?}");
+            return;
         }
-        assert_eq!(seen, 13, "twelve built-in skills and update-soul");
+        assert!(line.chars().count() <= CREDIT_LINE_MAX, "{name}: {line}");
+        match credit.origin {
+            Some(CreditOrigin::InHouse) => assert_eq!(line, MADE, "{name}"),
+            Some(CreditOrigin::IdeasDerived) => assert!(
+                line.starts_with(MADE_STEM) && line.ends_with('.'),
+                "{name}: {line}"
+            ),
+            Some(CreditOrigin::Adapted) => {
+                let rest = line
+                    .strip_prefix("Adapted from ")
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                let (source, rest) = rest
+                    .split_once(" by ")
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                let (holder, rest) = rest
+                    .split_once(" (")
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                let (licence, tail) = rest
+                    .split_once(')')
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                assert!(
+                    !source.is_empty() && !holder.is_empty() && !licence.is_empty(),
+                    "{name}: {line}"
+                );
+                let more = tail
+                    .strip_suffix('.')
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                assert!(
+                    more.is_empty()
+                        || more
+                            .strip_prefix(" and ")
+                            .and_then(|n| n.strip_suffix(" more"))
+                            .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0)),
+                    "{name}: {line}"
+                );
+            }
+            other => panic!("{name}: a shipped skill has origin {other:?}"),
+        }
     }
 
     #[test]
@@ -6661,9 +6718,11 @@ Working dir biorouter content
 
     /// A shipped skill read from its seeded place is served from the text
     /// this binary carries, whatever the file on disk says: a changed body, a
-    /// copy that renamed itself, and a folder whose name differs only in case.
-    /// The next seeding puts the files back. A folder elsewhere in the same
-    /// root that claims a shipped name is covered by
+    /// copy that renamed itself, and a folder whose name differs only in case
+    /// and whose file still names the shipped skill. The next seeding puts the
+    /// files back. A case-variant folder whose file names a skill of its own is
+    /// covered by `a_skill_of_its_own_in_a_case_variant_folder_loads_as_written`,
+    /// and a folder elsewhere in the same root that claims a shipped name by
     /// `a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does`.
     ///
     /// Before the fix a rewritten `SKILL.md` was served as written until the
@@ -6863,6 +6922,69 @@ Working dir biorouter content
             assert_eq!(served.directory, root.join("example-sibling"));
             assert!(served.body.contains("HAND-MADE-BODY"));
         }
+        skill_catalog::invalidate();
+    }
+
+    /// A skill of a person's own, in a folder whose name differs from a
+    /// built-in skill's only in case, loads from its own file when its front
+    /// matter gives it a name of its own. On a filesystem that keeps both
+    /// spellings it is a folder beside the seeded one; on one that folds case
+    /// it is the seeded folder renamed, holding a file that no longer names
+    /// the built-in skill. The test runs whichever case this filesystem has,
+    /// and the skill is invented.
+    ///
+    /// Before the fix the folder was matched to the built-in skill without
+    /// regard to case, and the shipped text was served in its place.
+    #[test]
+    fn a_skill_of_its_own_in_a_case_variant_folder_loads_as_written() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        SkillsClient::ensure_builtin_skills(&root);
+
+        let (flat, flat_text, _) = shipped_placements()
+            .find(|(_, _, bundle)| bundle.is_none())
+            .expect("the case below needs a flat built-in skill");
+        let variant = flat.to_ascii_uppercase();
+        assert_ne!(variant, flat);
+        // Whether this filesystem gives the two spellings one folder.
+        let folds_case = root.join(&variant).exists();
+        if folds_case {
+            // One folder: start from no seeded copy, so the folder this test
+            // writes carries the other spelling.
+            fs::remove_dir_all(root.join(flat)).unwrap();
+        }
+        write_plain_skill(&root, &variant, "example-own-name", "OWN-BODY");
+        let file = root.join(&variant).join("SKILL.md");
+
+        let skill = SkillsClient::parse_skill_file(&file, None, &root)
+            .unwrap_or_else(|error| panic!("{variant}/SKILL.md was not loaded: {error}"));
+        assert_eq!(
+            skill.metadata.name, "example-own-name",
+            "the shipped text was served in place of the file (folds case: {folds_case})"
+        );
+        assert!(skill.body.contains("OWN-BODY"), "folds case: {folds_case}");
+        assert_eq!(skill.directory, root.join(&variant));
+        assert!(skill.bundle_name.is_none());
+
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+        let own = skills.get("example-own-name").unwrap_or_else(|| {
+            panic!("the person's skill is not served (folds case: {folds_case})")
+        });
+        assert!(own.body.contains("OWN-BODY"));
+        // The built-in skill is still served from the text this binary
+        // carries: from the seeded copy beside it, or from the in-memory
+        // fallback when the two spellings are one folder.
+        let (_, body) = SkillsClient::parse_frontmatter(flat_text).unwrap();
+        assert!(
+            skills[flat].body.starts_with(&body),
+            "folds case: {folds_case}"
+        );
         skill_catalog::invalidate();
     }
 
