@@ -130,7 +130,14 @@ jobs:
       - name: Check the declarations channel and its floors
         run: node --test landing/scripts/declarations.test.mjs
 
+      # --released-private reads GitHub's API, which allows a hosted runner's
+      # shared address 60 unauthenticated requests an hour and answers 403 at
+      # random past that. The job's read-only token lifts the limit;
+      # check-catalog.mjs sends it to https://api.github.com only, never to the
+      # raw.githubusercontent.com reads --remote makes.
       - name: Check the BAAM catalogs, skills mirror and released private set
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node landing/scripts/check-catalog.mjs --remote --released-private
 
       # The two checks above are about the CATALOG. This one is about the PAGE

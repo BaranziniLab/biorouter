@@ -76,7 +76,11 @@
 // landing deploy's --remote run leaves it out until every repository carries
 // its generated section. --released-private checks the published Biorouter
 // version that covers the active private rows (by compiled key, or, once the
-// pin records the tier at install, by the release alone). A run without remote checks
+// pin records the tier at install, by the release alone). It reads the release
+// and its tag through GitHub's API, with GITHUB_TOKEN (else GH_TOKEN) as a
+// bearer token when one is set, sent to https://api.github.com and nowhere else:
+// unauthenticated, a hosted runner shares 60 requests an hour with every other
+// job on its address and the API answers 403 at random. A run without remote checks
 // makes no request. No dependencies.
 
 import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
@@ -991,6 +995,35 @@ export function extensionRepoFileUrl(row, file) {
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const isHttps = (u) => /^https:\/\//i.test(String(u));
 
+/** The one origin a GitHub token is ever sent to. */
+export const GITHUB_API_ORIGIN = 'https://api.github.com';
+
+/**
+ * The token GitHub API reads are made with: GITHUB_TOKEN, else GH_TOKEN,
+ * trimmed; null when neither holds one. Without it every read shares GitHub's
+ * limit of 60 unauthenticated requests an hour per address, which a hosted
+ * runner's shared address runs out of, so the API answers 403 at random there.
+ * The value is never printed.
+ */
+export function githubApiToken(env = process.env) {
+  for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) {
+    const value = typeof env?.[name] === 'string' ? env[name].trim() : '';
+    if (value) return value;
+  }
+  return null;
+}
+
+/** True when `url` is on GITHUB_API_ORIGIN exactly (https, default port), with no user or password in it. */
+export function isGithubApiUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(String(url));
+  } catch {
+    return false;
+  }
+  return parsed.origin === GITHUB_API_ORIGIN && parsed.username === '' && parsed.password === '';
+}
+
 /**
  * One file over https, read as text and never run: { status: 'ok', text },
  * { status: 'missing' } for a 404, or { status: 'error', message }. At most
@@ -999,8 +1032,23 @@ const isHttps = (u) => /^https:\/\//i.test(String(u));
  * `maxRedirects` of them: each Location is resolved and refused unless it is
  * https, before anything is sent to it, so no hop ever reaches a plain http
  * address.
+ *
+ * `githubToken` is sent as a bearer token with the first request only, and only
+ * when `url` is on GITHUB_API_ORIGIN (isGithubApiUrl): never to another host and
+ * never on a redirect hop, wherever the hop points. No error message carries it.
  */
-export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes = PV16_MAX_BYTES, timeoutMs = PV16_TIMEOUT_MS, maxRedirects = PV16_MAX_REDIRECTS } = {}) {
+export async function fetchBounded(url, { githubToken = null, ...options } = {}) {
+  const token = typeof githubToken === 'string' ? githubToken.trim() : '';
+  const authorization = token && isGithubApiUrl(url) ? `Bearer ${token}` : null;
+  const result = await fetchBoundedUnscrubbed(url, options, authorization);
+  if (token && result.status === 'error' && String(result.message).includes(token)) {
+    return { ...result, message: String(result.message).split(token).join('<token>') };
+  }
+  return result;
+}
+
+/** fetchBounded's work; `authorization` is the header value for the first request, or null. Its messages are not scrubbed. */
+async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBytes = PV16_MAX_BYTES, timeoutMs = PV16_TIMEOUT_MS, maxRedirects = PV16_MAX_REDIRECTS } = {}, authorization = null) {
   if (!isHttps(url)) return { status: 'error', message: `${url} is not an https address` };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1013,7 +1061,8 @@ export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes
     let current = String(url);
     let resp;
     for (let hops = 0; ; hops += 1) {
-      resp = await fetchImpl(current, { signal: controller.signal, redirect: 'manual', headers });
+      const sent = hops === 0 && authorization ? { ...headers, authorization } : headers;
+      resp = await fetchImpl(current, { signal: controller.signal, redirect: 'manual', headers: sent });
       if (!REDIRECT_STATUSES.has(resp.status)) break;
       const location = resp.headers?.get?.('location');
       await resp.body?.cancel().catch(() => {});
@@ -1099,12 +1148,14 @@ export function pinRecordsTier(tag, since) {
  * those same keys. Verify the release and its pinned tag before reading
  * the compiled allowlist at that commit. A pin at or above
  * `recordsTierSince` needs no compiled key: that release records the row's
- * tier at install.
+ * tier at install. The two API reads carry `githubToken` (GITHUB_TOKEN or
+ * GH_TOKEN by default); fetchBounded keeps it from every other host.
  */
 export async function checkPrivateRelease(rows, {
   pin = RELEASED_PRIVATE,
   recordsTierSince = RECORDS_TIER_AT_INSTALL_SINCE,
   fetchImpl = globalThis.fetch,
+  githubToken = githubApiToken(),
 } = {}) {
   const activePrivate = rows.filter((row) => row.status === 'active' && row.privacy === 'private');
   if (!activePrivate.length) return [];
@@ -1112,7 +1163,7 @@ export async function checkPrivateRelease(rows, {
   const { tag, commit } = pin;
   const api = `https://api.github.com/repos/${APP_REPO}`;
   const read = async (url) => {
-    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0 });
+    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0, githubToken });
     if (result.status !== 'ok') throw new Error(result.message ?? `${url} was not found`);
     return result.text;
   };
