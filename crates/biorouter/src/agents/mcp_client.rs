@@ -2335,6 +2335,131 @@ mod tests {
         assert_eq!(sent[0]["params"]["requestId"], request["id"]);
     }
 
+    /// Every tools/call names the running Biorouter in `_meta["biorouter-host-version"]`, with
+    /// the version `initialize` reported as `clientInfo.version`, so a server can tell which
+    /// host it serves. Read off the wire, as the extension received it. The key joins the
+    /// `_meta` object the other keys ride in and replaces none of them. It is spelled literally
+    /// here because pinning the wire format is the point of this test.
+    #[tokio::test]
+    async fn host_version_rides_every_tool_call_beside_the_other_meta_keys() {
+        use biorouter_mcp::knowledge::affiliation::CAPABILITY_AFFILIATION_META_KEY as AFFILIATION;
+        use biorouter_mcp::knowledge::tier::CAPABILITY_TIER_META_KEY as TIER;
+
+        let (client, mut seen) = connect_recording().await;
+        let initialize = next_received(&mut seen, "initialize").await;
+        let reported = initialize["params"]["clientInfo"]["version"].clone();
+        assert!(
+            reported.as_str().is_some_and(|version| !version.is_empty()),
+            "initialize reported no version: {initialize}"
+        );
+
+        // A call that carries nothing but the session id.
+        client
+            .call_tool("echo", None, recording_meta(), CancellationToken::new())
+            .await
+            .expect("the extension answers `echo`");
+        let plain = next_received(&mut seen, "tools/call").await;
+        let sent = &plain["params"]["_meta"];
+        assert_eq!(sent["biorouter-host-version"], reported, "{plain}");
+        assert_eq!(sent[SESSION_ID_HEADER], "sess-stop", "{plain}");
+
+        // A call that carries every other key the host sets.
+        let (token, _route) = client.register_dispatch().await;
+        let token = token.expect("every dispatch is given a token");
+        let mut meta = recording_meta()
+            .with_progress_token(token.clone())
+            .with_capability_private(true)
+            .with_capability_affiliation(Some("institution:example".to_string()));
+        meta.post_edit_diagnostics = true;
+        meta.file_access_token = Some("example-token".to_string());
+        meta.file_access_action = Some("example-action".to_string());
+        meta.computer_use_generation = Some("example-generation".to_string());
+        meta.computer_use_grant = Some("observe".to_string());
+        client
+            .call_tool("echo", None, meta, CancellationToken::new())
+            .await
+            .expect("the extension answers `echo`");
+        let full = next_received(&mut seen, "tools/call").await;
+        let sent = &full["params"]["_meta"];
+        assert_eq!(sent["biorouter-host-version"], reported, "{full}");
+        assert_eq!(sent[SESSION_ID_HEADER], "sess-stop", "{full}");
+        assert_eq!(
+            sent["progressToken"],
+            serde_json::to_value(wire_progress_token(&token)).unwrap(),
+            "{full}"
+        );
+        assert_eq!(sent["biorouter-post-edit-diagnostics"], true, "{full}");
+        assert_eq!(
+            sent["biorouter-file-access-token"], "example-token",
+            "{full}"
+        );
+        assert_eq!(
+            sent["biorouter-file-access-action"], "example-action",
+            "{full}"
+        );
+        assert_eq!(
+            sent["computer_use_generation"], "example-generation",
+            "{full}"
+        );
+        assert_eq!(sent["computer_use_grant"], "observe", "{full}");
+        assert_eq!(sent[TIER], "private", "{full}");
+        assert_eq!(sent[AFFILIATION], "institution:example", "{full}");
+    }
+
+    /// The host version joins whatever `_meta` the caller already set: a key of the caller's
+    /// own survives with its value, and a host version already present is replaced by the one
+    /// `initialize` reports, so a stale value never reaches a server.
+    #[test]
+    fn host_version_joins_the_callers_meta_without_replacing_its_keys() {
+        let reported =
+            <BioRouterClient as ClientHandler>::get_info(&client_with(&new_routes(), false))
+                .client_info
+                .version;
+
+        let mut caller = Meta::new();
+        caller.0.insert(
+            "example.test/caller-key".to_string(),
+            Value::String("kept".to_string()),
+        );
+        caller.0.insert(
+            "biorouter-host-version".to_string(),
+            Value::String("stale-not-a-version".to_string()),
+        );
+        let mut extensions = Extensions::default();
+        extensions.insert(caller);
+
+        let extensions = McpMeta::new(
+            "sess-1",
+            crate::privacy::CallCapability::for_test_restricted(),
+        )
+        .with_progress_token("tok-xyz")
+        .inject_into_extensions(extensions);
+        let sent = extensions.get::<Meta>().expect("meta present");
+
+        assert_eq!(
+            sent.0
+                .get("biorouter-host-version")
+                .and_then(|value| value.as_str()),
+            Some(reported.as_str())
+        );
+        assert_eq!(
+            sent.0
+                .get("example.test/caller-key")
+                .and_then(|value| value.as_str()),
+            Some("kept")
+        );
+        assert_eq!(
+            sent.0
+                .get(SESSION_ID_HEADER)
+                .and_then(|value| value.as_str()),
+            Some("sess-1")
+        );
+        assert_eq!(
+            sent.get_progress_token(),
+            Some(ProgressToken(NumberOrString::String("tok-xyz".into())))
+        );
+    }
+
     #[test]
     fn test_progress_token_key_forms() {
         assert_eq!(
