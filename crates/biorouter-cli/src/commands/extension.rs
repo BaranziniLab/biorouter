@@ -606,6 +606,7 @@ mod tests {
             skills: Vec::new(),
             enabled: false,
             operator_pinned_off: false,
+            archive_sha256: None,
             dependencies_unpinned: false,
             registry_notice: None,
         }
