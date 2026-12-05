@@ -1352,9 +1352,11 @@ lists (an id an older app recorded, a row a later registry dropped) and a regist
 read at all (the live authority could not be saved) record nothing new, and the install goes ahead
 as it would with no recorded tier, the compiled set, the live authority and the registry-id join
 still deciding. A registry that could not be read is logged and named in the install's result. The
-agent's install still refuses an id no copy lists, as it always has, because it resolves the row
-itself before it installs. An app that predates these fields reads a record that carries them
-unchanged, because the record ignores fields it does not know.
+row is read without its catalog floor, so a floor above the running version neither refuses the
+install here nor keeps the row's tier out of the record. The agent's install still refuses an id no
+copy lists, as it always has, because it resolves the row itself before it installs. An app that
+predates these fields reads a record that carries them unchanged, because the record ignores fields
+it does not know.
 
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where

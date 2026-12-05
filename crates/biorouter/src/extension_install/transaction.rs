@@ -785,6 +785,11 @@ impl ExtensionInstallTransaction {
     /// itself before it builds the transaction, as the agent's install does. A
     /// load that failed is logged and said in the report's `registry_notice`,
     /// in the loader's own words.
+    ///
+    /// The row is read through the resolver removal uses, which applies no
+    /// catalog floor: the floor belongs to the door that resolves a row
+    /// before it downloads, and a floor above this build must neither refuse
+    /// the install here nor hide a private row's facts from its receipt.
     async fn resolve_marketplace_row(&mut self) {
         let InstallSource::Marketplace { registry_id, .. } = &self.source else {
             return;
@@ -806,10 +811,10 @@ impl ExtensionInstallTransaction {
             }
         };
         // The caller authorised this install already; the row is read only for
-        // its facts, so every row is visible here.
+        // its facts, so every row is visible here, whatever its catalog floor.
         match loaded
             .catalog
-            .resolve_extension_for_install(&registry_id, crate::privacy::ProviderTier::Private)
+            .resolve_extension_for_removal(&registry_id, crate::privacy::ProviderTier::Private)
         {
             Ok(row) => self.recorded = RecordedFacts::of(row),
             Err(_) => debug!(
