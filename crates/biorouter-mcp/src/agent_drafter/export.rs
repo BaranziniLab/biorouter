@@ -2084,36 +2084,37 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn fat_export_compiler_probe_requires_the_pin_and_has_a_deadline() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::test_sandbox::write_executable;
         use std::time::{Duration, Instant};
         let dir = TempDir::new().unwrap();
         let compiler = dir.path().join("compiler-probe");
-        std::fs::write(
+        // Each rewrite goes through the child writer too: the probe runs the file
+        // right after it.
+        write_executable(
             &compiler,
             format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", bundle::ESBUILD_VERSION),
-        )
-        .unwrap();
-        std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
         verify_esbuild_version(&compiler, Duration::from_secs(5)).unwrap();
-        std::fs::write(&compiler, "#!/bin/sh\nprintf '%s\\n' '0.0.0'\n").unwrap();
+        write_executable(&compiler, "#!/bin/sh\nprintf '%s\\n' '0.0.0'\n", 0o755);
         assert!(verify_esbuild_version(&compiler, Duration::from_secs(5))
             .unwrap_err()
             .to_string()
             .contains("pinned release"));
-        std::fs::write(
+        write_executable(
             &compiler,
             format!(
                 "#!/bin/sh\nprintf '%s' '{}{}unexpected'\n",
                 bundle::ESBUILD_VERSION,
                 " ".repeat(64)
             ),
-        )
-        .unwrap();
+            0o755,
+        );
         assert!(verify_esbuild_version(&compiler, Duration::from_secs(5))
             .unwrap_err()
             .to_string()
             .contains("pinned release"));
-        std::fs::write(&compiler, "#!/bin/sh\nwhile :; do :; done\n").unwrap();
+        write_executable(&compiler, "#!/bin/sh\nwhile :; do :; done\n", 0o755);
         let started = Instant::now();
         let error = verify_esbuild_version(&compiler, Duration::from_millis(100)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
@@ -2123,7 +2124,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn fat_export_compiler_probe_does_not_wait_for_descendant_stdout() {
-        use std::os::unix::fs::PermissionsExt;
         use std::sync::mpsc;
         use std::time::Duration;
 
@@ -2133,7 +2133,7 @@ mod tests {
         let pid_file = dir.path().join("child-pid");
         let pipe_name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(pipe_name.as_ptr(), 0o600) }, 0);
-        std::fs::write(
+        crate::test_sandbox::write_executable(
             &compiler,
             format!(
                 "#!/bin/sh\ncat < '{}' &\nprintf '%s' \"$!\" > '{}'\nprintf '%s\\n' '{}'\n",
@@ -2141,9 +2141,8 @@ mod tests {
                 pid_file.display(),
                 bundle::ESBUILD_VERSION
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
 
         let (completed, completion) = mpsc::channel();
         let probe = std::thread::spawn(move || {
