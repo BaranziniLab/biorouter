@@ -344,8 +344,9 @@ Office skills, in office-word, office-excel, office-powerpoint and office-pdf
              Mahesh Murag, Kenshiro Nakagawa (docx), Keith Lazuka and ant-andi
   Changes:   rewritten for Biorouter's tools, folder access and privacy
              tiers; the financial-model conventions recast as general rules;
-             the scripts, the npm and Node routes, the accept script, the
-             LibreOffice shim and the schema files are not used
+             the pptx palette table replaced by contrast rules; the scripts,
+             the npm and Node routes, the accept script, the LibreOffice shim
+             and the schema files are not used
   Licence text:
     in this repository   LICENSE
 

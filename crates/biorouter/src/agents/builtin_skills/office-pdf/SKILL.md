@@ -209,31 +209,3 @@ A success message, extracted text, image dimensions, or an image path alone is n
 visual inspection. Inspect the rendered images after the last edit and repair
 clipping, overlapping text, crowded labels, and broken pagination before delivery.
 If images are unavailable, state the limitation instead of claiming visual QA.
-
-## Sources and credits
-
-This skill is written for Biorouter. Some of its rules are adapted, in new words,
-from:
-
-- The `pdf` skill of anthropics/skills (path `skills/pdf`, chiefly `FORMS.md`, with
-  two notes from `SKILL.md` and `REFERENCE.md`; commit
-  `e4bb5d960d87126ff3b3a8af1a104b7db67560ba`), Apache License 2.0 from commit
-  `2c5958ecac` on, copyright Anthropic, PBC (the upstream appendix line is left
-  unfilled). Contributors: Peter Lai, Mahesh Murag, Keith Lazuka and ant-andi.
-  Used: the form-field inventory, the fill and verify order, and the method for
-  forms without fields.
-- The `pdf-generation` skill of aipoch/open-science (path
-  `resources/skills/pdf-generation`, commit
-  `d50562b5b9611b5a324f653d7e4063cb3ab102f2`), Apache License 2.0, copyright 2026
-  AIPOCH. Contributor: cyj1116. Used: the ReportLab markup rules and the form
-  checks, with the safeguards above added.
-- Ideas only, no text: the PDF attachment handling of different-ai/openwork
-  (path `apps/server/src/opencode-plugins/openwork-pdf-attachments.ts` and
-  `apps/server/src/pdf-attachments/`, commit
-  `de0f88b56ee7f26d0093c80c08d0a9934bb06efe`), MIT, copyright Different AI, Inc.
-  Contributors: Jalil (reachjalil) and ben. Used: the rules for reading long and
-  scanned PDFs.
-
-Changes: rewritten for Biorouter's tools and privacy tiers. None of
-the upstream scripts are used. Biorouter's NOTICE file carries the license
-notices.

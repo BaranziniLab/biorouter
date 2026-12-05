@@ -22,14 +22,12 @@ nor scripts, assets, or private runtimes. The new contexts are original instruct
 using public Python library interfaces. It does not claim that a vendor package has
 been ported wholesale or that native Office applications are bundled.
 
-Update (December 2026): the Office skills of anthropics/skills became Apache-2.0
-at commit `2c5958ecac`, so the four contexts now adapt some of their rules, in
-Biorouter's words, from those skills and from aipoch/open-science (Apache-2.0),
-with ideas from different-ai/openwork (MIT). Each context is marked adapted in its
-front matter and lists its sources and contributors under "Sources and credits".
-The statement above still holds for scripts, assets and runtimes: none are taken.
-The checker scripts are a separate marketplace skill package, office-toolkit,
-which a context mentions only by name.
+Update (December 2026): the four contexts now adapt some of their rules, in
+Biorouter's words, from outside skills whose licences allow it. Each context is
+marked adapted in its front matter, and Biorouter's `NOTICE` (its section
+"OUTSIDE WORK IN BUILT-IN SKILLS") names every source with its path, commit,
+licence and contributors. The statement above still holds for scripts, assets
+and runtimes: none are taken.
 
 Codex operation markers, workspace dependency loaders, special citation directives,
 and Claude-specific tool/identity assumptions are not Biorouter interfaces. Outputs
