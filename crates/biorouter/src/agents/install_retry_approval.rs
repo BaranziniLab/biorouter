@@ -26,7 +26,10 @@
 //!    binding: the admission records its tool request's id for the log only,
 //!    and nothing compares it. It ends when that dispatch is refused before
 //!    its handler, or when its result returns or is dropped, so a normally
-//!    finished turn leaves none.
+//!    finished turn leaves none. One call holds one admission at a time in a
+//!    chat incarnation: a second call of the same install while the first is
+//!    in flight, such as a second one in the same reply, asks on its ordinary
+//!    card as a call with no grant does.
 //!    The extension spends it once, first ([`InstallRetryAdmission::take`]),
 //!    and honours the grant only with it, on a live turn, for the same call in
 //!    the same chat incarnation. A call that reaches the extension any other
@@ -46,7 +49,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures::FutureExt;
 use rmcp::model::{ErrorData, JsonObject};
@@ -305,6 +308,9 @@ pub(super) struct InstallRetryAdmission {
     request_id: String,
     turn: CancellationToken,
     spent: AtomicBool,
+    /// Marks this call in flight in its chat incarnation until the admission
+    /// drops, with its dispatch ([`InstallRetryApprovals::admit`]).
+    _in_flight: Arc<()>,
 }
 
 impl InstallRetryAdmission {
@@ -376,6 +382,13 @@ struct Offer {
     cancellation: CancellationToken,
 }
 
+/// An admitted call whose admission has not dropped yet.
+struct InFlight {
+    session: SessionKey,
+    call: InstallRetryCall,
+    admission: Weak<()>,
+}
+
 #[derive(Default)]
 struct State {
     chats: HashMap<String, ChatPins>,
@@ -383,6 +396,9 @@ struct State {
     /// Bumped by every revocation, so an attempt that was running when it came
     /// cannot pin again on its way out.
     revocations: HashMap<String, u64>,
+    /// Admitted calls still in flight, so one call holds one admission at a
+    /// time ([`InstallRetryApprovals::admit`]).
+    in_flight: Vec<InFlight>,
 }
 
 impl State {
@@ -614,6 +630,13 @@ impl InstallRetryApprovals {
     /// extension spends it, checks the whole binding and the archive itself,
     /// and asks again on any change. Only the loop's skip, behind its own
     /// guards, calls this.
+    ///
+    /// One call holds one admission at a time in a chat incarnation. The loop
+    /// admits every call of a reply before any dispatch runs, so a second call
+    /// of the same install in that reply, or one made while the first
+    /// dispatch still runs, is not admitted: it asks on its ordinary card, as
+    /// a call with no grant does. The call is admitted again once the first
+    /// admission drops with its dispatch.
     pub(super) fn admit(
         &self,
         session: &SessionKey,
@@ -621,17 +644,34 @@ impl InstallRetryApprovals {
         request_id: &str,
         turn: &CancellationToken,
     ) -> Option<InstallRetryAdmission> {
-        let state = self.state.lock().ok()?;
+        let mut state = self.state.lock().ok()?;
         let chat = state.chats.get(&session.id)?;
         if chat.incarnation != session.incarnation || turn.is_cancelled() || !chat.grants(call) {
             return None;
         }
+        state
+            .in_flight
+            .retain(|entry| entry.admission.strong_count() > 0);
+        if state
+            .in_flight
+            .iter()
+            .any(|entry| entry.session == *session && entry.call == *call)
+        {
+            return None;
+        }
+        let in_flight = Arc::new(());
+        state.in_flight.push(InFlight {
+            session: session.clone(),
+            call: call.clone(),
+            admission: Arc::downgrade(&in_flight),
+        });
         Some(InstallRetryAdmission {
             session: session.clone(),
             call: call.clone(),
             request_id: request_id.to_owned(),
             turn: turn.clone(),
             spent: AtomicBool::new(false),
+            _in_flight: in_flight,
         })
     }
 
