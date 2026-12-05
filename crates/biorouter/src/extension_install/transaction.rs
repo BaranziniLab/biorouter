@@ -229,6 +229,10 @@ pub struct ExtensionInstallTransaction {
     /// path of its last good copy ([`Self::read_registry_from`]).
     #[cfg(test)]
     registry_for_test: Option<(Box<dyn crate::marketplace::RegistryFetcher + Send>, PathBuf)>,
+    /// A load failure a test hands the install in place of any registry
+    /// ([`Self::fail_registry_load_with`]).
+    #[cfg(test)]
+    registry_load_error_for_test: Option<String>,
     /// Everything this run created, in the order it created it, so a failure
     /// undoes exactly its own work and nothing else.
     undo: Undo,
@@ -408,6 +412,8 @@ impl ExtensionInstallTransaction {
             recorded: RecordedFacts::default(),
             #[cfg(test)]
             registry_for_test: None,
+            #[cfg(test)]
+            registry_load_error_for_test: None,
             undo: Undo::default(),
         }
     }
@@ -421,6 +427,15 @@ impl ExtensionInstallTransaction {
         cache: PathBuf,
     ) -> Self {
         self.registry_for_test = Some((Box::new(fetcher), cache));
+        self
+    }
+
+    /// Make the catalog load this install reads its row through fail with a
+    /// cache error carrying `message`, as the load does when the live private
+    /// authority cannot be saved.
+    #[cfg(test)]
+    pub(crate) fn fail_registry_load_with(mut self, message: &str) -> Self {
+        self.registry_load_error_for_test = Some(message.to_owned());
         self
     }
 
@@ -736,6 +751,9 @@ impl ExtensionInstallTransaction {
     {
         #[cfg(test)]
         {
+            if let Some(message) = &self.registry_load_error_for_test {
+                return Err(crate::marketplace::MarketplaceError::Cache(message.clone()));
+            }
             if let Some((fetcher, cache)) = &self.registry_for_test {
                 return crate::marketplace::load_marketplace_catalog_from(&**fetcher, cache).await;
             }

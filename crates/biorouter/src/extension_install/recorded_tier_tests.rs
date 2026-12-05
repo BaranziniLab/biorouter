@@ -247,8 +247,14 @@ async fn a_private_row_that_permits_no_institution_installs_and_permits_none() {
     forget(&id, Some(&receipt));
 }
 
+/// Second review of Brief 11, M2. A row no copy of the registry lists (an id
+/// an older app recorded, a row a later registry dropped) has no tier to
+/// record, and that is not a reason to refuse: the reviewed-bytes route and
+/// the terminal's resume install it as they do on main, and the receipt
+/// records no tier. The agent's install still refuses such an id, because it
+/// resolves the row itself before it builds the transaction.
 #[tokio::test]
-async fn an_install_whose_row_no_copy_lists_is_refused() {
+async fn an_install_whose_row_no_copy_lists_installs_and_records_no_tier() {
     let scratch = tempfile::tempdir().unwrap();
     let other = invented("example-public");
     // A live copy that lists another row; then, offline, the last good copy
@@ -261,24 +267,70 @@ async fn an_install_whose_row_no_copy_lists_is_refused() {
         (None, &empty_cache),
     ];
     for (live, cache) in copies {
+        // The daemon route installs the reviewed bytes.
         let id = invented("example-unlisted");
         let reviewed = marketplace(&id, &row_url(&id), live.clone(), cache)
             .run_reviewed_file(bundle_for(scratch.path(), &id), no_build)
             .await;
-        let terminal = marketplace(&id, &row_url(&id), live.clone(), cache)
-            .run(CredentialPolicy::Refuse, None)
-            .await;
-        for report in [reviewed, terminal] {
-            let reason = failed_reason(&report.state);
-            assert!(
-                reason.contains("cannot be known") && reason.contains(&id),
-                "{reason}"
-            );
-            assert!(get_extension_entry_by_name(&id).is_none());
-            assert!(!extensions_root().join(&id).exists());
-            assert!(extension_provenance_for_key(&name_to_key(&id)).is_none());
-        }
+        assert_eq!(reviewed.state, InstallState::Installed, "{reviewed:?}");
+        let receipt =
+            extension_provenance_for_key(&name_to_key(&id)).expect("the install wrote a receipt");
+        assert_eq!(receipt.registry_id, id);
+        assert!(!receipt.private, "{receipt:?}");
+        let written = serde_json::to_value(&receipt).unwrap();
+        assert!(written.get("institutions").is_none(), "{written}");
+        forget(&id, Some(&receipt));
+
+        // The terminal's resume reads the registry before the download, and
+        // goes on to the download (refused here before any request, since the
+        // address is not https) or stops at a missing `uv`, never at the row.
+        let id = invented("example-unlisted");
+        let terminal = marketplace(
+            &id,
+            "http://example.invalid/refused-before-any-request.brxt",
+            live.clone(),
+            cache,
+        )
+        .run(CredentialPolicy::Refuse, None)
+        .await;
+        let reason = failed_reason(&terminal.state);
+        assert!(
+            !reason.contains("cannot be known") && !reason.contains("No copy of the marketplace"),
+            "{reason}"
+        );
+        assert!(get_extension_entry_by_name(&id).is_none());
+        assert!(!extensions_root().join(&id).exists());
+        assert!(extension_provenance_for_key(&name_to_key(&id)).is_none());
     }
+}
+
+/// Second review of Brief 11, M2. A registry that cannot be loaded at all
+/// (here, as when the live private authority cannot be saved) is not a
+/// reason to refuse either, and it is not an unlisted row: the install goes
+/// ahead as it does on main, records no tier, and its result says why, in
+/// the loader's own words.
+#[tokio::test]
+async fn an_install_whose_registry_cannot_be_loaded_installs_and_says_why() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("registry-last-good.json");
+    let id = invented("example-public");
+    let failure = "example failure: the authority could not be saved";
+    let report = marketplace(&id, &row_url(&id), Some(listing(&[&id], &[])), &cache)
+        .fail_registry_load_with(failure)
+        .run_reviewed_file(bundle_for(scratch.path(), &id), no_build)
+        .await;
+    assert_eq!(report.state, InstallState::Installed, "{report:?}");
+    let written = serde_json::to_value(&report).unwrap();
+    let notice = written["registryNotice"].as_str().unwrap_or_default();
+    assert!(notice.contains(failure), "{written}");
+    assert!(
+        !notice.contains("cannot be known") && !notice.contains("No copy of the marketplace"),
+        "{notice}"
+    );
+    let receipt =
+        extension_provenance_for_key(&name_to_key(&id)).expect("the install wrote a receipt");
+    assert!(!receipt.private, "{receipt:?}");
+    forget(&id, Some(&receipt));
 }
 
 #[tokio::test]
