@@ -1140,6 +1140,61 @@ mod tests {
         );
     }
 
+    /// What an attempt that showed no card asks before it goes on: whether the
+    /// grant its ticket was planned under still stands. A revocation (Stop,
+    /// the chat's deletion, the agent's removal) ends it whether or not a turn
+    /// was cancelled, and a grant made again after it is not the one the
+    /// ticket holds. Another attempt's success or other bytes end it too. A
+    /// retry that failed again on the same bytes keeps it.
+    #[tokio::test]
+    async fn a_tickets_grant_stands_until_a_revocation_or_its_pin_ends() {
+        let destination = tempfile::tempdir().unwrap();
+        let scope = scope_at(destination.path());
+        let session = key("standing-chat", 9);
+        let approvals = InstallRetryApprovals::default();
+        let actions = Arc::new(PendingUserActions::default());
+
+        // No pin, and a pin a person has not allowed retries of: no grant.
+        let (_, fresh) = approvals.plan(&session, scope.clone());
+        assert!(!approvals.grant_stands(&fresh));
+        approvals.settle(&fresh, &failed(Some(FIRST)), false);
+        let (_, pinned) = approvals.plan(&session, scope.clone());
+        assert!(!approvals.grant_stands(&pinned));
+
+        // Granted, it stands, and a retry that failed again on the same bytes
+        // keeps it.
+        granted(&approvals, &actions, &session, &scope);
+        let (_, ticket) = approvals.plan(&session, scope.clone());
+        assert!(approvals.grant_stands(&ticket));
+        let (_, again) = approvals.plan(&session, scope.clone());
+        approvals.settle(&again, &failed(Some(FIRST)), false);
+        assert!(approvals.grant_stands(&ticket));
+        // Never for another chat incarnation of the same id.
+        let (_, elsewhere) = approvals.plan(&key("standing-chat", 10), scope.clone());
+        assert!(!approvals.grant_stands(&elsewhere));
+
+        // A revocation ends it, and a grant made again afterwards is another.
+        approvals.revoke(&session.id);
+        assert!(!approvals.grant_stands(&ticket));
+        granted(&approvals, &actions, &session, &scope);
+        assert!(!approvals.grant_stands(&ticket));
+
+        // Another attempt's success ends it.
+        let (_, ticket) = approvals.plan(&session, scope.clone());
+        assert!(approvals.grant_stands(&ticket));
+        let (_, success) = approvals.plan(&session, scope.clone());
+        approvals.settle(&success, &report(InstallState::Installed, Some(FIRST)), false);
+        assert!(!approvals.grant_stands(&ticket));
+
+        // Another attempt that read other bytes ends it.
+        granted(&approvals, &actions, &session, &scope);
+        let (_, ticket) = approvals.plan(&session, scope.clone());
+        assert!(approvals.grant_stands(&ticket));
+        let (_, other) = approvals.plan(&session, scope.clone());
+        approvals.settle(&other, &failed(Some(OTHER)), false);
+        assert!(!approvals.grant_stands(&ticket));
+    }
+
     /// What the extension does with the admission its dispatch holds: spend it
     /// once, first, and find nothing on a second ask.
     async fn spend_once(session: SessionKey) -> bool {

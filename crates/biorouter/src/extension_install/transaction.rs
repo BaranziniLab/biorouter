@@ -2724,6 +2724,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(extensions_root().join(&name));
     }
 
+    /// A pinned run held to its pin ([`ExtensionInstallTransaction::while_pin_stands`])
+    /// whose pin ended while it read the archive asks its caller on the pinned
+    /// bytes too, once, with the SHA-256 it read, before a lease, a claim, a
+    /// build or a package file exists. A pin that still stands reads on
+    /// without asking.
+    #[tokio::test]
+    async fn a_pinned_run_whose_pin_ended_asks_on_the_pinned_bytes() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("ended-pin-{}", uuid::Uuid::new_v4().simple());
+        let archive = dir.path().join("bundle.brxt");
+        local_bundles::write_bundle(&archive, &name, "read");
+        let read = archive_sha256(&archive).unwrap();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let checked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run = |stands: bool| {
+            let checked = std::sync::Arc::clone(&checked);
+            ExtensionInstallTransaction::new(InstallSource::LocalFile {
+                path: archive.clone(),
+            })
+            .enabled(false)
+            .on_other_archive(read.clone(), other_archive(&asked, Err("the card was refused")))
+            .while_pin_stands(Box::new(move || {
+                checked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                stands
+            }))
+            .run(CredentialPolicy::Refuse, None)
+        };
+
+        // The pin ended: the run asks on the pinned bytes, and stops there.
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(false)).await;
+        assert_eq!(
+            report.state,
+            InstallState::Failed {
+                reason: "the card was refused".to_owned()
+            }
+        );
+        assert_eq!(report.archive_sha256.as_deref(), Some(read.as_str()));
+        assert_eq!(*asked.lock().unwrap(), vec![read.clone()]);
+        assert_eq!(checked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(bundles.builds(), 0);
+        assert!(!extensions_root().join(&name).exists());
+
+        // The pin stands: the run asks nothing and installs those bytes.
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(true)).await;
+        assert_eq!(report.state, InstallState::Installed, "{report:?}");
+        assert_eq!(*asked.lock().unwrap(), vec![read]);
+        assert_eq!(checked.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(bundles.builds(), 1);
+        assert_eq!(local_bundles::installed_marker(&name), "read");
+
+        remove_extension(&name_to_key(&name));
+        let _ = std::fs::remove_dir_all(extensions_root().join(&name));
+    }
+
     /// Every run reports the digest of what it read, even when the bundle is
     /// then refused, and a pin that matches (in either case) reads on without
     /// asking.
