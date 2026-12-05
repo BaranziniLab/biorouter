@@ -1,7 +1,7 @@
 # Tool output a model reads
 
 > **What this is.** How every tool result, a connector's included, is shown to a model: the untrusted-data frame, the match that keeps a body from closing it in any spelling, and the special-token policy for providers that read chat-template tokens out of text.
-> **Status:** Current. The frame, the close-token fold and the special-token policy are in place with their tests (OP-P0-04, December 2026). The December changes were written while the campaign held builds and have not yet been compiled or run; the compile gate checks them. The agent loop reaches the projection only once the integration patch named under "Where it runs" is applied, so special-token neutralisation is off for the parent model until then. The connector binding this page used to describe was removed in the same campaign (see "What was removed").
+> **Status:** Current. The frame, the close-token fold and the special-token policy are in place with their tests (OP-P0-04, December 2026). Both funnels call the projection: the parent model's funnel with the special-token policy of the provider the chat is bound to, and the coding-agent bridge with the guard alone and `Preserve` (see "Where it runs"). The connector binding this page used to describe was removed in the same campaign (see "What was removed").
 > **Audience:** developers working on tools, connectors, providers, the agent loop or the coding-agent bridge.
 
 A tool can return text that a stranger wrote: the body of an email, a web page,
@@ -173,18 +173,12 @@ guardrail entry point. The test
 
 | Funnel | Entry point | Special-token policy |
 | --- | --- | --- |
-| `Agent::integrate_tool_result`, the parent model's own calls | `guard_tool_result` now; the projection once the integration patch lands | `Preserve` now; `SpecialTokenPolicy::for_provider` of the chat's bound provider after the patch |
+| `Agent::integrate_tool_result`, the parent model's own calls | `project_tool_result_for_model` | `SpecialTokenPolicy::for_provider` of the provider the chat is bound to (`Agent::bound_special_token_policy`), and `Preserve` when no provider is bound |
 | `BridgeGrant::call_for_child`, a coding agent's child over the MCP bridge | `project_tool_result_for_model` with `ProjectionPolicy::guard_only` | `Preserve`: the child runs on a hosted model |
 
 The coding-agent bridge keeps its existing error return, record lifecycle,
 declared output schemas and raw structured fields, and frames every bridged
 result as it frames any other.
-
-The agent loop change lives as a patch for the campaign's integrator
-(`plan/platform-b/handoff/op-p0-04-agent.v3.patch` in the campaign folder),
-because `agent.rs` belongs to another lane. It calls the projection with the
-policy `SpecialTokenPolicy::for_provider` reads off the chat's bound provider,
-and `Preserve` when no provider is bound.
 
 ## What was removed
 
