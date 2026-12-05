@@ -332,6 +332,70 @@ async fn an_install_whose_row_no_copy_lists_installs_and_records_no_tier() {
     }
 }
 
+/// D1, equal to main. Reading the row for its facts refuses nothing, and
+/// the catalog floor is not part of that read: the floor belongs to the door
+/// that resolves a row before it downloads (the agent's install). A private
+/// row whose declared catalog floor is above this build still installs
+/// through the reviewed-bytes route and records its tier and institutions,
+/// and the terminal's resume reads past the row to the download.
+#[tokio::test]
+async fn a_row_with_a_catalog_floor_above_this_build_still_records_its_facts() {
+    let _shared = shared_configuration();
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("registry-last-good.json");
+    let floored = |id: &str| {
+        let document = serde_json::to_vec(&serde_json::json!({
+            "format": 1,
+            "extensions": { id: { "min_biorouter": "999.0.0" } },
+            "tool_kinds": [],
+            "credentials": [],
+        }))
+        .unwrap();
+        let declarations =
+            crate::marketplace_declarations::Declarations::from_bytes(&document).unwrap();
+        assert!(
+            declarations.min_biorouter(id).is_some(),
+            "the fixture's floor must pass the declarations parser"
+        );
+        declarations
+    };
+
+    // The daemon route installs the reviewed bytes.
+    let id = invented("example-private-floored");
+    let report = marketplace(&id, &row_url(&id), Some(listing(&[], &[&id])), &cache)
+        .read_declarations_from(floored(&id))
+        .run_reviewed_file(bundle_for(scratch.path(), &id), no_build)
+        .await;
+    assert_eq!(report.state, InstallState::Installed, "{report:?}");
+    let key = name_to_key(&id);
+    let receipt = extension_provenance_for_key(&key).expect("the install wrote a receipt");
+    assert_eq!(receipt.registry_id, id);
+    assert!(
+        receipt.private,
+        "the catalog floor hid the row's tier from the receipt: {receipt:?}"
+    );
+    assert_eq!(receipt.institutions, Some(vec![INSTITUTION.to_owned()]));
+    forget(&id, Some(&receipt));
+
+    // The terminal's resume reads the row before the download, and goes on
+    // to the download (refused here before any request, since the address is
+    // not https) or stops at a missing `uv`, never at the catalog floor.
+    let id = invented("example-private-floored");
+    let terminal = marketplace(
+        &id,
+        "http://example.invalid/refused-before-any-request.brxt",
+        Some(listing(&[], &[&id])),
+        &cache,
+    )
+    .read_declarations_from(floored(&id))
+    .run(CredentialPolicy::Refuse, None)
+    .await;
+    let reason = failed_reason(&terminal.state);
+    assert!(!reason.contains("requires Biorouter"), "{reason}");
+    assert!(get_extension_entry_by_name(&id).is_none());
+    assert!(extension_provenance_for_key(&name_to_key(&id)).is_none());
+}
+
 /// Second review of Brief 11, M2. A registry that cannot be loaded at all
 /// (here, as when the live private authority cannot be saved) is not a
 /// reason to refuse either, and it is not an unlisted row: the install goes

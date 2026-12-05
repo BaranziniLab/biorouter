@@ -37,6 +37,7 @@ import {
   skillCardVersions,
   withoutRedirectSentences,
 } from './check-catalog.mjs';
+import * as catalogCheck from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
 import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
 import { DECLARATIONS_PATH, buildDeclarations, serializeDeclarations } from './lib/declarations.mjs';
@@ -1289,6 +1290,125 @@ test('the release check accepts an uncompiled private row only once the pin reco
     });
     assert.match(failures[0].message, /published stable release/);
   });
+});
+
+// ---- Released floors --------------------------------------------------------
+// The app refuses an install when a row's min_biorouter is above the version
+// that runs (validate_floor in crates/biorouter/src/marketplace.rs). So a floor
+// must name a published stable app release at or below the latest one, or one
+// data push could refuse the install on every released app. The remote runs
+// check it against the app's releases, as they check RELEASED_PRIVATE; a plain
+// run checks only its shape. Every id and version here is invented.
+
+const APP_API = 'https://api.github.com/repos/BaranziniLab/biorouter';
+const LATEST_RELEASE_URL = `${APP_API}/releases/latest`;
+const releaseTagUrl = (version) => `${APP_API}/releases/tags/v${version}`;
+const stableRelease = (tag) => JSON.stringify({ tag_name: tag, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z' });
+const floorRow = (id, floor, status = 'active') => (floor === undefined ? { id, status } : { id, status, min_biorouter: floor });
+
+test('a min_biorouter floor names a published stable app release at or below the latest one', async (t) => {
+  const replies = {
+    [LATEST_RELEASE_URL]: stableRelease('v3.4.5'),
+    [releaseTagUrl('3.4.5')]: stableRelease('v3.4.5'),
+    [releaseTagUrl('3.4.0')]: stableRelease('v3.4.0'),
+  };
+  async function floors(rows, overrides = {}) {
+    const answers = { ...replies, ...overrides };
+    const requests = [];
+    const failures = await catalogCheck.checkReleasedFloors(rows, {
+      fetchImpl: async (url) => {
+        requests.push(String(url));
+        const reply = answers[url];
+        return reply === undefined ? new Response(null, { status: 404 }) : new Response(reply);
+      },
+    });
+    return { failures, requests };
+  }
+  const refused = ({ failures }, id, pattern) => {
+    assert.equal(failures.length, 1, JSON.stringify(failures));
+    assert.equal(failures[0].rule, 'released-floor');
+    assert.equal(failures[0].subject, id);
+    assert.deepEqual(failures[0].refs, [`extension:${id}`]);
+    assert.match(failures[0].message, pattern);
+  };
+
+  await t.test('rows with no floor, or a floor the shape rule refuses, make no request', async () => {
+    const fetchImpl = () => assert.fail('no network request was expected');
+    const rows = [floorRow('example-none'), floorRow('example-prefixed', 'v3.4.0'), floorRow('example-number', 3.4)];
+    assert.deepEqual(await catalogCheck.checkReleasedFloors(rows, { fetchImpl }), []);
+  });
+  await t.test('a floor at the latest release or below it passes, each release read once', async () => {
+    const { failures, requests } = await floors([
+      floorRow('example-at', '3.4.5'),
+      floorRow('example-below', '3.4.0'),
+      floorRow('example-also-below', '3.4.0'),
+    ]);
+    assert.deepEqual(failures, []);
+    assert.deepEqual(requests, [LATEST_RELEASE_URL, releaseTagUrl('3.4.5'), releaseTagUrl('3.4.0')]);
+  });
+  await t.test('a floor above the latest release is refused, compared as numbers, even when that release exists', async () => {
+    refused(await floors([floorRow('example-next', '3.4.6')]), 'example-next', /above the latest app release v3\.4\.5/);
+    const ahead = await floors([floorRow('example-ahead', '3.10.0')], { [releaseTagUrl('3.10.0')]: stableRelease('v3.10.0') });
+    refused(ahead, 'example-ahead', /above the latest app release v3\.4\.5/);
+  });
+  await t.test('a floor that names no app release is refused', async () => {
+    refused(await floors([floorRow('example-unreleased', '3.4.1')]), 'example-unreleased', /published stable app release/);
+  });
+  for (const [name, reply] of [
+    ['draft', stableRelease('v3.4.0').replace('"draft":false', '"draft":true')],
+    ['prerelease', stableRelease('v3.4.0').replace('"prerelease":false', '"prerelease":true')],
+    ['unpublished', stableRelease('v3.4.0').replace('"2026-01-01T00:00:00Z"', 'null')],
+    ['another tag', stableRelease('v3.3.0')],
+    ['unreadable', 'not json'],
+  ]) {
+    await t.test(`a floor whose release is ${name} is refused`, async () => {
+      refused(await floors([floorRow('example-floor', '3.4.0')], { [releaseTagUrl('3.4.0')]: reply }), 'example-floor', /published stable app release/);
+    });
+  }
+  await t.test('a retired row is held to the same rule', async () => {
+    refused(await floors([floorRow('example-retired', '3.5.0', 'retired')]), 'example-retired', /above the latest app release/);
+  });
+  for (const [name, reply] of [
+    ['missing', undefined],
+    ['a draft', stableRelease('v3.4.5').replace('"draft":false', '"draft":true')],
+    ['a prerelease', stableRelease('v3.4.5').replace('"prerelease":false', '"prerelease":true')],
+    ['not a plain version tag', stableRelease('release-3.4.5')],
+  ]) {
+    await t.test(`a latest release that is ${name} refuses every floor rather than passing it`, async () => {
+      const { failures, requests } = await floors([floorRow('example-a', '3.4.0'), floorRow('example-b', '3.4.5')], { [LATEST_RELEASE_URL]: reply });
+      assert.deepEqual(failures.map((f) => [f.rule, f.subject]), [['released-floor', 'example-a'], ['released-floor', 'example-b']]);
+      for (const f of failures) assert.match(f.message, /latest published stable app release/);
+      assert.deepEqual(requests, [LATEST_RELEASE_URL]);
+    });
+  }
+});
+
+test('--remote and --released-private check each floor against the app releases; a plain run makes no request', { skip: !!process.env.LANDING_ROOT }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-floor-'));
+  try {
+    const dir = join(root, 'catalog');
+    cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
+    const catalogs = loadCatalogs(dir);
+    const row = catalogs.extensions.items.find((r) => r.status === 'active');
+    row.min_biorouter = '1.2.3';
+    writeFileSync(join(dir, 'extensions.json'), `${JSON.stringify(catalogs.extensions, null, 2)}\n`);
+    const declarations = join(root, 'declarations.json');
+    writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials })));
+    const args = ['--catalog', dir, '--declarations', declarations];
+    const floorFailure = new RegExp(`FAIL \\[released-floor\\] extension ${row.id.replace(/[.]/g, '\\.')}: `);
+
+    const plain = cliWithFakeFetch('refuse', ...args);
+    assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+    assert.deepEqual(plain.urls, []);
+    for (const [mode, flags] of [['mirror', ['--remote']], ['missing', ['--released-private']], ['missing', ['--remote', '--released-private']]]) {
+      const run = cliWithFakeFetch(mode, ...args, ...flags);
+      assert.equal(run.status, 1, run.stdout + run.stderr);
+      assert.equal(run.urls.filter((u) => u === LATEST_RELEASE_URL).length, 1, `${flags.join(' ')} reads the latest release once`);
+      assert.match(run.stdout, floorFailure, flags.join(' '));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // ---- The declarations channel ----------------------------------------------

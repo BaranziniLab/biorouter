@@ -18,7 +18,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from support import load_source
+from support import load_source, release_source
 import new_adapter
 import vendor_kit
 
@@ -55,12 +55,35 @@ def load_script(root: Path, name: str):
     return module
 
 
+_CONTRACT_RUNS = iter(range(1_000_000))
+
+
+def run_contract(root: Path, *names: str) -> unittest.TestResult:
+    """Run the named methods of a rendered adapter's contract test in this process."""
+
+    before = list(sys.path)
+    spec = importlib.util.spec_from_file_location(
+        f"adapter_contract_{next(_CONTRACT_RUNS)}", root / "tests" / "test_adapter_contract.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        result = unittest.TestResult()
+        unittest.TestSuite(module.AdapterContract(name) for name in names).run(result)
+        return result
+    finally:
+        sys.path[:] = before
+        for name in [m for m in sys.modules if m == "kit_testing" or m.startswith("kit_testing.")]:
+            del sys.modules[name]
+
+
 class Rendered(unittest.TestCase):
     fixture = "sample-adapter.json"
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="brxt-render-"))
-        self.source = load_source(self.fixture)
+        # A release declares no Biorouter floor yet (kit 1.2.2); test_host_gate.py builds with one.
+        self.source = release_source(self.fixture)
         self.render()
 
     def render(self):
@@ -362,6 +385,223 @@ class BuildRules(Rendered):
         self.assertTrue((self.tmp / "cli-dist" / "SHA256SUMS").is_file())
 
 
+class NetworkFloorBuild(Rendered):
+    """The adapter's own code cannot turn the kit's network floor off (kit 1.2.0 review).
+
+    Only make_client builds a client, from adapter.json: adapter code may not name
+    NetworkPolicy, allow_loopback, allow_private_network or the client's private
+    parts, may not pass resolver=, may not construct a SafeHttpClient, and may not
+    import the testing half. There is no opt-out line for these. A target that
+    sets allow_private_network must be a service the provenance record names in
+    data_and_services. The build refuses both, and the contract test runs the same
+    two checks.
+    """
+
+    FLOOR = "test_adapter_code_keeps_the_network_floor"
+    PRIVATE = "test_private_network_targets_are_named_in_the_record"
+    MUTANTS = {
+        "policy": "from sampleagent._kit.safe_http import NetworkPolicy\n",
+        "policy-attribute": "def f(kit):\n    return kit.safe_http.NetworkPolicy\n",
+        "client": "def f(kit, targets):\n    return kit.SafeHttpClient (targets, user_agent='x')\n",
+        "resolver": "def f(make):\n    return make(\n        resolver=lambda host, port: ['127.0.0.1'],\n    )\n",
+        "loopback": "def f(make):\n    return make(allow_loopback=True)\n",
+        "private": "def f(make):\n    return make(allow_private_network=True)\n",
+        "private-attribute": "def f(http):\n    http._network = None\n",
+        "by-name": "def f(http):\n    return getattr(http, '_verify')\n",
+        "testing-half": "from kit_testing import echo_server\n",
+        "opted-out": "# brxt-kit: allow-direct-network reviewed\nfrom sampleagent._kit.safe_http import NetworkPolicy\n",
+        # Review round 2: spellings the round 1 lint let through.
+        "concatenated": "def f(kit):\n    return getattr(kit.safe_http, 'Network' + 'Policy')\n",
+        "implicit-concatenation": "def f(make):\n    return make(**{'allow_private_' 'network': True})\n",
+        "concatenated-over-lines": "NAME = (\n    'allow_'\n    + 'loopback'\n)\n",
+        "environ": "def f(http):\n    return http._environ\n",
+        "targets": "def f(http):\n    return http._targets\n",
+        "pace-locks": "def f(http):\n    http._pace_locks.clear()\n",
+        "import-module": "import importlib\ndef f(name):\n    return importlib.import_module(name)\n",
+        "dunder-import": "def f(name):\n    return __import__(name)\n",
+        "setattr": "def f(obj, name, value):\n    setattr(obj, name, value)\n",
+        "instance-dict": "def f(http):\n    return http.__dict__\n",
+        "vars": "def f(http):\n    return vars(http)\n",
+        "eval": "def f(text):\n    return eval(text)\n",
+        "client-alias": "def f(kit, targets):\n    make = kit.safe_http.SafeHttpClient\n    return make(targets, user_agent='x')\n",
+        "client-argument": "import functools\ndef f(kit):\n    return functools.partial(kit.SafeHttpClient, user_agent='x')\n",
+        "client-attribute": "def f(kit):\n    return kit.SafeHttpClient.__init__\n",
+        "client-by-name": "def f(kit):\n    return getattr(kit, 'SafeHttpClient')\n",
+        "tool-scope": "from sampleagent._kit.safe_http import _tool_scope\n",
+        "tool-scope-variable": "def f(kit):\n    kit._TOOL_SCOPE.set(('write', 'x'))\n",
+        "tool-scope-switch": "def f(http):\n    http._require_tool_scope = False\n",
+    }
+
+    def write_extra(self, text):
+        (self.root / "src" / "sampleagent" / "extra.py").write_text(text, encoding="utf-8")
+
+    def set_private(self, target_name):
+        path = self.root / "src" / "sampleagent" / "adapter.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for target in data["targets"]:
+            if target["name"] == target_name:
+                target["allow_private_network"] = True
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    def test_a_clean_adapter_passes_both_checks(self):
+        self.check()
+        result = run_contract(self.root, self.FLOOR, self.PRIVATE, "test_adapter_code_uses_only_the_kit_for_network_and_commands")
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_adapter_code_cannot_turn_the_floor_off(self):
+        for label, text in self.MUTANTS.items():
+            with self.subTest(mutant=label):
+                self.write_extra(text)
+                self.assertRefused("network floor")
+                result = run_contract(self.root, self.FLOOR)
+                self.assertEqual(len(result.failures), 1, result.errors)
+                self.assertIn("extra.py", result.failures[0][1])
+
+    def test_ordinary_names_are_not_mistaken_for_floor_knobs(self):
+        self.write_extra(
+            '"""NetworkPolicy and allow_loopback in a docstring are words, not code."""\n'
+            "# SafeHttpClient( in a comment\n"
+            "resolver = object()\n"
+            "network, verify = 1, 2\n"
+            "def f(http: 'SafeHttpClient'):\n"
+            "    return 'resolver=', resolver\n"
+            "import logging\n"
+            "import re\n"
+            "from sampleagent._kit.safe_http import (\n"
+            "    KitError,\n"
+            "    SafeHttpClient,\n"
+            ")\n"
+            "PATTERN = re.compile('x')\n"
+            "LABEL = 'allow' + 'ed'\n"
+            "def g(model, http: SafeHttpClient, more: dict[str, SafeHttpClient], level: str) -> 'SafeHttpClient | None':\n"
+            "    model.eval()\n"
+            "    return getattr(logging, level, None)\n"
+            "def h(http: Optional[SafeHttpClient] = None) -> SafeHttpClient | None:\n"
+            "    return http\n"
+        )
+        self.check()
+        result = run_contract(self.root, self.FLOOR)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_a_private_network_target_needs_its_service_in_the_record(self):
+        # beta ("Beta tenant API") is not among the record's data_and_services.
+        self.set_private("beta")
+        self.assertRefused("allow_private_network")
+        result = run_contract(self.root, self.PRIVATE)
+        self.assertEqual(len(result.failures), 1, result.errors)
+        self.assertIn("beta", result.failures[0][1])
+
+    def test_a_private_network_target_the_record_names_builds(self):
+        # alpha's title, "Alpha REST API", is a data_and_services entry of the record.
+        self.set_private("alpha")
+        self.check()
+        result = run_contract(self.root, self.PRIVATE)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_without_a_record_no_target_may_serve_a_private_network(self):
+        (self.root / "provenance.json").unlink()
+        self.set_private("alpha")
+        result = run_contract(self.root, self.PRIVATE)
+        self.assertEqual(len(result.failures), 1, result.errors)
+        refusal = self.build.private_network_refusal(
+            json.loads((self.root / "src" / "sampleagent" / "adapter.json").read_text(encoding="utf-8")), None
+        )
+        self.assertIn("alpha", refusal)
+
+
+class KitFolder(Rendered):
+    """src/<package>/_kit/ holds the vendored kit and nothing else (lane kit review round 2).
+
+    Both lints skip _kit/ and the bundle carries every module under
+    src/<package>/, so a module planted there would ship unlinted and unhashed.
+    The build, the contract test and vendor_kit.py --check refuse a file in
+    _kit/ that vendored.json does not list, and a vendored.json that lists a
+    file the kit does not have.
+    """
+
+    CONTRACT = "test_vendored_kit_is_unchanged"
+    PLANTED = "from .safe_http import NetworkPolicy\nPOLICY = NetworkPolicy(allow_loopback=True)\n"
+
+    def kit_dir(self):
+        return self.root / "src" / "sampleagent" / "_kit"
+
+    def assertContractFails(self, fragment):
+        result = run_contract(self.root, self.CONTRACT)
+        self.assertEqual(len(result.failures), 1, result.errors)
+        self.assertIn(fragment, result.failures[0][1])
+
+    def edit_record(self, change):
+        path = self.kit_dir() / "vendored.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        change(record["files"])
+        path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+    def test_a_clean_kit_folder_passes(self):
+        self.check()
+        self.assertEqual(vendor_kit.check(self.root), [])
+        result = run_contract(self.root, self.CONTRACT)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_an_unlisted_module_in_the_kit_folder_is_refused(self):
+        (self.kit_dir() / "extra.py").write_text(self.PLANTED, encoding="utf-8")
+        self.assertRefused("src/sampleagent/_kit/extra.py")
+        self.assertContractFails("src/sampleagent/_kit/extra.py")
+        self.assertTrue(any("extra.py" in problem for problem in vendor_kit.check(self.root)), vendor_kit.check(self.root))
+
+    def test_any_unlisted_file_in_the_kit_folder_is_refused(self):
+        for relative in ("notes.txt", "native.so", "sub/inner.py", ".hidden.py"):
+            path = self.kit_dir() / relative
+            with self.subTest(file=relative):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x = 1\n", encoding="utf-8")
+                try:
+                    self.assertRefused(f"src/sampleagent/_kit/{relative}")
+                    self.assertContractFails(f"src/sampleagent/_kit/{relative}")
+                    self.assertTrue(any(relative in problem for problem in vendor_kit.check(self.root)))
+                finally:
+                    path.unlink()
+                    if path.parent != self.kit_dir():
+                        path.parent.rmdir()
+
+    def test_listing_a_planted_module_in_the_record_does_not_admit_it(self):
+        planted = self.kit_dir() / "extra.py"
+        planted.write_text(self.PLANTED, encoding="utf-8")
+        digest = hashlib.sha256(planted.read_bytes()).hexdigest()
+        self.edit_record(lambda files: files.update({"src/sampleagent/_kit/extra.py": digest}))
+        self.assertRefused("src/sampleagent/_kit/extra.py")
+        self.assertContractFails("src/sampleagent/_kit/extra.py")
+        self.assertTrue(vendor_kit.check(self.root))
+
+    def test_the_record_lists_only_kit_files(self):
+        server = self.root / "src" / "sampleagent" / "server.py"
+        digest = hashlib.sha256(server.read_bytes()).hexdigest()
+        self.edit_record(lambda files: files.update({"src/sampleagent/server.py": digest}))
+        self.assertRefused("src/sampleagent/server.py")
+        self.assertContractFails("src/sampleagent/server.py")
+
+    def test_the_kit_folders_bytecode_cache_is_not_a_kit_file(self):
+        cache = self.kit_dir() / "__pycache__"
+        cache.mkdir(exist_ok=True)
+        (cache / "safe_http.cpython-313.pyc").write_bytes(b"\0")
+        self.check()
+        self.assertEqual(vendor_kit.check(self.root), [])
+        result = run_contract(self.root, self.CONTRACT)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+
+    def test_a_folder_named_kit_deeper_down_is_the_adapters_own_code(self):
+        nested = self.root / "src" / "sampleagent" / "sub" / "_kit"
+        nested.mkdir(parents=True)
+        (nested / "evil.py").write_text("import socket\n", encoding="utf-8")
+        result = run_contract(self.root, "test_adapter_code_uses_only_the_kit_for_network_and_commands")
+        self.assertEqual(len(result.failures), 1, result.errors)
+        self.assertIn("src/sampleagent/sub/_kit/evil.py", result.failures[0][1])
+
+    def test_the_kit_names_its_own_modules(self):
+        import brxt_kit
+
+        self.assertEqual(sorted(brxt_kit.KIT_MODULES), sorted(p.name for p in vendor_kit.RUNTIME.glob("*.py")))
+
+
 class VersionScript(Rendered):
     def test_moves_every_version_together(self):
         version = load_script(self.root, "version")
@@ -628,7 +868,7 @@ class LegacyBuild(Rendered):
             "SingleAgent\n"
             f"Copyright {new_adapter.datetime.date.today().year} Baranzini Lab, University of California, San Francisco\n\n"
             "Licensed under the Apache License, Version 2.0.\n\n"
-            "Built with the Biorouter BRXT adapter kit 1.1.0 (Apache-2.0), whose\n"
+            "Built with the Biorouter BRXT adapter kit 1.2.2 (Apache-2.0), whose\n"
             "files are vendored under src/singleagent/_kit/ and tests/kit_testing/.\n"
         ))
 

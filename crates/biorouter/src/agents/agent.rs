@@ -9251,27 +9251,39 @@ impl Agent {
             None
         };
 
-        // Frame tool output as untrusted data before it re-enters the model
-        // context, and scan it for injection markers + PII/PHI. The frame is
-        // unconditional (provenance, not phrase matching; see the module
-        // docs); the scan only escalates. Never blocks or drops content;
-        // masking is opt-in. Off is a zero-cost pass-through.
-        let (output, guardrail_summary) = crate::guardrails::tool_output::guard_tool_result(
+        // OP-P0-04: one projection turns the result into what the model reads.
+        // It frames tool output as untrusted data before it re-enters the
+        // model context and scans it for injection markers + PII/PHI. The frame
+        // is unconditional (provenance, not phrase matching; see the guardrail
+        // module docs); the scan only escalates. It never blocks or drops
+        // content; masking is opt-in. Off is a zero-cost pass-through under
+        // the Preserve special-token policy.
+        //
+        // BR-51: a failure is classified once, here, in the single funnel
+        // every completed tool result passes through. The envelope rides on the
+        // result (so the GUI and a reloaded session get it) and the typed
+        // header rides in the text (so the model, and the BR-31/66 detectors
+        // reading the transcript back, can tell a retryable blip from a hard
+        // failure).
+        //
+        // Special-token spellings are neutralised when the provider the chat
+        // is bound to says its server reads chat-template tokens out of text,
+        // and left alone otherwise. The policy is read off the bound instance,
+        // never off a name.
+        let special_tokens = self.bound_special_token_policy().await;
+        let projection = crate::guardrails::tool_output::project_tool_result_for_model(
             output,
             request_to_tool_name.get(&request_id).map(String::as_str),
-            tool_output_guardrail,
+            crate::guardrails::tool_output::ProjectionPolicy {
+                guardrail: tool_output_guardrail,
+                taxonomy: tool_error_taxonomy,
+                special_tokens,
+            },
         );
-        if let Some(summary) = &guardrail_summary {
+        if let Some(summary) = &projection.guardrail_summary {
             debug!(request_id = %request_id, "tool-output guardrail flagged: {summary}");
         }
-
-        // BR-51: a failure is classified once, here — the single funnel every
-        // completed tool result passes through. The envelope rides on the result
-        // (so the GUI and a reloaded session get it) and the typed header rides
-        // in the text (so the model, and the BR-31/66 detectors reading the
-        // transcript back, can tell a retryable blip from a hard failure).
-        let (mut output, tool_error) =
-            crate::agents::tool_errors::annotate_tool_result(output, tool_error_taxonomy);
+        let (mut output, tool_error) = (projection.output, projection.tool_error);
         if let Some(audit) = execution_audit {
             match &mut output {
                 Ok(result) => {
@@ -9319,6 +9331,22 @@ impl Agent {
                 .clone()
                 .with_tool_response_with_metadata(request_id, output, metadata);
         }
+    }
+
+    /// OP-P0-04: the special-token policy of the provider this chat is bound
+    /// to, read off the bound instance and never off a name. With no provider
+    /// bound the bytes are kept.
+    async fn bound_special_token_policy(
+        &self,
+    ) -> crate::guardrails::special_tokens::SpecialTokenPolicy {
+        self.bound_provider_unchecked().await.map_or(
+            crate::guardrails::special_tokens::SpecialTokenPolicy::Preserve,
+            |provider| {
+                crate::guardrails::special_tokens::SpecialTokenPolicy::for_provider(
+                    provider.as_ref(),
+                )
+            },
+        )
     }
 
     fn post_tool_result_payload(

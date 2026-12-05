@@ -188,6 +188,14 @@ impl Provider for TestProvider {
         &self.name
     }
 
+    /// While recording, the wrapped provider's answer. A replay reaches no
+    /// model and declares nothing.
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(|inner| inner.reads_chat_template_tokens_from_text())
+    }
+
     async fn complete_with_model(
         &self,
         _model_config: &ModelConfig,

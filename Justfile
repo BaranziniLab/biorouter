@@ -38,6 +38,9 @@ check-everything:
     just check-registry
     @echo "  → Checking the BAAM private set agrees in all three committed copies..."
     just check-privacy-registry
+    @echo "  → Checking the harness crates name no catalog item outside the census baseline..."
+    node --test scripts/check-harness-decoupling.test.mjs
+    node scripts/check-harness-decoupling.mjs
     @echo ""
     @echo "✅ All style checks passed!"
 

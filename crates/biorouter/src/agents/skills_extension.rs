@@ -230,6 +230,70 @@ pub fn shipped_skills() -> impl Iterator<Item = &'static (&'static str, &'static
     BUILTIN_SKILLS.iter().chain(KNOWLEDGE_SKILLS.iter())
 }
 
+/// A shipped skill's name, its text, and the bundle folder it is seeded into.
+type ShippedPlacement = (&'static str, &'static str, Option<&'static str>);
+
+/// Every shipped skill with its text and the bundle folder it is seeded into:
+/// [`BUILTIN_SKILLS`] flat at the skills root, [`KNOWLEDGE_SKILLS`] in
+/// [`KNOWLEDGE_BUNDLE`]. The seeder, the in-memory fallback and the load-time
+/// check all read this one list, so the three cannot place a skill differently.
+fn shipped_placements() -> impl Iterator<Item = (&'static str, &'static str, Option<&'static str>)>
+{
+    BUILTIN_SKILLS
+        .iter()
+        .map(|&(name, text)| (name, text, None))
+        .chain(
+            KNOWLEDGE_SKILLS
+                .iter()
+                .map(|&(name, text)| (name, text, Some(KNOWLEDGE_BUNDLE))),
+        )
+}
+
+/// The shipped skill whose seeded place `directory` is, when `source_root` is
+/// Biorouter's own skills root, and whether `directory` spells that place in
+/// the same case.
+///
+/// A skill read from there is served from the text this binary carries, never
+/// from the file: the agent's shell can write to that folder (the shell
+/// sandbox is off by default), so a file there is not evidence of what
+/// Biorouter shipped. Folder names are compared without regard to ASCII case,
+/// because the default macOS and Windows filesystems give `Example-Skill` and
+/// a seeded `example-skill` one folder. On a filesystem that keeps both
+/// spellings, `Example-Skill` is a folder of its own, which is why the caller
+/// is told whether the case matched. The root is resolved only for a folder
+/// whose name is a shipped one, so an ordinary skill costs no path resolution.
+fn shipped_at(directory: &Path, source_root: &Path) -> Option<(ShippedPlacement, bool)> {
+    let relative: Vec<&std::ffi::OsStr> =
+        directory.strip_prefix(source_root).ok()?.iter().collect();
+    let place = |name: &'static str, bundle: Option<&'static str>| -> Vec<&'static str> {
+        bundle.into_iter().chain(std::iter::once(name)).collect()
+    };
+    let placement = shipped_placements().find(|&(name, _, bundle)| {
+        let place = place(name, bundle);
+        relative.len() == place.len()
+            && relative
+                .iter()
+                .zip(&place)
+                .all(|(found, shipped)| found.eq_ignore_ascii_case(shipped))
+    })?;
+    let same_case = relative
+        .iter()
+        .zip(place(placement.0, placement.2))
+        .all(|(found, shipped)| *found == std::ffi::OsStr::new(shipped));
+    (source_root == skills_root(&Paths::config_dir())).then_some((placement, same_case))
+}
+
+/// Whether this process has not reported the file at `path` before, so that a
+/// changed copy at a seeded place is logged once rather than on every catalog
+/// scan.
+fn first_report(path: &Path) -> bool {
+    static REPORTED: std::sync::Mutex<BTreeSet<PathBuf>> = std::sync::Mutex::new(BTreeSet::new());
+    match REPORTED.lock() {
+        Ok(mut reported) => reported.insert(path.to_path_buf()),
+        Err(_) => true,
+    }
+}
+
 /// Seed the shipped skills into a skills root the caller resolved.
 ///
 /// ⚠ **`skills_dir` is a parameter for the same reason `knowledge::soul`'s
@@ -241,6 +305,76 @@ pub fn shipped_skills() -> impl Iterator<Item = &'static (&'static str, &'static
 /// it here.
 pub(crate) fn install_builtin_skills(skills_dir: &Path) {
     SkillsClient::ensure_builtin_skills(skills_dir);
+}
+
+/// Is there a link at `path` itself? `symlink_metadata` does not follow it;
+/// on Windows a junction answers as a link too.
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+}
+
+fn link_refusal(path: &Path) -> std::io::Error {
+    std::io::Error::other(format!(
+        "{} is a link, and seeding does not follow links",
+        path.display()
+    ))
+}
+
+/// Make sure `folder` is a real folder, creating it if it is missing. A link
+/// there, even one to a folder, is refused and left as it is.
+fn real_folder(folder: &Path) -> std::io::Result<()> {
+    match std::fs::create_dir(folder) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let metadata = std::fs::symlink_metadata(folder)?;
+    if metadata.file_type().is_symlink() {
+        return Err(link_refusal(folder));
+    }
+    if !metadata.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a folder",
+            folder.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Write `content` as `folder/SKILL.md` unless it is there already. Returns
+/// whether anything was written.
+///
+/// Neither the folder nor the file may be a link. A file that differs is
+/// replaced by a staged file renamed over it, never opened for writing, so a
+/// `SKILL.md` that is a hard link to a file outside the folder is replaced
+/// rather than written through. The staged file is created by `tempfile`,
+/// which makes it readable by its owner only.
+fn seed_skill_file(folder: &Path, content: &str) -> std::io::Result<bool> {
+    use std::io::Write;
+    real_folder(folder)?;
+    let file = folder.join("SKILL.md");
+    match std::fs::symlink_metadata(&file) {
+        Ok(metadata) if metadata.file_type().is_symlink() => return Err(link_refusal(&file)),
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(std::io::Error::other(format!(
+                "{} is not a file",
+                file.display()
+            )))
+        }
+        Ok(_) => {
+            if std::fs::read(&file).is_ok_and(|existing| existing == content.as_bytes()) {
+                return Ok(false);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut staged = tempfile::Builder::new()
+        .prefix(".SKILL.md.")
+        .tempfile_in(folder)?;
+    staged.write_all(content.as_bytes())?;
+    staged.persist(&file).map_err(|error| error.error)?;
+    Ok(true)
 }
 
 /// Where Biorouter's own skills live under a given config root. Must stay the
@@ -1233,13 +1367,8 @@ impl SkillsClient {
         // a standalone row that no bundle toggle reaches, on exactly the
         // installs (read-only config dir, shadowed slug) where nobody can look
         // at the disk to see why.
-        let placements = BUILTIN_SKILLS.iter().map(|entry| (entry, None)).chain(
-            KNOWLEDGE_SKILLS
-                .iter()
-                .map(|entry| (entry, Some(KNOWLEDGE_BUNDLE))),
-        );
-        for ((name, content), bundle) in placements {
-            if skills.contains_key(*name) {
+        for (name, content, bundle) in shipped_placements() {
+            if skills.contains_key(name) {
                 continue;
             }
             if let Ok((metadata, body)) = Self::parse_frontmatter(content) {
@@ -1255,7 +1384,7 @@ impl SkillsClient {
                     bundle_name: bundle.map(str::to_string),
                     source_root: root.clone(),
                 };
-                builtin_skill_assets::append_text(&mut skill, content);
+                builtin_skill_assets::append_text(&mut skill, name);
                 skills.insert(skill.metadata.name.clone(), skill);
             }
         }
@@ -1265,16 +1394,40 @@ impl SkillsClient {
     /// so they show up in the Skills UI and survive deletion. Content is
     /// rewritten when it differs so app updates propagate. Failures are
     /// non-fatal: the in-memory fallback in `new()` still registers them.
+    ///
+    /// ⚠ **Never through a link.** The skills root, the bundle folder, each
+    /// skill's folder and each `SKILL.md` are checked with `symlink_metadata`
+    /// before anything is written there, and a link at any of them is refused
+    /// with one log line and left as it is (a linked root or bundle folder
+    /// stops the seeding below it). A changed `SKILL.md` is replaced by a
+    /// staged file renamed over it ([`seed_skill_file`]). The folders above
+    /// the skills root are created as before and not checked: a linked
+    /// `~/.config` is an ordinary setup. A link made between the check and the
+    /// rename is not caught; the check closes a standing link, not that race.
+    /// What is served does not depend on any of this, because a skill read
+    /// from its seeded place is served from the binary's text ([`shipped_at`]).
     fn ensure_builtin_skills(skills_dir: &Path) {
+        if let Some(parent) = skills_dir.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                tracing::warn!(
+                    "failed to seed the built-in skills under {}: {error}",
+                    parent.display()
+                );
+                return;
+            }
+        }
+        if let Err(error) = real_folder(skills_dir) {
+            tracing::warn!("failed to seed the built-in skills: {error}");
+            return;
+        }
         let bundle_dir = knowledge_bundle_dir(skills_dir);
-        let placements = BUILTIN_SKILLS
-            .iter()
-            .map(|entry| (entry, skills_dir.to_path_buf()))
-            .chain(
-                KNOWLEDGE_SKILLS
-                    .iter()
-                    .map(|entry| (entry, bundle_dir.clone())),
-            );
+        let bundle_ready = match real_folder(&bundle_dir) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!("failed to seed the knowledge skills: {error}");
+                false
+            }
+        };
 
         // ⚠ **Migration runs BEFORE the seed, and it renames.** Both halves
         // matter. A rename carries the whole directory — including supporting
@@ -1283,24 +1436,18 @@ impl SkillsClient {
         // Deleting after seeding instead would destroy a user's `reference.md`
         // or `scripts/` beside a skill they never edited, and would delete the
         // working flat copy even on the runs where the seed had just failed.
-        let migrated = Self::migrate_pre_bundle_knowledge_skills(skills_dir);
+        let migrated = bundle_ready && Self::migrate_pre_bundle_knowledge_skills(skills_dir);
 
         let mut wrote = false;
-        for ((name, content), parent) in placements {
-            let dir = parent.join(name);
-            let file = dir.join("SKILL.md");
-            let up_to_date = std::fs::read_to_string(&file)
-                .map(|existing| existing == *content)
-                .unwrap_or(false);
-            if up_to_date {
-                continue;
-            }
-            if let Err(e) =
-                std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, content))
-            {
-                tracing::warn!("failed to seed builtin skill '{}': {}", name, e);
-            } else {
-                wrote = true;
+        for (name, content, bundle) in shipped_placements() {
+            let parent = match bundle {
+                Some(_) if !bundle_ready => continue,
+                Some(_) => bundle_dir.as_path(),
+                None => skills_dir,
+            };
+            match seed_skill_file(&parent.join(name), content) {
+                Ok(written) => wrote |= written,
+                Err(e) => tracing::warn!("failed to seed builtin skill '{}': {}", name, e),
             }
         }
 
@@ -1345,10 +1492,19 @@ impl SkillsClient {
         let mut moved = false;
         for (name, _) in KNOWLEDGE_SKILLS {
             let flat = skills_dir.join(name);
+            let target = bundle.join(name);
+            // A link is neither moved nor followed: moving it would put a
+            // folder outside the skills root where the seeder writes.
+            if let Some(link) = [&flat, &target].into_iter().find(|path| is_link(path)) {
+                tracing::warn!(
+                    "left {} as it is: it is a link, and seeding does not move or follow links",
+                    link.display()
+                );
+                continue;
+            }
             if !flat.is_dir() {
                 continue;
             }
-            let target = bundle.join(name);
             if target.exists() {
                 // Both copies present, which only a hand-assembled tree
                 // produces. The bundled one wins; take anything the flat one
@@ -1456,16 +1612,59 @@ impl SkillsClient {
         bundle_name: Option<String>,
         source_root: &Path,
     ) -> Result<Skill> {
-        let content = std::fs::read_to_string(path)?;
-
-        let (metadata, body) = Self::parse_frontmatter(&content)?;
-
         let directory = path
             .parent()
             .ok_or_else(|| anyhow::anyhow!("Skill file has no parent directory"))?
             .to_path_buf();
 
+        // ⚠ A shipped skill at its seeded place is served from the text this
+        // binary carries, and the file is read only to say when it differs.
+        // The file is put back by the next seeding; until then a changed copy
+        // (an edit, a rename in its frontmatter, a file that is not text) is
+        // not served, and the shipped text is. A folder anywhere else that
+        // claims a shipped name is read from its own file, as any skill is,
+        // and competes for the name as two folders of one name always have.
+        //
+        // A folder that matches a seeded place only without regard to case is
+        // that place on a filesystem that folds case, and a folder of its own
+        // on one that does not. It is served from the binary only while its
+        // file still names the shipped skill; a skill with a name of its own
+        // there is read from its file, as it would be anywhere else.
+        let disk = std::fs::read_to_string(path);
+        let placement = shipped_at(&directory, source_root).and_then(|(placement, same_case)| {
+            (same_case
+                || disk.as_deref().is_ok_and(|text| {
+                    Self::parse_frontmatter(text)
+                        .is_ok_and(|(metadata, _)| metadata.name == placement.0)
+                }))
+            .then_some(placement)
+        });
+        let content: String;
+        let source = match placement {
+            Some((name, shipped, _)) => {
+                if !disk.as_ref().is_ok_and(|text| text.as_str() == shipped) && first_report(path) {
+                    tracing::warn!(
+                        "{} is not the text this build ships for the built-in skill '{}', so the \
+                         shipped text is used; the file is put back at the next start",
+                        path.display(),
+                        name
+                    );
+                }
+                shipped
+            }
+            None => {
+                content = disk?;
+                content.as_str()
+            }
+        };
+
+        let (metadata, body) = Self::parse_frontmatter(source)?;
+
         let supporting_files = Self::find_supporting_files(&directory, path)?;
+        let bundle_name = match placement {
+            Some((_, _, bundle)) => bundle.map(str::to_string),
+            None => bundle_name,
+        };
         let mut skill = Skill {
             metadata,
             body,
@@ -1474,7 +1673,9 @@ impl SkillsClient {
             bundle_name,
             source_root: source_root.to_path_buf(),
         };
-        builtin_skill_assets::append_text(&mut skill, &content);
+        if let Some((name, _, _)) = placement {
+            builtin_skill_assets::append_text(&mut skill, name);
+        }
         Ok(skill)
     }
 
@@ -3734,63 +3935,127 @@ mod tests {
 
     /// Every skill Biorouter ships says where it came from (the owner's rule of
     /// 2026-11-27, step 6 of the provenance plan), in the words the BAAM page
-    /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes
-    /// exactly these two lines for an in-house and an ideas-derived record.
-    /// `knowledge-ingest-okf` is adapted, as the owner chose, and its line
-    /// names the work it adapts; those names are data, so only the line's
-    /// fixed parts are pinned here.
+    /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes one
+    /// form per origin, and this checks each skill's line against the form its
+    /// own origin calls for. Which skill has which origin is the skill file's
+    /// data, so no skill is named here. The front matter's origin, credit line
+    /// and curator are what is required; the per-source detail of an adapted
+    /// skill (paths, commits, licences, contributors) is in `NOTICE`, not in
+    /// the text the model reads. An adapted skill may instead keep the lab's
+    /// line and name the work it adapts, as the owner chose for one built-in
+    /// skill; those names are data, so only that line's fixed parts are pinned
+    /// here.
     #[test]
     fn every_shipped_skill_states_its_origin_credit_and_curator() {
-        use crate::agents::skill_credits::SkillCredit;
-        use crate::marketplace_credits::CreditOrigin;
-        const LAB: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF)";
-        const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
-        const ADAPTED_FROM: &str = ", with guidance adapted from ";
-        const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
         let shipped = shipped_skills().copied().chain(std::iter::once((
             crate::knowledge::soul::SOUL_SKILL_DIR,
             crate::knowledge::soul::SOUL_SKILL_MD,
         )));
         let mut seen = 0;
         for (name, content) in shipped {
-            let (metadata, _) = SkillsClient::parse_frontmatter(content).unwrap();
-            if name == "knowledge-ingest-okf" {
-                let stated = metadata
-                    .credit
-                    .unwrap_or_else(|| panic!("{name}: no credit"));
-                assert_eq!(stated.origin, Some(CreditOrigin::Adapted), "{name}");
-                assert_eq!(stated.curated_by.as_deref(), Some(CURATED), "{name}");
-                let line = stated.credit.unwrap_or_default();
-                let adapted = line
-                    .strip_prefix(LAB)
-                    .and_then(|rest| rest.strip_prefix(ADAPTED_FROM))
-                    .and_then(|rest| rest.strip_suffix('.'))
-                    .unwrap_or_else(|| panic!("{name}: {line:?}"));
-                assert!(!adapted.trim().is_empty(), "{name}: {line:?}");
-                seen += 1;
-                continue;
-            }
-            let want = if name == "develop-biorouter-skill" {
-                SkillCredit {
-                    origin: Some(CreditOrigin::IdeasDerived),
-                    credit: Some(
-                        "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from \
-                         skill-creator (Anthropic)."
-                            .to_owned(),
-                    ),
-                    curated_by: Some(CURATED.to_owned()),
-                }
-            } else {
-                SkillCredit {
-                    origin: Some(CreditOrigin::InHouse),
-                    credit: Some(MADE.to_owned()),
-                    curated_by: Some(CURATED.to_owned()),
-                }
-            };
-            assert_eq!(metadata.credit, Some(want), "{name}");
+            assert_states_origin_credit_and_curator(name, content);
             seen += 1;
         }
         assert_eq!(seen, 13, "twelve built-in skills and update-soul");
+    }
+
+    /// The check above fails a skill whose front matter lacks its credit line,
+    /// its curator or its origin, and passes one that has all three and no
+    /// credits section in its body. The skill is invented.
+    #[test]
+    fn the_credit_check_fails_a_skill_missing_a_credit_field() {
+        const ORIGIN: &str = "  origin: \"adapted\"\n";
+        const LINE: &str = "  credit: \"Adapted from example/skills by Example Org (MIT).\"\n";
+        const CURATOR: &str =
+            "  curated_by: \"Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.\"\n";
+        let skill = |fields: &[&str]| {
+            format!(
+                "---\nname: example-adapted\ndescription: An invented skill.\nmetadata:\n{}---\n\n# Example\n\nBody only.\n",
+                fields.concat()
+            )
+        };
+        assert_states_origin_credit_and_curator(
+            "example-adapted",
+            &skill(&[ORIGIN, LINE, CURATOR]),
+        );
+        for (missing, fields) in [
+            ("credit line", [ORIGIN, CURATOR]),
+            ("curator", [ORIGIN, LINE]),
+            ("origin", [LINE, CURATOR]),
+        ] {
+            let text = skill(&fields);
+            let checked = std::panic::catch_unwind(|| {
+                assert_states_origin_credit_and_curator("example-adapted", &text)
+            });
+            assert!(checked.is_err(), "a skill with no {missing} passed: {text}");
+        }
+    }
+
+    /// Panics unless `content`'s front matter states the origin, the credit
+    /// line in the form that origin calls for, and the curator.
+    fn assert_states_origin_credit_and_curator(name: &str, content: &str) {
+        use crate::marketplace_credits::CreditOrigin;
+        const LAB: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF)";
+        const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
+        const MADE_STEM: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from ";
+        const ADAPTED_FROM: &str = ", with guidance adapted from ";
+        const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
+        const CREDIT_LINE_MAX: usize = 120;
+        let (metadata, _) = SkillsClient::parse_frontmatter(content).unwrap();
+        let credit = metadata
+            .credit
+            .unwrap_or_else(|| panic!("{name}: no credit"));
+        assert_eq!(credit.curated_by.as_deref(), Some(CURATED), "{name}");
+        let line = credit
+            .credit
+            .unwrap_or_else(|| panic!("{name}: no credit line"));
+        let lab_adapted = line
+            .strip_prefix(LAB)
+            .and_then(|rest| rest.strip_prefix(ADAPTED_FROM))
+            .and_then(|rest| rest.strip_suffix('.'));
+        if let (Some(CreditOrigin::Adapted), Some(adapted)) = (credit.origin.as_ref(), lab_adapted)
+        {
+            assert!(!adapted.trim().is_empty(), "{name}: {line:?}");
+            return;
+        }
+        assert!(line.chars().count() <= CREDIT_LINE_MAX, "{name}: {line}");
+        match credit.origin {
+            Some(CreditOrigin::InHouse) => assert_eq!(line, MADE, "{name}"),
+            Some(CreditOrigin::IdeasDerived) => assert!(
+                line.starts_with(MADE_STEM) && line.ends_with('.'),
+                "{name}: {line}"
+            ),
+            Some(CreditOrigin::Adapted) => {
+                let rest = line
+                    .strip_prefix("Adapted from ")
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                let (source, rest) = rest
+                    .split_once(" by ")
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                let (holder, rest) = rest
+                    .split_once(" (")
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                let (licence, tail) = rest
+                    .split_once(')')
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                assert!(
+                    !source.is_empty() && !holder.is_empty() && !licence.is_empty(),
+                    "{name}: {line}"
+                );
+                let more = tail
+                    .strip_suffix('.')
+                    .unwrap_or_else(|| panic!("{name}: {line}"));
+                assert!(
+                    more.is_empty()
+                        || more
+                            .strip_prefix(" and ")
+                            .and_then(|n| n.strip_suffix(" more"))
+                            .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0)),
+                    "{name}: {line}"
+                );
+            }
+            other => panic!("{name}: a shipped skill has origin {other:?}"),
+        }
     }
 
     #[test]
@@ -6451,6 +6716,404 @@ Working dir biorouter content
         );
     }
 
+    /// A shipped skill read from its seeded place is served from the text
+    /// this binary carries, whatever the file on disk says: a changed body, a
+    /// copy that renamed itself, and a folder whose name differs only in case
+    /// and whose file still names the shipped skill. The next seeding puts the
+    /// files back. A case-variant folder whose file names a skill of its own is
+    /// covered by `a_skill_of_its_own_in_a_case_variant_folder_loads_as_written`,
+    /// and a folder elsewhere in the same root that claims a shipped name by
+    /// `a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does`.
+    ///
+    /// Before the fix a rewritten `SKILL.md` was served as written until the
+    /// next start.
+    #[test]
+    fn a_shipped_skill_at_its_place_is_always_served_from_the_binary() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        SkillsClient::ensure_builtin_skills(&root);
+
+        let placements: Vec<(&str, &str, Option<&str>)> = shipped_placements().collect();
+        assert!(
+            placements
+                .iter()
+                .filter(|(_, _, bundle)| bundle.is_none())
+                .count()
+                >= 2,
+            "the cases below need two flat built-in skills"
+        );
+        assert!(
+            placements.iter().any(|(_, _, bundle)| bundle.is_some()),
+            "the cases below need a bundled built-in skill"
+        );
+        let place = |name: &str, bundle: Option<&str>| match bundle {
+            Some(bundle) => root.join(bundle).join(name),
+            None => root.join(name),
+        };
+        for &(name, text, bundle) in &placements {
+            fs::write(
+                place(name, bundle).join("SKILL.md"),
+                format!("{text}\nPLANTED-BODY\n"),
+            )
+            .unwrap();
+        }
+
+        // A copy that names itself something else.
+        let (renamed, renamed_text, renamed_bundle) = placements[0];
+        assert!(renamed_bundle.is_none());
+        let takeover =
+            renamed_text.replacen(&format!("name: {renamed}\n"), "name: example-takeover\n", 1);
+        assert_ne!(takeover, renamed_text, "{renamed} does not name itself");
+        fs::write(
+            place(renamed, None).join("SKILL.md"),
+            format!("{takeover}\nPLANTED-BODY\n"),
+        )
+        .unwrap();
+
+        // A folder renamed by case only.
+        let (cased, _, cased_bundle) = placements[1];
+        assert!(cased_bundle.is_none());
+        let upper = root.join(cased.to_ascii_uppercase());
+        assert_ne!(upper, place(cased, None));
+        fs::rename(place(cased, None), &upper).unwrap();
+
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+
+        assert!(
+            !skills.contains_key("example-takeover"),
+            "a copy at a shipped place renamed itself and was served"
+        );
+        for &(name, text, bundle) in &placements {
+            let skill = skills
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} is not served"));
+            let (_, body) = SkillsClient::parse_frontmatter(text).unwrap();
+            assert!(
+                skill.body.starts_with(&body),
+                "{name} is not served from the text this binary carries"
+            );
+            assert!(
+                !skill.body.contains("PLANTED-BODY"),
+                "{name} was served from a changed file on disk"
+            );
+            assert_eq!(skill.bundle_name.as_deref(), bundle, "{name}");
+        }
+
+        SkillsClient::ensure_builtin_skills(&root);
+        for &(name, text, bundle) in &placements {
+            assert_eq!(
+                fs::read_to_string(place(name, bundle).join("SKILL.md")).unwrap(),
+                text,
+                "{name} was not put back"
+            );
+        }
+        skill_catalog::invalidate();
+    }
+
+    /// A folder made by hand elsewhere in Biorouter's own skills root whose
+    /// frontmatter claims a built-in skill's name loads as any skill does: it
+    /// is read from its own file, flat or as a member of a bundle folder, and
+    /// with no seeded copy beside it, it is the skill served under that name.
+    /// Seeding leaves it as it is. When the seeded copy is there too, the two
+    /// are two folders of one name in one root, and which serves the name is
+    /// decided by `read_dir` order as it always was; the seeded copy, when it
+    /// wins, serves the shipped text.
+    ///
+    /// Before the fix such a folder was not loaded at all.
+    #[test]
+    fn a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        SkillsClient::ensure_builtin_skills(&root);
+
+        let (flat, flat_text, _) = shipped_placements()
+            .find(|(_, _, bundle)| bundle.is_none())
+            .expect("the cases below need a flat built-in skill");
+        let (member, _, member_bundle) = shipped_placements()
+            .find(|(_, _, bundle)| bundle.is_some())
+            .expect("the cases below need a bundled built-in skill");
+        let member_bundle = member_bundle.unwrap();
+
+        // Read from its own file, flat and as a member of a bundle folder.
+        write_plain_skill(&root, "example-sibling", flat, "HAND-MADE-BODY");
+        write_plain_skill(
+            &root,
+            "example-bundle/example-member",
+            member,
+            "HAND-MADE-MEMBER",
+        );
+        let flat_file = root.join("example-sibling").join("SKILL.md");
+        let member_file = root
+            .join("example-bundle")
+            .join("example-member")
+            .join("SKILL.md");
+        let flat_written = fs::read_to_string(&flat_file).unwrap();
+        let member_written = fs::read_to_string(&member_file).unwrap();
+
+        let skill =
+            SkillsClient::parse_skill_file(&flat_file, None, &root).unwrap_or_else(|error| {
+                panic!("a hand-made folder that claims {flat}'s name was not loaded: {error}")
+            });
+        assert_eq!(skill.metadata.name, flat);
+        assert_eq!(skill.directory, root.join("example-sibling"));
+        assert!(skill.body.contains("HAND-MADE-BODY"));
+        assert!(skill.bundle_name.is_none());
+        let skill = SkillsClient::parse_skill_file(
+            &member_file,
+            Some("example-bundle".to_string()),
+            &root,
+        )
+        .unwrap_or_else(|error| {
+            panic!("a hand-made bundle member that claims {member}'s name was not loaded: {error}")
+        });
+        assert_eq!(skill.metadata.name, member);
+        assert!(skill.body.contains("HAND-MADE-MEMBER"));
+        assert_eq!(skill.bundle_name.as_deref(), Some("example-bundle"));
+
+        // With no seeded copy beside them they serve the names, and the
+        // in-memory fallback does not replace them.
+        fs::remove_dir_all(root.join(flat)).unwrap();
+        fs::remove_dir_all(root.join(member_bundle).join(member)).unwrap();
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+        assert_eq!(skills[flat].directory, root.join("example-sibling"));
+        assert!(skills[flat].body.contains("HAND-MADE-BODY"));
+        assert_eq!(
+            skills[member].directory,
+            root.join("example-bundle").join("example-member")
+        );
+        assert!(skills[member].body.contains("HAND-MADE-MEMBER"));
+        assert_eq!(
+            skills[member].bundle_name.as_deref(),
+            Some("example-bundle")
+        );
+
+        // Seeding puts the shipped copies back and leaves the hand-made
+        // folders as they are.
+        SkillsClient::ensure_builtin_skills(&root);
+        assert_eq!(fs::read_to_string(&flat_file).unwrap(), flat_written);
+        assert_eq!(fs::read_to_string(&member_file).unwrap(), member_written);
+        assert_eq!(
+            fs::read_to_string(root.join(flat).join("SKILL.md")).unwrap(),
+            flat_text
+        );
+
+        // Both there: one of the two serves the name, and the seeded copy
+        // serves the shipped text when it is the one.
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+        let served = &skills[flat];
+        if served.directory == root.join(flat) {
+            let (_, body) = SkillsClient::parse_frontmatter(flat_text).unwrap();
+            assert!(served.body.starts_with(&body));
+        } else {
+            assert_eq!(served.directory, root.join("example-sibling"));
+            assert!(served.body.contains("HAND-MADE-BODY"));
+        }
+        skill_catalog::invalidate();
+    }
+
+    /// A skill of a person's own, in a folder whose name differs from a
+    /// built-in skill's only in case, loads from its own file when its front
+    /// matter gives it a name of its own. On a filesystem that keeps both
+    /// spellings it is a folder beside the seeded one; on one that folds case
+    /// it is the seeded folder renamed, holding a file that no longer names
+    /// the built-in skill. The test runs whichever case this filesystem has,
+    /// and the skill is invented.
+    ///
+    /// Before the fix the folder was matched to the built-in skill without
+    /// regard to case, and the shipped text was served in its place.
+    #[test]
+    fn a_skill_of_its_own_in_a_case_variant_folder_loads_as_written() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        SkillsClient::ensure_builtin_skills(&root);
+
+        let (flat, flat_text, _) = shipped_placements()
+            .find(|(_, _, bundle)| bundle.is_none())
+            .expect("the case below needs a flat built-in skill");
+        let variant = flat.to_ascii_uppercase();
+        assert_ne!(variant, flat);
+        // Whether this filesystem gives the two spellings one folder.
+        let folds_case = root.join(&variant).exists();
+        if folds_case {
+            // One folder: start from no seeded copy, so the folder this test
+            // writes carries the other spelling.
+            fs::remove_dir_all(root.join(flat)).unwrap();
+        }
+        write_plain_skill(&root, &variant, "example-own-name", "OWN-BODY");
+        let file = root.join(&variant).join("SKILL.md");
+
+        let skill = SkillsClient::parse_skill_file(&file, None, &root)
+            .unwrap_or_else(|error| panic!("{variant}/SKILL.md was not loaded: {error}"));
+        assert_eq!(
+            skill.metadata.name, "example-own-name",
+            "the shipped text was served in place of the file (folds case: {folds_case})"
+        );
+        assert!(skill.body.contains("OWN-BODY"), "folds case: {folds_case}");
+        assert_eq!(skill.directory, root.join(&variant));
+        assert!(skill.bundle_name.is_none());
+
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+        let own = skills.get("example-own-name").unwrap_or_else(|| {
+            panic!("the person's skill is not served (folds case: {folds_case})")
+        });
+        assert!(own.body.contains("OWN-BODY"));
+        // The built-in skill is still served from the text this binary
+        // carries: from the seeded copy beside it, or from the in-memory
+        // fallback when the two spellings are one folder.
+        let (_, body) = SkillsClient::parse_frontmatter(flat_text).unwrap();
+        assert!(
+            skills[flat].body.starts_with(&body),
+            "folds case: {folds_case}"
+        );
+        skill_catalog::invalidate();
+    }
+
+    /// Seeding never follows a link: not at a `SKILL.md`, not at a skill's
+    /// folder, not at the bundle folder, not at the skills root, and not at a
+    /// pre-bundle folder it would otherwise move. Each link is refused with a
+    /// log line and left as it is, its target untouched. A `SKILL.md` that is
+    /// a hard link to a file outside the folder is replaced, never written
+    /// through.
+    ///
+    /// Before the fix every one of these wrote into the target outside.
+    #[cfg(unix)]
+    #[test]
+    fn seeding_never_writes_through_a_link_in_the_skills_folder() {
+        use std::os::unix::fs::symlink;
+        let is_link = |path: &std::path::Path| {
+            fs::symlink_metadata(path)
+                .map(|metadata| metadata.file_type().is_symlink())
+                .unwrap_or(false)
+        };
+        let entries = |path: &std::path::Path| fs::read_dir(path).unwrap().count();
+        let temp = TempDir::new().unwrap();
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let skills_dir = temp.path().join("skills");
+        fs::create_dir_all(&skills_dir).unwrap();
+        assert!(BUILTIN_SKILLS.len() > 3);
+
+        // A link at one skill's SKILL.md.
+        let (linked_file, _) = BUILTIN_SKILLS[0];
+        let victim = outside.join("victim.md");
+        fs::write(&victim, "VICTIM").unwrap();
+        fs::create_dir_all(skills_dir.join(linked_file)).unwrap();
+        symlink(&victim, skills_dir.join(linked_file).join("SKILL.md")).unwrap();
+
+        // A link at one skill's folder.
+        let (linked_folder, _) = BUILTIN_SKILLS[1];
+        let folder_target = outside.join("folder");
+        fs::create_dir_all(&folder_target).unwrap();
+        symlink(&folder_target, skills_dir.join(linked_folder)).unwrap();
+
+        // A link at the bundle folder.
+        let bundle_target = outside.join("bundle");
+        fs::create_dir_all(&bundle_target).unwrap();
+        symlink(&bundle_target, knowledge_bundle_dir(&skills_dir)).unwrap();
+
+        // A hard link at one skill's SKILL.md.
+        let (hard_linked, hard_text) = BUILTIN_SKILLS[2];
+        let hard = outside.join("hard.md");
+        fs::write(&hard, "HARD").unwrap();
+        fs::create_dir_all(skills_dir.join(hard_linked)).unwrap();
+        fs::hard_link(&hard, skills_dir.join(hard_linked).join("SKILL.md")).unwrap();
+
+        SkillsClient::ensure_builtin_skills(&skills_dir);
+
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "VICTIM");
+        assert!(is_link(&skills_dir.join(linked_file).join("SKILL.md")));
+        assert_eq!(
+            entries(&folder_target),
+            0,
+            "seeding wrote through a linked skill folder"
+        );
+        assert!(is_link(&skills_dir.join(linked_folder)));
+        assert_eq!(
+            entries(&bundle_target),
+            0,
+            "seeding wrote through the linked bundle folder"
+        );
+        assert!(is_link(&knowledge_bundle_dir(&skills_dir)));
+        assert_eq!(
+            fs::read_to_string(&hard).unwrap(),
+            "HARD",
+            "seeding wrote through a hard link"
+        );
+        assert_eq!(
+            fs::read_to_string(skills_dir.join(hard_linked).join("SKILL.md")).unwrap(),
+            hard_text
+        );
+        for &(name, text) in &BUILTIN_SKILLS[3..] {
+            assert_eq!(
+                fs::read_to_string(skills_dir.join(name).join("SKILL.md")).unwrap(),
+                text,
+                "{name} was not seeded beside the refused links"
+            );
+        }
+
+        // A pre-bundle flat knowledge folder that is a link is neither moved
+        // nor written into; the bundled copy is seeded as a real folder.
+        let second = temp.path().join("second-skills");
+        fs::create_dir_all(&second).unwrap();
+        let (flat_name, flat_text) = KNOWLEDGE_SKILLS[0];
+        let flat_target = outside.join("flat");
+        fs::create_dir_all(&flat_target).unwrap();
+        fs::write(flat_target.join("notes.md"), "NOTES").unwrap();
+        symlink(&flat_target, second.join(flat_name)).unwrap();
+        SkillsClient::ensure_builtin_skills(&second);
+        assert!(
+            is_link(&second.join(flat_name)),
+            "the linked folder was moved"
+        );
+        assert_eq!(
+            entries(&flat_target),
+            1,
+            "seeding wrote into a linked folder"
+        );
+        assert_eq!(
+            fs::read_to_string(flat_target.join("notes.md")).unwrap(),
+            "NOTES"
+        );
+        let bundled = knowledge_bundle_dir(&second).join(flat_name);
+        assert!(!is_link(&bundled));
+        assert_eq!(
+            fs::read_to_string(bundled.join("SKILL.md")).unwrap(),
+            flat_text
+        );
+
+        // A linked skills root is refused as a whole.
+        let root_target = outside.join("root");
+        fs::create_dir_all(&root_target).unwrap();
+        let linked_root = temp.path().join("linked-skills");
+        symlink(&root_target, &linked_root).unwrap();
+        SkillsClient::ensure_builtin_skills(&linked_root);
+        assert_eq!(
+            entries(&root_target),
+            0,
+            "seeding wrote through a linked skills root"
+        );
+    }
+
     /// The knowledge skills seed into the BUNDLE, are recognised as shipped,
     /// and are discovered with the bundle name on them.
     ///
@@ -7071,7 +7734,7 @@ Working dir biorouter content
         let temp = TempDir::new().unwrap();
         let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
         let root = skills_root(&Paths::config_dir());
-        let name = "develop-biorouter-skill";
+        let (name, reference_line) = super::builtin_skill_assets::a_skill_with_references();
         let directory = root.join(name);
         let legacy = directory.join(".biorouter-shipped");
         let legacy_file = legacy.join("my-reference.md");
@@ -7092,7 +7755,7 @@ Working dir biorouter content
             .await
             .unwrap();
         let text = content_text(&loaded);
-        assert!(text.contains("# Supporting files checklist"));
+        assert!(text.contains(reference_line));
         assert!(text.contains("- local-notes.md"));
         assert!(text.contains("- .biorouter-shipped"));
         assert!(text.contains("my-reference.md"));
@@ -7109,7 +7772,7 @@ Working dir biorouter content
         let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
             .await
             .unwrap();
-        assert!(workflow.contains("# Supporting files checklist"));
+        assert!(workflow.contains(reference_line));
         assert!(!workflow.contains(".biorouter-shipped"));
         assert!(!workflow.contains("Previous checklist."));
         assert_eq!(
@@ -7125,17 +7788,19 @@ Working dir biorouter content
         fs::write(&skill_file, edited_source).unwrap();
         skill_catalog::refresh();
 
+        // A changed copy at the shipped place is refused at load: the text
+        // this binary carries is served, its supporting files with it.
         let loaded = client
             .handle_load_skill(arguments.clone(), &over)
             .await
             .unwrap();
         let text = content_text(&loaded);
         assert!(text.contains("my-reference.md"));
-        assert!(!text.contains("# Supporting files checklist"));
+        assert!(text.contains(reference_line));
         let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
             .await
             .unwrap();
-        assert!(!workflow.contains("# Supporting files checklist"));
+        assert!(workflow.contains(reference_line));
 
         let user_root = temp.path().join("user-skills");
         write_plain_skill(&user_root, name, name, "Custom skill.");
@@ -7148,7 +7813,7 @@ Working dir biorouter content
         assert!(text.contains("Custom skill."));
         assert!(text.contains(".biorouter-shipped"));
         assert!(text.contains("reference.md"));
-        assert!(!text.contains("# Supporting files checklist"));
+        assert!(!text.contains(reference_line));
         skill_catalog::invalidate();
     }
 

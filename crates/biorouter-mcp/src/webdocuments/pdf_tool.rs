@@ -2,6 +2,28 @@ use lopdf::{content::Content as PdfContent, Document, Object};
 use rmcp::model::{Content, ErrorCode, ErrorData};
 use std::{fs, path::Path};
 
+/// The longest part of an image file name a document may choose.
+const MAX_IMAGE_LABEL_CHARS: usize = 64;
+
+/// The file an image is saved as. The document names its own images, so only
+/// letters, digits, `-` and `_` of that name are kept: the result is one
+/// plain file name, never a path.
+fn image_file_name(page: u32, object: u32, name: &[u8], extension: &str) -> String {
+    let label: String = String::from_utf8_lossy(name)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(MAX_IMAGE_LABEL_CHARS)
+        .collect();
+    let label = if label.is_empty() { "image" } else { &label };
+    format!("page{page}_obj{object}_{label}{extension}")
+}
+
 /// Async wrapper: PDF parsing (lopdf load + full content-stream decode +
 /// image writes) is entirely synchronous CPU/IO work, so run it on a blocking
 /// thread instead of stalling a tokio worker for the whole parse.
@@ -235,12 +257,11 @@ fn pdf_tool_blocking(
 
                                     // Get the image data
                                     if let Ok(data) = stream.get_plain_content() {
-                                        let image_path = cache_dir.join(format!(
-                                            "page{}_obj{}_{}{}",
+                                        let image_path = cache_dir.join(image_file_name(
                                             page_num,
                                             xobject_id.0,
-                                            String::from_utf8_lossy(name),
-                                            extension
+                                            name,
+                                            extension,
                                         ));
 
                                         fs::write(&image_path, &data).map_err(|e| {
@@ -376,6 +397,51 @@ fn extract_text(doc: &Document) -> String {
     }
 }
 
+/// Write a one-page PDF whose single image is named `name` in the page's
+/// resources. The name is the document's own choice. Shared with the
+/// server's own tests.
+#[cfg(test)]
+pub(super) fn pdf_with_an_image_named(name: &[u8], path: &Path) {
+    use lopdf::{dictionary, Dictionary, Stream};
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let image_id = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Image",
+            "Width" => 1,
+            "Height" => 1,
+            "ColorSpace" => "DeviceGray",
+            "BitsPerComponent" => 8,
+        },
+        vec![0x7f],
+    ));
+    let mut xobjects = Dictionary::new();
+    xobjects.set(name.to_vec(), Object::Reference(image_id));
+    let resources_id = doc.add_object(dictionary! { "XObject" => xobjects });
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Resources" => resources_id,
+        "MediaBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+    });
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![page_id.into()],
+            "Count" => 1,
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -449,6 +515,137 @@ mod tests {
             println!("Verifying image file exists: {}", file_path);
             assert!(PathBuf::from(file_path).exists(), "Image file should exist");
         }
+    }
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A document names its own images, and a name can say `../`. The file
+    /// written for it is one plain name inside the image folder, and nothing
+    /// lands beside the cache.
+    #[tokio::test]
+    async fn an_image_name_from_the_document_stays_inside_the_image_folder() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"../escaped", &pdf);
+        let cache = root.join("cache");
+
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
+
+        let text = result.expect("the image is saved")[0]
+            .as_text()
+            .unwrap()
+            .text
+            .clone();
+        assert!(text.contains("Saved image to:"), "{text}");
+        let written = names_in(&cache.join("pdf_images"));
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert!(written[0].starts_with("page1_obj"), "{written:?}");
+        assert!(
+            !written[0].contains(['/', '\\']) && !written[0].contains(".."),
+            "{written:?}"
+        );
+        assert_eq!(names_in(&root), ["cache", "figure.pdf"]);
+        assert_eq!(names_in(&cache), ["pdf_images"]);
+    }
+
+    /// D14, as on main: a link planted where the image folder goes is
+    /// followed, and the image is saved where it points.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_image_folder_is_followed_as_main_does() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = root.join("cache");
+        let outside = root.join("outside");
+        fs::create_dir(&cache).unwrap();
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, cache.join("pdf_images")).unwrap();
+
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
+
+        assert_saved(result);
+        assert_eq!(names_in(&outside).len(), 1);
+    }
+
+    /// D14, as on main: a link planted as the cache folder itself is
+    /// followed too, and the image folder is created where it points.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_linked_cache_folder_is_followed_as_main_does() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"Im0", &pdf);
+        let outside = root.join("outside");
+        fs::create_dir(&outside).unwrap();
+        let cache = root.join("cache");
+        std::os::unix::fs::symlink(&outside, &cache).unwrap();
+
+        let result = pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await;
+
+        assert_saved(result);
+        assert_eq!(names_in(&outside.join("pdf_images")).len(), 1);
+    }
+
+    /// The answer an extraction that saved its image gives.
+    fn assert_saved(result: Result<Vec<Content>, ErrorData>) {
+        let content = result.unwrap_or_else(|error| panic!("{}", error.message));
+        let text = &content[0].as_text().unwrap().text;
+        assert!(text.contains("Saved image to:"), "{text}");
+    }
+
+    /// Make `link` a directory junction to `target`, which needs no
+    /// administrator rights, unlike a symbolic link.
+    #[cfg(windows)]
+    fn junction(link: &Path, target: &Path) {
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// D14 on Windows, as on main: a junction planted at the image folder,
+    /// or as the cache folder itself, is followed the way a link is on Unix,
+    /// and the image is saved where it points.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_junction_at_the_image_folder_or_the_cache_is_followed_as_main_does() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        let pdf = root.join("figure.pdf");
+        pdf_with_an_image_named(b"Im0", &pdf);
+        let outside = root.join("outside");
+        fs::create_dir(&outside).unwrap();
+
+        let cache = root.join("cache");
+        fs::create_dir(&cache).unwrap();
+        junction(&cache.join("pdf_images"), &outside);
+        assert_saved(pdf_tool(pdf.to_str().unwrap(), "extract_images", &cache).await);
+        assert_eq!(names_in(&outside).len(), 1);
+
+        let elsewhere = root.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let linked_cache = root.join("linked-cache");
+        junction(&linked_cache, &elsewhere);
+        assert_saved(pdf_tool(pdf.to_str().unwrap(), "extract_images", &linked_cache).await);
+        assert_eq!(names_in(&elsewhere.join("pdf_images")).len(), 1);
     }
 
     #[tokio::test]

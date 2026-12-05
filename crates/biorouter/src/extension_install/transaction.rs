@@ -242,6 +242,10 @@ pub struct ExtensionInstallTransaction {
     /// ([`Self::fail_registry_load_with`]).
     #[cfg(test)]
     registry_load_error_for_test: Option<String>,
+    /// Declarations a test pins onto the catalog the install loads, so a row
+    /// carries a catalog floor the test chose ([`Self::read_declarations_from`]).
+    #[cfg(test)]
+    declarations_for_test: Option<crate::marketplace_declarations::Declarations>,
     /// Everything this run created, in the order it created it, so a failure
     /// undoes exactly its own work and nothing else.
     undo: Undo,
@@ -466,6 +470,8 @@ impl ExtensionInstallTransaction {
             registry_for_test: None,
             #[cfg(test)]
             registry_load_error_for_test: None,
+            #[cfg(test)]
+            declarations_for_test: None,
             undo: Undo::default(),
         }
     }
@@ -488,6 +494,17 @@ impl ExtensionInstallTransaction {
     #[cfg(test)]
     pub(crate) fn fail_registry_load_with(mut self, message: &str) -> Self {
         self.registry_load_error_for_test = Some(message.to_owned());
+        self
+    }
+
+    /// Pin `declarations` onto the catalog this install loads, in place of the
+    /// process's loaded ones, so its rows carry the catalog floors they name.
+    #[cfg(test)]
+    pub(crate) fn read_declarations_from(
+        mut self,
+        declarations: crate::marketplace_declarations::Declarations,
+    ) -> Self {
+        self.declarations_for_test = Some(declarations);
         self
     }
 
@@ -782,6 +799,11 @@ impl ExtensionInstallTransaction {
     /// itself before it builds the transaction, as the agent's install does. A
     /// load that failed is logged and said in the report's `registry_notice`,
     /// in the loader's own words.
+    ///
+    /// The row is read through the resolver removal uses, which applies no
+    /// catalog floor: the floor belongs to the door that resolves a row
+    /// before it downloads, and a floor above this build must neither refuse
+    /// the install here nor hide a private row's facts from its receipt.
     async fn resolve_marketplace_row(&mut self) {
         let InstallSource::Marketplace { registry_id, .. } = &self.source else {
             return;
@@ -803,10 +825,10 @@ impl ExtensionInstallTransaction {
             }
         };
         // The caller authorised this install already; the row is read only for
-        // its facts, so every row is visible here.
+        // its facts, so every row is visible here, whatever its catalog floor.
         match loaded
             .catalog
-            .resolve_extension_for_install(&registry_id, crate::privacy::ProviderTier::Private)
+            .resolve_extension_for_removal(&registry_id, crate::privacy::ProviderTier::Private)
         {
             Ok(row) => self.recorded = RecordedFacts::of(row),
             Err(_) => debug!(
@@ -827,7 +849,12 @@ impl ExtensionInstallTransaction {
                 return Err(crate::marketplace::MarketplaceError::Cache(message.clone()));
             }
             if let Some((fetcher, cache)) = &self.registry_for_test {
-                return crate::marketplace::load_marketplace_catalog_from(&**fetcher, cache).await;
+                let mut loaded =
+                    crate::marketplace::load_marketplace_catalog_from(&**fetcher, cache).await?;
+                if let Some(declarations) = &self.declarations_for_test {
+                    loaded.catalog = loaded.catalog.with_declarations(declarations.clone());
+                }
+                return Ok(loaded);
             }
         }
         crate::marketplace::load_marketplace_catalog().await
