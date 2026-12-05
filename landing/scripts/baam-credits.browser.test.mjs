@@ -92,7 +92,7 @@ const PANEL_ITEMS = [
   ['extensions', 'biorouter-biomcp', 'third-party, with a data list'],
   ['extensions', 'idc', 'a bridge to a hosted service'],
   ['extensions', 'biorouter-open-computer-use', 'adapted, three sources'],
-  ['extensions', 'gptr', 'in-house, private, its panel text written by hand'],
+  ['extensions', 'gptr', 'in-house, public, its panel text written by hand'],
   ['skills', 'replication-package-audit', 'adapted, many sources'],
   ['skills', 'empirical-research-router', 'ideas-derived'],
   ['skills', 'superpowers', 'a third-party bundle'],

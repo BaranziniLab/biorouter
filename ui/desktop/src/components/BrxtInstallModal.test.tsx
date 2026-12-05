@@ -650,7 +650,7 @@ describe('BrxtInstallModal: a bundle under a renamed id', () => {
             sourceUrl: 'https://example.test/gptragent.brxt',
           },
           credit: null,
-          entry: { name: 'gptr Agent', privacyTier: 'private' },
+          entry: { name: 'gptr Agent', privacyTier: 'public' },
           downloading: false,
           onRetry: () => {},
         }}

@@ -544,7 +544,7 @@ describe('BrowseExtensionsModal: an extension installed under its new id', () =>
     github: 'https://github.com/Broccolito/GptrAgent',
     download: 'https://github.com/Broccolito/GptrAgent/releases/download/v0.1.2/gptragent.brxt',
     filename: 'gptragent.brxt',
-    privacy: 'private',
+    privacy: 'public',
     extension_name: 'gptragent',
   };
 

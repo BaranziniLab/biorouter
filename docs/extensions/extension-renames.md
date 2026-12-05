@@ -66,7 +66,9 @@ A permission choice is matched by its full `<id>__` prefix, so removing `gptr` n
 
 The registry generator includes both ids of a renamed private extension in the compiled private set and the desktop mirror. A single installation keeps its legacy name in durable configuration and new saved rosters, so an older client enforces its existing private classification and exact-name policy. A current id that shares configuration with a separate old id requires a legacy-private provenance record. See [Privacy tiers](../security/privacy-tiers.md).
 
-A server added by hand under either spelling is classified Private by current clients. A conflicting receipt blocks an attempt to publish the current id as a separate installation.
+A rename never changes a tier. gptr was private under both ids until owner decision 63 (2026-12-05) made it public under both, `gptr` and `gptragent`. The identity records above still serve builds older than that decision, which keep treating gptr as private, and a chat that already used it stays private.
+
+A server added by hand under either spelling of a private extension, such as `cdw` or `cdwagent`, is classified Private by current clients. A conflicting receipt blocks an attempt to publish the current id as a separate installation.
 
 ## Installers
 

@@ -54,13 +54,37 @@
  * That is the accepted cost of "never lowers": a badge that a hostile document
  * can *add* is strictly better than one it can *remove*, and only the second is
  * a safety failure. There is deliberately no cap and no clear, because both are
- * a lowering mechanism wearing a different name. The set is bounded in practice
+ * a lowering mechanism wearing a different name. The one lowering there is,
+ * `RETRACTED_PRIVATE_EXTENSION_KEYS` below, is compiled in and reviewed, never
+ * something a document can reach. The set is bounded in practice
  * by the catalogue's size (tens of entries); an unbounded array would eventually
  * hit the storage quota, at which point `rememberPrivateExtensionKeys` holds the
  * key in memory instead of dropping it.
  */
 
 const STORAGE_KEY = 'biorouter.baam.privateExtensionKeys';
+
+/**
+ * Keys a published catalog once marked private and the owner has since made
+ * public: gptr under its current id and under `gptragent`, the id it had before
+ * the 2026-11-28 rename. Owner decision 63 (2026-12-05) made it public.
+ *
+ * ⚠ **The one exception to "never lowers", and it is compiled in.** A desktop
+ * that fetched any registry from before that decision stored both keys here,
+ * and `classifyExtension` would keep badging gptr Private and marking it
+ * "unavailable in new chats" on every public-model chat. A key named here is
+ * never returned by `learnedPrivateExtensionKeys` and never learned again by
+ * `rememberPrivateExtensionKeys`, so a stale last-good document cannot put it
+ * back, and storage loses it on the next write. A fetched document cannot add
+ * to this list; changing it is a reviewed code change.
+ *
+ * The daemon keeps the same list (`RETRACTED_PRIVATE_EXTENSIONS` in
+ * `crates/biorouter/src/privacy/registry_live.rs`), and
+ * `privateSet.retracted.test.ts` reads that file so the two cannot differ.
+ */
+export const RETRACTED_PRIVATE_EXTENSION_KEYS: readonly string[] = ['gptr', 'gptragent'];
+
+const isRetracted = (key: string): boolean => RETRACTED_PRIVATE_EXTENSION_KEYS.includes(key);
 
 /**
  * Parsing localStorage on every call would be wasteful (`classifyExtension` runs
@@ -101,7 +125,10 @@ function rawValue(): string | null {
   }
 }
 
-/** The keys learned from every successful fetch so far. Never shrinks. */
+/**
+ * The keys learned from every successful fetch so far. Never shrinks, except
+ * by `RETRACTED_PRIVATE_EXTENSION_KEYS`.
+ */
 export function learnedPrivateExtensionKeys(): ReadonlySet<string> {
   const raw = rawValue();
   if (raw !== cachedRaw) {
@@ -117,7 +144,9 @@ function parse(raw: string | null): ReadonlySet<string> {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
-    return new Set(parsed.filter((k): k is string => typeof k === 'string' && k.length > 0));
+    return new Set(
+      parsed.filter((k): k is string => typeof k === 'string' && k.length > 0 && !isRetracted(k))
+    );
   } catch {
     return new Set();
   }
@@ -125,13 +154,15 @@ function parse(raw: string | null): ReadonlySet<string> {
 
 /**
  * Union `keys` into the persisted set. Adding only: passing a smaller set than
- * last time removes nothing, which is the invariant this module exists for.
+ * last time removes nothing, which is the invariant this module exists for. A
+ * retracted key is skipped, and a write leaves out any retracted key storage
+ * still held.
  */
 export function rememberPrivateExtensionKeys(keys: Iterable<string>): void {
   const next = new Set(learnedPrivateExtensionKeys());
   const added: string[] = [];
   for (const key of keys) {
-    if (key && !next.has(key)) {
+    if (key && !isRetracted(key) && !next.has(key)) {
       next.add(key);
       added.push(key);
     }
