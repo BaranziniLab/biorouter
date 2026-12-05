@@ -18,6 +18,12 @@ It refuses unless:
 * every environment name adapter.json reads is declared in manifest.json, every
   credential is declared secret, no secret has a default, and a tombstone
   declares none at all;
+* manifest.json's minimum_biorouter_version equals adapter.json's, and
+  adapter.json declares none while the vendored kit names no Biorouter release
+  that sends biorouter-host-version (HOST_VERSION_RELEASE, unset in kit 1.2.2):
+  a floor makes every tool refuse a call that states no version at or above it,
+  so on a Biorouter that sends none it refuses every call. Once a kit names that
+  release, a declared floor must be at or above it (kit 1.2.2);
 * the vendored kit files match the hashes in _kit/vendored.json, src/<package>/_kit/
   holds no file vendored.json leaves out (its bytecode cache aside), and
   vendored.json lists only the kit's own files: the runtime modules the vendored
@@ -476,6 +482,43 @@ def private_network_refusal(adapter: dict[str, Any], record: Optional[dict[str, 
     return None
 
 
+def host_floor_refusal(floor: Any, release: Any, spec_module: Any) -> Optional[str]:
+    """Why a release may not declare this Biorouter floor, or None (kit 1.2.2).
+
+    ``floor`` is adapter.json's minimum_biorouter_version (None when it declares
+    none) and ``release`` the vendored kit's HOST_VERSION_RELEASE: the first
+    Biorouter release that sends biorouter-host-version, None while the kit
+    names none. A declared floor makes every tool refuse a call that states no
+    version at or above it, so a floor may name only a Biorouter that sends one.
+    """
+
+    if floor is None:
+        return None
+    if release is None:
+        return (
+            f"adapter.json declares minimum_biorouter_version {floor}, but the vendored kit names no Biorouter "
+            "release that sends biorouter-host-version, so the adapter would refuse every tool call on every "
+            "released Biorouter. Declare no floor until a released Biorouter sends the host version: take "
+            "minimum_biorouter_version out of the kit spec and render the repository again."
+        )
+    parse = getattr(spec_module, "parse_version", None)
+    wanted = parse(release) if parse is not None else None
+    if wanted is None:
+        return (
+            f"the vendored kit's HOST_VERSION_RELEASE {release!r} is not a version, so a floor cannot be checked "
+            "against it. Vendor a reviewed kit again."
+        )
+    declared = parse(floor)
+    if declared is None or not spec_module.version_at_least(declared, wanted):
+        return (
+            f"adapter.json's minimum_biorouter_version {floor} is below {release}, the first Biorouter "
+            "release that sends biorouter-host-version, so a Biorouter at or above the floor but older than that "
+            f"release would install the adapter and have every tool call refused. Declare {release} or later, or "
+            "no floor."
+        )
+    return None
+
+
 def check(
     root: Path,
     previous: Optional[Path] = None,
@@ -594,6 +637,9 @@ def check(
             f"manifest.json minimum_biorouter_version must equal adapter.json's ({floor or 'absent'}), found "
             f"{manifest.get('minimum_biorouter_version') or 'absent'}. Render the repository again from the spec."
         )
+    refusal = host_floor_refusal(floor, getattr(kit_module, "HOST_VERSION_RELEASE", None), spec_module)
+    if refusal:
+        raise Refused(refusal)
     credentials = set(spec.credential_envs())
     for env in spec.environment_names():
         if env not in declared:

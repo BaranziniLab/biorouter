@@ -21,7 +21,10 @@ Modules:
   way Biorouter reduces them (kit 1.2.0).
 """
 
-KIT_VERSION = "1.2.1"
+KIT_VERSION = "1.2.2"
+
+# The first Biorouter release that sends biorouter-host-version; None while none does, so a release build refuses any floor.
+HOST_VERSION_RELEASE = None
 
 # The runtime half's own modules (kit 1.2.0). An adapter's build and contract
 # test refuse a vendored.json that lists any other file under _kit/, and a file
@@ -37,4 +40,4 @@ KIT_MODULES = (
     "tools.py",
 )
 
-__all__ = ["KIT_MODULES", "KIT_VERSION"]
+__all__ = ["HOST_VERSION_RELEASE", "KIT_MODULES", "KIT_VERSION"]
