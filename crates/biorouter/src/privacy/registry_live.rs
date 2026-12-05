@@ -326,6 +326,64 @@ mod tests {
         assert_eq!(written.extensions, only_ours.extensions);
     }
 
+    /// The retraction reaches the merging write. A file an earlier build
+    /// wrote still names every retracted id, a stale document still lists
+    /// each as private, and this process's memory may hold one too (as
+    /// [`insert_test_authority`] can put it there). None of them comes back:
+    /// the file written, and the answer this process adopts, hold every other
+    /// raise and no retracted id. The ids are read from the list, never named.
+    #[test]
+    fn the_merging_write_never_brings_back_a_retracted_id() {
+        assert!(
+            !RETRACTED_PRIVATE_EXTENSIONS.is_empty(),
+            "this case needs a retracted id"
+        );
+        let institution = || Some(BTreeSet::from(["example-institution".to_owned()]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("marketplace")
+            .join("private-authority.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let mut stored = BTreeMap::from([("example-private-kept".to_owned(), institution())]);
+        for id in RETRACTED_PRIVATE_EXTENSIONS {
+            stored.insert((*id).to_owned(), None);
+        }
+        let file = PrivateAuthority { extensions: stored };
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+        let mut ours = PrivateAuthority::default();
+        let fetched = RETRACTED_PRIVATE_EXTENSIONS
+            .iter()
+            .map(|id| ((*id).to_owned(), (*id).to_owned(), institution()))
+            .chain([(
+                "example-private-ours".to_owned(),
+                "example-private-ours".to_owned(),
+                None,
+            )]);
+        assert!(raise_entries(&mut ours.extensions, fetched));
+        let held = RETRACTED_PRIVATE_EXTENSIONS[0].to_owned();
+        ours.extensions.insert(held, None);
+
+        persist_at(&path, &mut ours).unwrap();
+
+        let expected = BTreeMap::from([
+            ("example-private-kept".to_owned(), institution()),
+            ("example-private-ours".to_owned(), None),
+        ]);
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            written.extensions, expected,
+            "the write kept a retracted id in the file"
+        );
+        assert_eq!(
+            ours.extensions, expected,
+            "this process adopted a retracted id from the write"
+        );
+    }
+
     /// Owner decision 63 retracted gptr and nothing else. A second id here
     /// would lower an extension's tier on every machine that learned it, so
     /// the list is stated once where a reviewer reads it.

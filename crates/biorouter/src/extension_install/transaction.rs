@@ -2530,4 +2530,89 @@ mod tests {
         );
         assert_eq!(receipt.institutions, institutions);
     }
+
+    /// A receipt naming a retracted registry id
+    /// (`privacy::registry_live::RETRACTED_PRIVATE_EXTENSIONS`, read here
+    /// rather than named) carries no tier, because a reader would not count
+    /// one. A reinstall over a private receipt an earlier build recorded for
+    /// such an id keeps none of it. An install naming such an id records none,
+    /// even from the facts a stale registry copy gives (it still lists the id
+    /// private), and even over a private receipt for another id: that receipt
+    /// is replaced by one naming the retracted id. Over a private receipt for
+    /// an invented id, a reinstall naming another invented id still keeps the
+    /// tier and its institutions.
+    #[tokio::test]
+    async fn a_receipt_naming_a_retracted_id_records_and_keeps_no_tier() {
+        let rename = rename_with_previous_ids();
+        let retracted = crate::privacy::registry_live::RETRACTED_PRIVATE_EXTENSIONS;
+        assert!(!retracted.is_empty(), "this case needs a retracted id");
+        let institutions = Some(vec!["example-institution".to_owned()]);
+        let private_receipt = |registry_id: &str| crate::privacy::provenance::ExtensionProvenance {
+            registry_id: registry_id.to_owned(),
+            private: true,
+            institutions: institutions.clone(),
+            ..Default::default()
+        };
+        let stale_row = RecordedFacts {
+            private: true,
+            institutions: institutions.clone(),
+        };
+
+        for &id in retracted {
+            assert!(
+                !crate::privacy::extensions::is_registry_private(id),
+                "{id}: a retracted id is not private by name"
+            );
+
+            let public = format!("example-public-{}", uuid::Uuid::new_v4().simple());
+            let (result, receipt) = provenance_over(
+                rename,
+                private_receipt(id),
+                &public,
+                RecordedFacts::default(),
+            )
+            .await;
+            if let Err(error) = result {
+                panic!("{id}: a reinstall main installs was refused: {error}");
+            }
+            let receipt = receipt.expect("the reinstall wrote a receipt");
+            assert_eq!(receipt.registry_id, public);
+            assert!(
+                !receipt.private && receipt.institutions.is_none(),
+                "{id}: the reinstall kept the retracted id's recorded tier: {receipt:?}"
+            );
+
+            let earlier = format!("example-private-{}", uuid::Uuid::new_v4().simple());
+            let (result, receipt) =
+                provenance_over(rename, private_receipt(&earlier), id, stale_row.clone()).await;
+            if let Err(error) = result {
+                panic!("{id}: an install main makes was refused: {error}");
+            }
+            let receipt = receipt.expect("the install wrote a receipt");
+            assert_eq!(receipt.registry_id, id);
+            assert!(
+                !receipt.private && receipt.institutions.is_none(),
+                "{id}: a receipt naming the retracted id recorded a tier: {receipt:?}"
+            );
+        }
+
+        let earlier = format!("example-private-{}", uuid::Uuid::new_v4().simple());
+        let public = format!("example-public-{}", uuid::Uuid::new_v4().simple());
+        let (result, receipt) = provenance_over(
+            rename,
+            private_receipt(&earlier),
+            &public,
+            RecordedFacts::default(),
+        )
+        .await;
+        if let Err(error) = result {
+            panic!("a reinstall main installs was refused: {error}");
+        }
+        let receipt = receipt.expect("the reinstall wrote a receipt");
+        assert!(
+            receipt.private,
+            "the reinstall lowered a recorded tier: {receipt:?}"
+        );
+        assert_eq!(receipt.institutions, institutions);
+    }
 }

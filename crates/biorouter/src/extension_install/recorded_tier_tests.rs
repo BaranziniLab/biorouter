@@ -476,3 +476,63 @@ async fn a_reinstall_from_another_row_keeps_the_recorded_private_tier() {
     );
     forget(&id, Some(&receipt));
 }
+
+/// A registry copy from before an id was retracted from the private set: it
+/// lists `id` as a private row naming no allowlist.
+fn listing_private_unaffiliated(id: &str) -> Vec<u8> {
+    let mut registry: serde_json::Value =
+        serde_json::from_slice(&listing(&[], &[id])).expect("the listing is JSON");
+    registry["extensions"][0]
+        .as_object_mut()
+        .expect("a row is an object")
+        .remove("affiliation");
+    serde_json::to_vec(&registry).unwrap()
+}
+
+/// An id retracted from the private set (`RETRACTED_PRIVATE_EXTENSIONS`, read
+/// here rather than named) can still be listed private by a stale copy of the
+/// registry: a live answer from before the retraction, or the last good copy
+/// it left. An install naming that id records no private tier from it, and
+/// the extension resolves Public. Each bundle has an invented name, so only
+/// the registry id is the retracted one, and the receipts go to a store of
+/// this test's own.
+#[tokio::test]
+async fn an_install_naming_a_retracted_id_records_no_tier_from_a_stale_registry() {
+    let _shared = shared_configuration();
+    let retracted = crate::privacy::registry_live::RETRACTED_PRIVATE_EXTENSIONS;
+    assert!(!retracted.is_empty(), "this case needs a retracted id");
+    let scratch = tempfile::tempdir().unwrap();
+    let store = scratch.path().join(PROVENANCE_FILE);
+    with_store_at(store, async {
+        for (index, &id) in retracted.iter().enumerate() {
+            let cache = scratch
+                .path()
+                .join(format!("registry-last-good-{index}.json"));
+            let stale = listing_private_unaffiliated(id);
+            // Live first, which leaves the stale copy as the last good one;
+            // then offline, which reads it back.
+            for live in [Some(stale.clone()), None] {
+                let from = if live.is_some() { "live" } else { "last good" };
+                let name = invented("example-bundle");
+                let report = marketplace(id, &row_url(id), live, &cache)
+                    .run_reviewed_file(bundle_for(scratch.path(), &name), no_build)
+                    .await;
+                assert_eq!(report.state, InstallState::Installed, "{from}: {report:?}");
+                let key = name_to_key(&name);
+                let receipt =
+                    extension_provenance_for_key(&key).expect("the install wrote a receipt");
+                assert_eq!(receipt.registry_id, id);
+                assert!(
+                    !receipt.private && receipt.institutions.is_none(),
+                    "{from}: the receipt recorded the stale private tier: {receipt:?}"
+                );
+                let entry =
+                    get_extension_entry_by_name(&name).expect("the install registered the entry");
+                let classification = crate::privacy::resolve_extension(&key, Some(&entry.config));
+                assert_eq!(classification.tier, ProviderTier::Public, "{from}");
+                forget(&name, Some(&receipt));
+            }
+        }
+    })
+    .await;
+}

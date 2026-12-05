@@ -1465,4 +1465,64 @@ mod tests {
         assert_eq!(found.tier, ProviderTier::Private);
         assert_eq!(found.affiliation, ExtensionAffiliation::Any);
     }
+
+    /// A private receipt an earlier build recorded for a retracted id
+    /// (`registry_live::RETRACTED_PRIVATE_EXTENSIONS`, read here rather than
+    /// named), from a registry that still listed it private, raises nothing:
+    /// the id resolves as it does with no receipt, which is how the compiled
+    /// set and the live authority answer it, public and unconstrained. Joined
+    /// by key or by install directory, with or without institutions. A
+    /// private receipt for any other id still raises and narrows as before.
+    #[test]
+    fn a_private_receipt_for_a_retracted_id_raises_nothing() {
+        let retracted = super::super::registry_live::RETRACTED_PRIVATE_EXTENSIONS;
+        assert!(!retracted.is_empty(), "this case needs a retracted id");
+        let dir = "/fixtures/retraction/extensions/example-installed";
+        for &id in retracted {
+            let without = resolve_extension_with(id, None, |_, _| Vec::new(), |_| None);
+            assert_eq!(without.tier, ProviderTier::Public, "{id}");
+            assert_eq!(without.affiliation, ExtensionAffiliation::Any, "{id}");
+
+            for recorded in [
+                receipt(id, None, true, &[]),
+                receipt(id, None, true, &["example-institution"]),
+                ExtensionProvenance {
+                    institutions: Some(Vec::new()),
+                    ..receipt(id, None, true, &[])
+                },
+            ] {
+                let shown = format!("{recorded:?}");
+                let found = resolve_extension_with(id, None, move |_, _| vec![recorded], |_| None);
+                assert_eq!(found, without, "{shown}");
+            }
+
+            let installed = uv_config("example-installed", dir);
+            let by_directory = resolve_extension_with(
+                "example-installed",
+                Some(&installed),
+                |_, _| vec![receipt(id, Some(dir), true, &["example-institution"])],
+                |_| None,
+            );
+            assert_eq!(by_directory.tier, ProviderTier::Public, "{id}");
+            assert_eq!(by_directory.affiliation, ExtensionAffiliation::Any, "{id}");
+
+            let beside_another = resolve_extension_with(
+                id,
+                None,
+                |_, _| {
+                    vec![
+                        receipt(id, None, true, &["example-institution-a"]),
+                        receipt("example-private", None, true, &["example-institution-b"]),
+                    ]
+                },
+                |_| None,
+            );
+            assert_eq!(beside_another.tier, ProviderTier::Private, "{id}");
+            assert_eq!(
+                beside_another.affiliation,
+                owned_by(&["example-institution-b"]),
+                "{id}: the retracted receipt narrowed the other receipt's institutions"
+            );
+        }
+    }
 }
