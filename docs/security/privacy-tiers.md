@@ -1343,14 +1343,18 @@ row no build compiled is Private from its first install, and stays Private on th
 later registry drops the row. A reinstall over a record that carries the private tier keeps it,
 whatever registry id the reinstall names: the new record stays private and keeps only the
 institutions both the old record and the new row permit. A record written before these fields
-carries no tier to keep, so a reinstall over one is decided as before. Reading the row refuses
-nothing: a row no copy lists (an id an older app recorded, a row a later registry dropped) and a
-registry that cannot be read at all (the live authority could not be saved) record nothing new, and
-the install goes ahead as it would with no recorded tier, the compiled set, the live authority and
-the registry-id join still deciding. A registry that could not be read is logged and named in the
-install's result. The agent's install still refuses an id no copy lists, as it always has, because
-it resolves the row itself before it installs. An app that predates these fields reads a record that
-carries them unchanged, because the record ignores fields it does not know.
+carries no tier to keep, so a reinstall over one is decided as before. The tier recorded is the tier
+of the registry id the install names, which the caller supplies: the bundle's download address is
+not compared with that row's, so an install that names a public row's id for another row's bundle
+records only the public row's tier, and the compiled set, the live authority and the registry-id
+join decide as they would with no recorded tier. Reading the row refuses nothing: a row no copy
+lists (an id an older app recorded, a row a later registry dropped) and a registry that cannot be
+read at all (the live authority could not be saved) record nothing new, and the install goes ahead
+as it would with no recorded tier, the compiled set, the live authority and the registry-id join
+still deciding. A registry that could not be read is logged and named in the install's result. The
+agent's install still refuses an id no copy lists, as it always has, because it resolves the row
+itself before it installs. An app that predates these fields reads a record that carries them
+unchanged, because the record ignores fields it does not know.
 
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where
@@ -2513,9 +2517,14 @@ existing-but-discarded `live: boolean` is surfaced as "catalogue last updated <d
 Two later additions keep the raise. The daemon's persisted authority
 (`<state dir>/marketplace/private-authority.json`, `privacy::registry_live`) is written by merging:
 the writer reads the file's current contents and raises them with its own entries before its atomic
-write, so one process never drops a raise another process wrote. And an installed extension carries
-one more term, the tier its install record kept from the row (§5.3), so an extension a later
-registry drops stays private on the machine that installed it.
+write, so one process never drops a raise another process wrote. The merge adopts whatever the file
+holds, and the file is as writable by an agent with a shell as the rest of the state directory, so a
+forged entry becomes durable and is held in memory by every daemon that next writes the file. It can
+only raise or narrow, so it is fail-safe for this barrier, but a forged narrowing (an institutions
+set naming no institution the person has) denies that extension to chats whose institutions it does
+not name, in every daemon it reaches, until the entry is removed from the file. And an installed
+extension carries one more term, the tier its install record kept from the row (§5.3), so an
+extension a later registry drops stays private on the machine that installed it.
 
 ### 10.3 The catalogue, classified
 
