@@ -193,7 +193,7 @@
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease);
 }
 .art-dictation .dx-send-ic { width: 16px; height: 16px; }
-.art-dictation.has-text .dx-send { background: var(--coral); color: var(--paper); }
+.art-dictation.has-text .dx-send { background: var(--coral); color: var(--on-coral); }
 
 /* The loop ends with the draft and the note fading together. */
 .art-dictation.is-clearing .dx-text { opacity: 0; transition: opacity var(--dur-slow) var(--ease); }

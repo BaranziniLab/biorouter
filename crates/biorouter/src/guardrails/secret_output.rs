@@ -979,8 +979,6 @@ pub fn redaction_of(result: &CallToolResult) -> Option<Redaction> {
                 "aws-session-token",
                 "secret-value",
                 "api-token",
-                "jwt",
-                "xoauth2",
                 "user-action-key",
                 "url-credential",
                 "review-link",

@@ -183,6 +183,10 @@ impl Provider for DecisionBoundProvider {
         self.inner.uses_tool_bridge_for_tool_surface()
     }
 
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        self.inner.reads_chat_template_tokens_from_text()
+    }
+
     async fn complete_with_model(
         &self,
         model_config: &ModelConfig,

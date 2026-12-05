@@ -1,9 +1,11 @@
 """The start probe: launch an extension over stdio the way Biorouter does and list its tools.
 
-Biorouter starts an installed bundle as ``uv run --directory <dir> <entry_point>``
+Biorouter starts an installed bundle as ``uv run --frozen --directory <dir> <entry_point>``
 and speaks MCP over the child's stdin and stdout. This probe does the same with
 any command, completes the MCP handshake, lists the tools, calls the
-``*_status`` tool if there is one, and returns what it saw. The child gets only
+``*_status`` tool if there is one (stating ``host_version`` in the tools/call
+``_meta`` key ``biorouter-host-version`` when given, as Biorouter does), and
+returns what it saw. The child gets only
 the environment it is handed (see ``clean_env``), never the caller's whole
 environment, so a credential on the test machine cannot reach it by accident.
 
@@ -51,10 +53,16 @@ def clean_env(extra: Optional[Mapping[str, str]] = None) -> dict[str, str]:
     return env
 
 
-async def _probe(command: Sequence[str], env: Mapping[str, str], cwd: Optional[str], log_file: Optional[Path]) -> dict[str, Any]:
-    from .leak_suite import stdio_session
+async def _probe(
+    command: Sequence[str],
+    env: Mapping[str, str],
+    cwd: Optional[str],
+    log_file: Optional[Path],
+    host_version: Optional[str] = None,
+) -> dict[str, Any]:
+    from .leak_suite import host_meta, stdio_session
 
-    async with stdio_session(command[0], command[1:], env=env, cwd=cwd, log_file=log_file) as session:
+    async with stdio_session(command[0], command[1:], env=env, cwd=cwd, log_file=log_file, meta=host_meta(host_version)) as session:
         tools = await session.list_tools()
         status_name = next((n for n in sorted(tools) if n.endswith("_status")), None)
         status_text = ""
@@ -80,9 +88,10 @@ def probe(
     cwd: Optional[str] = None,
     log_file: Optional[Path] = None,
     timeout_s: float = 180.0,
+    host_version: Optional[str] = None,
 ) -> dict[str, Any]:
     async def run() -> dict[str, Any]:
-        return await asyncio.wait_for(_probe(command, env, cwd, log_file), timeout_s)
+        return await asyncio.wait_for(_probe(command, env, cwd, log_file, host_version), timeout_s)
 
     return asyncio.run(run())
 

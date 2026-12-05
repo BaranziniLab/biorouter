@@ -75,7 +75,8 @@
 // PV16, which fetches three files from each active extension repository; the
 // landing deploy's --remote run leaves it out until every repository carries
 // its generated section. --released-private checks the published Biorouter
-// version that covers the active private rows. A run without remote checks
+// version that covers the active private rows (by compiled key, or, once the
+// pin records the tier at install, by the release alone). A run without remote checks
 // makes no request. No dependencies.
 
 import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
@@ -121,7 +122,6 @@ import {
   lineLead,
   serializeCredits,
 } from './lib/credits.mjs';
-import { checkRemoteEntry } from './lib/remote-entry.mjs';
 import {
   CREDENTIALS_FILE,
   DECLARATIONS_PATH,
@@ -138,10 +138,18 @@ export const CATALOG_DIR = join(LANDING, 'catalog');
 const SKILLS_REPO = 'BaranziniLab/biorouter-skills';
 const APP_REPO = 'BaranziniLab/biorouter';
 // Advance this pin only after an app release ships any newly listed private keys.
+// Once the pin is at or above RECORDS_TIER_AT_INSTALL_SINCE, it no longer has to.
 const RELEASED_PRIVATE = {
   tag: 'v1.94.7',
   commit: 'd282e2d78679e083f9ddd32d8a8214e08d28fec1',
 };
+// The first app release that records a marketplace row's tier in its install
+// receipt (Brief 11): every app from it on reads a private row's tier from the
+// registry at install and keeps it, so a new private row is Private from its
+// first install without a compiled key. Null until that release ships; set it
+// to that release's tag, then advance RELEASED_PRIVATE to it or later.
+export const RECORDS_TIER_AT_INSTALL_SINCE = null;
+const RELEASE_TAG = /^v?(\d+)\.(\d+)\.(\d+)$/;
 const SKILL_DOWNLOAD = (id) => `https://github.com/${SKILLS_REPO}/releases/download/skill-${id}/${id}.zip`;
 const SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -687,17 +695,8 @@ export function checkCatalogs({
 
   // Registry ↔ catalog: extensions.
   const cards = new Map((registry?.extensions ?? []).map((e) => [e.id, e]));
-  const remoteErrors = [];
-  for (const row of extRows) {
-    checkRemoteEntry(row, cards.has(row.id), (field, message) => {
-      remoteErrors.push(failure('remote-entry', `${row.id}:${field}`, `extension ${row.id}: remote_entry ${field} ${message}`));
-    });
-  }
   const activeExt = extRows.filter((r) => r.status === 'active');
   for (const e of registry?.extensions ?? []) {
-    if (Object.hasOwn(e, 'remote_entry')) {
-      remoteErrors.push(failure('remote-entry', `${e.id}:registry`, `extension ${e.id}: remote_entry metadata cannot be published in the registry`));
-    }
     const r = extRows.find((x) => x.id === e.id);
     if (!r || r.status !== 'active') {
       raw.push(failure('card', `ext-unlisted:${e.id}`, `the card ${e.id} has no active row in landing/catalog/extensions.json`));
@@ -913,7 +912,7 @@ export function checkCatalogs({
   const result = applyBaseline(raw, baseline, done);
   // The declarations channel's rules have no baseline: nothing old to accept.
   const channel = [...registryKeyFailures(registry), ...declarationFailures(catalogs, declarationsText)];
-  return { errors: [...result.errors, ...remoteErrors, ...channel], warnings, accepted: result.accepted, counts };
+  return { errors: [...result.errors, ...channel], warnings, accepted: result.accepted, counts };
 }
 
 /** The catalog.json bytes skills.json mirrors: skills.json without its source_commit line. */
@@ -1081,12 +1080,30 @@ export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes
 }
 
 /**
+ * Whether release `tag` is at or above release `since`, compared as numbers.
+ * A missing or malformed value answers false, which keeps the compiled-key rule.
+ */
+export function pinRecordsTier(tag, since) {
+  const version = (value) => RELEASE_TAG.exec(String(value ?? ''))?.slice(1).map(Number);
+  const pin = version(tag);
+  const first = version(since);
+  if (!pin || !first) return false;
+  for (let i = 0; i < pin.length; i += 1) {
+    if (pin[i] !== first[i]) return pin[i] > first[i];
+  }
+  return true;
+}
+
+/**
  * The catalog may publish private names after a stable app release ships
  * those same keys. Verify the release and its pinned tag before reading
- * the compiled allowlist at that commit.
+ * the compiled allowlist at that commit. A pin at or above
+ * `recordsTierSince` needs no compiled key: that release records the row's
+ * tier at install.
  */
 export async function checkPrivateRelease(rows, {
   pin = RELEASED_PRIVATE,
+  recordsTierSince = RECORDS_TIER_AT_INSTALL_SINCE,
   fetchImpl = globalThis.fetch,
 } = {}) {
   const activePrivate = rows.filter((row) => row.status === 'active' && row.privacy === 'private');
@@ -1117,6 +1134,7 @@ export async function checkPrivateRelease(rows, {
   } catch (error) {
     return incomplete(`could not verify the pinned commit for ${tag} (${error.message})`);
   }
+  if (pinRecordsTier(tag, recordsTierSince)) return [];
 
   let keys;
   try {

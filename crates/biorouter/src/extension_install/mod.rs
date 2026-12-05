@@ -28,6 +28,9 @@ pub mod pinning;
 pub mod removal;
 pub mod transaction;
 
+#[cfg(test)]
+mod recorded_tier_tests;
+
 pub use brxt::{BrxtBundle, BrxtEnvVar, BrxtManifest, BundledSkill};
 pub use claim::{ClaimPhase, ClaimSource, InstallClaim};
 pub use credentials::{

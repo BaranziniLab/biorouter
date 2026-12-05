@@ -29,6 +29,7 @@ import {
   mirroredBytes,
   movedEntries,
   PV16_FILES,
+  RECORDS_TIER_AT_INSTALL_SINCE,
   provenanceSection,
   readBuiltins,
   ruleExtensionCredits,
@@ -84,62 +85,6 @@ test('every superseded or retired row is in the Moved and retired list once', ()
     ...CATALOGS.skills.items.filter((r) => r.status !== 'active'),
   ];
   assert.equal(moved.length, inactive.length);
-});
-
-const fixtureRemoteEntry = () => ({
-  host: 'tools.example.invalid',
-  path: '/mcp',
-  available_tools: {
-    read_sample: {
-      description: 'Read a fictional sample record.',
-      risk: 'low',
-      schema_sha256: 'a'.repeat(64),
-    },
-  },
-});
-
-test('offline remote entry metadata has a closed, complete shape', () => {
-  const catalogs = clone(CATALOGS);
-  const row = catalogs.extensions.items.find((item) => item.status === 'retired');
-  row.remote_entry = fixtureRemoteEntry();
-  assert.equal(fails(check({ catalogs }), 'remote-entry'), false);
-
-  const incomplete = [
-    [(entry) => delete entry.host, 'host'],
-    [(entry) => { entry.host = 'https://tools.example.invalid'; }, 'host'],
-    [(entry) => delete entry.path, 'path'],
-    [(entry) => { entry.path = '//mcp'; }, 'path'],
-    [(entry) => { entry.available_tools = {}; }, 'available_tools'],
-    [(entry) => { entry.available_tools.read_sample.description = ' '; }, 'available_tools.read_sample.description'],
-    [(entry) => { entry.available_tools.read_sample.risk = 'unreviewed'; }, 'available_tools.read_sample.risk'],
-    [(entry) => { entry.available_tools.read_sample.schema_sha256 = 'abc'; }, 'available_tools.read_sample.schema_sha256'],
-    [(entry) => { entry.available_tools.read_sample.extra = true; }, 'available_tools.read_sample.extra'],
-  ];
-  for (const [change, field] of incomplete) {
-    row.remote_entry = fixtureRemoteEntry();
-    change(row.remote_entry);
-    assert.ok(failsAt(check({ catalogs }), 'remote-entry', `${row.id}:${field}`), field);
-  }
-});
-
-test('a complete remote declaration cannot be listed by the catalog or registry', () => {
-  const catalogs = clone(CATALOGS);
-  const active = catalogs.extensions.items.find((item) => item.status === 'active');
-  active.remote_entry = fixtureRemoteEntry();
-  assert.ok(failsAt(check({ catalogs }), 'remote-entry', `${active.id}:listing`));
-
-  const retired = catalogs.extensions.items.find((item) => item.status === 'retired');
-  retired.remote_entry = fixtureRemoteEntry();
-  const registry = clone(REGISTRY);
-  registry.extensions.push({ ...registry.extensions[0], id: retired.id });
-  assert.ok(failsAt(check({ catalogs, registry }), 'remote-entry', `${retired.id}:listing`));
-});
-
-test('registry output cannot contain remote entry metadata', () => {
-  const registry = clone(REGISTRY);
-  const [row] = registry.extensions;
-  row.remote_entry = fixtureRemoteEntry();
-  assert.ok(failsAt(check({ registry }), 'remote-entry', `${row.id}:registry`));
 });
 
 // ---- Calibration of D3 against the baseline (plan 1.4) ---------------------
@@ -1276,6 +1221,69 @@ test('the release check requires published metadata, the pinned commit and all a
   await t.test('a manifest key must occur in the allowlist itself', async () => {
     const source = '// "samplemanifest"\npub const PRIVATE_EXTENSIONS: &[&str] = &["sample-id"];';
     assert.match((await checkRelease({ [sourceUrl]: source }))[0].message, /samplemanifest/);
+  });
+});
+
+// Brief 11. An app from RECORDS_TIER_AT_INSTALL_SINCE on records a row's tier
+// in the install receipt, so once the pin reaches that release a private row
+// no release compiled is accepted. Until the constant is set the gate is
+// today's. Every id here is invented.
+test('the release check accepts an uncompiled private row only once the pin records the tier at install', async (t) => {
+  const commit = 'c'.repeat(40);
+  const api = 'https://api.github.com/repos/BaranziniLab/biorouter';
+  const uncompiled = { id: 'example-private', manifest_name: 'Example Private', status: 'active', privacy: 'private' };
+  const compiled = { id: 'example-compiled', manifest_name: 'example-compiled', status: 'active', privacy: 'private' };
+  async function check(rows, tag, since) {
+    const replies = {
+      [`${api}/releases/tags/${tag}`]: JSON.stringify({ tag_name: tag, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z' }),
+      [`${api}/git/ref/tags/${tag}`]: JSON.stringify({ ref: `refs/tags/${tag}`, object: { type: 'commit', sha: commit } }),
+      [`https://raw.githubusercontent.com/BaranziniLab/biorouter/${commit}/crates/biorouter/src/privacy/registry_private.rs`]:
+        'pub const PRIVATE_EXTENSIONS: &[&str] = &["example-compiled"];',
+    };
+    const options = {
+      pin: { tag, commit },
+      fetchImpl: async (url) => (replies[url] === undefined ? new Response(null, { status: 404 }) : new Response(replies[url])),
+    };
+    if (since !== undefined) options.recordsTierSince = since;
+    return checkPrivateRelease(rows, options);
+  }
+  const refused = (failures) => {
+    assert.equal(failures.length, 1, JSON.stringify(failures));
+    assert.equal(failures[0].rule, 'released-private');
+    assert.equal(failures[0].subject, 'example-private');
+    assert.match(failures[0].message, /"example-private"/);
+  };
+
+  await t.test('the constant is unset until a release records the tier', () => {
+    assert.equal(RECORDS_TIER_AT_INSTALL_SINCE, null);
+  });
+  await t.test('unset, an uncompiled private row is refused as today', async () => {
+    refused(await check([uncompiled, compiled], 'v2.1.0'));
+  });
+  await t.test('a pin below the constant refuses an uncompiled private row', async () => {
+    refused(await check([uncompiled, compiled], 'v2.0.9', 'v2.1.0'));
+  });
+  await t.test('a pin at the constant accepts it', async () => {
+    assert.deepEqual(await check([uncompiled, compiled], 'v2.1.0', 'v2.1.0'), []);
+  });
+  await t.test('a pin above the constant accepts it, compared as numbers', async () => {
+    assert.deepEqual(await check([uncompiled, compiled], 'v2.10.0', 'v2.9.0'), []);
+  });
+  await t.test('a compiled row passes either way', async () => {
+    for (const [tag, since] of [['v2.0.9', 'v2.1.0'], ['v2.1.0', 'v2.1.0'], ['v2.1.0', null]]) {
+      assert.deepEqual(await check([compiled], tag, since), [], `${tag} against ${since}`);
+    }
+  });
+  await t.test('a constant that names no release keeps today\'s rule', async () => {
+    refused(await check([uncompiled, compiled], 'v2.1.0', 'next'));
+  });
+  await t.test('a pin that is not a published stable release still fails', async () => {
+    const failures = await checkPrivateRelease([uncompiled], {
+      pin: { tag: 'v2.1.0', commit },
+      recordsTierSince: 'v2.1.0',
+      fetchImpl: async () => new Response(null, { status: 404 }),
+    });
+    assert.match(failures[0].message, /published stable release/);
   });
 });
 

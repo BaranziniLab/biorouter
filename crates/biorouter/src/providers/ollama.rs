@@ -3006,6 +3006,15 @@ impl Provider for OllamaProvider {
         crate::providers::self_hosted_affiliation(&self.resolved_base_url)
     }
 
+    /// The server renders the model's chat template into one string and
+    /// tokenises it, so a special-token spelling in message text can become
+    /// the control token itself. True on every host, loopback or not, for a
+    /// cloud model it forwards, and for a custom provider on this engine
+    /// whatever it is named, unlike the tier and the affiliation above.
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        true
+    }
+
     /// The origin Biorouter Copilot's consent card names as where screenshots
     /// go. For a cloud model that is ollama.com, not the loopback server that
     /// relays to it: the card used to say `http://localhost:11434` — "this
@@ -5119,6 +5128,26 @@ mod tests {
                 "required": ["command"]
             })),
         )
+    }
+
+    /// OP-P0-04: the server renders the chat template and tokenises the result,
+    /// so a special-token spelling in message text can become the control token
+    /// itself. That holds on any host, loopback or not, and under any name a
+    /// custom provider on this engine was given.
+    #[test]
+    fn the_server_reads_template_tokens_from_text_wherever_it_runs() {
+        for host in [
+            "http://127.0.0.1:11434",
+            "http://10.0.0.5:11434",
+            "https://inference.example.org",
+        ] {
+            let provider = OllamaProvider::from_custom_config(
+                ModelConfig::new_or_fail("example-model"),
+                config(host),
+            )
+            .expect("the provider should construct");
+            assert!(provider.reads_chat_template_tokens_from_text(), "{host}");
+        }
     }
 
     /// An Ollama cloud model runs on ollama.com even through a loopback

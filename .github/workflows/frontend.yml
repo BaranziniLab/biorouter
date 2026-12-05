@@ -264,6 +264,29 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test landing/scripts/look-rules.test.mjs
 
+      # What search engines, link previews and AI crawlers read: the SEO block
+      # build-seo.mjs writes into every page head from seo-pages.mjs, robots.txt,
+      # llms.txt and the 404 page. These ran only in the Pages deploy, which is
+      # after merge, so a page that lost its canonical or a block edited by hand
+      # merged green and then stopped the deploy. Pre-merge now, in the deploy's
+      # order: the mutant suite (it shows each rule failing), then the two checks
+      # it grades. None needs git history: the sitemap test builds its own
+      # repository.
+      - name: The SEO checker catches what it must
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node --test landing/scripts/check-seo.test.mjs
+
+      - name: Every page carries its current SEO block
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node landing/scripts/build-seo.mjs --check
+
+      - name: What search engines and link previews read
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node landing/scripts/check-seo.mjs
+
   # ── The BAAM shelf in a real browser ──────────────────────────────────────
   # The generator steps in `static` prove the CATALOG is right. This proves the PAGE
   # is: that the privacy facet matches a card's declared tier rather than a

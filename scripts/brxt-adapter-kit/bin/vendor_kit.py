@@ -7,7 +7,12 @@ The runtime half (brxt_kit/) goes to src/<package>/_kit/ and the testing half
 (brxt_kit_testing/) to tests/kit_testing/. Both are copied byte for byte, and
 src/<package>/_kit/vendored.json records the kit version and the SHA-256 of every
 copied file. The adapter's contract test and build script refuse any difference,
-so a vendored file can only change by vendoring a reviewed kit again.
+and any file in src/<package>/_kit/ that vendored.json does not list, so a
+vendored file can only change by vendoring a reviewed kit again. --check also
+reports a file in either vendored folder that this kit does not have. The
+adapter's own checks live in the adapter's repository, beside the files they
+check; this command, run from the kit, is the one that compares every byte with
+a reviewed kit.
 """
 
 from __future__ import annotations
@@ -79,6 +84,19 @@ def check(adapter: Path) -> list[str]:
             problems.append(f"{relative} is missing")
         elif target.read_bytes() != source.read_bytes():
             problems.append(f"{relative} differs from the kit")
+    # The two vendored folders hold the kit and nothing else (bytecode caches
+    # aside): the adapter's lints skip _kit/, and its bundle carries every module
+    # under src/<package>/.
+    record_relative = record_path.relative_to(adapter).as_posix()
+    for directory in (adapter / "src" / package / "_kit", adapter / "tests" / "kit_testing"):
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*")):
+            if "__pycache__" in path.relative_to(directory).parts or (path.is_dir() and not path.is_symlink()):
+                continue
+            relative = path.relative_to(adapter).as_posix()
+            if relative != record_relative and relative not in files:
+                problems.append(f"{relative} is not a file of this kit")
     return problems
 
 

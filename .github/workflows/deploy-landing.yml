@@ -51,6 +51,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A push to main that changes only the website starts no rust.yml run
+      # (its push filter), so that workflow's `guards` never reads it. The
+      # retired-name guard reads every tracked file's text and name, and site
+      # copy can trip it, so it gates every deploy here as well.
+      - name: Tracked tree names neither the retired upstream nor its publisher
+        run: ./scripts/check-no-goose-block.sh
+
       - name: Use Node 24
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -74,6 +81,21 @@ jobs:
 
       - name: Check the documentation matches its tracked sources
         run: node landing/scripts/assemble-docs.mjs --check
+
+      # What search engines, link previews and AI crawlers read: the SEO block
+      # build-seo.mjs writes into every page head from seo-pages.mjs, robots.txt,
+      # llms.txt and the 404 page. Nothing between this repo and the live site
+      # would notice a page that lost its canonical or a block edited by hand,
+      # so the mutant suite runs first (it shows each rule failing), then the
+      # two checks it grades.
+      - name: Check the SEO checker still catches what it must
+        run: node --test landing/scripts/check-seo.test.mjs
+
+      - name: Check every page carries its current SEO block
+        run: node landing/scripts/build-seo.mjs --check
+
+      - name: Check what search engines and link previews read
+        run: node landing/scripts/check-seo.mjs
 
       - name: Check the three registry outputs are what baam.html generates
         run: node landing/scripts/build-registry.mjs --check
@@ -219,8 +241,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # The full history (commits and trees, no blobs), because the sitemap's
+      # <lastmod> for each page is the last commit that touched its sources.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Use Node 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
 
       - name: Take the fresh Baseten catalog
         if: ${{ needs.baseten-catalog.result == 'success' }}
@@ -245,6 +277,11 @@ jobs:
             rm -f landing/provider-catalogs/baseten.json
             echo "::warning::No Baseten catalog published; the app uses its bundled one."
           fi
+
+      # sitemap.xml is generated, never committed: one <url> per indexed page in
+      # seo-pages.mjs, robots.txt points crawlers at it.
+      - name: Write the sitemap
+        run: node landing/scripts/build-seo.mjs --sitemap landing/sitemap.xml
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

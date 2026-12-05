@@ -435,7 +435,7 @@ The spawn tool's `preset` field fixes what a subagent can use for its whole run.
 |---|---|---|
 | `no_tools` | No extension and no tool at all. It works only from what the agent writes into its instructions. | An independent review of text the agent pastes in, with no way to look anything up or change anything. |
 | `only_extensions` | Exactly the extensions named in `extensions`, each one the chat itself has, with the tools they had when it started, and none of Biorouter's other tools. | A subagent that should touch one data source and nothing else. |
-| `read_only` | Only tools marked read-only. Biorouter Copilot, the Biorouter Browser, Code Execution, app control, Crew and Workspace Control are removed whole; any other tool stays only if its extension marks it read-only; Developer's `text_editor` stays for viewing files and nothing else; the shell goes. | Checking work without any chance of changing it. |
+| `read_only` | Only tools marked read-only. Biorouter Copilot, the Biorouter Browser, Code Execution, app control, Crew and Workspace Control are removed whole; any other tool stays only if its extension marks it read-only; Developer's `text_editor` stays for viewing files and nothing else; the Web & Documents `docx_tool`, `pdf_tool` and `xlsx_tool` stay for their read operations and nothing else; the shell goes. | Checking work without any chance of changing it. |
 
 What holds for every preset:
 
@@ -447,7 +447,8 @@ What holds for every preset:
 What `read_only` means, exactly:
 
 - **Read-only is what a tool says about itself.** A tool stays when its extension marks it read-only, which means it changes nothing, not that it stays on this computer. The Decisions capability's question tool, for example, is marked read-only and still asks a decision model, which costs money; a third-party extension's own marking is taken as it stands.
-- **Most of Biorouter's file and document readers mark nothing**, so they go: Knowledge, Web & Documents and Memory are not available to a `read_only` subagent. Reading files works through Developer's `text_editor`, and a reader that marks its tools read-only (Chat Recall, Skills) keeps working.
+- **Most of Biorouter's file and document readers mark nothing**, so they go: Knowledge, Memory, and Web & Documents' `web_scrape` and `cache` are not available to a `read_only` subagent. Reading files works through Developer's `text_editor`, and a reader that marks its tools read-only (Chat Recall, Skills) keeps working.
+- **The bundled Web & Documents readers stay for reads alone.** `docx_tool`, `pdf_tool` and `xlsx_tool` mark nothing either, but each of their reads passes [folder access](../security/folder-access.md#document-tools) in the subagent's own chat, so a `read_only` subagent keeps them and is refused every operation that is not a read (`update_doc`, `extract_images`, `update_cell`, `save`, one Biorouter does not know, or a call that names none). An extension that only reuses the `webdocuments` name gets none of them.
 
 A `read_only` subagent's result also carries a working folder check. Just before the subagent starts and again when it finishes, the chat that started it records the files in the working folder by size and content hash (very large files by size and modification time) and reports the difference: no file changed, or the files that changed, appeared or disappeared, 20 of each by name. The subagent had no tool that writes, so a change means this chat, another subagent or another program changed the folder while it ran, or one of its tools wrote although it is marked read-only; either way the agent is told to check before relying on the result.
 

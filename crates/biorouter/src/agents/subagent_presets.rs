@@ -14,9 +14,11 @@
 //! * [`SpawnPreset::ReadOnly`]: a verifier holding only tools that read:
 //!   the acting extensions ([`ACTING_EXTENSION_KEYS`]) go whole, every other
 //!   tool must be annotated read-only
-//!   ([`crate::permission::tool_risk::grade_tool`]), and Developer's
-//!   `text_editor` stays for `view` alone. Its parent records the working
-//!   folder before and after the run ([`FolderSnapshot`]).
+//!   ([`crate::permission::tool_risk::grade_tool`]), Developer's
+//!   `text_editor` stays for `view` alone, and the bundled Web & Documents
+//!   readers stay for their read operations alone, each read passing folder
+//!   admission at the child's dispatch (J-P02). Its parent records the
+//!   working folder before and after the run ([`FolderSnapshot`]).
 //!
 //! The decision is one value, [`ToolClamp`], computed from the tools the child
 //! was really offered once its extensions loaded, and held in ONE place: the
@@ -106,7 +108,8 @@ impl SpawnPreset {
             }
             Self::ReadOnly => {
                 "Preset read_only: this subagent keeps only tools marked read-only (Developer's \
-                 text_editor for view alone); read-only means it changes nothing, not that it \
+                 text_editor for view alone, and the Web & Documents readers for their read \
+                 operations alone); read-only means it changes nothing, not that it \
                  stays on this computer, so a reader may still ask a decision model or read \
                  a remote source. Nothing that writes, runs commands or acts can be added to it \
                  later. Its result says whether any file in the working folder changed while \
@@ -158,6 +161,14 @@ fn is_agent_owned_key(key: &str) -> bool {
 pub(crate) fn is_agent_owned_tool(tool: &str) -> bool {
     tool.split_once("__")
         .is_some_and(|(prefix, _)| is_agent_owned_key(prefix))
+}
+
+/// Whether `config` is the bundled Web & Documents server, whose document
+/// reads folder admission brokers. The same test `admit_file_access` asks, so
+/// a verifier is offered a document reader exactly where its reads are
+/// admitted; an extension that merely reuses the key gets none.
+fn is_brokered_document_server(config: &ExtensionConfig) -> bool {
+    matches!(config, ExtensionConfig::Builtin { name, .. } if name == "webdocuments")
 }
 
 /// Whether `config` is Biorouter's own Developer, whose `text_editor` a
@@ -246,8 +257,15 @@ impl ToolClamp {
                         view_only.insert(name.to_string());
                         continue;
                     }
-                    // Document readers need folder admission before this preset can offer them.
+                    // J-P02: the bundled document readers publish no annotation,
+                    // and a verifier still holds them, for their read operations
+                    // alone (`refusal`), because folder admission brokers each
+                    // read at the child's own dispatch. No other extension's
+                    // tool of that name is offered.
                     if DocumentTool::from_prefixed_name(name).is_some() {
+                        if is_brokered_document_server(owner) {
+                            tools.insert(name.to_string());
+                        }
                         continue;
                     }
                     if crate::permission::tool_risk::grade_tool(tool)

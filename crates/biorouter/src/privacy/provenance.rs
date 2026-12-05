@@ -149,7 +149,13 @@ const SCHEMA_VERSION: u32 = 1;
 /// is what is looked up, the second is one of the two ways the record is found.
 /// `source_url` and `bundle_sha256` are recorded because the install already
 /// has them and an incident response would not: they are evidence, not inputs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `private` and `institutions` are the row's tier as the install read it
+/// (Brief 11). They are inputs, and they only raise: a reader adds them to
+/// every other answer and never lets them lower one. The struct denies no
+/// unknown field, so an app older than these two reads a newer receipt for the
+/// fields it knows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtensionProvenance {
     /// Unique identity of this install. New writers always set it so a delete
     /// of an older package cannot match a concurrent reinstall of the same
@@ -179,6 +185,17 @@ pub struct ExtensionProvenance {
     /// RFC 3339 timestamp of the install that wrote this record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at: Option<String>,
+    /// The marketplace row was private when this install resolved it. Written
+    /// only when true, so a public row's receipt, and every receipt an older
+    /// app wrote, carries no such key. A reader raises the extension to Private
+    /// on it, so the tier outlives a registry that later drops the row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
+    /// The institution ids a private row named, written only when it named
+    /// some. A reader intersects them with every other answer and never unions
+    /// them in. Empty means the row named none, which constrains nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub institutions: Vec<String>,
 }
 
 /// The non-secret identity needed to validate deletion of one marketplace
@@ -274,7 +291,26 @@ struct CurrentPointer {
 /// Resolved through [`Paths`], so the `BIOROUTER_PATH_ROOT` test seam relocates
 /// it with the rest of the config root.
 pub fn provenance_path() -> PathBuf {
+    #[cfg(test)]
+    if let Ok(path) = TEST_STORE.try_with(PathBuf::clone) {
+        return path;
+    }
     Paths::in_config_dir(PROVENANCE_FILE)
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// The store a unit test's task reads and writes in place of the
+    /// sandbox's, set by [`with_store_at`].
+    static TEST_STORE: PathBuf;
+}
+
+/// Run `future` with every read and write of the store, in this task only,
+/// at `path`: for a test that needs a store it can break without breaking the
+/// one the rest of the binary shares.
+#[cfg(test)]
+pub(crate) async fn with_store_at<F: std::future::Future>(path: PathBuf, future: F) -> F::Output {
+    TEST_STORE.scope(path, future).await
 }
 
 /// Every registry id recorded for an extension now configured under any of
@@ -317,15 +353,31 @@ pub fn provenance_path() -> PathBuf {
 /// config-name join, which is exactly the behaviour that shipped before this
 /// task.
 pub fn registry_ids_for(keys: &[String], referenced_paths: &[String]) -> Vec<String> {
-    let mut ids = Vec::new();
+    receipts_for(keys, referenced_paths)
+        .into_iter()
+        .map(|receipt| receipt.registry_id)
+        .collect()
+}
+
+/// Every receipt [`registry_ids_for`] finds, whole: the same join (by key, or
+/// by an install directory the config names), for a reader that also needs the
+/// tier the install recorded (Brief 11). The recorded ids are never fed back in
+/// as keys, so one receipt cannot reach another's row.
+pub fn receipts_for(keys: &[String], referenced_paths: &[String]) -> Vec<ExtensionProvenance> {
+    let mut receipts = Vec::new();
     #[cfg(test)]
     {
         let records = test_records().lock().unwrap();
-        collect_ids(records.iter(), keys, referenced_paths, &mut ids);
+        collect_receipts(records.iter(), keys, referenced_paths, &mut receipts);
     }
     let store = cached_store_at(&provenance_path());
-    collect_ids(store.extensions.iter(), keys, referenced_paths, &mut ids);
-    ids
+    collect_receipts(
+        store.extensions.iter(),
+        keys,
+        referenced_paths,
+        &mut receipts,
+    );
+    receipts
 }
 
 /// Installed marketplace packages carrying this exact trusted registry id.
@@ -508,20 +560,33 @@ pub(crate) fn registry_ids_in(
     keys: &[String],
     referenced_paths: &[String],
 ) -> Vec<String> {
-    let mut ids = Vec::new();
-    collect_ids(records.iter(), keys, referenced_paths, &mut ids);
-    ids
+    receipts_in(records, keys, referenced_paths)
+        .into_iter()
+        .map(|receipt| receipt.registry_id)
+        .collect()
 }
 
-fn collect_ids<'a>(
+/// [`receipts_for`] over `records` alone, for a test that supplies the store.
+#[cfg(test)]
+pub(crate) fn receipts_in(
+    records: &HashMap<String, ExtensionProvenance>,
+    keys: &[String],
+    referenced_paths: &[String],
+) -> Vec<ExtensionProvenance> {
+    let mut receipts = Vec::new();
+    collect_receipts(records.iter(), keys, referenced_paths, &mut receipts);
+    receipts
+}
+
+fn collect_receipts<'a>(
     records: impl Iterator<Item = (&'a String, &'a ExtensionProvenance)>,
     keys: &[String],
     referenced_paths: &[String],
-    into: &mut Vec<String>,
+    into: &mut Vec<ExtensionProvenance>,
 ) {
     for (key, record) in records {
         if keys.iter().any(|k| k == key) || matches_install_dir(record, referenced_paths) {
-            into.push(record.registry_id.clone());
+            into.push(record.clone());
         }
     }
 }
@@ -1085,17 +1150,24 @@ pub(crate) fn insert_test_record_at(
     registry_id: &str,
     install_dir: Option<&str>,
 ) {
-    test_records().lock().unwrap().insert(
-        name_to_key(config_name),
+    insert_test_receipt(
+        config_name,
         ExtensionProvenance {
-            install_id: None,
             registry_id: registry_id.to_string(),
             install_dir: install_dir.map(str::to_string),
-            source_url: None,
-            bundle_sha256: None,
-            recorded_at: None,
+            ..Default::default()
         },
     );
+}
+
+/// As [`insert_test_record`], with the whole receipt supplied, its recorded
+/// tier included.
+#[cfg(test)]
+pub(crate) fn insert_test_receipt(config_name: &str, receipt: ExtensionProvenance) {
+    test_records()
+        .lock()
+        .unwrap()
+        .insert(name_to_key(config_name), receipt);
 }
 
 #[cfg(test)]
@@ -1153,6 +1225,7 @@ mod tests {
                 source_url: Some("https://github.com/example/fixture-agent.brxt".to_owned()),
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         );
         store.extensions.insert(
@@ -1164,6 +1237,7 @@ mod tests {
                 source_url: None,
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         );
 
@@ -1210,6 +1284,7 @@ mod tests {
                 source_url: Some("https://github.com/example/v2/fixture-agent.brxt".to_owned()),
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1247,6 +1322,7 @@ mod tests {
                 source_url: Some(expected.source_url.clone()),
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1281,6 +1357,7 @@ mod tests {
                     source_url: Some(replacement_source.to_owned()),
                     bundle_sha256: Some("replacement-digest".to_owned()),
                     recorded_at: None,
+                    ..Default::default()
                 },
             )
         });
@@ -1310,6 +1387,7 @@ mod tests {
             source_url: None,
             bundle_sha256: None,
             recorded_at: None,
+            ..Default::default()
         }
     }
 
@@ -1470,6 +1548,7 @@ mod tests {
                 source_url: Some("https://example.invalid/cdwagent.brxt".to_string()),
                 bundle_sha256: None,
                 recorded_at: Some("2026-08-03T19:00:00Z".to_string()),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1483,6 +1562,7 @@ mod tests {
                 source_url: None,
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1588,6 +1668,7 @@ mod tests {
             )),
             bundle_sha256: None,
             recorded_at: None,
+            ..Default::default()
         }
     }
 
@@ -1704,6 +1785,7 @@ mod tests {
                 source_url: None,
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1808,6 +1890,77 @@ mod tests {
             "the journal did not shrink: {before} files before, {after} after"
         );
         assert_eq!(read_store_at(&path), store_before);
+    }
+
+    /// Brief 11. A receipt now carries the row's tier, and an app that
+    /// predates the two fields reads it unchanged: the struct denies no unknown
+    /// field, and each field is written only when it says something, so a
+    /// public row's receipt is the shape it always was.
+    #[test]
+    fn an_older_receipt_reader_ignores_the_new_fields() {
+        /// The receipt as an app before Brief 11 declared it.
+        #[derive(Debug, Deserialize)]
+        struct OlderReceipt {
+            #[serde(default)]
+            install_id: Option<String>,
+            registry_id: String,
+            #[serde(default)]
+            install_dir: Option<String>,
+            #[serde(default)]
+            source_url: Option<String>,
+            #[serde(default)]
+            bundle_sha256: Option<String>,
+            #[serde(default)]
+            recorded_at: Option<String>,
+        }
+
+        let private = ExtensionProvenance {
+            install_id: Some("example-install".to_owned()),
+            registry_id: "example-private".to_owned(),
+            install_dir: Some("/fixtures/brief-eleven/example-private".to_owned()),
+            source_url: Some("https://example.invalid/example-private.brxt".to_owned()),
+            private: true,
+            institutions: vec!["example-institution".to_owned()],
+            ..Default::default()
+        };
+        let written = serde_json::to_value(&private).unwrap();
+        assert_eq!(written["private"], serde_json::json!(true));
+        assert_eq!(
+            written["institutions"],
+            serde_json::json!(["example-institution"])
+        );
+        let older: OlderReceipt = serde_json::from_value(written).unwrap();
+        assert_eq!(older.registry_id, "example-private");
+        assert_eq!(older.install_id, private.install_id);
+        assert_eq!(older.install_dir, private.install_dir);
+        assert_eq!(older.source_url, private.source_url);
+        assert!(older.bundle_sha256.is_none() && older.recorded_at.is_none());
+
+        // A public row's receipt writes neither key.
+        let public = ExtensionProvenance {
+            registry_id: "example-public".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&public).unwrap(),
+            serde_json::json!({ "registry_id": "example-public" })
+        );
+
+        // A receipt an older app wrote reads as recording no tier.
+        let read: ExtensionProvenance = serde_json::from_str(
+            r#"{"registry_id":"example-public","install_dir":"/fixtures/brief-eleven/x"}"#,
+        )
+        .unwrap();
+        assert!(!read.private && read.institutions.is_empty());
+
+        // Through the journal and back, the fields survive.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PROVENANCE_FILE);
+        record_at(&path, "example-private", private.clone()).unwrap();
+        assert_eq!(
+            read_store_at(&path).extensions.get("example-private"),
+            Some(&private)
+        );
     }
 }
 

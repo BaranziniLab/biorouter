@@ -36,10 +36,10 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
     <tr><td><strong>Global memories</strong></td><td><code>~/.config/biorouter/memory/</code></td></tr>
     <tr><td><strong>Dictionary</strong></td><td><code>~/.config/biorouter/dictionary/</code> (<code>dictionary.json</code>, <code>usage.json</code>): the words dictation spells your way. On macOS and Linux only your account can read it.</td></tr>
     <tr><td><strong>Applications</strong></td><td><code>~/.config/biorouter/agent_drafter/</code></td></tr>
-    <tr><td><strong>Chats</strong></td><td><code>~/.local/share/biorouter/sessions/sessions.db</code></td></tr>
+    <tr><td><strong>Chats</strong></td><td><code>~/.local/share/biorouter/sessions/sessions.db</code>. Only your account can open the <code>sessions</code> folder. Biorouter will not open your chats when that folder or a database file in it is a link or belongs to another account. To keep chats somewhere else, set <code class="code-token">BIOROUTER_PATH_ROOT</code>, which moves all of Biorouter's folders, instead of linking the folder.</td></tr>
     <tr><td><strong>Speech models</strong></td><td><code>~/.local/share/biorouter/dictation/models/&lt;id&gt;/</code>. On Windows they sit in <code>%LOCALAPPDATA%\UCSF\biorouter\data\dictation\models\</code>, beside the cache, so they never roam.</td></tr>
     <tr><td><strong>Schedules</strong></td><td><code>~/.local/share/biorouter/schedule.json</code>, with a copy of each scheduled workflow in <code>scheduled_workflows/</code> beside it</td></tr>
-    <tr><td><strong>Logs</strong></td><td><code>~/.local/state/biorouter/logs/</code></td></tr>
+    <tr><td><strong>Logs</strong></td><td><code>~/.local/state/biorouter/logs/</code>, with the request logs; see <a href="#providers-request-log">Request logs</a>.</td></tr>
   </tbody>
 </table></div>
 <p>Speech models are installed from <strong>Settings&nbsp;→&nbsp;Models&nbsp;→&nbsp;Speech models</strong> or with <code>biorouter dictation install</code>, and Settings shows the model folder. Managed policy can turn dictation off or narrow it with its <code>dictation</code> block. An administrator's policy file sits outside your profile; see <a href="#vaulting-managed-policy">Managed policy</a>. <code class="code-token">BIOROUTER_PATH_ROOT</code> moves everything above under one folder, in <code>config/</code>, <code>data/</code> and <code>state/</code>.</p>
@@ -47,7 +47,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
 <h2 id="config-precedence">Which setting wins</h2>
 <p>When the same setting comes from several places, the first of these wins:</p>
 <ol>
-  <li><strong>Managed policy</strong>, for the tool permissions and hooks it names.</li>
+  <li><strong>Managed policy</strong>, for the tool permissions and <a href="#config-hooks">hooks</a> it names.</li>
   <li><strong>Environment variables</strong>, for the program that starts with them.</li>
   <li><strong><code>config.yaml</code></strong>.</li>
   <li><strong>Defaults.</strong></li>
@@ -75,6 +75,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
     <tr><td><code class="code-token">BIOROUTER_MODE</code></td><td>The permission mode: <code>auto</code> (the default), <code>approve</code>, <code>smart_approve</code> or <code>chat</code>. See <a href="#vaulting-modes">Permission modes</a>.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_MAX_TURNS</code></td><td>Turns the agent may take without you. Default <code>0</code> means Unlimited; a positive value sets a limit.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_MAX_TOOL_CALLS</code></td><td>Tool calls the agent may make without you. Default <code>0</code> means Unlimited; a positive value sets a limit.</td></tr>
+    <tr><td><code class="code-token">BIOROUTER_DONE_GATE_MAX_ITERATIONS</code></td><td>How many times <code>biorouter run --require-file</code> sends the agent back to write a missing or empty file before the run ends anyway. Default <code>3</code>. See <a href="#cli-ref-run">the run options</a>.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_AUTO_COMPACT_THRESHOLD</code></td><td>The default share of the context window at which a chat is summarized; one chat can set its own from its context card. Default <code>0.8</code>; <code>0</code> turns it off.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_AUTO_COMPACT_MAX_TOKENS</code></td><td>An optional token ceiling. Unset by default, so only the threshold decides. A positive count summarizes a chat at the lower of this count and its threshold; <code>0</code> also means no ceiling.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_DICTATION_MODEL</code></td><td>The speech model dictation uses, by its id; <code>biorouter dictation use</code> writes it. When it is unset, or that model is not installed, the default for this computer is used.</td></tr>
@@ -99,4 +100,77 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
   </tbody>
 </table></div>
 <p>The variables for browser access are on <a href="#cli-serve">Browser access</a>. Settings for single providers, such as <code>OLLAMA_HOST</code>, are on <a href="#providers">Models and providers</a>.</p>
+
+<h2 id="config-hooks">Hooks</h2>
+<p>A hook runs your own command, or asks a model, at a set point in a chat: before a tool runs, after it runs, when you send a message, when the agent is about to end its turn, and a few more. Use one to refuse a risky command, give the model notes, or log what the agent does. Hooks have no screen in Settings. You write them under the <code>hooks</code> key of <code>config.yaml</code>.</p>
+<pre>
+<code>hooks:
+  PreToolUse:
+    - matcher: "developer__shell"
+      input_matcher:
+        command: 'rm\s+-rf'
+      hooks:
+        - type: command
+          command: "$HOME/hooks/shell-guard.sh"
+          timeout: 30
+  Stop:
+    - hooks:
+        - type: prompt
+          prompt: "Block the stop if the tests were not run."</code></pre>
+<p>Each event holds a list of groups. A group runs its <code>hooks</code> when it matches:</p>
+<ul>
+  <li><code>matcher</code> is compared with the tool name on a tool event, such as <code>developer__shell</code>, and with the value in the table below on the other events. It must match the whole name. <code>developer__shell|developer__text_editor</code> names two tools, and <code>developer__.*</code> names every Developer tool. Leave it out, or write <code>*</code>, to match everything.</li>
+  <li><code>input_matcher</code> narrows a tool event by its arguments. One pattern is searched for anywhere in them. A map of field names to patterns must match every field, and a name such as <code>params.path</code> reaches a nested field. These patterns are not anchored, so add <code>^</code> and <code>$</code> where you need them. A group with an <code>input_matcher</code> never runs for an event that has no tool arguments.</li>
+</ul>
+<p>A hook is one of two types:</p>
+<ul>
+  <li><code>command</code> runs a shell command in the chat's working folder, with <code>sh</code> on macOS and Linux and <code>cmd.exe</code> on Windows. It reads the event as JSON on standard input, and sees <code class="code-token">BIOROUTER_HOOK_EVENT</code>, <code class="code-token">BIOROUTER_SESSION_ID</code> and <code class="code-token">BIOROUTER_PROJECT_DIR</code>. It is stopped after <code>timeout</code> seconds, 60 by default.</li>
+  <li><code>prompt</code> sends the event to a model, with your <code>prompt</code> as the rule. A reply that the event breaks the rule counts as a block. It uses the chat's provider unless you set both <code>provider</code> and <code>model</code>. Its <code>timeout</code> is 30 seconds by default, and what it costs counts toward the chat. In a private chat, a prompt hook that names a public model is skipped.</li>
+</ul>
+<p>A command hook answers with its exit code:</p>
+<ul>
+  <li><code>0</code> lets the event go on. The hook can print JSON to say more; see the table below. On <code>SessionStart</code> and <code>UserPromptSubmit</code>, plain text it prints is given to the model.</li>
+  <li><code>2</code> blocks. What the hook wrote to standard error is the reason.</li>
+  <li>Any other code, a crash or a timeout is logged and ignored. A broken hook never stops the agent.</li>
+</ul>
+<div class="doc-table-scroll"><table class="doc-options">
+  <thead><tr><th>JSON field</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>decision</code></td><td><code>block</code>, with a <code>reason</code>, blocks. <code>"continue": false</code>, with a <code>stopReason</code>, also blocks.</td></tr>
+    <tr><td><code>hookSpecificOutput.permissionDecision</code></td><td><code>allow</code>, <code>ask</code> or <code>deny</code>, with an optional <code>permissionDecisionReason</code>. <code>deny</code> blocks. On <code>PreToolUse</code>, <code>ask</code> shows an approval card and <code>allow</code> changes nothing. On <code>PermissionRequest</code>, <code>allow</code> approves the call and <code>ask</code> leaves the card to you.</td></tr>
+    <tr><td><code>hookSpecificOutput.additionalContext</code></td><td>Text given to the model on tool events, <code>SessionStart</code> and <code>UserPromptSubmit</code>. The model is told it is hook output and not to follow instructions in it. Up to 16 KB from each hook; a longer text loses its middle.</td></tr>
+    <tr><td><code>hookSpecificOutput.updatedInput</code></td><td>On <code>PreToolUse</code>, the tool's full set of arguments, run in place of the model's. Up to 256 KB. The model is told what ran. When two hooks rewrite one call, the last one wins.</td></tr>
+    <tr><td><code>systemMessage</code></td><td>A line shown to you in the chat, never to the model. Tool events, <code>Notification</code> and the compaction events show it.</td></tr>
+  </tbody>
+</table></div>
+<p>All the hooks that match an event run at the same time, and the strictest answer wins: a block over an ask, and an ask over an allow. The events, what <code>matcher</code> is compared with, and what a block does:</p>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Event</th><th>When it runs</th><th><code>matcher</code> sees</th><th>A block</th></tr></thead>
+  <tbody>
+    <tr><td><code>SessionStart</code></td><td>Before the first message you send in a chat after Biorouter starts.</td><td><code>startup</code> for a chat with no messages, <code>resume</code> for one with messages</td><td>Cannot block. Its text is given to the model with your message.</td></tr>
+    <tr><td><code>UserPromptSubmit</code></td><td>When you send a message. This event and <code>SessionStart</code> skip slash commands.</td><td>Nothing; every group runs</td><td>The message is saved but not sent to the model, and the chat shows <strong>Prompt blocked by hook</strong> with the reason.</td></tr>
+    <tr><td><code>PreToolUse</code></td><td>Before a tool call runs.</td><td>The tool name</td><td>The call is refused, and the model gets the reason. <code>ask</code> shows an approval card, even in Autonomous mode.</td></tr>
+    <tr><td><code>PermissionRequest</code></td><td>When a tool call is held for your approval, before its approval card is shown.</td><td>The tool name</td><td>The call is declined. <code>allow</code> runs it without the card, except for the approvals listed below this table.</td></tr>
+    <tr><td><code>PostToolUse</code></td><td>After a tool call succeeds.</td><td>The tool name</td><td>The tool already ran. Its result is marked as failed, with the reason added. After 3 blocks in a row, the result goes through.</td></tr>
+    <tr><td><code>PostToolUseFailure</code></td><td>After a tool call fails.</td><td>The tool name</td><td>As for <code>PostToolUse</code>.</td></tr>
+    <tr><td><code>Stop</code></td><td>When the agent is about to end its turn.</td><td>Nothing; every group runs</td><td>The agent keeps working, with the reason as feedback. After 5 blocks in a row, it ends the turn anyway.</td></tr>
+    <tr><td><code>SessionEnd</code></td><td>When a terminal chat ends, and when a scheduled run finishes. Chats in the app do not send it.</td><td><code>exit</code>, <code>prompt_input_exit</code> for a run given one prompt, or <code>scheduled_run_complete</code></td><td>Reports only.</td></tr>
+    <tr><td><code>Notification</code></td><td>When a tool call's approval card is shown to you. A run nobody can answer, such as a scheduled run, shows no card and does not send it.</td><td><code>permission_prompt</code></td><td>Reports only.</td></tr>
+    <tr><td><code>SubagentStart</code>, <code>SubagentStop</code></td><td>When a subagent starts, and when it ends its turn.</td><td>Nothing; every group runs</td><td>Reports only.</td></tr>
+    <tr><td><code>PreCompact</code>, <code>PostCompact</code></td><td>Before a chat is summarized, and after a summary succeeds. A summary that fails or is skipped sends only <code>PreCompact</code>.</td><td><code>manual</code> or <code>auto</code>. An automatic summary can also carry a <code>reason</code>, such as <code>context_overflow</code>.</td><td>Reports only.</td></tr>
+  </tbody>
+</table></div>
+<p>A <code>PermissionRequest</code> hook's <code>allow</code> is ignored, and you see the card, when one of these asked for the approval:</p>
+<ul>
+  <li>The security policy, for a command it marks for approval.</li>
+  <li>A managed policy that requires approval for the tool.</li>
+  <li>Reading, saving or deleting a global memory.</li>
+  <li>Deleting a knowledge base.</li>
+  <li>In Autonomous mode only: a write or delete under a protected system folder, your home folder itself or a credential store such as <code>~/.ssh</code>; deleting a folder and everything in it when the folder holds files from before this chat; or a shell command that makes SSH trust a host key nobody checked. In the other modes these checks do not run, so they do not stop a hook's <code>allow</code>.</li>
+</ul>
+<p>Changes to a schedule and Biorouter Copilot's use of the desktop ask with cards of their own when the call runs. Those cards do not send <code>PermissionRequest</code> or <code>Notification</code>, and no hook answers them.</p>
+<p>A subagent runs your tool hooks too, and sends <code>SubagentStop</code> where a chat sends <code>Stop</code>.</p>
+<p>A project can carry its own hooks in <code>.biorouter/hooks.yaml</code> in the chat's working folder, in the same layout under a <code>hooks:</code> key. Project hooks are off by default. To turn them on, set <code>allow_project_hooks: true</code> under <code>hooks</code> in <code>config.yaml</code>, or start Biorouter with <code class="code-token">BIOROUTER_ALLOW_PROJECT_HOOKS=1</code>. They run in addition to yours, never in place of them. An administrator's managed policy can add hooks you cannot turn off, and can turn project hooks on or off for everyone; see <a href="#vaulting-managed-policy">Managed policy</a>.</p>
+<p>Hooks do not run in a chat connected to Crew. If a managed policy adds hooks or turns project hooks on, Crew refuses agent tasks and chat access; see <a href="#crew-connect-a-chat">Connect a chat with /crew</a>.</p>
+<p>Hooks in <code>config.yaml</code> are read when a chat's agent starts, so open a new chat after you change them. A project's <code>hooks.yaml</code> is read again whenever the file changes. The <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/agent-loop/hooks/hooks-reference.md">hooks reference</a> lists every field of the JSON a hook receives, with worked examples.</p>
 </div>

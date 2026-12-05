@@ -8,11 +8,11 @@ The website is the static site in `landing/`, published by `.github/workflows/de
 
 ## Overview
 
-Landing site for UCSF Biorouter. Design: the desktop app's own look on the web. White paper, warm ink, subtle fills instead of outlined boxes, hairlines only for section and table rules, one coral accent, mobile/tablet/desktop responsive, light only.
+Landing site for UCSF Biorouter. Design: the desktop app's own look on the web. White paper and warm ink in light, the app's warm dark ground and light ink in dark, subtle fills instead of outlined boxes, hairlines only for section and table rules, one coral accent, mobile/tablet/desktop responsive. Light or dark follows the visitor's system setting, as the app does, with no toggle (owner ruling, 2026-12-03).
 
-**Color palette:** white paper (#ffffff), warm ink (#2a2520), coral (#b85a32, rails #cf6d47), UCSF navy (#052049). The values mirror the app's Parchment light tokens in `site.css`.
+**Color palette:** in light, white paper (#ffffff), warm ink (#2a2520), coral (#b85a32, rails #cf6d47), UCSF navy (#052049). In dark, a warm near black page (#1b1b19), bone ink (#f4f0e6), coral (#e8895f) and UCSF teal (#3db7bf) in the navy's place. The values mirror the app's Parchment tokens in `site.css`, light and dark.
 **Font:** Arial first, the app's interface stack (`--font`); Inter 600 only for the wordmark and the BR mark; one monospace stack for code. The type scale is shared with the app: 12, 13, 14, 17 and 24 plus a 16px reading size and two clamps for titles (`--fs-*` in `site.css`).
-**Version:** v1.94.7 (November 2026)
+**Version:** v1.94.9 (December 2026)
 
 ---
 
@@ -42,7 +42,7 @@ landing/
 ├── shared.css, theme.js, app-mockups.css, app-mockups.js   # The previous design's files (see below)
 ├── video/              # Sources for the tour, release and reel videos
 ├── docs/               # One design spec under docs/superpowers/specs/, not page content
-├── icon.svg, icon-transparent.svg, icon.png, icon-transparent.png
+├── icon.svg, icon-transparent.svg, icon-transparent-dark.svg, icon.png, icon-transparent.png
 └── assets/
     ├── landing-site-content.md   # This file
     ├── ehr-diabetes-recipe.yaml  # The workflow file BAAM's Workflows shelf offers
@@ -52,7 +52,7 @@ landing/
 No page loads `shared.css`, `theme.js`, `app-mockups.css` or `app-mockups.js`. The reel in `video/reel/` loads `shared.css` and the two `app-mockups` files, `video/` keeps its own copies under `video/assets/`, and `check-consistency.mjs` reads `app-mockups.js`. The Introduction page and the Download page's "Ways to use Biorouter" draw their product animations with the CSS and JS in `art/`. No page embeds the files in `assets/videos/`.
 
 Docs source: `docs/website/` (a shell and one fragment per page). `node landing/scripts/assemble-docs.mjs` writes `landing/docs.html` from it.
-Icon: `landing/icon.svg`, `icon-transparent.svg`, `icon.png` (copied from `ui/desktop/src/images/`).
+Icon: `landing/icon.svg`, `icon-transparent.svg`, `icon.png` (copied from `ui/desktop/src/images/`). `icon-transparent-dark.svg` is the dark variant, with the navy B in UCSF teal: `site.css` shows it in place of the light mark in dark, and the page heads link it as the tab icon in dark.
 GitHub: https://github.com/BaranziniLab/biorouter
 
 ---
@@ -61,14 +61,14 @@ GitHub: https://github.com/BaranziniLab/biorouter
 
 ### Header and footer (every page)
 - Header: the Biorouter mark and wordmark, then Introduction, Download, Docs, BAAM, About, GitHub, and a Slack link
-- Footer: the mark and "A research environment for biomedical AI, from the Baranzini Lab at UCSF."; three columns, Product (Download, Docs, BAAM, Release notes), Community (About, Updates, Slack, GitHub) and UCSF (Baranzini Lab, Bakar Institute, Academic Research Services); "© 2026 Baranzini Lab, UCSF" and the Apache 2.0 license
+- Footer: the mark and "A research environment for biomedical AI, from the Baranzini Lab at UCSF."; four columns, Product (Download, Docs, BAAM, Release notes), Guides (FAQ, Local models, MCP client, Browser access, Knowledge bases, R and Python), Community (About, Updates, Slack, GitHub) and UCSF (Baranzini Lab, Bakar Institute, Academic Research Services); "© 2026 Baranzini Lab, UCSF" and the Apache 2.0 license
 
 ### Hero
 - Eyebrow: "Baranzini Lab · UCSF"
 - Headline: "The AI-native biomedical research environment."
-- Lede: Biorouter combines local, institutional and commercial models in one place; private data stays private, inside your institution, and shared workflows carry the method, never the data
+- Lede: Biorouter is free and open source, and anyone can use it within the acceptable use policy (linked to `ACCEPTABLE_USAGE.md` on GitHub, the same target as the FAQ); it works with local, institutional and commercial models in one place; private data stays private, inside your institution, and shared workflows carry the method, never the data
 - Download button, which names the visitor's platform (`home.js`), and "Read the docs"
-- Meta line: "Free and open source · macOS, Windows, Linux · v1.94.7", the version refreshed from GitHub releases
+- Meta line: "Free and open source · macOS, Windows, Linux · v1.94.9", the version refreshed from GitHub releases
 - "New" line: the headline of the newest row in the About page's Updates list, read by `home.js`, linking to that list. Its fallback text names no version ("Latest Biorouter updates"), because `scripts/release.sh landing` replaces every copy of the old version in `index.html`
 - Hero animation (`art/hub`): Biorouter at the center, connected to local, institutional and public models. Caption: "One interface, every model." Local models, institution-hosted models, commercial APIs, and the Claude Code or Codex plan the visitor already pays for, switched inside a chat
 
@@ -87,7 +87,7 @@ GitHub: https://github.com/BaranziniLab/biorouter
 4. Knowledge bases: a wiki the agent writes and reads, with typed links, sources and history; BioOKF adds a biomedical vocabulary
 5. Applications: describe a tool and the agent builds it, then works inside it with you
 6. Crew: shared lab channels, where each person's agent runs on their own computer with their own model
-7. Subagents: hand parts of a task to subagents that run at the same time, watch each one in the side panel, and get the results back in the chat
+7. Subagents: hand parts of a task to subagents that run at the same time, follow each one in the chat summary or open it in a tab, and get the results back in the chat
 8. Decision models: fast models answer a yes or no question with a probability; screen many notes, then send only the unsure ones to a larger model
 9. Voice dictation: speak into any composer; speech is transcribed on your computer, and your dictionary spells gene names and lab terms
 
@@ -141,7 +141,7 @@ This is the project's framing, kept for reference. The page does not show it as 
 ### Hero
 - Title: "Biorouter for your computer." (the second line in the quiet ink)
 - Buttons: the installer for this computer, then "All platforms"
-- Meta line: "Free and open source · v1.94.7 · the release date from GitHub · Release notes"
+- Meta line: "Free and open source · v1.94.9 · the release date from GitHub · Release notes"
 
 ### Smart OS detection
 JavaScript (`download.js`) detects the visitor's OS and shows the recommended download button prominently.
@@ -155,25 +155,25 @@ JavaScript (`download.js`) detects the visitor's OS and shows the recommended do
 - Linux on ARM → a note that the Linux packages are built for x86_64
 - Unknown/iOS/Android → show all options without a primary
 
-### Download links (v1.94.7)
+### Download links (v1.94.9)
 | Platform | File | URL |
 |---|---|---|
-| macOS Apple Silicon | Biorouter-1.94.7-arm64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/Biorouter-1.94.7-arm64.dmg |
-| macOS Intel | Biorouter-1.94.7-x64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/Biorouter-1.94.7-x64.dmg |
-| Windows installer | Biorouter-Setup-1.94.7.exe | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/Biorouter-Setup-1.94.7.exe |
-| Windows archive | Biorouter-win32-x64-1.94.7.zip | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/Biorouter-win32-x64-1.94.7.zip |
-| Linux Ubuntu/Pop!_OS | biorouter_1.94.7_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/biorouter_1.94.7_amd64.deb |
-| Linux Fedora/RHEL | Biorouter-1.94.7-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/Biorouter-1.94.7-1.x86_64.rpm |
-| Linux CLI Debian/Ubuntu | biorouter-cli_1.94.7_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/biorouter-cli_1.94.7_amd64.deb |
-| Linux CLI Fedora/RHEL | biorouter-cli-1.94.7-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.7/biorouter-cli-1.94.7-1.x86_64.rpm |
+| macOS Apple Silicon | Biorouter-1.94.9-arm64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/Biorouter-1.94.9-arm64.dmg |
+| macOS Intel | Biorouter-1.94.9-x64.dmg | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/Biorouter-1.94.9-x64.dmg |
+| Windows installer | Biorouter-Setup-1.94.9.exe | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/Biorouter-Setup-1.94.9.exe |
+| Windows archive | Biorouter-win32-x64-1.94.9.zip | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/Biorouter-win32-x64-1.94.9.zip |
+| Linux Ubuntu/Pop!_OS | biorouter_1.94.9_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/biorouter_1.94.9_amd64.deb |
+| Linux Fedora/RHEL | Biorouter-1.94.9-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/Biorouter-1.94.9-1.x86_64.rpm |
+| Linux CLI Debian/Ubuntu | biorouter-cli_1.94.9_amd64.deb | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/biorouter-cli_1.94.9_amd64.deb |
+| Linux CLI Fedora/RHEL | biorouter-cli-1.94.9-1.x86_64.rpm | https://github.com/BaranziniLab/biorouter/releases/download/v1.94.9/biorouter-cli-1.94.9-1.x86_64.rpm |
 
 The Linux desktop packages (.deb and .rpm) need Debian 12, Ubuntu 22.04, Fedora or RHEL 9 or newer, and local models need Debian 12 or Ubuntu 22.04 or newer. The command line packages also run on Debian 11 (x86_64).
 
 ### Install commands
 - macOS: Open DMG and drag Biorouter.app to /Applications
-- Windows: run Biorouter-Setup-1.94.7.exe, which upgrades an existing install in place; or unzip the archive and run Biorouter.exe
-- Linux Debian: sudo apt install ./biorouter_1.94.7_amd64.deb
-- Linux RPM: sudo dnf install ./Biorouter-1.94.7-1.x86_64.rpm
+- Windows: run Biorouter-Setup-1.94.9.exe, which upgrades an existing install in place; or unzip the archive and run Biorouter.exe
+- Linux Debian: sudo apt install ./biorouter_1.94.9_amd64.deb
+- Linux RPM: sudo dnf install ./Biorouter-1.94.9-1.x86_64.rpm
 
 ### After you install
 1. Open the app: from Applications, the Start menu or the app launcher
@@ -203,7 +203,7 @@ macOS 12 or newer on Apple silicon and Intel (local models need macOS 13.3 or ne
 
 ## Tab 3: Documentation (`docs.html`)
 
-`docs.html` is assembled, never edited by hand: `node landing/scripts/assemble-docs.mjs`, run from the repository root, writes it from `docs/website/shell.html` and the fourteen page fragments in `docs/website/pages/`. A search box ("Search the docs") sits above the sidebar.
+`docs.html` is assembled, never edited by hand: `node landing/scripts/assemble-docs.mjs`, run from the repository root, writes it from `docs/website/shell.html` and the sixteen page fragments in `docs/website/pages/`. A search box ("Search the docs") sits above the sidebar.
 
 ### Left sidebar navigation
 | Group | Page | Source |
@@ -220,6 +220,8 @@ macOS 12 or newer on Apple silicon and Intel (local models need macOS 13.3 or ne
 | Build | Applications | `docs/website/pages/apps.html` |
 | Build | Crew | `docs/website/pages/crew.html` |
 | How it works | The agent loop | `docs/website/pages/agentloop.html` |
+| How it works | Decision models | `docs/website/pages/decisions.html` |
+| How it works | Subagents and orchestration | `docs/website/pages/orchestration.html` |
 | How it works | Configuration | `docs/website/pages/config.html` |
 | How it works | Architecture | `docs/website/pages/architecture.html` |
 
@@ -279,73 +281,81 @@ Where to contribute: the app and this website (BaranziniLab/biorouter), skills (
 ### News
 The page's Updates list, newest first. The page shows its newest five rows and folds the rest under "Earlier updates". The first entry here is the newest release, which `scripts/release.sh landing` checks.
 
-1. **Biorouter v1.94.7 Release** (2 December 2026)
+1. **Biorouter v1.94.9 Release** (4 December 2026)
+   - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.94.9
+   - What's new: Biorouter no longer highlights the labels of sidebar rows, tabs and menu items when you drag across them, while text in a conversation stays easy to select and copy. The macOS disk images are also stapled more reliably.
+
+2. **Biorouter v1.94.8 Release** (4 December 2026)
+   - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.94.8
+   - What's new: Biorouter lets the agent run long jobs in the background and resume large CSV exports, opens file previews only when you click, and fixes deleting an installed package that carries a retired marketplace id. The Chemoinformatics extension id moves to chemoinformatics-tools, and the marketplace lists the latest verified skills and extension releases.
+
+3. **Biorouter v1.94.7 Release** (2 December 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.94.7
    - What's new: Biorouter adds provider account profiles, shows where every skill and extension came from, pins extension installs to their lock files, and tightens dictation and the secret guard. The skills marketplace is synced to the audited biorouter-skills catalog.
 
-2. **Biorouter v1.94.6 Release** (23 November 2026)
+4. **Biorouter v1.94.6 Release** (23 November 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.94.6
    - What's new: Biorouter adds a built-in browser you can browse with and the agent can drive with your permission, moves Biorouter Copilot onto a new engine, and fixes the gaps a BioRouterBench review found in shell commands, unattended runs and the secret guard.
 
-3. **Biorouter v1.94.5 Release** (20 November 2026)
+5. **Biorouter v1.94.5 Release** (20 November 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.94.5
    - What's new: Biorouter adds local voice dictation, clearer controls for longer tasks, browser provider setup and updates, and compact split panes. Monthly budgets that previously only drove the Usage gauge are now enforced.
 
-4. **Biorouter v1.94.1 Release** (2 November 2026)
+6. **Biorouter v1.94.1 Release** (2 November 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.94.1
    - What's new: Ollama checks the configured server and model before work starts and gives clearer setup guidance; Meditation keeps its last successful discovery date after connection and server failures; Max turns has clear Unlimited and Set a limit controls; Windows no longer flashes console windows during Biorouter Copilot status checks
 
-5. **Biorouter v1.94.0 Release** (25 October 2026)
+7. **Biorouter v1.94.0 Release** (25 October 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.94.0
    - What's new: file operations outside your project ask for read only or read and write access to that folder, once or for the session, and Folder access under the composer lists and revokes grants; session history and undo snapshots use storage only your account can read; ordinary chats no longer stop at 100 turns or 200 tool calls; stream recovery handles interrupted responses; tool cards tell a failed operation from a successful status lookup; bug reports need one approval of the exact report before they are filed; JSON CLI output stays parseable; Versa API Bedrock adds Claude Opus 5.5 and Sonnet 5.5
 
-6. **Biorouter v1.93.4 Release** (21 October 2026)
+8. **Biorouter v1.93.4 Release** (21 October 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.93.4
    - What's new: Baseten joins the public providers with eleven open-weight models, including GLM 5.3, Kimi K3, DeepSeek V4.1 and GPT OSS 120B; chat costs use Baseten's prices, including cached input; Baseten's model list and prices stay current between releases from a public catalog Biorouter reads only while a Baseten key is saved
 
-7. **Biorouter at Jupyter Day 2026** (19 October 2026, San Jose Convention Center)
+9. **Biorouter at Jupyter Day 2026** (19 October 2026, San Jose Convention Center)
    - Talk: "Notebooks Behind the Firewall: AI Agents and Real Patient Data in Jupyter"
    - Video: https://www.youtube.com/watch?v=DEq3HI-SCOI
    - Session details: https://sessionize.com/s/wanjun-gu/notebooks-behind-the-firewall-ai-agents-and-real-p/192251
    - The talk shows how Biorouter connects to Jupyter as an ACP agent, so researchers keep their notebooks, work with institutionally hosted models, and keep protected health data inside institutional boundaries
 
-8. **Biorouter v1.93.2 Release** (18 October 2026)
+10. **Biorouter v1.93.2 Release** (18 October 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.93.2
    - What's new: replaces v1.93.1; an update download continues after a dropped connection instead of failing with net::ERR_CONNECTION_RESET; Restart & update waits until macOS has prepared the update and then reopens Biorouter, or says why it could not; the update dialog has Try again; plus everything in v1.93.1: Claude Code chats use about as much of the context window as Versa, Crew sets itself up on a shared Linux server with your server login, Llama Server retries a reply cut by a shared memory collision, and biorouter serve works behind HTTPS proxies and path prefixes, including JupyterHub
 
-9. **Biorouter v1.93.0 Release** (13 October 2026)
+11. **Biorouter v1.93.0 Release** (13 October 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.93.0
    - What's new: simpler desktop controls and chat organization; clearer local inference failures and text tool-call handling; browser-free checks before built app build, launch, serving and export; exported launchers reuse the service on macOS and Linux; private /bug reports open for your review; Crew is in Settings > Chat > Capabilities
 
-10. **Biorouter v1.92.1 Release** (6 October 2026)
+12. **Biorouter v1.92.1 Release** (6 October 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.92.1
    - What's new: Versa API Azure adds GPT-5.6 Sol, Terra and Luna, sent through the Responses API; Versa API Bedrock lists only the Claude models UCSF serves, adding Sonnet 5 and dropping Opus 5.5 and Opus 5; long GPT-5.6 chats compact instead of stopping
 
-11. **Biorouter v1.92.0 Release** (30 September 2026)
+13. **Biorouter v1.92.0 Release** (30 September 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.92.0
    - What's new: Crew brings shared lab channels, files and agent tasks; macOS and Linux connect to the background service silently; new models are available; Copy works again in chats and previews
 
-12. **Biorouter v1.91.2 Release** (23 September 2026)
+14. **Biorouter v1.91.2 Release** (23 September 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.91.2
    - What's new: Biorouter Copilot status appears only in conversations that request it and can be dismissed; prompts and slash commands use its current name; Windows child processes request hidden console windows; chat gains quoted selections, persistent drafts, active extensions in the slash picker, and adjustable text sizes
 
-13. **Biorouter v1.91.1 Release** (22 September 2026)
+15. **Biorouter v1.91.1 Release** (22 September 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.91.1
    - What's new: on Windows, Biorouter's network sockets no longer leak into the programs it starts, so ports are released and the tunnel closes cleanly; on macOS, inline-Python extensions no longer occasionally fail to start; and the test suite's flaky failures are fixed at their causes
 
-14. **Biorouter v1.91.0 Release** (21 September 2026)
+16. **Biorouter v1.91.0 Release** (21 September 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.91.0
    - What's new: Biorouter Copilot observes and controls the desktop with an approval for every request, web and documents become their own capability, office contexts load only when needed, Windows gets its first installer and a long list of fixes, and third-party attribution is now correct
 
-15. **Biorouter v1.90.5 Release** (15 September 2026)
+17. **Biorouter v1.90.5 Release** (15 September 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.90.5
    - What's new: chats keep their place when a tab closes mid-reply, streamed text keeps repeated tokens at chunk boundaries, mid-turn steering stays queued until the running turn consumes it, the artifact preview adapts between a side panel and a vertical layout, and scheduled work follows the caller's reach
 
-16. **Biorouter v1.90.0 Release** (3 September 2026)
+18. **Biorouter v1.90.0 Release** (3 September 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.90.0
    - What's new: every tool driven across providers, and a review run before the drive
 
-17. **Biorouter at UCSF Research AI Day** (11 March 2026)
+19. **Biorouter at UCSF Research AI Day** (11 March 2026)
    - Link: https://www.youtube.com/live/_2N_w3DtO-Y?si=N1mWBmG-yRH6FVui&t=9983
    - The recorded talk, from 2:46:23, showed agentic workflows, BAAM and collaboration across institutions
 
@@ -364,9 +374,9 @@ The page's Earlier updates list goes back to v1.20.0 (21 January 2026) and also 
 ## Design requirements
 
 ### General
-- [x] The app's look on the web: white paper, warm ink, one coral accent, UCSF navy
+- [x] The app's look on the web: white paper, warm ink, one coral accent and UCSF navy in light; the app's dark ground, light ink, its dark coral and UCSF teal in dark
 - [x] Fills before lines: cards, fields, buttons, tags, notes and diagram boxes rest on the subtle fill (`--fill`) with no outline; the animations' app windows are lifted by a soft shadow; hairlines stay for section rules, table rules and the menus the animations draw
-- [x] Light only (a test fails if a page follows the system dark mode)
+- [x] Light or dark by the visitor's system setting, with no toggle (owner ruling, 2026-12-03, replacing the September 2026 rule that the site is light only). The dark tokens are the app's; `look-rules.test.mjs` holds every text token to AA on its grounds in both schemes, and the browser tests paint the pages in both
 - [x] One type scale shared with the app, weights 400 (700 only for strong in the docs)
 - [x] Buttons 32px for small actions and 40px for the one call to action of a view
 - [x] Mobile/tablet/desktop responsive, no horizontal overflow at 390px
@@ -395,7 +405,7 @@ The page's Earlier updates list goes back to v1.20.0 (21 January 2026) and also 
 
 ### Documentation tab
 - [x] Sidebar navigation
-- [x] Fourteen doc pages, assembled from `docs/website/`
+- [x] Sixteen doc pages, assembled from `docs/website/`
 - [x] UCSF-specific setup
 - [x] Code blocks with proper monospace font
 - [x] Data tables

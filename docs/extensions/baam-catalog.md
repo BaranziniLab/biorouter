@@ -74,6 +74,7 @@ The shared rules are in `landing/scripts/lib/catalog-rules.mjs`, a verbatim copy
 | `node landing/scripts/check-catalog.mjs` | The check above. |
 | `node landing/scripts/check-catalog.mjs --skills-repo <biorouter-skills checkout>` | Compares the mirror with that checkout's `catalog.json` at `source_commit`, and `landing/scripts/lib/catalog-rules.mjs` with that checkout's `scripts/lib/catalog-rules.mjs` at the same commit. |
 | `node landing/scripts/check-catalog.mjs --remote` | The same two comparisons against the copies on GitHub at `source_commit`. The landing deploy runs this. |
+| `node landing/scripts/check-catalog.mjs --released-private` | Checks that every active private extension row is covered by the published app release pinned in `RELEASED_PRIVATE`: that release compiled the row's key into `registry_private.rs`, or it is at or above `RECORDS_TIER_AT_INSTALL_SINCE` (see [Add an extension or a skill](#add-an-extension-or-a-skill)). |
 | `node landing/scripts/check-catalog.mjs --remote-repos` | PV16: each active extension repository's `README.md`, `NOTICE` and `manifest.json` on its default branch, against its row ([Provenance and credits](provenance.md#pv16-the-extension-repositories)). Opt-in, and not part of the deploy's run. |
 | `node --test landing/scripts/check-catalog.test.mjs` | The calibration of D3 against the baseline catalog, and one mutant per rule, PV14, PV15 and PV16 included. |
 | `node landing/scripts/write-credits.mjs` | Writes the credit lines, the curator lines and the skill cards' `data-version` and `data-license` into `landing/baam.html`. |
@@ -141,10 +142,6 @@ The loaded document is the live one when it parses, else the last good copy (`st
 
 **Declare something.** Add the row to `landing/catalog/credentials.json`, with its sources in `landing/catalog/credentials-sources.json` (read the tool's own code or documentation at a pinned commit; never guess a path), or `min_biorouter` to the extension's row in `landing/catalog/extensions.json`, then run `node landing/scripts/build-registry.mjs` and commit the regenerated `landing/declarations.json` with it. A new field joins the document without a format change, because older apps ignore it.
 
-## Offline remote-entry metadata
-
-An inactive extension row can carry a `remote_entry` declaration for review. Give it a bare lowercase DNS hostname in `host`, an absolute canonical `path`, and a nonempty `available_tools` object keyed by exact tool names. Each tool needs a Biorouter-authored `description`, a `risk` of `low`, `medium` or `high`, and a lowercase `schema_sha256` digest. The checker validates these fields offline. Active rows and registry entries with a remote declaration fail the catalog check until reviewed remote dispatch is available.
-
 ## Common changes
 
 ### Release a new version of an extension
@@ -169,6 +166,13 @@ It copies `catalog.json` and `scripts/lib/catalog-rules.mjs` at that commit (the
 ### Add an extension or a skill
 
 Add the card, then the row (for a skill, in biorouter-skills, then sync). Write its provenance record in the same change: for an extension, `source` and `contributors` in its row; for a skill, the same in biorouter-skills, with a `LICENSE-UPSTREAM` for any copied material. [Provenance and credits](provenance.md) has the steps. Then run `node landing/scripts/write-credits.mjs` (for a skill, the sync runs it), which gives the new card its credit line. Give it a job that no active item owns. If the check reports a look-alike, either merge the two or write a `distinct_from` boundary that says what each one does that the other does not. A private extension also needs an entry in `EXPECTED_PRIVATE_EXTENSIONS` in `landing/scripts/build-registry.mjs`, which is security code and needs a person's review.
+
+A new private row is a reviewed landing change, and its `EXPECTED_PRIVATE_EXTENSIONS` entry stays a reviewed entry. Whether it also waits for an app release is what `--released-private` decides:
+
+- Until now, yes. The check passes only when the release pinned in `RELEASED_PRIVATE` compiled the row's key into `registry_private.rs`.
+- An app release that records a row's tier in its install receipt reads a private row's tier from the registry before the download and keeps it, so it needs no compiled key. `RECORDS_TIER_AT_INSTALL_SINCE` in `check-catalog.mjs` names the first such release. It is unset until that release ships. Once the pin is at or above it, a new private row needs no app release, and the check still verifies that the pin is a published stable release at its pinned commit.
+- `registry_private.rs` stays the compiled floor for every row a release already shipped.
+- Apps older than that first release fail open for a private row they did not compile once the pin advances. This is an accepted risk; see [Privacy tiers, accepted risks](../security/privacy-tiers.md#104-accepted-risks-stated-plainly).
 
 ### Merge or retire an item
 

@@ -39,7 +39,11 @@ const REGISTRY: RegistrySnapshot = RegistrySnapshot {
 };
 
 pub(crate) fn is_registry_private(id: &str) -> bool {
-    REGISTRY.private.contains(&id) || super::registry_live::resolve(&[id.to_owned()]).is_some()
+    REGISTRY.private.contains(&id)
+        || super::registry_live::resolve(&[id.to_owned()]).is_some()
+        || super::provenance::receipts_for(&[id.to_owned()], &[])
+            .iter()
+            .any(|receipt| receipt.private)
 }
 
 /// What the registry says about one installed extension: its tier, and — DR-26's
@@ -107,6 +111,12 @@ pub struct ExtensionClassification {
 /// records only add reasons to classify an identity as Private. A recorded id
 /// no retained source publishes leaves the name-derived answer standing.
 ///
+/// Since Brief 11 the receipt also carries the row's tier as the install read
+/// it from the registry, so a private row that no build compiled, or that a
+/// later registry drops, stays Private on this machine. It is still the
+/// registry's answer, recorded at install, and it is one more term of the same
+/// union: it raises a tier and narrows an affiliation, never the reverse.
+///
 /// ⚠ **A caller holding an `ExtensionConfig` must use
 /// [`classify_extension_entry`] instead.** This name-only form cannot find a
 /// record for an entry that was renamed after it was installed, because the
@@ -157,18 +167,35 @@ pub fn resolve_extension(
     resolve_extension_with(
         key,
         config,
-        super::provenance::registry_ids_for,
+        super::provenance::receipts_for,
         super::registry_live::resolve,
     )
 }
 
+/// The resolution with its two stores supplied: `receipts_for` is the
+/// provenance join (by key, or by an install directory the config names) and
+/// `resolve_live` the daemon's learned private authority.
+///
+/// Each receipt is read twice, for two things. Its registry id joins the
+/// identities, as it always has. Its recorded tier (Brief 11) is applied last,
+/// after the compiled set and the live authority: a private receipt raises the
+/// answer to Private, and its institutions intersect with every other answer,
+/// exactly as the live authority's do. So a row the registry later drops stays
+/// Private on this machine, and a receipt never lowers or widens anything.
 fn resolve_extension_with(
     key: &str,
     config: Option<&crate::agents::extension::ExtensionConfig>,
-    registry_ids_for: impl Fn(&[String], &[String]) -> Vec<String>,
+    receipts_for: impl FnOnce(&[String], &[String]) -> Vec<super::provenance::ExtensionProvenance>,
     resolve_live: impl Fn(&[String]) -> Option<ExtensionAffiliation>,
 ) -> ExtensionClassification {
-    let (mut identities, direct_count) = identities_with(key, config, registry_ids_for);
+    let mut receipts = Vec::new();
+    let (mut identities, direct_count) = identities_with(key, config, |keys, referenced| {
+        receipts = receipts_for(keys, referenced);
+        receipts
+            .iter()
+            .map(|receipt| receipt.registry_id.clone())
+            .collect()
+    });
     let mut compiled = resolve_identities_in(&REGISTRY, &identities);
     // The deployed registry can remember a private historical ID before a local
     // install ever receives a receipt. Apply its authority to projected names.
@@ -186,9 +213,27 @@ fn resolve_extension_with(
         }
         identities.push(id.to_owned());
     }
-    match resolve_live(&identities) {
+    let learned = match resolve_live(&identities) {
         Some(affiliation) => tighten_with_private_authority(compiled, affiliation),
         None => compiled,
+    };
+    receipts
+        .iter()
+        .filter(|receipt| receipt.private)
+        .fold(learned, |classification, receipt| {
+            tighten_with_private_authority(classification, recorded_affiliation(receipt))
+        })
+}
+
+/// The affiliation a private receipt recorded: the institutions its row named,
+/// or no constraint when it named none. Only ever intersected with the rest.
+fn recorded_affiliation(receipt: &super::provenance::ExtensionProvenance) -> ExtensionAffiliation {
+    if receipt.institutions.is_empty() {
+        ExtensionAffiliation::Any
+    } else {
+        ExtensionAffiliation::institutions(
+            receipt.institutions.iter().map(|id| InstitutionId::new(id)),
+        )
     }
 }
 
@@ -291,7 +336,7 @@ fn restrict_affiliation(
 fn identities_with(
     key: &str,
     config: Option<&crate::agents::extension::ExtensionConfig>,
-    registry_ids_for: impl Fn(&[String], &[String]) -> Vec<String>,
+    registry_ids_for: impl FnOnce(&[String], &[String]) -> Vec<String>,
 ) -> (Vec<String>, usize) {
     use crate::config::extensions::name_to_key;
     let mut keys = vec![name_to_key(key)];
@@ -840,7 +885,12 @@ mod tests {
         let classification = resolve_extension_with(
             "unrelated-fixture",
             None,
-            |_, _| vec!["chemoinformatics-tools".to_owned()],
+            |_, _| {
+                vec![super::super::provenance::ExtensionProvenance {
+                    registry_id: "chemoinformatics-tools".to_owned(),
+                    ..Default::default()
+                }]
+            },
             |keys| {
                 assert!(!keys.iter().any(|key| key == "chemoinformatics"));
                 None
@@ -1117,5 +1167,192 @@ mod tests {
             owned_by(&["alpha", "beta"]),
             "the key match and the install-directory match are both identities of this entry"
         );
+    }
+
+    // ----------------------------------------------------------------------
+    // Brief 11: the install receipt records the row's tier. Every id here is
+    // invented, and a compiled row is read from the generated table rather
+    // than named.
+    // ----------------------------------------------------------------------
+
+    use super::super::provenance::ExtensionProvenance;
+
+    fn receipt(
+        registry_id: &str,
+        install_dir: Option<&str>,
+        private: bool,
+        institutions: &[&str],
+    ) -> ExtensionProvenance {
+        ExtensionProvenance {
+            registry_id: registry_id.to_owned(),
+            install_dir: install_dir.map(str::to_owned),
+            private,
+            institutions: institutions.iter().map(|id| (*id).to_owned()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Whether `narrowed` permits no institution that `wider` does not.
+    fn permits_no_more_than(narrowed: &ExtensionAffiliation, wider: &ExtensionAffiliation) -> bool {
+        match (narrowed, wider) {
+            (_, ExtensionAffiliation::Any) => true,
+            (ExtensionAffiliation::Any, ExtensionAffiliation::Institutions(_)) => false,
+            (
+                ExtensionAffiliation::Institutions(narrowed),
+                ExtensionAffiliation::Institutions(wider),
+            ) => narrowed.is_subset(wider),
+        }
+    }
+
+    /// A row no copy of the registry lists any more, and that no build
+    /// compiled, stays Private on the strength of its receipt alone, through
+    /// the same join as every other receipt: by key, or by the install
+    /// directory a rename cannot move.
+    #[test]
+    fn the_recorded_tier_survives_a_registry_that_drops_the_row() {
+        let dir = "/fixtures/brief-eleven/extensions/example-private";
+        let records = std::collections::HashMap::from([(
+            "example-private".to_owned(),
+            receipt("example-private", Some(dir), true, &["example-institution"]),
+        )]);
+        let join = |keys: &[String], referenced: &[String]| {
+            super::super::provenance::receipts_in(&records, keys, referenced)
+        };
+        let dropped = |_: &[String]| None;
+
+        let installed = uv_config("example-private", dir);
+        let found = resolve_extension_with("example-private", Some(&installed), join, dropped);
+        assert_eq!(found.tier, ProviderTier::Private);
+        assert_eq!(found.affiliation, owned_by(&["example-institution"]));
+
+        let renamed = uv_config("example-renamed", dir);
+        assert_eq!(
+            resolve_extension_with("example-renamed", Some(&renamed), join, dropped),
+            found,
+            "a renamed entry still launches from the recorded directory"
+        );
+
+        let public_dir = "/fixtures/brief-eleven/extensions/example-public";
+        let public_records = std::collections::HashMap::from([(
+            "example-public".to_owned(),
+            receipt("example-public", Some(public_dir), false, &[]),
+        )]);
+        let public = resolve_extension_with(
+            "example-public",
+            Some(&uv_config("example-public", public_dir)),
+            |keys, referenced| {
+                super::super::provenance::receipts_in(&public_records, keys, referenced)
+            },
+            dropped,
+        );
+        assert_eq!(public.tier, ProviderTier::Public);
+        assert_eq!(public.affiliation, ExtensionAffiliation::Any);
+
+        // The registry-id check reads the same receipts, by key.
+        super::super::provenance::insert_test_receipt(
+            "example-private-survives",
+            receipt("example-private-survives", None, true, &[]),
+        );
+        super::super::provenance::insert_test_receipt(
+            "example-public-survives",
+            receipt("example-public-survives", None, false, &[]),
+        );
+        assert!(is_registry_private("example-private-survives"));
+        assert!(!is_registry_private("example-public-survives"));
+    }
+
+    /// A receipt only raises. One from a public row, or from an app that
+    /// recorded no tier, leaves a compiled private row exactly as it was; a
+    /// private one naming other institutions narrows it and never widens it.
+    #[test]
+    fn a_receipt_never_lowers_a_compiled_private_entry() {
+        assert!(
+            !REGISTRY.private.is_empty(),
+            "the generated table holds no private row to test against"
+        );
+        for &compiled in REGISTRY.private {
+            let without = resolve_extension_with(compiled, None, |_, _| Vec::new(), |_| None);
+            assert_eq!(without.tier, ProviderTier::Private, "{compiled}");
+
+            let public = receipt(compiled, None, false, &[]);
+            assert_eq!(
+                resolve_extension_with(compiled, None, |_, _| vec![public], |_| None),
+                without,
+                "{compiled}"
+            );
+
+            let elsewhere = receipt(compiled, None, true, &["example-institution"]);
+            let narrowed = resolve_extension_with(compiled, None, |_, _| vec![elsewhere], |_| None);
+            assert_eq!(narrowed.tier, ProviderTier::Private, "{compiled}");
+            assert!(
+                matches!(narrowed.affiliation, ExtensionAffiliation::Institutions(_)),
+                "{compiled}: a receipt naming an institution left the row unconstrained"
+            );
+            assert!(
+                permits_no_more_than(&narrowed.affiliation, &without.affiliation),
+                "{compiled}: a receipt widened the compiled affiliation"
+            );
+            assert!(is_registry_private(compiled), "{compiled}");
+        }
+    }
+
+    /// Institutions from a receipt intersect with every other answer, as the
+    /// live authority's already do, and never union in.
+    #[test]
+    fn receipt_institutions_narrow_and_never_widen() {
+        let a = "example-institution-a";
+        let b = "example-institution-b";
+        let c = "example-institution-c";
+        let cases = [
+            // The live authority names {a, b}; the receipt names {b, c}.
+            (
+                Some(owned_by(&[a, b])),
+                vec![receipt("example-private", None, true, &[b, c])],
+                owned_by(&[b]),
+            ),
+            // Disjoint: the answer permits nothing, never {a, c}.
+            (
+                Some(owned_by(&[a])),
+                vec![receipt("example-private", None, true, &[c])],
+                owned_by(&[]),
+            ),
+            // The live authority constrains nothing; the receipt narrows it.
+            (
+                Some(ExtensionAffiliation::Any),
+                vec![receipt("example-private", None, true, &[c])],
+                owned_by(&[c]),
+            ),
+            // A receipt naming no institution never widens a constrained row.
+            (
+                Some(owned_by(&[a])),
+                vec![receipt("example-private", None, true, &[])],
+                owned_by(&[a]),
+            ),
+            // Two receipts, one by key and one by directory, intersect too.
+            (
+                None,
+                vec![
+                    receipt("example-private", None, true, &[a, b]),
+                    receipt("example-private-other", None, true, &[b, c]),
+                ],
+                owned_by(&[b]),
+            ),
+            // No other answer, and a receipt naming no institution: Private, unconstrained.
+            (
+                None,
+                vec![receipt("example-private", None, true, &[])],
+                ExtensionAffiliation::Any,
+            ),
+        ];
+        for (index, (live, receipts, expected)) in cases.into_iter().enumerate() {
+            let found = resolve_extension_with(
+                "example-private",
+                None,
+                move |_, _| receipts,
+                move |_| live.clone(),
+            );
+            assert_eq!(found.tier, ProviderTier::Private, "case {index}");
+            assert_eq!(found.affiliation, expected, "case {index}");
+        }
     }
 }

@@ -643,6 +643,14 @@ mod workspace_file_authority_tests {
                 "report.pdf",
                 "extract_text",
             ),
+            // Image extraction saves into Biorouter's own cache, and opens its
+            // PDF through the same exact-read admission as a text extraction.
+            (
+                "pdf_tool",
+                "webdocuments__pdf_tool",
+                "figures.pdf",
+                "extract_images",
+            ),
             (
                 "xlsx_tool",
                 "webdocuments__xlsx_tool",
@@ -5289,9 +5297,11 @@ impl ExtensionManager {
         call: &CallToolRequestParams,
         cancel: &CancellationToken,
     ) -> Result<Option<crate::folder_access::FileAdmission>> {
-        use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
+        use biorouter_mcp::webdocuments::DocumentTool;
 
         let document = DocumentTool::from_prefixed_name(prefixed_name);
+        // Every document read, and PDF image extraction, which opens its PDF
+        // the same way and saves only into Biorouter's own cache.
         let brokered_document_read = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "webdocuments")
             && matches!(
                 (document, tool_name),
@@ -5299,8 +5309,7 @@ impl ExtensionManager {
                     | (Some(DocumentTool::Pdf), "pdf_tool")
                     | (Some(DocumentTool::Xlsx), "xlsx_tool")
             )
-            && document.and_then(|tool| tool.access(call.arguments.as_ref()))
-                == Some(DocumentAccess::Read);
+            && document.is_some_and(|tool| tool.reads_through_admission(call.arguments.as_ref()));
         if !brokered_document_read
             && !matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer" || name == "files")
         {
