@@ -309,10 +309,10 @@ test('the gptragent row records the rename the map holds and is superseded by th
   const next = ext(CATALOGS, 'gptr');
   assert.equal(next.status, 'active');
   assert.equal(next.manifest_name, 'gptr');
-  assert.equal(next.version, '1.4.0');
-  assert.equal(next.release.tag, 'bridge-v1.4.0');
+  assert.equal(next.version, '1.5.0');
+  assert.equal(next.release.tag, 'bridge-v1.5.0');
   assert.equal(next.release.asset, 'gptr.brxt');
-  assert.equal(next.release.sha256, 'a667a37026e20586701e3a9be311c85faff46505602c5b50bdf63e48a22def90');
+  assert.equal(next.release.sha256, 'aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696');
   assert.deepEqual(next.aliases, ['gptragent', 'gptr-live-r']);
   // Owner decision 63 (2026-12-05): gptr is public under both of its ids.
   assert.equal(next.privacy, 'public');

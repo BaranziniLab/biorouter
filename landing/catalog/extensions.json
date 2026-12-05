@@ -11220,7 +11220,7 @@
       "manifest_name": "gptr",
       "repository": "Broccolito/gptr",
       "group": "tools",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "status": "active",
       "aliases": [
         "gptragent",
@@ -11314,6 +11314,13 @@
           "note": "The bridge is released as gptr.brxt under a separate bridge tag.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.5.0",
+          "date": "2026-12-05",
+          "note": "Published the public gptr bridge as a named prerelease, with both the stable and versioned BRXT assets.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "summary": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Any model can use it. When your session holds private data, use a private model. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv. Replaces GptrAgent.",
@@ -11324,9 +11331,9 @@
         "gptr"
       ],
       "release": {
-        "tag": "bridge-v1.4.0",
+        "tag": "bridge-v1.5.0",
         "asset": "gptr.brxt",
-        "sha256": "a667a37026e20586701e3a9be311c85faff46505602c5b50bdf63e48a22def90",
+        "sha256": "aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696",
         "legacy_tag": "Named bridge prereleases use bridge-vX.Y.Z to preserve the legacy GitHub Latest route."
       },
       "contributors": [
