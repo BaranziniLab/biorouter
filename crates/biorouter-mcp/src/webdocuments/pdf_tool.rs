@@ -48,10 +48,11 @@ fn image_file_name(page: u32, object: u32, name: &[u8], extension: &str) -> Stri
     format!("page{page}_obj{object}_{label}{extension}")
 }
 
-/// The path-based entry point the module's own tests drive. The server opens
-/// a PDF only through folder admission ([`load_pdf`] on the bytes it read), so
-/// nothing outside the tests opens a PDF by the path a call names.
-#[cfg(test)]
+/// The path-based entry point. The in-app server opens a PDF this way for a
+/// text extraction that carries no folder grant, as main does, and the
+/// module's own tests drive it. A call that carries a grant, and image
+/// extraction, open the PDF through folder admission instead ([`load_pdf`] on
+/// the bytes it read).
 pub async fn pdf_tool(
     path: &str,
     operation: &str,

@@ -208,29 +208,26 @@ impl BrxtBundle {
     }
 }
 
-/// Check the optional minimum Biorouter version declared in the candidate manifest.
+/// Check the optional minimum Biorouter version declared in the candidate
+/// manifest. Only a complete version is a floor. A value that is not a string
+/// or not a complete version (a number, `null`, `"1.2"`) is treated as absent,
+/// with one log line, because releases without this check ignore the field and
+/// it must never refuse an install they make.
 pub fn check_host_version(manifest_json: &[u8]) -> Result<()> {
-    #[derive(Deserialize)]
-    struct Requirement {
-        #[serde(default, deserialize_with = "present_version")]
-        minimum_biorouter_version: Option<String>,
-    }
-
-    fn present_version<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Option<String>, D::Error> {
-        String::deserialize(deserializer)
-            .map(Some)
-            .map_err(|_| serde::de::Error::custom("minimum_biorouter_version must be a string"))
-    }
-
-    let requirement: Requirement = serde_json::from_slice(manifest_json)
+    let manifest: serde_json::Value = serde_json::from_slice(manifest_json)
         .map_err(|error| anyhow!("Invalid manifest.json: {error}"))?;
-    let Some(minimum) = requirement.minimum_biorouter_version else {
+    let Some(declared) = manifest.get("minimum_biorouter_version") else {
         return Ok(());
     };
-    let floor = Version::parse(&minimum)
-        .map_err(|error| anyhow!("Invalid minimum_biorouter_version in manifest.json: {error}"))?;
+    let Some(floor) = declared
+        .as_str()
+        .and_then(|minimum| Version::parse(minimum).ok())
+    else {
+        tracing::warn!(
+            "Ignoring minimum_biorouter_version in manifest.json: it is not a complete version"
+        );
+        return Ok(());
+    };
     let running = Version::parse(env!("CARGO_PKG_VERSION"))?;
     ensure!(
         !running.cmp_precedence(&floor).is_lt(),

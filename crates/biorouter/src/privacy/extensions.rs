@@ -225,15 +225,15 @@ fn resolve_extension_with(
         })
 }
 
-/// The affiliation a private receipt recorded: the institutions its row named,
-/// or no constraint when it named none. Only ever intersected with the rest.
+/// The affiliation a private receipt recorded: the allowlist its row named,
+/// an empty one included (it permits no institution), or no constraint when
+/// the row named none. Only ever intersected with the rest.
 fn recorded_affiliation(receipt: &super::provenance::ExtensionProvenance) -> ExtensionAffiliation {
-    if receipt.institutions.is_empty() {
-        ExtensionAffiliation::Any
-    } else {
-        ExtensionAffiliation::institutions(
-            receipt.institutions.iter().map(|id| InstitutionId::new(id)),
-        )
+    match &receipt.institutions {
+        None => ExtensionAffiliation::Any,
+        Some(ids) => {
+            ExtensionAffiliation::institutions(ids.iter().map(|id| InstitutionId::new(id)))
+        }
     }
 }
 
@@ -1177,6 +1177,9 @@ mod tests {
 
     use super::super::provenance::ExtensionProvenance;
 
+    /// A receipt naming `institutions`, or naming no allowlist when the slice
+    /// is empty. A receipt whose allowlist is present and empty is read from
+    /// its stored shape instead (`a_receipt_that_permits_no_institution_permits_none`).
     fn receipt(
         registry_id: &str,
         install_dir: Option<&str>,
@@ -1187,7 +1190,8 @@ mod tests {
             registry_id: registry_id.to_owned(),
             install_dir: install_dir.map(str::to_owned),
             private,
-            institutions: institutions.iter().map(|id| (*id).to_owned()).collect(),
+            institutions: (!institutions.is_empty())
+                .then(|| institutions.iter().map(|id| (*id).to_owned()).collect()),
             ..Default::default()
         }
     }
@@ -1285,7 +1289,7 @@ mod tests {
             let narrowed = resolve_extension_with(compiled, None, |_, _| vec![elsewhere], |_| None);
             assert_eq!(narrowed.tier, ProviderTier::Private, "{compiled}");
             assert!(
-                matches!(narrowed.affiliation, ExtensionAffiliation::Institutions(_)),
+                narrowed.affiliation.allowlist_names().is_some(),
                 "{compiled}: a receipt naming an institution left the row unconstrained"
             );
             assert!(
@@ -1354,5 +1358,55 @@ mod tests {
             assert_eq!(found.tier, ProviderTier::Private, "case {index}");
             assert_eq!(found.affiliation, expected, "case {index}");
         }
+    }
+
+    /// Second review of Brief 11, M1. A private row whose allowlist is empty
+    /// permits no institution, and its receipt says so with a present, empty
+    /// list. Only an absent list means no constraint. Read from the stored
+    /// shape, so this pins what the store holds, whatever the field's type.
+    #[test]
+    fn a_receipt_that_permits_no_institution_permits_none() {
+        let permits_none: ExtensionProvenance = serde_json::from_value(serde_json::json!({
+            "registry_id": "example-private",
+            "private": true,
+            "institutions": [],
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&permits_none).unwrap()["institutions"],
+            serde_json::json!([]),
+            "the empty list did not survive the store's shape"
+        );
+        let lives = [
+            None,
+            Some(ExtensionAffiliation::Any),
+            Some(owned_by(&["example-institution"])),
+        ];
+        for live in lives {
+            let receipt = permits_none.clone();
+            let shown = format!("{live:?}");
+            let found = resolve_extension_with(
+                "example-private",
+                None,
+                move |_, _| vec![receipt],
+                move |_| live.clone(),
+            );
+            assert_eq!(found.tier, ProviderTier::Private, "{shown}");
+            assert_eq!(found.affiliation, owned_by(&[]), "{shown}");
+        }
+
+        let unconstrained: ExtensionProvenance = serde_json::from_value(serde_json::json!({
+            "registry_id": "example-private",
+            "private": true,
+        }))
+        .unwrap();
+        let found = resolve_extension_with(
+            "example-private",
+            None,
+            move |_, _| vec![unconstrained],
+            |_| None,
+        );
+        assert_eq!(found.tier, ProviderTier::Private);
+        assert_eq!(found.affiliation, ExtensionAffiliation::Any);
     }
 }

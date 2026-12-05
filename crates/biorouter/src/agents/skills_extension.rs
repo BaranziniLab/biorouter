@@ -3937,13 +3937,18 @@ mod tests {
     /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes one
     /// form per origin, and this checks each skill's line against the form its
     /// own origin calls for. Which skill has which origin is the skill file's
-    /// data, so no skill is named here. An adapted skill also credits its
-    /// sources by name in its body, under a "Sources and credits" heading.
+    /// data, so no skill is named here. An adapted skill in the catalog's form
+    /// also credits its sources by name in its body, under a "Sources and
+    /// credits" heading. An adapted skill may instead keep the lab's line and
+    /// name the work it adapts, as the owner chose for one built-in skill;
+    /// those names are data, so only that line's fixed parts are pinned here.
     #[test]
     fn every_shipped_skill_states_its_origin_credit_and_curator() {
         use crate::marketplace_credits::CreditOrigin;
+        const LAB: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF)";
         const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
         const MADE_STEM: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from ";
+        const ADAPTED_FROM: &str = ", with guidance adapted from ";
         const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
         const CREDIT_LINE_MAX: usize = 120;
         let shipped = shipped_skills().copied().chain(std::iter::once((
@@ -3960,6 +3965,17 @@ mod tests {
             let line = credit
                 .credit
                 .unwrap_or_else(|| panic!("{name}: no credit line"));
+            let lab_adapted = line
+                .strip_prefix(LAB)
+                .and_then(|rest| rest.strip_prefix(ADAPTED_FROM))
+                .and_then(|rest| rest.strip_suffix('.'));
+            if let (Some(CreditOrigin::Adapted), Some(adapted)) =
+                (credit.origin.as_ref(), lab_adapted)
+            {
+                assert!(!adapted.trim().is_empty(), "{name}: {line:?}");
+                seen += 1;
+                continue;
+            }
             assert!(line.chars().count() <= CREDIT_LINE_MAX, "{name}: {line}");
             match credit.origin {
                 Some(CreditOrigin::InHouse) => assert_eq!(line, MADE, "{name}"),
