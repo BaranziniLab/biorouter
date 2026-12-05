@@ -178,6 +178,12 @@ pub fn resolve_extension(
 /// answer to Private, and its institutions intersect with every other answer,
 /// exactly as the live authority's do. So a row the registry later drops stays
 /// Private on this machine, and a receipt never lowers or widens anything.
+///
+/// A receipt naming a retracted registry id
+/// (`registry_live::RETRACTED_PRIVATE_EXTENSIONS`) raises nothing: neither the
+/// compiled set nor the live authority holds that id private any more, and a
+/// receipt an earlier build recorded from a registry that still listed it
+/// private would otherwise keep it Private where every other reader says not.
 fn resolve_extension_with(
     key: &str,
     config: Option<&crate::agents::extension::ExtensionConfig>,
@@ -215,7 +221,9 @@ fn resolve_extension_with(
     };
     receipts
         .iter()
-        .filter(|receipt| receipt.private)
+        .filter(|receipt| {
+            receipt.private && !super::registry_live::is_retracted(&receipt.registry_id)
+        })
         .fold(learned, |classification, receipt| {
             tighten_with_private_authority(classification, recorded_affiliation(receipt))
         })

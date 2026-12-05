@@ -27,9 +27,11 @@ struct PrivateAuthority {
 /// it. An id named here is skipped by [`resolve`], is never learned again by
 /// [`raise_private_extensions`] (a stale last-good document still says
 /// private), and is dropped when the file is read, so the next write leaves it
-/// out. A fetched document cannot add to this list or use it; changing it is
-/// a reviewed code change, like the closed private list in
-/// `landing/scripts/build-registry.mjs`.
+/// out. The merging write ([`persist_at`]) keeps it from neither the file nor
+/// memory, and an install receipt naming it carries no tier ([`is_retracted`]
+/// is what each of those asks). A fetched document cannot add to this list or
+/// use it; changing it is a reviewed code change, like the closed private
+/// list in `landing/scripts/build-registry.mjs`.
 ///
 /// Nothing here declassifies a chat. A session that already used gptr keeps
 /// its stored classification, which never drops.
@@ -42,7 +44,12 @@ struct PrivateAuthority {
 /// constant so the two cannot differ.
 pub(crate) const RETRACTED_PRIVATE_EXTENSIONS: &[&str] = &["gptr", "gptragent"];
 
-fn is_retracted(identity: &str) -> bool {
+/// Whether `identity` is a retracted id, under the key the compiled set uses.
+/// The one test every reader and writer of a learned private tier asks: this
+/// authority and its merging write, the receipt fold in
+/// `privacy::extensions::resolve_extension`, and the receipt an install
+/// writes (`extension_install::transaction`).
+pub(crate) fn is_retracted(identity: &str) -> bool {
     let key = crate::config::extensions::name_to_key(identity);
     RETRACTED_PRIVATE_EXTENSIONS.contains(&key.as_str())
 }
@@ -198,6 +205,10 @@ fn persist(authority: &mut PrivateAuthority) -> Result<(), String> {
 /// Two processes merging at the same moment can each still miss the other's
 /// raise until a later write. The write stays atomic, and a marketplace load
 /// makes every raise of the rows it read again.
+///
+/// A retracted id ([`RETRACTED_PRIVATE_EXTENSIONS`]) comes back from neither
+/// side: the file is read through [`parse_authority`], which drops it, and an
+/// entry in memory that names one is not merged.
 fn persist_at(path: &Path, authority: &mut PrivateAuthority) -> Result<(), String> {
     let parent = path
         .parent()
@@ -205,14 +216,16 @@ fn persist_at(path: &Path, authority: &mut PrivateAuthority) -> Result<(), Strin
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let mut merged = std::fs::read(path)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<PrivateAuthority>(&bytes).ok())
+        .and_then(|bytes| parse_authority(&bytes).ok())
         .unwrap_or_default();
     for (identity, affiliation) in &authority.extensions {
-        raise_one(
-            &mut merged.extensions,
-            identity.clone(),
-            affiliation.clone(),
-        );
+        if !is_retracted(identity) {
+            raise_one(
+                &mut merged.extensions,
+                identity.clone(),
+                affiliation.clone(),
+            );
+        }
     }
     let bytes = serde_json::to_vec(&merged).map_err(|error| error.to_string())?;
     atomic_write(path, &bytes)?;

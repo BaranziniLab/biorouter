@@ -276,17 +276,31 @@ impl RecordedFacts {
         }
     }
 
-    /// The facts to record over `previous`, the receipt this install replaces.
-    /// A receipt only ever raises: over a private receipt the new one stays
-    /// private, and keeps only the institutions both it and the new row
-    /// permit. So a reinstall from any row, under any registry id, never
-    /// lowers the recorded tier or widens its institutions.
+    /// The facts the receipt naming `registry_id` records over `previous`, the
+    /// receipt this install replaces. A receipt only ever raises: over a
+    /// private receipt the new one stays private, and keeps only the
+    /// institutions both it and the new row permit. So a reinstall from any
+    /// row, under any registry id, never lowers the recorded tier or widens
+    /// its institutions.
+    ///
+    /// The one exception is a retracted id
+    /// (`privacy::registry_live::RETRACTED_PRIVATE_EXTENSIONS`), on either
+    /// side, because no reader counts a tier on a receipt naming one
+    /// (`privacy::extensions::resolve_extension`). A receipt naming one records
+    /// none, even when a stale registry copy still lists the row private or the
+    /// receipt it replaces was private, and a private receipt an earlier build
+    /// recorded for one is not kept over.
     fn kept_over(
         &self,
+        registry_id: &str,
         previous: Option<&crate::privacy::provenance::ExtensionProvenance>,
     ) -> Self {
+        use crate::privacy::registry_live::is_retracted;
+        if is_retracted(registry_id) {
+            return Self::default();
+        }
         match previous {
-            Some(previous) if previous.private => Self {
+            Some(previous) if previous.private && !is_retracted(&previous.registry_id) => Self {
                 private: true,
                 institutions: narrower(
                     previous.institutions.as_deref(),
@@ -849,8 +863,8 @@ impl ExtensionInstallTransaction {
                 );
             }
             // Raise-only over any receipt this install replaces, whatever
-            // registry id that receipt names.
-            let facts = self.recorded.kept_over(previous.as_ref());
+            // registry id that receipt names, except a retracted one.
+            let facts = self.recorded.kept_over(registry_id, previous.as_ref());
             let receipt = record_provenance(&receipt_key, registry_id, url, install_dir, &facts)?;
             self.undo.provenance = Some((receipt_key, receipt, previous));
         }

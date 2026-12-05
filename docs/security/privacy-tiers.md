@@ -1354,7 +1354,10 @@ as it would with no recorded tier, the compiled set, the live authority and the 
 still deciding. A registry that could not be read is logged and named in the install's result. The
 agent's install still refuses an id no copy lists, as it always has, because it resolves the row
 itself before it installs. An app that predates these fields reads a record that carries them
-unchanged, because the record ignores fields it does not know.
+unchanged, because the record ignores fields it does not know. A record naming an id on the
+retraction list (`RETRACTED_PRIVATE_EXTENSIONS`, §10.4) carries no tier: an install records none for
+it even from a stale registry copy, a reinstall keeps none from it, and a reader ignores one an
+earlier build wrote.
 
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where
@@ -2518,7 +2521,8 @@ Two later additions keep the raise. The daemon's persisted authority
 (`<state dir>/marketplace/private-authority.json`, `privacy::registry_live`) is written by merging:
 the writer reads the file's current contents and raises them with its own entries before its atomic
 write, so one process never drops a raise another process wrote. The merge adopts whatever the file
-holds, and the file is as writable by an agent with a shell as the rest of the state directory, so a
+holds apart from a retracted id, and the file is as writable by an agent with a shell as the rest of
+the state directory, so a
 forged entry becomes durable and is held in memory by every daemon that next writes the file. It can
 only raise or narrow, so it is fail-safe for this barrier, but a forged narrowing (an institutions
 set naming no institution the person has) denies that extension to chats whose institutions it does
