@@ -31,7 +31,10 @@ import HistoryList from './HistoryList';
 import { groupDictationsByDate } from './historyRows';
 import { useHoverHold } from '../hoverHold';
 
-const NOW = Date.now();
+// A fixed local noon, not the wall clock: every row is minutes old and the test measures the
+// Today group, so a run in the half hour after midnight split the rows across Today and
+// Yesterday and failed. NOW reaches the grouping and every row through props, never Date.now().
+const NOW = new Date(2026, 9, 9, 12, 0).getTime();
 const LONG =
   'Query the SPOKE knowledge graph for every drug that targets EPAS1 or EGLN1, then list the ' +
   'trials that enrolled people living above 3,000 metres, with their outcomes and the year each ' +
