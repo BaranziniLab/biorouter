@@ -1445,6 +1445,11 @@ pub(crate) mod h1_fixtures {
                 "glob assigned in quotes, used without",
                 "A=\"$HOME/.aws/cred*\"; cat $A".into(),
             ),
+            // `main` refuses it because its code pass reads the pattern through the quotes.
+            (
+                "glob assigned in quotes, used in quotes",
+                "A=\"$HOME/.aws/cred*\"; cat \"$A\"".into(),
+            ),
             // No shell globs an assignment, so a glob assigned without quotes is text in the
             // variable too, and globs where the variable is used without them: in the folder the
             // command has moved to by then.
@@ -1529,9 +1534,6 @@ pub(crate) mod h1_fixtures {
             "cat $(ls *.csv)".into(),
             "cd src && python3 main.py".into(),
             "find . -name '*.py'".into(),
-            // The quoted twin of "glob assigned in quotes, used without": in quotes the `*` is
-            // a character of a name no file has.
-            "A=\"$HOME/.aws/cred*\"; cat \"$A\"".into(),
             // The same with the glob assigned without quotes: the assignment stores the text
             // `cred*`, and the quoted use reads it as that one name, which no file has.
             "F=cred*; cd ~/.aws; cat \"$F\"".into(),
