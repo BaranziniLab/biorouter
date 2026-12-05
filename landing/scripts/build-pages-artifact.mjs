@@ -80,8 +80,8 @@ export const KEEP = [
   'robots.txt', 'llms.txt', 'sitemap.xml',
   // Search engines' site verification files; check-seo.mjs holds each one's exact text.
   ...SITE_VERIFICATION_FILES.keys(),
-  // Read by the installed app and by the BAAM page.
-  'registry.json', 'credits.json',
+  // Read by the installed app; registry.json and credits.json by the BAAM page too.
+  'registry.json', 'credits.json', 'declarations.json',
   // Sets the custom domain on every deploy.
   'CNAME',
 ];
