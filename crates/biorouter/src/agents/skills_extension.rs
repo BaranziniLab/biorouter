@@ -6667,9 +6667,10 @@ Working dir biorouter content
 
     /// A shipped skill read from its seeded place is served from the text
     /// this binary carries, whatever the file on disk says: a changed body, a
-    /// copy that renamed itself, a folder whose name differs only in case,
-    /// and a folder elsewhere in the same root that claims a shipped name.
-    /// The next seeding puts the files back.
+    /// copy that renamed itself, and a folder whose name differs only in case.
+    /// The next seeding puts the files back. A folder elsewhere in the same
+    /// root that claims a shipped name is covered by
+    /// `a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does`.
     ///
     /// Before the fix a rewritten `SKILL.md` was served as written until the
     /// next start.
@@ -6689,8 +6690,8 @@ Working dir biorouter content
                 .iter()
                 .filter(|(_, _, bundle)| bundle.is_none())
                 .count()
-                >= 3,
-            "the cases below need three flat built-in skills"
+                >= 2,
+            "the cases below need two flat built-in skills"
         );
         assert!(
             placements.iter().any(|(_, _, bundle)| bundle.is_some()),
@@ -6727,11 +6728,6 @@ Working dir biorouter content
         assert_ne!(upper, place(cased, None));
         fs::rename(place(cased, None), &upper).unwrap();
 
-        // A folder elsewhere in the root that claims a shipped name.
-        let (claimed, _, claimed_bundle) = placements[2];
-        assert!(claimed_bundle.is_none());
-        write_plain_skill(&root, "example-sibling", claimed, "PLANTED-BODY");
-
         skill_catalog::invalidate();
         let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
         SkillsClient::add_missing_shipped_skills(&mut skills);
@@ -6755,11 +6751,6 @@ Working dir biorouter content
             );
             assert_eq!(skill.bundle_name.as_deref(), bundle, "{name}");
         }
-        assert_ne!(
-            skills[claimed].directory,
-            root.join("example-sibling"),
-            "a folder that is not {claimed}'s seeded place answered to its name"
-        );
 
         SkillsClient::ensure_builtin_skills(&root);
         for &(name, text, bundle) in &placements {
@@ -6768,6 +6759,115 @@ Working dir biorouter content
                 text,
                 "{name} was not put back"
             );
+        }
+        skill_catalog::invalidate();
+    }
+
+    /// A folder made by hand elsewhere in Biorouter's own skills root whose
+    /// frontmatter claims a built-in skill's name loads as any skill does: it
+    /// is read from its own file, flat or as a member of a bundle folder, and
+    /// with no seeded copy beside it, it is the skill served under that name.
+    /// Seeding leaves it as it is. When the seeded copy is there too, the two
+    /// are two folders of one name in one root, and which serves the name is
+    /// decided by `read_dir` order as it always was; the seeded copy, when it
+    /// wins, serves the shipped text.
+    ///
+    /// Before the fix such a folder was not loaded at all.
+    #[test]
+    fn a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        SkillsClient::ensure_builtin_skills(&root);
+
+        let (flat, flat_text, _) = shipped_placements()
+            .find(|(_, _, bundle)| bundle.is_none())
+            .expect("the cases below need a flat built-in skill");
+        let (member, _, member_bundle) = shipped_placements()
+            .find(|(_, _, bundle)| bundle.is_some())
+            .expect("the cases below need a bundled built-in skill");
+        let member_bundle = member_bundle.unwrap();
+
+        // Read from its own file, flat and as a member of a bundle folder.
+        write_plain_skill(&root, "example-sibling", flat, "HAND-MADE-BODY");
+        write_plain_skill(
+            &root,
+            "example-bundle/example-member",
+            member,
+            "HAND-MADE-MEMBER",
+        );
+        let flat_file = root.join("example-sibling").join("SKILL.md");
+        let member_file = root
+            .join("example-bundle")
+            .join("example-member")
+            .join("SKILL.md");
+        let flat_written = fs::read_to_string(&flat_file).unwrap();
+        let member_written = fs::read_to_string(&member_file).unwrap();
+
+        let skill =
+            SkillsClient::parse_skill_file(&flat_file, None, &root).unwrap_or_else(|error| {
+                panic!("a hand-made folder that claims {flat}'s name was not loaded: {error}")
+            });
+        assert_eq!(skill.metadata.name, flat);
+        assert_eq!(skill.directory, root.join("example-sibling"));
+        assert!(skill.body.contains("HAND-MADE-BODY"));
+        assert!(skill.bundle_name.is_none());
+        let skill = SkillsClient::parse_skill_file(
+            &member_file,
+            Some("example-bundle".to_string()),
+            &root,
+        )
+        .unwrap_or_else(|error| {
+            panic!("a hand-made bundle member that claims {member}'s name was not loaded: {error}")
+        });
+        assert_eq!(skill.metadata.name, member);
+        assert!(skill.body.contains("HAND-MADE-MEMBER"));
+        assert_eq!(skill.bundle_name.as_deref(), Some("example-bundle"));
+
+        // With no seeded copy beside them they serve the names, and the
+        // in-memory fallback does not replace them.
+        fs::remove_dir_all(root.join(flat)).unwrap();
+        fs::remove_dir_all(root.join(member_bundle).join(member)).unwrap();
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+        assert_eq!(skills[flat].directory, root.join("example-sibling"));
+        assert!(skills[flat].body.contains("HAND-MADE-BODY"));
+        assert_eq!(
+            skills[member].directory,
+            root.join("example-bundle").join("example-member")
+        );
+        assert!(skills[member].body.contains("HAND-MADE-MEMBER"));
+        assert_eq!(
+            skills[member].bundle_name.as_deref(),
+            Some("example-bundle")
+        );
+
+        // Seeding puts the shipped copies back and leaves the hand-made
+        // folders as they are.
+        SkillsClient::ensure_builtin_skills(&root);
+        assert_eq!(fs::read_to_string(&flat_file).unwrap(), flat_written);
+        assert_eq!(fs::read_to_string(&member_file).unwrap(), member_written);
+        assert_eq!(
+            fs::read_to_string(root.join(flat).join("SKILL.md")).unwrap(),
+            flat_text
+        );
+
+        // Both there: one of the two serves the name, and the seeded copy
+        // serves the shipped text when it is the one.
+        skill_catalog::invalidate();
+        let mut skills = SkillsClient::discover_skills_in_directories(std::slice::from_ref(&root));
+        SkillsClient::add_missing_shipped_skills(&mut skills);
+        let served = &skills[flat];
+        if served.directory == root.join(flat) {
+            let (_, body) = SkillsClient::parse_frontmatter(flat_text).unwrap();
+            assert!(served.body.starts_with(&body));
+        } else {
+            assert_eq!(served.directory, root.join("example-sibling"));
+            assert!(served.body.contains("HAND-MADE-BODY"));
         }
         skill_catalog::invalidate();
     }
