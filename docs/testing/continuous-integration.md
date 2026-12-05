@@ -284,7 +284,10 @@ submodule under `landing/`, changes a website file into a symbolic link and a sy
 a file, and each must answer `false`, while a plain website edit still answers `true`.
 
 The `ci:full` label works as it does on any pull request: label, then push, and every Rust job
-runs.
+runs. Labelling at creation is not enough: `gh pr create --label ci:full` adds the label after
+the `opened` event, so the new pull request's first run does not see it (measured 2026-12-05: its
+Windows job logged `CI_FULL_SUITE: false`). Add the label and then push, or dispatch the workflow
+on the branch with `gh workflow run rust.yml --ref <branch>`, which runs every suite.
 
 One limit is GitHub's, not ours: a push's path filter reads at most the first 3,000 files of its
 diff. A push of more files, whose first 3,000 are all website files, starts no run even when a
