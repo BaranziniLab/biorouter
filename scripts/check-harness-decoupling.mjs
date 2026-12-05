@@ -37,10 +37,15 @@
 //       and component names (the members of a bundle)
 //   landing/catalog/credentials.json each row's id and used_by; each token
 //       command program; and the anchor of every store glob and of every
-//       program given as a path: its first literal segment that no other
-//       row shares. Shared base folders (`.config`) and the segments inside a
-//       tool's own folder (`credentials`, `auth.json`) are not names; flag
-//       names are not either. See anchorSegments below.
+//       program given as a path: its first literal segment that is not a home
+//       base folder and that no other row shares. The home base folders
+//       (`.config`, `.local`, `Library`, `AppData` and the others in
+//       BASE_FOLDERS) are never names, whatever the number of rows that use
+//       one; the segments inside a tool's own folder (`credentials`,
+//       `auth.json`) are not names either, nor are flag names. A name read
+//       from a credentials row that is one of the ordinary English words in
+//       ORDINARY_WORDS is not read (see "Ordinary words" below). See
+//       anchorSegments below.
 //
 // How a name matches. Source is split into words at every character that is
 // not a letter or a digit and at camelCase boundaries (`EXAMPLEAgent` is
@@ -50,7 +55,8 @@
 // and "Example MCP", and `example` matches `ExampleClient` but not
 // `examples`. At one place the longest name wins, so with the names `example`
 // and `exampleagent` in the catalog, `EXAMPLEAgent` counts once, as
-// `exampleagent`. All the names in this file are invented. Which spellings
+// `exampleagent`. All the names in this file are invented (ORDINARY_WORDS
+// below holds ordinary English words, which are not names). Which spellings
 // count depends on the name:
 //
 //   * Extension and credential names (proper names of connectors, tools and
@@ -79,6 +85,21 @@
 // the extension rule. Every rule above is about spelling; none drops a name
 // the catalog carries. Hits on ordinary words that remain (an extension id
 // that is also an English word) stay in the baseline as recorded exceptions.
+//
+// Ordinary words. One narrow exception to that, for credentials.json only: a
+// credentials row's id, used_by entry, program or store anchor that is one of
+// the ordinary English words in ORDINARY_WORDS is not read as a name, because
+// the harness uses that word for its own features and nearly every hit on it
+// is the harness's own word. Measured on 2026-12-05, the one word listed made
+// 199 hits in 21 files: 193 in 19 files were the harness's own use of the word
+// (a dialog, a panel place, "multi-modal"), and 6 were in the secret guard's
+// test data. A store whose anchor is such a word has no anchor (the segments
+// after it are the tool's own layout, so they are not read either). The cost
+// is that the census cannot see that word in harness code; an extension or
+// skill that carries the same word still makes it a name, under the rules
+// above. A word joins the list only when a credentials row needs it, with its
+// measured hits in review, and only when it is an ordinary English word the
+// harness itself uses; a name that is only a product's name never joins it.
 //
 // Allowed paths (never reported):
 //   crates/biorouter/src/privacy/registry_private.rs   generated from the catalog
@@ -181,6 +202,42 @@ function readJsonFile(abs, label, root = null, rel = null) {
 const arrayOf = (value) => (Array.isArray(value) ? value : []);
 const GLOB_CHARS = /[*?[\]{}]/;
 
+/**
+ * The home base folders, by comparison key: folders the operating systems
+ * define under a home folder, inside which each tool keeps its own folder
+ * (`**\/.config/exampletool/...`, `**\/Library/Application Support/exampletool/...`,
+ * `**\/AppData/Roaming/exampletool/...`). The XDG folders (`.config`, `.cache`,
+ * `.local` and its `share`, `state` and `bin`), macOS's `Library` and its
+ * `Application Support`, `Caches` and `Preferences`, and Windows's `AppData`
+ * and its `Roaming` and `Local`. None is ever a store's anchor, whatever the
+ * number of rows that use it. These are operating system folder names, not
+ * catalog names.
+ */
+export const BASE_FOLDERS = new Set(
+  [
+    '.config',
+    '.cache',
+    '.local',
+    'share',
+    'state',
+    'bin',
+    'Library',
+    'Application Support',
+    'Caches',
+    'Preferences',
+    'AppData',
+    'Roaming',
+    'Local',
+  ].map((folder) => keyOf(folder))
+);
+
+/**
+ * Ordinary English words that a credentials row may carry and that the
+ * harness uses for its own features: read from credentials.json, they are not
+ * names (see "Ordinary words" in the header). By comparison key.
+ */
+export const ORDINARY_WORDS = new Set(['modal']);
+
 /** A glob or path segment without leading dots or a final file extension. */
 function plainSegment(segment) {
   let s = segment.replace(/^\.+/, '');
@@ -199,12 +256,14 @@ function literalSegments(glob) {
 
 /**
  * The anchor of each store glob and path program: the first literal segment
- * that no other row shares. A store glob names a tool's own folder or file
- * (`**\/.exampletool/...`, `**\/.config/exampletool/...`); the segments after it are
- * that tool's internal layout (`credentials`, `state`, `auth.json`) and the
- * segments before it are base folders such as `.config`. A segment that two or
- * more rows use is a base folder or a common file name, not a name, so the
- * anchor is the first one that is not shared.
+ * that is not a home base folder and that no other row shares. A store glob
+ * names a tool's own folder or file (`**\/.exampletool/...`,
+ * `**\/.config/exampletool/...`); the segments after it are that tool's internal
+ * layout (`credentials`, `state`, `auth.json`) and the segments before it are
+ * base folders such as `.config`. A segment in BASE_FOLDERS is never the
+ * anchor, even when one row alone uses it; a segment that two or more rows use
+ * is a base folder or a common file name too, not a name, so the anchor is the
+ * first segment that is neither.
  */
 export function anchorSegments(rows) {
   const globsOf = (row) => [
@@ -225,7 +284,9 @@ export function anchorSegments(rows) {
   });
   return rows.map((row) =>
     globsOf(row).flatMap((glob) => {
-      const anchor = literalSegments(glob).find((segment) => rowsUsing.get(keyOf(segment)).size < 2);
+      const anchor = literalSegments(glob).find(
+        (segment) => !BASE_FOLDERS.has(keyOf(segment)) && rowsUsing.get(keyOf(segment)).size < 2
+      );
       return anchor ? [{ glob, anchor }] : [];
     })
   );
@@ -239,6 +300,7 @@ export function anchorSegments(rows) {
 export function catalogNames(root) {
   const names = new Map();
   const ignored = [];
+  const ordinary = [];
   const files = {};
   const add = (spelling, origin, kind) => {
     if (typeof spelling !== 'string') return;
@@ -262,18 +324,27 @@ export function catalogNames(root) {
     if (kind === 'credentials') {
       const rows = arrayOf(data.rows);
       const anchors = anchorSegments(rows);
+      // An ordinary word read from a credentials row is not a name (see
+      // "Ordinary words" in the header); it is listed by --list-names.
+      const addCredential = (spelling, origin) => {
+        if (typeof spelling === 'string' && ORDINARY_WORDS.has(keyOf(spelling))) {
+          ordinary.push({ spelling: spelling.trim(), origin });
+          return;
+        }
+        add(spelling, origin, kind);
+      };
       rows.forEach((row, i) => {
         const at = `${rel} rows[${i}]`;
-        add(row?.id, `${at}.id`, kind);
-        arrayOf(row?.used_by).forEach((id) => add(id, `${at}.used_by`, kind));
+        addCredential(row?.id, `${at}.id`);
+        arrayOf(row?.used_by).forEach((id) => addCredential(id, `${at}.used_by`));
         arrayOf(row?.token_commands).forEach((command, c) => {
           arrayOf(command?.programs).forEach((program) => {
             if (typeof program === 'string' && !program.includes('/') && !GLOB_CHARS.test(program)) {
-              add(program, `${at}.token_commands[${c}].programs`, kind);
+              addCredential(program, `${at}.token_commands[${c}].programs`);
             }
           });
         });
-        for (const { glob, anchor } of anchors[i]) add(anchor, `${at} anchor of ${glob}`, kind);
+        for (const { glob, anchor } of anchors[i]) addCredential(anchor, `${at} anchor of ${glob}`);
       });
       continue;
     }
@@ -293,7 +364,7 @@ export function catalogNames(root) {
       }
     });
   }
-  return { names, ignored, files };
+  return { names, ignored, ordinary, files };
 }
 
 /** True for a spelling that is one word: no separator and no capital inside. */
@@ -619,7 +690,7 @@ export function main(argv, here, out = console.log, err = console.error) {
     options.baseline ??= baselineArgs[0];
 
     if (options.listNames) {
-      const { names, ignored, files } = catalogNames(options.root);
+      const { names, ignored, ordinary, files } = catalogNames(options.root);
       for (const [rel, present] of Object.entries(files)) out(`# ${rel}: ${present ? 'read' : 'absent'}`);
       for (const entry of [...names.values()].sort((a, b) => a.key.localeCompare(b.key))) {
         for (const [spelling, origin] of entry.spellings) {
@@ -627,6 +698,7 @@ export function main(argv, here, out = console.log, err = console.error) {
         }
       }
       for (const { spelling, origin } of ignored) out(`(ignored, under ${MIN_LEN} letters)\t${spelling}\t${origin}`);
+      for (const { spelling, origin } of ordinary) out(`(ordinary word, not a name)\t${spelling}\t${origin}`);
       return 0;
     }
 
