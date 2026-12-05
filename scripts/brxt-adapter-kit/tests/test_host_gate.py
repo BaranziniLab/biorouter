@@ -1,11 +1,15 @@
-"""The run check (OP-P0-07): a kit tool runs only for a Biorouter that states a version at the floor.
+"""The run check (OP-P0-07): a kit tool with a floor runs only for a Biorouter that states a version at it.
 
 Biorouter sends its own version on every tools/call as the _meta key
-``biorouter-host-version``. A kit adapter or sunset release refuses every tool,
-status included, when the key is missing, unreadable or older than the floor
-adapter.json declares, with "Update Biorouter to X or later". Older Biorouter
-builds send no key, so they fail closed. A tombstone runs no service and is not
-gated.
+``biorouter-host-version``. A kit adapter or sunset release that declares
+``minimum_biorouter_version`` refuses every tool, status included, when the key
+is missing, unreadable or older than that floor, with "Update Biorouter to X or
+later". Older Biorouter builds send no key, so they fail closed. A tombstone
+runs no service and is not gated.
+
+Kit 1.2.1 (PD3) makes the floor optional. No released Biorouter sends the key
+yet, so an adapter that declares no floor loads, and its tools run whatever the
+host states, as they did before kit 1.2.0.
 """
 
 import asyncio
@@ -118,24 +122,105 @@ class HostGate(unittest.TestCase):
         self.assertFalse(is_error, text)
         self.assertIn("was retired", text)
 
-    def test_adapter_and_sunset_must_declare_a_valid_floor(self):
-        for fixture in ("single-adapter.json", "sunset-adapter.json"):
-            data = adapter_data(fixture)
-            data.pop("minimum_biorouter_version")
-            with self.assertRaises(SpecError) as caught:
-                spec_module.load_adapter_spec(data)
-            self.assertIn("minimum_biorouter_version", str(caught.exception))
+    def test_a_declared_floor_must_be_a_version(self):
+        for fixture in ("single-adapter.json", "sunset-adapter.json", "tombstone-adapter.json"):
             for bad in ("1.95", "v1.95.0", "", 195, "1.95.0 "):
                 data = adapter_data(fixture)
                 data["minimum_biorouter_version"] = bad
-                with self.assertRaises(SpecError):
+                with self.assertRaises(SpecError) as caught:
                     spec_module.load_adapter_spec(data)
+                self.assertIn("minimum_biorouter_version", str(caught.exception))
 
     def test_the_status_report_names_the_floor(self):
         _, server = build()
         is_error, text = call(server, "single_status", {"biorouter-host-version": FLOOR})
         self.assertFalse(is_error, text)
         self.assertEqual(json.loads(text)["minimum_biorouter_version"], FLOOR)
+
+
+def without_floor(fixture):
+    data = adapter_data(fixture)
+    data.pop("minimum_biorouter_version", None)
+    return data
+
+
+# What a host may state in _meta: nothing at all, other keys, an older or a
+# released version, or something that is not a version.
+NO_HOST_VERSION = (None, {}, {"other": FLOOR}, {"biorouter-version": FLOOR})
+ANY_HOST_VERSION = NO_HOST_VERSION + tuple(
+    {"biorouter-host-version": v} for v in ("1.94.9", "0.0.1", FLOOR, "latest", "", 195)
+)
+
+
+class NoFloor(unittest.TestCase):
+    """Kit 1.2.1: a spec with no minimum_biorouter_version runs on any Biorouter."""
+
+    def test_an_adapter_or_sunset_with_no_floor_loads(self):
+        for fixture in ("single-adapter.json", "sample-adapter.json", "sunset-adapter.json"):
+            with self.subTest(fixture):
+                spec = spec_module.load_adapter_spec(without_floor(fixture))
+                self.assertIsNone(spec.minimum_biorouter_version)
+
+    def test_its_tools_run_whatever_the_host_states(self):
+        _, server = build(data=without_floor("single-adapter.json"))
+        for meta in ANY_HOST_VERSION:
+            with self.subTest(meta=meta):
+                is_error, text = call(server, "single_status", meta)
+                self.assertFalse(is_error, (meta, text))
+                self.assertNotIn("Update Biorouter", text)
+                payload = json.loads(text)
+                self.assertEqual(payload["extension"], "singleagent")
+                self.assertNotIn("minimum_biorouter_version", payload)
+
+    def test_every_tool_of_an_adapter_with_no_floor_runs(self):
+        spec, server = build(data=without_floor("sample-adapter.json"))
+
+        def sample_lookup() -> str:
+            return "ran"
+
+        tools.typed_tool(server, spec, sample_lookup, name="sample_lookup", description="A typed read.")
+        for meta in NO_HOST_VERSION:
+            with self.subTest(meta=meta):
+                is_error, text = call(server, "sample_status", meta)
+                self.assertFalse(is_error, (meta, text))
+                is_error, text = call(server, "sample_lookup", meta)
+                self.assertFalse(is_error, (meta, text))
+                self.assertIn("ran", text)
+
+    def test_a_sunset_with_no_floor_runs_and_keeps_its_notice(self):
+        _, server = build(data=without_floor("sunset-adapter.json"))
+        is_error, text = call(server, "oldsearch_status")
+        self.assertFalse(is_error, text)
+        self.assertIn("notice", json.loads(text))
+
+    def test_the_status_report_still_names_the_tool_variant(self):
+        _, server = build(data=without_floor("single-adapter.json"))
+        is_error, text = call(server, "single_status")
+        self.assertFalse(is_error, text)
+        self.assertEqual(json.loads(text)["tool_variant"], "generic")
+
+    def test_a_declared_floor_still_refuses_a_missing_or_older_version(self):
+        # The same adapter, once with its floor and once without.
+        _, gated = build()
+        _, open_ = build(data=without_floor("single-adapter.json"))
+        for meta in (None, {}, {"biorouter-host-version": "1.94.9"}):
+            with self.subTest(meta=meta):
+                is_error, text = call(gated, "single_status", meta)
+                self.assertTrue(is_error, (meta, text))
+                self.assertIn(REFUSAL, text)
+                is_error, text = call(open_, "single_status", meta)
+                self.assertFalse(is_error, (meta, text))
+
+    def test_a_tombstone_is_not_gated_with_a_floor_or_without(self):
+        with_floor = adapter_data("tombstone-adapter.json")
+        with_floor["minimum_biorouter_version"] = FLOOR
+        for data in (without_floor("tombstone-adapter.json"), with_floor):
+            _, server = build(data=data)
+            for meta in (None, {"biorouter-host-version": "1.94.9"}):
+                with self.subTest(floor=data.get("minimum_biorouter_version"), meta=meta):
+                    is_error, text = call(server, "retired_status", meta)
+                    self.assertFalse(is_error, text)
+                    self.assertIn("was retired", text)
 
 
 class ManifestFloor(unittest.TestCase):
@@ -147,6 +232,36 @@ class ManifestFloor(unittest.TestCase):
     def test_a_manifest_floor_that_differs_is_refused(self):
         source = load_source("sample-adapter.json")
         source["manifest"]["minimum_biorouter_version"] = "1.94.0"
+        with self.assertRaises(SystemExit) as caught:
+            new_adapter.plan(source)
+        self.assertIn("minimum_biorouter_version", str(caught.exception))
+
+    def test_a_source_with_no_floor_generates_and_builds_with_none(self):
+        from test_templates import fake_lock, load_script
+
+        tmp = Path(tempfile.mkdtemp(prefix="brxt-nofloor-"))
+        try:
+            source = load_source("sample-adapter.json")
+            source["adapter"].pop("minimum_biorouter_version")
+            _, files = new_adapter.plan(source)
+            manifest = json.loads(files["manifest.json"])
+            self.assertNotIn("minimum_biorouter_version", manifest)
+            root = tmp / "sampleagent"
+            new_adapter.write(root, files, force=False)
+            fake_lock(root, "sampleagent", "0.2.0")
+            load_script(root, "build_brxt").check(root)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+            import sys
+
+            for name in [m for m in sys.modules if m.split(".")[0] == "sampleagent"]:
+                del sys.modules[name]
+
+    def test_a_manifest_floor_without_an_adapter_floor_is_refused(self):
+        # The app would refuse to install below a floor the adapter does not keep.
+        source = load_source("sample-adapter.json")
+        source["adapter"].pop("minimum_biorouter_version")
+        source["manifest"]["minimum_biorouter_version"] = FLOOR
         with self.assertRaises(SystemExit) as caught:
             new_adapter.plan(source)
         self.assertIn("minimum_biorouter_version", str(caught.exception))
