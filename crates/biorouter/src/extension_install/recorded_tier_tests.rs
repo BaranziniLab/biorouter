@@ -3,6 +3,8 @@
 //!
 //! Every id here is invented and carries a fresh suffix, because these runs
 //! write into the lib test binary's one sandbox, which other tests share.
+//! A fresh id keeps the entries apart, but not the writes: every test here
+//! holds `shared_configuration` for its whole run (see there why).
 //! The registry is handed to the transaction through a fake fetcher; the
 //! download host in each row is only what the registry parser requires.
 
@@ -27,6 +29,27 @@ const INSTITUTION_C: &str = "example-institution-c";
 
 /// Every institution an invented registry declares.
 const REGISTRY_INSTITUTIONS: &[&str] = &[INSTITUTION, INSTITUTION_A, INSTITUTION_B, INSTITUTION_C];
+
+/// Hold the lib test binary's one shared configuration for a whole test.
+///
+/// Every test here installs into, and cleans up from, the one configuration
+/// file `Config::global()` holds for this binary, and the extension
+/// configuration is one value that each write reads, changes and saves back.
+/// The writer refuses a save whose read has gone stale ("The extension
+/// configuration changed before it could be saved"), as it does on main, so
+/// a concurrent writer is reported rather than silently overwritten. Run in
+/// parallel, one test's install or cleanup lands between another's read and
+/// its save, and that other install fails. A fresh id per test does not help,
+/// because the ids share the one value.
+///
+/// So each test takes turns through the sandbox pin, which is one lock for
+/// the whole process: the binary's other tests that write the shared extension
+/// configuration (the extension manager's deletion fixtures, the subagent
+/// preset probes) hold it as well, and it keeps `extensions_root()` on the
+/// sandbox for the whole run.
+fn shared_configuration() -> env_lock::EnvGuard<'static> {
+    crate::test_sandbox::pin_sandbox_path_root()
+}
 
 fn invented(prefix: &str) -> String {
     format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
@@ -175,6 +198,7 @@ fn forget(id: &str, receipt: Option<&ExtensionProvenance>) {
 
 #[tokio::test]
 async fn an_install_from_an_uncompiled_private_row_is_private() {
+    let _shared = shared_configuration();
     let scratch = tempfile::tempdir().unwrap();
     let cache = scratch.path().join("registry-last-good.json");
 
@@ -225,6 +249,7 @@ async fn an_install_from_an_uncompiled_private_row_is_private() {
 /// which is not the absent list that means no constraint.
 #[tokio::test]
 async fn a_private_row_that_permits_no_institution_installs_and_permits_none() {
+    let _shared = shared_configuration();
     let scratch = tempfile::tempdir().unwrap();
     let cache = scratch.path().join("registry-last-good.json");
     let id = invented("example-private");
@@ -257,6 +282,7 @@ async fn a_private_row_that_permits_no_institution_installs_and_permits_none() {
 /// resolves the row itself before it builds the transaction.
 #[tokio::test]
 async fn an_install_whose_row_no_copy_lists_installs_and_records_no_tier() {
+    let _shared = shared_configuration();
     let scratch = tempfile::tempdir().unwrap();
     let other = invented("example-public");
     // A live copy that lists another row; then, offline, the last good copy
@@ -313,6 +339,7 @@ async fn an_install_whose_row_no_copy_lists_installs_and_records_no_tier() {
 /// the loader's own words.
 #[tokio::test]
 async fn an_install_whose_registry_cannot_be_loaded_installs_and_says_why() {
+    let _shared = shared_configuration();
     let scratch = tempfile::tempdir().unwrap();
     let cache = scratch.path().join("registry-last-good.json");
     let id = invented("example-public");
@@ -337,6 +364,7 @@ async fn an_install_whose_registry_cannot_be_loaded_installs_and_says_why() {
 
 #[tokio::test]
 async fn a_private_install_fails_when_its_receipt_cannot_be_written() {
+    let _shared = shared_configuration();
     let scratch = tempfile::tempdir().unwrap();
     let cache = scratch.path().join("registry-last-good.json");
     let id = invented("example-private");
@@ -357,6 +385,7 @@ async fn a_private_install_fails_when_its_receipt_cannot_be_written() {
 /// had the entry been written first, the rollback would have removed it.
 #[tokio::test]
 async fn the_receipt_is_written_before_the_configuration_entry() {
+    let _shared = shared_configuration();
     let scratch = tempfile::tempdir().unwrap();
     let cache = scratch.path().join("registry-last-good.json");
     let id = invented("example-private");
@@ -392,6 +421,7 @@ async fn the_receipt_is_written_before_the_configuration_entry() {
 /// row narrows its institutions to those both rows name.
 #[tokio::test]
 async fn a_reinstall_from_another_row_keeps_the_recorded_private_tier() {
+    let _shared = shared_configuration();
     const AB: &[&str] = &[INSTITUTION_A, INSTITUTION_B];
     const BC: &[&str] = &[INSTITUTION_B, INSTITUTION_C];
     let scratch = tempfile::tempdir().unwrap();
