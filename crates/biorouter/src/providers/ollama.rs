@@ -4783,6 +4783,59 @@ mod tests {
         assert_eq!(sent[3]["tool_call_id"], "call_9");
     }
 
+    /// A result stored while the chat was bound to a provider that declares
+    /// nothing keeps its template-token spellings, and a chat that switches to
+    /// this engine sends it again. This engine declares that its server reads
+    /// them out of text, so the request it builds carries them respelled, on
+    /// the native route and on the `/v1` fallback alike.
+    #[tokio::test]
+    async fn a_result_stored_under_a_hosted_model_is_respelled_in_the_request() {
+        use crate::providers::template_tokens_tests::{
+            assert_respelled_in, conversation_stored_under_a_hosted_model,
+        };
+        let messages = conversation_stored_under_a_hosted_model();
+
+        let server = MockServer::start().await;
+        mount_show(&server, show_body(&["completion", "tools"], json!([]))).await;
+        mount_chat(
+            &server,
+            &format!(
+                "{}\n{}\n",
+                r#"{"model":"m","message":{"role":"assistant","content":"Two mails."},"done":false}"#,
+                DONE
+            ),
+        )
+        .await;
+        let provider = provider_at(&server, &unique("example-model"));
+        assert!(provider.reads_chat_template_tokens_from_text());
+        provider
+            .stream("system", &messages, &[])
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap();
+        let native = chat_requests(&server).await;
+        assert_eq!(native.len(), 1);
+        assert_respelled_in(&native[0]);
+
+        let server = MockServer::start().await;
+        mount_show(&server, show_body(&["completion", "tools"], json!([]))).await;
+        mount_v1_only_chat(&server).await;
+        let provider = provider_at(&server, &unique("example-model"));
+        provider.complete("system", &messages, &[]).await.unwrap();
+        let v1: Vec<Value> = server
+            .received_requests()
+            .await
+            .expect("wiremock should return received requests")
+            .iter()
+            .filter(|request| request.url.path() == "/v1/chat/completions")
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+        assert_eq!(v1.len(), 1);
+        assert_respelled_in(&v1[0]);
+    }
+
     /// `biorouter configure` probes a model with a 50-token budget
     /// (`provider_test.rs`). Ollama thinks when `think` is omitted (qwen3.8 at
     /// medium), so the probe used to return reasoning only and fail the
