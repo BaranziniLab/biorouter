@@ -6240,6 +6240,39 @@ mod op_p0_03_account_tests {
             "{finding:?}"
         );
     }
+
+    /// The same refusal when the home folder holds backslashes, as every Windows home folder
+    /// does (`C:\Users\…`). A backslash a parameter expansion produces is a plain character to
+    /// the shell, so the program still receives `<HOME>/.aws/credentials`, and the refusal
+    /// names that file, not a tail of it resolved against the working folder. On a Unix host a
+    /// backslash is an ordinary character of a folder name, so the home folder is built with
+    /// one here; on Windows the test above covers it.
+    #[cfg(unix)]
+    #[test]
+    fn op_p0_03_a_split_word_refusal_names_the_field_when_home_holds_backslashes() {
+        let fake = FakeHome::new();
+        let root = fake.project.parent().expect("the project has a parent");
+        let home = root.join(r"C:\Users\tester\home");
+        std::fs::create_dir_all(home.join(".aws")).unwrap();
+        std::fs::write(home.join(".aws/credentials"), fake_aws_credentials()).unwrap();
+        let g = fake.guard();
+        let env = ShellEnv::with_vars([
+            ("HOME", home.to_string_lossy().into_owned()),
+            ("USER", "tester".to_string()),
+        ]);
+        let finding = resolve::Resolver::new(&g, &env)
+            .scan_command(
+                "A=\"$HOME/.aws/credentials /dev/null\"; cat $A",
+                &[resolve::Base::Dir(fake.project.clone())],
+            )
+            .expect_err("a split word was not refused");
+        assert_eq!(finding.reason, resolve::Reason::Pattern, "{finding:?}");
+        assert_eq!(
+            finding.path,
+            Some(home.join(".aws/credentials")),
+            "{finding:?}"
+        );
+    }
 }
 
 /// Brief 1 (OP-P0-03): a tool's credential stores are data. The compiled floor is `main`'s
