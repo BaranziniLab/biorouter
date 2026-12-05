@@ -10,13 +10,17 @@
 //!    this chat incarnation and to the install it was: the operation, the
 //!    destination profile, the whole registry entry (id, version, origin,
 //!    archive name) and the local installation it would replace.
-//! 3. The next attempt at the same install shows the pinned digest and every
-//!    bound field on its card, and the transaction refuses any other bytes. That
-//!    card, and only that one, offers "Allow for this session". A person's
-//!    proven answer there allows later retries of exactly that binding.
-//! 4. A retry under the grant shows no card and still installs only the pinned
-//!    bytes, but only inside the one dispatch the agent's tool loop let past
-//!    its ordinary card. The loop's skip (`Agent::reuse_install_retry_approval`)
+//! 3. The next attempt at the same install shows every bound field on its
+//!    card, with the pinned digest as what the last attempt read. That card,
+//!    and only that one, offers "Allow for this session", for those bytes
+//!    only. A person's proven answer there allows later retries of exactly
+//!    that binding. The attempt itself installs as any install does once a
+//!    person answered: other bytes end the pin and the grant.
+//! 4. A retry under the grant shows no card for the pinned bytes, but only
+//!    inside the one dispatch the agent's tool loop let past its ordinary
+//!    card. Other bytes end the pin and the grant, and that attempt asks on
+//!    the ordinary install card before anything is locked or written, as
+//!    every install does. The loop's skip (`Agent::reuse_install_retry_approval`)
 //!    is the one place that checks a managed ask, an always-confirm rule, a
 //!    security finding, a delegated or subagent chat and the tool's grade, and
 //!    the one place that admits a call ([`InstallRetryApprovals::admit`]).
@@ -38,12 +42,15 @@
 //!    the pinned card. `POST /agent/call_tool` runs a tool with no person to
 //!    ask, where a chat holds no grant at all.
 //!
-//! The grant ends with success, a cancelled credential card or a changed
-//! archive, and with Stop, the chat's deletion or a restart: it is held in
-//! memory only and never written to the permission store. A changed entry,
-//! destination or local installation is another binding, which asks afresh.
-//! It never lifts a deny, a privacy gate or the attach's own gate, and it
-//! lifts the extension's card only behind the loop's guards above.
+//! Nothing here refuses an install main makes. The grant ends with success, a
+//! cancelled credential card or a changed archive, and with Stop, the chat's
+//! deletion or a restart: it is held in memory only and never written to the
+//! permission store. A registry entry that changed after the card is refused
+//! as on every install. A destination or local installation that changed
+//! after the card ends the pin, and the attempt goes on as any install does,
+//! on the ordinary card first when it showed none. It never lifts a deny, a
+//! privacy gate or the attach's own gate, and it lifts the extension's card
+//! only behind the loop's guards above.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -222,7 +229,8 @@ impl InstallRetryScope {
             "version": self.descriptor.version,
             "origin": self.descriptor.download_url.as_str(),
             "archive": self.descriptor.filename,
-            "archiveSha256": sha256,
+            "lastAttemptArchiveSha256": sha256,
+            "allowForThisSessionCovers": "retries that read this same archive",
             "installedNow": self.installation.summary(),
         });
         fields.as_object().cloned().unwrap_or_default()
@@ -238,11 +246,13 @@ impl InstallRetryScope {
 pub(super) enum InstallApproval {
     /// No archive is pinned for this install in this chat: the ordinary card.
     Fresh,
-    /// An earlier attempt pinned this archive. The card shows it and may offer
-    /// the grant, and only these bytes may be installed.
+    /// An earlier attempt pinned this archive. The card shows it as what that
+    /// attempt read and may offer the grant. If the attempt reads other bytes,
+    /// the pin ends and the person's answer installs them as any install does.
     Pinned { sha256: String },
-    /// The person allowed retries of this exact archive in this chat: no card,
-    /// and only these bytes may be installed.
+    /// The person allowed retries of this exact archive in this chat: no card.
+    /// If the attempt reads other bytes, the pin and the grant end and the
+    /// attempt asks on the ordinary card before it installs them.
     Granted { sha256: String },
 }
 
@@ -580,6 +590,19 @@ impl InstallRetryApprovals {
         Some(ConfirmationOutcome::Delivered)
     }
 
+    /// End the pin and the grant `ticket` was planned under: the archive its
+    /// attempt read is not the pinned one, or what the pin was bound to moved.
+    /// A revocation since the ticket was taken has ended them already, and a
+    /// pin made after it is left alone.
+    pub(super) fn end(&self, ticket: &InstallTicket) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        if state.revocations(&ticket.session.id) == ticket.revocations {
+            state.forget(&ticket.session, &ticket.scope);
+        }
+    }
+
     /// Record what an attempt learned. A revocation since the ticket was taken,
     /// or a cancelled turn, leaves everything as the revocation left it.
     pub(super) fn settle(&self, ticket: &InstallTicket, report: &InstallReport, cancelled: bool) {
@@ -860,12 +883,13 @@ mod tests {
             "version",
             "origin",
             "archive",
-            "archiveSha256",
+            "lastAttemptArchiveSha256",
+            "allowForThisSessionCovers",
             "installedNow",
         ] {
             assert!(fields.contains_key(field), "{field}");
         }
-        assert_eq!(fields["archiveSha256"], FIRST);
+        assert_eq!(fields["lastAttemptArchiveSha256"], FIRST);
         assert_eq!(fields["installedNow"], "nothing");
         // A pin is not a grant: the ordinary card still shows.
         assert!(!approvals.has_grant_for_call(&session, &call(true)));

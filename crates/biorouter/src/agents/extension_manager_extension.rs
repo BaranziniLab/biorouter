@@ -552,8 +552,10 @@ fn marketplace_approval_request(
 }
 
 /// The card for a retry pinned to an archive an earlier attempt in this chat
-/// read: the registry entry, plus every field a retry grant would bind and the
-/// archive's SHA-256 in its preview.
+/// read: the registry entry, plus every field a retry grant would bind and,
+/// as what that attempt read, the archive's SHA-256 in its preview. Its
+/// "Allow for this session" covers those bytes only. A person's answer here
+/// lets this attempt install as any install does: other bytes end the pin.
 ///
 /// No prompt, deliberately. A desktop card reads any prompt as a security
 /// finding and then withholds a chat-scoped approval, which is right for every
@@ -584,37 +586,119 @@ fn pinned_install_approval_request(
     request
 }
 
-/// Why a pinned retry stopped before installing: what it was pinned to moved.
-const PINNED_INSTALL_CHANGED: &str = "The registry entry or the installed extension changed after this pinned retry was approved. Nothing was installed or changed. A new attempt asks again.";
-
 /// One install attempt's hold on its chat's pinned archives and retry grants.
 struct InstallRetry {
     manager: Arc<crate::agents::extension_manager::ExtensionManager>,
     ticket: super::install_retry_approval::InstallTicket,
     call: super::install_retry_approval::InstallRetryCall,
+    /// Whether a person answered a card in this attempt. `false` only for a
+    /// retry the tool loop admitted under the grant, which shows none.
+    asked: bool,
+}
+
+/// How an attempt holds the archive it downloads, once its card is answered
+/// or skipped ([`InstallRetry::hold`]).
+enum ArchiveHold {
+    /// No pin: the attempt installs as any install does. Also a pin that
+    /// ended in an attempt whose card a person answered.
+    Free,
+    /// The pin stands: the archive an earlier attempt read, and what the
+    /// transaction asks when it reads other bytes.
+    Pinned(String, crate::extension_install::transaction::OtherArchive),
+    /// The pin ended in an attempt that showed no card: main's ordinary
+    /// install card asks first.
+    AskFirst,
+}
+
+/// Main's install card for one call: what an attempt that showed no card
+/// asks when its pin ends.
+#[derive(Clone)]
+struct OrdinaryInstallCard {
+    /// The registry id the call asked for, which the entry is resolved from.
+    registry_id: String,
+    descriptor: crate::marketplace::MarketplaceExtensionDescriptor,
+    session_id: String,
+    caller: crate::privacy::ProviderTier,
+    cancel: CancellationToken,
+}
+
+impl OrdinaryInstallCard {
+    /// The card every install asks on, then the check every install makes
+    /// after it: the registry entry did not move while the card waited.
+    async fn ask(&self) -> Result<(), ExtensionManagerToolError> {
+        await_extension_change_approval(
+            crate::pending_user_action::PendingUserActions::global(),
+            &self.session_id,
+            marketplace_approval_request(MarketplaceMutation::Install, &self.descriptor, None),
+            MARKETPLACE_APPROVAL_TTL,
+            Some(&self.cancel),
+        )
+        .await?;
+        let current = trusted_marketplace_extension(&self.registry_id, self.caller).await?;
+        ensure_descriptor_unchanged(&self.descriptor, &current)
+    }
 }
 
 impl InstallRetry {
-    /// The archive this attempt is held to. A pinned attempt is bound to the
-    /// install it was pinned for, so the entry, the destination and what is
-    /// installed now are checked again here.
-    fn pinned_archive(
-        retry: Option<&Self>,
-        current: &crate::marketplace::MarketplaceExtensionDescriptor,
-    ) -> Result<Option<String>, ExtensionManagerToolError> {
-        let Some((retry, sha256)) =
-            retry.and_then(|retry| Some((retry, retry.ticket.pinned()?.to_owned())))
-        else {
-            return Ok(None);
+    /// How this attempt holds the archive it downloads. `card` names the
+    /// current registry entry, which every install has already checked
+    /// against the approved one (`ensure_descriptor_unchanged`).
+    ///
+    /// A pin is bound to the install it was made for. When the destination
+    /// or what is installed now moved since the attempt's plan, the pin and
+    /// its grant end here and the attempt goes on as any install does: on
+    /// main's ordinary card first when it showed none.
+    fn hold(retry: &mut Option<Self>, card: &OrdinaryInstallCard) -> ArchiveHold {
+        let Some(this) = retry.as_ref() else {
+            return ArchiveHold::Free;
         };
-        let scope =
-            super::install_retry_approval::InstallRetryScope::now(current, retry.call.clone());
-        if scope != *retry.ticket.scope() {
-            return Err(ExtensionManagerToolError::OperationFailed {
-                message: PINNED_INSTALL_CHANGED.to_owned(),
-            });
+        let Some(sha256) = this.ticket.pinned().map(str::to_owned) else {
+            return ArchiveHold::Free;
+        };
+        let scope = super::install_retry_approval::InstallRetryScope::now(
+            &card.descriptor,
+            this.call.clone(),
+        );
+        if scope == *this.ticket.scope() {
+            return ArchiveHold::Pinned(sha256, this.on_other_archive(card));
         }
-        Ok(Some(sha256))
+        this.manager.install_retry_approvals().end(&this.ticket);
+        let asked = this.asked;
+        *retry = None;
+        if asked {
+            ArchiveHold::Free
+        } else {
+            ArchiveHold::AskFirst
+        }
+    }
+
+    /// What the transaction asks when it reads other bytes than the pinned
+    /// ones: the pin and its grant end, and the install goes on as any
+    /// install does. An attempt that showed no card asks on main's ordinary
+    /// install card first, before anything is locked or written.
+    fn on_other_archive(
+        &self,
+        card: &OrdinaryInstallCard,
+    ) -> crate::extension_install::transaction::OtherArchive {
+        let manager = Arc::clone(&self.manager);
+        let ticket = self.ticket.clone();
+        let card = (!self.asked).then(|| card.clone());
+        Box::new(
+            move |_read: String| -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+                Box::pin(async move {
+                    manager.install_retry_approvals().end(&ticket);
+                    let Some(card) = card else {
+                        return Ok(());
+                    };
+                    card.ask().await.map_err(|error| match error {
+                        ExtensionManagerToolError::OperationFailed { message } => {
+                            anyhow::anyhow!(message)
+                        }
+                        other => anyhow::anyhow!(other.to_string()),
+                    })
+                })
+            },
+        )
     }
 
     /// Record what the attempt learned: pin a failed attempt's archive, or end
@@ -747,7 +831,7 @@ async fn trusted_marketplace_extension(
 fn marketplace_install_transaction(
     descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
     enable: bool,
-    pinned_archive: Option<String>,
+    pinned_archive: Option<(String, crate::extension_install::transaction::OtherArchive)>,
 ) -> crate::extension_install::ExtensionInstallTransaction {
     use crate::extension_install::{ExtensionInstallTransaction, InstallSource};
     let mut transaction = ExtensionInstallTransaction::new(InstallSource::Marketplace {
@@ -761,9 +845,9 @@ fn marketplace_install_transaction(
     if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
         transaction = transaction.read_catalog_for_test(catalog);
     }
-    // A retry pinned to an archive installs only those bytes.
-    if let Some(sha256) = pinned_archive {
-        transaction = transaction.expect_archive_sha256(sha256);
+    // A retry pinned to an archive asks before installing other bytes.
+    if let Some((sha256, ask)) = pinned_archive {
+        transaction = transaction.on_other_archive(sha256, ask);
     }
     if descriptor.advertises_name {
         transaction.expect_extension(descriptor.extension_name.clone())
@@ -2858,8 +2942,9 @@ impl ExtensionManagerClient {
     /// where a person can be asked, holds such a pin. A standing grant skips
     /// the card only when `admitted`: this attempt runs inside the dispatch the
     /// agent's tool loop admitted when it skipped its own ordinary card for
-    /// this call, behind the guards that live there. Any other granted call
-    /// asks on the pinned card, held to the same bytes.
+    /// this call, behind the guards that live there, and it asks on the
+    /// ordinary card before installing other bytes than the pinned ones. Any
+    /// other granted call asks on the pinned card.
     async fn approve_install(
         &self,
         approved: &crate::marketplace::MarketplaceExtensionDescriptor,
@@ -2883,10 +2968,13 @@ impl ExtensionManagerClient {
                         manager,
                         ticket,
                         call,
+                        asked: true,
                     },
                 )
             });
         let actions = crate::pending_user_action::PendingUserActions::global();
+        // Whether a person answers a card in this attempt.
+        let mut asked = true;
         match &retry {
             // The person allowed retries of this exact install in this chat,
             // and the tool loop admitted this call behind its guards.
@@ -2895,9 +2983,9 @@ impl ExtensionManagerClient {
                     message: "The extension change was cancelled; nothing was changed".to_owned(),
                 });
             }
-            Some((InstallApproval::Granted { .. }, _)) if admitted => {}
+            Some((InstallApproval::Granted { .. }, _)) if admitted => asked = false,
             // A pinned retry, or a granted one the loop did not admit: the
-            // pinned card, and only the pinned bytes.
+            // pinned card.
             Some((
                 InstallApproval::Pinned { sha256 } | InstallApproval::Granted { sha256 },
                 retry,
@@ -2929,7 +3017,10 @@ impl ExtensionManagerClient {
                 .await?;
             }
         }
-        Ok(retry.map(|(_, retry)| retry))
+        Ok(retry.map(|(_, mut retry)| {
+            retry.asked = asked;
+            retry
+        }))
     }
 
     /// Install a marketplace extension, asking the *user* for any credentials.
@@ -2971,7 +3062,7 @@ impl ExtensionManagerClient {
         // Public model capability never authorizes a private marketplace entry.
         let approved = trusted_marketplace_extension(&params.registry_id, cap.tier()).await?;
 
-        let retry = self
+        let mut retry = self
             .approve_install(&approved, &params, &session_id, admitted, &cancel)
             .await?;
 
@@ -2979,7 +3070,21 @@ impl ExtensionManagerClient {
         // A registry update between the card and the click gets a new card.
         let current = trusted_marketplace_extension(&params.registry_id, cap.tier()).await?;
         ensure_descriptor_unchanged(&approved, &current)?;
-        let pinned = InstallRetry::pinned_archive(retry.as_ref(), &current)?;
+        let ordinary_card = OrdinaryInstallCard {
+            registry_id: params.registry_id.clone(),
+            descriptor: current.clone(),
+            session_id: session_id.clone(),
+            caller: cap.tier(),
+            cancel: cancel.clone(),
+        };
+        let pinned = match InstallRetry::hold(&mut retry, &ordinary_card) {
+            ArchiveHold::Free => None,
+            ArchiveHold::Pinned(sha256, ask) => Some((sha256, ask)),
+            ArchiveHold::AskFirst => {
+                ordinary_card.ask().await?;
+                None
+            }
+        };
 
         let attach_refusal = crate::privacy::refusal::extension_enable_refusal(
             cap,
@@ -7928,7 +8033,7 @@ mod proof_gated_roster_tests {
 }
 
 /// The #594 follow-up's security wiring inside the extension: `approve_install`,
-/// `InstallRetry::pinned_archive` and `InstallRetry::settle`, on a real agent
+/// `InstallRetry::hold` and `InstallRetry::settle`, on a real agent
 /// whose extension manager client is built the way the agent builds it (its
 /// context names the agent's own extension manager, which Stop, deletion and
 /// the agent's removal revoke).
@@ -7951,8 +8056,8 @@ mod install_retry_wiring_tests {
     use crate::conversation::message::{
         ActionRequired, ActionRequiredData, MessageContent, ToolRequest,
     };
+    use crate::extension_install::transaction::archive_sha256;
     use crate::extension_install::transaction::local_bundles::{self, LocalBundles, BUILD_FAILED};
-    use crate::extension_install::transaction::{archive_sha256, ARCHIVE_CHANGED_REFUSAL};
     use crate::extension_install::{InstallReport, InstallState};
     use crate::marketplace::{MarketplaceCatalog, MarketplaceExtensionDescriptor};
     use crate::pending_user_action::{
@@ -8193,6 +8298,7 @@ mod install_retry_wiring_tests {
             answer_card(daemon, session_id, answer)
         );
         let retry = approved.expect("an answered card lets the attempt proceed");
+        assert!(retry.as_ref().is_none_or(|retry| retry.asked));
         (card, retry)
     }
 
@@ -8217,7 +8323,36 @@ mod install_retry_wiring_tests {
         .expect("a person's own chat holds its retry");
         assert!(install_card(session_id).is_none());
         assert_eq!(retry.ticket.pinned(), Some(FIRST));
+        assert!(!retry.asked);
         retry
+    }
+
+    /// Main's ordinary install card for `entry` in `session_id`, as the
+    /// handler builds it once the entry is resolved again.
+    fn ordinary_card(
+        session_id: &str,
+        entry: &MarketplaceExtensionDescriptor,
+    ) -> OrdinaryInstallCard {
+        OrdinaryInstallCard {
+            registry_id: entry.registry_id.clone(),
+            descriptor: entry.clone(),
+            session_id: session_id.to_owned(),
+            caller: ProviderTier::Public,
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// The archive [`InstallRetry::hold`] pins the attempt to, or `None` when
+    /// it installs as any install does. The binding must stand.
+    fn held_archive(
+        retry: &mut Option<InstallRetry>,
+        card: &OrdinaryInstallCard,
+    ) -> Option<String> {
+        match InstallRetry::hold(retry, card) {
+            ArchiveHold::Free => None,
+            ArchiveHold::Pinned(sha256, _) => Some(sha256),
+            ArchiveHold::AskFirst => panic!("the binding moved"),
+        }
     }
 
     /// Bring `entry`'s install to a standing grant: a first attempt read FIRST
@@ -8236,7 +8371,7 @@ mod install_retry_wiring_tests {
     /// `approve_install`: the first attempt and any unrelated install get the
     /// ordinary card; a retry of a pinned archive gets a proof-backed card
     /// showing the digest and offering the grant; a granted retry gets none,
-    /// and is still held to the pinned bytes. The grant reaches no other
+    /// and is still pinned to that archive. The grant reaches no other
     /// operation, registry entry or chat, and never a stopped turn.
     #[tokio::test]
     async fn approve_install_offers_on_a_pinned_retry_and_skips_only_a_granted_one() {
@@ -8247,18 +8382,22 @@ mod install_retry_wiring_tests {
         let other_chat = new_chat(&sessions, dir.path(), SessionType::User).await;
         let entry = registry_entry("ask");
         let sibling = registry_entry("sibling");
+        let main_card = ordinary_card(&chat, &entry);
 
         // The first attempt: the ordinary card, and nothing pinned yet.
-        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        let (card, mut retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
         card.assert_ordinary();
-        let retry = retry.expect("a person's own chat holds its attempt");
-        assert_eq!(retry.ticket.pinned(), None);
         assert_eq!(
-            InstallRetry::pinned_archive(Some(&retry), &entry).unwrap(),
+            retry
+                .as_ref()
+                .expect("a person's own chat holds its attempt")
+                .ticket
+                .pinned(),
             None
         );
+        assert_eq!(held_archive(&mut retry, &main_card), None);
         // It read FIRST and failed: that archive is pinned to this install.
-        InstallRetry::settle(Some(&retry), &failed(FIRST), false);
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
 
         // An unrelated install still gets the ordinary card: the other
         // operation, and another registry entry.
@@ -8270,30 +8409,19 @@ mod install_retry_wiring_tests {
 
         // The retry: a proof-backed card with no prompt, showing the pinned
         // digest and offering retries for this chat.
-        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::ForThisSession).await;
+        let (card, mut retry) = ask(&daemon, &chat, &entry, true, Answer::ForThisSession).await;
         assert_eq!(card.pinned.as_deref(), Some(FIRST));
         assert!(card.offer.is_some());
         assert_eq!(card.prompt, None);
-        let retry = retry.expect("held");
-        assert_eq!(retry.ticket.pinned(), Some(FIRST));
-        assert_eq!(
-            InstallRetry::pinned_archive(Some(&retry), &entry)
-                .unwrap()
-                .as_deref(),
-            Some(FIRST)
-        );
+        assert_eq!(retry.as_ref().expect("held").ticket.pinned(), Some(FIRST));
+        assert_eq!(held_archive(&mut retry, &main_card).as_deref(), Some(FIRST));
 
-        // Granted: no card, and still only the pinned bytes.
-        let retry = granted(&daemon, &chat, &entry).await;
-        assert_eq!(
-            InstallRetry::pinned_archive(Some(&retry), &entry)
-                .unwrap()
-                .as_deref(),
-            Some(FIRST)
-        );
+        // Granted: no card, and still pinned to that archive.
+        let mut retry = Some(granted(&daemon, &chat, &entry).await);
+        assert_eq!(held_archive(&mut retry, &main_card).as_deref(), Some(FIRST));
 
         // Granted, but not admitted by the tool loop: the pinned card again,
-        // and still only the pinned bytes. The grant stands.
+        // and still pinned to that archive. The grant stands.
         let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
         assert_eq!(card.pinned.as_deref(), Some(FIRST));
         assert_eq!(card.prompt, None);
@@ -8340,101 +8468,12 @@ mod install_retry_wiring_tests {
         }
     }
 
-    /// What the install runs after its card, apart from the download: the
-    /// pin, the transaction the extension builds for it, then the settle.
-    async fn attempt(
-        retry: Option<&InstallRetry>,
+    /// The provenance record of another install of `entry`, as one made while
+    /// a card waits would leave it. Removed again by [`forget_installation`].
+    fn record_installation(
         entry: &MarketplaceExtensionDescriptor,
-        archive: &Path,
-    ) -> InstallReport {
-        let pinned = InstallRetry::pinned_archive(retry, entry).expect("the binding stands");
-        let built = Arc::new(AtomicBool::new(false));
-        let saw_build = built.clone();
-        let report = marketplace_install_transaction(entry, true, pinned)
-            .read_catalog_for_test(registry_listing(&entry.registry_id))
-            .run_reviewed_file(archive.to_path_buf(), move |_, _| async move {
-                saw_build.store(true, Ordering::SeqCst);
-                Ok(())
-            })
-            .await;
-        InstallRetry::settle(retry, &report, false);
-        assert!(!built.load(Ordering::SeqCst), "an inert archive was built");
-        report
-    }
-
-    fn refused_as_changed(report: &InstallReport) -> bool {
-        matches!(&report.state, InstallState::Failed { reason } if reason == ARCHIVE_CHANGED_REFUSAL)
-    }
-
-    /// A pinned retry installs only the bytes the first approved attempt read:
-    /// other bytes are refused before anything is written, and the pin and the
-    /// grant end. A binding that moved between the card and the install stops
-    /// the attempt before the transaction.
-    #[tokio::test]
-    async fn a_pinned_retry_installs_only_its_bytes_and_fails_closed_on_a_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
-        let daemon = daemon(&sessions, dir.path());
-        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
-        let entry = registry_entry("bytes");
-        let approved = dir.path().join("approved.brxt");
-        std::fs::write(&approved, b"inert archive the person approved").unwrap();
-        let replaced = dir.path().join("replaced.brxt");
-        std::fs::write(&replaced, b"inert archive served in its place").unwrap();
-        let approved_sha = archive_sha256(&approved).unwrap();
-        let replaced_sha = archive_sha256(&replaced).unwrap();
+    ) -> crate::privacy::provenance::ExtensionProvenance {
         let package = crate::extension_install::brxt::extensions_root().join(&entry.extension_name);
-
-        // The first attempt reads the approved archive (not a bundle, so it
-        // fails) and pins it.
-        let (_, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
-        let report = attempt(retry.as_ref(), &entry, &approved).await;
-        assert_eq!(
-            report.archive_sha256.as_deref(),
-            Some(approved_sha.as_str())
-        );
-        assert!(!refused_as_changed(&report), "{report:?}");
-
-        // The retry card shows that digest. The person allows retries; the
-        // retry reads the same bytes and fails as before, which keeps both.
-        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::ForThisSession).await;
-        assert_eq!(card.pinned.as_deref(), Some(approved_sha.as_str()));
-        let report = attempt(retry.as_ref(), &entry, &approved).await;
-        assert!(!refused_as_changed(&report), "{report:?}");
-        let cancel = CancellationToken::new();
-        let retry = tokio::time::timeout(
-            Duration::from_secs(10),
-            daemon
-                .client
-                .approve_install(&entry, &params(&entry, true), &chat, true, &cancel),
-        )
-        .await
-        .expect("a granted retry shows no card")
-        .expect("a granted retry proceeds");
-        assert!(install_card(&chat).is_none());
-
-        // Under the grant, other bytes are refused before anything is written.
-        let report = attempt(retry.as_ref(), &entry, &replaced).await;
-        assert!(refused_as_changed(&report), "{report:?}");
-        assert_eq!(
-            report.archive_sha256.as_deref(),
-            Some(replaced_sha.as_str())
-        );
-        assert!(!package.exists());
-
-        // The changed archive ended the pin and the grant: the next attempt
-        // asks afresh on the ordinary card.
-        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
-        card.assert_ordinary();
-        let report = attempt(retry.as_ref(), &entry, &approved).await;
-        assert!(!refused_as_changed(&report), "{report:?}");
-
-        // Pinned again. Between the card and the install, another install of
-        // this extension was recorded, or the registry entry moved: the binding
-        // the person saw is gone, so the attempt stops before the transaction.
-        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
-        assert_eq!(card.pinned.as_deref(), Some(approved_sha.as_str()));
-        let retry = retry.expect("held");
         let record = crate::privacy::provenance::ExtensionProvenance {
             install_id: Some(uuid::Uuid::new_v4().to_string()),
             registry_id: entry.registry_id.clone(),
@@ -8445,32 +8484,82 @@ mod install_retry_wiring_tests {
             ..Default::default()
         };
         crate::privacy::provenance::record(&entry.extension_name, record.clone()).unwrap();
-        let moved = InstallRetry::pinned_archive(Some(&retry), &entry);
+        record
+    }
+
+    fn forget_installation(
+        entry: &MarketplaceExtensionDescriptor,
+        record: &crate::privacy::provenance::ExtensionProvenance,
+    ) {
         assert!(
             crate::privacy::provenance::remove_extension_provenance_if_matches(
                 &crate::config::extensions::name_to_key(&entry.extension_name),
-                &record,
+                record,
             )
             .unwrap()
         );
-        let Err(ExtensionManagerToolError::OperationFailed { message }) = moved else {
-            panic!("a pinned retry ran on a changed installation: {moved:?}")
-        };
-        assert_eq!(message, PINNED_INSTALL_CHANGED);
+    }
+
+    /// A pin is bound to the install it was made for. When the installation
+    /// moved after the card, the pin and its grant end and the attempt goes
+    /// on as any install does: on its own answered card, or on main's
+    /// ordinary card first when it showed none. Nothing is refused for it. A
+    /// changed registry entry is refused, as it is for every install.
+    #[tokio::test]
+    async fn a_moved_installation_ends_the_pin_and_the_attempt_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let entry = registry_entry("moved");
+        let main_card = ordinary_card(&chat, &entry);
+
+        // A first attempt read FIRST and failed: the archive is pinned.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        card.assert_ordinary();
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+
+        // A person answered the pinned card, and then another install of this
+        // extension was recorded: the attempt goes on with no pin.
+        let (card, mut retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        assert_eq!(card.pinned.as_deref(), Some(FIRST));
+        let record = record_installation(&entry);
+        let hold = InstallRetry::hold(&mut retry, &main_card);
+        forget_installation(&entry, &record);
+        assert!(matches!(hold, ArchiveHold::Free));
+        assert!(retry.is_none(), "a moved binding kept its pin");
+
+        // The pin ended: the next attempt asks afresh on the ordinary card,
+        // and a pin and a grant are made again.
+        grant(&daemon, &chat, &entry).await;
+
+        // A granted retry showed no card, and the installation moved: the pin
+        // and the grant end, and the attempt asks on the ordinary card first.
+        let mut retry = Some(granted(&daemon, &chat, &entry).await);
+        let record = record_installation(&entry);
+        let hold = InstallRetry::hold(&mut retry, &main_card);
+        forget_installation(&entry, &record);
+        assert!(matches!(hold, ArchiveHold::AskFirst));
+        assert!(retry.is_none(), "a moved binding kept its pin");
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        card.assert_ordinary();
+
+        // Pinned again, on an unchanged binding: the pin stands.
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+        let (card, mut retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        assert_eq!(card.pinned.as_deref(), Some(FIRST));
+        assert_eq!(held_archive(&mut retry, &main_card).as_deref(), Some(FIRST));
+
+        // A registry entry that moved after the card is refused before any
+        // of this, by the check every install makes.
         let mut newer = entry.clone();
         newer.version = "v1.0.1".into();
         let Err(ExtensionManagerToolError::OperationFailed { message }) =
-            InstallRetry::pinned_archive(Some(&retry), &newer)
+            ensure_descriptor_unchanged(&entry, &newer)
         else {
-            panic!("a pinned retry ran on a changed registry entry")
+            panic!("an install ran on a changed registry entry")
         };
-        assert_eq!(message, PINNED_INSTALL_CHANGED);
-        assert_eq!(
-            InstallRetry::pinned_archive(Some(&retry), &entry)
-                .unwrap()
-                .as_deref(),
-            Some(approved_sha.as_str())
-        );
+        assert!(message.contains("changed after approval"), "{message}");
     }
 
     /// The grant ends with success, with Stop (`/agent/cancel` and
@@ -9157,7 +9246,7 @@ mod install_retry_wiring_tests {
     /// guards (a managed ask, an always-confirm rule, a security finding, a
     /// delegated chat, the tool's grade) never ran there, so a standing grant
     /// does not lift the extension's own card. The retry asks on the pinned
-    /// card and installs only the pinned bytes. Success ends the grant.
+    /// card, then installs what it reads. Success ends the grant.
     #[tokio::test]
     async fn a_granted_retry_off_the_tool_loop_asks_on_the_pinned_card() {
         let _root = crate::test_sandbox::pin_sandbox_path_root();
@@ -9197,8 +9286,7 @@ mod install_retry_wiring_tests {
     /// Through the real handler: the tool loop's admission rides the one
     /// dispatch it was made for. While it is held by nothing (its dispatch
     /// never reached the handler), the same install from another door, on the
-    /// same live turn, skips no card: it asks on the pinned card and is held
-    /// to the pinned bytes.
+    /// same live turn, skips no card: it asks on the pinned card.
     #[tokio::test]
     async fn an_admission_outside_its_dispatch_skips_no_card() {
         let _root = crate::test_sandbox::pin_sandbox_path_root();

@@ -183,8 +183,14 @@ impl InstallReport {
     }
 }
 
-/// Why a pinned retry stopped: the archive it read is not the one approved.
-pub const ARCHIVE_CHANGED_REFUSAL: &str = "The extension archive is not the one approved earlier in this chat: its SHA-256 differs. Nothing was installed or changed. A new attempt asks again.";
+/// What a pinned run asks when the archive it read is not the pinned one,
+/// given the SHA-256 it read ([`ExtensionInstallTransaction::on_other_archive`]).
+/// `Ok` installs those bytes as any install does; an error stops the run with
+/// its message, before anything is locked or written. `Sync` because a run
+/// holds its transaction across awaits that must stay `Send`.
+pub type OtherArchive = Box<
+    dyn FnOnce(String) -> futures::future::BoxFuture<'static, anyhow::Result<()>> + Send + Sync,
+>;
 
 /// The lowercase hex SHA-256 of the file at `path`, read in pieces.
 pub fn archive_sha256(path: &Path) -> anyhow::Result<String> {
@@ -235,9 +241,10 @@ pub struct ExtensionInstallTransaction {
     /// refused before anything is written. See
     /// [`ExtensionInstallTransaction::expect_extension`].
     expected_extension: Option<String>,
-    /// The archive a chat pinned this run to ([`Self::expect_archive_sha256`]).
-    /// Other bytes are refused before anything is locked or written.
-    expected_archive_sha256: Option<String>,
+    /// The archive a chat pinned this run to, and what to ask when it reads
+    /// other bytes ([`Self::on_other_archive`]). Asked before anything is
+    /// locked or written.
+    pinned_archive: Option<(String, OtherArchive)>,
     /// The SHA-256 of the archive this run read, once it read one.
     archive_sha256: Option<String>,
     /// What the receipt records about the marketplace row, read from the
@@ -428,7 +435,7 @@ impl ExtensionInstallTransaction {
             manager: None,
             attach_guard: None,
             expected_extension: None,
-            expected_archive_sha256: None,
+            pinned_archive: None,
             archive_sha256: None,
             recorded: RecordedFacts::default(),
             #[cfg(test)]
@@ -515,11 +522,12 @@ impl ExtensionInstallTransaction {
         self.expected_extension.as_deref()
     }
 
-    /// Install only the archive whose SHA-256 is `sha256`: a retry a person
-    /// approved for those exact bytes. Any other archive stops the run with
-    /// [`ARCHIVE_CHANGED_REFUSAL`] before anything is locked or written.
-    pub fn expect_archive_sha256(mut self, sha256: impl Into<String>) -> Self {
-        self.expected_archive_sha256 = Some(sha256.into());
+    /// Pin this run to the archive whose SHA-256 is `sha256`, the bytes an
+    /// earlier attempt in a chat read. Other bytes are not refused: the run
+    /// asks `ask`, with the SHA-256 it read, before anything is locked or
+    /// written, and goes on with those bytes only when `ask` lets it.
+    pub fn on_other_archive(mut self, sha256: impl Into<String>, ask: OtherArchive) -> Self {
+        self.pinned_archive = Some((sha256.into(), ask));
         self
     }
 
@@ -614,6 +622,7 @@ impl ExtensionInstallTransaction {
         // One read: the bytes hashed here are the bytes validated and
         // extracted below, never a second read of the path.
         let archive = self.read_archive(&bundle_path)?;
+        self.ask_about_other_archive(archive.sha256()).await?;
 
         // ── validate ──────────────────────────────────────────────────────
         let bundle = archive.open()?;
@@ -814,20 +823,23 @@ impl ExtensionInstallTransaction {
         crate::marketplace::load_marketplace_catalog().await
     }
 
-    /// Read the archive once, keeping its digest for the report. A pinned
-    /// retry stops here on any other archive, before a lease, a claim or a
-    /// file exists. What is returned is the bytes that were hashed, for the
-    /// install to open.
+    /// Read the archive once, keeping its digest for the report. What is
+    /// returned is the bytes that were hashed, for the install to open.
     fn read_archive(&mut self, path: &Path) -> anyhow::Result<BrxtFile> {
         let archive = BrxtFile::read(path)?;
         #[cfg(test)]
         local_bundles::digest_taken(path);
         self.archive_sha256 = Some(archive.sha256().to_owned());
-        match &self.expected_archive_sha256 {
-            Some(expected) if !expected.eq_ignore_ascii_case(archive.sha256()) => {
-                anyhow::bail!("{ARCHIVE_CHANGED_REFUSAL}")
-            }
-            _ => Ok(archive),
+        Ok(archive)
+    }
+
+    /// A pinned run that read other bytes asks its caller, once, before a
+    /// lease, a claim or a file exists ([`Self::on_other_archive`]). An
+    /// error stops the run there. The pinned bytes ask nothing.
+    async fn ask_about_other_archive(&mut self, read: &str) -> anyhow::Result<()> {
+        match self.pinned_archive.take() {
+            Some((pinned, ask)) if !pinned.eq_ignore_ascii_case(read) => ask(read.to_owned()).await,
+            _ => Ok(()),
         }
     }
 
@@ -2533,47 +2545,74 @@ mod tests {
             "the passcode must still be able to raise one"
         );
     }
-    fn package_folders() -> Vec<std::ffi::OsString> {
-        let mut names: Vec<_> = std::fs::read_dir(extensions_root())
-            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
-            .unwrap_or_default();
-        names.sort();
-        names
+
+    /// An [`OtherArchive`] that records each SHA-256 it is asked about and
+    /// answers `answer`.
+    fn other_archive(
+        asked: &std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        answer: Result<(), &'static str>,
+    ) -> OtherArchive {
+        let asked = std::sync::Arc::clone(asked);
+        Box::new(
+            move |read: String| -> futures::future::BoxFuture<'static, anyhow::Result<()>> {
+                asked.lock().unwrap().push(read);
+                Box::pin(async move { answer.map_err(|reason| anyhow::anyhow!(reason)) })
+            },
+        )
     }
 
-    /// A retry pinned to an archive reads only those bytes. Other bytes stop it
-    /// before a lease, a claim, a build or a package file exists.
+    /// A pinned run that reads other bytes is not refused. It asks its caller
+    /// once, with the SHA-256 it read, before a lease, a claim, a build or a
+    /// package file exists. A refusal there stops it with the caller's reason
+    /// and writes nothing; an answer that lets it go on installs those bytes
+    /// as any install does.
     #[tokio::test]
-    async fn a_pinned_retry_refuses_other_bytes_before_anything_is_written() {
+    async fn a_pinned_run_asks_before_installing_other_bytes() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
         let dir = tempfile::tempdir().unwrap();
-        let archive = dir.path().join("fixture.brxt");
-        std::fs::write(&archive, b"inert bytes that are not the approved archive").unwrap();
-        let actual = archive_sha256(&archive).unwrap();
-        let before = package_folders();
-        let built = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let saw_build = built.clone();
-        let report = ExtensionInstallTransaction::new(InstallSource::LocalFile {
-            path: archive.clone(),
-        })
-        .expect_archive_sha256("0".repeat(64))
-        .run_reviewed_file(archive.clone(), move |_, _| async move {
-            saw_build.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        })
-        .await;
+        let name = format!("other-archive-{}", uuid::Uuid::new_v4().simple());
+        let archive = dir.path().join("bundle.brxt");
+        local_bundles::write_bundle(&archive, &name, "read");
+        let read = archive_sha256(&archive).unwrap();
+        let pinned = "0".repeat(64);
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let run = |answer: Result<(), &'static str>| {
+            ExtensionInstallTransaction::new(InstallSource::LocalFile {
+                path: archive.clone(),
+            })
+            .enabled(false)
+            .on_other_archive(pinned.clone(), other_archive(&asked, answer))
+            .run(CredentialPolicy::Refuse, None)
+        };
+
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(Err("the card was refused"))).await;
         assert_eq!(
             report.state,
             InstallState::Failed {
-                reason: ARCHIVE_CHANGED_REFUSAL.to_owned()
+                reason: "the card was refused".to_owned()
             }
         );
-        assert_eq!(report.archive_sha256.as_deref(), Some(actual.as_str()));
-        assert!(!built.load(std::sync::atomic::Ordering::SeqCst));
-        assert_eq!(package_folders(), before);
+        assert_eq!(report.archive_sha256.as_deref(), Some(read.as_str()));
+        assert_eq!(*asked.lock().unwrap(), vec![read.clone()]);
+        assert_eq!(bundles.builds(), 0);
+        assert!(!extensions_root().join(&name).exists());
+
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(Ok(()))).await;
+        assert_eq!(report.state, InstallState::Installed, "{report:?}");
+        assert_eq!(report.archive_sha256.as_deref(), Some(read.as_str()));
+        assert_eq!(*asked.lock().unwrap(), vec![read.clone(), read]);
+        assert_eq!(bundles.builds(), 1);
+        assert_eq!(local_bundles::installed_marker(&name), "read");
+
+        remove_extension(&name_to_key(&name));
+        let _ = std::fs::remove_dir_all(extensions_root().join(&name));
     }
 
     /// Every run reports the digest of what it read, even when the bundle is
-    /// then refused, and a pin that matches (in either case) reads on.
+    /// then refused, and a pin that matches (in either case) reads on without
+    /// asking.
     #[tokio::test]
     async fn the_archive_digest_is_reported_and_a_matching_pin_reads_on() {
         let dir = tempfile::tempdir().unwrap();
@@ -2584,12 +2623,14 @@ mod tests {
             digest,
             format!("{:x}", Sha256::digest(b"inert bytes that are not a bundle"))
         );
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         for pin in [None, Some(digest.clone()), Some(digest.to_uppercase())] {
             let mut transaction = ExtensionInstallTransaction::new(InstallSource::LocalFile {
                 path: archive.clone(),
             });
             if let Some(pin) = pin {
-                transaction = transaction.expect_archive_sha256(pin);
+                transaction =
+                    transaction.on_other_archive(pin, other_archive(&asked, Err("asked")));
             }
             let report = transaction
                 .run_reviewed_file(archive.clone(), |_, _| async { Ok(()) })
@@ -2597,9 +2638,10 @@ mod tests {
             let InstallState::Failed { reason } = &report.state else {
                 panic!("an archive that is not a bundle is refused: {report:?}");
             };
-            assert_ne!(reason, ARCHIVE_CHANGED_REFUSAL);
+            assert_ne!(reason, "asked");
             assert_eq!(report.archive_sha256.as_deref(), Some(digest.as_str()));
         }
+        assert!(asked.lock().unwrap().is_empty());
     }
 
     /// The marketplace provenance record keeps the archive's digest as evidence.
@@ -2638,6 +2680,7 @@ mod tests {
         local_bundles::write_bundle(&swapped, &name, "swapped");
         let hashed_sha = archive_sha256(&hashed).unwrap();
         assert_ne!(archive_sha256(&swapped).unwrap(), hashed_sha);
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         for pin in [None, Some(hashed_sha.clone())] {
             let archive = dir.path().join("bundle.brxt");
             std::fs::copy(&hashed, &archive).unwrap();
@@ -2650,7 +2693,8 @@ mod tests {
                 ExtensionInstallTransaction::new(InstallSource::LocalFile { path: archive })
                     .enabled(false);
             if let Some(pin) = pin {
-                transaction = transaction.expect_archive_sha256(pin);
+                transaction =
+                    transaction.on_other_archive(pin, other_archive(&asked, Err("asked")));
             }
             let report = bundles
                 .scope(transaction.run(CredentialPolicy::Refuse, None))
@@ -2659,6 +2703,7 @@ mod tests {
             assert_eq!(report.archive_sha256.as_deref(), Some(hashed_sha.as_str()));
             assert_eq!(local_bundles::installed_marker(&name), "hashed");
         }
+        assert!(asked.lock().unwrap().is_empty());
         remove_extension(&name_to_key(&name));
         let _ = std::fs::remove_dir_all(extensions_root().join(&name));
     }
