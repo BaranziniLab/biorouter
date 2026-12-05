@@ -11,6 +11,12 @@
 //                       source_commit line) and landing/scripts/lib/catalog-rules.mjs;
 //                       every other request throws
 //                       "missing": every request answers 404
+//                       "forbidden": every request answers 403, as GitHub's API
+//                       does when an address runs out of unauthenticated requests
+// PV16_FAKE_FETCH_AUTH_LOG  a file each requested URL is appended to with
+//                       " authorization" when the request carried an
+//                       Authorization header and " none" when it did not. The
+//                       header's value is never written.
 //
 // It must not import check-catalog.mjs: that module runs its CLI when
 // process.argv[1] names it, which it already does while a preload runs.
@@ -21,12 +27,15 @@ import { fileURLToPath } from 'node:url';
 
 const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const log = process.env.PV16_FAKE_FETCH_LOG;
+const authLog = process.env.PV16_FAKE_FETCH_AUTH_LOG;
 const mode = process.env.PV16_FAKE_FETCH_MODE ?? 'refuse';
 
-globalThis.fetch = async (input) => {
+globalThis.fetch = async (input, init) => {
   const url = String(input);
   if (log) appendFileSync(log, `${url}\n`);
+  if (authLog) appendFileSync(authLog, `${url} ${new Headers(init?.headers).has('authorization') ? 'authorization' : 'none'}\n`);
   if (mode === 'missing') return new Response('not found', { status: 404 });
+  if (mode === 'forbidden') return new Response('{"message":"API rate limit exceeded"}', { status: 403 });
   if (mode === 'mirror') {
     if (/^https:\/\/raw\.githubusercontent\.com\/BaranziniLab\/biorouter-skills\/[0-9a-f]{40}\/catalog\.json$/.test(url)) {
       const text = readFileSync(join(LANDING, 'catalog', 'skills.json'), 'utf8');

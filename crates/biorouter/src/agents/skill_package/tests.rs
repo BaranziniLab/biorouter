@@ -1350,3 +1350,302 @@ fn only_the_removal_door_calls_the_plain_remove() {
         "a door must remove through `remove_keeping_choices`"
     );
 }
+
+// ---------------------------------------------------------------------------
+// A bundle keeps the documents at its root (PD7).
+// ---------------------------------------------------------------------------
+
+/// The provenance record, README and licence an invented bundle carries at its
+/// root, with bytes a copy that normalises text would change.
+const ROOT_DOCUMENTS: [(&str, &str); 3] = [
+    (
+        "PROVENANCE.md",
+        "# Provenance\r\n\r\nCredits: Example Lab, example.test.\r\n",
+    ),
+    ("README.md", "# Example pack\n\nRead alpha first.  \n"),
+    ("LICENSE", "Example licence text.\n\tNo warranty.\n"),
+];
+
+/// An invented package as a code host serves it: a wrapper, a `skills/` folder
+/// of two components, root files no bundle keeps, and, when `with_documents`,
+/// the three [`ROOT_DOCUMENTS`] at its root.
+fn example_pack(with_documents: bool) -> Vec<(&'static str, String)> {
+    let mut files = vec![
+        (
+            "example-pack-main/skills/alpha/SKILL.md",
+            skill_md("alpha", "First"),
+        ),
+        (
+            "example-pack-main/skills/beta/SKILL.md",
+            skill_md("beta", "Second"),
+        ),
+        ("example-pack-main/install.sh", "echo not kept".to_string()),
+        ("example-pack-main/CHANGELOG.md", "# Changes\n".to_string()),
+        ("example-pack-main/docs/guide.md", "A guide\n".to_string()),
+    ];
+    if with_documents {
+        files.extend([
+            (
+                "example-pack-main/PROVENANCE.md",
+                ROOT_DOCUMENTS[0].1.to_string(),
+            ),
+            (
+                "example-pack-main/README.md",
+                ROOT_DOCUMENTS[1].1.to_string(),
+            ),
+            ("example-pack-main/LICENSE", ROOT_DOCUMENTS[2].1.to_string()),
+        ]);
+    }
+    files
+}
+
+/// Every file under `dir`, relative to it, `/`-separated and sorted.
+fn files_under(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        for entry in std::fs::read_dir(&current).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                out.push(
+                    path.strip_prefix(dir)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The bundle root's provenance record, README and licence land at the
+/// installed package's root exactly as the archive held them, so the credits
+/// its components share and its licence text travel with the install, and the
+/// catalog finds the record where it looks for a bundle's.
+#[test]
+fn a_bundle_keeps_the_documents_at_its_root_byte_for_byte() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("skills");
+    let plan = plan(
+        &example_pack(true),
+        WrapperHint::SourceArchive,
+        &["example-pack"],
+    )
+    .unwrap();
+    assert_eq!(plan.kind, ImportKind::Bundle);
+
+    let installed = install::install(&plan, &root).unwrap();
+    let package_root = root.join("example-pack");
+    assert_eq!(installed.directory, package_root);
+    for (name, body) in ROOT_DOCUMENTS {
+        assert_eq!(
+            std::fs::read(package_root.join(name)).ok().as_deref(),
+            Some(body.as_bytes()),
+            "{name} at the bundle root was not kept as the archive held it"
+        );
+    }
+
+    let roots = vec![crate::agents::skill_catalog::SkillRoot {
+        path: root.clone(),
+        source: crate::agents::skill_catalog::SkillSource::new(
+            crate::agents::skill_catalog::SkillSourceKind::Biorouter,
+            None,
+        ),
+    }];
+    let view = crate::agents::skill_catalog::SkillCatalog::scan(roots, 1)
+        .view(&crate::agents::session_skills::SessionSkillOverride::default());
+    let bundle = view
+        .bundles
+        .iter()
+        .find(|bundle| bundle.name == "example-pack")
+        .unwrap();
+    assert_eq!(
+        bundle.credits_file.as_deref(),
+        Some(package_root.join("PROVENANCE.md").as_path())
+    );
+}
+
+/// Keeping the three documents adds those three files and nothing else: the
+/// plan is otherwise the one the same archive gives without them, and a bundle
+/// without them installs exactly the files it always did.
+#[test]
+fn keeping_the_root_documents_changes_nothing_else_about_a_bundle() {
+    let with = plan(
+        &example_pack(true),
+        WrapperHint::SourceArchive,
+        &["example-pack"],
+    )
+    .unwrap();
+    let without = plan(
+        &example_pack(false),
+        WrapperHint::SourceArchive,
+        &["example-pack"],
+    )
+    .unwrap();
+    let is_document = |path: &str| ROOT_DOCUMENTS.iter().any(|(name, _)| *name == path);
+    let mut rest = with.clone();
+    rest.files.retain(|(path, _)| !is_document(path));
+    assert_eq!(format!("{rest:?}"), format!("{without:?}"));
+    assert!(!without.files.iter().any(|(path, _)| is_document(path)));
+
+    let temp = TempDir::new().unwrap();
+    let with_root = temp.path().join("with");
+    let without_root = temp.path().join("without");
+    install::install(&with, &with_root).unwrap();
+    install::install(&without, &without_root).unwrap();
+    let expected = vec![
+        crate::agents::skill_catalog::PACKAGE_RECORD_FILE.to_string(),
+        "skills/alpha/SKILL.md".to_string(),
+        "skills/beta/SKILL.md".to_string(),
+    ];
+    assert_eq!(files_under(&without_root.join("example-pack")), expected);
+    let mut with_files = files_under(&with_root.join("example-pack"));
+    with_files.retain(|path| !is_document(path));
+    assert_eq!(with_files, expected);
+}
+
+/// A package folder named inside the archive is the bundle root: its own
+/// documents are kept, and a note beside it at the archive root is not.
+#[test]
+fn a_named_package_folder_keeps_its_own_root_documents_and_not_the_archive_s() {
+    let plan = plan(
+        &[
+            ("README.md", "# The archive's own note\n".to_string()),
+            (
+                "example-pack/README.md",
+                "# The package README\n".to_string(),
+            ),
+            (
+                "example-pack/LICENSE",
+                "Example licence text.\n".to_string(),
+            ),
+            ("example-pack/alpha/SKILL.md", skill_md("alpha", "First")),
+            ("example-pack/beta/SKILL.md", skill_md("beta", "Second")),
+        ],
+        WrapperHint::Infer,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(plan.kind, ImportKind::Bundle);
+    assert_eq!(plan.id, "example-pack");
+    let readmes: Vec<&[u8]> = plan
+        .files
+        .iter()
+        .filter(|(path, _)| path == "README.md")
+        .map(|(_, data)| data.as_slice())
+        .collect();
+    assert_eq!(readmes, vec![b"# The package README\n".as_slice()]);
+
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("skills");
+    install::install(&plan, &root).unwrap();
+    let package_root = root.join("example-pack");
+    assert_eq!(
+        std::fs::read(package_root.join("README.md")).unwrap(),
+        b"# The package README\n"
+    );
+    assert_eq!(
+        std::fs::read(package_root.join("LICENSE")).unwrap(),
+        b"Example licence text.\n"
+    );
+}
+
+/// A root document whose name a component folder also holds, in any ASCII
+/// case, is left out, so keeping documents never makes an install that writes
+/// today fail on the disk.
+#[test]
+fn a_root_document_a_component_folder_holds_the_name_of_is_left_out() {
+    for folder in ["LICENSE", "license"] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        let skill_path = format!("{folder}/SKILL.md");
+        let plan = plan(
+            &[
+                ("LICENSE", "Example licence text.\n".to_string()),
+                (
+                    skill_path.as_str(),
+                    skill_md("licence-review", "Reviews a licence"),
+                ),
+                ("alpha/SKILL.md", skill_md("alpha", "First")),
+            ],
+            WrapperHint::Infer,
+            &["example-pack"],
+        )
+        .unwrap()
+        .as_bundle();
+        assert!(
+            !plan.files.iter().any(|(path, _)| path == "LICENSE"),
+            "{folder}: the root LICENSE would land on the component folder"
+        );
+        install::install(&plan, &root).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("example-pack").join(&skill_path)).unwrap(),
+            skill_md("licence-review", "Reviews a licence")
+        );
+    }
+}
+
+/// Installing components as separate skills takes only each component's own
+/// files: a bundle's root documents never land in a single skill's folder.
+#[test]
+fn flattening_a_bundle_carries_no_root_document_into_a_skill() {
+    let mut files: Vec<(&str, String)> = ROOT_DOCUMENTS
+        .iter()
+        .map(|(name, body)| (*name, body.to_string()))
+        .collect();
+    files.push(("alpha/SKILL.md", skill_md("alpha", "First")));
+    files.push(("beta/SKILL.md", skill_md("beta", "Second")));
+    let base = plan(&files, WrapperHint::Infer, &["example-pack"]).unwrap();
+    assert!(base.ambiguity.is_some());
+
+    let picked = base.into_individual(&["alpha".to_string()]);
+    assert_eq!(picked.len(), 1);
+    let paths: Vec<&str> = picked[0]
+        .files
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(paths, vec!["SKILL.md"]);
+}
+
+/// The lean reader inflates a bundle root's documents from what the skills
+/// leave of the limit: one that fits is read, and one that does not is left
+/// out rather than refusing an archive whose skills fit.
+#[test]
+fn a_root_document_over_what_the_limit_leaves_is_left_out_and_refuses_nothing() {
+    let files = vec![
+        (
+            "example-pack-main/skills/alpha/SKILL.md",
+            skill_md("alpha", "First"),
+        ),
+        (
+            "example-pack-main/skills/beta/SKILL.md",
+            skill_md("beta", "Second"),
+        ),
+        ("example-pack-main/README.md", "x".repeat(64 * 1024)),
+        (
+            "example-pack-main/LICENSE",
+            "Example licence text.\n".to_string(),
+        ),
+    ];
+    let bytes = zip_of(&files);
+    let (entries, _) = archive::read_package_limited(&bytes, WrapperHint::SourceArchive, 32 * 1024)
+        .expect("the skills fit under the limit, so the archive imports");
+    assert!(entries
+        .iter()
+        .any(|entry| entry.name == "skills/alpha/SKILL.md"));
+    assert!(
+        !entries.iter().any(|entry| entry.name == "README.md"),
+        "a document over what the limit leaves is left out"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry.name == "LICENSE" && entry.data == b"Example licence text.\n"),
+        "a document that fits is read"
+    );
+}

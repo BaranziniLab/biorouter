@@ -474,8 +474,9 @@ fn keep_files(entries: &[Entry], directory: &str) -> Vec<(String, Vec<u8>)> {
 }
 
 /// Preserve a bundle's declared component directories plus the small set of
-/// shared package roots skill ecosystems conventionally reference.  Root
-/// installers and arbitrary repository files remain outside the import plan.
+/// shared package roots skill ecosystems conventionally reference, and the
+/// documents at its root ([`root_documents`]).  Root installers and arbitrary
+/// repository files remain outside the import plan.
 fn keep_bundle_files(
     entries: &[Entry],
     components: &[PlannedSkill],
@@ -483,7 +484,7 @@ fn keep_bundle_files(
 ) -> Vec<(String, Vec<u8>)> {
     const SHARED_ROOTS: &[&str] = &["assets", "references", "scripts"];
 
-    entries
+    let mut files: Vec<(String, Vec<u8>)> = entries
         .iter()
         .filter(|entry| !MANIFEST_FILES.contains(&entry.name.as_str()))
         // ⚠ Compare the BASENAME, not the full archive path. `entry.name` is the
@@ -517,6 +518,39 @@ fn keep_bundle_files(
                 package_relative_path(&entry.name, source_package_root),
                 entry.data.clone(),
             )
+        })
+        .collect();
+    let documents = root_documents(entries, &files, source_package_root);
+    files.extend(documents);
+    files
+}
+
+/// The documents at the bundle root, by the exact names in
+/// [`archive::ROOT_DOCUMENTS`]: its provenance and credits record, its README
+/// and its licence, kept so the credits its components share and its licence
+/// text travel with the install. The bundle root is the source package root
+/// when there is one, else the archive's (unwrapped) root, as for the shared
+/// folders.
+///
+/// One whose name a `kept` path's first folder also holds, in any ASCII case,
+/// is left out: on the disk the two are one path, and keeping a document must
+/// never fail an install that writes without it.
+fn root_documents(
+    entries: &[Entry],
+    kept: &[(String, Vec<u8>)],
+    source_package_root: Option<&str>,
+) -> Vec<(String, Vec<u8>)> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let relative = source_package_relative(&entry.name, source_package_root)
+                .filter(|relative| archive::ROOT_DOCUMENTS.contains(relative))?;
+            let taken = kept.iter().any(|(path, _)| {
+                path.split('/')
+                    .next()
+                    .is_some_and(|first| first.eq_ignore_ascii_case(relative))
+            });
+            (!taken).then(|| (relative.to_string(), entry.data.clone()))
         })
         .collect()
 }

@@ -1399,14 +1399,19 @@ fn pending_transfers_are_read_as_content() {
                 .answer("blob.status", restricted)
         })
         .await;
+        // The transfer service runs two transfers at a time and refuses a third (`launch` in
+        // `crew/transfers.rs`), so each transfer here starts only after the one before it has
+        // stopped. Started together, the download was refused whenever neither upload had
+        // stopped yet. One at a time also leaves the second slot free in the moment between a
+        // receipt reading stopped and its worker giving the slot back.
         let shown = id_of(&start_transfer(&open, "c-general", "upload", &general, None).await);
+        reached(&shown, stopped).await;
         let hidden = id_of(&start_transfer(&open, "c-patients", "upload", &patients, None).await);
+        reached(&hidden, stopped).await;
         let downloads = private_folder();
         let secret = downloads.path().join("secret-cohort.csv");
         let kept =
             id_of(&start_transfer(&open, "c-general", "download", &secret, Some(RESTRICTED)).await);
-        reached(&shown, stopped).await;
-        reached(&hidden, stopped).await;
         reached(&kept, stopped).await;
 
         let public_chat = chat("pending public").await;
