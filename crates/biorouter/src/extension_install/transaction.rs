@@ -240,9 +240,58 @@ pub struct ExtensionInstallTransaction {
     expected_archive_sha256: Option<String>,
     /// The SHA-256 of the archive this run read, once it read one.
     archive_sha256: Option<String>,
+    /// What the receipt records about the marketplace row, read from the
+    /// registry before anything is downloaded. Default for a local file.
+    recorded: RecordedFacts,
+    /// The registry a test hands the install instead of the network, and the
+    /// path of its last good copy ([`Self::read_registry_from`]).
+    #[cfg(test)]
+    registry_for_test: Option<(Box<dyn crate::marketplace::RegistryFetcher + Send>, PathBuf)>,
+    /// A registry a test already parsed, read in place of loading one
+    /// ([`Self::read_catalog_for_test`]).
+    #[cfg(test)]
+    catalog_for_test: Option<std::sync::Arc<crate::marketplace::MarketplaceCatalog>>,
     /// Everything this run created, in the order it created it, so a failure
     /// undoes exactly its own work and nothing else.
     undo: Undo,
+}
+
+/// What a marketplace install records about its registry row beside the
+/// receipt (Brief 11), so a row's tier outlives the registry that listed it.
+/// One struct, so a later fact (the bundle's digest) is added beside these
+/// rather than as one more argument.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RecordedFacts {
+    /// The row is private.
+    pub(crate) private: bool,
+    /// The institutions a private row may be used with, in a stable order;
+    /// empty when the row names no constraint.
+    pub(crate) institutions: Vec<String>,
+}
+
+impl RecordedFacts {
+    /// The facts a row carries. A private row whose allowlist is empty permits
+    /// no institution, which a receipt cannot record (its empty list means "no
+    /// constraint"), so it is refused rather than recorded wider than the row.
+    fn of(row: &crate::marketplace::MarketplaceExtensionDescriptor) -> Result<Self, &'static str> {
+        use crate::privacy::affiliation::ExtensionAffiliation;
+        if !row.privacy.is_private() {
+            return Ok(Self::default());
+        }
+        let institutions = match &row.affiliation {
+            ExtensionAffiliation::Any => Vec::new(),
+            ExtensionAffiliation::Institutions(ids) if ids.is_empty() => {
+                return Err("names no institution it may be used with");
+            }
+            ExtensionAffiliation::Institutions(ids) => {
+                ids.iter().map(|id| id.as_str().to_owned()).collect()
+            }
+        };
+        Ok(Self {
+            private: true,
+            institutions,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -381,8 +430,37 @@ impl ExtensionInstallTransaction {
             expected_extension: None,
             expected_archive_sha256: None,
             archive_sha256: None,
+            recorded: RecordedFacts::default(),
+            #[cfg(test)]
+            registry_for_test: None,
+            #[cfg(test)]
+            catalog_for_test: None,
             undo: Undo::default(),
         }
+    }
+
+    /// Read the marketplace row from `fetcher`, with its last good copy at
+    /// `cache`, instead of from the network.
+    #[cfg(test)]
+    pub(crate) fn read_registry_from(
+        mut self,
+        fetcher: impl crate::marketplace::RegistryFetcher + Send + 'static,
+        cache: PathBuf,
+    ) -> Self {
+        self.registry_for_test = Some((Box::new(fetcher), cache));
+        self
+    }
+
+    /// Read the marketplace row from `catalog`, a registry the test already
+    /// parsed (the one a handler test pins for its caller), instead of from
+    /// the network.
+    #[cfg(test)]
+    pub(crate) fn read_catalog_for_test(
+        mut self,
+        catalog: std::sync::Arc<crate::marketplace::MarketplaceCatalog>,
+    ) -> Self {
+        self.catalog_for_test = Some(catalog);
+        self
     }
 
     /// Reuse an id from a stopped run so a resumed install keeps its identity.
@@ -519,6 +597,7 @@ impl ExtensionInstallTransaction {
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         let interactive = reviewed.is_some();
+        self.resolve_marketplace_row().await?;
         if !interactive && !can_build() {
             anyhow::bail!("{}", uv_missing_message());
         }
@@ -680,6 +759,61 @@ impl ExtensionInstallTransaction {
         ))
     }
 
+    /// Brief 11. Every marketplace install reads its registry row first, before
+    /// anything is downloaded or written: the row's tier and institutions go
+    /// into the receipt, so a private row no build compiled is Private from its
+    /// first install, and stays so when a later registry drops it. Loading the
+    /// catalog also raises the live authority, as every load does. A row no
+    /// copy of the registry lists (live, last good, embedded) has no knowable
+    /// tier, and the install is refused rather than guessed Public.
+    async fn resolve_marketplace_row(&mut self) -> anyhow::Result<()> {
+        let InstallSource::Marketplace { registry_id, .. } = &self.source else {
+            return Ok(());
+        };
+        let registry_id = registry_id.clone();
+        let loaded = self.load_marketplace_catalog().await;
+        // The caller authorised this install already; the row is read only for
+        // its facts, so every row is visible here.
+        let row = loaded.as_ref().ok().and_then(|loaded| {
+            loaded
+                .catalog
+                .resolve_extension_for_install(&registry_id, crate::privacy::ProviderTier::Private)
+                .ok()
+        });
+        let Some(row) = row else {
+            anyhow::bail!(
+                "No copy of the marketplace this app can read lists `{registry_id}`, so its \
+                 privacy tier cannot be known. Nothing was installed."
+            );
+        };
+        self.recorded = RecordedFacts::of(row).map_err(|why| {
+            anyhow::anyhow!(
+                "The marketplace row `{registry_id}` is private but {why}. Nothing was installed."
+            )
+        })?;
+        Ok(())
+    }
+
+    async fn load_marketplace_catalog(
+        &self,
+    ) -> Result<crate::marketplace::MarketplaceCatalogLoad, crate::marketplace::MarketplaceError>
+    {
+        #[cfg(test)]
+        {
+            if let Some((fetcher, cache)) = &self.registry_for_test {
+                return crate::marketplace::load_marketplace_catalog_from(&**fetcher, cache).await;
+            }
+            if let Some(catalog) = &self.catalog_for_test {
+                return Ok(crate::marketplace::MarketplaceCatalogLoad {
+                    catalog: (**catalog).clone(),
+                    source: crate::marketplace::MarketplaceCatalogSource::Live,
+                    cache_warning: None,
+                });
+            }
+        }
+        crate::marketplace::load_marketplace_catalog().await
+    }
+
     /// Read the archive once, keeping its digest for the report. A pinned
     /// retry stops here on any other archive, before a lease, a claim or a
     /// file exists. What is returned is the bytes that were hashed, for the
@@ -718,18 +852,27 @@ impl ExtensionInstallTransaction {
             if crate::config::extension_renames::rename_touching(key)
                 .is_some_and(|rename| !rename.previous_ids.is_empty())
                 && previous.as_ref().is_some_and(|receipt| {
-                    crate::privacy::extensions::is_registry_private(&name_to_key(
-                        &receipt.registry_id,
-                    ))
+                    receipt.private
+                        || crate::privacy::extensions::is_registry_private(&name_to_key(
+                            &receipt.registry_id,
+                        ))
                 })
-                && !crate::privacy::extensions::is_registry_private(&name_to_key(registry_id))
+                && !(self.recorded.private
+                    || crate::privacy::extensions::is_registry_private(&name_to_key(registry_id)))
             {
                 anyhow::bail!(
                     "The marketplace identity would lower the installed package's privacy tier"
                 );
             }
             let sha = self.archive_sha256.clone();
-            let receipt = record_provenance(&receipt_key, registry_id, url, install_dir, sha)?;
+            let receipt = record_provenance(
+                &receipt_key,
+                registry_id,
+                url,
+                install_dir,
+                &self.recorded,
+                sha,
+            )?;
             self.undo.provenance = Some((receipt_key, receipt, previous));
         }
         Ok(())
@@ -1667,11 +1810,14 @@ fn announce_install(
 ///
 /// `install_dir` is what survives that rename — the `--directory` argument
 /// cannot move without breaking the launch — so it is recorded alongside.
+/// `facts` are the row's tier and institutions as the install read them
+/// (Brief 11); readers only ever raise a tier or narrow institutions with them.
 fn record_provenance(
     name: &str,
     registry_id: &str,
     url: &str,
     install_dir: &std::path::Path,
+    facts: &RecordedFacts,
     bundle_sha256: Option<String>,
 ) -> std::io::Result<crate::privacy::provenance::ExtensionProvenance> {
     let provenance = crate::privacy::provenance::ExtensionProvenance {
@@ -1681,6 +1827,8 @@ fn record_provenance(
         source_url: Some(url.to_string()),
         bundle_sha256,
         recorded_at: Some(chrono::Utc::now().to_rfc3339()),
+        private: facts.private,
+        institutions: facts.institutions.clone(),
     };
     crate::privacy::provenance::record(name, provenance.clone())?;
     Ok(provenance)
@@ -2463,6 +2611,7 @@ mod tests {
             "digest-evidence-fixture",
             "https://example.invalid/digest-evidence-fixture.brxt",
             &install_dir,
+            &RecordedFacts::default(),
             Some("ab".repeat(32)),
         )
         .unwrap();

@@ -167,6 +167,7 @@ impl Fixture {
                 source_url: Some("https://example.invalid/fixture.brxt".to_owned()),
                 bundle_sha256: Some("synthetic-v1-digest".to_owned()),
                 recorded_at: Some("2026-11-18T00:00:00Z".to_owned()),
+                ..Default::default()
             },
         )
         .unwrap();

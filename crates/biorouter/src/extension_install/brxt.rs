@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, ensure, Result};
+use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{CheckedArchive, MAX_ARCHIVE_BYTES};
@@ -274,7 +275,10 @@ impl BrxtBundle {
                 .ok_or_else(|| anyhow!("Could not read manifest.json"))?;
             let text = std::str::from_utf8(&entry.data)
                 .map_err(|e| anyhow!("Could not read manifest.json: {}", e))?;
-            serde_json::from_str(text).map_err(|e| anyhow!("Invalid manifest.json: {}", e))?
+            let manifest =
+                serde_json::from_str(text).map_err(|e| anyhow!("Invalid manifest.json: {}", e))?;
+            check_host_version(&entry.data)?;
+            manifest
         };
         if manifest.name.trim().is_empty() {
             bail!("manifest.json missing required field: \"name\"");
@@ -308,6 +312,37 @@ impl BrxtBundle {
     pub fn extract_to(&self, dest: &Path) -> Result<()> {
         self.archive.extract_to(dest)
     }
+}
+
+/// Check the optional minimum Biorouter version declared in the candidate manifest.
+pub fn check_host_version(manifest_json: &[u8]) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Requirement {
+        #[serde(default, deserialize_with = "present_version")]
+        minimum_biorouter_version: Option<String>,
+    }
+
+    fn present_version<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Option<String>, D::Error> {
+        String::deserialize(deserializer)
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom("minimum_biorouter_version must be a string"))
+    }
+
+    let requirement: Requirement = serde_json::from_slice(manifest_json)
+        .map_err(|error| anyhow!("Invalid manifest.json: {error}"))?;
+    let Some(minimum) = requirement.minimum_biorouter_version else {
+        return Ok(());
+    };
+    let floor = Version::parse(&minimum)
+        .map_err(|error| anyhow!("Invalid minimum_biorouter_version in manifest.json: {error}"))?;
+    let running = Version::parse(env!("CARGO_PKG_VERSION"))?;
+    ensure!(
+        !running.cmp_precedence(&floor).is_lt(),
+        "This extension requires Biorouter {floor} or later. You are running Biorouter {running}."
+    );
+    Ok(())
 }
 
 fn read_bundled_skills(archive: &CheckedArchive) -> Vec<BundledSkill> {

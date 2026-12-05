@@ -11,6 +11,26 @@ on:
       - "ui/desktop/package-lock.json"
   push:
     branches: [main]
+    # rust.yml's push filter, line for line, and its comment says why: a push
+    # that changes only the website (landing/ and docs/website/, bar the files
+    # the Rust build reads) starts no run, so it cannot cancel an older main
+    # run either. GitHub reads at most the first 3,000 files of a push's diff,
+    # so a push of more files, whose first 3,000 are all website files, starts
+    # no run even when a later file is code. scripts/ci/website-only.sh --check
+    # holds this list to rust.yml's and to the Rust sources.
+    paths:
+      - '**'
+      - '!landing/**'
+      - '!docs/website/**'
+      - 'landing/registry.json'
+      - 'landing/credits.json'
+      - 'landing/scripts/fixtures/baseten-catalog.json'
+      - 'landing/scripts/build-provider-catalog.mjs'
+      - 'landing/marketplace-search.js'
+      - 'landing/declarations.json'
+      - 'landing/scripts/lib/declarations-cases.json'
+      - 'docs/website/**/*.md'
+      - 'docs/website/*.md'
   workflow_dispatch:
 
 concurrency:

@@ -1,0 +1,156 @@
+<div class="doc-page" id="doc-decisions">
+<h1>Decision models</h1>
+<p class="doc-lede">A decision model is a fast model that answers a fixed question with a probability for every answer, instead of writing text. A chat uses one to watch its own work, to screen a large input and to hold back the phases of a plan. Decision models are optional: Biorouter works with one chat model and none of them.</p>
+
+<h2 id="decisions-what">What a decision model does</h2>
+<p>A decision model reads a piece of text and answers a question you wrote. It chooses among the answers you offered and returns the probability of each one. One answer takes tens of milliseconds, so a chat can check its work after every step, or screen hundreds of notes in a few seconds.</p>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Answer type</th><th>Answers</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Yes or no</strong></td><td>Yes or no.</td></tr>
+    <tr><td><strong>One of several options</strong></td><td>2 to 26 named options, or 2 to 24 on <code>tev1:0.8b</code>. Each can carry a short description the model reads.</td></tr>
+    <tr><td><strong>Score</strong></td><td>1 to 10 ordered levels, lowest first. The <code>decide</code> tool and <code>biorouter decide --levels</code> ask one. A score monitor comes from a workflow or a <code>--monitors</code> file; the Monitors dialog can edit one but not create one.</td></tr>
+  </tbody>
+</table></div>
+<p>A threshold marks what passes, for example P(yes) of 0.8 or more. A probability equal to the threshold passes. A decision model only picks among the answers offered. It never extracts a value, quotes the text or explains itself.</p>
+<div class="note"><p>The probabilities are the model's own. They are not checked against your data, and the wording of a question moves them: one note scored 0.36 under one wording and 0.94 under another. Check a sample by hand before you rely on a screen.</p></div>
+
+<h2 id="decisions-uses">Four ways a chat uses them</h2>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Use</th><th>What it does</th><th>Where to set it</th></tr></thead>
+  <tbody>
+    <tr><td><a href="#decisions-monitors">Monitors</a></td><td>Ask one question about the newest part of the chat after every step, or once as the turn ends. When the answer reaches its threshold, a monitor stops the turn, notifies you or tells the agent.</td><td><strong>Decision models and monitors…</strong> in the composer's <strong>+</strong>, or <code>biorouter session monitors</code>.</td></tr>
+    <tr><td><a href="#decisions-decide">The <code>decide</code> tool</a></td><td>The agent asks up to 16 questions about up to 200 pieces of text in one call, then reads only the pieces that matter.</td><td>The <strong>Decisions</strong> capability, on by default.</td></tr>
+    <tr><td><a href="#decisions-gates">Phase gates</a></td><td>Hold a phase of a plan, and every phase after it, until its questions pass.</td><td><strong>Add gate</strong> on a phase in the chat summary, or <code>biorouter session gates</code>.</td></tr>
+    <tr><td><a href="#decisions-chat">A decision chat</a></td><td>A decision model is the chat's own model. Each message you send is asked your question.</td><td>The model picker.</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="decisions-get">Get a decision model</h2>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Source</th><th>Models</th><th>Private or public</th><th>What it needs</th></tr></thead>
+  <tbody>
+    <tr><td>Baseten</td><td>joey-1, elephant-1 and mammoth-1</td><td>Public</td><td>A Baseten API key, <code class="code-token">BASETEN_API_KEY</code>, saved as for any Baseten model. See <a href="#providers-api">Public: API providers</a>.</td></tr>
+    <tr><td>Ollama on this computer</td><td><code>tev1:0.8b</code>, about 1.5&nbsp;GB, small and fast. <code>clef-flash:latest</code>, about 12&nbsp;GB, larger and also reads images.</td><td>Private</td><td>Ollama 0.35 or later, running on this computer.</td></tr>
+    <tr><td>Ollama on another computer, or a cloud tag</td><td>Any model that Ollama reports as able to make decisions</td><td>Public</td><td><code class="code-token">OLLAMA_HOST</code> pointing at that server.</td></tr>
+  </tbody>
+</table></div>
+<p>Each model reads a limited amount of text at once: 2,048 tokens for <code>tev1:0.8b</code>, 16,384 for <code>clef-flash:latest</code> and 16,000 for the Baseten models. The questions take part of that room. Monitors and gates shorten what they read to fit. A piece of text given to the <code>decide</code> tool or to <code>biorouter decide</code> that does not fit is not sent: the error gives its size and asks for smaller pieces.</p>
+<p>To install a decision model on this computer from the app:</p>
+<ol class="steps">
+  <li><strong>Open the Monitors dialog</strong> In any chat, choose <strong>+</strong> in the composer, then <strong>Decision models and monitors…</strong>.</li>
+  <li><strong>Install</strong> When no decision model can be used, the dialog says why, for example “No decision model is installed and no Baseten key is set.” Choose <strong>Install tev1:0.8b</strong>. If Ollama is not running, choose <strong>Get Ollama</strong>, start Ollama, then choose <strong>Check again</strong>.</li>
+  <li><strong>Wait for the download</strong> The model counts as installed once Ollama finishes the download and agrees to load it. It is then listed at once.</li>
+</ol>
+<p>From a terminal, <code>biorouter models decision pull</code> installs <code>tev1:0.8b</code>, and <code>biorouter models decision pull clef-flash:latest</code> the larger model. Biorouter installs only these two, and only into an Ollama on this computer. It never starts an install on its own, and no agent tool can start one: the agent asks you to install a model instead.</p>
+
+<h2 id="decisions-which">Which decision model answers</h2>
+<p>Each monitor, gate and <code>decide</code> call uses the first of these that applies:</p>
+<ol>
+  <li>The model it names.</li>
+  <li>The chat's own default: <strong>Decision model for this chat</strong> at the top of the Monitors dialog, which says “Monitors, gates and decisions that name no model use it.” From a terminal, <code>biorouter session monitors ID default MODEL</code>.</li>
+  <li>The configured default, set with <code class="code-token">BIOROUTER_DECISION_PROVIDER</code> and <code class="code-token">BIOROUTER_DECISION_MODEL</code> in the configuration file. Settings has no control for it. With only <code class="code-token">BIOROUTER_DECISION_PROVIDER</code> set, to <code>baseten_decision</code> or <code>ollama_decision</code>, no model is fixed: the automatic choice below picks among that provider's models only.</li>
+  <li>Otherwise the first model the chat may use, with models on this computer first. The dialog shows this as <strong>Chosen automatically</strong>.</li>
+</ol>
+<p><code>biorouter models decision list</code> lists the models in the order the automatic choice tries them. Whatever the choice, the chat's privacy is checked before anything is sent; see <a href="#decisions-privacy">Privacy</a>.</p>
+
+<h2 id="decisions-monitors">Add a monitor</h2>
+<ol class="steps">
+  <li><strong>Open the Monitors dialog</strong> Choose <strong>+</strong> in the composer, then <strong>Decision models and monitors…</strong>. You can do this before the first message: the dialog then notes “These monitors start with the chat when you send its first message.”</li>
+  <li><strong>Add a monitor</strong> Choose <strong>Add a monitor</strong>, then give it a <strong>Name</strong> and a <strong>Question</strong>. Write the question so that yes means act, for example “Has the form been submitted?”</li>
+  <li><strong>Choose what it does</strong> Under <strong>Then</strong>, choose <strong>Stop the turn</strong>, <strong>Notify me</strong> or <strong>Tell the agent</strong>.</li>
+  <li><strong>Adjust the rest if needed</strong> <strong>More options</strong> holds the <strong>Answer type</strong> (<strong>Yes or no</strong> or <strong>One of several options</strong>), <strong>Fires when</strong> (the <strong>Answer it watches</strong>, its <strong>Side</strong>, <strong>At or above</strong> or <strong>Below</strong>, and the <strong>Threshold</strong>), the <strong>Model</strong>, <strong>Check</strong> (<strong>After each step</strong> or <strong>When the turn ends</strong>), <strong>If the model can't answer</strong> and <strong>Stop only once</strong>.</li>
+  <li><strong>Save</strong> Choose <strong>Save</strong>. A change reaches a running turn at its next check. If a line says the chat will be public, read <a href="#decisions-privacy">Privacy</a> before you answer.</li>
+</ol>
+<ul>
+  <li><strong>Limits.</strong> A chat has at most 8 monitors. A monitor reads at most the newest 24 messages and 6,000 characters, narrowed to fit its model. It is checked at most 50 times a turn by default, and at most 200; past its limit it says so and waits for the next turn.</li>
+  <li><strong>Stopping once.</strong> A monitor set to <strong>Stop the turn</strong> stops the turn again at each check while its answer still holds. Turn on <strong>Stop only once</strong> to keep it quiet until the probability moves back.</li>
+  <li><strong>When the model cannot answer.</strong> With <strong>Notify me</strong>, three errors in a row turn the monitor off for the rest of the turn. <strong>Pause the turn</strong> stops the turn instead, so a safety rule never goes unchecked.</li>
+  <li><strong>Subagents.</strong> <strong>Also watch the subagents this chat starts</strong> puts a copy of the monitor on each subagent. A stop on the chat also stops its subagents that are still working; see <a href="#orchestration-watch">Watch, steer and stop</a>.</li>
+  <li><strong>The agent's monitors.</strong> The agent can set monitors on its subagents and on its own chat: yes or no questions that stop the turn or tell the agent, at most 4 in a chat. It cannot change yours. If you edit one of its monitors, the monitor becomes yours.</li>
+</ul>
+<p>The chat summary's <strong>Decisions</strong> section has a row for each monitor, one for the agent's checks and one for a decision chat's answers. Choose a row to open its decision history. Individual decisions are not listed in the transcript. A monitor that fires, cannot be checked or reaches its limit leaves one short notice there, which begins, for example, “Monitor 'Form submitted' fired (P 0.91, threshold 0.80), so the turn stops here. Send a message to carry on.”</p>
+
+<h2 id="decisions-decide">The <code>decide</code> tool</h2>
+<p>The <strong>Decisions</strong> capability gives the agent the <code>decide</code> tool. It is on by default; turn it off in <strong>Settings → Chat → Capabilities</strong>. In one call the agent asks up to 16 questions about up to 200 pieces of text, such as one clinical note each. Every question about a piece is asked in one request, and a piece that fails never fails the others.</p>
+<p>The result counts the answers and lists the pieces whose answer is uncertain. It also lists every piece whose top answer is under 0.8, so the agent can ask a second, larger model about just those, or read them itself. The tool tells the agent to read the uncertain pieces before it reports them.</p>
+
+<h2 id="decisions-gates">Phase gates</h2>
+<p>A phase gate is 1 to 8 yes or no questions about what a phase of a plan produced. The phase completes only when every question reaches the threshold, 0.8 by default. A gate that did not pass hands the failing questions back to the agent. A gate allows 1 to 5 attempts, 3 by default, and after the last one the phase is blocked and waits for you. A gate refuses a decision model's answer when the model wrote its probabilities as a number instead of computing them, and counts that as an evaluation error, unless <strong>Accept uncalibrated probabilities</strong> is on under <strong>More options</strong>. Two evaluation errors in a row block the phase. The agent cannot change, remove or skip a gate. <a href="#orchestration-gates">Phase gates</a> on the orchestration page shows how to add, pass, skip and retry one.</p>
+
+<h2 id="decisions-none">With no decision model</h2>
+<p>Without a decision model, a chat works as usual, and so does a plan with phases. Only a phase gate that names no model can fall back to the chat's own model. A gate that names a model, a monitor and the <code>decide</code> tool never do. Each use behaves this way:</p>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Use</th><th>With no decision model the chat may use</th></tr></thead>
+  <tbody>
+    <tr><td>Phase gate that names no model</td><td>The chat's own model judges it. This happens when the chat has no decision model it may use, because none is set up, none is allowed at the chat's privacy level, or the one it would use cannot load or cannot take these questions. It also happens when the decision model it would use cannot be reached: a connection or certificate failure, a timeout, or a server error. The chat's model reads the same text and answers each question with a probability, and the same threshold and attempts apply. The gate's record says so, for example “This chat has no decision model it may use, so GPT-5.5, the chat's model, judged the gate.” Any other failure of the decision model, such as a rejected key, a rate limit or an answer that cannot be read, gets no fallback: it counts as an evaluation error, and two in a row block the phase. It is also an evaluation error when the chat has no model to ask, or when the chat's model fails, gives an answer that cannot be read or takes more than 300 seconds.</td></tr>
+    <tr><td>Phase gate that names a model</td><td>Only that model judges it. A model the chat may not use is refused when you set the gate. A model that cannot be reached counts as an evaluation error, which never passes, and two errors in a row block the phase.</td></tr>
+    <tr><td>Monitors</td><td>Not available. A monitor never falls back to the chat's model. The Monitors dialog offers to install one.</td></tr>
+    <tr><td>The <code>decide</code> tool</td><td>Not available. The tool never falls back to the chat's model. It answers “No decision model is available. Ask the user to install one”, and the agent passes that on.</td></tr>
+  </tbody>
+</table></div>
+<p>A gate judged by the chat's model is billed at the chat model's rate. It counts toward the chat's cost and is never stopped by a usage limit.</p>
+
+<h2 id="decisions-chat">A decision model as the chat's model</h2>
+<p>Pick a decision model in the model picker, where decision models have their own group, like any other model. In a terminal, <code>biorouter models set --provider ollama_decision --model tev1:0.8b</code> does the same. Such a chat has no agent and no tools. You write the question and its options, or start a message with a question line such as <code>Q: Is the form signed?</code>, then paste the text. Each message gets one answer card with its probability and whether it meets the threshold.</p>
+<p>A decision chat on a model on this computer is private from its first message. A browser opened with <code>biorouter serve</code> cannot change a chat's model, so it cannot start a decision chat, but it shows the answer cards.</p>
+
+<h2 id="decisions-cost">Cost</h2>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Model</th><th>Price per million input tokens</th></tr></thead>
+  <tbody>
+    <tr><td>joey-1</td><td>$0.01</td></tr>
+    <tr><td>elephant-1</td><td>$0.035</td></tr>
+    <tr><td>mammoth-1</td><td>$0.10</td></tr>
+    <tr><td>Any Ollama decision model</td><td>Not metered. It counts as $0.</td></tr>
+  </tbody>
+</table></div>
+<p>Output is free, and an answer is about one token per question. Screening 600 notes of about 2,000 tokens each costs about $0.012 on joey-1 and $0.12 on mammoth-1. Notes that long do not fit <code>tev1:0.8b</code>; see <a href="#decisions-get">Get a decision model</a>.</p>
+<ul>
+  <li>Decision calls count in the chat's cost under the composer, in Home, and in <strong>Settings → App → Usage</strong>, on their own line, Decision models.</li>
+  <li>They count toward usage limits, but a limit never stops them, because a check cut off part way would leave a monitor's verdict unknown.</li>
+  <li>A remote decision may take 10 seconds (<code class="code-token">BIOROUTER_DECISION_TIMEOUT</code>). The first call to a local model gets at least 30 seconds, because it includes loading the model.</li>
+</ul>
+
+<h2 id="decisions-privacy">Privacy</h2>
+<p>A chat is as private as its least private model, and its decision models count. They are the chat's default decision model, its monitors that are on, and the gates and phase monitors of its open phases.</p>
+<div class="doc-table-scroll"><table>
+  <thead><tr><th>Chat model</th><th>Decision model</th><th>The chat</th></tr></thead>
+  <tbody>
+    <tr><td>Versa</td><td>joey-1 on Baseten, chosen before the first message and confirmed</td><td>Public. Versa keeps answering, but the chat cannot use private extensions, private knowledge bases or private chats.</td></tr>
+    <tr><td>Versa</td><td><code>tev1:0.8b</code> on this computer</td><td>Private</td></tr>
+    <tr><td>Ollama on this computer</td><td>joey-1, confirmed</td><td>Public</td></tr>
+    <tr><td>Claude Code or Codex</td><td>Any</td><td>Public</td></tr>
+    <tr><td>Versa, already private</td><td>joey-1 added later</td><td>Refused when you save. Nothing is saved.</td></tr>
+  </tbody>
+</table></div>
+<p>When a change would make a chat public, the dialog says so in one line, for example “This chat will be public: joey-1 runs on Baseten.” Its tip explains that the chat's own model keeps answering, but the chat can't use private extensions, knowledge bases or chats, and that a model on this computer keeps it private.</p>
+<ul>
+  <li><strong>When the dialog can tell in advance</strong>, as when you choose such a model for a monitor or a gate, the line sits above <strong>Save</strong> or <strong>Save gate</strong>, and choosing it is your answer.</li>
+  <li><strong>Otherwise the change waits.</strong> For example, when you switch a monitor on or choose the <strong>Decision model for this chat</strong>, the line appears with <strong>Cancel</strong> and <strong>Make it public</strong>. Nothing is saved until you choose <strong>Make it public</strong>.</li>
+  <li><strong>In a terminal</strong> the same line is printed with the explanation under it, and you confirm by typing the last six characters of the chat ID.</li>
+  <li><strong>Only you make a chat public this way</strong>, on a chat with no messages yet, or one you made public from History or with <code>biorouter session declassify</code>. The agent cannot. The configured default and the automatic choice never make a chat public.</li>
+  <li><strong>Removing the last public decision model</strong> shows “This chat becomes private at your next message.” Its tip adds that public models can't be used in it after that unless you make it public from History. A terminal says to make it public with <code>biorouter session declassify</code> instead.</li>
+  <li><strong>A copy starts without public decision models.</strong> A branch, a copy or an import of a chat, and a chat you make public from History, has its monitors on public decision models switched off and a public default decision model cleared, so they have to be chosen again. Its gates are left as they are. A branch or copy of a chat on a public model, such as Claude Code or Codex, keeps them on.</li>
+  <li><strong>A private chat never reaches a public decision model.</strong> It is refused before anything is sent. Choose a decision model on this computer, or start the work in a public chat.</li>
+  <li><strong>A public chat may use a decision model on this computer.</strong> Only probabilities come back into the chat, so no decision makes a chat private.</li>
+  <li><strong>Subagents follow the chat.</strong> A chat that a public decision model made public counts as public, so its subagents run as public chats even on its own private model.</li>
+  <li><strong>A Crew chat</strong> may use only decision models on this computer.</li>
+</ul>
+<p><a href="#privacy">Private and public</a> explains what a public chat cannot reach.</p>
+
+<h2 id="decisions-cli">From a terminal</h2>
+<pre><code># list the decision models this computer can use
+biorouter models decision list
+# install tev1:0.8b into the Ollama on this computer
+biorouter models decision pull
+# ask one question about a text
+biorouter decide --ask "Is the consent form signed?" &lt; note.txt
+# start a chat with a decision model and monitors
+biorouter session --decision-model tev1:0.8b --monitors monitors.yaml
+# read and change a chat's monitors, decisions and gates
+biorouter session monitors ID list
+biorouter session decisions ID
+biorouter session gates ID</code></pre>
+<p><code>biorouter decide</code> without <code>--session</code> records nothing in Biorouter, and prints what the run used. <a href="#cli-ref-session">Command line</a> covers every option, and the <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/agent-loop/decision-models.md">decision models guide</a> covers every setting.</p>
+</div>

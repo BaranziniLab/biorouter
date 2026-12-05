@@ -7,7 +7,7 @@ import logging
 import socket
 import unittest
 
-from support import SECRETS, EchoTestCase
+from support import LOOPBACK, SECRETS, EchoTestCase
 from brxt_kit.safe_http import (
     MAX_REDIRECTS,
     Credential,
@@ -278,7 +278,7 @@ class Binding(EchoTestCase):
 
     def test_untrusted_certificates_are_refused(self):
         target = Target(name="t", base_url=self.origin("a"), credential=Credential(env="A_TOKEN", scheme="bearer"))
-        http = SafeHttpClient([target], user_agent="t/1", environ=SECRETS, trust_env=False)
+        http = SafeHttpClient([target], user_agent="t/1", environ=SECRETS, network=LOOPBACK)
         with self.assertRaises(UpstreamError):
             http.read("t", "/x")
         self.assertEqual(self.sent(), [])

@@ -2420,6 +2420,7 @@ where
         .file("manifest.json")
         .ok_or_else(|| anyhow::anyhow!("Missing package manifest"))?;
     let candidate: serde_json::Value = serde_json::from_slice(&entry.data)?;
+    biorouter::extension_install::brxt::check_host_version(&entry.data)?;
     let name = candidate["name"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("Missing package name"))?;
@@ -2627,6 +2628,8 @@ fn checked_manifest(archive: &CheckedArchive) -> Result<serde_json::Value, Strin
     let manifest: serde_json::Value = serde_json::from_slice(&manifest_entry.data)
         .map_err(|e| format!("Failed to read bundle: {e}"))?;
     require_manifest_fields(&manifest)?;
+    biorouter::extension_install::brxt::check_host_version(&manifest_entry.data)
+        .map_err(|error| error.to_string())?;
     Ok(manifest)
 }
 
@@ -4631,6 +4634,46 @@ mod tests {
         .to_string();
         assert!(refusal.contains("ships no uv.lock"), "{refusal}");
         assert_eq!(note(), "note 1.3.0");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_update_requiring_a_newer_host_keeps_the_installed_package() {
+        use sha2::Digest;
+        let staging = TempDir::new().unwrap();
+        let name = "fixture-host-version-update";
+        let dir = extensions_dir().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let installed = serde_json::json!({
+            "name": name, "entry_point": "notes", "version": "1.0.0",
+        });
+        let installed_text = installed.to_string();
+        fs::write(dir.join("manifest.json"), &installed_text).unwrap();
+        let mut newer = installed.clone();
+        newer["version"] = "1.1.0".into();
+        newer["minimum_biorouter_version"] = "9999.0.0".into();
+        let bytes = office_zip(&[("manifest.json", newer.to_string().as_bytes())]);
+        let package = staging.path().join("update.brxt");
+        fs::write(&package, &bytes).unwrap();
+        let request = BrxtUpdateRequest {
+            folder_name: name.into(),
+            installed,
+            version: "1.1.0".into(),
+            sha256: hex::encode(Sha256::digest(&bytes)),
+            accept_unpinned: false,
+        };
+
+        let refusal = update_reviewed_with(&package, request, |_, _| async {
+            panic!("an update requiring a newer Biorouter reached the build")
+        })
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(refusal.contains("requires Biorouter 9999.0.0"), "{refusal}");
+        assert_eq!(
+            fs::read_to_string(dir.join("manifest.json")).unwrap(),
+            installed_text
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -6,6 +6,15 @@
   --av-4-bg: #bde6bd; --av-4-fg: #11531a;
   --av-6-bg: #b5dfff; --av-6-fg: #034a6f;
 }
+/* The same hues in dark: the app's dark pairs (parchment.theme.mjs), a deep
+   fill with a light initial on it. */
+@media (prefers-color-scheme: dark) {
+  .team {
+    --av-1-bg: #6b302d; --av-1-fg: #feddda;
+    --av-4-bg: #245127; --av-4-fg: #d4efd4;
+    --av-6-bg: #084a6e; --av-6-fg: #d0eafe;
+  }
+}
 
 /* Links that sit inside prose: ink, underlined by a 1px coral rule. */
 a.inline {

@@ -47,6 +47,9 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
+// Credential rows declared as data (`landing/declarations.json`): the parser,
+// the validation floors and the copy this release embeds.
+pub mod declared;
 mod expand;
 mod glob;
 mod lex;

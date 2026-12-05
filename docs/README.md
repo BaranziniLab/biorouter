@@ -60,6 +60,7 @@ Two kinds of document live here, and the difference matters more than any other 
 | [research](research/README.md) | External research: studies of other agentic coding tools, and of dictation applications and speech models, written to inform Biorouter's own design. |
 | [testing](testing/README.md) | The properties this repository's tests must hold: the audit of process-global state the crates read and write, the ledger of unlocked readers behind a family of CI flakes, and the standing guards that keep fixed hazards fixed. |
 | [benchmarking](benchmarking/README.md) | Plans and results for comparing Biorouter's agent harness with Codex and Claude Code on external benchmarks, starting with the plan to rerun BioRouterBench 1.1.0 with Biorouter's shipped configuration and to compare 1.94.5 with 1.94.6. |
+| [search-visibility](search-visibility/README.md) | How people and AI answer engines find Biorouter on the web: the research, the strategy for biorouter.ucsf.edu, the off-site actions awaiting the owner, and before-and-after measurement. |
 | [contributing](contributing/README.md) | How this documentation tree itself is written and maintained: the house style every file follows, and the live register of unresolved problems found in it. |
 
 ## Historical records

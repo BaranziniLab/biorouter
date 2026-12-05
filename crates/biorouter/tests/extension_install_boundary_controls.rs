@@ -9,10 +9,14 @@ use std::path::Path;
 use biorouter::extension_install::brxt::BrxtBundle;
 
 fn bundle(root: &Path) -> BrxtBundle {
+    BrxtBundle::open(&write_bundle(root, None)).unwrap()
+}
+
+fn write_bundle(root: &Path, floor: Option<serde_json::Value>) -> std::path::PathBuf {
     let path = root.join("boundary.brxt");
     let mut archive = zip::ZipWriter::new(fs::File::create(&path).unwrap());
     let options = zip::write::FileOptions::default();
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "name": "boundary-controls",
         "display_name": "Boundary controls",
         "description": "Owned archive extraction controls",
@@ -21,6 +25,9 @@ fn bundle(root: &Path) -> BrxtBundle {
         "repository": "https://example.invalid/boundary-controls",
         "env_vars": [],
     });
+    if let Some(floor) = floor {
+        manifest["minimum_biorouter_version"] = floor;
+    }
     for (name, body) in [
         ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
         ("README.md", b"# Synthetic boundary controls\n".to_vec()),
@@ -34,7 +41,45 @@ fn bundle(root: &Path) -> BrxtBundle {
         archive.write_all(&body).unwrap();
     }
     archive.finish().unwrap();
-    BrxtBundle::open(&path).unwrap()
+    path
+}
+
+#[test]
+fn a_bundle_respects_the_running_host_version_floor() {
+    let running = env!("CARGO_PKG_VERSION");
+    let release = running.split('+').next().unwrap();
+    let root = tempfile::tempdir().unwrap();
+
+    for floor in [
+        None,
+        Some(serde_json::json!("0.0.0")),
+        Some(serde_json::json!(format!("{release}+different.build"))),
+    ] {
+        let path = write_bundle(root.path(), floor);
+        assert!(BrxtBundle::open(&path).is_ok());
+    }
+
+    let floor = "9999.0.0";
+    let path = write_bundle(root.path(), Some(serde_json::json!(floor)));
+    let error = BrxtBundle::open(&path)
+        .err()
+        .expect("future floor is refused")
+        .to_string();
+    assert!(error.contains(running), "{error}");
+    assert!(error.contains(floor), "{error}");
+
+    for floor in [
+        serde_json::json!("1.2"),
+        serde_json::json!(null),
+        serde_json::json!(1),
+    ] {
+        let path = write_bundle(root.path(), Some(floor));
+        let error = BrxtBundle::open(&path)
+            .err()
+            .expect("invalid floor is refused")
+            .to_string();
+        assert!(error.contains("minimum_biorouter_version"), "{error}");
+    }
 }
 
 #[test]

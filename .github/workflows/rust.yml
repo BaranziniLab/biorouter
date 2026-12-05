@@ -20,10 +20,18 @@ name: Rust
 #                  on Windows the console-window regression test. A pull
 #                  request that changes code specific to macOS or Windows gets
 #                  that OS's FULL suite instead (scripts/ci/choose-os-suite.sh).
+#   website only   a pull request whose every changed path is under landing/
+#                  or docs/website/, none of them a website file the Rust build
+#                  reads, a symbolic link or a submodule
+#                  (scripts/ci/website-only.sh), runs `guards`, `changes`
+#                  and the gate and skips every job that builds or tests Rust.
+#                  A push to main of only such paths starts no run at all
+#                  (`on.push.paths` below). frontend.yml runs the site's checks.
 #   main, nightly  all of that, plus the FULL macOS and Windows suites (lib +
 #                  bins, Ollama readiness), the linux-gnu cross check, the
 #                  ubuntu socket gate and the informational host clippy.
-#   label ci:full  a pull request carrying it gets the main-branch set. GitHub
+#   label ci:full  a pull request carrying it gets the main-branch set, and a
+#                  website only one runs every Rust job too. GitHub
 #                  reads labels from the event that started the run, so add the
 #                  label and then push (or dispatch this workflow on the branch).
 #
@@ -32,12 +40,48 @@ name: Rust
 # unless every ubuntu job it names passed, so the cross gates, the socket gate
 # and the guards block a merge as well (before, only the three test jobs did).
 # Job names are a contract with branch protection: renaming any of the three
-# blocks every merge.
+# blocks every merge. On a website only pull request all three still report:
+# a job skipped by its own `if:` counts as passing for a required check. That
+# is why the pull_request trigger has no path filter, and must never get one:
+# a workflow that never starts leaves its required checks pending forever.
 
 on:
   pull_request:
   push:
     branches: [main]
+    # A push that changes only the website starts no run, so it cannot cancel
+    # an older main run either (concurrency, below). `**` keeps every path,
+    # the two exclusions leave the website out, and the lines after them put
+    # back the website files the Rust build or its tests read (RUST_READS in
+    # scripts/ci/website-only.sh, whose --check in `guards` holds this list and
+    # apps-smoke.yml's to it). Order matters: a later pattern overrides an
+    # earlier one. `**` matches dotted paths such as .github/ and .cargo/ too,
+    # by GitHub's word rather than a run of ours: the filter pattern cheat
+    # sheet defines `**` as zero or more of any character, and its table of
+    # file path patterns says `'**'` is the default when there is no path filter.
+    # The same docs say `**/` matches no folder too, so 'docs/website/*.md'
+    # repeats part of the line before it; it holds on any other reading, and
+    # the script derives it from that line.
+    #
+    # GitHub reads at most the first 3,000 files of a push's diff (older copies
+    # of its docs say 300): a push of more files, whose first 3,000 are all
+    # website files, starts no run even when a later file is code. A push of
+    # more than 1,000 commits, or one whose diff times out, always runs. A pull
+    # request is decided on its whole diff, with no such limit, and the nightly
+    # runs the tests whatever the pushes did.
+    paths:
+      - '**'
+      - '!landing/**'
+      - '!docs/website/**'
+      - 'landing/registry.json'
+      - 'landing/credits.json'
+      - 'landing/scripts/fixtures/baseten-catalog.json'
+      - 'landing/scripts/build-provider-catalog.mjs'
+      - 'landing/marketplace-search.js'
+      - 'landing/declarations.json'
+      - 'landing/scripts/lib/declarations-cases.json'
+      - 'docs/website/**/*.md'
+      - 'docs/website/*.md'
   schedule:
     - cron: "0 7 * * *"   # nightly: the full cross BUILD + glibc floor, and the full macOS/Windows suites
   # A schedule-only job is a job nobody can check. When this was written,
@@ -80,10 +124,13 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # 'true' runs the full macOS and Windows suites and the main-only extras;
-  # 'false' (an unlabelled pull request) runs the subset. Read only in step
-  # `if:` conditions, because a job-level `if:` cannot see `env`. Its name
+  # 'false' (an unlabelled pull request) runs the subset. Read in step `if:`
+  # conditions, because a job-level `if:` cannot see `env`, and by
+  # scripts/ci/choose-os-suite.sh and scripts/ci/website-only.sh. Its name
   # starts with neither CARGO nor RUST on purpose: rust-cache hashes those
   # variables into its key, and a new one would make every cache miss.
+  # `website-only.sh --check` holds this line as it is, and fails when a job
+  # sets its own CI_FULL_SUITE or a step reads an env name nothing sets.
   CI_FULL_SUITE: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
 # The repository's default token has been read-only since 2026-11-30, but that
@@ -94,6 +141,46 @@ permissions:
   contents: read
 
 jobs:
+  # ── 0. What the pull request changes ───────────────────────────────────────
+  # A pull request that changes only the website (landing/ and docs/website/,
+  # bar the website files the Rust build reads) runs no Rust: every job below
+  # that builds or tests Rust needs this one and is skipped when it answers
+  # true. scripts/ci/website-only.sh says what counts and prints its reason.
+  # The ci:full label makes it answer false (it reads CI_FULL_SUITE, above),
+  # so the label still runs every Rust job.
+  #
+  # Fail closed. Those jobs ask `!cancelled()` and skip only on an answer of
+  # exactly 'true', so when this job fails before it answers, or is skipped
+  # (every event but a pull request, where the answer is false anyway), its
+  # output is empty and they all run. `test (ubuntu-latest)` needs this job as
+  # well, so any failure here turns the gate red rather than passing quietly.
+  # That covers the one case where the Rust jobs can still skip on a failed
+  # job: `decide` answers true and a later step (a post step) then fails. The
+  # gate, not the skipped jobs, is what blocks the merge then. `guards` does not
+  # need it: it builds no Rust and carries the retired-name guard, which
+  # website text can trip, so it runs on every pull request.
+  #
+  # Every job here but this one, `guards` and the gate takes `needs: changes`
+  # and joins `!cancelled()` and the website_only test to its `if:` with &&,
+  # nightly ones included. `website-only.sh --check`, in `guards`, fails when
+  # one does not, and when the gate stops needing a job it guards.
+  changes:
+    name: Changed paths
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      website_only: ${{ steps.decide.outputs.website_only }}
+    steps:
+      # Depth 2: the merge commit and its base, so the script can read the diff.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Does the pull request change only the website?
+        id: decide
+        shell: bash
+        run: scripts/ci/website-only.sh
+
   # ── 1. Cheap guards ────────────────────────────────────────────────────────
   guards:
     # ⚠ A job with no timeout burns GitHub's SIX HOUR ceiling when it hangs,
@@ -120,6 +207,23 @@ jobs:
         run: |
           python3 -I scripts/check-workflow-hardening.py
           python3 -I scripts/check-workflow-hardening.py --self-test
+      # The `changes` job's decision. The self test proves each rule in a
+      # throwaway repository (a rename out of crates/, a folder named like the
+      # site's, a website file the Rust build reads, no base commit). --check
+      # holds the website files the Rust build reads to every Rust source and
+      # Cargo manifest, the walks of docs/ and of site folders included, and to
+      # the push filters here and in apps-smoke.yml, so a new `include_bytes!`
+      # or `read_dir` of site files cannot be skipped without a word. It holds
+      # this file's wiring too: `changes` on pull requests only, `needs:
+      # changes` and `!cancelled()` on every job that builds or tests Rust, and
+      # the gate's needs. The self test seeds each fault --check must find (a
+      # site path in a Rust string, a new walk, a stale list line, a drifted
+      # push filter, each piece of the wiring removed) and fails if --check
+      # misses one.
+      - name: Website only pull requests skip Rust, and the site files Rust reads are listed
+        run: |
+          ./scripts/ci/website-only.sh --self-test
+          ./scripts/ci/website-only.sh --check
       - name: Version consistency (CLI = daemon = GUI)
         run: ./scripts/check-version-consistency.sh
       # The capability is "Biorouter Copilot" wherever a person reads it -- never
@@ -199,7 +303,8 @@ jobs:
   # The cold check is ~9 minutes, inside the pull request budget.
   cross-check:
     timeout-minutes: 40
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.website_only != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -257,7 +362,8 @@ jobs:
   socket-gate:
     name: No inheritable sockets (x86_64-pc-windows-gnu)
     timeout-minutes: 40
-    if: github.event_name != 'schedule'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'schedule' && needs.changes.outputs.website_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -296,6 +402,8 @@ jobs:
     # key (a dependency in Cargo.lock, the toolchain, a CARGO_* env) is cold by
     # design, and an evicted cache makes it cold without one.
     timeout-minutes: 60
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -436,6 +544,8 @@ jobs:
   integration:
     name: integration (ubuntu, ${{ matrix.shard }}/${{ github.event_name == 'pull_request' && 3 || 1 }})
     timeout-minutes: 75
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website_only != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -852,13 +962,15 @@ jobs:
           npx playwright test tests/e2e/serve-app-microphone.spec.ts tests/e2e/serve-dictation.spec.ts --reporter=list
 
   # The required check `test (ubuntu-latest)`. A gate rather than a test job:
-  # it fails unless every ubuntu job above passed (a job a `schedule` run skips
-  # by design counts as passing). `!cancelled()` and not `always()`: a gate that
+  # it fails unless every ubuntu job above passed. A skipped job counts as
+  # passing: one a `schedule` run skips by design, every Rust job a website
+  # only pull request skips, and `changes` on any event but a pull request. A
+  # failed `changes` does not. `!cancelled()` and not `always()`: a gate that
   # still wants to run on a cancelled run can sit queued and hold a
   # concurrency group (computer-use-package-acceptance.yml, 2026-09-18).
   test-ubuntu:
     name: test (ubuntu-latest)
-    needs: [guards, cross-check, socket-gate, lib-tests, integration]
+    needs: [changes, guards, cross-check, socket-gate, lib-tests, integration]
     if: ${{ !cancelled() }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
@@ -890,9 +1002,14 @@ jobs:
   # and 7 GB of memory, and the `biorouter` test crate alone outgrows it. The
   # job ran 58 minutes median on a pull request, the longest in the repository,
   # on the runner pool GitHub limits to five at a time.
+  #
+  # A website only pull request skips this job (`changes`), and the required
+  # check reports the skip as passing.
   test-macos:
     name: test (macos-latest)
     timeout-minutes: 120
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website_only != 'true' }}
     runs-on: macos-latest
     steps:
       # Depth 2: the merge commit and its base, so the chooser can read the diff.
@@ -1065,9 +1182,14 @@ jobs:
   # Nobody here develops on Windows, so that code is tested nowhere else
   # before merge. Measured 2026-11-13 the full job ran 33 minutes median on a
   # pull request: 11.5 compiling lib and bin tests, 11.1 running them.
+  #
+  # A website only pull request skips this job (`changes`), and the required
+  # check reports the skip as passing.
   test-windows:
     name: test (windows-latest)
     timeout-minutes: 75
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.website_only != 'true' }}
     runs-on: windows-latest
     steps:
       # Depth 2: the merge commit and its base, so the chooser can read the diff.
@@ -1222,8 +1344,11 @@ jobs:
     timeout-minutes: 120
     # The jobs above that skip `schedule` pick up workflow_dispatch on their
     # own; this one has to name it, or the button would run everything EXCEPT
-    # the job it was added for.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # the job it was added for. It needs `changes` as every job here that builds
+    # or tests Rust does (website-only.sh --check holds that): `changes` is
+    # skipped on a schedule and a dispatch, and `!cancelled()` runs this anyway.
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.website_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1393,10 +1518,11 @@ jobs:
   #
   # `!cancelled()`: it runs whenever the artifact exists, even when a Linux check of
   # cross-build-nightly failed after the upload. When the build itself failed there is no
-  # artifact, and the download step fails on its own.
+  # artifact, and the download step fails on its own. It needs `changes` as every job here
+  # that builds or tests Rust does; `changes` is skipped on a schedule and a dispatch.
   windows-native-dictation:
-    needs: cross-build-nightly
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    needs: [changes, cross-build-nightly]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.website_only != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

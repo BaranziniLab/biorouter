@@ -53,6 +53,8 @@ pub mod snowflake;
 pub mod testprovider;
 pub mod tetrate;
 #[cfg(test)]
+mod template_tokens_tests;
+#[cfg(test)]
 mod tier_tests;
 pub mod tool_turn;
 pub mod toolshim;

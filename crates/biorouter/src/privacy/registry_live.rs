@@ -37,7 +37,7 @@ pub(crate) fn raise_private_extensions(
         changed |= raise_one(&mut authority.extensions, extension_name, affiliation);
     }
     if changed {
-        persist(&authority)?;
+        persist(&mut authority)?;
     }
     Ok(())
 }
@@ -118,14 +118,42 @@ fn load_from_disk() -> Result<PrivateAuthority, String> {
     serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
-fn persist(authority: &PrivateAuthority) -> Result<(), String> {
-    let path = authority_path();
+fn persist(authority: &mut PrivateAuthority) -> Result<(), String> {
+    persist_at(&authority_path(), authority)
+}
+
+/// Write the authority to `path`, merged over what the file holds now.
+///
+/// A daemon loads the file once, and another process (a second daemon, the
+/// terminal) may raise an entry after that. Replacing the file with this
+/// process's memory dropped that raise. The merge is [`raise_one`], so it only
+/// raises, and this process adopts the merged answer, which can only be
+/// stricter than what it held. A file that does not parse holds nothing to
+/// keep.
+///
+/// Two processes merging at the same moment can each still miss the other's
+/// raise until a later write. The write stays atomic, and a marketplace load
+/// makes every raise of the rows it read again.
+fn persist_at(path: &Path, authority: &mut PrivateAuthority) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "private authority path has no parent".to_owned())?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let bytes = serde_json::to_vec(authority).map_err(|error| error.to_string())?;
-    atomic_write(&path, &bytes)
+    let mut merged = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<PrivateAuthority>(&bytes).ok())
+        .unwrap_or_default();
+    for (identity, affiliation) in &authority.extensions {
+        raise_one(
+            &mut merged.extensions,
+            identity.clone(),
+            affiliation.clone(),
+        );
+    }
+    let bytes = serde_json::to_vec(&merged).map_err(|error| error.to_string())?;
+    atomic_write(path, &bytes)?;
+    *authority = merged;
+    Ok(())
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -164,5 +192,73 @@ mod tests {
             authority["fixture"],
             Some(BTreeSet::from(["ucsf".to_owned()]))
         );
+    }
+
+    /// Brief 11. A daemon loads the authority once, and another process (a
+    /// second daemon, the terminal) may raise an entry after that. A write
+    /// that replaced the file with this process's memory dropped that raise;
+    /// the write now merges over the file as it stands, by the same
+    /// raise-only rule, and this process adopts the merged answer.
+    #[test]
+    fn a_daemon_persist_keeps_a_raise_another_process_wrote() {
+        let set =
+            |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|id| (*id).to_owned()).collect() };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("marketplace")
+            .join("private-authority.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let theirs = PrivateAuthority {
+            extensions: BTreeMap::from([
+                ("example-private".to_owned(), None),
+                (
+                    "example-private-shared".to_owned(),
+                    Some(set(&["example-institution-a", "example-institution-b"])),
+                ),
+            ]),
+        };
+        std::fs::write(&path, serde_json::to_vec(&theirs).unwrap()).unwrap();
+
+        let mut ours = PrivateAuthority {
+            extensions: BTreeMap::from([
+                ("example-private-ours".to_owned(), None),
+                (
+                    "example-private-shared".to_owned(),
+                    Some(set(&["example-institution-b", "example-institution-c"])),
+                ),
+            ]),
+        };
+        persist_at(&path, &mut ours).unwrap();
+
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let expected = BTreeMap::from([
+            ("example-private".to_owned(), None),
+            ("example-private-ours".to_owned(), None),
+            (
+                "example-private-shared".to_owned(),
+                Some(set(&["example-institution-b"])),
+            ),
+        ]);
+        assert_eq!(
+            written.extensions, expected,
+            "the other process's raise was dropped"
+        );
+        assert_eq!(
+            ours.extensions, expected,
+            "this process did not adopt the merge"
+        );
+
+        // A corrupt file holds nothing to keep; the write still lands.
+        std::fs::write(&path, b"not json").unwrap();
+        let mut only_ours = PrivateAuthority {
+            extensions: BTreeMap::from([("example-private-ours".to_owned(), None)]),
+        };
+        persist_at(&path, &mut only_ours).unwrap();
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written.extensions, only_ours.extensions);
     }
 }

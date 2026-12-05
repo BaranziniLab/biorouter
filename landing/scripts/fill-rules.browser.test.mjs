@@ -19,6 +19,11 @@
 //   - forced colours draw the outlines the fills dropped;
 //   - no page scrolls sideways.
 //
+// The site follows the visitor's system setting, light or dark (owner ruling,
+// 2026-12-03), so the fill and composer rules run in both colour schemes, each
+// against that scheme's tokens, and a dark page is also held to have no light
+// box left in it.
+//
 // Playwright is resolved out of ui/desktop/node_modules, as the other browser
 // tests here do. LANDING_ROOT points the test at another copy of the site, which
 // is how it was shown red against the pre-sweep stylesheets.
@@ -26,7 +31,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,13 +40,32 @@ const REPO = resolve(SCRIPTS, '../..');
 const ROOT = process.env.LANDING_ROOT ? resolve(process.env.LANDING_ROOT) : resolve(SCRIPTS, '..');
 const PLAYWRIGHT = join(REPO, 'ui/desktop/node_modules/playwright/index.mjs');
 
-const FILL = 'rgb(244, 244, 242)';
-const FILL_STRONG = 'rgb(234, 234, 230)';
-const PAPER = 'rgb(255, 255, 255)';
-const CORAL = 'rgb(184, 90, 50)';
+// The tokens of site.css as the browser computes them, in each colour scheme. HAIRLINE is
 // --line-composer: --border-subtle at 60%, the resting hairline of the app's composer card (R-32).
-const HAIRLINE = 'rgba(228, 228, 224, 0.6)';
+const SCHEMES = {
+  light: {
+    FILL: 'rgb(244, 244, 242)',
+    FILL_STRONG: 'rgb(234, 234, 230)',
+    PAPER: 'rgb(255, 255, 255)',
+    CORAL: 'rgb(184, 90, 50)',
+    HAIRLINE: 'rgba(228, 228, 224, 0.6)',
+  },
+  dark: {
+    FILL: 'rgb(35, 35, 32)',
+    FILL_STRONG: 'rgb(44, 44, 41)',
+    PAPER: 'rgb(27, 27, 25)',
+    CORAL: 'rgb(232, 137, 95)',
+    HAIRLINE: 'rgba(48, 47, 44, 0.6)',
+  },
+};
 const CLEAR = /^(transparent|rgba\(\d+, \d+, \d+, 0\))$/;
+
+// Every docs page, read from the docs nav (docs/website/shell.html, assembled into docs.html), so a
+// page added there is covered with no edit here.
+const DOC_PAGES = [...readFileSync(join(ROOT, 'docs.html'), 'utf8').matchAll(/class="docs-nav-item"[^>]*data-page="([a-z0-9-]+)"/g)]
+  .map((m) => `docs.html#${m[1]}`);
+// The six guide pages (guides.css) and the 404 page, which GitHub Pages serves at any missing address.
+const GUIDE_PAGES = ['faq.html', 'local-models.html', 'mcp-client.html', 'browser-access.html', 'knowledge-bases.html', 'r-and-python.html', '404.html'];
 
 // What may still draw a full outline: a floating surface the animations show, the
 // schedule's ring marker, Crew's recipes (the app has not converted Crew), and the
@@ -120,16 +144,33 @@ if (!existsSync(PLAYWRIGHT)) {
         color: cs.color,
       };
     });
-  /** Hovers and focus ease over 125ms: read the painted value once it has landed. */
-  const settle = (page) => page.waitForTimeout(260);
+  /**
+   * Hovers and focus edges ease over 125 to 175ms, and under load a frame can land late, so one read
+   * after a fixed wait could catch a colour mid transition (a flake seen once in twelve runs). This
+   * polls the painted value until it is the one wanted, then asserts on a last read, which names the
+   * value it saw when the wanted one never came.
+   */
+  async function landed(page, selector, prop, want, message) {
+    await page.waitForFunction(
+      ([s, p, w]) => { const e = document.querySelector(s); return !!e && getComputedStyle(e)[p] === w; },
+      [selector, prop, want],
+      { polling: 50, timeout: 3000 },
+    ).catch(() => {});
+    const got = await page.locator(selector).first().evaluate((e, p) => getComputedStyle(e)[p], prop);
+    assert.equal(got, want, message);
+  }
   const quiet = (edge) => edge.w === 0 || edge.st === 'none' || CLEAR.test(edge.c);
   const noEdge = (p, what) => {
     for (const side of ['top', 'right', 'bottom', 'left']) assert.ok(quiet(p[side]), `${what}: a visible ${side} edge ${JSON.stringify(p[side])}`);
   };
 
+  for (const scheme of ['light', 'dark']) {
+  const { FILL, FILL_STRONG, PAPER, CORAL, HAIRLINE } = SCHEMES[scheme];
+  /** open() in this colour scheme. */
+  const at = (path, width, extra = {}) => open(path, width, { colorScheme: scheme, ...extra });
   for (const width of [1440, 390]) {
-    test(`the shared parts rest on fills with no outline at ${width}px`, async () => {
-      const { page, close } = await open('baam.html', width);
+    test(`the shared parts rest on fills with no outline at ${width}px in ${scheme}`, async () => {
+      const { page, close } = await at('baam.html', width);
       await page.waitForSelector('#ext-featured .ext-card');
 
       const slack = await paint(page, '.header-slack, .nav .slack-link');
@@ -140,13 +181,10 @@ if (!existsSync(PLAYWRIGHT)) {
       assert.equal(search.bg, FILL, 'the BAAM search rests on the fill');
       noEdge(search, 'the BAAM search');
       await page.hover('#baam-search');
-      await settle(page);
-      assert.equal((await paint(page, '#baam-search')).bg, FILL_STRONG, 'the search steps to the strong fill under the pointer');
+      await landed(page, '#baam-search', 'backgroundColor', FILL_STRONG, 'the search steps to the strong fill under the pointer');
       await page.focus('#baam-search');
-      await settle(page);
-      const focused = await paint(page, '#baam-search');
-      assert.equal(focused.top.c, CORAL, 'a typed-in search draws the coral edge');
-      assert.equal(focused.bg, FILL, 'and a focused field does not change under the pointer');
+      await landed(page, '#baam-search', 'borderTopColor', CORAL, 'a focused search draws the coral edge');
+      await landed(page, '#baam-search', 'backgroundColor', FILL, 'and a focused field does not change under the pointer');
 
       const tag = await paint(page, '#ext-featured .tag:not(.private):not(.public):not(.affiliation)');
       assert.equal(tag.bg, FILL, 'a tag is the fill');
@@ -157,10 +195,8 @@ if (!existsSync(PLAYWRIGHT)) {
       noEdge(dl, 'the .brxt button');
       if (width > 640) {
         await page.hover('#ext-featured .brxt-chip');
-        await settle(page);
-        const hover = await paint(page, '#ext-featured .brxt-chip');
-        assert.equal(hover.bg, FILL_STRONG, 'it steps to the strong fill');
-        assert.notEqual(hover.color, CORAL, 'a hover is neutral, never coral');
+        await landed(page, '#ext-featured .brxt-chip', 'backgroundColor', FILL_STRONG, 'it steps to the strong fill');
+        assert.notEqual((await paint(page, '#ext-featured .brxt-chip')).color, CORAL, 'a hover is neutral, never coral');
       }
 
       const band = await paint(page, '.community');
@@ -169,8 +205,8 @@ if (!existsSync(PLAYWRIGHT)) {
       await close();
     });
 
-    test(`the docs parts rest on fills with no outline at ${width}px`, async () => {
-      const { page, close } = await open('docs.html#privacy', width);
+    test(`the docs parts rest on fills with no outline at ${width}px in ${scheme}`, async () => {
+      const { page, close } = await at('docs.html#privacy', width);
       await page.waitForSelector('.doc-page.active .note');
 
       const note = await paint(page, '.doc-page.active .note:not(.warn)');
@@ -196,14 +232,13 @@ if (!existsSync(PLAYWRIGHT)) {
         assert.equal(search.bg, FILL, 'the docs search rests on the fill');
         noEdge(search, 'the docs search');
         await page.focus('.docs-search input');
-        await settle(page);
-        assert.equal((await paint(page, '.docs-search input')).top.c, CORAL);
+        await landed(page, '.docs-search input', 'borderTopColor', CORAL, 'a focused docs search draws the coral edge');
       }
       await close();
     });
 
-    test(`the index draws windows on fills and its composer cards on the page ground at ${width}px`, async () => {
-      const { page, close } = await open('index.html', width);
+    test(`the index draws windows on fills and its composer cards on the page ground at ${width}px in ${scheme}`, async () => {
+      const { page, close } = await at('index.html', width);
       await page.waitForSelector('.art-hub .hub-card');
       const frame = await paint(page, '.art-hub');
       noEdge(frame, 'the art frame');
@@ -245,8 +280,8 @@ if (!existsSync(PLAYWRIGHT)) {
       await close();
     });
 
-    test(`a composer card's edge turns coral where the animation shows it focused, and nothing moves, at ${width}px`, async () => {
-      const { page, close } = await open('index.html', width);
+    test(`a composer card's edge turns coral where the animation shows it focused, and nothing moves, at ${width}px in ${scheme}`, async () => {
+      const { page, close } = await at('index.html', width);
       await page.waitForSelector('.art-hub .hub-card');
       await page.waitForSelector('.art-skills .sk-composer', { state: 'attached' });
       const box = (sel) => page.locator(sel).first().evaluate((e) => {
@@ -259,19 +294,16 @@ if (!existsSync(PLAYWRIGHT)) {
       const hubBefore = await box('.art-hub .hub-card');
       assert.equal(await top('.art-hub .hub-card'), HAIRLINE);
       await page.evaluate(() => document.querySelector('.art-hub .hub-caret').classList.add('on'));
-      await settle(page);
-      assert.equal(await top('.art-hub .hub-card'), CORAL, 'the hub card takes the focus edge while the prompt types');
+      await landed(page, '.art-hub .hub-card', 'borderTopColor', CORAL, 'the hub card takes the focus edge while the prompt types');
       assert.deepEqual(await box('.art-hub .hub-card'), hubBefore, 'the hub card does not move when the edge turns');
       await page.evaluate(() => document.querySelector('.art-hub .hub-caret').classList.remove('on'));
-      await settle(page);
-      assert.equal(await top('.art-hub .hub-card'), HAIRLINE, 'the hub card returns to its hairline');
+      await landed(page, '.art-hub .hub-card', 'borderTopColor', HAIRLINE, 'the hub card returns to its hairline');
 
       // The skills tile turns its card's edge while the command is typed.
       const skillsBefore = await box('.art-skills .sk-composer');
       assert.equal(await top('.art-skills .sk-composer'), HAIRLINE);
       await page.evaluate(() => document.querySelector('.art-skills').classList.add('is-edge'));
-      await settle(page);
-      assert.equal(await top('.art-skills .sk-composer'), CORAL, 'the skills card takes the focus edge while typing');
+      await landed(page, '.art-skills .sk-composer', 'borderTopColor', CORAL, 'the skills card takes the focus edge while typing');
       assert.deepEqual(await box('.art-skills .sk-composer'), skillsBefore, 'the skills card does not move when the edge turns');
 
       // The dictation tile turns its card's edge while the field is focused for recording.
@@ -279,14 +311,13 @@ if (!existsSync(PLAYWRIGHT)) {
       const dictationBefore = await box('.art-dictation .dx-composer');
       assert.equal(await top('.art-dictation .dx-composer'), HAIRLINE);
       await page.evaluate(() => document.querySelector('.art-dictation').classList.add('is-edge'));
-      await settle(page);
-      assert.equal(await top('.art-dictation .dx-composer'), CORAL, 'the dictation card takes the focus edge while recording');
+      await landed(page, '.art-dictation .dx-composer', 'borderTopColor', CORAL, 'the dictation card takes the focus edge while recording');
       assert.deepEqual(await box('.art-dictation .dx-composer'), dictationBefore, 'the dictation card does not move when the edge turns');
       await close();
     });
 
-    test(`the download page's ways-to-use tiles follow the fills and the composer rule at ${width}px`, async () => {
-      const { page, close } = await open('download.html#ways', width);
+    test(`the download page's ways-to-use tiles follow the fills and the composer rule at ${width}px in ${scheme}`, async () => {
+      const { page, close } = await at('download.html#ways', width);
       await page.waitForSelector('[data-art="access-jupyter"] .ajl', { state: 'attached' });
       for (const name of ['access-gui', 'access-tui', 'access-cli', 'access-serve', 'access-jupyter']) {
         const frame = await paint(page, `[data-art="${name}"]`);
@@ -330,31 +361,67 @@ if (!existsSync(PLAYWRIGHT)) {
         assert.equal((await paint(page, `[data-art="${tile}"] ${sendSel}`)).bg, FILL, `the idle Send in the ${tile} card rests on the fill`);
         const before = await box(sel);
         await page.evaluate(([s, c]) => document.querySelector(s).classList.add(c), [`[data-art="${tile}"] ${focus[0]}`, focus[1]]);
-        await settle(page);
-        assert.equal((await paint(page, sel)).top.c, CORAL, `the ${tile} card takes the focus edge while typing`);
+        await landed(page, sel, 'borderTopColor', CORAL, `the ${tile} card takes the focus edge while typing`);
         assert.deepEqual(await box(sel), before, `the ${tile} card does not move when the edge turns`);
         await page.evaluate(([s, c]) => document.querySelector(s).classList.remove(c), [`[data-art="${tile}"] ${focus[0]}`, focus[1]]);
-        await settle(page);
-        assert.equal((await paint(page, sel)).top.c, HAIRLINE, `the ${tile} card returns to its hairline`);
+        await landed(page, sel, 'borderTopColor', HAIRLINE, `the ${tile} card returns to its hairline`);
       }
       await close();
     });
 
-    test(`no page scrolls sideways at ${width}px`, async () => {
-      for (const path of ['index.html', 'download.html', 'about.html', 'baam.html', 'docs.html#privacy']) {
-        const { page, close } = await open(path, width);
+    // The colour scheme moves no box, so the page width is measured once. Every docs page in the
+    // nav is measured (decisions and orchestration among them), not only the privacy page.
+    if (scheme === 'light') test(`no page scrolls sideways at ${width}px`, async () => {
+      for (const path of ['index.html', 'download.html', 'about.html', 'baam.html', ...GUIDE_PAGES, ...DOC_PAGES]) {
+        const { page, close } = await at(path, width);
         const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
         assert.ok(sw <= iw, `${path}: scrollWidth ${sw} > ${iw}`);
         await close();
       }
     });
   }
+  }
+
+  // A dark page keeps no light box: a hard coded white, a light window or a white chip would show as
+  // a lamp on the dark ground. What may stay light: the ink button and the skip link, which turn to
+  // the light ink in dark as the inverse of their light selves (the skip link sits off screen until a
+  // keyboard reaches it), and anything smaller than a 16px square (status dots and the cursor). Every
+  // animation draws its final frame here, since motion is reduced. This reads background-color only:
+  // a literal text colour or SVG fill is caught where it is written, by look-rules.test.mjs.
+  const LIGHT_OK = /btn-dark|^a\.skip /;
+  test('no box on a dark page paints a light ground', async () => {
+    assert.ok(DOC_PAGES.length >= 10, `the docs nav lists ${DOC_PAGES.length} pages`);
+    const pages = ['index.html', 'download.html', 'about.html', 'baam.html', ...GUIDE_PAGES, ...DOC_PAGES];
+    const lit = new Map();
+    for (const path of pages) {
+      const { page, close } = await open(path, 1440, { colorScheme: 'dark' });
+      await page.waitForTimeout(250);
+      const hits = await page.evaluate(() => {
+        const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        const out = [];
+        for (const e of document.querySelectorAll('body *')) {
+          const cs = getComputedStyle(e);
+          if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+          const r = e.getBoundingClientRect();
+          if (r.width < 16 || r.height < 16) continue;
+          const m = cs.backgroundColor.match(/^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/);
+          if (!m || (m[4] !== undefined && +m[4] < 0.5)) continue;
+          const L = 0.2126 * lin(+m[1]) + 0.7152 * lin(+m[2]) + 0.0722 * lin(+m[3]);
+          if (L > 0.5) {
+            const cls = String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className);
+            out.push(`${e.tagName.toLowerCase()}.${cls.split(' ').join('.')} ${cs.backgroundColor}`);
+          }
+        }
+        return out;
+      });
+      for (const h of hits) if (!LIGHT_OK.test(h) && !lit.has(h)) lit.set(h, path);
+      await close();
+    }
+    assert.deepEqual([...lit].map(([h, p]) => `${h} @ ${p}`), []);
+  });
 
   test('no box on any page still draws an outline, beyond the floating surfaces and Crew', async () => {
-    const pages = [
-      'index.html', 'download.html', 'about.html', 'baam.html',
-      ...['getstarted', 'app', 'cli', 'privacy', 'extensions', 'agentloop', 'architecture', 'crew', 'providers'].map((d) => `docs.html#${d}`),
-    ];
+    const pages = ['index.html', 'download.html', 'about.html', 'baam.html', ...GUIDE_PAGES, ...DOC_PAGES];
     const outlined = new Map();
     for (const path of pages) {
       const { page, close } = await open(path, 1440);

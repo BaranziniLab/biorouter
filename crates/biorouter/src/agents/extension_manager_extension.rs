@@ -755,6 +755,12 @@ fn marketplace_install_transaction(
         url: descriptor.download_url.as_str().to_owned(),
     })
     .enabled(enable);
+    // A unit test's install reads its row from the registry the test pinned
+    // for the handler (`TEST_REGISTRY`), the one the handler resolved it from.
+    #[cfg(test)]
+    if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
+        transaction = transaction.read_catalog_for_test(catalog);
+    }
     // A retry pinned to an archive installs only those bytes.
     if let Some(sha256) = pinned_archive {
         transaction = transaction.expect_archive_sha256(sha256);
@@ -773,6 +779,23 @@ fn resolve_marketplace_extension(
 ) -> Result<crate::marketplace::MarketplaceExtensionDescriptor, ExtensionManagerToolError> {
     catalog
         .resolve_extension_for_install(registry_id, caller)
+        .cloned()
+        .map_err(|error| ExtensionManagerToolError::OperationFailed {
+            message: error.to_string(),
+        })
+}
+
+/// Resolve a row to remove what it installed. Removal downloads nothing, so the
+/// catalog floor does not apply and a person can uninstall what an older
+/// catalog let them install; the caller check does, so a private row stays
+/// refused to a public caller.
+fn resolve_marketplace_extension_for_removal(
+    catalog: &crate::marketplace::MarketplaceCatalog,
+    registry_id: &str,
+    caller: crate::privacy::ProviderTier,
+) -> Result<crate::marketplace::MarketplaceExtensionDescriptor, ExtensionManagerToolError> {
+    catalog
+        .resolve_extension_for_removal(registry_id, caller)
         .cloned()
         .map_err(|error| ExtensionManagerToolError::OperationFailed {
             message: error.to_string(),
@@ -820,14 +843,22 @@ async fn preflight_marketplace_deletions(
         .map_err(|error| ExtensionManagerToolError::OperationFailed {
             message: error.to_string(),
         })?;
+    preflight_marketplace_deletions_in(&loaded.catalog, registry_ids, caller)
+}
+
+/// The deletion preflight against one catalog. Each row resolves for removal,
+/// never for install: a catalog floor above this build must not stop a person
+/// uninstalling what an older catalog let them install.
+fn preflight_marketplace_deletions_in(
+    catalog: &crate::marketplace::MarketplaceCatalog,
+    registry_ids: &[String],
+    caller: crate::privacy::ProviderTier,
+) -> Result<Vec<ValidatedMarketplaceDeletion>, ExtensionManagerToolError> {
     let mut plans = Vec::with_capacity(registry_ids.len());
     for registry_id in registry_ids {
-        let descriptor = resolve_marketplace_extension(&loaded.catalog, registry_id, caller)?;
-        let matches_registry_id = |recorded: &str| {
-            loaded
-                .catalog
-                .matches_extension_receipt(recorded, &descriptor.registry_id)
-        };
+        let descriptor = resolve_marketplace_extension_for_removal(catalog, registry_id, caller)?;
+        let matches_registry_id =
+            |recorded: &str| catalog.matches_extension_receipt(recorded, &descriptor.registry_id);
         let package = validated_marketplace_package_at(
             &descriptor,
             crate::privacy::provenance::marketplace_installs_matching(matches_registry_id),
@@ -4308,6 +4339,87 @@ mod tests {
         assert!(ensure_descriptor_unchanged(&approved, &changed).is_err());
     }
 
+    /// The fixture catalog with the catalog floor `floor` declared for its
+    /// public row, through the declarations channel's own parser.
+    fn floored_marketplace_catalog(floor: &str) -> crate::marketplace::MarketplaceCatalog {
+        let declarations = crate::marketplace_declarations::Declarations::from_bytes(
+            &serde_json::to_vec(&serde_json::json!({
+                "format": 1,
+                "extensions": { "manager-public-fixture": { "min_biorouter": floor } },
+                "tool_kinds": [],
+                "credentials": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        marketplace_catalog().with_declarations(declarations)
+    }
+
+    /// A row above its catalog floor is refused for install, since an install
+    /// downloads a bundle this build cannot run, and still resolves for removal,
+    /// which downloads nothing. The caller check holds on both.
+    #[test]
+    fn a_marketplace_row_above_its_floor_resolves_for_removal_only() {
+        let catalog = floored_marketplace_catalog("99.0.0");
+        for caller in [ProviderTier::Public, ProviderTier::Private] {
+            let refusal = resolve_marketplace_extension(&catalog, "manager-public-fixture", caller)
+                .unwrap_err()
+                .to_string();
+            assert!(refusal.contains("requires Biorouter 99.0.0"), "{refusal}");
+            let removal = resolve_marketplace_extension_for_removal(
+                &catalog,
+                "manager-public-fixture",
+                caller,
+            )
+            .unwrap();
+            assert_eq!(removal.registry_id, "manager-public-fixture");
+        }
+
+        // A private row stays refused to a public caller for removal too.
+        let hidden = resolve_marketplace_extension_for_removal(
+            &catalog,
+            "manager-private-fixture",
+            ProviderTier::Public,
+        )
+        .unwrap_err();
+        assert!(hidden.to_string().contains("unavailable"), "{hidden}");
+        assert!(resolve_marketplace_extension_for_removal(
+            &catalog,
+            "manager-private-fixture",
+            ProviderTier::Private,
+        )
+        .is_ok());
+    }
+
+    /// The floor is not part of the descriptor an approval binds, so a floor
+    /// that appears between the card and the click leaves the row "unchanged".
+    /// The install resolves the row again after the click
+    /// (`handle_install_extension`), and that resolution checks the floor, so
+    /// the install is refused rather than run on a build below it.
+    #[test]
+    fn an_install_approved_before_its_floor_appeared_is_refused_at_install() {
+        let before = marketplace_catalog()
+            .with_declarations(crate::marketplace_declarations::Declarations::default());
+        let approved =
+            resolve_marketplace_extension(&before, "manager-public-fixture", ProviderTier::Public)
+                .unwrap();
+
+        let after = floored_marketplace_catalog("99.0.0");
+        let same_row = resolve_marketplace_extension_for_removal(
+            &after,
+            &approved.registry_id,
+            ProviderTier::Public,
+        )
+        .unwrap();
+        assert!(ensure_descriptor_unchanged(&approved, &same_row).is_ok());
+
+        let refusal =
+            resolve_marketplace_extension(&after, &approved.registry_id, ProviderTier::Public)
+                .unwrap_err()
+                .to_string();
+        assert!(refusal.contains("requires Biorouter 99.0.0"), "{refusal}");
+    }
+
     #[tokio::test]
     async fn marketplace_install_and_delete_are_advertised_tools() {
         let (_dir, _manager, client, _session_id) = a_live_tool_client().await;
@@ -4493,6 +4605,16 @@ mod tests {
         let descriptor = trusted_marketplace_extension(registry_id, ProviderTier::Public)
             .await
             .unwrap_or_else(|error| panic!("the shipped {registry_id} descriptor loads: {error}"));
+        deletion_fixture_for(registry_id, &descriptor, label)
+    }
+
+    /// An installed package recorded as installed from `registry_id`, the row
+    /// `descriptor`: its directory, its configuration and its provenance.
+    fn deletion_fixture_for(
+        registry_id: &str,
+        descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
+        label: &str,
+    ) -> DeletionFixture {
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let extension_name = format!("ManagerDelete{label}{suffix}");
         let config_key = crate::config::extensions::name_to_key(&extension_name);
@@ -4509,6 +4631,7 @@ mod tests {
                 source_url: Some(descriptor.download_url.as_str().to_owned()),
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -4521,6 +4644,41 @@ mod tests {
         };
         fixture.assert_provenance_present();
         fixture
+    }
+
+    /// The agent's uninstall door resolves rows for removal: a row above its
+    /// catalog floor still names the package a person installed from an older
+    /// catalog, and a private row stays refused to a public caller.
+    #[test]
+    fn marketplace_deletion_preflight_names_a_row_above_its_floor() {
+        let _path_root = pinned_path_root();
+        let catalog = floored_marketplace_catalog("99.0.0");
+        let descriptor = resolve_marketplace_extension_for_removal(
+            &catalog,
+            "manager-public-fixture",
+            ProviderTier::Public,
+        )
+        .unwrap();
+        let fixture = deletion_fixture_for("manager-public-fixture", &descriptor, "AboveFloor");
+
+        let plans = preflight_marketplace_deletions_in(
+            &catalog,
+            &["manager-public-fixture".to_owned()],
+            ProviderTier::Public,
+        )
+        .unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].descriptor.registry_id, "manager-public-fixture");
+        assert_eq!(plans[0].package.provenance.config_key, fixture.config_key);
+        fixture.assert_provenance_present();
+
+        let hidden = preflight_marketplace_deletions_in(
+            &catalog,
+            &["manager-private-fixture".to_owned()],
+            ProviderTier::Public,
+        )
+        .unwrap_err();
+        assert!(hidden.to_string().contains("unavailable"), "{hidden}");
     }
 
     fn tool_result_text(result: &CallToolResult) -> String {
@@ -6285,6 +6443,7 @@ mod tests {
             source_url: source_url.map(str::to_owned),
             bundle_sha256: None,
             recorded_at: None,
+            ..Default::default()
         }
     }
 
@@ -8167,6 +8326,7 @@ mod install_retry_wiring_tests {
         let built = Arc::new(AtomicBool::new(false));
         let saw_build = built.clone();
         let report = marketplace_install_transaction(entry, true, pinned)
+            .read_catalog_for_test(registry_listing(&entry.registry_id))
             .run_reviewed_file(archive.to_path_buf(), move |_, _| async move {
                 saw_build.store(true, Ordering::SeqCst);
                 Ok(())
@@ -8257,6 +8417,7 @@ mod install_retry_wiring_tests {
             source_url: Some(entry.download_url.to_string()),
             bundle_sha256: None,
             recorded_at: None,
+            ..Default::default()
         };
         crate::privacy::provenance::record(&entry.extension_name, record.clone()).unwrap();
         let moved = InstallRetry::pinned_archive(Some(&retry), &entry);
@@ -8409,12 +8570,9 @@ mod install_retry_wiring_tests {
     // own, resolved by the handler's own rule (`TEST_REGISTRY`), and the
     // download and the `uv sync` are local (`local_bundles`).
 
-    /// A registry of one row, for an extension of the test's own, as BAAM
-    /// serves it, and that row as a public chat resolves it.
-    fn registry_with_one_row(
-        tag: &str,
-    ) -> (Arc<MarketplaceCatalog>, MarketplaceExtensionDescriptor) {
-        let id = format!("retry-handler-{tag}-{}", uuid::Uuid::new_v4().simple());
+    /// A registry of one public row, `id`, for an extension of the test's
+    /// own, as BAAM serves it.
+    fn registry_listing(id: &str) -> Arc<MarketplaceCatalog> {
         let registry = serde_json::json!({
             "version": 2,
             "source": "https://biorouter.ucsf.edu/baam",
@@ -8437,11 +8595,22 @@ mod install_retry_wiring_tests {
             }],
             "skills": [],
         });
-        let catalog = MarketplaceCatalog::from_bytes(&serde_json::to_vec(&registry).unwrap())
-            .expect("the fixture registry is valid");
+        Arc::new(
+            MarketplaceCatalog::from_bytes(&serde_json::to_vec(&registry).unwrap())
+                .expect("the fixture registry is valid"),
+        )
+    }
+
+    /// A registry of one row, for an extension of the test's own, as BAAM
+    /// serves it, and that row as a public chat resolves it.
+    fn registry_with_one_row(
+        tag: &str,
+    ) -> (Arc<MarketplaceCatalog>, MarketplaceExtensionDescriptor) {
+        let id = format!("retry-handler-{tag}-{}", uuid::Uuid::new_v4().simple());
+        let catalog = registry_listing(&id);
         let entry = resolve_marketplace_extension(&catalog, &id, ProviderTier::Public)
             .expect("a public row resolves for a public chat");
-        (Arc::new(catalog), entry)
+        (catalog, entry)
     }
 
     /// The message a failed call returned.

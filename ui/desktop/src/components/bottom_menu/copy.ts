@@ -210,14 +210,15 @@ export const FOLDER_ACCESS_COPY = {
     'Use the separate key configured with biorouter serve --folder-access-approval. It is cleared after each revocation.',
   /**
    * What folder approval covers, said exactly, on Home and in a chat, behind the Working folder
-   * label's InfoTip. Only the Developer and Files extensions' editor, file analysis and image tools
-   * ask (`admit_file_access` in `agents/extension_manager.rs`, `file_access_plan` in
-   * `biorouter-mcp/src/file_access.rs`); the shell and the PDF, Word and Excel tools never do. A
+   * label's InfoTip. The Developer and Files extensions' editor, file analysis and image tools,
+   * and the bundled Web & Documents readers (J-P02: PDF, Word and Excel reads), ask
+   * (`admit_file_access` in `agents/extension_manager.rs`, `file_access_plan` in
+   * `biorouter-mcp/src/file_access.rs`); the shell and the document tools' writes never do. A
    * tool can still ask first as the person's permission mode says, so nothing here claims that
    * nothing else asks.
    */
   whoAsks:
-    'The file editor, file analysis and image tools ask before they use another folder. Shell commands and document tools do not ask.',
+    'The file editor, file analysis and image tools, and the document readers, ask before they use another folder. Shell commands and document writes do not ask.',
 } as const;
 
 export const FOOTER_COPY = {

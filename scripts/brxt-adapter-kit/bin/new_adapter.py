@@ -44,7 +44,7 @@ sys.path.insert(0, str(KIT_ROOT))
 
 from brxt_kit import KIT_VERSION, provenance  # noqa: E402
 from brxt_kit.spec import AdapterSpec, load_adapter_spec  # noqa: E402
-from brxt_kit.tools import build_server  # noqa: E402
+from brxt_kit.tools import WRITE_APPROVAL, build_server  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vendor_kit  # noqa: E402
@@ -55,7 +55,7 @@ _TOP_KEYS = {
     "kit_spec", "version", "authors", "copyright_holder", "copyright_year", "manifest", "adapter", "skills",
     "readme_intro", "provenance",
 }
-_MANIFEST_KEYS = {"name", "display_name", "description", "repository", "license", "env_vars"}
+_MANIFEST_KEYS = {"name", "display_name", "description", "repository", "license", "env_vars", "minimum_biorouter_version"}
 _SKILL_KEYS = {"name", "description", "form", "method_skill", "moved_to", "moved_body", "title"}
 _PLACEHOLDER = re.compile(r"@@[A-Z_]+@@")
 _SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -117,6 +117,13 @@ def tools_list(spec: AdapterSpec) -> str:
     svc = spec.service
     if spec.kind == "tombstone":
         return f"- `{svc}_status`: shows why {spec.display_name} was retired and what to use instead. It calls no service."
+    if spec.typed:
+        return (
+            f"- `{svc}_status`: shows which targets are configured, their routes and which settings are present. "
+            "It never shows a value and makes no network call.\n"
+            "- The adapter's own typed tools, each making the requests its description names. A tool marked read "
+            f"only runs without asking in Smart approval; a tool that changes data is marked destructive. {WRITE_APPROVAL}"
+        )
     lines = [
         f"- `{svc}_status`: shows which targets are configured, their routes and which settings are present. "
         "It never shows a value and makes no network call.",
@@ -125,8 +132,7 @@ def tools_list(spec: AdapterSpec) -> str:
     ]
     if spec.has_writes:
         lines.append(
-            f"- `{svc}_write`: changes data on a declared write route. It is marked destructive, so Biorouter "
-            "asks you before every call."
+            f"- `{svc}_write`: changes data on a declared write route. It is marked destructive. {WRITE_APPROVAL}"
         )
     return "\n".join(lines)
 
@@ -190,8 +196,9 @@ def _skill_text(skill: dict[str, Any], spec: AdapterSpec) -> str:
     )
     example = next((e for t in spec.targets for e in t.examples if e.startswith("/")), "/")
     write_rule = (
-        f"- `{spec.service}_write` changes data. Use it only for what the person asked for; Biorouter asks them "
-        "to approve every call."
+        f"- `{spec.service}_write` changes data. Use it only for what the person asked for. Whether Biorouter "
+        "asks the person first depends on their permission mode, and in Completely Autonomous it runs without "
+        "asking, so never call it on a guess."
         if spec.has_writes
         else "- This extension is read only: it has no write tool."
     )
@@ -315,6 +322,11 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
         adapter[key] = manifest_in[manifest_key]
     adapter.setdefault("kit_spec", 1)
     spec = load_adapter_spec(adapter)
+    if "minimum_biorouter_version" in manifest_in and manifest_in["minimum_biorouter_version"] != spec.minimum_biorouter_version:
+        raise GeneratorError(
+            "manifest.minimum_biorouter_version differs from adapter.minimum_biorouter_version; leave it out of "
+            "manifest and the generator copies the adapter's floor"
+        )
     env_vars = list(manifest_in.get("env_vars") or [])
     skills = list(source.get("skills") or [])
     if spec.kind in {"sunset", "tombstone"}:
@@ -350,6 +362,9 @@ def plan(source: dict[str, Any], previous: Optional[Path] = None) -> tuple[Adapt
             for s in skills
         ],
     }
+    if spec.minimum_biorouter_version is not None:
+        # Biorouter refuses to install a bundle above its own version (extension_install/brxt.rs).
+        manifest["minimum_biorouter_version"] = spec.minimum_biorouter_version
     if record is not None:
         manifest["credits"] = provenance.manifest_credits(record)
     year = str(source.get("copyright_year") or datetime.date.today().year)

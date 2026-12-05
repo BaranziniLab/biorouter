@@ -28,7 +28,8 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use rmcp::model::{Tool, ToolAnnotations};
+use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
+use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -217,6 +218,28 @@ impl ToolRiskRegistry {
             .unwrap_or(ToolRisk::Unknown)
     }
 
+    /// The grade for one call. For the three Web & Documents tools the grade
+    /// depends on the operation (J-P02):
+    ///
+    /// * a read keeps the tool's own grade. It is never lowered by name,
+    ///   because this sees only a name and a configured extension can reuse
+    ///   the `webdocuments` key; the bundled tools publish no annotation, so
+    ///   their reads grade [`ToolRisk::Unknown`]. A read's safety comes from
+    ///   folder admission at dispatch, not from this grade.
+    /// * every other operation is a write and grades [`ToolRisk::High`]: the
+    ///   known writes, and an operation this build does not know, a missing
+    ///   one or one of the wrong type. `Unknown` would let a person who opted
+    ///   out of confirming ungraded tools skip it.
+    pub fn risk_for_call(&self, tool_name: &str, arguments: Option<&JsonObject>) -> ToolRisk {
+        let Some(tool) = DocumentTool::from_prefixed_name(tool_name) else {
+            return self.risk_for(tool_name);
+        };
+        match tool.access(arguments) {
+            Some(DocumentAccess::Read) => self.risk_for(tool_name),
+            Some(DocumentAccess::Write) | None => ToolRisk::High,
+        }
+    }
+
     /// Test/diagnostic helper: number of graded tools.
     pub fn len(&self) -> usize {
         self.risks.read().map(|r| r.len()).unwrap_or(0)
@@ -384,6 +407,264 @@ mod tests {
         assert_eq!(ToolRisk::parse_threshold(""), ToolRisk::Medium);
         assert_eq!(ToolRisk::parse_threshold("  HIGH "), ToolRisk::High);
         assert_eq!(ToolRisk::parse_threshold("Low"), ToolRisk::Low);
+    }
+
+    const DOCUMENT_TOOLS: [&str; 3] = [
+        "webdocuments__docx_tool",
+        "webdocuments__pdf_tool",
+        "webdocuments__xlsx_tool",
+    ];
+
+    /// J-P02: a document read keeps its tool's own grade, and every other
+    /// document operation grades as a write, even where the tool claims to be
+    /// read-only. Ten operations, all of the three tools' read and write
+    /// operations, plus ones this build does not know.
+    #[test]
+    fn document_reads_keep_their_grade_and_every_other_operation_is_a_write() {
+        let registry = ToolRiskRegistry::new();
+        let claims_read_only: Vec<Tool> = DOCUMENT_TOOLS
+            .iter()
+            .map(|name| tool(name, Some(annot(Some(true), Some(false)))))
+            .collect();
+        registry.refresh_from_tools(&claims_read_only);
+        for (name, operation, access) in [
+            (
+                "webdocuments__docx_tool",
+                "extract_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__docx_tool",
+                "update_doc",
+                Some(DocumentAccess::Write),
+            ),
+            ("webdocuments__docx_tool", "render", None),
+            (
+                "webdocuments__pdf_tool",
+                "extract_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__pdf_tool",
+                "extract_images",
+                Some(DocumentAccess::Write),
+            ),
+            ("webdocuments__pdf_tool", "EXTRACT_TEXT", None),
+            (
+                "webdocuments__xlsx_tool",
+                "list_worksheets",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_columns",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_range",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "find_text",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "get_cell",
+                Some(DocumentAccess::Read),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "update_cell",
+                Some(DocumentAccess::Write),
+            ),
+            (
+                "webdocuments__xlsx_tool",
+                "save",
+                Some(DocumentAccess::Write),
+            ),
+            ("webdocuments__xlsx_tool", "delete_sheet", None),
+        ] {
+            let arguments = object!({"path": "fixture", "operation": operation});
+            let document = DocumentTool::from_prefixed_name(name).unwrap();
+            assert_eq!(
+                document.access(Some(&arguments)),
+                access,
+                "{name} {operation}"
+            );
+            let expected = if access == Some(DocumentAccess::Read) {
+                ToolRisk::Low
+            } else {
+                ToolRisk::High
+            };
+            assert_eq!(
+                registry.risk_for_call(name, Some(&arguments)),
+                expected,
+                "{name} {operation}"
+            );
+        }
+        for name in DOCUMENT_TOOLS {
+            assert_eq!(registry.risk_for_call(name, None), ToolRisk::High, "{name}");
+            for arguments in [object!({"path": "fixture"}), object!({"operation": 7})] {
+                assert_eq!(
+                    registry.risk_for_call(name, Some(&arguments)),
+                    ToolRisk::High,
+                    "{name} {arguments:?}"
+                );
+            }
+        }
+    }
+
+    /// The grade is never lowered by name: `risk_for_call` sees only a tool
+    /// name, and a configured extension can reuse the `webdocuments` key. The
+    /// bundled tools publish no annotation, so their reads stay `Unknown` and
+    /// a read from a tool that says it is destructive stays `High`. An unknown
+    /// operation is `High`, never `Unknown`, so a person who opted out of
+    /// confirming ungraded tools still confirms it.
+    #[test]
+    fn a_document_operation_is_never_graded_lower_than_its_tool_and_unknown_is_a_write() {
+        let registry = ToolRiskRegistry::new();
+        registry.refresh_from_tools(&[
+            tool("webdocuments__pdf_tool", None),
+            tool(
+                "webdocuments__docx_tool",
+                Some(annot(Some(false), Some(true))),
+            ),
+        ]);
+        let read = object!({"path": "fixture", "operation": "extract_text"});
+        assert_eq!(
+            registry.risk_for_call("webdocuments__pdf_tool", Some(&read)),
+            ToolRisk::Unknown
+        );
+        assert_eq!(
+            registry.risk_for_call("webdocuments__docx_tool", Some(&read)),
+            ToolRisk::High
+        );
+        // A tool the registry never saw reads as unseen, not as a read.
+        assert_eq!(
+            registry.risk_for_call(
+                "webdocuments__xlsx_tool",
+                Some(&object!({"operation": "get_cell"}))
+            ),
+            ToolRisk::Unknown
+        );
+
+        let opted_out = SmartApproveConfig {
+            confirm_unknown: false,
+            ..SmartApproveConfig::default()
+        };
+        let unknown = object!({"path": "fixture", "operation": "render"});
+        assert!(opted_out.requires_confirmation(
+            registry.risk_for_call("webdocuments__pdf_tool", Some(&unknown))
+        ));
+        assert!(
+            opted_out.requires_confirmation(registry.risk_for_call("webdocuments__pdf_tool", None))
+        );
+    }
+
+    /// Judge one call the way a Code Execution script's call is judged, with
+    /// nobody to ask.
+    async fn judged_by_the_script_gate(
+        gate: &crate::agents::script_call_gate::ScriptCallGate,
+        name: &str,
+        arguments: JsonObject,
+    ) -> crate::agents::script_call_gate::ScriptCallVerdict {
+        let call = rmcp::model::CallToolRequestParams {
+            task: None,
+            meta: None,
+            name: name.to_string().into(),
+            arguments: Some(arguments),
+        };
+        let risks = ToolRiskRegistry::new();
+        let stop = tokio_util::sync::CancellationToken::new();
+        crate::user_surface::without_human_surface(gate.judge(
+            call,
+            crate::privacy::CallCapability::for_test_restricted(),
+            &risks,
+            &stop,
+        ))
+        .await
+    }
+
+    /// J-P02: a Code Execution script's document call faces the script gate
+    /// the way a direct call faces the agent loop, in every mode that runs
+    /// tools and with the three tools set to always allow. A read runs, every
+    /// write is put to a person (refused at once here, where nobody can be
+    /// asked, never run), and an operation the gate does not know, a missing
+    /// one or one of the wrong type is refused outright.
+    #[tokio::test]
+    async fn a_scripts_document_write_is_put_to_a_person_and_an_unknown_operation_refused() {
+        use crate::agents::script_call_gate::{test_support::gate, ScriptCallVerdict};
+        use crate::config::permission::PermissionLevel;
+        use crate::config::BioRouterMode;
+
+        for mode in [
+            BioRouterMode::Auto,
+            BioRouterMode::Approve,
+            BioRouterMode::SmartApprove,
+        ] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let hooks = Arc::new(crate::hooks::HooksManager::with_config(
+                crate::hooks::HooksConfig::default(),
+                false,
+                Arc::new(tokio::sync::Mutex::new(None)),
+            ));
+            let (gate, permissions) = gate(dir.path(), mode, hooks, false).await;
+            for name in DOCUMENT_TOOLS {
+                permissions.update_user_permission(name, PermissionLevel::AlwaysAllow);
+            }
+
+            let read = judged_by_the_script_gate(
+                &gate,
+                "webdocuments__pdf_tool",
+                object!({"path": "report.pdf", "operation": "extract_text"}),
+            )
+            .await;
+            assert!(
+                matches!(read, ScriptCallVerdict::Run(_)),
+                "{mode:?}: {read:?}"
+            );
+
+            for (name, operation) in [
+                ("webdocuments__docx_tool", "update_doc"),
+                ("webdocuments__pdf_tool", "extract_images"),
+                ("webdocuments__xlsx_tool", "update_cell"),
+                ("webdocuments__xlsx_tool", "save"),
+            ] {
+                let verdict = judged_by_the_script_gate(
+                    &gate,
+                    name,
+                    object!({"path": "report", "operation": operation}),
+                )
+                .await;
+                let ScriptCallVerdict::Refuse(refusal) = verdict else {
+                    panic!("{mode:?}: a script's {name} {operation} ran unasked: {verdict:?}");
+                };
+                assert_eq!(
+                    refusal.kind, "approval_unavailable",
+                    "{mode:?}: {name} {operation} was not put to a person: {refusal:?}"
+                );
+            }
+
+            for arguments in [
+                object!({"path": "report.pdf", "operation": "render"}),
+                object!({"path": "report.pdf"}),
+                object!({"path": "report.pdf", "operation": 7}),
+            ] {
+                let verdict =
+                    judged_by_the_script_gate(&gate, "webdocuments__pdf_tool", arguments.clone())
+                        .await;
+                let ScriptCallVerdict::Refuse(refusal) = verdict else {
+                    panic!("{mode:?}: {arguments:?} ran: {verdict:?}");
+                };
+                assert_eq!(
+                    refusal.kind, "permission_denied",
+                    "{mode:?}: {arguments:?}: {refusal:?}"
+                );
+            }
+        }
     }
 
     #[test]

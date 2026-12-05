@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest import mock
 
-from support import SECRETS, EchoTestCase, adapter_data
+from support import HOST_META, SECRETS, EchoTestCase, adapter_data
 from brxt_kit import spec as spec_module
 from brxt_kit import tools
 from brxt_kit.safe_http import Credential, SafeHttpClient, SpecError, Target
@@ -18,7 +18,7 @@ async def _list_and_call(server, calls=()):
         listed = {t.name: t for t in await client.list_tools()}
         results = []
         for name, arguments in calls:
-            result = await client.call_tool(name, arguments, raise_on_error=False)
+            result = await client.call_tool(name, arguments, raise_on_error=False, meta=HOST_META)
             results.append((bool(result.is_error), "\n".join(getattr(b, "text", "") for b in result.content)))
         instructions = client.instructions or ""
         return listed, results, instructions
@@ -47,7 +47,13 @@ class ToolShapes(unittest.TestCase):
         # A single choice is written as "const" in JSON Schema.
         self.assertEqual(write_schema["properties"]["target"].get("enum", [write_schema["properties"]["target"].get("const")]), ["alpha"])
         self.assertEqual(write_schema["properties"]["method"]["enum"], ["POST", "DELETE"])
-        self.assertIn("asks the person before every write", instructions)
+        # Until Biorouter's every-mode list lands (OP-P0-01), a write asks only as
+        # the person's permission mode decides; the tools must say exactly that.
+        self.assertIn("permission mode", instructions)
+        self.assertIn("permission mode", write.description)
+        for text in (instructions, write.description):
+            self.assertNotIn("before every", text)
+            self.assertNotIn("every call", text)
 
     def test_read_only_adapter_has_no_write_tool(self):
         spec = spec_module.load_adapter_spec(adapter_data("single-adapter.json"))
@@ -79,6 +85,7 @@ class Refusals(EchoTestCase):
         spec = spec_module.AdapterSpec(
             id="refusalagent", display_name="RefusalAgent", service="refusal", service_title="Refusal",
             kind="adapter", instructions="", targets=(target,), notice=None, log_level_env=None,
+            minimum_biorouter_version="1.95.0",
         )
         return tools.build_server(spec, version="0.2.0", client=self.client([target], env=env))
 

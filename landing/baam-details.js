@@ -350,7 +350,8 @@ window.BAAM_DETAILS = {
     needs: 'R with the gptr package (1.0 or later; plan mode needs 1.2.0 or later, and recording 1.3.0), a session served through gptr\'s MCP endpoint, and uv. Served with no mode named, gptr 1.3.0 and later use auto mode by default, so the agent may change objects; mode = "manual" lets it only read. A private model in Biorouter.',
     sources: [
       'Your own R session, through gptr (Broccolito/gptr)'
-    ]
+    ],
+    links: [{ label: 'gptr documentation', href: 'https://broccolito.github.io/gptr/' }]
   },
   'biorouter-biomcp': {
     domain: 'Genomics & omics',
