@@ -613,6 +613,31 @@ mod tests {
         BrxtBundle::open(&path).unwrap();
     }
 
+    /// A bundle's root provenance record, README and licence are installed with
+    /// the rest of it, byte for byte, by the one extraction every `.brxt`
+    /// installer shares, so its credits and licence text travel with it (PD7).
+    #[test]
+    fn a_bundle_s_root_documents_are_installed_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let provenance: &[u8] = b"# Provenance\r\n\r\nCredits: Example Lab, example.test.\r\n";
+        let licence: &[u8] = b"Example licence text.\n\tNo warranty.\n";
+        let path = bundle_with_extra_entries(
+            dir.path(),
+            "example-extension",
+            &[("PROVENANCE.md", provenance), ("LICENSE", licence)],
+        );
+        let bundle = BrxtBundle::open(&path).unwrap();
+        let install = dir.path().join("install");
+        bundle.extract_to(&install).unwrap();
+        for (name, body) in [
+            ("PROVENANCE.md", provenance),
+            ("README.md", b"# Fixture\n".as_slice()),
+            ("LICENSE", licence),
+        ] {
+            assert_eq!(fs::read(install.join(name)).unwrap(), body, "{name}");
+        }
+    }
+
     /// The layer that mirrors no disk's rules: whatever an extraction leaves as
     /// `manifest.json` must be the bytes `open` checked. Here an existing link
     /// inside the folder (which extraction follows, since it stays inside)
