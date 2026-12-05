@@ -1,10 +1,12 @@
 name: Deploy landing site
 
 # Publishes the static landing site in landing/ (the former biorouter-landing
-# repo, custom domain biorouter.ucsf.edu) to GitHub Pages. Runs on every push to
-# main that touches landing/, docs/website/ (the docs page's sources) or this
-# workflow, so the landing page ships together with the app, and once a day, to
-# refresh the Baseten model catalog published beside it.
+# repo, custom domain biorouter.ucsf.edu) to GitHub Pages: only the files on the
+# list in landing/scripts/build-pages-artifact.mjs, never the whole folder,
+# which also holds build scripts, catalogs, notes and video sources. Runs on
+# every push to main that touches landing/, docs/website/ (the docs page's
+# sources) or this workflow, so the landing page ships together with the app,
+# and once a day, to refresh the Baseten model catalog published beside it.
 #
 # One-time setup before the first successful run (see landing/README.md):
 #   1. Release the biorouter.ucsf.edu custom domain from the old
@@ -97,6 +99,16 @@ jobs:
       - name: Check what search engines and link previews read
         run: node landing/scripts/check-seo.mjs
 
+      # Only the website is published (the deploy job's staging step). The
+      # mutant suite first, then the list against the tree: every tracked file
+      # in landing/ is published, excluded, or not published with a reason, and
+      # everything a published page loads or links is on the list.
+      - name: Check the publish list still refuses what it must
+        run: node --test landing/scripts/build-pages-artifact.test.mjs
+
+      - name: Check the publish list against the tree
+        run: node landing/scripts/build-pages-artifact.mjs --check
+
       - name: Check the three registry outputs are what baam.html generates
         run: node landing/scripts/build-registry.mjs --check
 
@@ -118,7 +130,8 @@ jobs:
       # that is being published: the privacy facet, the tier badges in both the
       # rendered and the no-JS view, and the tag row that deletes rather than
       # wraps what does not fit. Without it the entire shelf UI could regress and
-      # still ship, because the published bytes are `landing/` as-is — there is
+      # still ship, because the published pages are the files in `landing/`,
+      # copied unchanged (the staging step only picks which files), so there is
       # no build step between this repo and biorouter.ucsf.edu whose failure
       # would catch anything.
       - name: Install the Playwright module and a chromium
@@ -276,14 +289,25 @@ jobs:
       - name: Write the sitemap
         run: node landing/scripts/build-seo.mjs --sitemap landing/sitemap.xml
 
+      # landing/ also holds build scripts and their test fixtures, the BAAM
+      # catalogs, notes, agent instruction files and video sources. Copy only
+      # the website into a folder of its own, print what it holds, and fail on
+      # an excluded name or folder, a file not on the list, or a listed file
+      # (the pages, registry.json, credits.json, the sitemap, CNAME) missing.
+      # The Baseten feed is published whenever one of the two steps above
+      # produced it.
+      - name: Stage only the website
+        run: node landing/scripts/build-pages-artifact.mjs "${RUNNER_TEMP}/site"
+
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
-      - name: Upload landing/ as the Pages artifact
+      - name: Upload the staged website as the Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           # Served as-is (no Jekyll). The CNAME inside sets the custom domain.
-          path: landing
+          # The action leaves out names that start with a dot.
+          path: ${{ runner.temp }}/site
 
       - name: Deploy to GitHub Pages
         id: deployment

@@ -278,6 +278,20 @@ jobs:
         if: ${{ !cancelled() }}
         run: node landing/scripts/check-seo.mjs
 
+      # What the deploy publishes: only the files on the list in
+      # build-pages-artifact.mjs. The mutant suite, then the list against the
+      # tree, so a new site file left off the list, or a page that loads one,
+      # fails here rather than going missing from the live site.
+      - name: The publish list refuses what it must
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node --test landing/scripts/build-pages-artifact.test.mjs
+
+      - name: The publish list covers the tree
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node landing/scripts/build-pages-artifact.mjs --check
+
   # ── The BAAM shelf in a real browser ──────────────────────────────────────
   # The generator steps in `static` prove the CATALOG is right. This proves the PAGE
   # is: that the privacy facet matches a card's declared tier rather than a
