@@ -21,7 +21,7 @@ Modules:
   way Biorouter reduces them (kit 1.2.0).
 """
 
-KIT_VERSION = "1.2.0"
+KIT_VERSION = "1.2.1"
 
 # The runtime half's own modules (kit 1.2.0). An adapter's build and contract
 # test refuse a vendored.json that lists any other file under _kit/, and a file

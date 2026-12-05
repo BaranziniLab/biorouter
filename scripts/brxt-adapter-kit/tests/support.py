@@ -48,7 +48,8 @@ def adapter_data(name: str) -> dict[str, Any]:
 
 
 # The Biorouter version every test call states in its tools/call _meta, and the
-# floor the fixtures declare (kit 1.2.0, OP-P0-07).
+# floor the fixtures declare (kit 1.2.0, OP-P0-07). The floor is optional since
+# kit 1.2.1; test_host_gate.py covers a spec without one.
 HOST_VERSION = "1.95.0"
 HOST_META = {"biorouter-host-version": HOST_VERSION}
 
