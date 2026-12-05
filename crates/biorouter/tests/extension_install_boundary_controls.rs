@@ -112,8 +112,7 @@ fn the_shared_manifest_check_ignores_a_malformed_floor_and_keeps_a_real_one() {
         }
     }
     let error = check_host_version(&manifest(Some(serde_json::json!("9999.0.0"))))
-        .err()
-        .expect("a released floor above the running version is refused")
+        .expect_err("a released floor above the running version is refused")
         .to_string();
     assert!(error.contains("9999.0.0"), "{error}");
 }
