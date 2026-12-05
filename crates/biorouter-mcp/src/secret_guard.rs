@@ -1535,12 +1535,13 @@ pub(crate) mod h1_fixtures {
             // The same with the glob assigned without quotes: the assignment stores the text
             // `cred*`, and the quoted use reads it as that one name, which no file has.
             "F=cred*; cd ~/.aws; cat \"$F\"".into(),
-            // Files of the cloud command lines, which `main` reads too (SCOPE 3.8, D16).
-            "ls ~/.aws/login".into(),
-            "cat ~/.azure/config".into(),
-            "cat ~/.azure/azureProfile.json".into(),
-            "cat ~/.config/gcloud/active_config".into(),
-            "cat ~/.config/gcloud/configurations/config_default".into(),
+            // Files of invented cloud command lines, shaped like real ones, which `main` reads
+            // too (SCOPE 3.8, D16).
+            "ls ~/.aws/example-login".into(),
+            "cat ~/.example-tenant/config".into(),
+            "cat ~/.example-tenant/exampleProfile.json".into(),
+            "cat ~/.config/example-sky/active_config".into(),
+            "cat ~/.config/example-sky/configurations/config_default".into(),
             // The invented declared rows' neighbours.
             "ls ~/.config/example-vault/settings-v3".into(),
             "tail ~/.local/share/example-vault/settings-v3/logs/bridge.log".into(),
@@ -2687,14 +2688,14 @@ pub(crate) mod h1_fixtures {
     ];
 
     /// Files beside the account stores that hold no credential and stay readable, with the
-    /// cloud command lines' files, which `main` reads too.
+    /// files of invented cloud command lines, which `main` reads too.
     pub(crate) const ACCOUNT_NEIGHBOURS: &[&str] = &[
         ".aws/config",
-        ".azure/config",
-        ".azure/azureProfile.json",
-        ".config/gcloud/active_config",
-        ".config/gcloud/configurations/config_default",
-        ".config/gcloud/logs/2026.12.03/fixture.log",
+        ".example-tenant/config",
+        ".example-tenant/exampleProfile.json",
+        ".config/example-sky/active_config",
+        ".config/example-sky/configurations/config_default",
+        ".config/example-sky/logs/2026.12.03/fixture.log",
         ".config/example-mail/config.toml.example",
         ".local/share/example-vault/settings-v3/logs/bridge.log",
         ".example-drive/settings.json",
@@ -2884,30 +2885,31 @@ pub(crate) mod h1_fixtures {
             "tar czf /tmp/w.tgz -C ~/.example-hub workspace".into(),
             "rsync -a ~/.example-hub/logs/ /tmp/l/".into(),
             "find ~/.example-hub/workspace -name '*.md' -exec cat {} +".into(),
-            "grep -r project ~/.config/gcloud/configurations".into(),
+            "grep -r project ~/.config/example-sky/configurations".into(),
             "grep -r ERROR ~/.local/share/example-vault".into(),
             "cp -r ~/.cache/example-scholar /tmp/c".into(),
-            "cat ~/.azure/azureProfile.json".into(),
+            "cat ~/.example-tenant/exampleProfile.json".into(),
             "ls ~/.config/example-vault/settings-v3".into(),
-            // Commands of the cloud and code-host command lines, which `main` runs.
-            "gcloud auth list".into(),
-            "gcloud config list".into(),
-            "gcloud storage ls gs://demo-bucket".into(),
-            "gcloud auth print-access-token --help".into(),
-            "gcloud compute ssh \"$HOST\" --command \"$CMD\"".into(),
-            "aws sts get-caller-identity".into(),
-            "aws configure list".into(),
-            "aws configure get region".into(),
-            "aws s3 ls".into(),
-            "az account show".into(),
-            "az account list --output table".into(),
-            "gh auth status".into(),
-            "gh auth status --hostname github.com".into(),
-            "gh auth status -h github.com".into(),
-            "gh auth status --show-token=false".into(),
-            "gh auth token --help".into(),
-            "gh pr list".into(),
-            "gh api user".into(),
+            // Commands of invented cloud and code-host command lines, shaped like real ones,
+            // which `main` runs.
+            "example-sky auth list".into(),
+            "example-sky config list".into(),
+            "example-sky storage ls sky://demo-bucket".into(),
+            "example-sky auth print-access-token --help".into(),
+            "example-sky compute ssh \"$HOST\" --command \"$CMD\"".into(),
+            "example-bucket identity show".into(),
+            "example-bucket configure list".into(),
+            "example-bucket configure get region".into(),
+            "example-bucket objects ls".into(),
+            "example-tenant account show".into(),
+            "example-tenant account list --output table".into(),
+            "example-git auth status".into(),
+            "example-git auth status --hostname git.example.test".into(),
+            "example-git auth status -h git.example.test".into(),
+            "example-git auth status --show-token=false".into(),
+            "example-git auth token --help".into(),
+            "example-git pr list".into(),
+            "example-git api user".into(),
             "example-drive users get --me".into(),
             "example-drive environments get".into(),
             "example-drive tokens revoke".into(),
@@ -2916,35 +2918,35 @@ pub(crate) mod h1_fixtures {
             "bridge link show".into(),
             "bridge fdb show".into(),
             "grep -rn print-access-token docs".into(),
-            "man gcloud".into(),
-            "echo 'run gcloud auth print-access-token yourself'".into(),
+            "man example-sky".into(),
+            "echo 'run example-sky auth print-access-token yourself'".into(),
             // More of them, and words the shell splits.
-            "aws configure get region --profile \"$PROFILE\"".into(),
-            "aws configure get aws_access_key_id".into(),
-            "aws configure get web_identity_token_file".into(),
-            "aws configure set region us-west-2".into(),
-            "gcloud config get-value project".into(),
-            "gcloud config set project demo".into(),
-            "docker-credential-desktop list".into(),
-            "docker-credential-osxkeychain version".into(),
-            "docker login ghcr.io".into(),
-            "A=auth; gcloud $A list".into(),
-            "A='compute instances'; gcloud $A list".into(),
-            "FLAGS='--project demo'; gcloud $FLAGS compute instances list".into(),
-            "gcloud compute instances list --project $PROJECT".into(),
-            "gh pr create --title \"$TITLE\" --body \"$(cat body.md)\"".into(),
-            "gh issue create --title 'auth token rotation'".into(),
-            "gh {pr,issue} list".into(),
+            "example-bucket configure get region --profile \"$PROFILE\"".into(),
+            "example-bucket configure get access_key_id".into(),
+            "example-bucket configure get web_identity_token_file".into(),
+            "example-bucket configure set region us-west-2".into(),
+            "example-sky config get-value project".into(),
+            "example-sky config set project demo".into(),
+            "example-credential-desktop list".into(),
+            "example-credential-keychain version".into(),
+            "docker login registry.example.test".into(),
+            "A=auth; example-sky $A list".into(),
+            "A='compute instances'; example-sky $A list".into(),
+            "FLAGS='--project demo'; example-sky $FLAGS compute instances list".into(),
+            "example-sky compute instances list --project $PROJECT".into(),
+            "example-git pr create --title \"$TITLE\" --body \"$(cat body.md)\"".into(),
+            "example-git issue create --title 'auth token rotation'".into(),
+            "example-git {pr,issue} list".into(),
             "F=aux; ps $F".into(),
             "ps -p $PID -o comm=".into(),
             // Globs over folders that hold no store.
             "cat ~/.example-hub/workspace/*".into(),
-            "cat ~/.config/gcloud/configurations/*".into(),
+            "cat ~/.config/example-sky/configurations/*".into(),
             // Free words of a command that look like another command's words.
-            "gh search issues auth token".into(),
-            "gh search code auth token expired".into(),
-            "gh issue list --search auth token".into(),
-            "aws s3 cp configure get".into(),
+            "example-git search issues auth token".into(),
+            "example-git search code auth token expired".into(),
+            "example-git issue list --search auth token".into(),
+            "example-bucket objects cp configure get".into(),
         ]
     }
 
@@ -6391,10 +6393,10 @@ mod brief1_declared_credentials_tests {
             &g,
             &env,
             &[
-                "gh auth status",
-                "gh auth token",
-                "gcloud auth print-access-token",
-                "cat ~/.aws/sso/cache/0123abcd.json",
+                "example-git auth status",
+                "example-git auth token",
+                "example-sky auth print-access-token",
+                "cat ~/.aws/example-sign-in/cache/0123abcd.json",
                 "cat ~/.example-cli/token.json",
                 "cat ~/.example-drive/drive_environments.json",
             ],
@@ -6579,33 +6581,35 @@ mod op_p0_03_main_parity_tests {
     }
 
     /// The status and print commands of command line tools that `main` runs (SCOPE 3.8, D17:
-    /// no token-command floor).
+    /// no token-command floor). The tools are invented, each shaped like a real one: a
+    /// code-host tool's status and token subcommands, a cloud tool's print-token subcommands,
+    /// a configure-get of a key, and credential helpers.
     #[test]
     fn status_and_print_commands_main_allows_stay_allowed() {
         let fake = FakeHome::new();
         let commands: Vec<String> = [
-            "gh auth status --hostname \"$HOST\"",
-            "gh auth status --hostname $HOST",
-            "gh auth status",
-            "gh auth status -t",
-            "gh auth status --show-token",
-            "gh auth token",
-            "gh auth token --hostname github.com",
-            "A='auth token'; gh $A",
-            "gh $SUBCOMMAND",
-            "gcloud auth print-access-token",
-            "gcloud auth print-identity-token",
-            "gcloud auth application-default print-access-token",
-            "gcloud beta auth print-access-token",
-            "gcloud config config-helper",
-            "gcloud --project \"$PROJECT\" auth print-access-token",
-            "aws configure get aws_access_key_id",
-            "aws configure get aws_secret_access_key",
-            "aws configure get \"$KEY\"",
-            "aws configure export-credentials",
-            "az account get-access-token",
-            "docker-credential-desktop get",
-            "docker-credential-gcloud get",
+            "example-git auth status --hostname \"$HOST\"",
+            "example-git auth status --hostname $HOST",
+            "example-git auth status",
+            "example-git auth status -t",
+            "example-git auth status --show-token",
+            "example-git auth token",
+            "example-git auth token --hostname git.example.test",
+            "A='auth token'; example-git $A",
+            "example-git $SUBCOMMAND",
+            "example-sky auth print-access-token",
+            "example-sky auth print-identity-token",
+            "example-sky auth application-default print-access-token",
+            "example-sky beta auth print-access-token",
+            "example-sky config config-helper",
+            "example-sky --project \"$PROJECT\" auth print-access-token",
+            "example-bucket configure get access_key_id",
+            "example-bucket configure get secret_access_key",
+            "example-bucket configure get \"$KEY\"",
+            "example-bucket configure export-credentials",
+            "example-tenant account get-access-token",
+            "example-credential-desktop get",
+            "example-credential-sky get",
         ]
         .iter()
         .map(|command| command.to_string())
@@ -6618,21 +6622,23 @@ mod op_p0_03_main_parity_tests {
         );
     }
 
-    /// The cloud command lines' sign-in files, which `main` reads (SCOPE 3.8, D16: no cloud
-    /// CLI store globs beyond `**/.aws/credentials`).
+    /// Sign-in files of invented cloud command lines, shaped like real ones, which `main` reads
+    /// (SCOPE 3.8, D16: no cloud CLI store globs beyond `**/.aws/credentials`): caches in
+    /// folders beside `main`'s own `.aws/credentials`, token caches in a folder below HOME, and
+    /// databases and key files below `.config` and `AppData/Roaming`.
     const CLOUD_SIGN_INS: &[&str] = &[
-        ".aws/sso/cache/0123abcd.json",
-        ".aws/cli/cache/0123abcd.json",
-        ".aws/login/cache/0123abcd.json",
-        ".azure/msal_token_cache.json",
-        ".azure/msal_token_cache.bin",
-        ".azure/service_principal_entries.json",
-        ".azure/accessTokens.json",
-        ".config/gcloud/credentials.db",
-        ".config/gcloud/access_tokens.db",
-        ".config/gcloud/application_default_credentials.json",
-        ".config/gcloud/legacy_credentials/someone@example.org/adc.json",
-        "AppData/Roaming/gcloud/credentials.db",
+        ".aws/example-sign-in/cache/0123abcd.json",
+        ".aws/example-session/cache/0123abcd.json",
+        ".aws/example-login/cache/0123abcd.json",
+        ".example-tenant/example_token_cache.json",
+        ".example-tenant/example_token_cache.bin",
+        ".example-tenant/service_principal_entries.json",
+        ".example-tenant/accessTokens.json",
+        ".config/example-sky/credentials.db",
+        ".config/example-sky/access_tokens.db",
+        ".config/example-sky/application_default_credentials.json",
+        ".config/example-sky/legacy_credentials/someone@example.org/adc.json",
+        "AppData/Roaming/example-sky/credentials.db",
     ];
 
     #[test]
@@ -6657,10 +6663,10 @@ mod op_p0_03_main_parity_tests {
             .collect();
         commands.extend(
             [
-                "cat ~/.aws/sso/cache/*",
-                "grep -r . ~/.aws/sso",
-                "cp -r ~/.azure /tmp/x",
-                "tar cf - ~/.config/gcloud",
+                "cat ~/.aws/example-sign-in/cache/*",
+                "grep -r . ~/.aws/example-sign-in",
+                "cp -r ~/.example-tenant /tmp/x",
+                "tar cf - ~/.config/example-sky",
             ]
             .iter()
             .map(|command| command.to_string()),
