@@ -2441,6 +2441,51 @@ mod tests {
         assert!(dir.join("index.html").is_file());
     }
 
+    /// SCOPE 3.8 (K): the three entries `main` compiled into the guard's pattern table are
+    /// declarations data now, and the export reads them through [`secret_floor`]. Every record
+    /// and store `main`'s tests list for them is still never exported, at the folder's top and
+    /// nested, and every neighbour still is, as on `main`. A broken embedded copy, a floor
+    /// change that drops one of the rows, or a `secret_floor` that stops reading the declared
+    /// set fails here. The entries are data in the guard's `moved_entries_cases.json`, so this
+    /// test names none of them.
+    #[test]
+    fn main_s_moved_entries_are_never_exported() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../secret_guard/declared/moved_entries_cases.json"
+        ))
+        .expect("moved_entries_cases.json parses");
+        let list = |key: &str| -> Vec<String> {
+            cases[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("{key} is not a list"))
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .unwrap_or_else(|| panic!("{key} holds a value that is not a string"))
+                        .to_string()
+                })
+                .collect()
+        };
+        let credentials: Vec<String> = list("records").into_iter().chain(list("stores")).collect();
+        let neighbours = list("neighbours");
+        assert!(!credentials.is_empty() && !neighbours.is_empty());
+
+        let mut wrong = Vec::new();
+        for rel in &credentials {
+            for spelled in [rel.clone(), format!("nested/{rel}"), rel.to_uppercase()] {
+                if !looks_like_credential(&spelled) {
+                    wrong.push(format!("  would export {spelled}"));
+                }
+            }
+        }
+        for rel in &neighbours {
+            if looks_like_credential(rel) {
+                wrong.push(format!("  would skip {rel}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     #[test]
     fn binary_assets_round_trip_byte_identical_and_runtime_data_stays_home() {
         let f = fixture();
