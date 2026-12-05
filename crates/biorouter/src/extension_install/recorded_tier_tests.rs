@@ -21,6 +21,10 @@ use super::brxt::extensions_root;
 use super::{CredentialPolicy, ExtensionInstallTransaction, InstallSource, InstallState};
 
 const INSTITUTION: &str = "example-institution";
+const AT_INSTITUTION: &[&str] = &[INSTITUTION];
+
+/// Every institution an invented registry declares.
+const REGISTRY_INSTITUTIONS: &[&str] = &[INSTITUTION];
 
 fn invented(prefix: &str) -> String {
     format!("{prefix}-{}", uuid::Uuid::new_v4().simple())
@@ -33,36 +37,54 @@ fn row_url(id: &str) -> String {
 /// A registry listing `public` as public rows and `private` as private rows
 /// under one invented institution.
 fn listing(public: &[&str], private: &[&str]) -> Vec<u8> {
-    let row = |id: &str, private: bool| {
-        let privacy = if private { "private" } else { "public" };
-        let mut row = serde_json::json!({
-            "id": id,
-            "name": "Example",
-            "organization": "Example",
-            "version": "v0.0.1",
-            "description": "An invented row",
-            "tags": ["example"],
-            "github": format!("https://github.com/example/{id}"),
-            "download": row_url(id),
-            "filename": format!("{id}.brxt"),
-            "license": "Apache-2.0",
-            "privacy": privacy,
-        });
-        if private {
-            row["extension_name"] = serde_json::json!(id);
-            row["affiliation"] = serde_json::json!([INSTITUTION]);
-        }
-        row
-    };
-    let extensions: Vec<_> = public
+    let rows: Vec<(&str, Option<&[&str]>)> = public
         .iter()
-        .map(|id| row(id, false))
-        .chain(private.iter().map(|id| row(id, true)))
+        .map(|id| (*id, None))
+        .chain(private.iter().map(|id| (*id, Some(AT_INSTITUTION))))
+        .collect();
+    listing_rows(&rows)
+}
+
+/// A registry listing each `(id, allowlist)` row: public when the allowlist
+/// is `None`, private under exactly those institutions otherwise (an empty
+/// allowlist permits none).
+fn listing_rows(rows: &[(&str, Option<&[&str]>)]) -> Vec<u8> {
+    let extensions: Vec<_> = rows
+        .iter()
+        .map(|&(id, allowlist)| {
+            let privacy = if allowlist.is_some() {
+                "private"
+            } else {
+                "public"
+            };
+            let mut row = serde_json::json!({
+                "id": id,
+                "name": "Example",
+                "organization": "Example",
+                "version": "v0.0.1",
+                "description": "An invented row",
+                "tags": ["example"],
+                "github": format!("https://github.com/example/{id}"),
+                "download": row_url(id),
+                "filename": format!("{id}.brxt"),
+                "license": "Apache-2.0",
+                "privacy": privacy,
+            });
+            if let Some(allowlist) = allowlist {
+                row["extension_name"] = serde_json::json!(id);
+                row["affiliation"] = serde_json::json!(allowlist);
+            }
+            row
+        })
+        .collect();
+    let institutions: serde_json::Map<String, serde_json::Value> = REGISTRY_INSTITUTIONS
+        .iter()
+        .map(|id| ((*id).to_owned(), serde_json::json!("Example Institution")))
         .collect();
     serde_json::to_vec(&serde_json::json!({
         "version": 2,
         "source": "https://biorouter.ucsf.edu/baam",
-        "institutions": { "example-institution": "Example Institution" },
+        "institutions": institutions,
         "extensions": extensions,
         "skills": [],
     }))
@@ -193,6 +215,36 @@ async fn an_install_from_an_uncompiled_private_row_is_private() {
     let learned = crate::privacy::resolve_extension(&id, None);
     assert_eq!(learned.tier, ProviderTier::Private);
     assert!(extension_provenance_for_key(&name_to_key(&id)).is_none());
+}
+
+/// Second review of Brief 11, M1. A private row whose allowlist is empty
+/// permits no institution. It installs, as it does where no tier is
+/// recorded, and its receipt records exactly that: a present, empty list,
+/// which is not the absent list that means no constraint.
+#[tokio::test]
+async fn a_private_row_that_permits_no_institution_installs_and_permits_none() {
+    let scratch = tempfile::tempdir().unwrap();
+    let cache = scratch.path().join("registry-last-good.json");
+    let id = invented("example-private");
+    let permits_none: &[&str] = &[];
+    let registry = listing_rows(&[(id.as_str(), Some(permits_none))]);
+    let report = marketplace(&id, &row_url(&id), Some(registry), &cache)
+        .run_reviewed_file(bundle_for(scratch.path(), &id), no_build)
+        .await;
+    assert_eq!(report.state, InstallState::Installed, "{report:?}");
+    let key = name_to_key(&id);
+    let receipt = extension_provenance_for_key(&key).expect("the install wrote a receipt");
+    assert!(receipt.private, "{receipt:?}");
+    let written = serde_json::to_value(&receipt).unwrap();
+    assert_eq!(written["institutions"], serde_json::json!([]), "{written}");
+    let entry = get_extension_entry_by_name(&id).expect("the install registered the entry");
+    let classification = crate::privacy::resolve_extension(&key, Some(&entry.config));
+    assert_eq!(classification.tier, ProviderTier::Private);
+    assert_eq!(
+        classification.affiliation,
+        ExtensionAffiliation::Institutions(Default::default())
+    );
+    forget(&id, Some(&receipt));
 }
 
 #[tokio::test]

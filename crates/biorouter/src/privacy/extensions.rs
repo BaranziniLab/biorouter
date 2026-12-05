@@ -1355,4 +1355,54 @@ mod tests {
             assert_eq!(found.affiliation, expected, "case {index}");
         }
     }
+
+    /// Second review of Brief 11, M1. A private row whose allowlist is empty
+    /// permits no institution, and its receipt says so with a present, empty
+    /// list. Only an absent list means no constraint. Read from the stored
+    /// shape, so this pins what the store holds, whatever the field's type.
+    #[test]
+    fn a_receipt_that_permits_no_institution_permits_none() {
+        let permits_none: ExtensionProvenance = serde_json::from_value(serde_json::json!({
+            "registry_id": "example-private",
+            "private": true,
+            "institutions": [],
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&permits_none).unwrap()["institutions"],
+            serde_json::json!([]),
+            "the empty list did not survive the store's shape"
+        );
+        let lives = [
+            None,
+            Some(ExtensionAffiliation::Any),
+            Some(owned_by(&["example-institution"])),
+        ];
+        for live in lives {
+            let receipt = permits_none.clone();
+            let shown = format!("{live:?}");
+            let found = resolve_extension_with(
+                "example-private",
+                None,
+                move |_, _| vec![receipt],
+                move |_| live.clone(),
+            );
+            assert_eq!(found.tier, ProviderTier::Private, "{shown}");
+            assert_eq!(found.affiliation, owned_by(&[]), "{shown}");
+        }
+
+        let unconstrained: ExtensionProvenance = serde_json::from_value(serde_json::json!({
+            "registry_id": "example-private",
+            "private": true,
+        }))
+        .unwrap();
+        let found = resolve_extension_with(
+            "example-private",
+            None,
+            move |_, _| vec![unconstrained],
+            |_| None,
+        );
+        assert_eq!(found.tier, ProviderTier::Private);
+        assert_eq!(found.affiliation, ExtensionAffiliation::Any);
+    }
 }
