@@ -379,6 +379,14 @@ pub struct WebDocumentsServer {
     instructions: String,
 }
 
+/// Whether a call carries a folder grant from Biorouter's own dispatcher.
+/// The dispatcher grants none to the document tools, which never ask for
+/// folder access (as on main), so an in-app call normally carries none and is
+/// read from the path it names, exactly as the standalone server reads it.
+fn carries_folder_grant(meta: &Meta) -> bool {
+    meta.0.contains_key("biorouter-file-access-token")
+}
+
 fn extract_authorized_document(
     meta: &Meta,
     tool: DocumentTool,
@@ -779,21 +787,25 @@ impl WebDocumentsServer {
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
         match self.document_read_mode {
-            DocumentReadMode::AppBrokered => tokio::task::spawn_blocking(move || {
-                extract_authorized_document(&meta, DocumentTool::Xlsx, |bytes, _| {
-                    xlsx_tool::read_operation(&params, || xlsx_tool::XlsxTool::from_bytes(bytes))
+            DocumentReadMode::AppBrokered if carries_folder_grant(&meta) => {
+                tokio::task::spawn_blocking(move || {
+                    extract_authorized_document(&meta, DocumentTool::Xlsx, |bytes, _| {
+                        xlsx_tool::read_operation(&params, || {
+                            xlsx_tool::XlsxTool::from_bytes(bytes)
+                        })
+                    })
                 })
-            })
-            .await
-            .map_err(|error| {
-                ErrorData::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    format!("XLSX processing task failed: {error}"),
-                    None,
-                )
-            })?
-            .map(CallToolResult::success),
-            DocumentReadMode::Standalone => {
+                .await
+                .map_err(|error| {
+                    ErrorData::new(
+                        ErrorCode::INTERNAL_ERROR,
+                        format!("XLSX processing task failed: {error}"),
+                        None,
+                    )
+                })?
+                .map(CallToolResult::success)
+            }
+            DocumentReadMode::AppBrokered | DocumentReadMode::Standalone => {
                 xlsx_tool::read_operation(&params, || xlsx_tool::XlsxTool::new(&params.path))
                     .map(CallToolResult::success)
             }
@@ -838,6 +850,7 @@ impl WebDocumentsServer {
         meta: &Meta,
     ) -> Result<CallToolResult, ErrorData> {
         if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(meta)
             && matches!(params.operation, DocxOperation::ExtractText)
         {
             return extract_authorized_document(
@@ -908,6 +921,7 @@ impl WebDocumentsServer {
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
         if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(&meta)
             && matches!(params.operation, PdfOperation::ExtractText)
         {
             return pdf_tool::process_pdf(move || {
@@ -1202,8 +1216,12 @@ mod tests {
         meta
     }
 
+    /// D5, equal to main: the in-app server reads a document with no folder
+    /// grant at all, because document tools do not ask for folder access. A
+    /// call that does carry Biorouter's own grant is read through it, and that
+    /// grant must be live and match the tool and the action.
     #[tokio::test]
-    async fn builtin_text_extraction_requires_live_exact_read_authority() {
+    async fn builtin_text_extraction_reads_without_a_grant_and_honours_a_live_one() {
         use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
         use rmcp::{model::ServerResult, ServiceExt};
 
@@ -1236,11 +1254,11 @@ mod tests {
             let without_grant = client
                 .send_request(extract_text_request(tool, path, None))
                 .await
-                .unwrap_err();
-            assert!(
-                without_grant.to_string().contains("Folder authorization"),
-                "{tool}"
-            );
+                .unwrap_or_else(|error| panic!("{tool} read without a grant: {error}"));
+            let ServerResult::CallToolResult(without_grant) = without_grant else {
+                panic!("expected {tool} extraction tool result");
+            };
+            assert!(text_of(&without_grant).contains(expected), "{tool}");
 
             let grant = RootGrant::new(
                 Arc::new(BoundedFs::open(&directory).unwrap()),
@@ -1338,8 +1356,12 @@ mod tests {
         assert!(text_of(&pdf).contains("This is a test PDF"));
     }
 
+    /// D5, equal to main: the in-app server's workbook reads need no folder
+    /// grant and answer exactly what the standalone server answers. A call
+    /// that carries Biorouter's own grant is read through it, and a grant for
+    /// another tool or a revoked one is refused.
     #[tokio::test]
-    async fn builtin_xlsx_reads_require_workbook_authority_and_preserve_formulas() {
+    async fn builtin_xlsx_reads_need_no_grant_honour_a_live_one_and_preserve_formulas() {
         use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
         use rmcp::{model::ServerResult, ServiceExt};
 
@@ -1390,13 +1412,21 @@ mod tests {
                 "search_text": "Alpha", "row": 2, "col": 2,
             });
             let request = |meta| document_read_request("xlsx_tool", arguments.clone(), meta);
-            for denied in [None, Some(read_metadata("request", wrong.token()))] {
-                let error = client.send_request(request(denied)).await.unwrap_err();
-                assert!(
-                    error.to_string().contains("Folder authorization"),
-                    "{operation}"
-                );
-            }
+            let error = client
+                .send_request(request(Some(read_metadata("request", wrong.token()))))
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("Folder authorization"),
+                "{operation}"
+            );
+            let ungranted = client
+                .send_request(request(None))
+                .await
+                .unwrap_or_else(|error| panic!("{operation} read without a grant: {error}"));
+            let ServerResult::CallToolResult(ungranted) = ungranted else {
+                panic!("expected an XLSX tool result for {operation}");
+            };
 
             let result = client
                 .send_request(request(Some(meta.clone())))
@@ -1410,6 +1440,11 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(text_of(&result), text_of(&standalone_result), "{operation}");
+            assert_eq!(
+                text_of(&ungranted),
+                text_of(&standalone_result),
+                "{operation}"
+            );
             assert!(text_of(&result).contains(expected), "{operation}");
         }
 

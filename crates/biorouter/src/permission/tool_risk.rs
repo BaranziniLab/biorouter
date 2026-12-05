@@ -28,8 +28,7 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use biorouter_mcp::webdocuments::{DocumentAccess, DocumentTool};
-use rmcp::model::{JsonObject, Tool, ToolAnnotations};
+use rmcp::model::{Tool, ToolAnnotations};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -218,17 +217,6 @@ impl ToolRiskRegistry {
             .unwrap_or(ToolRisk::Unknown)
     }
 
-    pub fn risk_for_call(&self, tool_name: &str, arguments: Option<&JsonObject>) -> ToolRisk {
-        let Some(tool) = DocumentTool::from_prefixed_name(tool_name) else {
-            return self.risk_for(tool_name);
-        };
-        match tool.access(arguments) {
-            Some(DocumentAccess::Read) => self.risk_for(tool_name),
-            Some(DocumentAccess::Write) => ToolRisk::High,
-            None => ToolRisk::Unknown,
-        }
-    }
-
     /// Test/diagnostic helper: number of graded tools.
     pub fn len(&self) -> usize {
         self.risks.read().map(|r| r.len()).unwrap_or(0)
@@ -404,5 +392,37 @@ mod tests {
         assert!(ToolRisk::Medium < ToolRisk::High);
         assert!(ToolRisk::High < ToolRisk::Unknown);
         assert_eq!(ToolRisk::default(), ToolRisk::Unknown);
+    }
+
+    /// D7, equal to main: every approval card grades its call by the tool's
+    /// name alone ([`ToolRiskRegistry::risk_for`]), never by the call's
+    /// arguments. A card's grade is observable only through a whole turn, so
+    /// the three places a card is built are read here; the script gate's card
+    /// is also exercised in `script_call_gate`'s tests.
+    #[test]
+    fn every_approval_card_grades_a_call_by_the_tools_name() {
+        for (site, source) in [
+            (
+                "agents/tool_execution.rs",
+                include_str!("../agents/tool_execution.rs"),
+            ),
+            (
+                "agents/script_call_gate.rs",
+                include_str!("../agents/script_call_gate.rs"),
+            ),
+            (
+                "providers/coding_agent/bridge.rs",
+                include_str!("../providers/coding_agent/bridge.rs"),
+            ),
+        ] {
+            assert!(
+                !source.contains("risk_for_call("),
+                "{site} grades an approval card by the call's arguments"
+            );
+            assert!(
+                source.contains(".risk_for(&"),
+                "{site} no longer grades its approval card by the tool's name"
+            );
+        }
     }
 }
