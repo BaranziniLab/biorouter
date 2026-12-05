@@ -646,14 +646,33 @@ check_release_dmg() { # <dmg>
 # waits, then keeps the file if `stapler validate` accepts it now (the failed
 # attempt may have written a good ticket that its own validation checked too
 # early), and otherwise runs `stapler staple` again. The waits are 15, 30, 60, 90
-# and 105 seconds, 300 in all, so stapler staple runs at most 6 times. Tests alone
-# set BIOROUTER_TEST_STAPLE_WAIT_SECONDS, which replaces the length of every wait
-# and never the number of attempts. Nothing here signs or notarizes again, and a
-# file this accepts still has to pass check_release_dmg afterwards.
+# and 105 seconds, so stapler staple runs at most 6 times. After the sixth failed
+# staple it waits 60 seconds more and runs stapler validate one last time, keeping
+# the file if that passes: 360 seconds of waiting in all, at most 6 stapler staple
+# and 6 stapler validate runs. If that fails too it dies with the last output of
+# both. Nothing here signs or notarizes again, and a file this accepts still has
+# to pass check_release_dmg afterwards.
+#
+# BIOROUTER_TEST_STAPLE_WAIT_SECONDS replaces the length of every wait (never the
+# number of attempts), and only under the stub tests: when
+# BIOROUTER_TEST_STAPLE_STUB_XCRUN names exactly the xcrun that PATH resolves to
+# and that file is not /usr/bin/xcrun. A wait value left exported in a shell that
+# then runs a real release therefore changes nothing: there xcrun is Apple's, the
+# value is ignored with one WARNING line (whatever it holds, so it cannot stop a
+# release either) and the real waits run. The stub tests exercise both sides by
+# changing PATH and the marker, with a sleep that only records the waits asked for.
 staple_dmg_ticket() { # <dmg> <submission id>
-  local dmg="$1" id="$2" name out checked wait_s attempt=1 attempts
+  local dmg="$1" id="$2" name out checked wait_s attempt=1 attempts last_wait=60
   local test_wait="${BIOROUTER_TEST_STAPLE_WAIT_SECONDS:-}"
+  local stub_xcrun="${BIOROUTER_TEST_STAPLE_STUB_XCRUN:-}" xcrun_path
   name="$(basename "$dmg")"
+  xcrun_path="$(type -P xcrun)" || xcrun_path=""
+  if [ -n "$test_wait" ]; then
+    if [ -z "$stub_xcrun" ] || [ "$xcrun_path" != "$stub_xcrun" ] || [ "$xcrun_path" -ef /usr/bin/xcrun ]; then
+      log "WARNING: BIOROUTER_TEST_STAPLE_WAIT_SECONDS is set but ignored: it shortens the staple waits only under the stub tests (BIOROUTER_TEST_STAPLE_STUB_XCRUN naming the xcrun on PATH, here ${xcrun_path:-not found}), so $name gets the real waits"
+      test_wait=""
+    fi
+  fi
   case "$test_wait" in
     *[!0-9]*) die "BIOROUTER_TEST_STAPLE_WAIT_SECONDS must be a whole number of seconds, not '$test_wait'" ;;
   esac
@@ -682,7 +701,16 @@ staple_dmg_ticket() { # <dmg> <submission id>
       return 0
     fi
   done
-  die "could not staple the notarization ticket to $name after $attempts attempts (submission $id); last stapler output: $(tr '\n' ' ' <<<"$out")"
+  printf '%s\n' "$out" >&2
+  wait_s="${test_wait:-$last_wait}"
+  log "stapler staple failed on attempt $attempt of $attempts for $name (submission $id); waiting ${wait_s}s, then running stapler validate one last time"
+  sleep "$wait_s"
+  if checked="$(xcrun stapler validate "$dmg" 2>&1)"; then
+    log "$name: stapler validate now accepts the ticket attempt $attempt wrote, keeping it"
+    return 0
+  fi
+  printf '%s\n' "$checked" >&2
+  die "could not staple the notarization ticket to $name after $attempts attempts (submission $id); last stapler output: $(tr '\n' ' ' <<<"$out"); last stapler validate output: $(tr '\n' ' ' <<<"$checked")"
 }
 
 # Signs <dmg> with SIGN_IDENTITY and a secure timestamp, notarizes it under
@@ -693,7 +721,7 @@ staple_dmg_ticket() { # <dmg> <submission id>
 # its own immediate validation with "the written data did not validate" and
 # Error 73, and minutes later the same file read stapled, `stapler validate`
 # passed and spctl named it a notarized Developer ID. So stapling goes through
-# staple_dmg_ticket, which waits and checks or staples again for about 5 minutes
+# staple_dmg_ticket, which waits and checks or staples again for about 6 minutes
 # before it gives up. The checks that follow are unchanged, so a retry can never
 # accept a dmg they would refuse.
 sign_notarize_staple_dmg() { # <dmg>
