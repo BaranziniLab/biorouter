@@ -1,7 +1,7 @@
 # Search visibility owner checklist
 
 > **What this is.** Every search-visibility action that happens outside the website's source or inside an account the project owner controls, each with what it is, why, the exact steps, the risk and a line for the owner's approval.
-> **Status:** Current. Written on 2026-12-03 and extended the same evening (US Pacific time) with the item for right after the deploy; no item had been approved or done as of then. Tick an item and fill in its approval line when it is decided.
+> **Status:** Current. Written on 2026-12-03 and extended the same evening (US Pacific time) with the item for right after the deploy. The site changes deployed on 2026-12-04; on 2026-12-04 the owner approved, among other wording decisions, the README opening lines and Google Search Console, and a pull request followed for each ([#629](https://github.com/BaranziniLab/biorouter/pull/629) and [#625](https://github.com/BaranziniLab/biorouter/pull/625)). Tick an item and fill in its approval line when it is decided.
 > **Audience:** the Biorouter project owner, and whoever carries out an item once it is approved.
 
 None of these actions is taken without an explicit approval on its line, because each one publishes something under the lab's or a person's name, changes a public repository, or connects an account to a third-party service. The reasons behind each item are in the [strategy](strategy.md), the findings in the [research report](research-report.md) (cited by claim identifier, for example M4-02), and the text each item needs in [off-site drafts](offsite-drafts.md). Repository facts below were re-read with `gh` on 2026-12-03.
@@ -98,7 +98,7 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 
 - [ ] Done
 
-**What.** Add a two- or three-sentence opening paragraph to this repository's `README.md`, directly under the centred header block, saying what Biorouter is, that it is free and open source under Apache 2.0, where it runs and which models it works with.
+**What.** Add a two- or three-sentence opening paragraph to this repository's `README.md`, directly under the centred header block, saying what Biorouter is, that it is open source under Apache 2.0, where it runs and which models it works with.
 
 **Why.** The README's first lines do not say that Biorouter is open source, an MCP client, or a desktop, command line and browser app (M4-03), and a search snippet of the repository is built from those lines.
 
@@ -110,7 +110,7 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 
 **Risk.** Low. The README is the first thing a visitor reads, so every claim in the paragraph was checked against the documentation (see the drafts page).
 
-**Approval.** [ ] approved [ ] declined. By: __________ Date: __________
+**Approval.** [x] approved [ ] declined. By: Wanjun Gu Date: 2026-12-04, with the tagline "An open-source AI research environment for biomedical science, built for protected health data" and the HIPAA sentence. Opened as [pull request #629](https://github.com/BaranziniLab/biorouter/pull/629), which changes the README when it merges.
 
 ## Lists and citation
 
@@ -204,7 +204,7 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 
 **Risk.** Low. The verification file only proves control of the site and is safe to publish; it must not be listed in the sitemap or given an SEO block, which is why steps 3 and 4 exempt it rather than adding it to `seo-pages.mjs`. If the account belongs to one person and they leave, access is lost, hence step 1.
 
-**Approval.** [ ] approved [ ] declined. By: __________ Date: __________
+**Approval.** [x] approved [ ] declined. By: Wanjun Gu Date: 2026-12-04, the Google account the owner chose and the HTML file method. Steps 2 to 4 are done: the property exists, and [pull request #625](https://github.com/BaranziniLab/biorouter/pull/625) added the exemption, its mutant test and the file, live since 2026-12-05. Pressing Verify and the steps after it are next.
 
 ### Bing Webmaster Tools
 
@@ -286,7 +286,7 @@ gh repo edit Broccolito/biorouter-codegraph --homepage "https://biorouter.ucsf.e
 
 **Steps.**
 
-1. When the site changes from [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621) merge and deploy, write the date in [measurement](measurement.md#after-live-pending).
+1. When the site changes from [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621) merge and deploy, write the date in [measurement](measurement.md#after-live-pending). Done: they deployed on 2026-12-04.
 2. The same day: the sitemap submissions and URL Inspection ([right after the deploy](#right-after-the-deploy-submit-the-sitemap-and-inspect-the-pages)), then live probes, Lighthouse, the head audit, Google's Rich Results Test and the schema.org validator.
 3. Deploy date plus 4 weeks: re-run the 33 queries, and read Search Console and Bing for the first time if they are set up.
 4. Deploy date plus 8 weeks: re-run the queries again and re-check the off-site items done by then.
