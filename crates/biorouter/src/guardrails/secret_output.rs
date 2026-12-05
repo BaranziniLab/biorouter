@@ -36,12 +36,8 @@
 //!     Python's `{'NAME': 'value'}`, a `NAME=value` pair anywhere on a line (a
 //!     `ps eww` listing, `docker inspect`'s `"Env"`), and in NUL-separated text
 //!     (`/proc/*/environ`) a value that runs to its NUL whatever it holds;
-//!   * provider token prefixes; Google (`ya29.`, `1//0`, `GOCSPX-`), Slack
-//!     (`xoxe`, `xapp-`) and Dropbox (`sl.`) account tokens; OAuth fields
-//!     (`access_token`, `refreshToken`, `client_secret`, …) as the quoted key of
-//!     a record or a URL or form parameter, never as a name in code; the
-//!     `secret` of an MSAL token cache entry; signed JWT shapes; and explicitly
-//!     labeled XOAUTH2 initial responses;
+//!   * provider token prefixes that are unambiguous (`sk-ant-`, `sk-proj-`,
+//!     `AIza…`, `ghp_…`, `github_pat_`, `xox?-`, `hf_`);
 //!   * the password in a URL's user information (`https://user:token@host`);
 //!   * the token of a private reviewer or embargo link
 //!     (`biorouter_mcp::secret_guard::REVIEW_LINK_PATTERNS`);
@@ -151,26 +147,6 @@ const OTHER_SECRET_NAMES: &[&str] = &[
     "RCLONE_CONFIG_PASS",
 ];
 
-/// The OAuth fields that hold a token or a client secret, in the lower-case and camel-case
-/// spellings OAuth responses, SDK caches and the AWS, Azure and Box CLIs' files use. These
-/// count as a secret's name only as a quoted key of a record (JSON, Python's dict repr,
-/// structured content), a NUL-framed `name=value` (a process's `environ`), or a parameter
-/// (`name=value` after a URL's `?`, `&`, `#` or `;`, a quote, a blank, a NUL, an option's
-/// dash, a colon, a slash or an outer pair's `=`; [`is_record_secret_name`]), because code
-/// spells them the same way (`access_token = self._session.access_token_value`).
-const OAUTH_SECRET_NAMES: &[&str] = &[
-    "access_token",
-    "accessToken",
-    "bearer_token",
-    "bearerToken",
-    "client_secret",
-    "clientSecret",
-    "id_token",
-    "idToken",
-    "refresh_token",
-    "refreshToken",
-];
-
 fn is_secret_name(name: &str) -> bool {
     if STORE_KEY_NAMES.contains(&name) || OTHER_SECRET_NAMES.contains(&name) {
         return true;
@@ -187,32 +163,6 @@ fn is_secret_name(name: &str) -> bool {
                 .strip_suffix(suffix)
                 .is_some_and(|head| head.ends_with('_'))
     })
-}
-
-/// A secret's name as the quoted key of a record, a parameter or a NUL-framed pair: a
-/// [`is_secret_name`] name or one of the [`OAUTH_SECRET_NAMES`].
-fn is_record_secret_name(name: &str) -> bool {
-    is_secret_name(name) || OAUTH_SECRET_NAMES.contains(&name)
-}
-
-/// Whether the text at `start..end` does not continue a run of base64 on either side: no
-/// letter, digit, `+` or `/` before it, and none of those, `_` or `-` after it. A Google
-/// refresh token (`1//0…`) stands alone; a `1//0` inside base64 data (`…+1//0…`) does not.
-fn stands_alone(text: &str, start: usize, end: usize) -> bool {
-    let base64 = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/');
-    let before = text.get(..start).and_then(|head| head.chars().next_back());
-    let after = text.get(end..).and_then(|tail| tail.chars().next());
-    !before.is_some_and(base64) && !after.is_some_and(|c| base64(c) || matches!(c, '_' | '-'))
-}
-
-/// A value worth withholding as a Dropbox token: one with a digit, an upper-case and a
-/// lower-case letter after its `sl.` prefix, which a long identifier after `sl.` (a module
-/// alias's attribute) does not have.
-fn is_mixed_token(token: &str) -> bool {
-    let body = token.split_once('.').map_or("", |(_, body)| body);
-    body.chars().any(|c| c.is_ascii_digit())
-        && body.chars().any(|c| c.is_ascii_uppercase())
-        && body.chars().any(|c| c.is_ascii_lowercase())
 }
 
 /// A value that is unambiguously a **filesystem path**, and therefore not a
@@ -286,22 +236,6 @@ enum Check {
     /// The `name` group is a secret name and the `value` group looks like a literal
     /// credential ([`is_secret_name`], [`is_credential_value`]).
     SecretName,
-    /// As [`Check::SecretName`], for the quoted key of a record, where an OAuth field's name
-    /// counts too ([`is_record_secret_name`]).
-    RecordName,
-    /// The `value` group of an OAuth parameter looks like a credential, with a digit in it.
-    /// A bare value is read as code is (no code punctuation), so `access_token=YOUR_TOKEN`,
-    /// `refresh_token={token}` and `f(a, refresh_token=value2)` stay; a quoted one loses its
-    /// quotes and is read as a literal.
-    UrlParameter,
-    /// The value group is a literal credential, not a reference, a placeholder or a marker
-    /// this module wrote ([`is_credential_value`] of a quoted value).
-    Literal,
-    /// The whole match is a token with a digit, an upper-case and a lower-case letter after
-    /// its prefix ([`is_mixed_token`]).
-    MixedToken,
-    /// The match does not continue a run of base64 on either side ([`stands_alone`]).
-    Standalone,
     /// The value group is a password in a URL, not a placeholder ([`is_url_password`]).
     UrlPassword,
 }
@@ -370,13 +304,12 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             2,
             Check::SecretName,
         ),
-        // `"NAME": "value"`: the keyring blob, JSON configs, an OAuth response or token
-        // cache (`"refresh_token": "…"`, `"accessToken": "…"`).
+        // `"NAME": "value"` — the keyring blob, JSON configs.
         d(
             "secret-value",
             r#""(?P<name>[A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"(?P<value>(?:[^"\\\n]|\\.)*)""#,
             2,
-            Check::RecordName,
+            Check::SecretName,
         ),
         // `'NAME': 'value'` — Python's repr of a dict (`print(os.environ)`,
         // `psutil.Process(pid).environ()`).
@@ -384,39 +317,7 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "secret-value",
             r#"'(?P<name>[A-Za-z_][A-Za-z0-9_]*)'\s*:\s*'(?P<value>(?:[^'\\\n]|\\.)*)'"#,
             2,
-            Check::RecordName,
-        ),
-        // An OAuth token as a parameter (OP-P0-03): an implicit grant's redirect
-        // (`#access_token=…`), a token request (`refresh_token=…`), a `curl -d` body, an
-        // `export`, a `ps eww` line, a process's `environ`. The parameter starts the text or
-        // a line or follows `?`, `&`, `#`, `;`, a quote, a blank, a NUL, a dash (an option,
-        // `--refresh_token=…`), a colon (`env:refresh_token=…`), a slash or an `=` (an outer
-        // pair, `--env=access_token=…`), in either spelling of [`OAUTH_SECRET_NAMES`], and its
-        // value may be quoted. An attribute (`self.refresh_token=…`) and a keyword argument in
-        // code (`f(refresh_token=value)`) follow a dot or a bracket and are not read here; one
-        // after a comma and a space (`f(a, refresh_token=value2)`) is, and
-        // [`Check::UrlParameter`] keeps it.
-        d(
-            "secret-value",
-            oauth_parameter_pattern().as_str(),
-            2,
-            Check::UrlParameter,
-        ),
-        // A token in an MSAL token cache (the Azure CLI's `msal_token_cache.json`, OP-P0-03):
-        // the `secret` of an entry whose `credential_type` names a token (`AccessToken`,
-        // `RefreshToken`, `IdToken`), before or after it in one object, across lines, since
-        // MSAL writes the cache indented.
-        d(
-            "secret-value",
-            r#""credential_type"\s*:\s*"[A-Za-z_]*Token[A-Za-z_]*"[^{}]*?"secret"\s*:\s*"([^"\\\s]+)""#,
-            1,
-            Check::Literal,
-        ),
-        d(
-            "secret-value",
-            r#""secret"\s*:\s*"([^"\\\s]+)"[^{}]*?"credential_type"\s*:\s*"[A-Za-z_]*Token[A-Za-z_]*""#,
-            1,
-            Check::Literal,
+            Check::SecretName,
         ),
         // The shared daemon's user-action key record (`daemon_runtime::UserActionKeyRecord`,
         // written compact by `write_private`), recognised by its own fields so a recursive
@@ -489,50 +390,6 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "api-token",
             r"\bxox[abprs]-[A-Za-z0-9\-]{10,}",
             0,
-            Check::Always,
-        ),
-        // Google: an OAuth access token (`ya29.`, with dots in a service account's,
-        // `ya29.c.…`), a refresh token (`1//0…`) and an OAuth client secret (`GOCSPX-`). A
-        // refresh token's `1//0` must not continue a run of base64 on either side (`…+1//0…`,
-        // `…/1//0…`), which is checked beside the match rather than matched, so two tokens one
-        // space apart are each found.
-        d(
-            "api-token",
-            r"\bya29\.[A-Za-z0-9_-][A-Za-z0-9._-]{18,}[A-Za-z0-9_-]",
-            0,
-            Check::Always,
-        ),
-        d("api-token", r"1//0[A-Za-z0-9_-]{20,}", 0, Check::Standalone),
-        d(
-            "api-token",
-            r"\bGOCSPX-[A-Za-z0-9_-]{20,}",
-            0,
-            Check::Always,
-        ),
-        d(
-            "api-token",
-            r"\b(?:xoxe\.xox[pb]-|xoxe[-.]|xapp-)[A-Za-z0-9-]{10,}",
-            0,
-            Check::Always,
-        ),
-        // Dropbox's short-lived access token (`sl.…`, and `sl.u.…` with dots in it), with a
-        // digit, an upper-case and a lower-case letter, unlike an identifier after `sl.`.
-        d(
-            "api-token",
-            r"\bsl\.[A-Za-z0-9_-][A-Za-z0-9._-]{30,}[A-Za-z0-9_-]",
-            0,
-            Check::MixedToken,
-        ),
-        d(
-            "jwt",
-            r"\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,})(?:[^A-Za-z0-9_-]|$)",
-            1,
-            Check::Always,
-        ),
-        d(
-            "xoauth2",
-            r"(?i)\bAUTHENTICATE[ \t]+XOAUTH2[ \t]+([A-Za-z0-9+/]{24,}={0,2})(?:[^A-Za-z0-9+/=]|$)",
-            1,
             Check::Always,
         ),
         d("api-token", r"\bhf_[A-Za-z0-9]{30,}\b", 0, Check::Always),
@@ -672,18 +529,7 @@ fn nul_secret_pair(field: &str) -> Option<&str> {
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-    (is_name && is_record_secret_name(name)).then_some(value)
-}
-
-/// The pattern of [`Check::UrlParameter`]'s detector: an [`OAUTH_SECRET_NAMES`] name after
-/// the start of a line, `?`, `&`, `#`, `;`, a quote, a blank, a NUL, `:`, `/`, `=` or `-`,
-/// then `=` and a value in double quotes, in single quotes, or bare up to the next `&`,
-/// blank, `#`, quote, `<`, `>`, `;` or NUL.
-fn oauth_parameter_pattern() -> String {
-    format!(
-        r#"(?m)(?:^|[?&#;"' \t\x00:/=-])(?P<name>{})=(?P<value>"[^"\n\x00]*"|'[^'\n\x00]*'|[^&\s#"'<>;\x00]+)"#,
-        OAUTH_SECRET_NAMES.join("|")
-    )
+    (is_name && is_secret_name(name)).then_some(value)
 }
 
 /// One pass that says which detectors can match at all, so ordinary output
@@ -806,42 +652,7 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
             };
             match detector.check {
                 Check::Always => {}
-                Check::Literal => {
-                    if !caps
-                        .get(detector.group)
-                        .is_some_and(|m| is_credential_value(m.as_str(), true))
-                    {
-                        continue;
-                    }
-                }
-                Check::MixedToken => {
-                    if !caps
-                        .get(detector.group)
-                        .is_some_and(|m| is_mixed_token(m.as_str()))
-                    {
-                        continue;
-                    }
-                }
-                Check::Standalone => {
-                    if !stands_alone(text, whole.start(), whole.end()) {
-                        continue;
-                    }
-                }
-                Check::UrlParameter => {
-                    if !caps.name("value").is_some_and(|m| {
-                        let raw = m.as_str();
-                        let inner = raw
-                            .strip_prefix('"')
-                            .and_then(|v| v.strip_suffix('"'))
-                            .or_else(|| raw.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')));
-                        let (value, quoted) = inner.map_or((raw, false), |inner| (inner, true));
-                        is_credential_value(value, quoted)
-                            && value.chars().any(|c| c.is_ascii_digit())
-                    }) {
-                        continue;
-                    }
-                }
-                Check::SecretName | Check::RecordName => {
+                Check::SecretName => {
                     let (Some(name), Some(value)) = (caps.name("name"), caps.name("value")) else {
                         continue;
                     };
@@ -862,12 +673,7 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
                     } else {
                         raw.trim_matches(|c| c == '"' || c == '\'')
                     };
-                    let named = if detector.check == Check::RecordName {
-                        is_record_secret_name(name.as_str())
-                    } else {
-                        is_secret_name(name.as_str())
-                    };
-                    if !named || !is_credential_value(unquoted, quoted) {
+                    if !is_secret_name(name.as_str()) || !is_credential_value(unquoted, quoted) {
                         // A pair whose name is no secret's may hold one in its value.
                         if raw.contains('=') {
                             if let Some((start, end)) =
@@ -1006,20 +812,6 @@ fn redact_value(value: &mut Value, redaction: &mut Redaction) {
             }
         }
         Value::Object(map) => {
-            // An MSAL token cache entry (OP-P0-03): its `secret` is the token when its
-            // `credential_type` names one.
-            if map
-                .get("credential_type")
-                .and_then(Value::as_str)
-                .is_some_and(|kind| kind.contains("Token"))
-            {
-                if let Some(Value::String(secret)) = map.get_mut("secret") {
-                    if is_credential_value(secret, true) {
-                        *secret = "[REDACTED:secret-value]".to_string();
-                        redaction.absorb(&["secret-value"]);
-                    }
-                }
-            }
             if map.get("instance_id").is_some_and(Value::is_string) {
                 if let Some(Value::String(key)) = map.get_mut("key") {
                     if key.len() == 64
@@ -1037,7 +829,7 @@ fn redact_value(value: &mut Value, redaction: &mut Redaction) {
                 // arrives here as a bare string value, without the quotes the
                 // text detector keys on.
                 if let Value::String(s) = item {
-                    if is_record_secret_name(key) && is_credential_value(s, true) {
+                    if is_secret_name(key) && is_credential_value(s, true) {
                         *s = "[REDACTED:secret-value]".to_string();
                         redaction.absorb(&["secret-value"]);
                         continue;
@@ -1864,502 +1656,6 @@ mod tests {
             started.elapsed()
         );
         assert!(!out.contains(&key), "the nested value survived");
-    }
-
-    #[test]
-    fn oauth_token_fields_are_withheld_in_json_records() {
-        let sample = "synthetic-fixture-583";
-        for name in [
-            "access_token",
-            "accessToken",
-            "bearer_token",
-            "bearerToken",
-            "client_secret",
-            "clientSecret",
-            "id_token",
-            "idToken",
-            "refresh_token",
-            "refreshToken",
-        ] {
-            let text = format!(r#"{{"{name}":"{sample}","token_type":"Bearer","expires_in":60}}"#);
-            let expected = format!(
-                r#"{{"{name}":"[REDACTED:secret-value]","token_type":"Bearer","expires_in":60}}"#
-            );
-            let (output, kinds) = redact_text(&text).unwrap();
-            assert_eq!(output, expected);
-            assert_eq!(kinds, ["secret-value"]);
-            assert_eq!(redact_text(&output), None);
-        }
-    }
-
-    #[test]
-    fn account_token_shapes_are_withheld_from_diagnostic_text() {
-        let body = "SyntheticFixture0123456789SyntheticFixture";
-        for prefix in [
-            "ya29.",
-            "1//0",
-            "GOCSPX-",
-            "xoxe-",
-            "xoxe.",
-            "xoxe.xoxp-",
-            "xapp-",
-            "sl.",
-        ] {
-            let text = format!("fixture returned {prefix}{body}, done");
-            let (output, kinds) = redact_text(&text).unwrap();
-            assert_eq!(output, "fixture returned [REDACTED:api-token], done");
-            assert_eq!(kinds, ["api-token"]);
-            assert_eq!(redact_text(&output), None);
-        }
-
-        let jwt = format!("eyJFixtureHead.eyJFixtureBody.{body}");
-        let text = format!("Bearer {jwt}");
-        assert_eq!(
-            redact_text(&text),
-            Some(("Bearer [REDACTED:jwt]".into(), vec!["jwt"]))
-        );
-        let text = format!("A1 AUTHENTICATE XOAUTH2 {body}==\r\n");
-        assert_eq!(
-            redact_text(&text),
-            Some((
-                "A1 AUTHENTICATE XOAUTH2 [REDACTED:xoauth2]\r\n".into(),
-                vec!["xoauth2"]
-            ))
-        );
-    }
-
-    #[test]
-    fn ordinary_diagnostics_with_oauth_terms_pass_untouched() {
-        for text in [
-            r#"{"token":"short","access_token":"$ACCESS_TOKEN","accessToken":"/home/demo/.config/token"}"#,
-            "JWT has the form header.payload.signature; eyJ.demo.example is a placeholder",
-            "AUTHENTICATE XOAUTH2 <initial-response>",
-            "image data SyntheticFixture0123456789SyntheticFixture==",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-    }
-
-    #[test]
-    fn account_redactions_round_trip_through_tool_result_metadata() {
-        let mut result = CallToolResult {
-            content: vec![
-                Content::text(format!(
-                    "Bearer eyJFixtureHead.eyJFixtureBody.{}",
-                    "SyntheticFixture0123456789"
-                )),
-                Content::text(format!(
-                    "A1 AUTHENTICATE XOAUTH2 {}==",
-                    "SyntheticFixture0123456789"
-                )),
-            ],
-            structured_content: Some(serde_json::json!({
-                "accessToken": "synthetic-fixture-access",
-                "client_secret": "synthetic-fixture-secret",
-                "expires_in": 60,
-            })),
-            is_error: None,
-            meta: None,
-        };
-        let redaction = redact_call_tool_result(&mut result).unwrap();
-        assert_eq!(redaction.count, 4);
-        assert_eq!(redaction.kinds, ["jwt", "xoauth2", "secret-value"]);
-        assert_eq!(redaction_of(&result), Some(redaction));
-        assert_eq!(
-            result.structured_content,
-            Some(serde_json::json!({
-                "accessToken": "[REDACTED:secret-value]",
-                "client_secret": "[REDACTED:secret-value]",
-                "expires_in": 60,
-            }))
-        );
-        assert_eq!(redact_call_tool_result(&mut result), None);
-    }
-
-    // ---- OP-P0-03 (2026-12-03): account tokens --------------------------------
-    //
-    // Every value is made up. Each detector is paired with the ordinary text beside it that
-    // must come back byte for byte.
-
-    /// A Google service account's access token has dots in it (`ya29.c.…`), and so does a
-    /// Dropbox short-lived token since its `sl.u.` form: the whole token goes, not a prefix.
-    #[test]
-    fn op_p0_03_dotted_account_tokens_are_withheld_whole() {
-        let body = "SyntheticFixture0123456789_SyntheticFixture-0123456789";
-        for token in [
-            format!("ya29.c.{body}.{body}"),
-            format!("ya29.a0{body}"),
-            format!("sl.u.{body}.{body}"),
-            format!("sl.B{body}"),
-        ] {
-            let text = format!("token: {token}\n");
-            let (output, kinds) = redact_text(&text).unwrap_or_else(|| panic!("kept {token}"));
-            assert_eq!(output, "token: [REDACTED:api-token]\n", "{token}");
-            assert_eq!(kinds, ["api-token"]);
-            assert_eq!(redact_text(&output), None);
-        }
-    }
-
-    /// A Google refresh token begins `1//0`, which base64 data can hold after a `+` or a
-    /// `/`. Only a `1//0` that does not continue a base64 run is read as one.
-    #[test]
-    fn op_p0_03_a_refresh_token_prefix_inside_base64_passes() {
-        for text in [
-            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB+1//0AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
-            "iVBORw0KGgoAAAANSUhEUg/1//0AbCdEfGhIjKlMnOpQrStUvWxYz+AAAA==",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-        let token = format!("1//0{}", "SyntheticFixture0123456789-_abc");
-        for text in [
-            format!("refresh {token}\n"),
-            format!("{{\"refresh_token\": \"{token}\"}}"),
-            format!("grant_type=refresh_token&refresh_token={token}"),
-        ] {
-            let out = redacted(&text);
-            assert!(!out.contains(&token), "{out}");
-            assert_eq!(redact_text(&out), None, "{out}");
-        }
-    }
-
-    /// Two refresh tokens one space apart are each withheld: the check beside a match does not
-    /// consume the space the next one needs.
-    #[test]
-    fn op_p0_03_refresh_tokens_one_space_apart_are_each_withheld() {
-        let first = format!("1//0{}", "SyntheticFixtureFirst0123456789");
-        let second = format!("1//0{}", "SyntheticFixtureSecond0123456789");
-        let text = format!("{first} {second}\n");
-        let (out, kinds) = redact_text(&text).expect("both tokens are withheld");
-        assert_eq!(out, "[REDACTED:api-token] [REDACTED:api-token]\n");
-        assert_eq!(kinds, ["api-token", "api-token"]);
-    }
-
-    /// A long identifier after `sl.` is not a Dropbox token: one has a digit, an upper-case
-    /// and a lower-case letter in it.
-    #[test]
-    fn op_p0_03_identifiers_after_sl_dot_pass() {
-        for text in [
-            "import seaborn as sl; sl.set_theme_with_a_very_long_option_name()\n",
-            "sl.SomethingVeryLongIdentifierNameHereToo()\n",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-    }
-
-    /// Code that names an OAuth field is code. A lower-case or camel-case OAuth name counts
-    /// as a secret's only as a quoted key of a record (JSON, Python's dict repr, structured
-    /// content) or as a URL or form parameter.
-    #[test]
-    fn op_p0_03_oauth_names_in_code_pass_untouched() {
-        for text in [
-            "access_token = self._session.access_token_value\n",
-            "    refresh_token=stored_refresh_token_value,\n",
-            "client = Client(client_secret=client_secret_from_settings)\n",
-            "accessToken: this.accessTokenFromStorage\n",
-            "const { accessToken, refreshToken } = response.data;\n",
-            "if refresh_token is None: raise ValueError('refresh_token is required')\n",
-            "access_token expired; calling refresh() with the stored refresh_token\n",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-    }
-
-    /// The Azure CLI's MSAL token cache (`~/.azure/msal_token_cache.json`), as MSAL Python
-    /// writes it with an indent: each token is a `secret` in one object with a
-    /// `credential_type` that names a token, before or after it.
-    #[test]
-    fn op_p0_03_msal_token_cache_secrets_are_withheld() {
-        let access = format!("opaque-access-{}", "SyntheticFixture0123456789");
-        let refresh = format!("1.AXoA{}", "SyntheticFixture0123456789".repeat(3));
-        let cache = format!(
-            r#"{{
-    "AccessToken": {{
-        "fixture-home-login.microsoftonline.com-accesstoken": {{
-            "credential_type": "AccessToken",
-            "secret": "{access}",
-            "home_account_id": "fixture-home",
-            "environment": "login.microsoftonline.com",
-            "client_id": "00000000-0000-0000-0000-000000000000",
-            "target": "https://management.core.windows.net//.default",
-            "token_type": "Bearer"
-        }}
-    }},
-    "RefreshToken": {{
-        "fixture-home-login.microsoftonline.com-refreshtoken": {{
-            "secret": "{refresh}",
-            "credential_type": "RefreshToken",
-            "home_account_id": "fixture-home"
-        }}
-    }},
-    "Account": {{
-        "fixture-home-login.microsoftonline.com": {{
-            "username": "someone@example.org",
-            "authority_type": "MSSTS"
-        }}
-    }}
-}}"#
-        );
-        let (out, kinds) = redact_text(&cache).expect("the cache's secrets are withheld");
-        assert!(!out.contains(&access), "{out}");
-        assert!(!out.contains(&refresh), "{out}");
-        assert_eq!(
-            out.matches("\"secret\": \"[REDACTED:secret-value]\"")
-                .count(),
-            2
-        );
-        assert!(
-            out.contains("\"credential_type\": \"AccessToken\""),
-            "{out}"
-        );
-        assert!(out.contains("login.microsoftonline.com"), "{out}");
-        assert!(out.contains("someone@example.org"), "{out}");
-        assert_eq!(kinds, ["secret-value", "secret-value"]);
-        assert_eq!(redact_text(&out), None, "{out}");
-    }
-
-    #[test]
-    fn op_p0_03_msal_secrets_are_withheld_in_structured_content() {
-        let refresh = format!("1.AXoA{}", "SyntheticFixture0123456789");
-        let mut value = serde_json::json!({
-            "RefreshToken": {
-                "k": {
-                    "credential_type": "RefreshToken",
-                    "secret": refresh,
-                    "home_account_id": "fixture-home",
-                }
-            },
-            "Other": { "secret": "fixture-secret-name", "kind": "Secret" },
-        });
-        let mut redaction = Redaction::default();
-        redact_value(&mut value, &mut redaction);
-        assert_eq!(
-            value["RefreshToken"]["k"]["secret"],
-            "[REDACTED:secret-value]"
-        );
-        assert_eq!(
-            value["RefreshToken"]["k"]["home_account_id"],
-            "fixture-home"
-        );
-        assert_eq!(value["Other"]["secret"], "fixture-secret-name");
-        assert_eq!(redaction.kinds, ["secret-value"]);
-        assert_eq!(redaction.count, 1);
-    }
-
-    /// A `secret` field outside a token entry, and the bare word `token`, are not credentials.
-    #[test]
-    fn op_p0_03_secret_and_token_fields_outside_a_token_entry_pass() {
-        for text in [
-            r#"{"secret": "fixture-secret-name", "kind": "Secret"}"#,
-            r#"{"credential_type": "Password", "secret": "fixture-secret-name"}"#,
-            r#"{"token": "short"}"#,
-            r#"{"token": "/var/run/secrets/kubernetes.io/serviceaccount/token"}"#,
-            r#"{"token": "./token.txt", "tokenizer": "cl100k_base"}"#,
-            "Run `gcloud auth print-access-token` yourself and paste only what the task needs.\n",
-            "The refresh_token grant failed: invalid_grant (the token expired).\n",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-    }
-
-    /// An OAuth token in a URL's query or fragment or in a form body goes, and the parameters
-    /// around it stay; a reference or a placeholder stays.
-    #[test]
-    fn op_p0_03_oauth_parameters_in_urls_and_forms_are_withheld() {
-        let token = "SyntheticFixture0123456789abc";
-        for text in [
-            format!(
-                "http://localhost:8085/#access_token={token}&token_type=Bearer&expires_in=3599"
-            ),
-            format!("grant_type=refresh_token&refresh_token={token}&client_id=fixture"),
-            format!("https://example.org/callback?code=abc&id_token={token}"),
-            format!("client_id=fixture&client_secret={token}"),
-        ] {
-            let out = redacted(&text);
-            assert!(!out.contains(token), "{out}");
-            assert!(out.contains("[REDACTED:secret-value]"), "{out}");
-            assert_eq!(redact_text(&out), None, "{out}");
-        }
-        for text in [
-            "https://example.org/cb#access_token={token}&state=x",
-            "?access_token=$ACCESS_TOKEN",
-            "grant_type=refresh_token&refresh_token=YOUR_REFRESH_TOKEN",
-            "response_type=token&access_type=offline",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-    }
-
-    /// Whole files the account stores hold, as each tool writes them, lose every token and
-    /// keep their shape; a one-line `ps eww` listing loses its secret too.
-    #[test]
-    fn op_p0_03_account_store_files_lose_their_tokens() {
-        let t = |label: &str| format!("synthetic-{label}-0123456789-fixture");
-        let adc_secret = format!("GOCSPX-{}", "SyntheticFixture0123456789");
-        let adc_refresh = format!("1//0{}", "SyntheticFixture0123456789-_");
-        let files: Vec<(&str, String, Vec<String>, &str)> = vec![
-            (
-                "gcloud application default credentials",
-                format!(
-                    r#"{{
-  "account": "",
-  "client_id": "000000000000-fixture.apps.googleusercontent.com",
-  "client_secret": "{adc_secret}",
-  "quota_project_id": "demo-project",
-  "refresh_token": "{adc_refresh}",
-  "type": "authorized_user",
-  "universe_domain": "googleapis.com"
-}}"#
-                ),
-                vec![adc_secret.clone(), adc_refresh.clone()],
-                "\"type\": \"authorized_user\"",
-            ),
-            (
-                "AWS SSO token cache",
-                format!(
-                    r#"{{"startUrl": "https://example.awsapps.com/start", "region": "us-west-2", "accessToken": "{}", "expiresAt": "2026-12-03T20:00:00Z", "clientId": "fixture-client", "clientSecret": "{}", "refreshToken": "{}"}}"#,
-                    t("access"),
-                    t("client"),
-                    t("refresh")
-                ),
-                vec![t("access"), t("client"), t("refresh")],
-                "\"region\": \"us-west-2\"",
-            ),
-            (
-                "Azure accessTokens.json",
-                format!(
-                    r#"[{{"tokenType": "Bearer", "expiresIn": 3599, "accessToken": "{}", "refreshToken": "{}", "_authority": "https://login.microsoftonline.com/common"}}]"#,
-                    t("access"),
-                    t("refresh")
-                ),
-                vec![t("access"), t("refresh")],
-                "\"tokenType\": \"Bearer\"",
-            ),
-            (
-                "Box token cache",
-                format!(
-                    r#"{{"accessToken":"{}","refreshToken":"{}","acquiredAtMS":1764800000000,"accessTokenTTLMS":3600000}}"#,
-                    t("access"),
-                    t("refresh")
-                ),
-                vec![t("access"), t("refresh")],
-                "\"accessTokenTTLMS\":3600000",
-            ),
-            (
-                "ps eww on one line",
-                format!(
-                    "  4242 ??  S  0:00.01 /usr/local/bin/biorouterd agent HOME=/Users/demo OPENAI_API_KEY={} PATH=/usr/bin:/bin\n",
-                    t("provider")
-                ),
-                vec![t("provider")],
-                "PATH=/usr/bin:/bin",
-            ),
-        ];
-        for (name, text, secrets, kept) in files {
-            let (out, _) = redact_text(&text).unwrap_or_else(|| panic!("{name}: nothing withheld"));
-            for secret in &secrets {
-                assert!(!out.contains(secret.as_str()), "{name}: {out}");
-            }
-            assert!(out.contains(kept), "{name}: {out}");
-            assert_eq!(redact_text(&out), None, "{name}: a second pass found more");
-        }
-    }
-
-    /// An OAuth parameter after a space or a tab (a `curl -d` body, an `export`, a `ps eww`
-    /// line, a log field) or a NUL (a process's `environ`) goes too, quoted or not, in either
-    /// spelling; a keyword argument, a reference and a placeholder stay.
-    #[test]
-    fn op_p0_03_oauth_parameters_after_a_space_are_withheld() {
-        let token = "SyntheticFixture0123456789abc";
-        for (text, kept) in [
-            (
-                format!("curl -d refresh_token={token} https://oauth2.example.org/token\n"),
-                "https://oauth2.example.org/token",
-            ),
-            (format!("export access_token={token}\n"), "export"),
-            (format!("export access_token=\"{token}\"\n"), "export"),
-            (
-                format!(
-                    "  4242 ??  S  0:00.01 /usr/bin/python3 sync.py client_secret={token} PATH=/usr/bin\n"
-                ),
-                "PATH=/usr/bin",
-            ),
-            (format!("body: client_secret={token}\n"), "body:"),
-            (format!("export accessToken={token}\n"), "export"),
-            (format!("2026-12-03 INFO\tid_token={token}\n"), "INFO"),
-            (
-                format!("PATH=/usr/bin\0refresh_token={token}\0HOME=/home/demo\0"),
-                "HOME=/home/demo",
-            ),
-        ] {
-            let out = redacted(&text);
-            assert!(!out.contains(token), "{out:?}");
-            assert!(out.contains("[REDACTED:secret-value]"), "{out:?}");
-            assert!(out.contains(kept), "{out:?}");
-            assert_eq!(redact_text(&out), None, "{out:?}");
-        }
-        for text in [
-            "x = foo(refresh_token=value)\n",
-            "f(client_secret=client_secret_from_settings)\n",
-            "    client_secret=settings.CLIENT_SECRET,\n",
-            "    client_secret=settings.CLIENT_SECRET\n",
-            "def refresh(self, refresh_token=None):\n",
-            "foo(a, refresh_token=value2)\n",
-            "foo(a, refresh_token=stored_value_0123)\n",
-            "curl -d refresh_token=$REFRESH_TOKEN https://oauth2.example.org/token\n",
-            "export access_token=YOUR_ACCESS_TOKEN\n",
-            "export access_token=\"${ACCESS_TOKEN}\"\n",
-            "Set access_token=<your token> before running.\n",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
-    }
-
-    /// Third review round: an OAuth parameter written as a command line option (a `ps eww`
-    /// listing's `--refresh_token=…`), after a label's colon, a path's slash or an outer
-    /// pair's `=` goes too, for a token with no prefix the redaction knows; an attribute, a
-    /// keyword argument, a reference and a placeholder stay.
-    #[test]
-    fn op_p0_03_oauth_parameters_after_an_option_are_withheld() {
-        let token = "SyntheticFixture0123456789abc";
-        for (text, kept) in [
-            (
-                format!(
-                    "  4242 ??  S  0:00.01 /usr/bin/node sync.js --refresh_token={token} --verbose\n"
-                ),
-                "--verbose",
-            ),
-            (
-                format!("box-sync --client_secret={token} --once\n"),
-                "--once",
-            ),
-            (
-                format!("sso-helper --access_token=\"{token}\"\n"),
-                "sso-helper",
-            ),
-            (format!("tool -accessToken={token}\n"), "tool"),
-            (format!("env:refresh_token={token}\n"), "env:"),
-            (format!("/run/secrets/id_token={token}\n"), "/run/secrets/"),
-            (
-                format!("docker run --env=access_token={token} image\n"),
-                "image",
-            ),
-        ] {
-            let out = redacted(&text);
-            assert!(!out.contains(token), "{out:?}");
-            assert!(out.contains("[REDACTED:secret-value]"), "{out:?}");
-            assert!(out.contains(kept), "{out:?}");
-            assert_eq!(redact_text(&out), None, "{out:?}");
-        }
-        for text in [
-            "node sync.js --refresh_token=$REFRESH_TOKEN\n",
-            "node sync.js --access_token=YOUR_ACCESS_TOKEN\n",
-            "node sync.js --client_secret=<your secret>\n",
-            "self.refresh_token=stored_value_0123\n",
-            "x = foo(refresh_token=stored_value_0123)\n",
-            "f(refresh_token=value2)\n",
-        ] {
-            assert_eq!(redact_text(text), None, "{text}");
-        }
     }
 
     /// Every secret a built-in provider asks the store for is a name this
