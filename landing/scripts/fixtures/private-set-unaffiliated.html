@@ -1,10 +1,15 @@
 <!--
-  Fixture: the closed private set exactly as EXPECTED_PRIVATE_EXTENSIONS names
-  it: the two UCSF extensions, and gptragent with NO data-affiliation.
+  Fixture: the two UCSF extensions of the real closed private set, plus an
+  invented one, livesessionagent, with NO data-affiliation. No real private
+  extension is unaffiliated any more (gptr was, until owner decision 63 made it
+  public on 2026-12-05), so the tests run this against a copy of the generator
+  whose closed list adds ['livesessionagent', null] and ['livesession', null],
+  with renames-unaffiliated.json as the rename map.
 
-  Expected: exit 0 with --assert-private-set. The emitted Rust puts gptragent in
-  PRIVATE_EXTENSIONS and gives it no EXTENSION_AFFILIATIONS row, because absent
-  means unconstrained, and an empty allowlist would mean the opposite.
+  Expected: exit 0 with --assert-private-set under that copy. The emitted Rust
+  puts livesessionagent and its rename partner livesession in
+  PRIVATE_EXTENSIONS and gives neither an EXTENSION_AFFILIATIONS row, because
+  absent means unconstrained, and an empty allowlist would mean the opposite.
 -->
 <div id="extensions-section">
   <div class="ext-grid" id="extensions-grid">
@@ -39,18 +44,18 @@
       </div>
     </div>
 
-    <div class="ext-card" data-license="Apache-2.0" data-privacy="private" data-extension-name="gptragent">
+    <div class="ext-card" data-license="Apache-2.0" data-privacy="private" data-extension-name="livesessionagent">
       <div class="ext-card-header">
         <div class="ext-meta">
-          <h3>gptr Agent</h3>
+          <h3>Live Session Agent</h3>
           <div class="ext-org">Fixtures · UCSF · v0.1.0</div>
         </div>
-        <a href="https://example.invalid/gptr-agent" class="ext-gh-link">GitHub</a>
+        <a href="https://example.invalid/live-session-agent" class="ext-gh-link">GitHub</a>
       </div>
-      <p class="ext-desc">The third extension the closed private set names, private under no institution's agreements.</p>
+      <p class="ext-desc">An invented third extension, private under no institution's agreements.</p>
       <div class="ext-footer">
         <div class="ext-tags"><span class="tag private" data-privacy-badge>Private</span><span class="tag mcp">MCP</span></div>
-        <a href="https://example.invalid/gptragent.brxt" class="brxt-chip">.brxt</a>
+        <a href="https://example.invalid/livesessionagent.brxt" class="brxt-chip">.brxt</a>
       </div>
     </div>
   </div>

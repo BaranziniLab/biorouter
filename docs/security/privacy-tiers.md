@@ -1356,7 +1356,9 @@ row is read without its catalog floor, so a floor above the running version neit
 install here nor keeps the row's tier out of the record. The agent's install still refuses an id no
 copy lists, as it always has, because it resolves the row itself before it installs. An app that
 predates these fields reads a record that carries them unchanged, because the record ignores fields
-it does not know.
+it does not know. A record naming an id on the retraction list (`RETRACTED_PRIVATE_EXTENSIONS`,
+§10.4) carries no tier: an install records none for it even from a stale registry copy, a reinstall
+keeps none from it, and a reader ignores one an earlier build wrote.
 
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where
@@ -2520,7 +2522,8 @@ Two later additions keep the raise. The daemon's persisted authority
 (`<state dir>/marketplace/private-authority.json`, `privacy::registry_live`) is written by merging:
 the writer reads the file's current contents and raises them with its own entries before its atomic
 write, so one process never drops a raise another process wrote. The merge adopts whatever the file
-holds, and the file is as writable by an agent with a shell as the rest of the state directory, so a
+holds apart from a retracted id, and the file is as writable by an agent with a shell as the rest of
+the state directory, so a
 forged entry becomes durable and is held in memory by every daemon that next writes the file. It can
 only raise or narrow, so it is fail-safe for this barrier, but a forged narrowing (an institutions
 set naming no institution the person has) denies that extension to chats whose institutions it does
@@ -2580,14 +2583,24 @@ mechanism that used to be claimed here no longer exists.
    re-affiliated one are each a named failure. A card therefore **cannot make itself private**:
    doing so takes two edits, the list and the page, and the second is what makes somebody review the
    first.
-   The set includes both ids for each private extension. The UCSF pairs are `cdwagent` and `cdw`,
-   and `ucsfomopagent` and `ucsfomop`. The unaffiliated pair is `gptragent` and `gptr`.
+   The set includes both ids for each private extension. It holds two pairs, both UCSF:
+   `cdwagent` and `cdw`, and `ucsfomopagent` and `ucsfomop`.
    The generator emits the new id from `crates/biorouter/src/config/extension_renames.json` with the
    card's affiliation, so a lookup that misses the rename loses routing, never the tier. A build
-   older than the rename, which knows only `gptragent`, classifies the moved entry by a provenance
-   record keyed `gptr` that names the registry id `gptragent`; a local install, which records no
+   older than a rename, which knows only the old id, classifies the moved entry by a provenance
+   record keyed by the new id that names the old registry id; a local install, which records no
    provenance, is given one. See
    [Extension id renames](../extensions/extension-renames.md#privacy).
+   gptr, under `gptr` and under its old id `gptragent`, left the set by owner decision 63
+   (2026-12-05) and is public: any model can use it, and a chat that holds private data uses it on
+   a private model. A desktop that learned the old set keeps every private key it learned, so both
+   halves carry one compiled retraction list, `RETRACTED_PRIVATE_EXTENSIONS` in
+   `crates/biorouter/src/privacy/registry_live.rs` and `RETRACTED_PRIVATE_EXTENSION_KEYS` in
+   `ui/desktop/src/components/baam/privateSet.ts`. A retracted id is dropped when the learned file
+   or the renderer's stored set is read and is never learned again, while every other learned key
+   still only grows. A test reads the Rust list so the two cannot differ. Nothing declassifies a
+   chat: one that already used gptr stays private. A build older than this change still treats
+   gptr as private.
 
 **A new private row and the app release.** A new private row is a reviewed landing change: its card
 and its `EXPECTED_PRIVATE_EXTENSIONS` entry change together, and that entry stays a reviewed edit.

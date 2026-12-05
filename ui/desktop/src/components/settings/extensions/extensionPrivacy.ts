@@ -21,13 +21,14 @@ import { nameToKey } from './utils';
  * enforced. That is the safe half (the user sees no warning and then sees the
  * refusal), but it is still drift, so `extensionPrivacy.privateSet.test.ts`
  * reads the generated Rust file and fails until this list equals it. That test
- * is new with the gptr rename: before it, this list had silently lacked
- * `gptragent`, badging gptr Agent Public while every gate refused it.
+ * came with the gptr rename: before it, this list had once silently lacked an
+ * id the Rust set held.
  *
- * A renamed extension is listed under every id it has had (`gptragent` and
- * `gptr`, `utils/extensionRenames.ts`), because the generator emits both into
+ * A renamed extension is listed under every id it has had (`cdwagent` and
+ * `cdw`, `utils/extensionRenames.ts`), because the generator emits both into
  * the Rust set: a config, chat or workflow that still names the old id is
- * badged Private like the new one.
+ * badged Private like the new one. gptr is public since owner decision 63
+ * (2026-12-05), so neither of its ids is here.
  *
  * This constant is the compiled-in HALF of the private set. Task 37 made
  * `classifyExtension` below the union `PRIVATE_EXTENSIONS ∪
@@ -41,8 +42,6 @@ import { nameToKey } from './utils';
 export const PRIVATE_EXTENSION_KEYS: readonly string[] = [
   'cdw',
   'cdwagent',
-  'gptr',
-  'gptragent',
   'ucsfomop',
   'ucsfomopagent',
 ];

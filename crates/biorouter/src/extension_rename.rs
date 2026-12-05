@@ -63,6 +63,11 @@ pub fn is_same_extension(manifest_name: &str, expected: &str) -> bool {
 /// naming the OLD id, which every such build has in its set, keeps it private
 /// there. A record can only raise a tier, so a stray one costs nothing.
 ///
+/// gptr, the example above, is public since owner decision 63 (2026-12-05), so
+/// its record now matters only to a build from before that decision, which
+/// still compiles `gptragent` as private. The rule is unchanged for every
+/// renamed extension that is private today.
+///
 /// No `source_url`: it is not a marketplace install, and a marketplace delete
 /// (`marketplace_installs_for_registry_id`) must not take it for one.
 fn identity_record(rename: &ExtensionRename, install_dir: Option<&Path>) -> ExtensionProvenance {
@@ -2108,5 +2113,60 @@ mod tests {
             elsewhere.display().to_string()
         );
         assert_eq!(fixture.run(None), RenameOutcome::NothingToDo);
+    }
+
+    /// Review sec-a r1, Residual B. Whether an older reader recognizes a
+    /// receipt's id reads the compiled set and the live authority, as main
+    /// does, and no receipt. For a family that lists earlier ids and that
+    /// neither the compiled set nor the live authority holds, main recognizes
+    /// every id of the family; a private receipt stored at each of those ids
+    /// changes none of those answers, so the marketplace identity check
+    /// refuses nothing more than main's. The family is read from the compiled
+    /// rename table, and the receipts go to a store of the test's own.
+    #[tokio::test]
+    async fn a_private_receipt_at_a_family_id_changes_nothing_an_older_reader_recognizes() {
+        let rename = extension_renames::renames()
+            .iter()
+            .find(|rename| !rename.previous_ids.is_empty())
+            .expect("the compiled rename table holds a rename with earlier ids");
+        for id in rename.ids() {
+            assert!(
+                !crate::privacy::extensions::is_registry_private(id),
+                "{id}: this case needs a family neither the compiled set nor the live authority holds"
+            );
+            assert!(
+                older_reader_recognizes(id, rename),
+                "{id}: main recognizes every id of such a family"
+            );
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let store = scratch
+            .path()
+            .join(crate::privacy::provenance::PROVENANCE_FILE);
+        crate::privacy::provenance::with_store_at(store, async {
+            for id in rename.ids() {
+                crate::privacy::provenance::record(
+                    id,
+                    ExtensionProvenance {
+                        registry_id: id.to_owned(),
+                        private: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            }
+            for id in rename.ids() {
+                assert!(
+                    crate::privacy::provenance::extension_provenance_for_key(id)
+                        .is_some_and(|receipt| receipt.private),
+                    "{id}: the test's store holds no private receipt there"
+                );
+                assert!(
+                    older_reader_recognizes(id, rename),
+                    "{id}: a private receipt changed what an older reader recognizes"
+                );
+            }
+        })
+        .await;
     }
 }

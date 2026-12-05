@@ -39,11 +39,7 @@ const REGISTRY: RegistrySnapshot = RegistrySnapshot {
 };
 
 pub(crate) fn is_registry_private(id: &str) -> bool {
-    REGISTRY.private.contains(&id)
-        || super::registry_live::resolve(&[id.to_owned()]).is_some()
-        || super::provenance::receipts_for(&[id.to_owned()], &[])
-            .iter()
-            .any(|receipt| receipt.private)
+    REGISTRY.private.contains(&id) || super::registry_live::resolve(&[id.to_owned()]).is_some()
 }
 
 /// What the registry says about one installed extension: its tier, and — DR-26's
@@ -182,6 +178,12 @@ pub fn resolve_extension(
 /// answer to Private, and its institutions intersect with every other answer,
 /// exactly as the live authority's do. So a row the registry later drops stays
 /// Private on this machine, and a receipt never lowers or widens anything.
+///
+/// A receipt naming a retracted registry id
+/// (`registry_live::RETRACTED_PRIVATE_EXTENSIONS`) raises nothing: neither the
+/// compiled set nor the live authority holds that id private any more, and a
+/// receipt an earlier build recorded from a registry that still listed it
+/// private would otherwise keep it Private where every other reader says not.
 fn resolve_extension_with(
     key: &str,
     config: Option<&crate::agents::extension::ExtensionConfig>,
@@ -219,7 +221,9 @@ fn resolve_extension_with(
     };
     receipts
         .iter()
-        .filter(|receipt| receipt.private)
+        .filter(|receipt| {
+            receipt.private && !super::registry_live::is_retracted(&receipt.registry_id)
+        })
         .fold(learned, |classification, receipt| {
             tighten_with_private_authority(classification, recorded_affiliation(receipt))
         })
@@ -456,28 +460,22 @@ mod tests {
     /// hand edit. The set is small, deliberate and reviewed by name, so its
     /// exact value belongs in an assertion rather than in a comment.
     ///
-    /// `gptragent` joined in the November 2026 BAAM refresh (owner decision 1):
-    /// a live R session holds whatever the person loaded, so it is private, and
-    /// it carries no affiliation, because no institution's agreements cover the
-    /// person's own machine.
+    /// Each private extension is listed under both of its ids: `cdw` and
+    /// `ucsfomop` were renamed from `cdwagent` and `ucsfomopagent`
+    /// (`config/extension_renames.json`), and the generator emits the other
+    /// end of each rename beside the card, so a store that still names the old
+    /// id, or a lookup that forgets to resolve a name, keeps the private tier
+    /// and loses only routing.
     ///
-    /// `gptr` is the same extension under the id it was renamed to on
-    /// 2026-11-28 (`config/extension_renames.json`). The generator emits it as
-    /// the rename partner of the private `gptragent` card, so BOTH names are in
-    /// the set: a store that still names the old id, or a lookup that forgets
-    /// to resolve a name, keeps the private tier and loses only routing.
+    /// gptr is not here. It was private (as `gptragent`, then `gptr`) from the
+    /// November 2026 BAAM refresh until owner decision 63 (2026-12-05) made it
+    /// public under both ids; `registry_live::RETRACTED_PRIVATE_EXTENSIONS`
+    /// drops it from the authority a daemon learned before that.
     #[test]
     fn the_generated_set_contains_both_ids_of_each_private_extension() {
         assert_eq!(
             private_extension_ids().collect::<Vec<_>>(),
-            vec![
-                "cdw",
-                "cdwagent",
-                "gptr",
-                "gptragent",
-                "ucsfomop",
-                "ucsfomopagent"
-            ],
+            vec!["cdw", "cdwagent", "ucsfomop", "ucsfomopagent"],
             "the compiled-in private set changed. It is generated from the \
              data-privacy annotations in landing/baam.html and the rename map in \
              crates/biorouter/src/config/extension_renames.json by \
@@ -517,19 +515,25 @@ mod tests {
             }
         }
 
-        // Equality holds for two Public names too. Check the unaffiliated private pair explicitly.
+        // Equality holds for two Public names too, so check one pair of each
+        // tier explicitly. gptr is public under both ids since owner decision
+        // 63 (2026-12-05); cdw is a private pair with a UCSF affiliation.
         let gptr = resolve_extension("gptr", None);
-        assert_eq!(gptr.tier, ProviderTier::Private);
+        assert_eq!(gptr.tier, ProviderTier::Public);
         assert_eq!(gptr.affiliation, ExtensionAffiliation::Any);
         assert_eq!(resolve_extension("gptragent", None), gptr);
+        let cdw = resolve_extension("cdw", None);
+        assert_eq!(cdw.tier, ProviderTier::Private);
+        assert_eq!(cdw.affiliation, owned_by(&["ucsf"]));
+        assert_eq!(resolve_extension("cdwagent", None), cdw);
     }
 
-    /// Gate C's own predicate, for every tool the renamed gptr Agent offers,
-    /// under its current and its old prefix. A public caller is refused both; a
-    /// private caller is refused neither, so the refusal follows the tier and
-    /// not a quirk of one spelling.
+    /// Gate C's own predicate, for every tool the renamed gptr offers, under
+    /// its current and its old prefix. gptr is public (owner decision 63,
+    /// 2026-12-05), so neither a public nor a private caller is refused under
+    /// either spelling.
     #[test]
-    fn a_tool_of_either_name_is_refused_to_a_public_caller() {
+    fn a_gptr_tool_of_either_name_reaches_a_public_caller() {
         use crate::config::extension_renames::{current_tool_name, tool_name_spellings};
         use crate::privacy::refusal::privacy_refusal;
         for tool in ["gptr__sessions", "gptr__inspect", "gptr__r"] {
@@ -545,6 +549,34 @@ mod tests {
                 assert_eq!(current_tool_name(spelling), tool);
                 let (prefix, _) = spelling.split_once("__").expect("a prefixed tool name");
                 let class = resolve_extension(prefix, None);
+                assert_eq!(class.tier, ProviderTier::Public, "{spelling}");
+                for caller in [ProviderTier::Public, ProviderTier::Private] {
+                    assert!(
+                        privacy_refusal(prefix, class.tier, caller).is_none(),
+                        "{spelling} must be callable from a {caller:?} caller"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The same predicate for a renamed PRIVATE extension: a public caller is
+    /// refused under the current and the old prefix, a private caller under
+    /// neither, so the refusal follows the tier and not a quirk of one
+    /// spelling.
+    #[test]
+    fn a_private_tool_of_either_name_is_refused_to_a_public_caller() {
+        use crate::config::extension_renames::tool_name_spellings;
+        use crate::privacy::refusal::privacy_refusal;
+        for tool in ["cdw__run_query", "ucsfomop__run_query"] {
+            let spellings: Vec<String> = tool_name_spellings(tool)
+                .into_iter()
+                .map(|alias| alias.into_owned())
+                .collect();
+            assert_eq!(spellings.len(), 2, "{tool} must have an old spelling");
+            for spelling in &spellings {
+                let (prefix, _) = spelling.split_once("__").expect("a prefixed tool name");
+                let class = resolve_extension(prefix, None);
                 assert!(
                     privacy_refusal(prefix, class.tier, ProviderTier::Public).is_some(),
                     "{spelling} must be refused to a public caller"
@@ -554,6 +586,23 @@ mod tests {
                     "{spelling} must be callable from a private caller"
                 );
             }
+        }
+    }
+
+    /// A daemon that loaded a registry from before owner decision 63 learned
+    /// gptr as private under both ids, and that authority only raises. The
+    /// retraction list is what lets such a machine treat gptr as public: the
+    /// learned entries are present and the resolver still answers Public.
+    #[test]
+    fn learned_private_authority_for_gptr_no_longer_counts() {
+        super::super::registry_live::insert_test_authority("gptr", None);
+        super::super::registry_live::insert_test_authority("gptragent", None);
+        for id in ["gptr", "gptragent", "GptrAgent"] {
+            let class = resolve_extension(id, None);
+            assert_eq!(class.tier, ProviderTier::Public, "{id}");
+            assert!(!is_registry_private(
+                &crate::config::extensions::name_to_key(id)
+            ));
         }
     }
 
@@ -1252,7 +1301,10 @@ mod tests {
         assert_eq!(public.tier, ProviderTier::Public);
         assert_eq!(public.affiliation, ExtensionAffiliation::Any);
 
-        // The registry-id check reads the same receipts, by key.
+        // A private receipt keyed at an id raises that id's tier through the
+        // resolver, by key. The registry-id check reads the compiled set and
+        // the live authority only, as on main, so the same receipt leaves its
+        // answer alone.
         super::super::provenance::insert_test_receipt(
             "example-private-survives",
             receipt("example-private-survives", None, true, &[]),
@@ -1261,7 +1313,19 @@ mod tests {
             "example-public-survives",
             receipt("example-public-survives", None, false, &[]),
         );
-        assert!(is_registry_private("example-private-survives"));
+        assert_eq!(
+            resolve_extension("example-private-survives", None).tier,
+            ProviderTier::Private,
+            "the receipt keyed at the id did not raise its tier"
+        );
+        assert_eq!(
+            resolve_extension("example-public-survives", None).tier,
+            ProviderTier::Public
+        );
+        assert!(
+            !is_registry_private("example-private-survives"),
+            "the registry-id check read a receipt, which main's does not"
+        );
         assert!(!is_registry_private("example-public-survives"));
     }
 
@@ -1408,5 +1472,65 @@ mod tests {
         );
         assert_eq!(found.tier, ProviderTier::Private);
         assert_eq!(found.affiliation, ExtensionAffiliation::Any);
+    }
+
+    /// A private receipt an earlier build recorded for a retracted id
+    /// (`registry_live::RETRACTED_PRIVATE_EXTENSIONS`, read here rather than
+    /// named), from a registry that still listed it private, raises nothing:
+    /// the id resolves as it does with no receipt, which is how the compiled
+    /// set and the live authority answer it, public and unconstrained. Joined
+    /// by key or by install directory, with or without institutions. A
+    /// private receipt for any other id still raises and narrows as before.
+    #[test]
+    fn a_private_receipt_for_a_retracted_id_raises_nothing() {
+        let retracted = super::super::registry_live::RETRACTED_PRIVATE_EXTENSIONS;
+        assert!(!retracted.is_empty(), "this case needs a retracted id");
+        let dir = "/fixtures/retraction/extensions/example-installed";
+        for &id in retracted {
+            let without = resolve_extension_with(id, None, |_, _| Vec::new(), |_| None);
+            assert_eq!(without.tier, ProviderTier::Public, "{id}");
+            assert_eq!(without.affiliation, ExtensionAffiliation::Any, "{id}");
+
+            for recorded in [
+                receipt(id, None, true, &[]),
+                receipt(id, None, true, &["example-institution"]),
+                ExtensionProvenance {
+                    institutions: Some(Vec::new()),
+                    ..receipt(id, None, true, &[])
+                },
+            ] {
+                let shown = format!("{recorded:?}");
+                let found = resolve_extension_with(id, None, move |_, _| vec![recorded], |_| None);
+                assert_eq!(found, without, "{shown}");
+            }
+
+            let installed = uv_config("example-installed", dir);
+            let by_directory = resolve_extension_with(
+                "example-installed",
+                Some(&installed),
+                |_, _| vec![receipt(id, Some(dir), true, &["example-institution"])],
+                |_| None,
+            );
+            assert_eq!(by_directory.tier, ProviderTier::Public, "{id}");
+            assert_eq!(by_directory.affiliation, ExtensionAffiliation::Any, "{id}");
+
+            let beside_another = resolve_extension_with(
+                id,
+                None,
+                |_, _| {
+                    vec![
+                        receipt(id, None, true, &["example-institution-a"]),
+                        receipt("example-private", None, true, &["example-institution-b"]),
+                    ]
+                },
+                |_| None,
+            );
+            assert_eq!(beside_another.tier, ProviderTier::Private, "{id}");
+            assert_eq!(
+                beside_another.affiliation,
+                owned_by(&["example-institution-b"]),
+                "{id}: the retracted receipt narrowed the other receipt's institutions"
+            );
+        }
     }
 }

@@ -258,7 +258,9 @@ test('mutant caught: a skill card whose data-version is not the catalog version'
 
 test('mutant caught: a card that disagrees with the catalog about privacy', () => {
   const c = clone(CATALOGS);
-  ext(c, 'gptr').privacy = 'public';
+  // gptr is public on the card and in the catalog (owner decision 63), so the
+  // catalog row is the one changed here.
+  ext(c, 'gptr').privacy = 'private';
   assert.ok(fails(check({ catalogs: c }), 'card', 'privacy:gptr'));
 });
 
@@ -309,7 +311,9 @@ test('the gptragent row records the rename the map holds and is superseded by th
   assert.equal(next.release.asset, 'gptr.brxt');
   assert.equal(next.release.sha256, 'a667a37026e20586701e3a9be311c85faff46505602c5b50bdf63e48a22def90');
   assert.deepEqual(next.aliases, ['gptragent', 'gptr-live-r']);
-  assert.equal(next.privacy, 'private');
+  // Owner decision 63 (2026-12-05): gptr is public under both of its ids.
+  assert.equal(next.privacy, 'public');
+  assert.equal(row.privacy, 'public');
   assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0, 'one registry row for gptr');
   assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr').length, 1);
   assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length,

@@ -1,7 +1,7 @@
 # Search visibility strategy
 
 > **What this is.** The decided plan for making biorouter.ucsf.edu, and Biorouter's presence beyond it, findable by search engines and AI answer engines, written as decisions with reasons, including what was deliberately left out and why.
-> **Status:** Current. Decided on 2026-12-03. The on-site technical and content work was built and committed on 2026-12-03 (see [what shipped](#what-shipped)) and lands with [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621); [measurement](measurement.md#after-live-pending) records when it reached the live site. A few items wait on the owner or on evidence (see [deferred, with reasons](#deferred-with-reasons)), and every off-site action waits for the owner's approval in the [owner checklist](owner-checklist.md).
+> **Status:** Current. Decided on 2026-12-03. The on-site technical and content work was built and committed on 2026-12-03 (see [what shipped](#what-shipped)) and landed with [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621), which deployed on 2026-12-04; [measurement](measurement.md#after-live-pending) records the live checks. A few items wait on the owner or on evidence (see [deferred, with reasons](#deferred-with-reasons)), and every off-site action waits for the owner's approval in the [owner checklist](owner-checklist.md).
 > **Audience:** maintainers of the website (`landing/` and `docs/website/`) and anyone who writes about Biorouter in public.
 
 The aim is simple to state. A researcher who searches for an open-source AI agent for biomedical work, a desktop app for local models, an MCP client, or a way to run an agent in a browser behind JupyterHub should find Biorouter, and an AI assistant asked the same question should be able to find and quote accurate pages about it. The research found that Google treats visibility in its AI answers as ordinary SEO (G1-05) and that the other answer engines rely on their own crawlers and on ordinary search indexes (G5-02 to G5-04, G5-18), so the plan is ordinary SEO done carefully, plus pages that answer real questions honestly. Claim identifiers such as G1-05 refer to the [research report](research-report.md), which gives each finding's verdict and source.
@@ -129,7 +129,7 @@ Every off-site action needs the owner's approval, and each is spelled out with i
 
 ## What shipped
 
-Committed on the branch `claude/seo-geo-visibility-6fdde8` on 2026-12-03; [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621) is the change that lands it on `main`. The live check is in [measurement](measurement.md#after-live-pending): until that section records a deploy date, read the live site as still showing the baseline.
+Committed on the branch `claude/seo-geo-visibility-6fdde8` on 2026-12-03; [pull request #621](https://github.com/BaranziniLab/biorouter/pull/621) landed it on `main`, and it deployed on 2026-12-04 (deploy run 47293430954). The live checks are in [measurement](measurement.md#after-live-pending).
 
 | Change | Commit | What it does |
 |---|---|---|
