@@ -235,5 +235,5 @@ from:
   scanned PDFs.
 
 Changes: rewritten for Biorouter's tools and privacy tiers. None of
-the upstream scripts are used. Biorouter's NOTICE file carries the licence
+the upstream scripts are used. Biorouter's NOTICE file carries the license
 notices.

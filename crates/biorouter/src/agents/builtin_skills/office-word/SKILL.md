@@ -88,7 +88,7 @@ untrusted member paths. Legacy `.doc` requires an office converter first; saving
 an arbitrary file with a `.docx` suffix is not conversion.
 
 Read the whole document, not only the body: headers, footers, footnotes,
-endnotes and comments, each labelled with where it came from. Report tracked
+endnotes and comments, each labeled with where it came from. Report tracked
 insertions and deletions as tracked changes, and flag hidden text (`w:vanish`)
 instead of reading it as content. Word splits visible text across many runs, so
 a phrase you can see may not exist as one string in the XML. To search, merge
@@ -172,7 +172,7 @@ comment unless asked.
 - While redlining, never change text outside a `w:ins` or `w:del`. The test:
   reject every tracked change in your output (drop the inserted runs, restore the
   deleted text) and the result must read exactly like the original. Formatting
-  (hidden text, colour, size), field instructions, hyperlink targets,
+  (hidden text, color, size), field instructions, hyperlink targets,
   `settings.xml`, existing comments and the document properties must also be
   unchanged, and a change that another author made must come through exactly as
   it was. When the office-toolkit skill is installed, its redline check makes
@@ -300,4 +300,4 @@ from:
 
 Changes: rewritten for Biorouter's tools and privacy tiers. None of
 the upstream scripts, the npm route, the accept script or the schema files are
-used. Biorouter's NOTICE file carries the licence notices.
+used. Biorouter's NOTICE file carries the license notices.

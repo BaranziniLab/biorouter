@@ -124,7 +124,7 @@ openpyxl gotchas that silently lose data:
   none, and without one a date appears as a serial number and a percentage as a
   plain decimal.
 - When editing someone's workbook, match its conventions. Find the input cells
-  first (often marked by a font colour or fill), write only there, and leave
+  first (often marked by a font color or fill), write only there, and leave
   existing formulas alone.
 
 ## Formula safety
@@ -200,9 +200,9 @@ names, validation, links, and objects. Prefer local edits to rebuilding a workbo
 
 For research workbooks, add a README or data dictionary sheet that names each
 sheet, column and unit; keep data tables free of merged cells; and, when the
-person will analyse the data elsewhere, write a CSV beside each analysis table.
+person will analyze the data elsewhere, write a CSV beside each analysis table.
 Document every assumption and typed-in number where a reader will see it, in a
-cell note or a labelled cell, with its source.
+cell note or a labeled cell, with its source.
 
 ## Calculation and verification
 
@@ -345,4 +345,4 @@ from:
 Changes: rewritten for Biorouter's tools and privacy tiers; the
 financial-model conventions are recast as general input and formula rules, and
 the research workbook rules are Biorouter's own. None of the upstream scripts are
-used. Biorouter's NOTICE file carries the licence notices.
+used. Biorouter's NOTICE file carries the license notices.

@@ -169,8 +169,8 @@ figure beneath it, and credit its source in a small caption on that slide. Keep 
 per slide, and roughly one to two minutes of talk per slide for a live deck. Give
 every slide a visual element (chart, figure, table, or a large number with a
 label), vary the layouts, keep body text left aligned, and keep titles at the
-same place and size on slides of the same kind. Choose colours with enough
-contrast for text (WCAG AA at least) and a colour-blind safe palette for data
+same place and size on slides of the same kind. Choose colors with enough
+contrast for text (WCAG AA at least) and a color-blind safe palette for data
 series.
 
 ## Rendering
@@ -294,4 +294,4 @@ from:
 Changes: rewritten for Biorouter's tools and privacy tiers; the
 palette table is replaced by contrast rules. None of the upstream scripts, the
 Node route or the schema files are used. Biorouter's NOTICE file carries the
-licence notices.
+license notices.
