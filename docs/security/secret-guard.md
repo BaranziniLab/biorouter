@@ -112,7 +112,9 @@ parses it with its row and keeps it, and it refuses nothing.
 The catalog holds the three rows that were names in the guard's code until this change: an
 extension's records of the sessions it serves, an MCP server's key file and a command line tool's
 token file, each with the same glob the guard compiled in before. The guard's code names none of
-them. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
+them. Each row makes the guard refuse a read of every store it lists, so the file carries only
+these three, whose stores the compiled floor already refused, and a row for any other store is a
+new refusal that only the owner may decide to add. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
 every process, before any scan and with no call: the rows of the `declarations.json` embedded in the
 build, and the rows of the last good copy the daemon saved,
 `<state>/marketplace/declarations-last-good.json`, when one is there. A CLI session, a

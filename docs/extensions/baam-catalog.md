@@ -140,7 +140,7 @@ The loaded document is the live one when it parses, else the last good copy (`st
 
 `build-registry.mjs` refuses to build a row the floors refuse, and writes nothing; `check-catalog.mjs` is stricter still about the source, refusing a key in `credentials.json` the app would ignore, so a typo cannot silently weaken a row.
 
-**Declare something.** Add the row to `landing/catalog/credentials.json`, with its sources in `landing/catalog/credentials-sources.json` (read the tool's own code or documentation at a pinned commit; never guess a path), or `min_biorouter` (only a Biorouter version already released) to the extension's row in `landing/catalog/extensions.json`, then run `node landing/scripts/build-registry.mjs` and commit the regenerated `landing/declarations.json` with it. A new field joins the document without a format change, because older apps ignore it.
+**Declare something.** Add the row to `landing/catalog/credentials.json`, with its sources in `landing/catalog/credentials-sources.json` (read the tool's own code or documentation at a pinned commit; never guess a path), or `min_biorouter` (only a Biorouter version already released) to the extension's row in `landing/catalog/extensions.json`, then run `node landing/scripts/build-registry.mjs` and commit the regenerated `landing/declarations.json` with it. A new field joins the document without a format change, because older apps ignore it. Each credentials row makes the secret guard refuse a read of every store it lists, so `credentials.json` carries only the three rows whose stores the guard's compiled floor already refused before they moved to data, and adding a row for any other store adds a refusal: that is an owner decision, not a catalog edit.
 
 ## Common changes
 
