@@ -43,7 +43,7 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 | Check | What it runs | Run time (min) |
 |---|---|---|
 | `Changed paths` | `scripts/ci/website-only.sh`: does the pull request change only the website? (added 2026-12-03; see below) | not measured |
-| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check` (added after this was measured) | 0.5 |
+| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check` (added after this was measured). Since 2026-12-05 it also runs the BRXT adapter kit's own tests (`scripts/brxt-adapter-kit/tests`) on the dependencies the kit's `uv.lock` pins, in a network namespace holding nothing but loopback (1.6 minutes on an M4 Max; not yet measured in CI) | 0.5 |
 | `cross-check (x86_64-pc-windows-gnu)` | `cargo check --workspace --all-targets` (8.9) and the hostname-call clippy gate (4.1), in the release's docker image | 13.2 |
 | `No inheritable sockets (x86_64-pc-windows-gnu)` | the socket gate on the target where the bug lives | 8.1 |
 | `lib tests (ubuntu)` | `cargo test --workspace --lib` (9.1) | 10.5 |

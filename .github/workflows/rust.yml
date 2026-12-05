@@ -303,6 +303,41 @@ jobs:
           node --test scripts/check-harness-decoupling.test.mjs
           node scripts/check-harness-decoupling.mjs
 
+      # The BRXT adapter kit's own tests (scripts/brxt-adapter-kit/tests; see
+      # docs/extensions/brxt-adapter-kit.md#tests). Every adapter extension
+      # vendors the kit, so a change to it reaches every adapter's next release.
+      # uv is the version the kit renders into adapters (UV_VERSION in
+      # bin/new_adapter.py), checked against the release's published SHA-256,
+      # and with no cache, because the repository sits at its cache ceiling.
+      # `uv sync --locked` installs exactly what the kit's uv.lock pins and
+      # refuses a lock that disagrees with its pyproject.toml. It uses the
+      # runner's python3 (3.12 on ubuntu-latest), which meets the kit's
+      # requires-python (>=3.11), so no interpreter is downloaded, and it keeps
+      # the environment out of the checkout. The tests then run in a network
+      # namespace holding nothing but loopback, as the integration step's do: the
+      # echo servers they use listen on loopback, and a test that dials out fails
+      # here instead of passing while the third party is up. test_integration.py
+      # runs uv against PyPI, so it is opt in (BRXT_KIT_INTEGRATION=1) and skipped
+      # here. Measured on 2026-12-05: 382 tests, 3 skipped, in 1.6 minutes on an
+      # Apple M4 Max with outbound network denied; on Linux the macOS quarantine
+      # test is skipped too (4), as a container with no network showed.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.9"
+          checksum: a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
+          enable-cache: false
+      - name: BRXT adapter kit tests (no network)
+        working-directory: scripts/brxt-adapter-kit
+        run: |
+          set -euo pipefail
+          venv="$RUNNER_TEMP/brxt-kit-venv"
+          UV_PROJECT_ENVIRONMENT="$venv" uv sync --locked --no-python-downloads --python python3
+          "$venv/bin/python" --version
+          sudo unshare --net -- sh -c \
+            'ip link set lo up && exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@"' sh \
+            env HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 \
+            "$venv/bin/python" -m unittest discover -s tests -v
+
   # ── 2. Cross COMPILE gate — the BR-70 core. Docker, the SAME images/flags as
   #      scripts/release.sh (both source scripts/cross-env.sh). ubuntu-latest is
   #      just the docker HOST; the TARGET triple is what is being proven.
