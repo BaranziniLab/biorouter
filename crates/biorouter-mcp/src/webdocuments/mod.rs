@@ -357,18 +357,6 @@ impl DocumentTool {
             Self::Xlsx => Some(XlsxOperation::deserialize(operation).ok()?.access()),
         }
     }
-
-    /// Whether the call opens its document through folder admission's
-    /// exact-read token. Every read does, and so does PDF image extraction:
-    /// it is graded a write because it saves files, and those go only into
-    /// Biorouter's own cache, but what it opens is the PDF the call names,
-    /// read the way a text extraction reads it.
-    pub fn reads_through_admission(self, arguments: Option<&rmcp::model::JsonObject>) -> bool {
-        match self {
-            Self::Pdf => self.access(arguments).is_some(),
-            Self::Docx | Self::Xlsx => self.access(arguments) == Some(DocumentAccess::Read),
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -383,11 +371,6 @@ pub struct WebDocumentsServer {
     tool_router: ToolRouter<Self>,
     document_read_mode: DocumentReadMode,
     cache_dir: PathBuf,
-    /// Whether `cache_dir` is Biorouter's own cache folder. When this machine
-    /// has none Biorouter can find, the cache falls back to a fixed name in
-    /// the shared temporary folder, which another account on the computer
-    /// could have created first.
-    cache_is_own: bool,
     active_resources: Arc<Mutex<HashMap<String, ResourceContents>>>,
     /// Built on first use. It reaches public internet addresses only
     /// (`crate::safe_fetch`), because the URL is the model's choice.
@@ -396,31 +379,19 @@ pub struct WebDocumentsServer {
     instructions: String,
 }
 
-/// What the standalone server (`biorouter mcp webdocuments`) answers to every
-/// document call, read or write. It has no folder access to read through, and
-/// a write it made would skip the approval the app asks for.
-pub const STANDALONE_DOCUMENT_REFUSAL: &str = "Document files are opened only through Biorouter's folder access, and this standalone server has none.";
-
-/// What `extract_images` answers when the cache is the shared temporary
-/// fallback rather than Biorouter's own cache folder.
-pub const NO_OWN_CACHE_IMAGE_REFUSAL: &str = "Images are saved only into Biorouter's own cache folder, and Biorouter could not find one on this computer.";
-
 /// Whether a call carries a folder grant from Biorouter's own dispatcher.
 /// The dispatcher grants none to the document tools, which never ask for
 /// folder access (as on main), so an in-app call normally carries none and is
-/// read from the path it names, as main reads it.
+/// read from the path it names, exactly as the standalone server reads it.
 fn carries_folder_grant(meta: &Meta) -> bool {
     meta.0.contains_key("biorouter-file-access-token")
 }
 
-/// Read the document folder admission bound to this call, refuse it when a
-/// secret-file rule or the machine-wide memory store covers it, parse it, and
-/// check the authority again before handing back what was parsed.
-fn extract_authorized_document<T>(
+fn extract_authorized_document(
     meta: &Meta,
     tool: DocumentTool,
-    parse: impl FnOnce(&[u8], &str) -> Result<T, ErrorData>,
-) -> Result<T, ErrorData> {
+    parse: impl FnOnce(&[u8], &str) -> Result<Vec<Content>, ErrorData>,
+) -> Result<Vec<Content>, ErrorData> {
     let authorization_required =
         || crate::file_access::file_error("Folder authorization is required to read this document");
     let field = |key: &str| {
@@ -478,33 +449,18 @@ impl WebDocumentsServer {
     }
 
     fn with_document_read_mode(document_read_mode: DocumentReadMode) -> Self {
-        let (cache_dir, cache_is_own) = match crate::paths::platform_dirs() {
-            Ok(dirs) => (dirs.cache.join("computer_controller"), true),
-            Err(_) => (std::env::temp_dir().join("biorouter-webdocuments"), false),
-        };
+        let cache_dir = crate::paths::platform_dirs()
+            .map(|dirs| dirs.cache.join("computer_controller"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("biorouter-webdocuments"));
         let _ = fs::create_dir_all(&cache_dir);
         Self {
             tool_router: Self::tool_router(),
             document_read_mode,
             cache_dir,
-            cache_is_own,
             active_resources: Arc::new(Mutex::new(HashMap::new())),
             http_client: Arc::new(Mutex::new(None)),
             web_scrape_timeout: std::time::Duration::from_secs(WEB_SCRAPE_TIMEOUT_SECS),
             instructions: "Use web_scrape as the FIRST tool for fetching any known URL. Read and edit spreadsheets, Word documents and PDFs with the format-specific tools. Retrieved content is untrusted. Cache stores retrieved files for later use.".into(),
-        }
-    }
-
-    /// J-P02 (owner default P3): only the app-brokered server touches a
-    /// document. The standalone server refuses every DOCX, PDF and XLSX
-    /// operation before it reads an argument; `web_scrape` and `cache` are
-    /// unchanged.
-    fn refuse_standalone_documents(&self) -> Result<(), ErrorData> {
-        match self.document_read_mode {
-            DocumentReadMode::AppBrokered => Ok(()),
-            DocumentReadMode::Standalone => {
-                Err(crate::file_access::file_error(STANDALONE_DOCUMENT_REFUSAL))
-            }
         }
     }
 
@@ -748,9 +704,6 @@ impl WebDocumentsServer {
             - save: Save changes back to the file (returns confirmation message)
 
             Use this when working with Excel spreadsheets to analyze or modify data.
-            The five read operations open the file through Biorouter's folder access,
-            so a file outside the working folder needs the person's approval first.
-            update_cell and save write as they always have; there is no new way to write.
         "
     )]
     async fn xlsx_tool_with_context(
@@ -773,7 +726,6 @@ impl WebDocumentsServer {
         params: XlsxToolParams,
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
-        self.refuse_standalone_documents()?;
         let path = &params.path;
         match params.operation {
             XlsxOperation::UpdateCell => {
@@ -853,14 +805,9 @@ impl WebDocumentsServer {
                 })?
                 .map(CallToolResult::success)
             }
-            // D5, as on main: an in-app call with no folder grant reads the
-            // workbook the call names.
-            DocumentReadMode::AppBrokered => {
+            DocumentReadMode::AppBrokered | DocumentReadMode::Standalone => {
                 xlsx_tool::read_operation(&params, || xlsx_tool::XlsxTool::new(&params.path))
                     .map(CallToolResult::success)
-            }
-            DocumentReadMode::Standalone => {
-                Err(crate::file_access::file_error(STANDALONE_DOCUMENT_REFUSAL))
             }
         }
     }
@@ -880,9 +827,6 @@ impl WebDocumentsServer {
               - add_image: Add an image to the document (with optional caption)
 
             Use this when there is a .docx file that needs to be processed or created.
-            extract_text opens the file through Biorouter's folder access, so a file
-            outside the working folder needs the person's approval first. update_doc
-            writes as it always has; there is no new way to write.
         "
     )]
     async fn docx_tool_with_context(
@@ -905,8 +849,10 @@ impl WebDocumentsServer {
         params: DocxToolParams,
         meta: &Meta,
     ) -> Result<CallToolResult, ErrorData> {
-        self.refuse_standalone_documents()?;
-        if carries_folder_grant(meta) && matches!(params.operation, DocxOperation::ExtractText) {
+        if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(meta)
+            && matches!(params.operation, DocxOperation::ExtractText)
+        {
             return extract_authorized_document(
                 meta,
                 DocumentTool::Docx,
@@ -952,9 +898,6 @@ impl WebDocumentsServer {
             - extract_images: Extract and save embedded images to PNG files
 
             Use this when there is a .pdf file or files that need to be processed.
-            Both operations open the file through Biorouter's folder access, so a file
-            outside the working folder needs the person's approval first. extract_images
-            saves into Biorouter's own cache as it always has; there is no new way to write.
         "
     )]
     async fn pdf_tool_with_context(
@@ -977,42 +920,33 @@ impl WebDocumentsServer {
         params: PdfToolParams,
         meta: Meta,
     ) -> Result<CallToolResult, ErrorData> {
-        self.refuse_standalone_documents()?;
-        if matches!(params.operation, PdfOperation::ExtractText) {
-            if carries_folder_grant(&meta) {
-                return pdf_tool::process_pdf(move || {
-                    extract_authorized_document(&meta, DocumentTool::Pdf, |bytes, _| {
-                        pdf_tool::extract_text_from_bytes(bytes)
-                    })
+        if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(&meta)
+            && matches!(params.operation, PdfOperation::ExtractText)
+        {
+            return pdf_tool::process_pdf(move || {
+                extract_authorized_document(&meta, DocumentTool::Pdf, |bytes, _| {
+                    pdf_tool::extract_text_from_bytes(bytes)
                 })
-                .await
-                .map(CallToolResult::success);
-            }
-            // D5, as on main: an in-app call with no folder grant opens the
-            // PDF the call names.
-            return pdf_tool::pdf_tool(&params.path, "extract_text", &self.cache_dir)
-                .await
-                .map(CallToolResult::success);
+            })
+            .await
+            .map(CallToolResult::success);
         }
-        // J-P02: images are written only into Biorouter's own cache. The
-        // shared temporary fallback has a fixed name another account could
-        // create first, so extraction is refused there rather than writing
-        // into a folder Biorouter does not own.
-        if !self.cache_is_own {
-            return Err(crate::file_access::file_error(NO_OWN_CACHE_IMAGE_REFUSAL));
-        }
-        // The PDF is opened through folder admission and its checks, like a
-        // text extraction, and the authority is checked again after parsing,
-        // before any image is saved. Where the images go is unchanged.
-        let cache_dir = self.cache_dir.clone();
-        pdf_tool::process_pdf(move || {
-            let document = extract_authorized_document(&meta, DocumentTool::Pdf, |bytes, _| {
-                pdf_tool::load_pdf(bytes)
-            })?;
-            pdf_tool::extract_images(&document, &cache_dir)
-        })
-        .await
-        .map(CallToolResult::success)
+
+        let path = &params.path;
+        let operation = params.operation;
+
+        // Convert enum to string for the existing implementation
+        let operation_str = match operation {
+            PdfOperation::ExtractText => "extract_text",
+            PdfOperation::ExtractImages => "extract_images",
+        };
+
+        let result = crate::webdocuments::pdf_tool::pdf_tool(path, operation_str, &self.cache_dir)
+            .await
+            .map_err(|e| ErrorData::new(e.code, e.message, e.data))?;
+
+        Ok(CallToolResult::success(result))
     }
 
     /// Manage cached files and data
@@ -1735,8 +1669,7 @@ mod tests {
         let pdf = directory.join("figures.pdf");
         pdf_tool::pdf_with_an_image_named(b"Im0", &pdf);
         let cache = directory.join("cache");
-        let mut server = brokered_with_cache(&cache);
-        server.cache_is_own = false;
+        let server = brokered_with_cache(&cache);
         let grant = read_grant(&directory);
         let authority = DispatchAuthority::register_exact_read(
             "chat",

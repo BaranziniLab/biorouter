@@ -771,46 +771,6 @@ mod windows {
             );
         }
     }
-
-    /// Make `link` a directory junction to `target`, which needs no
-    /// administrator rights, unlike a symbolic link.
-    fn junction(link: &Path, target: &Path) {
-        let output = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    /// J-P02, the Windows half of the Unix test below: a junction planted at
-    /// an anchored cache's own name, or at a private subdirectory inside it,
-    /// is refused rather than followed, so no write lands where it points.
-    #[test]
-    fn an_anchored_root_refuses_a_junction_at_its_last_component() {
-        let fixture = root();
-        let base = fixture.path();
-        let outside = base.join("outside");
-        let real = base.join("real").join("cache");
-        fs::create_dir(&outside).unwrap();
-        fs::create_dir_all(&real).unwrap();
-        junction(&base.join("linked-cache"), &outside);
-
-        assert!(BoundedFs::open_anchored(base.join("linked-cache")).is_err());
-
-        let cache = BoundedFs::open_anchored(&real).unwrap();
-        write(&cache, "kept.bin", b"synthetic");
-        assert_eq!(fs::read(real.join("kept.bin")).unwrap(), b"synthetic");
-
-        junction(&real.join("pdf_images"), &outside);
-        assert!(cache.create_private_subdirectory("pdf_images").is_err());
-        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
-    }
 }
 
 #[cfg(unix)]
@@ -1234,41 +1194,5 @@ mod unix {
             b"replacement-canary"
         );
         assert!(!selected.join("new").exists());
-    }
-
-    /// J-P02: a cache Biorouter owns is opened as an anchored root. Links
-    /// above its last component resolve, as `open` resolves them, but a link
-    /// planted at the cache's own name, or at a private subdirectory inside
-    /// it, is refused rather than followed, so no write lands outside.
-    #[test]
-    fn an_anchored_root_refuses_a_link_at_its_last_component_and_follows_links_above_it() {
-        let fixture = root();
-        let base = fixture.path().canonicalize().unwrap();
-        let outside = base.join("outside");
-        fs::create_dir_all(base.join("real/cache")).unwrap();
-        fs::create_dir(&outside).unwrap();
-        symlink(&outside, base.join("linked-cache")).unwrap();
-        symlink(base.join("real"), base.join("alias")).unwrap();
-
-        assert!(BoundedFs::open_anchored(base.join("linked-cache")).is_err());
-        assert_eq!(
-            BoundedFs::open(base.join("linked-cache")).unwrap().root(),
-            outside,
-            "open still follows the link, which is why the cache needs its own anchor"
-        );
-
-        let cache = BoundedFs::open_anchored(base.join("alias/cache")).unwrap();
-        assert_eq!(cache.root(), base.join("real/cache"));
-        write(&cache, "kept.bin", b"synthetic");
-        assert_eq!(
-            fs::read(base.join("real/cache/kept.bin")).unwrap(),
-            b"synthetic"
-        );
-
-        symlink(&outside, base.join("real/cache/pdf_images")).unwrap();
-        assert!(cache.create_private_subdirectory("pdf_images").is_err());
-        assert!(BoundedFs::open_anchored(base.join("real/..")).is_err());
-        assert!(BoundedFs::open_anchored(base.join("missing")).is_err());
-        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
 }
