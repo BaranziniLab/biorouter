@@ -881,9 +881,10 @@ recursive read of each store's top folder with that store alone in HOME, and of 
 (`op_p0_03_split_words_are_judged_field_by_field` beside
 `op_p0_03_split_word_ordinary_commands_are_not_refused`, and
 `op_p0_03_a_split_word_refusal_names_the_field`). `op_p0_03_main_parity_tests` holds what `main`
-allows to stay allowed: the cloud and code-host command lines' status and print commands, their
-sign-in files, words split at a separator the guard cannot know or past the field cap, and
-words holding a separator the command wrote itself; and
+allows to stay allowed: the status and print commands of invented cloud and code-host command
+lines shaped like real ones, their sign-in files, words split at a separator the guard cannot
+know or past the field cap, and words holding a separator the command wrote itself, a quoted
+`for` variable among them; and
 `oauth_shaped_values_main_shows_pass_untouched` in `secret_output.rs` holds the redaction to
 `main`'s shapes. `a_substitution_knows_whether_it_is_quoted` in `lex.rs` holds the lexer to
 marking a substitution in double quotes. The shared H1 tables gain a direct read of each
@@ -898,14 +899,18 @@ the fixtures declare with `declare_credentials`, as the daemon declares a live l
 `brief1_declared_credentials_tests` in `secret_guard.rs` holds a declared store refused in every
 spelling, the floor holding with no declarations, every store of the embedded copy refused in a
 process that declared nothing (the test reads the rows and names none), a live row reaching a
-guard already cached for a folder, a row below the declarations floor never declared, and none
-of the names the declared rows moved out of the guard appearing in its source.
+guard already cached for a folder, a row below the declarations floor never declared, and no
+tool or vendor name in any `.rs` file of the guard, `declared/` included: the names its declared
+rows moved out of it and the command line tools whose stores the reshape dropped, read from
+`secret_guard/declared/names_kept_out_of_source.json` so the test names none of them.
 `secret_guard/declared/tests.rs` holds the shared case tables, the example path a test derives
 from a glob, a row's round trip through its document form and the set at first use.
 `secret_guard/declared/moved_entries_tests.rs` holds the embedded copy to the three entries the
 guard compiled in before, refusing every path, command and `file:` URL `main`'s tests listed for
 them and leaving their neighbours readable, at first use and with nothing declared; it reads
-those entries from `moved_entries_cases.json` beside it and names none. The
+those entries from `moved_entries_cases.json` beside it and names none.
+`main_s_moved_entries_are_never_exported` in `agent_drafter/export.rs` reads the same file and
+holds the export to them: their records and stores are never exported and their neighbours are. The
 `marketplace_declarations` tests in `crates/biorouter` hold a row absent from the embedded copy
 arriving from the live document and every embedded store refused after a load.
 `a_value_copied_from_a_for_variable_keeps_its_glob` holds a `for` variable's pattern live through
