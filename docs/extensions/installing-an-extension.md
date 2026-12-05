@@ -28,6 +28,8 @@ The states an install can end in are all reportable, to a person and to a model:
 
 Rollback is scoped to the run's own work. Before an upgrade writes package files, it keeps a copy of the working tree and restores it if extraction or dependency setup fails. A partial first install is removed. The Python environment is built at the final install path so its absolute launcher paths remain valid. A credential the machine already held is not revoked, because other extensions may share it.
 
+The provenance receipt a marketplace install writes (`extension-provenance.json` in the configuration folder) records the SHA-256 of the archive it installed, as evidence: nothing refuses an install, a launch or an update on it, and its only readers are a [durable job watch](../agent-loop/waiting-on-jobs.md), which counts it in its source's identity, and the [id rename](extension-renames.md) migration, which compares it before it carries a receipt to the new id.
+
 > **A cancelled credential step leaves a claim on disk, and the claim is what makes it findable again.** A first install keeps its extracted tree and built Python environment. An upgrade restores the previous working package while it waits for the missing credentials. In both cases, an [`InstallClaim`](../../crates/biorouter/src/extension_install/claim.rs) in `extension-installs/`, a *sibling* of the extensions directory so a bundle cannot forge one, names the extension, its source, its stable install directory, and which keys are still needed. No values, ever.
 >
 > A resume reads the source from that durable claim, downloads again when needed, re-extracts and runs dependency setup at the stable install path. Finish a claimed install with `biorouter extension configure <name>`, which prompts with echo off.
@@ -207,6 +209,53 @@ refused before approval or download, independently of the diagnostic privacy
 toggle. Attach performs its own reach checks as well. For otherwise authorized
 installs, an attach failure is reported separately from installation; an
 installed-only result is not evidence that the extension's tools are callable.
+
+### Retrying a failed install in the same chat
+
+When an install from a chat fails after Biorouter has downloaded and read the
+extension's archive, the chat remembers that archive's SHA-256. This happens only
+in a chat you started yourself; a subagent's chat never remembers one. The next
+time the agent tries the same install in that chat, its approval card shows what
+the retry is bound to: the operation (install, or install and attach to this
+chat), the extensions folder it installs into, the registry id, version, download
+address and archive name, the SHA-256 the last attempt read, and what is installed
+now. That card, and only that card, offers **Allow for this session**.
+
+**Allow for this session** lets later retries of exactly this install in this
+chat go ahead without a card, while they read the same archive. It covers nothing
+else: not another chat, not another extension or version, not the other operation,
+not another extensions folder, and not different bytes at the same address. Your
+answer on the card also lets the attempt in front of you go ahead as any approved
+install does, so if that download turns out to hold different bytes, they are
+installed and the grant ends with them.
+
+A covered retry skips its card only where the agent would otherwise show the
+ordinary approval card and nothing else asks. A rule to always confirm the tool,
+your organization's managed policy or a security finding still asks, and so does
+a retry in Completely Autonomous mode, which shows the card with the remembered
+SHA-256. When the agent makes two calls for the same install in one reply, only
+the first goes ahead without a card.
+
+The grant, and the remembered archive with it, ends when:
+
+- the install succeeds, whether or not it was attached to the chat;
+- the install stops because a required setting is missing, including when you
+  cancel the card that asks for it;
+- a retry reads different bytes, in which case a retry that showed no card asks
+  on the ordinary install card before it installs anything;
+- you press Stop in the chat;
+- you delete the chat;
+- you restart the app, because the grant is held in memory only and never saved
+  with your permission settings.
+
+A retry is covered only while the extensions folder and what is installed for
+the extension are still what the card showed. When either differs, a retry that
+would have gone ahead without a card asks on the ordinary install card instead,
+and a change while a covered retry runs ends the grant.
+
+If the grant ends while a covered retry is still downloading and its turn goes
+on, the retry asks on the ordinary install card before it writes anything. A
+retry that had already read its archive when the grant ended finishes.
 
 ---
 
