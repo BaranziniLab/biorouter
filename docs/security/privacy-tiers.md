@@ -1332,17 +1332,22 @@ registry freshness.
 
 **The record also carries the row's tier, as one more raise.** Every marketplace install reads its
 registry row before anything is downloaded, through the catalog load the app uses everywhere (live,
-then last good, then embedded), and refuses the install when no copy lists the row, because its tier
-cannot be known. The record then keeps `private` (written only when true) and the row's
-`institutions` (written only when the row names an allowlist). An empty allowlist is kept as an
-empty list, which permits no institution, as the row does; only an absent list means no constraint.
-This is a stored tier, so it is held to the union rule above: it can make an extension Private and
-narrow its institutions, which intersect with the others and never union; it can never make one
-Public or widen an affiliation. Forging, corrupting or deleting it leaves the answer at least as
-restrictive as the compiled set and the live authority. What it adds is reach: a private row no build compiled is Private from its first install,
-and stays Private on that machine when a later registry drops the row. An app that predates these
-fields reads a record that carries them unchanged, because the record ignores fields it does not
-know.
+then last good, then embedded). The record then keeps `private` (written only when true) and the
+row's `institutions` (written only when the row names an allowlist). An empty allowlist is kept as
+an empty list, which permits no institution, as the row does; only an absent list means no
+constraint. This is a stored tier, so it is held to the union rule above: it can make an extension
+Private and narrow its institutions, which intersect with the others and never union; it can never
+make one Public or widen an affiliation. Forging, corrupting or deleting it leaves the answer at
+least as restrictive as the compiled set and the live authority. What it adds is reach: a private
+row no build compiled is Private from its first install, and stays Private on that machine when a
+later registry drops the row. Reading the row refuses nothing: a row no copy lists (an id an older
+app recorded, a row a later registry dropped) and a registry that cannot be read at all (the live
+authority could not be saved) record nothing new, and the install goes ahead as it would with no
+recorded tier, the compiled set, the live authority and the registry-id join still deciding. A
+registry that could not be read is logged and named in the install's result. The agent's install
+still refuses an id no copy lists, as it always has, because it resolves the row itself before it
+installs. An app that predates these fields reads a record that carries them unchanged, because the
+record ignores fields it does not know.
 
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where
