@@ -1340,14 +1340,17 @@ Private and narrow its institutions, which intersect with the others and never u
 make one Public or widen an affiliation. Forging, corrupting or deleting it leaves the answer at
 least as restrictive as the compiled set and the live authority. What it adds is reach: a private
 row no build compiled is Private from its first install, and stays Private on that machine when a
-later registry drops the row. Reading the row refuses nothing: a row no copy lists (an id an older
-app recorded, a row a later registry dropped) and a registry that cannot be read at all (the live
-authority could not be saved) record nothing new, and the install goes ahead as it would with no
-recorded tier, the compiled set, the live authority and the registry-id join still deciding. A
-registry that could not be read is logged and named in the install's result. The agent's install
-still refuses an id no copy lists, as it always has, because it resolves the row itself before it
-installs. An app that predates these fields reads a record that carries them unchanged, because the
-record ignores fields it does not know.
+later registry drops the row. A reinstall over a record that carries the private tier keeps it,
+whatever registry id the reinstall names: the new record stays private and keeps only the
+institutions both the old record and the new row permit. A record written before these fields
+carries no tier to keep, so a reinstall over one is decided as before. Reading the row refuses
+nothing: a row no copy lists (an id an older app recorded, a row a later registry dropped) and a
+registry that cannot be read at all (the live authority could not be saved) record nothing new, and
+the install goes ahead as it would with no recorded tier, the compiled set, the live authority and
+the registry-id join still deciding. A registry that could not be read is logged and named in the
+install's result. The agent's install still refuses an id no copy lists, as it always has, because
+it resolves the row itself before it installs. An app that predates these fields reads a record that
+carries them unchanged, because the record ignores fields it does not know.
 
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where

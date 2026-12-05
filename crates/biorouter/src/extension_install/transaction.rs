@@ -282,6 +282,41 @@ impl RecordedFacts {
             institutions,
         }
     }
+
+    /// The facts to record over `previous`, the receipt this install replaces.
+    /// A receipt only ever raises: over a private receipt the new one stays
+    /// private, and keeps only the institutions both it and the new row
+    /// permit. So a reinstall from any row, under any registry id, never
+    /// lowers the recorded tier or widens its institutions.
+    fn kept_over(
+        &self,
+        previous: Option<&crate::privacy::provenance::ExtensionProvenance>,
+    ) -> Self {
+        match previous {
+            Some(previous) if previous.private => Self {
+                private: true,
+                institutions: narrower(
+                    previous.institutions.as_deref(),
+                    self.institutions.as_deref(),
+                ),
+            },
+            _ => self.clone(),
+        }
+    }
+}
+
+/// The narrower of two allowlists. `None` names no constraint, so the other
+/// list stands; two lists keep only the institutions both name, sorted.
+fn narrower(a: Option<&[String]>, b: Option<&[String]>) -> Option<Vec<String>> {
+    match (a, b) {
+        (None, None) => None,
+        (Some(list), None) | (None, Some(list)) => Some(list.to_vec()),
+        (Some(a), Some(b)) => {
+            let both: std::collections::BTreeSet<&String> =
+                a.iter().filter(|id| b.contains(id)).collect();
+            Some(both.into_iter().cloned().collect())
+        }
+    }
 }
 
 #[derive(Default)]
@@ -817,8 +852,10 @@ impl ExtensionInstallTransaction {
                     "The marketplace identity would lower the installed package's privacy tier"
                 );
             }
-            let receipt =
-                record_provenance(&receipt_key, registry_id, url, install_dir, &self.recorded)?;
+            // Raise-only over any receipt this install replaces, whatever
+            // registry id that receipt names.
+            let facts = self.recorded.kept_over(previous.as_ref());
+            let receipt = record_provenance(&receipt_key, registry_id, url, install_dir, &facts)?;
             self.undo.provenance = Some((receipt_key, receipt, previous));
         }
         Ok(())
