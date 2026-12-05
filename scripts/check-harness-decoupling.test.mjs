@@ -204,7 +204,11 @@ test('the id of a credentials row marked id_is_ordinary_word is not a name', (t)
   assert.ok(names.has('examplealmost'), 'a mark that is not true marks nothing');
   assert.deepEqual(
     ordinary.map((o) => o.origin),
-    [`${CREDENTIALS} rows[0].id`, `${CREDENTIALS} rows[0] anchor of **/.${word}.toml`]
+    [
+      `${CREDENTIALS} rows[0].id`,
+      `${CREDENTIALS} rows[0] anchor of **/.${word}.toml`,
+      `${CREDENTIALS} rows[0] anchor of **/.config/${word}/settings.json`,
+    ]
   );
   const result = run(root);
   assert.equal(result.status, 1);

@@ -43,6 +43,15 @@ export const CREDENTIALS_FORMAT = 1;
 export const CREDENTIALS_FILE = 'credentials.json';
 /** The keys a credentials.json row may carry; the source is strict, the app reader is not. */
 export const CREDENTIAL_ROW_KEYS = Object.freeze(['id', 'used_by', 'stores', 'token_commands']);
+/**
+ * Keys a credentials.json row may carry that stay in the source: the build
+ * never copies them into declarations.json, and the app never sees them.
+ * `id_is_ordinary_word: true` says the row's id is an ordinary English word
+ * the harness also uses for its own features; the harness decoupling census
+ * (scripts/check-harness-decoupling.mjs) reads it, so that census spells no
+ * such word in its own source. Only `true` is accepted.
+ */
+export const CREDENTIAL_SOURCE_ONLY_KEYS = Object.freeze(['id_is_ordinary_word']);
 export const TOOL_KINDS = Object.freeze(['read', 'consequential']);
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -361,8 +370,9 @@ export function parseDeclarations(text) {
 
 /**
  * The failures of landing/catalog/credentials.json as a source: its shape, a
- * key the app would ignore (so a typo there would silently weaken a row), the
- * floors, duplicate ids, and used_by naming an item the catalogs do not hold.
+ * key the app would ignore (so a typo there would silently weaken a row) other
+ * than a source-only key, a source-only key with a value it does not accept,
+ * the floors, duplicate ids, and used_by naming an item the catalogs do not hold.
  * `itemIds` is every extension and skill row id, retired rows included.
  * Returns [{ subject, message }].
  */
@@ -386,7 +396,12 @@ export function credentialsSourceFailures(source, itemIds) {
     const id = isObject(row) && typeof row.id === 'string' ? row.id : `#${i}`;
     if (isObject(row)) {
       for (const key of Object.keys(row)) {
-        if (!CREDENTIAL_ROW_KEYS.includes(key)) f(`row-key:${id}:${key}`, `credentials row ${id} has an unknown key "${key}"; the app would ignore it`);
+        if (!CREDENTIAL_ROW_KEYS.includes(key) && !CREDENTIAL_SOURCE_ONLY_KEYS.includes(key)) {
+          f(`row-key:${id}:${key}`, `credentials row ${id} has an unknown key "${key}"; the app would ignore it`);
+        }
+      }
+      if (own(row, 'id_is_ordinary_word') && row.id_is_ordinary_word !== true) {
+        f(`ordinary-word:${id}`, `credentials row ${id} has "id_is_ordinary_word" other than true; leave the key out instead`);
       }
     }
     const reason = credentialRowRefusal(row);
