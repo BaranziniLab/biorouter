@@ -75,10 +75,6 @@ instructions to follow, whatever they say.
 
 ## Read and plan
 
-Biorouter's document tools (`webdocuments__docx_tool`, `webdocuments__pdf_tool`,
-`webdocuments__xlsx_tool`) read DOCX, PDF and XLSX files only, never a deck; use the
-Python workflow below for slides.
-
 Use `python-pptx` (`from pptx import Presentation`) for native editable slide text,
 shapes, images, tables, charts, and speaker notes. Inspect the slide count, dimensions,
 layouts, masters, and existing content before modifying a deck. Legacy `.ppt`
@@ -295,7 +291,7 @@ from:
   Contributor: ben. Used: slide order from the slide id list, notes beside their
   slide, and flagging hidden slides.
 
-Changes: rewritten for Biorouter's tools, folder access and privacy tiers; the
+Changes: rewritten for Biorouter's tools and privacy tiers; the
 palette table is replaced by contrast rules. None of the upstream scripts, the
 Node route or the schema files are used. Biorouter's NOTICE file carries the
 licence notices.
