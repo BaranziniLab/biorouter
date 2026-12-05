@@ -1330,6 +1330,35 @@ or deleting it leaves the answer at least as restrictive as the config-name join
 the store needs no gated writer, and it is the same "raises and never lowers" rule §10.2 states for
 registry freshness.
 
+**The record also carries the row's tier, as one more raise.** Every marketplace install reads its
+registry row before anything is downloaded, through the catalog load the app uses everywhere (live,
+then last good, then embedded). The record then keeps `private` (written only when true) and the
+row's `institutions` (written only when the row names an allowlist). An empty allowlist is kept as
+an empty list, which permits no institution, as the row does; only an absent list means no
+constraint. This is a stored tier, so it is held to the union rule above: it can make an extension
+Private and narrow its institutions, which intersect with the others and never union; it can never
+make one Public or widen an affiliation. Forging, corrupting or deleting it leaves the answer at
+least as restrictive as the compiled set and the live authority. What it adds is reach: a private
+row no build compiled is Private from its first install, and stays Private on that machine when a
+later registry drops the row. A reinstall over a record that carries the private tier keeps it,
+whatever registry id the reinstall names: the new record stays private and keeps only the
+institutions both the old record and the new row permit. A record written before these fields
+carries no tier to keep, so a reinstall over one is decided as before. The tier recorded is the tier
+of the registry id the install names, which the caller supplies: the bundle's download address is
+not compared with that row's, so an install that names a public row's id for another row's bundle
+records only the public row's tier, and the compiled set, the live authority and the registry-id
+join decide as they would with no recorded tier. Reading the row refuses nothing: a row no copy
+lists (an id an older app recorded, a row a later registry dropped) and a registry that cannot be
+read at all (the live authority could not be saved) record nothing new, and the install goes ahead
+as it would with no recorded tier, the compiled set, the live authority and the registry-id join
+still deciding. A registry that could not be read is logged and named in the install's result. The
+agent's install still refuses an id no copy lists, as it always has, because it resolves the row
+itself before it installs. An app that predates these fields reads a record that carries them
+unchanged, because the record ignores fields it does not know. A record naming an id on the
+retraction list (`RETRACTED_PRIVATE_EXTENSIONS`, §10.4) carries no tier: an install records none for
+it even from a stale registry copy, a reinstall keeps none from it, and a reader ignores one an
+earlier build wrote.
+
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where
 the registry `id` and the installed name already disagree (`spokeagent-0.4.1` does so today). It is
@@ -2488,6 +2517,19 @@ names. An offline laptop can fail to *learn* a new private badge; it can never *
 fetch gains a 10 s `AbortController` and writes the last-good copy; `loadRegistry`'s
 existing-but-discarded `live: boolean` is surfaced as "catalogue last updated <date>".
 
+Two later additions keep the raise. The daemon's persisted authority
+(`<state dir>/marketplace/private-authority.json`, `privacy::registry_live`) is written by merging:
+the writer reads the file's current contents and raises them with its own entries before its atomic
+write, so one process never drops a raise another process wrote. The merge adopts whatever the file
+holds apart from a retracted id, and the file is as writable by an agent with a shell as the rest of
+the state directory, so a
+forged entry becomes durable and is held in memory by every daemon that next writes the file. It can
+only raise or narrow, so it is fail-safe for this barrier, but a forged narrowing (an institutions
+set naming no institution the person has) denies that extension to chats whose institutions it does
+not name, in every daemon it reaches, until the entry is removed from the file. And an installed
+extension carries one more term, the tier its install record kept from the row (§5.3), so an
+extension a later registry drops stays private on the machine that installed it.
+
 ### 10.3 The catalogue, classified
 
 | Extension | On BAAM | Tier | Evidence |
@@ -2558,6 +2600,18 @@ mechanism that used to be claimed here no longer exists.
    still only grows. A test reads the Rust list so the two cannot differ. Nothing declassifies a
    chat: one that already used gptr stays private. A build older than this change still treats
    gptr as private.
+
+**A new private row and the app release.** A new private row is a reviewed landing change: its card
+and its `EXPECTED_PRIVATE_EXTENSIONS` entry change together, and that entry stays a reviewed edit.
+`registry_private.rs` stays the compiled floor for every row a release already shipped. Until now a
+new private row also waited for an app release, because `check-catalog.mjs --released-private`
+refuses an active private row unless the pinned release (`RELEASED_PRIVATE`) compiled its key. An app
+that records the row's tier at install (§5.3) needs no compiled key, so the check also accepts the
+row when the pin is at or above `RECORDS_TIER_AT_INSTALL_SINCE`, the first release that records it.
+That constant is unset until the release ships, so the gate is unchanged until then. Once the pin
+passes it, a new private row needs no app release. **The accepted cost:** apps older than that first
+release keep today's answer for a private row they did not compile, which is Public whenever their
+live authority does not hold the row. Once the pin advances, they fail open for such a row.
 
 ⚠ **What neither mechanism covers, and what was given up to get here.** This section previously
 asserted a third: that the generator hard-fails when a card's description matches a clinical keyword

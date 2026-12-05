@@ -21,6 +21,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+#[path = "skills_extension_assets.rs"]
+mod builtin_skill_assets;
+
 pub static EXTENSION_NAME: &str = "skills";
 
 /// One sentence per callable Skills operation, keyed by its tool name.
@@ -1049,6 +1052,7 @@ pub struct SkillMetadata {
 #[derive(Debug, Clone)]
 pub struct Skill {
     pub metadata: SkillMetadata,
+    /// Parsed instructions, including the embedded references of an exact shipped copy.
     pub body: String,
     pub directory: PathBuf,
     pub supporting_files: Vec<PathBuf>,
@@ -1243,17 +1247,16 @@ impl SkillsClient {
                     Some(bundle) => root.join(bundle).join(name),
                     None => root.join(name),
                 };
-                skills.insert(
-                    metadata.name.clone(),
-                    Skill {
-                        metadata,
-                        body,
-                        directory,
-                        supporting_files: Vec::new(),
-                        bundle_name: bundle.map(str::to_string),
-                        source_root: root.clone(),
-                    },
-                );
+                let mut skill = Skill {
+                    metadata,
+                    body,
+                    directory,
+                    supporting_files: Vec::new(),
+                    bundle_name: bundle.map(str::to_string),
+                    source_root: root.clone(),
+                };
+                builtin_skill_assets::append_text(&mut skill, content);
+                skills.insert(skill.metadata.name.clone(), skill);
             }
         }
     }
@@ -1350,8 +1353,22 @@ impl SkillsClient {
                 // Both copies present, which only a hand-assembled tree
                 // produces. The bundled one wins; take anything the flat one
                 // has that it lacks before dropping the duplicate.
-                Self::rescue_supporting_files(&flat, &target);
-                match std::fs::remove_dir_all(&flat) {
+                if let Err(error) = Self::rescue_supporting_files(&flat, &target) {
+                    tracing::warn!(
+                        "failed to move supporting files from {}: {error}",
+                        flat.display()
+                    );
+                    continue;
+                }
+                let remove_duplicate = || -> std::io::Result<()> {
+                    match std::fs::remove_file(flat.join("SKILL.md")) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                    std::fs::remove_dir(&flat)
+                };
+                match remove_duplicate() {
                     Ok(()) => {
                         tracing::info!("removed duplicate skill at {}", flat.display());
                         moved = true;
@@ -1378,31 +1395,23 @@ impl SkillsClient {
         moved
     }
 
-    /// Move every file beside a `SKILL.md` from `from` into `to`, skipping any
-    /// the destination already has. Best-effort: a file that cannot be moved is
-    /// logged and left where it is, so the caller's `remove_dir_all` is the
-    /// only thing that can lose it — which is why the caller only reaches this
-    /// on the branch where a bundled copy already exists.
-    fn rescue_supporting_files(from: &Path, to: &Path) {
-        let Ok(entries) = std::fs::read_dir(from) else {
-            return;
-        };
-        for entry in entries.flatten() {
+    /// Only remove the duplicate after every supporting file has moved.
+    fn rescue_supporting_files(from: &Path, to: &Path) -> Result<()> {
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
             let name = entry.file_name();
             if name == "SKILL.md" {
                 continue;
             }
             let destination = to.join(&name);
-            if destination.exists() {
-                continue;
+            match std::fs::symlink_metadata(&destination) {
+                Ok(_) => anyhow::bail!("{} already exists", destination.display()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
             }
-            if let Err(e) = std::fs::rename(entry.path(), &destination) {
-                tracing::warn!(
-                    "failed to carry {} into the knowledge bundle: {e}",
-                    entry.path().display()
-                );
-            }
+            std::fs::rename(entry.path(), destination)?;
         }
+        Ok(())
     }
 
     /// Every directory skills are discovered under, in override order (later
@@ -1457,15 +1466,16 @@ impl SkillsClient {
             .to_path_buf();
 
         let supporting_files = Self::find_supporting_files(&directory, path)?;
-
-        Ok(Skill {
+        let mut skill = Skill {
             metadata,
             body,
             directory,
             supporting_files,
             bundle_name,
             source_root: source_root.to_path_buf(),
-        })
+        };
+        builtin_skill_assets::append_text(&mut skill, &content);
+        Ok(skill)
     }
 
     /// Parse a SKILL.md: YAML frontmatter (with a line-based fallback for
@@ -3726,11 +3736,16 @@ mod tests {
     /// 2026-11-27, step 6 of the provenance plan), in the words the BAAM page
     /// uses: `creditLine` in `landing/scripts/lib/catalog-rules.mjs` writes
     /// exactly these two lines for an in-house and an ideas-derived record.
+    /// `knowledge-ingest-okf` is adapted, as the owner chose, and its line
+    /// names the work it adapts; those names are data, so only the line's
+    /// fixed parts are pinned here.
     #[test]
     fn every_shipped_skill_states_its_origin_credit_and_curator() {
         use crate::agents::skill_credits::SkillCredit;
         use crate::marketplace_credits::CreditOrigin;
+        const LAB: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF)";
         const MADE: &str = "Made by the Baranzini Lab (Wanjun Gu, UCSF).";
+        const ADAPTED_FROM: &str = ", with guidance adapted from ";
         const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
         let shipped = shipped_skills().copied().chain(std::iter::once((
             crate::knowledge::soul::SOUL_SKILL_DIR,
@@ -3739,6 +3754,22 @@ mod tests {
         let mut seen = 0;
         for (name, content) in shipped {
             let (metadata, _) = SkillsClient::parse_frontmatter(content).unwrap();
+            if name == "knowledge-ingest-okf" {
+                let stated = metadata
+                    .credit
+                    .unwrap_or_else(|| panic!("{name}: no credit"));
+                assert_eq!(stated.origin, Some(CreditOrigin::Adapted), "{name}");
+                assert_eq!(stated.curated_by.as_deref(), Some(CURATED), "{name}");
+                let line = stated.credit.unwrap_or_default();
+                let adapted = line
+                    .strip_prefix(LAB)
+                    .and_then(|rest| rest.strip_prefix(ADAPTED_FROM))
+                    .and_then(|rest| rest.strip_suffix('.'))
+                    .unwrap_or_else(|| panic!("{name}: {line:?}"));
+                assert!(!adapted.trim().is_empty(), "{name}: {line:?}");
+                seen += 1;
+                continue;
+            }
             let want = if name == "develop-biorouter-skill" {
                 SkillCredit {
                     origin: Some(CreditOrigin::IdeasDerived),
@@ -6516,6 +6547,31 @@ Working dir biorouter content
     }
 
     #[test]
+    fn duplicate_knowledge_migration_preserves_conflicting_user_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let skills_dir = temp_dir.path().join("skills");
+        let flat = skills_dir.join("knowledge-lint");
+        let bundled = knowledge_bundle_dir(&skills_dir).join("knowledge-lint");
+        fs::create_dir_all(&flat).unwrap();
+        fs::create_dir_all(&bundled).unwrap();
+        fs::write(flat.join("SKILL.md"), "old").unwrap();
+        fs::write(flat.join("reference.md"), "flat notes").unwrap();
+        fs::write(bundled.join("reference.md"), "bundled notes").unwrap();
+
+        SkillsClient::ensure_builtin_skills(&skills_dir);
+
+        assert_eq!(fs::read_to_string(flat.join("SKILL.md")).unwrap(), "old");
+        assert_eq!(
+            fs::read_to_string(flat.join("reference.md")).unwrap(),
+            "flat notes"
+        );
+        assert_eq!(
+            fs::read_to_string(bundled.join("reference.md")).unwrap(),
+            "bundled notes"
+        );
+    }
+
+    #[test]
     fn seeding_removes_the_pre_bundle_flat_knowledge_directories() {
         let temp_dir = TempDir::new().unwrap();
         let skills_dir = temp_dir.path().join("skills");
@@ -7005,6 +7061,95 @@ Working dir biorouter content
             .iter()
             .filter_map(|c| c.as_text().map(|t| t.text.clone()))
             .collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn shipped_supporting_text_is_delivered_by_both_load_paths() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let root = skills_root(&Paths::config_dir());
+        let name = "develop-biorouter-skill";
+        let directory = root.join(name);
+        let legacy = directory.join(".biorouter-shipped");
+        let legacy_file = legacy.join("my-reference.md");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(&legacy_file, "Previous checklist.").unwrap();
+        fs::write(directory.join("local-notes.md"), "Local notes.").unwrap();
+
+        let manager = Arc::new(SessionManager::new(temp.path().join("sessions")));
+        let client = SkillsClient::new(PlatformExtensionContext {
+            extension_manager: None,
+            session_manager: Arc::clone(&manager),
+        })
+        .unwrap();
+        let arguments = serde_json::json!({"name": name}).as_object().cloned();
+        let over = crate::agents::session_skills::SessionSkillOverride::default();
+        let loaded = client
+            .handle_load_skill(arguments.clone(), &over)
+            .await
+            .unwrap();
+        let text = content_text(&loaded);
+        assert!(text.contains("# Supporting files checklist"));
+        assert!(text.contains("- local-notes.md"));
+        assert!(text.contains("- .biorouter-shipped"));
+        assert!(text.contains("my-reference.md"));
+        assert!(!text.contains("Previous checklist."));
+
+        let session = manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "shipped supporting text".into(),
+                crate::session::SessionType::Scheduled,
+            )
+            .await
+            .unwrap();
+        let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
+            .await
+            .unwrap();
+        assert!(workflow.contains("# Supporting files checklist"));
+        assert!(!workflow.contains(".biorouter-shipped"));
+        assert!(!workflow.contains("Previous checklist."));
+        assert_eq!(
+            fs::read_to_string(legacy_file).unwrap(),
+            "Previous checklist."
+        );
+
+        let skill_file = directory.join("SKILL.md");
+        let shipped_source = fs::read_to_string(&skill_file).unwrap();
+        let edited_source =
+            shipped_source.replacen("description:", "license-note: local\ndescription:", 1);
+        assert_ne!(edited_source, shipped_source);
+        fs::write(&skill_file, edited_source).unwrap();
+        skill_catalog::refresh();
+
+        let loaded = client
+            .handle_load_skill(arguments.clone(), &over)
+            .await
+            .unwrap();
+        let text = content_text(&loaded);
+        assert!(text.contains("my-reference.md"));
+        assert!(!text.contains("# Supporting files checklist"));
+        let workflow = workflow_skill_instructions(&manager, &session.id, &[name.to_string()])
+            .await
+            .unwrap();
+        assert!(!workflow.contains("# Supporting files checklist"));
+
+        let user_root = temp.path().join("user-skills");
+        write_plain_skill(&user_root, name, name, "Custom skill.");
+        let custom_legacy = user_root.join(name).join(".biorouter-shipped");
+        fs::create_dir(&custom_legacy).unwrap();
+        fs::write(custom_legacy.join("reference.md"), "Custom reference.").unwrap();
+        let custom = client_over_tree(&user_root, manager);
+        let loaded = custom.handle_load_skill(arguments, &over).await.unwrap();
+        let text = content_text(&loaded);
+        assert!(text.contains("Custom skill."));
+        assert!(text.contains(".biorouter-shipped"));
+        assert!(text.contains("reference.md"));
+        assert!(!text.contains("# Supporting files checklist"));
+        skill_catalog::invalidate();
     }
 
     /// Loading the old name returns the replacement's instructions, behind

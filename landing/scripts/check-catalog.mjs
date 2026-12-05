@@ -4,6 +4,7 @@
 //   node landing/scripts/check-catalog.mjs
 //   node landing/scripts/check-catalog.mjs --skills-repo <biorouter-skills checkout>
 //   node landing/scripts/check-catalog.mjs --remote
+//   node landing/scripts/check-catalog.mjs --released-private
 //   node landing/scripts/check-catalog.mjs --remote-repos
 //   node landing/scripts/check-catalog.mjs --json
 //
@@ -37,6 +38,24 @@
 //                  repository's README.md, NOTICE and manifest.json on its
 //                  default branch against its row (ruleExtensionRepos below)
 //
+// and the declarations channel (lib/declarations.mjs, docs/extensions/
+// baam-catalog.md#declarations):
+//
+//   registry-keys  registry.json keeps exactly the registry v2 keys
+//                  (REGISTRY_V2_KEYS): every released app parses it with
+//                  deny_unknown_fields, so one new key there makes every
+//                  released app reject the live registry
+//   credentials    landing/catalog/credentials.json passes the floors, names
+//                  no key the app would ignore, and its used_by names extension
+//                  or skill rows (retired rows included)
+//   declarations   from the CLI, the committed landing/declarations.json loads
+//                  in the app with no row dropped, and is byte-equal to what
+//                  the catalogs build
+//
+// An extension row's optional min_biorouter must be a plain version (rule row).
+// These failures never pass through the baseline: there is nothing old to
+// accept.
+//
 // It also holds the catalog to Biorouter's extension id rename map,
 // crates/biorouter/src/config/extension_renames.json (docs/extensions/
 // extension-renames.md): a row whose id or manifest_name the map renames
@@ -46,8 +65,8 @@
 // build-registry.mjs runs the same checkCatalogs() on the registry it has just
 // built in memory, before it writes or compares anything, so the published
 // outputs can never be regenerated while a catalog disagrees with the page. It
-// passes no credits.json texts: it writes both copies itself and compares them
-// in --check.
+// passes no credits.json or declarations.json texts: it writes those itself and
+// compares them in --check.
 //
 // --skills-repo also compares the mirror with that checkout's catalog.json at
 // source_commit, and landing/scripts/lib/catalog-rules.mjs with that commit's
@@ -55,8 +74,10 @@
 // compares both with the copies on GitHub at that commit. --remote-repos runs
 // PV16, which fetches three files from each active extension repository; the
 // landing deploy's --remote run leaves it out until every repository carries
-// its generated section. A run with neither flag makes no request. No
-// dependencies.
+// its generated section. --released-private checks the published Biorouter
+// version that covers the active private rows (by compiled key, or, once the
+// pin records the tier at install, by the release alone). A run without remote checks
+// makes no request. No dependencies.
 
 import { heldIdsMissingUpstream, readHeldIds, withoutHeld } from './lib/app-holds.mjs';
 import { execFileSync } from 'node:child_process';
@@ -101,11 +122,34 @@ import {
   lineLead,
   serializeCredits,
 } from './lib/credits.mjs';
+import {
+  CREDENTIALS_FILE,
+  DECLARATIONS_PATH,
+  buildDeclarations,
+  credentialsSourceFailures,
+  isPlainVersion,
+  parseDeclarations,
+  serializeDeclarations,
+} from './lib/declarations.mjs';
 
 const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = join(LANDING, '..');
 export const CATALOG_DIR = join(LANDING, 'catalog');
 const SKILLS_REPO = 'BaranziniLab/biorouter-skills';
+const APP_REPO = 'BaranziniLab/biorouter';
+// Advance this pin only after an app release ships any newly listed private keys.
+// Once the pin is at or above RECORDS_TIER_AT_INSTALL_SINCE, it no longer has to.
+const RELEASED_PRIVATE = {
+  tag: 'v1.94.7',
+  commit: 'd282e2d78679e083f9ddd32d8a8214e08d28fec1',
+};
+// The first app release that records a marketplace row's tier in its install
+// receipt (Brief 11): every app from it on reads a private row's tier from the
+// registry at install and keeps it, so a new private row is Private from its
+// first install without a compiled key. Null until that release ships; set it
+// to that release's tag, then advance RELEASED_PRIVATE to it or later.
+export const RECORDS_TIER_AT_INSTALL_SINCE = null;
+const RELEASE_TAG = /^v?(\d+)\.(\d+)\.(\d+)$/;
 const SKILL_DOWNLOAD = (id) => `https://github.com/${SKILLS_REPO}/releases/download/skill-${id}/${id}.zip`;
 const SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -122,9 +166,102 @@ const CATEGORY_LABEL = { core: 'Core', developer: 'Developer', biomedical: 'Biom
 
 // ---------------------------------------------------------------- inputs
 
+/**
+ * The catalogs. credentials.json is null when the file is absent, which the
+ * credentials rule reports; the other three are required.
+ */
 export function loadCatalogs(dir = CATALOG_DIR) {
   const read = (name) => JSON.parse(readFileSync(join(dir, name), 'utf8'));
-  return { extensions: read('extensions.json'), skills: read('skills.json'), jobs: read('jobs.json') };
+  const credentials = existsSync(join(dir, CREDENTIALS_FILE)) ? read(CREDENTIALS_FILE) : null;
+  return { extensions: read('extensions.json'), skills: read('skills.json'), jobs: read('jobs.json'), credentials };
+}
+
+/**
+ * The keys registry v2 holds, and the only keys registry.json may carry. The
+ * app's RawRegistry, RawExtension and RawSkill (crates/biorouter/src/
+ * marketplace.rs) are deny_unknown_fields, so a key outside these lists makes
+ * every released app reject the whole live registry. New item data goes in
+ * landing/declarations.json.
+ */
+export const REGISTRY_V2_KEYS = Object.freeze({
+  registry: Object.freeze(['version', 'source', 'institutions', 'extensions', 'skills']),
+  extension: Object.freeze([
+    'id',
+    'name',
+    'organization',
+    'version',
+    'description',
+    'tags',
+    'github',
+    'download',
+    'filename',
+    'license',
+    'privacy',
+    'extension_name',
+    'affiliation',
+  ]),
+  skill: Object.freeze(['id', 'name', 'category', 'type', 'description', 'tags', 'keywords', 'download', 'filename', 'license']),
+});
+
+/** registry-keys: a key registry v2 does not hold, at the top, on a card or on a skill. */
+export function registryKeyFailures(registry) {
+  const out = [];
+  const unknown = (obj, allowed) => (obj && typeof obj === 'object' ? Object.keys(obj).filter((k) => !allowed.includes(k)) : []);
+  const say = (subject, where, key) =>
+    out.push(
+      failure(
+        'registry-keys',
+        subject,
+        `${where} carries "${key}", which registry v2 does not hold; every released app would reject the whole registry. Item data goes in ${DECLARATIONS_PATH}`
+      )
+    );
+  for (const k of unknown(registry, REGISTRY_V2_KEYS.registry)) say(`registry:${k}`, 'registry.json', k);
+  for (const e of registry?.extensions ?? []) {
+    for (const k of unknown(e, REGISTRY_V2_KEYS.extension)) say(`extension:${e.id}:${k}`, `the extension card ${e.id}`, k);
+  }
+  for (const s of registry?.skills ?? []) {
+    for (const k of unknown(s, REGISTRY_V2_KEYS.skill)) say(`skill:${s.id}:${k}`, `the skill card ${s.id}`, k);
+  }
+  return out;
+}
+
+/**
+ * credentials and declarations. declarationsText: undefined skips the
+ * committed-copy half (build-registry.mjs compares it itself); null means the
+ * file is absent.
+ */
+export function declarationFailures(catalogs, declarationsText) {
+  const out = [];
+  const { extensions: extCat, skills: skillCat, credentials } = catalogs;
+  if (credentials === null || credentials === undefined) {
+    out.push(failure('credentials', 'missing', `landing/catalog/${CREDENTIALS_FILE} is missing; it holds the credential rows of ${DECLARATIONS_PATH}`));
+  } else {
+    const ids = new Set([...(extCat?.items ?? []), ...(skillCat?.items ?? [])].map((r) => r.id));
+    for (const f of credentialsSourceFailures(credentials, ids)) out.push(failure('credentials', f.subject, f.message));
+  }
+  if (declarationsText === undefined) return out;
+  if (declarationsText === null) {
+    out.push(failure('declarations', 'missing', `${DECLARATIONS_PATH} is missing; run node landing/scripts/build-registry.mjs`));
+    return out;
+  }
+  const parsed = parseDeclarations(declarationsText);
+  if (parsed.refused) {
+    out.push(failure('declarations', 'parse', `${DECLARATIONS_PATH} would not load in the app (${parsed.refused}); run node landing/scripts/build-registry.mjs`));
+    return out;
+  }
+  for (const d of parsed.dropped) {
+    out.push(failure('declarations', `dropped:${d.field}:${d.key}`, `${DECLARATIONS_PATH}: the app would drop the ${d.field} row ${d.key} (${d.reason})`));
+  }
+  let built = null;
+  try {
+    built = serializeDeclarations(buildDeclarations({ extensions: extCat, credentials }));
+  } catch {
+    // The row and credentials rules above already name what the build refuses.
+  }
+  if (built !== null && built !== declarationsText) {
+    out.push(failure('declarations', 'stale', `${DECLARATIONS_PATH} is not what the BAAM catalogs build; run node landing/scripts/build-registry.mjs`));
+  }
+  return out;
 }
 
 /** The table the Rust crate compiles in; its own tests validate it fully. */
@@ -498,6 +635,8 @@ export function renameFailures(extRows, renames) {
  * build-registry.mjs passes none.
  * detailsText (optional): landing/baam-details.js, the panel data PV14 scans
  * for credit wording; the CLI and a real build-registry.mjs run pass it.
+ * declarationsText (optional): the committed landing/declarations.json (null
+ * when absent); the CLI passes it, build-registry.mjs compares it itself.
  * renames: loadRenames(), read from this repository when left out.
  * Returns { errors, warnings, accepted, counts }.
  */
@@ -508,6 +647,7 @@ export function checkCatalogs({
   builtins,
   creditsTexts = null,
   detailsText = null,
+  declarationsText = undefined,
   renames = loadRenames(),
 }) {
   const raw = [];
@@ -541,6 +681,9 @@ export function checkCatalogs({
     if (!SEMVER.test(r.version ?? '')) s('version', `version "${r.version}" is not semver`);
     if (!Array.isArray(r.history) || r.history.at(-1)?.version !== r.version) s('history', `the last history entry is not the row's version ${r.version}`);
     if (r.status === 'retired' && !r.retired?.reason) s('retired', 'a retired row says why in retired.reason');
+    if (Object.hasOwn(r, 'min_biorouter') && !isPlainVersion(r.min_biorouter)) {
+      s('min_biorouter', `min_biorouter ${JSON.stringify(r.min_biorouter)} is not a plain MAJOR.MINOR.PATCH version`);
+    }
     if (r.status === 'active') {
       const rel = r.release ?? {};
       if (!rel.legacy_tag && rel.tag !== `v${r.version}`) s('release-tag', `release.tag must be "v${r.version}" (tags are plain vX.Y.Z)`);
@@ -767,7 +910,9 @@ export function checkCatalogs({
   const baseline = [...(extCat?.baseline_violations ?? []), ...(skillCat?.baseline_violations ?? [])];
   const done = [...(extCat?.done_work_packages ?? []), ...(skillCat?.done_work_packages ?? [])];
   const result = applyBaseline(raw, baseline, done);
-  return { errors: result.errors, warnings, accepted: result.accepted, counts };
+  // The declarations channel's rules have no baseline: nothing old to accept.
+  const channel = [...registryKeyFailures(registry), ...declarationFailures(catalogs, declarationsText)];
+  return { errors: [...result.errors, ...channel], warnings, accepted: result.accepted, counts };
 }
 
 /** The catalog.json bytes skills.json mirrors: skills.json without its source_commit line. */
@@ -932,6 +1077,85 @@ export async function fetchBounded(url, { fetchImpl = globalThis.fetch, maxBytes
     clearTimeout(timer);
     controller.signal.removeEventListener('abort', stop);
   }
+}
+
+/**
+ * Whether release `tag` is at or above release `since`, compared as numbers.
+ * A missing or malformed value answers false, which keeps the compiled-key rule.
+ */
+export function pinRecordsTier(tag, since) {
+  const version = (value) => RELEASE_TAG.exec(String(value ?? ''))?.slice(1).map(Number);
+  const pin = version(tag);
+  const first = version(since);
+  if (!pin || !first) return false;
+  for (let i = 0; i < pin.length; i += 1) {
+    if (pin[i] !== first[i]) return pin[i] > first[i];
+  }
+  return true;
+}
+
+/**
+ * The catalog may publish private names after a stable app release ships
+ * those same keys. Verify the release and its pinned tag before reading
+ * the compiled allowlist at that commit. A pin at or above
+ * `recordsTierSince` needs no compiled key: that release records the row's
+ * tier at install.
+ */
+export async function checkPrivateRelease(rows, {
+  pin = RELEASED_PRIVATE,
+  recordsTierSince = RECORDS_TIER_AT_INSTALL_SINCE,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const activePrivate = rows.filter((row) => row.status === 'active' && row.privacy === 'private');
+  if (!activePrivate.length) return [];
+
+  const { tag, commit } = pin;
+  const api = `https://api.github.com/repos/${APP_REPO}`;
+  const read = async (url) => {
+    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0 });
+    if (result.status !== 'ok') throw new Error(result.message ?? `${url} was not found`);
+    return result.text;
+  };
+  const incomplete = (message) => [failure('released-private', tag, message)];
+  try {
+    const release = JSON.parse(await read(`${api}/releases/tags/${tag}`));
+    if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== false ||
+        !Number.isFinite(Date.parse(release.published_at))) {
+      return incomplete(`${tag} is not a published stable release`);
+    }
+  } catch (error) {
+    return incomplete(`could not verify ${tag} as a published stable release (${error.message})`);
+  }
+  try {
+    const ref = JSON.parse(await read(`${api}/git/ref/tags/${tag}`));
+    if (ref?.ref !== `refs/tags/${tag}` || ref.object?.type !== 'commit' || ref.object.sha !== commit) {
+      return incomplete(`${tag} does not name the pinned commit ${commit}`);
+    }
+  } catch (error) {
+    return incomplete(`could not verify the pinned commit for ${tag} (${error.message})`);
+  }
+  if (pinRecordsTier(tag, recordsTierSince)) return [];
+
+  let keys;
+  try {
+    const source = await read(`https://raw.githubusercontent.com/${APP_REPO}/${commit}/crates/biorouter/src/privacy/registry_private.rs`);
+    const body = source.match(/^pub const PRIVATE_EXTENSIONS: &\[&str\] = &\[([\s\S]*?)\];/m)?.[1];
+    if (body === undefined || !/^\s*(?:"[^"\\\r\n]+"\s*,\s*)*(?:"[^"\\\r\n]+"\s*)?$/.test(body)) {
+      return incomplete(`${tag} has no readable PRIVATE_EXTENSIONS allowlist`);
+    }
+    keys = new Set([...body.matchAll(/"([^"]+)"/g)].map((match) => match[1]));
+  } catch (error) {
+    return incomplete(`could not read the private allowlist for ${tag} (${error.message})`);
+  }
+
+  return activePrivate.flatMap((row) => {
+    const missing = [...new Set([row.id, row.manifest_name].map(extensionKey))]
+      .filter((key) => !keys.has(key));
+    if (!missing.length) return [];
+    return [failure('released-private', row.id,
+      `extension ${row.id}: ${tag} is missing private key(s) ${missing.map((key) => JSON.stringify(key)).join(', ')}`,
+      [`extension:${row.id}`])];
+  });
 }
 
 /**
@@ -1158,7 +1382,9 @@ async function main(argv) {
   const creditsTexts = Object.fromEntries(CREDITS_PATHS.map((p) => [p, readOrNull(join(REPO_ROOT, p))]));
   // The panel data PV14 scans for credit wording.
   const detailsText = readFileSync(resolve(opt('--details') ?? join(LANDING, 'baam-details.js')), 'utf8');
-  const res = checkCatalogs({ registry, html, catalogs, builtins: readBuiltins(REPO_ROOT), creditsTexts, detailsText });
+  // The committed declarations.json (absent = null), checked against the catalogs.
+  const declarationsText = readOrNull(resolve(opt('--declarations') ?? join(REPO_ROOT, DECLARATIONS_PATH)));
+  const res = checkCatalogs({ registry, html, catalogs, builtins: readBuiltins(REPO_ROOT), creditsTexts, detailsText, declarationsText });
   const mirroredIds = new Set(catalogs.skills.items.map((item) => item.id));
   for (const id of held) {
     if (mirroredIds.has(id)) {
@@ -1195,6 +1421,9 @@ async function main(argv) {
     const rulesResp = await fetch(rulesUrl);
     if (!rulesResp.ok) res.errors.push(failure('mirror', 'rules', `could not fetch ${rulesUrl}: HTTP ${rulesResp.status}`));
     else res.errors.push(...compareRulesMirror(rulesUrl, await rulesResp.text(), rulesText));
+  }
+  if (argv.includes('--released-private')) {
+    res.errors.push(...await checkPrivateRelease(catalogs.extensions.items));
   }
   if (argv.includes('--remote-repos')) {
     const repoFiles = await fetchExtensionRepos(catalogs.extensions.items, { fetchImpl: globalThis.fetch });

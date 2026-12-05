@@ -393,4 +393,36 @@ mod tests {
         assert!(ToolRisk::High < ToolRisk::Unknown);
         assert_eq!(ToolRisk::default(), ToolRisk::Unknown);
     }
+
+    /// D7, equal to main: every approval card grades its call by the tool's
+    /// name alone ([`ToolRiskRegistry::risk_for`]), never by the call's
+    /// arguments. A card's grade is observable only through a whole turn, so
+    /// the three places a card is built are read here; the script gate's card
+    /// is also exercised in `script_call_gate`'s tests.
+    #[test]
+    fn every_approval_card_grades_a_call_by_the_tools_name() {
+        for (site, source) in [
+            (
+                "agents/tool_execution.rs",
+                include_str!("../agents/tool_execution.rs"),
+            ),
+            (
+                "agents/script_call_gate.rs",
+                include_str!("../agents/script_call_gate.rs"),
+            ),
+            (
+                "providers/coding_agent/bridge.rs",
+                include_str!("../providers/coding_agent/bridge.rs"),
+            ),
+        ] {
+            assert!(
+                !source.contains("risk_for_call("),
+                "{site} grades an approval card by the call's arguments"
+            );
+            assert!(
+                source.contains(".risk_for(&"),
+                "{site} no longer grades its approval card by the tool's name"
+            );
+        }
+    }
 }

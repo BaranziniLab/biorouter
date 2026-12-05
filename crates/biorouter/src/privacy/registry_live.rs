@@ -27,9 +27,11 @@ struct PrivateAuthority {
 /// it. An id named here is skipped by [`resolve`], is never learned again by
 /// [`raise_private_extensions`] (a stale last-good document still says
 /// private), and is dropped when the file is read, so the next write leaves it
-/// out. A fetched document cannot add to this list or use it; changing it is
-/// a reviewed code change, like the closed private list in
-/// `landing/scripts/build-registry.mjs`.
+/// out. The merging write ([`persist_at`]) keeps it from neither the file nor
+/// memory, and an install receipt naming it carries no tier ([`is_retracted`]
+/// is what each of those asks). A fetched document cannot add to this list or
+/// use it; changing it is a reviewed code change, like the closed private
+/// list in `landing/scripts/build-registry.mjs`.
 ///
 /// Nothing here declassifies a chat. A session that already used gptr keeps
 /// its stored classification, which never drops.
@@ -42,7 +44,12 @@ struct PrivateAuthority {
 /// constant so the two cannot differ.
 pub(crate) const RETRACTED_PRIVATE_EXTENSIONS: &[&str] = &["gptr", "gptragent"];
 
-fn is_retracted(identity: &str) -> bool {
+/// Whether `identity` is a retracted id, under the key the compiled set uses.
+/// The one test every reader and writer of a learned private tier asks: this
+/// authority and its merging write, the receipt fold in
+/// `privacy::extensions::resolve_extension`, and the receipt an install
+/// writes (`extension_install::transaction`).
+pub(crate) fn is_retracted(identity: &str) -> bool {
     let key = crate::config::extensions::name_to_key(identity);
     RETRACTED_PRIVATE_EXTENSIONS.contains(&key.as_str())
 }
@@ -66,7 +73,7 @@ pub(crate) fn raise_private_extensions(
 ) -> Result<(), String> {
     let mut authority = AUTHORITY.write().unwrap_or_else(PoisonError::into_inner);
     if raise_entries(&mut authority.extensions, entries) {
-        persist(&authority)?;
+        persist(&mut authority)?;
     }
     Ok(())
 }
@@ -182,14 +189,48 @@ fn parse_authority(bytes: &[u8]) -> Result<PrivateAuthority, String> {
     Ok(authority)
 }
 
-fn persist(authority: &PrivateAuthority) -> Result<(), String> {
-    let path = authority_path();
+fn persist(authority: &mut PrivateAuthority) -> Result<(), String> {
+    persist_at(&authority_path(), authority)
+}
+
+/// Write the authority to `path`, merged over what the file holds now.
+///
+/// A daemon loads the file once, and another process (a second daemon, the
+/// terminal) may raise an entry after that. Replacing the file with this
+/// process's memory dropped that raise. The merge is [`raise_one`], so it only
+/// raises, and this process adopts the merged answer, which can only be
+/// stricter than what it held. A file that does not parse holds nothing to
+/// keep.
+///
+/// Two processes merging at the same moment can each still miss the other's
+/// raise until a later write. The write stays atomic, and a marketplace load
+/// makes every raise of the rows it read again.
+///
+/// A retracted id ([`RETRACTED_PRIVATE_EXTENSIONS`]) comes back from neither
+/// side: the file is read through [`parse_authority`], which drops it, and an
+/// entry in memory that names one is not merged.
+fn persist_at(path: &Path, authority: &mut PrivateAuthority) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "private authority path has no parent".to_owned())?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let bytes = serde_json::to_vec(authority).map_err(|error| error.to_string())?;
-    atomic_write(&path, &bytes)
+    let mut merged = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| parse_authority(&bytes).ok())
+        .unwrap_or_default();
+    for (identity, affiliation) in &authority.extensions {
+        if !is_retracted(identity) {
+            raise_one(
+                &mut merged.extensions,
+                identity.clone(),
+                affiliation.clone(),
+            );
+        }
+    }
+    let bytes = serde_json::to_vec(&merged).map_err(|error| error.to_string())?;
+    atomic_write(path, &bytes)?;
+    *authority = merged;
+    Ok(())
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -227,6 +268,132 @@ mod tests {
         assert_eq!(
             authority["fixture"],
             Some(BTreeSet::from(["ucsf".to_owned()]))
+        );
+    }
+
+    /// Brief 11. A daemon loads the authority once, and another process (a
+    /// second daemon, the terminal) may raise an entry after that. A write
+    /// that replaced the file with this process's memory dropped that raise;
+    /// the write now merges over the file as it stands, by the same
+    /// raise-only rule, and this process adopts the merged answer.
+    #[test]
+    fn a_daemon_persist_keeps_a_raise_another_process_wrote() {
+        let set =
+            |ids: &[&str]| -> BTreeSet<String> { ids.iter().map(|id| (*id).to_owned()).collect() };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("marketplace")
+            .join("private-authority.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let theirs = PrivateAuthority {
+            extensions: BTreeMap::from([
+                ("example-private".to_owned(), None),
+                (
+                    "example-private-shared".to_owned(),
+                    Some(set(&["example-institution-a", "example-institution-b"])),
+                ),
+            ]),
+        };
+        std::fs::write(&path, serde_json::to_vec(&theirs).unwrap()).unwrap();
+
+        let mut ours = PrivateAuthority {
+            extensions: BTreeMap::from([
+                ("example-private-ours".to_owned(), None),
+                (
+                    "example-private-shared".to_owned(),
+                    Some(set(&["example-institution-b", "example-institution-c"])),
+                ),
+            ]),
+        };
+        persist_at(&path, &mut ours).unwrap();
+
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let expected = BTreeMap::from([
+            ("example-private".to_owned(), None),
+            ("example-private-ours".to_owned(), None),
+            (
+                "example-private-shared".to_owned(),
+                Some(set(&["example-institution-b"])),
+            ),
+        ]);
+        assert_eq!(
+            written.extensions, expected,
+            "the other process's raise was dropped"
+        );
+        assert_eq!(
+            ours.extensions, expected,
+            "this process did not adopt the merge"
+        );
+
+        // A corrupt file holds nothing to keep; the write still lands.
+        std::fs::write(&path, b"not json").unwrap();
+        let mut only_ours = PrivateAuthority {
+            extensions: BTreeMap::from([("example-private-ours".to_owned(), None)]),
+        };
+        persist_at(&path, &mut only_ours).unwrap();
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written.extensions, only_ours.extensions);
+    }
+
+    /// The retraction reaches the merging write. A file an earlier build
+    /// wrote still names every retracted id, a stale document still lists
+    /// each as private, and this process's memory may hold one too (as
+    /// [`insert_test_authority`] can put it there). None of them comes back:
+    /// the file written, and the answer this process adopts, hold every other
+    /// raise and no retracted id. The ids are read from the list, never named.
+    #[test]
+    fn the_merging_write_never_brings_back_a_retracted_id() {
+        assert!(
+            !RETRACTED_PRIVATE_EXTENSIONS.is_empty(),
+            "this case needs a retracted id"
+        );
+        let institution = || Some(BTreeSet::from(["example-institution".to_owned()]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("marketplace")
+            .join("private-authority.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let mut stored = BTreeMap::from([("example-private-kept".to_owned(), institution())]);
+        for id in RETRACTED_PRIVATE_EXTENSIONS {
+            stored.insert((*id).to_owned(), None);
+        }
+        let file = PrivateAuthority { extensions: stored };
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+        let mut ours = PrivateAuthority::default();
+        let fetched = RETRACTED_PRIVATE_EXTENSIONS
+            .iter()
+            .map(|id| ((*id).to_owned(), (*id).to_owned(), institution()))
+            .chain([(
+                "example-private-ours".to_owned(),
+                "example-private-ours".to_owned(),
+                None,
+            )]);
+        assert!(raise_entries(&mut ours.extensions, fetched));
+        let held = RETRACTED_PRIVATE_EXTENSIONS[0].to_owned();
+        ours.extensions.insert(held, None);
+
+        persist_at(&path, &mut ours).unwrap();
+
+        let expected = BTreeMap::from([
+            ("example-private-kept".to_owned(), institution()),
+            ("example-private-ours".to_owned(), None),
+        ]);
+        let written: PrivateAuthority =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            written.extensions, expected,
+            "the write kept a retracted id in the file"
+        );
+        assert_eq!(
+            ours.extensions, expected,
+            "this process adopted a retracted id from the write"
         );
     }
 

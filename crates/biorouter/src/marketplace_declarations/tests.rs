@@ -1,0 +1,362 @@
+//! Tests of the declarations channel: the shared case table
+//! (`landing/scripts/lib/declarations-cases.json`), the tolerant reader, and
+//! the load order (live, last good, embedded) with its merge rules. Every id,
+//! path and program here is invented.
+
+use super::*;
+use crate::marketplace::FakeFetcher;
+use serde_json::json;
+
+const CASES_TEXT: &str = include_str!("../../../../landing/scripts/lib/declarations-cases.json");
+const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn cases() -> Value {
+    serde_json::from_str(CASES_TEXT).expect("the shared case table is JSON")
+}
+
+fn group(name: &str) -> Vec<Value> {
+    cases()[name].as_array().expect("a case group").clone()
+}
+
+fn expected(case: &Value) -> Option<String> {
+    if case["ok"] == json!(true) {
+        None
+    } else {
+        Some(case["refused"].as_str().expect("a reason").to_owned())
+    }
+}
+
+fn credential(id: &str, store: &str) -> Value {
+    json!({ "id": id, "used_by": ["example-notes"], "stores": [store] })
+}
+
+fn document(credentials: Vec<Value>) -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "format": 1,
+        "extensions": { "example-notes": { "min_biorouter": "1.95.0" } },
+        "tool_kinds": [{
+            "id": "example-notes",
+            "version": "1.2.3",
+            "bundle_sha256": DIGEST,
+            "tools": { "search": "read", "send": "consequential" }
+        }],
+        "credentials": credentials
+    }))
+    .unwrap()
+}
+
+fn ids(rows: &[CredentialRow]) -> Vec<&str> {
+    rows.iter().map(|row| row.id.as_str()).collect()
+}
+
+fn parsed(bytes: &[u8]) -> Arc<Declarations> {
+    Arc::new(Declarations::from_bytes(bytes).expect("a loadable document"))
+}
+
+#[test]
+fn the_limits_are_the_case_tables() {
+    let limits = &cases()["limits"];
+    assert_eq!(limits["tools_per_row"], json!(MAX_TOOLS_PER_ROW));
+    assert_eq!(limits["tool_name_chars"], json!(MAX_TOOL_NAME_CHARS));
+    assert_eq!(
+        limits["exact_version_chars"],
+        json!(MAX_EXACT_VERSION_CHARS)
+    );
+    assert_eq!(limits["document_bytes"], json!(MAX_DECLARATIONS_BYTES));
+}
+
+#[test]
+fn the_shared_case_table_holds_for_tool_kinds_extension_entries_and_versions() {
+    for case in group("tool_kind_rows") {
+        assert_eq!(
+            tool_kind_row(&case["row"]).err().map(str::to_owned),
+            expected(&case),
+            "{}",
+            case["row"]
+        );
+    }
+    for case in group("extension_entries") {
+        let id = case["id"].as_str().unwrap();
+        let got = extension_entry(id, &case["entry"]);
+        assert_eq!(
+            got.as_ref().err().map(|r| (*r).to_owned()),
+            expected(&case),
+            "{case}"
+        );
+        if let Ok(declaration) = got {
+            assert_eq!(
+                declaration.min_biorouter.map(|v| v.to_string()),
+                case["min_biorouter"].as_str().map(str::to_owned),
+                "{case}"
+            );
+        }
+    }
+    for case in group("plain_versions") {
+        let version = case["version"].as_str().unwrap();
+        assert_eq!(
+            is_plain_version(version),
+            case["ok"] == json!(true),
+            "{version:?}"
+        );
+        if is_plain_version(version) {
+            assert!(
+                semver::Version::parse(version).is_ok(),
+                "{version:?} is semver"
+            );
+        }
+    }
+    for case in group("exact_versions") {
+        let version = case["version"].as_str().unwrap();
+        assert_eq!(
+            is_exact_version(version),
+            case["ok"] == json!(true),
+            "{version:?}"
+        );
+    }
+}
+
+#[test]
+fn the_shared_case_table_holds_for_documents() {
+    for case in group("documents") {
+        let bytes = serde_json::to_vec(&case["document"]).unwrap();
+        let parsed = Declarations::from_bytes(&bytes);
+        assert_eq!(
+            parsed.as_ref().err().map(|r| r.reason().to_owned()),
+            expected(&case),
+            "{}",
+            case["label"]
+        );
+        if let (Ok(declarations), Some(kept)) = (&parsed, case.get("kept")) {
+            let extensions: Vec<&String> = declarations.extensions.keys().collect();
+            let tool_kinds: Vec<&String> =
+                declarations.tool_kinds.iter().map(|row| &row.id).collect();
+            assert_eq!(json!(extensions), kept["extensions"]);
+            assert_eq!(json!(tool_kinds), kept["tool_kinds"]);
+            assert_eq!(json!(ids(&declarations.credentials)), kept["credentials"]);
+        }
+    }
+}
+
+#[test]
+fn the_embedded_declarations_load_with_every_row() {
+    let document: Value = serde_json::from_slice(EMBEDDED_DECLARATIONS).unwrap();
+    let declarations = Declarations::from_bytes(EMBEDDED_DECLARATIONS).unwrap();
+    let count = |field: &str| document[field].as_array().map_or(0, Vec::len);
+    assert_eq!(declarations.credentials.len(), count("credentials"));
+    assert_eq!(declarations.tool_kinds.len(), count("tool_kinds"));
+    assert_eq!(
+        declarations.extensions.len(),
+        document["extensions"].as_object().map_or(0, Map::len)
+    );
+    assert_eq!(
+        declarations.credentials,
+        declared::embedded_credential_rows()
+    );
+}
+
+#[test]
+fn the_last_good_copy_applies_before_any_live_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("declarations-last-good.json");
+    std::fs::write(
+        &cache,
+        document(vec![credential(
+            "example-cli",
+            "**/.example-cli/token.json",
+        )]),
+    )
+    .unwrap();
+    let embedded = parsed(&document(vec![]));
+
+    let first = first_use_from(&cache, &embedded);
+    assert_eq!(first.source, MarketplaceCatalogSource::LastGood);
+    assert_eq!(ids(&first.declarations.credentials), ["example-cli"]);
+    assert_eq!(
+        first.declarations.min_biorouter("example-notes"),
+        Some(&semver::Version::new(1, 95, 0))
+    );
+    let merged = merged_credential_rows(&embedded.credentials, &first.declarations);
+    assert_eq!(ids(&merged), ["example-cli"]);
+
+    // With no last good copy, the embedded copy stands.
+    let none = first_use_from(&dir.path().join("absent.json"), &embedded);
+    assert_eq!(none.source, MarketplaceCatalogSource::Embedded);
+    assert!(Arc::ptr_eq(&none.declarations, &embedded));
+}
+
+#[test]
+fn an_unknown_field_in_a_row_is_ignored_and_the_row_still_applies() {
+    let bytes = serde_json::to_vec(&json!({
+        "format": 1,
+        "future_field": [1, 2, 3],
+        "extensions": { "example-notes": { "min_biorouter": "1.95.0", "future_field": true } },
+        "tool_kinds": [{
+            "id": "example-notes",
+            "version": "1.2.3",
+            "bundle_sha256": DIGEST,
+            "tools": { "search": "read" },
+            "future_field": "ignored"
+        }],
+        "credentials": [{
+            "id": "example-cli",
+            "used_by": ["example-notes"],
+            "stores": ["**/.example-cli/token.json"],
+            "future_field": { "anything": 1 }
+        }]
+    }))
+    .unwrap();
+    let declarations = Declarations::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        declarations.min_biorouter("example-notes"),
+        Some(&semver::Version::new(1, 95, 0))
+    );
+    assert_eq!(declarations.tool_kinds.len(), 1);
+    assert_eq!(declarations.tool_kinds[0].tools["search"], ToolKind::Read);
+    assert_eq!(ids(&declarations.credentials), ["example-cli"]);
+}
+
+#[test]
+fn a_row_with_an_invalid_known_field_is_dropped_alone() {
+    let bytes = serde_json::to_vec(&json!({
+        "format": 1,
+        "extensions": {
+            "example-notes": { "min_biorouter": "1.95.0" },
+            "example-other": { "min_biorouter": "v2" }
+        },
+        "tool_kinds": [
+            { "id": "example-other", "version": "1.2.3", "tools": { "search": "read" } },
+            { "id": "example-notes", "version": "1.2.3", "tools": { "send": "consequential" } }
+        ],
+        "credentials": [
+            credential("example-other", "**/.config/*"),
+            credential("example-cli", "**/.example-cli/token.json")
+        ]
+    }))
+    .unwrap();
+    let declarations = Declarations::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        declarations.extensions.keys().collect::<Vec<_>>(),
+        ["example-notes"]
+    );
+    assert_eq!(declarations.min_biorouter("example-other"), None);
+    assert_eq!(
+        declarations
+            .tool_kinds
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["example-notes"]
+    );
+    assert_eq!(ids(&declarations.credentials), ["example-cli"]);
+}
+
+#[tokio::test]
+async fn a_live_document_that_drops_a_row_keeps_every_embedded_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("declarations-last-good.json");
+    let embedded_bytes = document(vec![
+        credential("example-cli", "**/.example-cli/token.json"),
+        credential("example-vault", "**/.example-vault/key.db"),
+    ]);
+    let live_bytes = document(vec![credential(
+        "example-cli",
+        "**/.example-cli/token.json",
+    )]);
+
+    let load = load_with(
+        &FakeFetcher::bytes(live_bytes.clone()),
+        &cache,
+        &embedded_bytes,
+    )
+    .await;
+    assert_eq!(load.source, MarketplaceCatalogSource::Live);
+    assert_eq!(ids(&load.declarations.credentials), ["example-cli"]);
+    assert_eq!(
+        std::fs::read(&cache).unwrap(),
+        live_bytes,
+        "kept as last good"
+    );
+
+    let embedded = parsed(&embedded_bytes);
+    let merged = merged_credential_rows(&embedded.credentials, &load.declarations);
+    assert_eq!(ids(&merged), ["example-cli", "example-vault"]);
+}
+
+#[tokio::test]
+async fn a_row_added_live_arrives_and_leaves_with_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("declarations-last-good.json");
+    let embedded_bytes = document(vec![]);
+    let embedded = parsed(&embedded_bytes);
+
+    let with_row = document(vec![credential(
+        "example-cli",
+        "**/.example-cli/token.json",
+    )]);
+    let load = load_with(&FakeFetcher::bytes(with_row), &cache, &embedded_bytes).await;
+    let merged = merged_credential_rows(&embedded.credentials, &load.declarations);
+    assert_eq!(ids(&merged), ["example-cli"]);
+
+    // The catalog retracts the row: the next document applies without it.
+    let load = load_with(
+        &FakeFetcher::bytes(embedded_bytes.clone()),
+        &cache,
+        &embedded_bytes,
+    )
+    .await;
+    let merged = merged_credential_rows(&embedded.credentials, &load.declarations);
+    assert!(merged.is_empty());
+}
+
+#[tokio::test]
+async fn a_format_above_one_keeps_the_last_good_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("declarations-last-good.json");
+    let good = document(vec![credential(
+        "example-cli",
+        "**/.example-cli/token.json",
+    )]);
+    std::fs::write(&cache, &good).unwrap();
+    let newer = serde_json::to_vec(&json!({ "format": 2, "credentials": [] })).unwrap();
+
+    for bad in [
+        newer,
+        b"<html>maintenance</html>".to_vec(),
+        vec![b' '; MAX_DECLARATIONS_BYTES + 1],
+    ] {
+        let load = load_with(&FakeFetcher::bytes(bad), &cache, &document(vec![])).await;
+        assert_eq!(load.source, MarketplaceCatalogSource::LastGood);
+        assert_eq!(ids(&load.declarations.credentials), ["example-cli"]);
+        assert_eq!(
+            std::fs::read(&cache).unwrap(),
+            good,
+            "the last good copy is untouched"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_or_broken_last_good_copy_falls_back_to_the_embedded_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("declarations-last-good.json");
+    let embedded_bytes = document(vec![credential(
+        "example-cli",
+        "**/.example-cli/token.json",
+    )]);
+    for planted in [b"corrupt".to_vec(), vec![b' '; MAX_DECLARATIONS_BYTES + 1]] {
+        std::fs::write(&cache, &planted).unwrap();
+        let load = load_with(&FakeFetcher::offline(), &cache, &embedded_bytes).await;
+        assert_eq!(load.source, MarketplaceCatalogSource::Embedded);
+        assert_eq!(ids(&load.declarations.credentials), ["example-cli"]);
+        let first = first_use_from(&cache, &parsed(&embedded_bytes));
+        assert_eq!(first.source, MarketplaceCatalogSource::Embedded);
+    }
+}
+
+#[test]
+fn the_floor_is_a_semver_version_and_reaches_only_its_id() {
+    let declarations = parsed(&document(vec![]));
+    let floor = declarations.min_biorouter("example-notes").unwrap();
+    assert!(floor > &semver::Version::new(1, 94, 99));
+    assert_eq!(declarations.min_biorouter("example-absent"), None);
+}

@@ -1,10 +1,12 @@
 use crate::safe_fetch::{FetchError, FetchRefused, SafeFetch};
+use crate::secret_guard::SecretGuard;
+use biorouter_sandbox::bounded_fs::authorized_exact_read;
 use reqwest::Url;
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
         AnnotateAble, CallToolResult, Content, ErrorCode, ErrorData, Implementation,
-        ListResourcesResult, PaginatedRequestParams, RawResource, ReadResourceRequestParams,
+        ListResourcesResult, Meta, PaginatedRequestParams, RawResource, ReadResourceRequestParams,
         ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerInfo,
     },
     schemars::JsonSchema,
@@ -19,6 +21,7 @@ mod pdf_tool;
 mod xlsx_tool;
 
 const MAX_INLINE_WEB_CONTENT_BYTES: usize = 128 * 1024;
+const MAX_XLSX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// `web_scrape` HTTP hardening (issue #25): a browser-compatible UA (the old
 /// bare `biorouter/1.0` was bot-flagged into 403s), a request timeout (a hung
@@ -271,6 +274,19 @@ pub enum XlsxOperation {
     Save,
 }
 
+impl XlsxOperation {
+    fn access(&self) -> DocumentAccess {
+        match self {
+            Self::ListWorksheets
+            | Self::GetColumns
+            | Self::GetRange
+            | Self::FindText
+            | Self::GetCell => DocumentAccess::Read,
+            Self::UpdateCell | Self::Save => DocumentAccess::Write,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct XlsxToolParams {
     /// Path to the XLSX file
@@ -294,10 +310,66 @@ pub struct XlsxToolParams {
     pub value: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentAccess {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum DocumentTool {
+    Docx,
+    Pdf,
+    Xlsx,
+}
+
+impl DocumentTool {
+    pub fn from_prefixed_name(name: &str) -> Option<Self> {
+        match name {
+            "webdocuments__docx_tool" => Some(Self::Docx),
+            "webdocuments__pdf_tool" => Some(Self::Pdf),
+            "webdocuments__xlsx_tool" => Some(Self::Xlsx),
+            _ => None,
+        }
+    }
+
+    pub fn prefixed_name(self) -> &'static str {
+        match self {
+            Self::Docx => "webdocuments__docx_tool",
+            Self::Pdf => "webdocuments__pdf_tool",
+            Self::Xlsx => "webdocuments__xlsx_tool",
+        }
+    }
+
+    pub fn access(self, arguments: Option<&rmcp::model::JsonObject>) -> Option<DocumentAccess> {
+        use DocumentAccess::{Read, Write};
+
+        let operation = arguments?.get("operation")?;
+        match self {
+            Self::Docx => match DocxOperation::deserialize(operation).ok()? {
+                DocxOperation::ExtractText => Some(Read),
+                DocxOperation::UpdateDoc => Some(Write),
+            },
+            Self::Pdf => match PdfOperation::deserialize(operation).ok()? {
+                PdfOperation::ExtractText => Some(Read),
+                PdfOperation::ExtractImages => Some(Write),
+            },
+            Self::Xlsx => Some(XlsxOperation::deserialize(operation).ok()?.access()),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DocumentReadMode {
+    Standalone,
+    AppBrokered,
+}
+
 /// Web & Documents MCP Server using official RMCP SDK
 #[derive(Clone)]
 pub struct WebDocumentsServer {
     tool_router: ToolRouter<Self>,
+    document_read_mode: DocumentReadMode,
     cache_dir: PathBuf,
     active_resources: Arc<Mutex<HashMap<String, ResourceContents>>>,
     /// Built on first use. It reaches public internet addresses only
@@ -305,6 +377,57 @@ pub struct WebDocumentsServer {
     http_client: Arc<Mutex<Option<SafeFetch>>>,
     web_scrape_timeout: std::time::Duration,
     instructions: String,
+}
+
+/// Whether a call carries a folder grant from Biorouter's own dispatcher.
+/// The dispatcher grants none to the document tools, which never ask for
+/// folder access (as on main), so an in-app call normally carries none and is
+/// read from the path it names, exactly as the standalone server reads it.
+fn carries_folder_grant(meta: &Meta) -> bool {
+    meta.0.contains_key("biorouter-file-access-token")
+}
+
+fn extract_authorized_document(
+    meta: &Meta,
+    tool: DocumentTool,
+    parse: impl FnOnce(&[u8], &str) -> Result<Vec<Content>, ErrorData>,
+) -> Result<Vec<Content>, ErrorData> {
+    let authorization_required =
+        || crate::file_access::file_error("Folder authorization is required to read this document");
+    let field = |key: &str| {
+        meta.0
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(authorization_required)
+    };
+    let token = field("biorouter-file-access-token")?;
+    let session = field("biorouter-session-id")?;
+    let action = field("biorouter-file-access-action")?;
+    let scope = tool.prefixed_name();
+    let bound = authorized_exact_read(token, session, action, scope)
+        .map_err(|_| authorization_required())?;
+    let path = bound.absolute_path();
+    if crate::memory::is_in_global_memory_store(&path) {
+        return Err(crate::file_access::file_error(
+            crate::memory::global_memory_store_refusal(&path),
+        ));
+    }
+    if SecretGuard::for_bounded_path(&bound)
+        .map_err(crate::file_access::file_error)?
+        .is_denied(&path)
+    {
+        return Err(crate::file_access::file_error(
+            "Access is restricted by secret-file policy",
+        ));
+    }
+    let bytes = match tool {
+        DocumentTool::Xlsx => bound.read_limited(MAX_XLSX_SNAPSHOT_BYTES),
+        DocumentTool::Docx | DocumentTool::Pdf => bound.read(),
+    }
+    .map_err(crate::file_access::file_error)?;
+    let result = parse(&bytes, &path.to_string_lossy());
+    authorized_exact_read(token, session, action, scope).map_err(|_| authorization_required())?;
+    result
 }
 
 static WEB_SCRAPE_CLIENT_BUILD_LOCK: Mutex<()> = Mutex::new(());
@@ -318,12 +441,21 @@ impl Default for WebDocumentsServer {
 #[tool_router(router = tool_router)]
 impl WebDocumentsServer {
     pub fn new() -> Self {
+        Self::with_document_read_mode(DocumentReadMode::Standalone)
+    }
+
+    pub(crate) fn new_app_brokered() -> Self {
+        Self::with_document_read_mode(DocumentReadMode::AppBrokered)
+    }
+
+    fn with_document_read_mode(document_read_mode: DocumentReadMode) -> Self {
         let cache_dir = crate::paths::platform_dirs()
             .map(|dirs| dirs.cache.join("computer_controller"))
             .unwrap_or_else(|_| std::env::temp_dir().join("biorouter-webdocuments"));
         let _ = fs::create_dir_all(&cache_dir);
         Self {
             tool_router: Self::tool_router(),
+            document_read_mode,
             cache_dir,
             active_resources: Arc::new(Mutex::new(HashMap::new())),
             http_client: Arc::new(Mutex::new(None)),
@@ -574,104 +706,28 @@ impl WebDocumentsServer {
             Use this when working with Excel spreadsheets to analyze or modify data.
         "
     )]
+    async fn xlsx_tool_with_context(
+        &self,
+        params: Parameters<XlsxToolParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch_xlsx(params.0, context.meta).await
+    }
+
     pub async fn xlsx_tool(
         &self,
         params: Parameters<XlsxToolParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let params = params.0;
+        self.dispatch_xlsx(params.0, Meta::new()).await
+    }
+
+    async fn dispatch_xlsx(
+        &self,
+        params: XlsxToolParams,
+        meta: Meta,
+    ) -> Result<CallToolResult, ErrorData> {
         let path = &params.path;
-        let operation = params.operation;
-
-        match operation {
-            XlsxOperation::ListWorksheets => {
-                let xlsx = xlsx_tool::XlsxTool::new(path)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                let worksheets = xlsx
-                    .list_worksheets()
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                Ok(CallToolResult::success(vec![Content::text(format!(
-                    "{:#?}",
-                    worksheets
-                ))]))
-            }
-            XlsxOperation::GetColumns => {
-                let xlsx = xlsx_tool::XlsxTool::new(path)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                let worksheet = if let Some(name) = &params.worksheet {
-                    xlsx.get_worksheet_by_name(name).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                } else {
-                    xlsx.get_worksheet_by_index(0).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                };
-                let columns = xlsx
-                    .get_column_names(worksheet)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                Ok(CallToolResult::success(vec![Content::text(format!(
-                    "{:#?}",
-                    columns
-                ))]))
-            }
-            XlsxOperation::GetRange => {
-                let range = params.range.as_ref().ok_or_else(|| {
-                    ErrorData::new(
-                        ErrorCode::INVALID_PARAMS,
-                        "Missing 'range' parameter".to_string(),
-                        None,
-                    )
-                })?;
-
-                let xlsx = xlsx_tool::XlsxTool::new(path)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                let worksheet = if let Some(name) = &params.worksheet {
-                    xlsx.get_worksheet_by_name(name).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                } else {
-                    xlsx.get_worksheet_by_index(0).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                };
-                let range_data = xlsx
-                    .get_range(worksheet, range)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                Ok(CallToolResult::success(vec![Content::text(format!(
-                    "{:#?}",
-                    range_data
-                ))]))
-            }
-            XlsxOperation::FindText => {
-                let search_text = params.search_text.as_ref().ok_or_else(|| {
-                    ErrorData::new(
-                        ErrorCode::INVALID_PARAMS,
-                        "Missing 'search_text' parameter".to_string(),
-                        None,
-                    )
-                })?;
-
-                let case_sensitive = params.case_sensitive;
-
-                let xlsx = xlsx_tool::XlsxTool::new(path)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                let worksheet = if let Some(name) = &params.worksheet {
-                    xlsx.get_worksheet_by_name(name).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                } else {
-                    xlsx.get_worksheet_by_index(0).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                };
-                let matches = xlsx
-                    .find_in_worksheet(worksheet, search_text, case_sensitive)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                Ok(CallToolResult::success(vec![Content::text(format!(
-                    "Found matches at: {:#?}",
-                    matches
-                ))]))
-            }
+        match params.operation {
             XlsxOperation::UpdateCell => {
                 let row = params.row.ok_or_else(|| {
                     ErrorData::new(
@@ -717,41 +773,41 @@ impl WebDocumentsServer {
                     "File saved successfully.",
                 )]))
             }
-            XlsxOperation::GetCell => {
-                let row = params.row.ok_or_else(|| {
+            XlsxOperation::ListWorksheets
+            | XlsxOperation::GetColumns
+            | XlsxOperation::GetRange
+            | XlsxOperation::FindText
+            | XlsxOperation::GetCell => self.dispatch_xlsx_read(params, meta).await,
+        }
+    }
+
+    async fn dispatch_xlsx_read(
+        &self,
+        params: XlsxToolParams,
+        meta: Meta,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.document_read_mode {
+            DocumentReadMode::AppBrokered if carries_folder_grant(&meta) => {
+                tokio::task::spawn_blocking(move || {
+                    extract_authorized_document(&meta, DocumentTool::Xlsx, |bytes, _| {
+                        xlsx_tool::read_operation(&params, || {
+                            xlsx_tool::XlsxTool::from_bytes(bytes)
+                        })
+                    })
+                })
+                .await
+                .map_err(|error| {
                     ErrorData::new(
-                        ErrorCode::INVALID_PARAMS,
-                        "Missing 'row' parameter".to_string(),
+                        ErrorCode::INTERNAL_ERROR,
+                        format!("XLSX processing task failed: {error}"),
                         None,
                     )
-                })?;
-
-                let col = params.col.ok_or_else(|| {
-                    ErrorData::new(
-                        ErrorCode::INVALID_PARAMS,
-                        "Missing 'col' parameter".to_string(),
-                        None,
-                    )
-                })?;
-
-                let xlsx = xlsx_tool::XlsxTool::new(path)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                let worksheet = if let Some(name) = &params.worksheet {
-                    xlsx.get_worksheet_by_name(name).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                } else {
-                    xlsx.get_worksheet_by_index(0).map_err(|e| {
-                        ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
-                    })?
-                };
-                let cell_value = xlsx
-                    .get_cell_value(worksheet, row as u32, col as u32)
-                    .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
-                Ok(CallToolResult::success(vec![Content::text(format!(
-                    "{:#?}",
-                    cell_value
-                ))]))
+                })?
+                .map(CallToolResult::success)
+            }
+            DocumentReadMode::AppBrokered | DocumentReadMode::Standalone => {
+                xlsx_tool::read_operation(&params, || xlsx_tool::XlsxTool::new(&params.path))
+                    .map(CallToolResult::success)
             }
         }
     }
@@ -773,11 +829,38 @@ impl WebDocumentsServer {
             Use this when there is a .docx file that needs to be processed or created.
         "
     )]
+    async fn docx_tool_with_context(
+        &self,
+        params: Parameters<DocxToolParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch_docx(params.0, &context.meta).await
+    }
+
     pub async fn docx_tool(
         &self,
         params: Parameters<DocxToolParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let params = params.0;
+        self.dispatch_docx(params.0, &Meta::new()).await
+    }
+
+    async fn dispatch_docx(
+        &self,
+        params: DocxToolParams,
+        meta: &Meta,
+    ) -> Result<CallToolResult, ErrorData> {
+        if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(meta)
+            && matches!(params.operation, DocxOperation::ExtractText)
+        {
+            return extract_authorized_document(
+                meta,
+                DocumentTool::Docx,
+                docx_tool::extract_text_from_bytes,
+            )
+            .map(CallToolResult::success);
+        }
+
         let path = &params.path;
         let operation = params.operation;
 
@@ -817,11 +900,39 @@ impl WebDocumentsServer {
             Use this when there is a .pdf file or files that need to be processed.
         "
     )]
+    async fn pdf_tool_with_context(
+        &self,
+        params: Parameters<PdfToolParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.dispatch_pdf(params.0, context.meta).await
+    }
+
     pub async fn pdf_tool(
         &self,
         params: Parameters<PdfToolParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let params = params.0;
+        self.dispatch_pdf(params.0, Meta::new()).await
+    }
+
+    async fn dispatch_pdf(
+        &self,
+        params: PdfToolParams,
+        meta: Meta,
+    ) -> Result<CallToolResult, ErrorData> {
+        if matches!(self.document_read_mode, DocumentReadMode::AppBrokered)
+            && carries_folder_grant(&meta)
+            && matches!(params.operation, PdfOperation::ExtractText)
+        {
+            return pdf_tool::process_pdf(move || {
+                extract_authorized_document(&meta, DocumentTool::Pdf, |bytes, _| {
+                    pdf_tool::extract_text_from_bytes(bytes)
+                })
+            })
+            .await
+            .map(CallToolResult::success);
+        }
+
         let path = &params.path;
         let operation = params.operation;
 
@@ -1056,6 +1167,299 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn document_read_request(
+        tool: &'static str,
+        arguments: serde_json::Value,
+        meta: Option<Meta>,
+    ) -> rmcp::model::ClientRequest {
+        use rmcp::model::{CallToolRequest, CallToolRequestParams, ClientRequest, Extensions};
+
+        let mut extensions = Extensions::default();
+        if let Some(meta) = meta {
+            extensions.insert(meta);
+        }
+        ClientRequest::CallToolRequest(CallToolRequest {
+            method: Default::default(),
+            params: CallToolRequestParams {
+                meta: None,
+                name: tool.into(),
+                arguments: arguments.as_object().cloned(),
+                task: None,
+            },
+            extensions,
+        })
+    }
+
+    fn extract_text_request(
+        tool: &'static str,
+        path: &std::path::Path,
+        meta: Option<Meta>,
+    ) -> rmcp::model::ClientRequest {
+        document_read_request(
+            tool,
+            serde_json::json!({"path": path, "operation": "extract_text"}),
+            meta,
+        )
+    }
+
+    fn read_metadata(action: &str, token: &str) -> Meta {
+        let mut meta = Meta::new();
+        for (key, value) in [
+            ("biorouter-file-access-token", token),
+            ("biorouter-session-id", "chat"),
+            ("biorouter-file-access-action", action),
+        ] {
+            meta.0.insert(key.to_owned(), value.into());
+        }
+        meta
+    }
+
+    /// D5, equal to main: the in-app server reads a document with no folder
+    /// grant at all, because document tools do not ask for folder access. A
+    /// call that does carry Biorouter's own grant is read through it, and that
+    /// grant must be live and match the tool and the action.
+    #[tokio::test]
+    async fn builtin_text_extraction_reads_without_a_grant_and_honours_a_live_one() {
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::{model::ServerResult, ServiceExt};
+
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let docx = directory.join("report.docx");
+        let pdf = directory.join("report.pdf");
+        fs::write(&pdf, include_bytes!("tests/data/test.pdf")).unwrap();
+        let file = fs::File::create(&docx).unwrap();
+        docx_rs::Docx::new()
+            .add_paragraph(
+                docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text("Report")),
+            )
+            .build()
+            .pack(file)
+            .unwrap();
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        (crate::BUILTIN_EXTENSIONS["webdocuments"].spawn_server)(
+            server_read,
+            server_write,
+            Some(directory.clone()),
+        );
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        for (tool, scope, path, expected) in [
+            ("docx_tool", DocumentTool::Docx, &docx, "Report"),
+            ("pdf_tool", DocumentTool::Pdf, &pdf, "This is a test PDF"),
+        ] {
+            let without_grant = client
+                .send_request(extract_text_request(tool, path, None))
+                .await
+                .unwrap_or_else(|error| panic!("{tool} read without a grant: {error}"));
+            let ServerResult::CallToolResult(without_grant) = without_grant else {
+                panic!("expected {tool} extraction tool result");
+            };
+            assert!(text_of(&without_grant).contains(expected), "{tool}");
+
+            let grant = RootGrant::new(
+                Arc::new(BoundedFs::open(&directory).unwrap()),
+                AccessMode::Read,
+            );
+            let authority = DispatchAuthority::register_exact_read(
+                "chat",
+                "request",
+                scope.prefixed_name(),
+                &grant,
+                path,
+            )
+            .unwrap();
+            let wrong_action = client
+                .send_request(extract_text_request(
+                    tool,
+                    path,
+                    Some(read_metadata("other action", authority.token())),
+                ))
+                .await
+                .unwrap_err();
+            assert!(
+                wrong_action.to_string().contains("Folder authorization"),
+                "{tool}"
+            );
+
+            let meta = read_metadata("request", authority.token());
+            let other_tool = if tool == "docx_tool" {
+                "pdf_tool"
+            } else {
+                "docx_tool"
+            };
+            let wrong_tool = client
+                .send_request(extract_text_request(other_tool, path, Some(meta.clone())))
+                .await
+                .unwrap_err();
+            assert!(
+                wrong_tool.to_string().contains("Folder authorization"),
+                "{other_tool}"
+            );
+
+            let allowed = client
+                .send_request(extract_text_request(tool, path, Some(meta.clone())))
+                .await
+                .unwrap();
+            let ServerResult::CallToolResult(allowed) = allowed else {
+                panic!("expected {tool} extraction tool result");
+            };
+            assert!(text_of(&allowed).contains(expected), "{tool}");
+
+            grant.revoke();
+            let revoked = client
+                .send_request(extract_text_request(tool, path, Some(meta.clone())))
+                .await
+                .unwrap_err();
+            assert!(
+                revoked.to_string().contains("Folder authorization"),
+                "{tool}"
+            );
+
+            drop(authority);
+            let expired = client
+                .send_request(extract_text_request(tool, path, Some(meta)))
+                .await
+                .unwrap_err();
+            assert!(
+                expired.to_string().contains("Folder authorization"),
+                "{tool}"
+            );
+        }
+
+        client.cancel().await.unwrap();
+        assert_standalone_text_extraction(docx, pdf).await;
+    }
+
+    async fn assert_standalone_text_extraction(docx: PathBuf, pdf: PathBuf) {
+        let standalone = WebDocumentsServer::new();
+        let docx = standalone
+            .docx_tool(Parameters(DocxToolParams {
+                path: docx.to_string_lossy().into_owned(),
+                operation: DocxOperation::ExtractText,
+                content: None,
+                params: None,
+            }))
+            .await
+            .unwrap();
+        assert!(text_of(&docx).contains("Report"));
+        let pdf = standalone
+            .pdf_tool(Parameters(PdfToolParams {
+                path: pdf.to_string_lossy().into_owned(),
+                operation: PdfOperation::ExtractText,
+            }))
+            .await
+            .unwrap();
+        assert!(text_of(&pdf).contains("This is a test PDF"));
+    }
+
+    /// D5, equal to main: the in-app server's workbook reads need no folder
+    /// grant and answer exactly what the standalone server answers. A call
+    /// that carries Biorouter's own grant is read through it, and a grant for
+    /// another tool or a revoked one is refused.
+    #[tokio::test]
+    async fn builtin_xlsx_reads_need_no_grant_honour_a_live_one_and_preserve_formulas() {
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::{model::ServerResult, ServiceExt};
+
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let path = directory.join("report.xlsx");
+        let mut workbook = umya_spreadsheet::new_file();
+        let sheet = workbook.get_sheet_by_name_mut("Sheet1").unwrap();
+        sheet.get_cell_mut("A1").set_value("Project");
+        sheet.get_cell_mut("A2").set_value("Alpha");
+        sheet.get_cell_mut("B2").set_formula("1+2");
+        let mut bytes = Vec::new();
+        umya_spreadsheet::writer::xlsx::write_writer(&workbook, &mut bytes).unwrap();
+        fs::write(&path, &bytes).unwrap();
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        (crate::BUILTIN_EXTENSIONS["webdocuments"].spawn_server)(server_read, server_write, None);
+        let client = ().serve((client_read, client_write)).await.unwrap();
+
+        let grant = RootGrant::new(
+            Arc::new(BoundedFs::open(&directory).unwrap()),
+            AccessMode::Read,
+        );
+        let scope = DocumentTool::Xlsx.prefixed_name();
+        let authority =
+            DispatchAuthority::register_exact_read("chat", "request", scope, &grant, &path)
+                .unwrap();
+        let wrong = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &path,
+        )
+        .unwrap();
+        let meta = read_metadata("request", authority.token());
+        let standalone = WebDocumentsServer::new();
+        for (operation, expected) in [
+            ("list_worksheets", "Sheet1"),
+            ("get_columns", "Project"),
+            ("get_range", "1+2"),
+            ("find_text", "Found matches at:"),
+            ("get_cell", "1+2"),
+        ] {
+            let arguments = serde_json::json!({
+                "path": path, "operation": operation, "range": "A1:B2",
+                "search_text": "Alpha", "row": 2, "col": 2,
+            });
+            let request = |meta| document_read_request("xlsx_tool", arguments.clone(), meta);
+            let error = client
+                .send_request(request(Some(read_metadata("request", wrong.token()))))
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("Folder authorization"),
+                "{operation}"
+            );
+            let ungranted = client
+                .send_request(request(None))
+                .await
+                .unwrap_or_else(|error| panic!("{operation} read without a grant: {error}"));
+            let ServerResult::CallToolResult(ungranted) = ungranted else {
+                panic!("expected an XLSX tool result for {operation}");
+            };
+
+            let result = client
+                .send_request(request(Some(meta.clone())))
+                .await
+                .unwrap();
+            let ServerResult::CallToolResult(result) = result else {
+                panic!("expected an XLSX tool result for {operation}");
+            };
+            let standalone_result = standalone
+                .xlsx_tool(Parameters(serde_json::from_value(arguments).unwrap()))
+                .await
+                .unwrap();
+            assert_eq!(text_of(&result), text_of(&standalone_result), "{operation}");
+            assert_eq!(
+                text_of(&ungranted),
+                text_of(&standalone_result),
+                "{operation}"
+            );
+            assert!(text_of(&result).contains(expected), "{operation}");
+        }
+
+        grant.revoke();
+        let revoked = client
+            .send_request(document_read_request(
+                "xlsx_tool",
+                serde_json::json!({"path": path, "operation": "list_worksheets"}),
+                Some(meta),
+            ))
+            .await
+            .unwrap_err();
+        assert!(revoked.to_string().contains("Folder authorization"));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        client.cancel().await.unwrap();
     }
 
     #[tokio::test]

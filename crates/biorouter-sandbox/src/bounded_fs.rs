@@ -1195,11 +1195,17 @@ impl RootGrant {
     }
 }
 
+struct ExactRead {
+    scope: String,
+    path: BoundedPath,
+}
+
 struct DispatchEntry {
     session: String,
     action: String,
     grants: Vec<RootGrant>,
     aliases: HashMap<PathBuf, PathBuf>,
+    exact_read: Option<ExactRead>,
     live: Arc<AtomicBool>,
 }
 
@@ -1237,8 +1243,52 @@ impl DispatchAuthority {
                 return Err(refused("File aliases must map distinct absolute requested paths to approved absolute targets"));
             }
         }
+        Ok(Self::insert(session, action, grants, mappings, None))
+    }
+
+    pub fn register_exact_read(
+        session: &str,
+        action: &str,
+        scope: &str,
+        grant: &RootGrant,
+        path: &Path,
+    ) -> io::Result<Self> {
+        if session.is_empty() || action.is_empty() || scope.is_empty() {
+            return Err(refused(
+                "Exact read authority requires a session, action, and scope",
+            ));
+        }
+        let mut bound = bind_grant(grant, path, AccessMode::Read)?
+            .ok_or_else(|| refused("The pending action does not authorize this read"))?;
+        if bound.absolute_path() != path {
+            return Err(refused("The approved file path changed during admission"));
+        }
+        bound.allow_subdirectory = false;
+        Ok(Self::insert(
+            session,
+            action,
+            Vec::new(),
+            HashMap::new(),
+            Some(ExactRead {
+                scope: scope.to_owned(),
+                path: bound,
+            }),
+        ))
+    }
+
+    fn insert(
+        session: &str,
+        action: &str,
+        grants: Vec<RootGrant>,
+        aliases: HashMap<PathBuf, PathBuf>,
+        exact_read: Option<ExactRead>,
+    ) -> Self {
         let token = Uuid::new_v4().to_string();
         let live = Arc::new(AtomicBool::new(true));
+        let exact_read = exact_read.map(|read| ExactRead {
+            path: with_dispatch_lifetime(read.path, &live),
+            ..read
+        });
         DISPATCHES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1248,11 +1298,12 @@ impl DispatchAuthority {
                     session: session.to_owned(),
                     action: action.to_owned(),
                     grants,
-                    aliases: mappings,
+                    aliases,
+                    exact_read,
                     live: live.clone(),
                 }),
             );
-        Ok(Self { token, live })
+        Self { token, live }
     }
 
     pub fn token(&self) -> &str {
@@ -1270,13 +1321,7 @@ impl Drop for DispatchAuthority {
     }
 }
 
-pub fn authorized_path(
-    token: &str,
-    session: &str,
-    action: &str,
-    requested: impl AsRef<Path>,
-    access: AccessMode,
-) -> io::Result<BoundedPath> {
+fn dispatch_entry(token: &str, session: &str, action: &str) -> io::Result<Arc<DispatchEntry>> {
     let entry = DISPATCHES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1288,6 +1333,65 @@ pub fn authorized_path(
             "File authority does not belong to this session and action",
         ));
     }
+    Ok(entry)
+}
+
+fn bind_grant(
+    grant: &RootGrant,
+    requested: &Path,
+    access: AccessMode,
+) -> io::Result<Option<BoundedPath>> {
+    if !grant.access.permits(access) || !grant.live.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    let mut bound = grant.filesystem.bind(requested, access)?;
+    if grant
+        .targets
+        .as_ref()
+        .is_some_and(|targets| !targets.contains(&bound.relative))
+    {
+        return Ok(None);
+    }
+    let authorization = bound
+        .authorization
+        .get_or_insert_with(|| Authorization { live: Vec::new() });
+    authorization.live.push(grant.live.clone());
+    bound.allow_subdirectory = grant.targets.is_none();
+    Ok(Some(bound))
+}
+
+fn with_dispatch_lifetime(mut path: BoundedPath, live: &Arc<AtomicBool>) -> BoundedPath {
+    let authorization = path
+        .authorization
+        .get_or_insert_with(|| Authorization { live: Vec::new() });
+    authorization.live.push(live.clone());
+    path
+}
+
+pub fn authorized_exact_read(
+    token: &str,
+    session: &str,
+    action: &str,
+    scope: &str,
+) -> io::Result<BoundedPath> {
+    let entry = dispatch_entry(token, session, action)?;
+    let read = entry
+        .exact_read
+        .as_ref()
+        .filter(|read| read.scope == scope)
+        .ok_or_else(|| refused("The pending action has no exact read target for this scope"))?;
+    read.path.check(AccessMode::Read)?;
+    Ok(read.path.clone())
+}
+
+pub fn authorized_path(
+    token: &str,
+    session: &str,
+    action: &str,
+    requested: impl AsRef<Path>,
+    access: AccessMode,
+) -> io::Result<BoundedPath> {
+    let entry = dispatch_entry(token, session, action)?;
     let mut errors = VecDeque::new();
     let requested = requested.as_ref();
     let translated = entry
@@ -1303,33 +1407,15 @@ pub fn authorized_path(
         .map(|(_, target)| target);
     let requested = translated.as_deref().unwrap_or(requested);
     for grant in &entry.grants {
-        if !grant.access.permits(access) || !grant.live.load(Ordering::Acquire) {
-            continue;
-        }
-        let mut bound = match grant.filesystem.bind(requested, access) {
-            Ok(bound) => bound,
-            Err(error) => {
-                errors.push_back(error);
-                continue;
+        match bind_grant(grant, requested, access) {
+            Ok(Some(bound)) => {
+                let bound = with_dispatch_lifetime(bound, &entry.live);
+                bound.check(access)?;
+                return Ok(bound);
             }
-        };
-        if grant
-            .targets
-            .as_ref()
-            .is_some_and(|targets| !targets.contains(&bound.relative))
-        {
-            continue;
+            Ok(None) => {}
+            Err(error) => errors.push_back(error),
         }
-        let mut authorization = bound
-            .authorization
-            .unwrap_or(Authorization { live: Vec::new() });
-        authorization
-            .live
-            .extend([entry.live.clone(), grant.live.clone()]);
-        bound.authorization = Some(authorization);
-        bound.allow_subdirectory = grant.targets.is_none();
-        bound.check(access)?;
-        return Ok(bound);
     }
     Err(errors
         .pop_back()

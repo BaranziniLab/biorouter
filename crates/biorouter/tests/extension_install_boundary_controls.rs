@@ -9,10 +9,14 @@ use std::path::Path;
 use biorouter::extension_install::brxt::BrxtBundle;
 
 fn bundle(root: &Path) -> BrxtBundle {
+    BrxtBundle::open(&write_bundle(root, None)).unwrap()
+}
+
+fn write_bundle(root: &Path, floor: Option<serde_json::Value>) -> std::path::PathBuf {
     let path = root.join("boundary.brxt");
     let mut archive = zip::ZipWriter::new(fs::File::create(&path).unwrap());
     let options = zip::write::FileOptions::default();
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "name": "boundary-controls",
         "display_name": "Boundary controls",
         "description": "Owned archive extraction controls",
@@ -21,6 +25,9 @@ fn bundle(root: &Path) -> BrxtBundle {
         "repository": "https://example.invalid/boundary-controls",
         "env_vars": [],
     });
+    if let Some(floor) = floor {
+        manifest["minimum_biorouter_version"] = floor;
+    }
     for (name, body) in [
         ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
         ("README.md", b"# Synthetic boundary controls\n".to_vec()),
@@ -34,7 +41,80 @@ fn bundle(root: &Path) -> BrxtBundle {
         archive.write_all(&body).unwrap();
     }
     archive.finish().unwrap();
-    BrxtBundle::open(&path).unwrap()
+    path
+}
+
+#[test]
+fn a_bundle_respects_the_running_host_version_floor() {
+    let running = env!("CARGO_PKG_VERSION");
+    let release = running.split('+').next().unwrap();
+    let root = tempfile::tempdir().unwrap();
+
+    for floor in [
+        None,
+        Some(serde_json::json!("0.0.0")),
+        Some(serde_json::json!(format!("{release}+different.build"))),
+    ] {
+        let path = write_bundle(root.path(), floor);
+        assert!(BrxtBundle::open(&path).is_ok());
+    }
+
+    let floor = "9999.0.0";
+    let path = write_bundle(root.path(), Some(serde_json::json!(floor)));
+    let error = BrxtBundle::open(&path)
+        .err()
+        .expect("future floor is refused")
+        .to_string();
+    assert!(error.contains(running), "{error}");
+    assert!(error.contains(floor), "{error}");
+
+    // D8, equal to main: main ignores the field, so a value that is not a
+    // complete version (a partial one, null, a number, a list) is treated as
+    // absent, with one log line, and never refuses an install main makes.
+    for floor in malformed_floors() {
+        let path = write_bundle(root.path(), Some(floor.clone()));
+        if let Err(error) = BrxtBundle::open(&path) {
+            panic!("a malformed floor {floor} refused the bundle: {error}");
+        }
+    }
+}
+
+fn malformed_floors() -> [serde_json::Value; 6] {
+    [
+        serde_json::json!("1.2"),
+        serde_json::json!("9999"),
+        serde_json::json!(null),
+        serde_json::json!(1),
+        serde_json::json!(9999),
+        serde_json::json!(["9999.0.0"]),
+    ]
+}
+
+/// The desktop install and update routes call the same check on the manifest
+/// bytes they read: a malformed floor is ignored there too, and a well-formed
+/// floor above the running version is still refused (answer 59).
+#[test]
+fn the_shared_manifest_check_ignores_a_malformed_floor_and_keeps_a_real_one() {
+    use biorouter::extension_install::brxt::check_host_version;
+
+    let manifest = |floor: Option<serde_json::Value>| {
+        let mut manifest = serde_json::json!({"name": "boundary-controls"});
+        if let Some(floor) = floor {
+            manifest["minimum_biorouter_version"] = floor;
+        }
+        serde_json::to_vec(&manifest).unwrap()
+    };
+    assert!(check_host_version(&manifest(None)).is_ok());
+    assert!(check_host_version(&manifest(Some(serde_json::json!("0.0.0")))).is_ok());
+    for floor in malformed_floors() {
+        if let Err(error) = check_host_version(&manifest(Some(floor.clone()))) {
+            panic!("a malformed floor {floor} was refused: {error}");
+        }
+    }
+    let error = check_host_version(&manifest(Some(serde_json::json!("9999.0.0"))))
+        .expect_err("a released floor above the running version is refused")
+        .to_string();
+    assert!(error.contains("9999.0.0"), "{error}");
 }
 
 #[test]

@@ -41,6 +41,7 @@ pub mod logging;
 pub mod managed;
 pub mod marketplace;
 pub mod marketplace_credits;
+pub mod marketplace_declarations;
 pub mod mcp_utils;
 pub mod model;
 pub mod native_client;

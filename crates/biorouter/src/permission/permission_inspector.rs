@@ -763,6 +763,68 @@ mod app_always_confirm_tests {
         results[0].action.clone()
     }
 
+    /// D6, equal to main: the bundled document tools are decided by the
+    /// permission mode like any other tool, whatever their operation. Auto
+    /// runs them, Approve asks with no reason of its own unless the person
+    /// chose Always allow, and Smart approve grades them by the tool's own
+    /// risk. Nothing here forces a write to ask, or refuses an operation the
+    /// tool itself would fail on.
+    #[tokio::test]
+    async fn document_calls_follow_the_permission_mode_like_any_tool() {
+        let calls = [
+            ("webdocuments__docx_tool", "extract_text"),
+            ("webdocuments__docx_tool", "update_doc"),
+            ("webdocuments__pdf_tool", "extract_text"),
+            ("webdocuments__pdf_tool", "extract_images"),
+            ("webdocuments__xlsx_tool", "get_cell"),
+            ("webdocuments__xlsx_tool", "update_cell"),
+            ("webdocuments__xlsx_tool", "save"),
+            ("webdocuments__xlsx_tool", "unsupported"),
+        ];
+        let session = crate::session::Session::default();
+        let risks = ToolRiskRegistry::new();
+        for always_allow in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut inspector = inspector(dir.path());
+            inspector.smart = SmartApproveConfig {
+                confirm_unknown: false,
+                judge_unknown: true,
+                ..SmartApproveConfig::default()
+            };
+            if always_allow {
+                for (name, _) in calls {
+                    inspector
+                        .permission_manager
+                        .update_user_permission(name, PermissionLevel::AlwaysAllow);
+                }
+            }
+            for (name, operation) in calls {
+                let mut call = request(name);
+                call.tool_call.as_mut().unwrap().arguments =
+                    Some(rmcp::object!({"path": "fixture", "operation": operation}));
+                for mode in [
+                    BioRouterMode::Auto,
+                    BioRouterMode::Approve,
+                    BioRouterMode::SmartApprove,
+                ] {
+                    let results = inspector
+                        .inspect_graded(&[call.clone()], mode, &session, &risks)
+                        .await
+                        .unwrap();
+                    let expected = if mode == BioRouterMode::Approve && !always_allow {
+                        InspectionAction::RequireApproval(None)
+                    } else {
+                        InspectionAction::Allow
+                    };
+                    assert_eq!(
+                        results[0].action, expected,
+                        "{name} {operation} in {mode:?}, always allow {always_allow}"
+                    );
+                }
+            }
+        }
+    }
+
     /// rq2-193/198/211: an app's `guardrails.needs_approval` is a promise that
     /// a person approves each listed tool. Auto mode approved everything, so
     /// `developer__shell` ran with no approval frame. It asks in every mode

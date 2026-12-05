@@ -1,0 +1,454 @@
+// The declarations channel: the shape of landing/declarations.json, the
+// function that builds it from the BAAM catalogs, and the validation floors
+// every row must pass.
+//
+// registry.json cannot grow a field: registry v2 is parsed with
+// deny_unknown_fields by every released app, so one new key there makes every
+// released app reject the live registry. Item data that a released app needs
+// (a catalog version floor, tool kinds, credential stores and token commands)
+// travels in this second document instead, published beside registry.json.
+//
+//   { format: 1,
+//     extensions:  { <id>: { min_biorouter } },
+//     tool_kinds:  [ { id, version, bundle_sha256, tools: { <name>: kind } } ],
+//     credentials: [ { id, used_by, stores, token_commands } ] }
+//
+// Its reader in the app is tolerant where registry v2 is strict: unknown
+// fields are ignored, a row whose known fields fail the floors is dropped on
+// its own, and a format above 1 keeps the app's last good copy. The build is
+// strict: a row the floors refuse stops the run.
+//
+// The floors are held identical in the app parser
+// (crates/biorouter-mcp/src/secret_guard/declared.rs and
+// crates/biorouter/src/marketplace_declarations.rs) by one case table,
+// declarations-cases.json beside this file, which both test suites read. This
+// module reads its limits, the shared folder list and the ordinary-file
+// ceiling from that table, so the table is the one copy of them on this side.
+//
+// Shared by build-registry.mjs (writes declarations.json and compares it in
+// --check) and check-catalog.mjs (validates the sources and the committed
+// copy). No network.
+
+import { readFileSync } from 'node:fs';
+
+/** The table both implementations read. */
+export const CASES = Object.freeze(JSON.parse(readFileSync(new URL('./declarations-cases.json', import.meta.url), 'utf8')));
+export const LIMITS = Object.freeze({ ...CASES.limits });
+export const SHARED_FOLDERS = Object.freeze([...CASES.shared_folders]);
+export const ORDINARY_FILES = Object.freeze([...CASES.ordinary_files]);
+
+export const DECLARATIONS_FORMAT = 1;
+export const DECLARATIONS_PATH = 'landing/declarations.json';
+export const CREDENTIALS_FORMAT = 1;
+export const CREDENTIALS_FILE = 'credentials.json';
+/** The keys a credentials.json row may carry; the source is strict, the app reader is not. */
+export const CREDENTIAL_ROW_KEYS = Object.freeze(['id', 'used_by', 'stores', 'token_commands']);
+export const TOOL_KINDS = Object.freeze(['read', 'consequential']);
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const lower = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const PRINTABLE = /^[\x20-\x7e]*$/;
+const BARE_PROGRAM = /^[A-Za-z0-9._+-]+$/;
+const WORD = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+const FLAG_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const NUMBER_PART = /^(0|[1-9][0-9]{0,8})$/;
+const IDENTIFIER = /^[0-9A-Za-z-]+$/;
+const hasWildcard = (segment) => /[*?[]/.test(segment);
+
+// ---- Ids and versions ------------------------------------------------------
+
+/** The catalog id rule, the one the app's registry reader applies. */
+export function isCatalogId(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > LIMITS.id_bytes) return false;
+  if (!/^[a-z0-9._-]+$/.test(value)) return false;
+  if (!/^[a-z0-9]/.test(value) || !/[a-z0-9]$/.test(value)) return false;
+  return !value.includes('..');
+}
+
+/** MAJOR.MINOR.PATCH, each part 1 to 9 digits with no leading zero. */
+export function isPlainVersion(value) {
+  if (typeof value !== 'string') return false;
+  const parts = value.split('.');
+  return parts.length === 3 && parts.every((p) => NUMBER_PART.test(p));
+}
+
+/** A plain version, then an optional pre-release and build, as semantic versioning writes them. */
+export function isExactVersion(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > LIMITS.exact_version_chars) return false;
+  let rest = value;
+  let build = null;
+  const plus = rest.indexOf('+');
+  if (plus !== -1) {
+    build = rest.slice(plus + 1);
+    rest = rest.slice(0, plus);
+  }
+  let pre = null;
+  const dash = rest.indexOf('-');
+  if (dash !== -1) {
+    pre = rest.slice(dash + 1);
+    rest = rest.slice(0, dash);
+  }
+  if (!isPlainVersion(rest)) return false;
+  if (pre !== null) {
+    const ids = pre.split('.');
+    if (!ids.every((id) => IDENTIFIER.test(id))) return false;
+    if (ids.some((id) => /^[0-9]+$/.test(id) && id.length > 1 && id.startsWith('0'))) return false;
+  }
+  if (build !== null && !build.split('.').every((id) => IDENTIFIER.test(id))) return false;
+  return true;
+}
+
+// ---- Globs -----------------------------------------------------------------
+
+/**
+ * The checks a store glob and a program glob share, in table order: characters,
+ * length, negation, backslash, prefix, segment, class. Returns the reason or
+ * null, and the segments after the leading `**`.
+ */
+function globBasics(glob) {
+  if (typeof glob !== 'string') return { reason: 'characters' };
+  if (!PRINTABLE.test(glob)) return { reason: 'characters' };
+  if (glob.length > LIMITS.glob_chars) return { reason: 'length' };
+  if (glob.includes('!')) return { reason: 'negation' };
+  if (glob.includes('\\')) return { reason: 'backslash' };
+  if (!glob.startsWith('**/')) return { reason: 'prefix' };
+  const segments = glob.slice(3).split('/');
+  if (segments.some((s) => s === '' || s === '.' || s === '..')) return { reason: 'segment' };
+  if (!segments.every(classesClose)) return { reason: 'class' };
+  return { reason: null, segments };
+}
+
+/** Every '[' in a segment closes with a ']' after at least one other character. */
+function classesClose(segment) {
+  for (let i = 0; i < segment.length; i++) {
+    if (segment[i] !== '[') continue;
+    if (segment[i + 1] === ']' || i + 1 >= segment.length) return false;
+    const close = segment.indexOf(']', i + 2);
+    if (close === -1) return false;
+    i = close;
+  }
+  return true;
+}
+
+/** The reason a declared store glob is refused, or null when it passes. */
+export function storeGlobRefusal(glob) {
+  const { reason, segments } = globBasics(glob);
+  if (reason) return reason;
+  if (!anchorHolds(segments)) return 'anchor';
+  if (ORDINARY_FILES.some((path) => globMatchesPath(glob, path))) return 'ordinary-file';
+  return null;
+}
+
+const SHARED = new Set(SHARED_FOLDERS.map(lower));
+
+/**
+ * The anchor is the run of literal segments before the first wildcard. It
+ * passes with two or more segments of which one counts, or with one counted
+ * segment that starts with '.'.
+ */
+function anchorHolds(segments) {
+  const literal = [];
+  for (const s of segments) {
+    if (hasWildcard(s)) break;
+    literal.push(s);
+  }
+  const counted = literal.filter((s) => !SHARED.has(lower(s)));
+  if (literal.length >= 2) return counted.length >= 1;
+  return literal.length === 1 && counted.length === 1 && literal[0].startsWith('.');
+}
+
+/** One glob segment as tokens: a literal character, any one character, or a run. */
+function segmentTokens(segment) {
+  const tokens = [];
+  for (let i = 0; i < segment.length; i++) {
+    const c = segment[i];
+    if (c === '*') {
+      if (tokens.at(-1) !== '*') tokens.push('*');
+    } else if (c === '?') {
+      tokens.push('?');
+    } else if (c === '[') {
+      const close = segment.indexOf(']', i + 2);
+      if (close === -1) {
+        tokens.push({ lit: '[' });
+      } else {
+        // A class matches one character, whatever it lists: over-matching only refuses more.
+        tokens.push('?');
+        i = close;
+      }
+    } else {
+      tokens.push({ lit: lower(c) });
+    }
+  }
+  return tokens;
+}
+
+/** Does one glob segment match one path segment, without ASCII case? */
+function segmentMatches(pattern, name) {
+  const tokens = segmentTokens(pattern);
+  const text = lower(name);
+  let t = 0;
+  let n = 0;
+  let star = -1;
+  let mark = 0;
+  while (n < text.length) {
+    const tok = tokens[t];
+    if (t < tokens.length && tok !== '*' && (tok === '?' || tok.lit === text[n])) {
+      t++;
+      n++;
+    } else if (t < tokens.length && tok === '*') {
+      star = t++;
+      mark = n;
+    } else if (star !== -1) {
+      t = star + 1;
+      n = ++mark;
+    } else {
+      return false;
+    }
+  }
+  while (t < tokens.length && tokens[t] === '*') t++;
+  return t === tokens.length;
+}
+
+/**
+ * Does `glob` match `path` or a folder above it? A '**' segment matches zero
+ * or more segments. Used for the ordinary-file ceiling only.
+ */
+export function globMatchesPath(glob, path) {
+  const pattern = glob.split('/');
+  const parts = path.split('/');
+  const go = (p, s) => {
+    if (p === pattern.length) return true;
+    if (pattern[p] === '**') return go(p + 1, s) || (s < parts.length && go(p, s + 1));
+    return s < parts.length && segmentMatches(pattern[p], parts[s]) && go(p + 1, s + 1);
+  };
+  return go(0, 0);
+}
+
+// ---- Token commands --------------------------------------------------------
+
+const isBareProgram = (p) =>
+  typeof p === 'string' && p.length >= 1 && p.length <= LIMITS.program_chars && BARE_PROGRAM.test(p) && !/^\.+$/.test(p);
+
+/** The reason a program is refused ('program'), or null. */
+export function programRefusal(program) {
+  if (isBareProgram(program)) return null;
+  if (typeof program !== 'string' || !program.startsWith('**/')) return 'program';
+  const { reason, segments } = globBasics(program);
+  if (reason || segments.length < 2) return 'program';
+  const last = segments.at(-1);
+  if (!isBareProgram(last)) return 'program';
+  if (!segments.slice(0, -1).some((s) => !hasWildcard(s))) return 'program';
+  return null;
+}
+
+/** The reason a token command is refused, or null. */
+export function tokenCommandRefusal(command) {
+  if (!isObject(command)) return 'command';
+  const programs = command.programs;
+  if (!Array.isArray(programs) || programs.length === 0 || programs.length > LIMITS.programs_per_command) return 'programs';
+  if (programs.some((p) => programRefusal(p) !== null)) return 'program';
+  const hasFlag = own(command, 'flag');
+  if (hasFlag) {
+    const flag = command.flag;
+    if (!isObject(flag) || typeof flag.boolean !== 'boolean') return 'flag';
+    const names = flag.names;
+    if (!Array.isArray(names) || names.length === 0 || names.length > LIMITS.flag_names) return 'flag';
+    if (!names.every((n) => typeof n === 'string' && n.length <= LIMITS.path_word_chars && FLAG_NAME.test(n))) return 'flag';
+  }
+  const path = own(command, 'path') ? command.path : [];
+  if (!Array.isArray(path) || path.length > LIMITS.path_levels) return 'path';
+  if (path.length === 0 && !hasFlag) return 'path';
+  for (const level of path) {
+    if (!Array.isArray(level) || level.length === 0 || level.length > LIMITS.path_words) return 'path';
+    if (!level.every((w) => typeof w === 'string' && w.length <= LIMITS.path_word_chars && WORD.test(w))) return 'path';
+  }
+  return null;
+}
+
+// ---- Rows ------------------------------------------------------------------
+
+/** The reason a credentials row is refused, or null. Unknown fields are ignored. */
+export function credentialRowRefusal(row) {
+  if (!isObject(row)) return 'row';
+  if (!isCatalogId(row.id)) return 'id';
+  const usedBy = row.used_by;
+  if (!Array.isArray(usedBy) || usedBy.length === 0 || usedBy.length > LIMITS.used_by_per_row || !usedBy.every(isCatalogId)) {
+    return 'used_by';
+  }
+  const stores = own(row, 'stores') ? row.stores : [];
+  if (!Array.isArray(stores) || stores.length > LIMITS.globs_per_row) return 'stores';
+  if (stores.some((g) => storeGlobRefusal(g) !== null)) return 'stores';
+  if (stores.reduce((sum, g) => sum + g.length, 0) > LIMITS.glob_chars_per_row) return 'stores';
+  const commands = own(row, 'token_commands') ? row.token_commands : [];
+  if (!Array.isArray(commands) || commands.length > LIMITS.token_commands_per_row) return 'token_commands';
+  if (commands.some((c) => tokenCommandRefusal(c) !== null)) return 'token_commands';
+  if (stores.length === 0 && commands.length === 0) return 'empty';
+  return null;
+}
+
+/** The reason a tool kinds row is refused, or null. Unknown fields are ignored. */
+export function toolKindRowRefusal(row) {
+  if (!isObject(row)) return 'row';
+  if (!isCatalogId(row.id)) return 'id';
+  if (!isExactVersion(row.version)) return 'version';
+  const tools = row.tools;
+  if (!isObject(tools)) return 'tools';
+  const names = Object.keys(tools);
+  if (names.length === 0 || names.length > LIMITS.tools_per_row) return 'tools';
+  for (const name of names) {
+    if (name.length > LIMITS.tool_name_chars || !TOOL_NAME.test(name) || name.includes('__')) return 'tools';
+    if (!TOOL_KINDS.includes(tools[name])) return 'tools';
+  }
+  if (own(row, 'bundle_sha256') && !(typeof row.bundle_sha256 === 'string' && SHA256.test(row.bundle_sha256))) {
+    return 'bundle_sha256';
+  }
+  if (names.some((n) => tools[n] === 'read') && !own(row, 'bundle_sha256')) return 'bundle_sha256';
+  return null;
+}
+
+/** The reason an `extensions` entry is refused, or null. Unknown fields are ignored. */
+export function extensionEntryRefusal(id, entry) {
+  if (!isCatalogId(id)) return 'id';
+  if (!isObject(entry)) return 'entry';
+  if (own(entry, 'min_biorouter') && !isPlainVersion(entry.min_biorouter)) return 'min_biorouter';
+  return null;
+}
+
+// ---- The document ----------------------------------------------------------
+
+/**
+ * Parse a declarations document the way the app does. Returns
+ * { refused: reason } for a document the app would not load at all, else
+ * { document, dropped, kept }: `dropped` lists each row the floors refused
+ * ({ field, key, reason }), `kept` the ids of the rows that stand.
+ */
+export function parseDeclarations(text) {
+  if (Buffer.byteLength(text, 'utf8') > LIMITS.document_bytes) return { refused: 'too-large' };
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return { refused: 'json' };
+  }
+  if (!isObject(doc)) return { refused: 'document' };
+  if (!Number.isInteger(doc.format) || doc.format < 1) return { refused: 'format' };
+  if (doc.format > DECLARATIONS_FORMAT) return { refused: 'format-too-new' };
+  if (own(doc, 'extensions') && !isObject(doc.extensions)) return { refused: 'extensions' };
+  if (own(doc, 'tool_kinds') && !Array.isArray(doc.tool_kinds)) return { refused: 'tool_kinds' };
+  if (own(doc, 'credentials') && !Array.isArray(doc.credentials)) return { refused: 'credentials' };
+  const dropped = [];
+  const kept = { extensions: [], tool_kinds: [], credentials: [] };
+  for (const [id, entry] of Object.entries(doc.extensions ?? {})) {
+    const reason = extensionEntryRefusal(id, entry);
+    if (reason) dropped.push({ field: 'extensions', key: id, reason });
+    else kept.extensions.push(id);
+  }
+  (doc.tool_kinds ?? []).forEach((row, i) => {
+    const reason = toolKindRowRefusal(row);
+    if (reason) dropped.push({ field: 'tool_kinds', key: String(row?.id ?? i), reason });
+    else kept.tool_kinds.push(row.id);
+  });
+  (doc.credentials ?? []).forEach((row, i) => {
+    const reason = credentialRowRefusal(row);
+    if (reason) dropped.push({ field: 'credentials', key: String(row?.id ?? i), reason });
+    else kept.credentials.push(row.id);
+  });
+  return { document: doc, dropped, kept };
+}
+
+/**
+ * The failures of landing/catalog/credentials.json as a source: its shape, a
+ * key the app would ignore (so a typo there would silently weaken a row), the
+ * floors, duplicate ids, and used_by naming an item the catalogs do not hold.
+ * `itemIds` is every extension and skill row id, retired rows included.
+ * Returns [{ subject, message }].
+ */
+export function credentialsSourceFailures(source, itemIds) {
+  const out = [];
+  const f = (subject, message) => out.push({ subject, message });
+  if (!isObject(source)) {
+    f('shape', `${CREDENTIALS_FILE} must be an object with "format", "description" and "rows"`);
+    return out;
+  }
+  for (const key of Object.keys(source)) {
+    if (!['format', 'description', 'rows'].includes(key)) f(`key:${key}`, `${CREDENTIALS_FILE} has an unknown key "${key}"`);
+  }
+  if (source.format !== CREDENTIALS_FORMAT) f('format', `${CREDENTIALS_FILE} must have "format": ${CREDENTIALS_FORMAT}`);
+  if (!Array.isArray(source.rows)) {
+    f('rows', `${CREDENTIALS_FILE} must have a "rows" list`);
+    return out;
+  }
+  const seen = new Set();
+  source.rows.forEach((row, i) => {
+    const id = isObject(row) && typeof row.id === 'string' ? row.id : `#${i}`;
+    if (isObject(row)) {
+      for (const key of Object.keys(row)) {
+        if (!CREDENTIAL_ROW_KEYS.includes(key)) f(`row-key:${id}:${key}`, `credentials row ${id} has an unknown key "${key}"; the app would ignore it`);
+      }
+    }
+    const reason = credentialRowRefusal(row);
+    if (reason) f(`row:${id}`, `credentials row ${id} fails the declarations floors (${reason}); see docs/extensions/baam-catalog.md#declarations`);
+    if (seen.has(id)) f(`duplicate:${id}`, `two credentials rows have the id ${id}`);
+    seen.add(id);
+    if (isObject(row) && Array.isArray(row.used_by)) {
+      for (const used of row.used_by) {
+        if (typeof used === 'string' && !itemIds.has(used)) {
+          f(`used_by:${id}:${used}`, `credentials row ${id} names "${used}" in used_by, which is no extension or skill row`);
+        }
+      }
+    }
+  });
+  return out;
+}
+
+/**
+ * declarations.json from the extensions catalog and the credentials source.
+ * Deterministic: extension ids and credential rows are sorted by id, every
+ * object is written in one key order, and nothing but the fields below is
+ * copied. `toolKinds` is the tool kinds rows (none yet). Throws on a row the
+ * floors refuse, so a run can never publish one.
+ */
+export function buildDeclarations({ extensions, credentials, toolKinds = [] }) {
+  const floors = {};
+  const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const rows = [...(extensions?.items ?? [])].filter((r) => own(r, 'min_biorouter')).sort(byId);
+  for (const r of rows) {
+    if (own(floors, r.id)) throw new Error(`two extension rows have the id ${r.id}`);
+    const entry = { min_biorouter: r.min_biorouter };
+    const reason = extensionEntryRefusal(r.id, entry);
+    if (reason) throw new Error(`extension ${r.id}: min_biorouter fails the declarations floors (${reason})`);
+    floors[r.id] = entry;
+  }
+  const byKey = (key) => (a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+  const kinds = [...toolKinds].sort(byKey((r) => `${r?.id}@${r?.version}`)).map((row) => {
+    const reason = toolKindRowRefusal(row);
+    if (reason) throw new Error(`tool kinds row ${row?.id}: fails the declarations floors (${reason})`);
+    const out = { id: row.id, version: row.version };
+    if (own(row, 'bundle_sha256')) out.bundle_sha256 = row.bundle_sha256;
+    out.tools = Object.fromEntries(Object.keys(row.tools).sort().map((n) => [n, row.tools[n]]));
+    return out;
+  });
+  const seen = new Set();
+  const creds = [...(credentials?.rows ?? [])].sort(byId).map((row) => {
+    const reason = credentialRowRefusal(row);
+    if (reason) throw new Error(`credentials row ${row?.id}: fails the declarations floors (${reason})`);
+    if (seen.has(row.id)) throw new Error(`two credentials rows have the id ${row.id}`);
+    seen.add(row.id);
+    return {
+      id: row.id,
+      used_by: [...row.used_by],
+      stores: [...(row.stores ?? [])],
+      token_commands: (row.token_commands ?? []).map((c) => {
+        const cmd = { programs: [...c.programs], path: (c.path ?? []).map((level) => [...level]) };
+        if (own(c, 'flag')) cmd.flag = { names: [...c.flag.names], boolean: c.flag.boolean };
+        return cmd;
+      }),
+    };
+  });
+  return { format: DECLARATIONS_FORMAT, extensions: floors, tool_kinds: kinds, credentials: creds };
+}
+
+export const serializeDeclarations = (declarations) => `${JSON.stringify(declarations, null, 2)}\n`;

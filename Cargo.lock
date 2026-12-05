@@ -1060,6 +1060,7 @@ dependencies = [
  "ring",
  "rmcp 0.14.0",
  "schemars",
+ "semver 1.0.27",
  "serde",
  "serde_json",
  "serde_urlencoded",

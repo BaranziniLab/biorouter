@@ -749,6 +749,13 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // feed answers, the last good copy on disk or the bundled catalog stands.
     biorouter::providers::live_catalog::spawn_refresher();
 
+    // The declarations channel (`declarations.json`, published beside
+    // registry.json) carries item data a release cannot compile in: version
+    // floors, tool kinds and credential rows. Fetch it once now, in the
+    // background, so no request waits on it. Until it answers, the last good
+    // copy on disk or the copy this release embeds stands.
+    biorouter::marketplace_declarations::spawn_refresh();
+
     // QA 2026-09-10, F2 — the same problem for `schedule.json`. A schedule
     // another process writes (`biorouter schedule add` when it cannot reach this
     // daemon, which from an agent's shell it never can; a terminal session's

@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, ensure, Result};
+use semver::Version;
 use serde::{Deserialize, Serialize};
 
 use super::archive::CheckedArchive;
@@ -169,7 +170,10 @@ impl BrxtBundle {
                 .ok_or_else(|| anyhow!("Could not read manifest.json"))?;
             let text = std::str::from_utf8(&entry.data)
                 .map_err(|e| anyhow!("Could not read manifest.json: {}", e))?;
-            serde_json::from_str(text).map_err(|e| anyhow!("Invalid manifest.json: {}", e))?
+            let manifest =
+                serde_json::from_str(text).map_err(|e| anyhow!("Invalid manifest.json: {}", e))?;
+            check_host_version(&entry.data)?;
+            manifest
         };
         if manifest.name.trim().is_empty() {
             bail!("manifest.json missing required field: \"name\"");
@@ -202,6 +206,34 @@ impl BrxtBundle {
     pub fn extract_to(&self, dest: &Path) -> Result<()> {
         self.archive.extract_to(dest)
     }
+}
+
+/// Check the optional minimum Biorouter version declared in the candidate
+/// manifest. Only a complete version is a floor. A value that is not a string
+/// or not a complete version (a number, `null`, `"1.2"`) is treated as absent,
+/// with one log line, because releases without this check ignore the field and
+/// it must never refuse an install they make.
+pub fn check_host_version(manifest_json: &[u8]) -> Result<()> {
+    let manifest: serde_json::Value = serde_json::from_slice(manifest_json)
+        .map_err(|error| anyhow!("Invalid manifest.json: {error}"))?;
+    let Some(declared) = manifest.get("minimum_biorouter_version") else {
+        return Ok(());
+    };
+    let Some(floor) = declared
+        .as_str()
+        .and_then(|minimum| Version::parse(minimum).ok())
+    else {
+        tracing::warn!(
+            "Ignoring minimum_biorouter_version in manifest.json: it is not a complete version"
+        );
+        return Ok(());
+    };
+    let running = Version::parse(env!("CARGO_PKG_VERSION"))?;
+    ensure!(
+        !running.cmp_precedence(&floor).is_lt(),
+        "This extension requires Biorouter {floor} or later. You are running Biorouter {running}."
+    );
+    Ok(())
 }
 
 fn read_bundled_skills(archive: &CheckedArchive) -> Vec<BundledSkill> {

@@ -79,6 +79,8 @@ landing/credits.json                           compiled in: crates/biorouter/src
 landing/scripts/fixtures/baseten-catalog.json  compiled in and read: providers/live_catalog.rs, tests/baseten_live_catalog.rs
 landing/scripts/build-provider-catalog.mjs     its bounds are read by a test in providers/live_catalog.rs
 landing/marketplace-search.js                  its thresholds are read by tests/catalog_search_mirrors.rs
+landing/declarations.json                      compiled in: crates/biorouter-mcp/src/secret_guard/declared.rs
+landing/scripts/lib/declarations-cases.json    compiled in by tests: secret_guard/declared/tests.rs, marketplace_declarations/tests.rs
 docs/website/**/*.md                           read by the two walks of docs/ in RUST_WALKS
 '
 

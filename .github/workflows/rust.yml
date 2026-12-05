@@ -78,6 +78,8 @@ on:
       - 'landing/scripts/fixtures/baseten-catalog.json'
       - 'landing/scripts/build-provider-catalog.mjs'
       - 'landing/marketplace-search.js'
+      - 'landing/declarations.json'
+      - 'landing/scripts/lib/declarations-cases.json'
       - 'docs/website/**/*.md'
       - 'docs/website/*.md'
   schedule:
