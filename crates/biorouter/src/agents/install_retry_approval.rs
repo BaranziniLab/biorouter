@@ -20,10 +20,16 @@
 //!    inside the one dispatch the agent's tool loop let past its ordinary
 //!    card. Other bytes end the pin and the grant, and that attempt asks on
 //!    the ordinary install card before anything is locked or written, as
-//!    every install does. The loop's skip (`Agent::reuse_install_retry_approval`)
-//!    is the one place that checks a managed ask, an always-confirm rule, a
-//!    security finding, a delegated or subagent chat and the tool's grade, and
-//!    the one place that admits a call ([`InstallRetryApprovals::admit`]).
+//!    every install does. So does an attempt whose grant ended while it ran:
+//!    it asks [`InstallRetryApprovals::grant_stands`] again before it
+//!    downloads and once it has read the archive, so a revocation that
+//!    cancelled no turn (a chat deleted from another surface, the agent's
+//!    removal), another attempt's success or other bytes send it to the
+//!    ordinary card first.
+//!    The loop's skip (`Agent::reuse_install_retry_approval`) is the one place
+//!    that checks a managed ask, an always-confirm rule, a security finding, a
+//!    delegated or subagent chat and the tool's grade, and the one place that
+//!    admits a call ([`InstallRetryApprovals::admit`]).
 //!    Nothing is stored: the loop carries the admission on the admitted
 //!    request's own dispatch ([`InstallRetryAdmission::carry`]), as a
 //!    task-local around that dispatch's result. The scope is the whole
@@ -45,12 +51,14 @@
 //! Nothing here refuses an install main makes. The grant ends with success, a
 //! cancelled credential card or a changed archive, and with Stop, the chat's
 //! deletion or a restart: it is held in memory only and never written to the
-//! permission store. A registry entry that changed after the card is refused
-//! as on every install. A destination or local installation that changed
-//! after the card ends the pin, and the attempt goes on as any install does,
-//! on the ordinary card first when it showed none. It never lifts a deny, a
-//! privacy gate or the attach's own gate, and it lifts the extension's card
-//! only behind the loop's guards above.
+//! permission store. An attempt that was running under it when it ended asks
+//! on the ordinary card before anything is locked or written, as an attempt
+//! whose archive changed does. A registry entry that changed after the card
+//! is refused as on every install. A destination or local installation that
+//! changed after the card ends the pin, and the attempt goes on as any install
+//! does, on the ordinary card first when it showed none. It never lifts a
+//! deny, a privacy gate or the attach's own gate, and it lifts the extension's
+//! card only behind the loop's guards above.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -601,6 +609,25 @@ impl InstallRetryApprovals {
         if state.revocations(&ticket.session.id) == ticket.revocations {
             state.forget(&ticket.session, &ticket.scope);
         }
+    }
+
+    /// Whether the grant `ticket` was planned under still stands: no
+    /// revocation (Stop, the chat's deletion, the agent's removal) came since
+    /// the ticket was taken, whether or not it cancelled a turn, and the chat
+    /// still allows retries of the same archive for this install. Another
+    /// attempt's success or other bytes have ended it otherwise. A poisoned
+    /// store answers no, which asks on a card.
+    pub(super) fn grant_stands(&self, ticket: &InstallTicket) -> bool {
+        let Some(sha256) = ticket.pinned.as_deref() else {
+            return false;
+        };
+        let Ok(state) = self.state.lock() else {
+            return false;
+        };
+        state.revocations(&ticket.session.id) == ticket.revocations
+            && state
+                .pin(&ticket.session, &ticket.scope)
+                .is_some_and(|pin| pin.granted && pin.sha256.eq_ignore_ascii_case(sha256))
     }
 
     /// Record what an attempt learned. A revocation since the ticket was taken,

@@ -610,6 +610,18 @@ enum ArchiveHold {
     AskFirst,
 }
 
+/// The archive an attempt is held to, and what its transaction asks about
+/// it ([`InstallRetry::pin`]).
+struct PinnedArchive {
+    sha256: String,
+    /// Asked when the transaction reads other bytes, or reads the pinned ones
+    /// after the pin ended.
+    other_archive: crate::extension_install::transaction::OtherArchive,
+    /// For an attempt that showed no card: whether the grant it skipped its
+    /// card under still stands once the archive is read.
+    stands: Option<crate::extension_install::transaction::PinStands>,
+}
+
 /// Main's install card for one call: what an attempt that showed no card
 /// asks when its pin ends.
 #[derive(Clone)]
@@ -647,7 +659,10 @@ impl InstallRetry {
     /// A pin is bound to the install it was made for. When the destination
     /// or what is installed now moved since the attempt's plan, the pin and
     /// its grant end here and the attempt goes on as any install does: on
-    /// main's ordinary card first when it showed none.
+    /// main's ordinary card first when it showed none. So does an attempt
+    /// that showed no card when the grant it skipped its card under has
+    /// ended since its plan ([`Self::grant_stands`]), whether or not the
+    /// revocation that ended it cancelled the turn.
     fn hold(retry: &mut Option<Self>, card: &OrdinaryInstallCard) -> ArchiveHold {
         let Some(this) = retry.as_ref() else {
             return ArchiveHold::Free;
@@ -659,7 +674,7 @@ impl InstallRetry {
             &card.descriptor,
             this.call.clone(),
         );
-        if scope == *this.ticket.scope() {
+        if scope == *this.ticket.scope() && this.grant_stands() {
             return ArchiveHold::Pinned(sha256, this.on_other_archive(card));
         }
         this.manager.install_retry_approvals().end(&this.ticket);
@@ -672,19 +687,46 @@ impl InstallRetry {
         }
     }
 
+    /// Whether this attempt may go on under its pin. One a person answered a
+    /// card in goes on as that answer lets any install go on. One that
+    /// showed no card goes on only while the grant it skipped its card under
+    /// stands: a revocation, another attempt's success or other bytes end it.
+    fn grant_stands(&self) -> bool {
+        self.asked
+            || self
+                .manager
+                .install_retry_approvals()
+                .grant_stands(&self.ticket)
+    }
+
+    /// [`Self::grant_stands`], asked again by the transaction once it has
+    /// read the archive, for an attempt that showed no card. `None` for one a
+    /// person answered a card in.
+    fn stands_once_read(&self) -> Option<crate::extension_install::transaction::PinStands> {
+        if self.asked {
+            return None;
+        }
+        let manager = Arc::clone(&self.manager);
+        let ticket = self.ticket.clone();
+        Some(Box::new(move || {
+            manager.install_retry_approvals().grant_stands(&ticket)
+        }))
+    }
+
     /// [`Self::hold`] for the install handler: the archive the attempt is
-    /// pinned to and what to ask on other bytes, or `None`. An ended pin in an
-    /// attempt that showed no card asks on `card` here first.
+    /// pinned to and what its transaction asks about it, or `None`. An ended
+    /// pin in an attempt that showed no card asks on `card` here first.
     async fn pin(
         retry: &mut Option<Self>,
         card: &OrdinaryInstallCard,
-    ) -> Result<
-        Option<(String, crate::extension_install::transaction::OtherArchive)>,
-        ExtensionManagerToolError,
-    > {
+    ) -> Result<Option<PinnedArchive>, ExtensionManagerToolError> {
         match Self::hold(retry, card) {
             ArchiveHold::Free => Ok(None),
-            ArchiveHold::Pinned(sha256, ask) => Ok(Some((sha256, ask))),
+            ArchiveHold::Pinned(sha256, other_archive) => Ok(Some(PinnedArchive {
+                sha256,
+                other_archive,
+                stands: retry.as_ref().and_then(Self::stands_once_read),
+            })),
             ArchiveHold::AskFirst => {
                 card.ask().await?;
                 Ok(None)
@@ -693,9 +735,11 @@ impl InstallRetry {
     }
 
     /// What the transaction asks when it reads other bytes than the pinned
-    /// ones: the pin and its grant end, and the install goes on as any
-    /// install does. An attempt that showed no card asks on main's ordinary
-    /// install card first, before anything is locked or written.
+    /// ones, or the pinned ones after the grant an attempt that showed no
+    /// card skipped its card under ended: the pin and its grant end, and the
+    /// install goes on as any install does. An attempt that showed no card
+    /// asks on main's ordinary install card first, before anything is locked
+    /// or written.
     fn on_other_archive(
         &self,
         card: &OrdinaryInstallCard,
@@ -851,7 +895,7 @@ async fn trusted_marketplace_extension(
 fn marketplace_install_transaction(
     descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
     enable: bool,
-    pinned_archive: Option<(String, crate::extension_install::transaction::OtherArchive)>,
+    pinned_archive: Option<PinnedArchive>,
 ) -> crate::extension_install::ExtensionInstallTransaction {
     use crate::extension_install::{ExtensionInstallTransaction, InstallSource};
     let mut transaction = ExtensionInstallTransaction::new(InstallSource::Marketplace {
@@ -865,9 +909,14 @@ fn marketplace_install_transaction(
     if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
         transaction = transaction.read_catalog_for_test(catalog);
     }
-    // A retry pinned to an archive asks before installing other bytes.
-    if let Some((sha256, ask)) = pinned_archive {
-        transaction = transaction.on_other_archive(sha256, ask);
+    // A retry pinned to an archive asks before installing other bytes, and,
+    // when it showed no card, before installing the pinned ones once its
+    // grant has ended.
+    if let Some(pinned) = pinned_archive {
+        transaction = transaction.on_other_archive(pinned.sha256, pinned.other_archive);
+        if let Some(stands) = pinned.stands {
+            transaction = transaction.while_pin_stands(stands);
+        }
     }
     if descriptor.advertises_name {
         transaction.expect_extension(descriptor.extension_name.clone())
