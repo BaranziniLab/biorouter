@@ -46,8 +46,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::paths::Paths;
 use crate::marketplace::{
-    atomic_write, validate_id, MarketplaceCatalogSource, MarketplaceError, RegistryFetcher,
-    ReqwestRegistryFetcher,
+    load_sibling_document, validate_id, MarketplaceCatalogSource, RegistryFetcher,
+    ReqwestRegistryFetcher, UnreachableFetcher,
 };
 use crate::utils::is_invisible_formatting;
 
@@ -234,47 +234,27 @@ pub async fn load_marketplace_credits() -> Result<MarketplaceCreditsLoad, Credit
     match ReqwestRegistryFetcher::new(CREDITS_URL, MAX_CREDITS_BYTES) {
         Ok(fetcher) => load_credits_with(&fetcher, &cache, EMBEDDED_CREDITS).await,
         // No HTTP client at all: still never a blank view.
-        Err(_) => load_credits_with(&Unreachable, &cache, EMBEDDED_CREDITS).await,
+        Err(_) => load_credits_with(&UnreachableFetcher, &cache, EMBEDDED_CREDITS).await,
     }
 }
 
-struct Unreachable;
-
-#[async_trait::async_trait]
-impl RegistryFetcher for Unreachable {
-    async fn fetch(&self) -> Result<Vec<u8>, MarketplaceError> {
-        Err(MarketplaceError::Fetch("no HTTP client".to_owned()))
-    }
-}
-
+/// The live copy, else the last good copy, else the embedded one, by the rule
+/// every sibling document of the registry follows
+/// (`crate::marketplace::load_sibling_document`).
 async fn load_credits_with(
     fetcher: &dyn RegistryFetcher,
     cache_path: &Path,
     embedded: &[u8],
 ) -> Result<MarketplaceCreditsLoad, CreditsError> {
-    if let Ok(bytes) = fetcher.fetch().await {
-        if let Ok(credits) = MarketplaceCredits::from_bytes(&bytes) {
-            if let Err(error) = atomic_write(cache_path, &bytes) {
-                tracing::warn!("could not keep the last good credits.json: {error}");
-            }
-            return Ok(MarketplaceCreditsLoad {
-                credits,
-                source: MarketplaceCatalogSource::Live,
-            });
-        }
-    }
-    if let Ok(bytes) = std::fs::read(cache_path) {
-        if let Ok(credits) = MarketplaceCredits::from_bytes(&bytes) {
-            return Ok(MarketplaceCreditsLoad {
-                credits,
-                source: MarketplaceCatalogSource::LastGood,
-            });
-        }
-    }
-    Ok(MarketplaceCreditsLoad {
-        credits: MarketplaceCredits::from_bytes(embedded)?,
-        source: MarketplaceCatalogSource::Embedded,
-    })
+    let (credits, source) = load_sibling_document(
+        fetcher,
+        cache_path,
+        MAX_CREDITS_BYTES,
+        embedded,
+        MarketplaceCredits::from_bytes,
+    )
+    .await?;
+    Ok(MarketplaceCreditsLoad { credits, source })
 }
 
 #[cfg(test)]

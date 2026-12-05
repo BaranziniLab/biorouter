@@ -164,6 +164,7 @@ fn install_old() {
             ),
             bundle_sha256: Some("6de59047".to_owned()),
             recorded_at: Some("2026-11-01T00:00:00Z".to_owned()),
+            ..Default::default()
         },
     )
     .unwrap();

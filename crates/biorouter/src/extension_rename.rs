@@ -73,6 +73,7 @@ fn identity_record(rename: &ExtensionRename, install_dir: Option<&Path>) -> Exte
         source_url: None,
         bundle_sha256: None,
         recorded_at: Some(chrono::Utc::now().to_rfc3339()),
+        ..Default::default()
     }
 }
 
@@ -1405,6 +1406,7 @@ mod tests {
                 ),
                 bundle_sha256: Some("6de59047".to_owned()),
                 recorded_at: Some("2026-11-01T00:00:00Z".to_owned()),
+                ..Default::default()
             }
         }
 
@@ -1952,6 +1954,7 @@ mod tests {
             ),
             bundle_sha256: Some("abcdef".to_owned()),
             recorded_at: None,
+            ..Default::default()
         };
         fixture
             .records

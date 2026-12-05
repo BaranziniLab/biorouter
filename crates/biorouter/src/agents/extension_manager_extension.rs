@@ -4210,6 +4210,7 @@ mod tests {
                 source_url: Some(descriptor.download_url.as_str().to_owned()),
                 bundle_sha256: None,
                 recorded_at: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -5977,6 +5978,7 @@ mod tests {
             source_url: source_url.map(str::to_owned),
             bundle_sha256: None,
             recorded_at: None,
+            ..Default::default()
         }
     }
 

@@ -221,6 +221,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test landing/scripts/credits.test.mjs
 
+      # landing/declarations.json carries item data a released app needs and
+      # registry v2 cannot hold (docs/extensions/baam-catalog.md#declarations).
+      # The suite runs the validation floors against the case table the app's
+      # Rust parsers read too, and holds the committed document to the catalogs.
+      - name: The declarations channel and its floors
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node --test landing/scripts/declarations.test.mjs
+
       - name: The BAAM catalogs agree with the page and the released private set
         working-directory: ${{ github.workspace }}
         if: ${{ !cancelled() }}
