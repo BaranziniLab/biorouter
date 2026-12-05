@@ -6667,4 +6667,28 @@ mod op_p0_03_main_parity_tests {
             refused.join("\n")
         );
     }
+
+    /// The shell splits only what an unquoted expansion produced. A blank or an `IFS`
+    /// character the command wrote itself, in quotes or not, never splits a word, even one
+    /// that also holds an unquoted expansion, so each of these reaches its program as the one
+    /// argument `main` judges.
+    #[test]
+    fn a_separator_the_command_wrote_never_splits_a_word() {
+        let fake = FakeHome::new();
+        let commands: Vec<String> = [
+            "B=; keyring \"get x\"$B",
+            "B=; security \"find-generic-password -w\"$B",
+            "IFS=:; B=; cat \"/tmp/notes:.env\"$B",
+            "IFS=:; B=; cat /tmp/notes:.env$B",
+        ]
+        .iter()
+        .map(|command| command.to_string())
+        .collect();
+        let refused = refusals(&fake, &commands);
+        assert!(
+            refused.is_empty(),
+            "main runs each of these:\n{}",
+            refused.join("\n")
+        );
+    }
 }
