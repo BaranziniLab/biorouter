@@ -195,7 +195,9 @@ comparison between an HTML part and its plain-text twin. No dispatch in the
 workspace ever built a binding, so that half of the projection had no
 producer, and it was removed with its tests. Labels that say where a field
 came from, if a connector needs them, start again from a dispatch that can
-supply them and its own security review.
+supply them and its own security review. An author label among them must come
+from the connector's vetted display label, never from message content such as
+a sender name a message carries.
 
 ## Tests
 

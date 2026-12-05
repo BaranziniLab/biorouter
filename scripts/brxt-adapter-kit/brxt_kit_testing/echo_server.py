@@ -28,6 +28,9 @@ Behaviour, selected by query parameters so it works under any route:
   zero bytes, streamed until the client stops reading.
 * ``__bad_gzip=1``: answer with a body labelled gzip that is not gzip.
 * ``__sleep=<seconds>``: wait before answering.
+* ``__drip=<n>``, with ``__drip_gap=<seconds>`` (default 0.5): answer with
+  ``n`` bytes of text sent one at a time, the headers and the first byte at
+  once and each later byte ``__drip_gap`` seconds after the one before.
 * ``__status=<code>``: answer with that status.
 * ``__retry_after=<value>``: send that ``Retry-After`` header.
 * ``__once=<key>``: apply ``__status`` and ``__retry_after`` only the first time
@@ -288,6 +291,9 @@ class _Handler(BaseHTTPRequestHandler):
         if "__gzip_tail" in options:
             self._stream_gzip_tail(status, int(options["__gzip_tail"]))
             return
+        if "__drip" in options:
+            self._drip(status, int(options["__drip"]), float(options.get("__drip_gap", "0.5")))
+            return
         if "__bad_gzip" in options:
             bad = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff" + b"\x01\x05\x00\x00\x00hello" + b"\0" * 64
             self._reply(status, "text/plain", bad, encoding="gzip")
@@ -322,6 +328,19 @@ class _Handler(BaseHTTPRequestHandler):
                 tail_bytes -= len(chunk)
         except OSError:
             pass  # the client stopped reading, as it should
+
+    def _drip(self, status: int, size: int, gap: float) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(size))
+        self.end_headers()
+        try:
+            for index in range(size):
+                if index:
+                    time.sleep(gap)
+                self.wfile.write(b"a")
+        except OSError:
+            pass  # the client gave up waiting, as it should
 
     def _reply(self, status: int, content_type: str, payload: bytes, encoding: Optional[str] = None) -> None:
         self.send_response(status)

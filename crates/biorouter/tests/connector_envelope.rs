@@ -15,7 +15,7 @@ use biorouter::guardrails::tool_output::{
     guard_tool_result, project_tool_result_for_model, ProjectionPolicy, ToolOutputGuardrailMode,
     TOOL_OUTPUT_FRAME_OPEN,
 };
-use rmcp::model::{AnnotateAble, CallToolResult, Content, RawContent, Role};
+use rmcp::model::{CallToolResult, Content, RawContent, Role};
 
 fn default_policy(guardrail: ToolOutputGuardrailMode) -> ProjectionPolicy {
     ProjectionPolicy {

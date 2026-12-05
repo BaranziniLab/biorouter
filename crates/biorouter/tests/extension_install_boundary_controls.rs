@@ -68,18 +68,53 @@ fn a_bundle_respects_the_running_host_version_floor() {
     assert!(error.contains(running), "{error}");
     assert!(error.contains(floor), "{error}");
 
-    for floor in [
+    // D8, equal to main: main ignores the field, so a value that is not a
+    // complete version (a partial one, null, a number, a list) is treated as
+    // absent, with one log line, and never refuses an install main makes.
+    for floor in malformed_floors() {
+        let path = write_bundle(root.path(), Some(floor.clone()));
+        if let Err(error) = BrxtBundle::open(&path) {
+            panic!("a malformed floor {floor} refused the bundle: {error}");
+        }
+    }
+}
+
+fn malformed_floors() -> [serde_json::Value; 6] {
+    [
         serde_json::json!("1.2"),
+        serde_json::json!("9999"),
         serde_json::json!(null),
         serde_json::json!(1),
-    ] {
-        let path = write_bundle(root.path(), Some(floor));
-        let error = BrxtBundle::open(&path)
-            .err()
-            .expect("invalid floor is refused")
-            .to_string();
-        assert!(error.contains("minimum_biorouter_version"), "{error}");
+        serde_json::json!(9999),
+        serde_json::json!(["9999.0.0"]),
+    ]
+}
+
+/// The desktop install and update routes call the same check on the manifest
+/// bytes they read: a malformed floor is ignored there too, and a well-formed
+/// floor above the running version is still refused (answer 59).
+#[test]
+fn the_shared_manifest_check_ignores_a_malformed_floor_and_keeps_a_real_one() {
+    use biorouter::extension_install::brxt::check_host_version;
+
+    let manifest = |floor: Option<serde_json::Value>| {
+        let mut manifest = serde_json::json!({"name": "boundary-controls"});
+        if let Some(floor) = floor {
+            manifest["minimum_biorouter_version"] = floor;
+        }
+        serde_json::to_vec(&manifest).unwrap()
+    };
+    assert!(check_host_version(&manifest(None)).is_ok());
+    assert!(check_host_version(&manifest(Some(serde_json::json!("0.0.0")))).is_ok());
+    for floor in malformed_floors() {
+        if let Err(error) = check_host_version(&manifest(Some(floor.clone()))) {
+            panic!("a malformed floor {floor} was refused: {error}");
+        }
     }
+    let error = check_host_version(&manifest(Some(serde_json::json!("9999.0.0"))))
+        .expect_err("a released floor above the running version is refused")
+        .to_string();
+    assert!(error.contains("9999.0.0"), "{error}");
 }
 
 #[test]

@@ -1006,6 +1006,33 @@ impl FolderAccessManager {
             !cancel.is_cancelled(),
             "Folder operation was cancelled before dispatch"
         );
+        let authority = Self::bind_dispatch_authority(
+            session_id,
+            &action_id,
+            tool_name,
+            &actual_plan,
+            roots,
+            aliases,
+        )?;
+        Ok(FileAdmission {
+            authority,
+            action_id,
+        })
+    }
+
+    /// The last step of [`Self::admit_with_analysis`], after every folder is
+    /// approved and the cancellation check: binds each request to the root
+    /// that covers it (or, for one exact document read, registers that read
+    /// alone) and registers the dispatch authority. Split out only so that
+    /// function stays under the `clippy::too_many_lines` baseline.
+    fn bind_dispatch_authority(
+        session_id: &str,
+        action_id: &str,
+        tool_name: &str,
+        actual_plan: &biorouter_mcp::FileAccessPlan,
+        roots: Vec<RootGrant>,
+        aliases: FileAliases,
+    ) -> anyhow::Result<DispatchAuthority> {
         let exact_document_read = matches!(
             (tool_name, actual_plan.requests.as_slice()),
             (
@@ -1031,7 +1058,7 @@ impl FolderAccessManager {
             if exact_document_read {
                 exact_read_authority = Some(DispatchAuthority::register_exact_read(
                     session_id,
-                    &action_id,
+                    action_id,
                     tool_name,
                     root,
                     &request.path,
@@ -1040,13 +1067,9 @@ impl FolderAccessManager {
                 root.filesystem().bind(&request.path, request.access)?;
             }
         }
-        let authority = match exact_read_authority {
+        Ok(match exact_read_authority {
             Some(authority) => authority,
-            None => DispatchAuthority::register_aliases(session_id, &action_id, roots, aliases)?,
-        };
-        Ok(FileAdmission {
-            authority,
-            action_id,
+            None => DispatchAuthority::register_aliases(session_id, action_id, roots, aliases)?,
         })
     }
 

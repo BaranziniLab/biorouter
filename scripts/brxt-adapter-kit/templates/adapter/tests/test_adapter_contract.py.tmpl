@@ -7,7 +7,8 @@ leave this one as it is so every adapter keeps the same floor:
 * uv.lock pins fastmcp 4 and this version of the project;
 * every release rule of scripts/build_brxt.py holds;
 * the server starts over stdio and lists the declared tools, and its tools run
-  for a Biorouter that states the floor manifest.json declares;
+  for a Biorouter that states the floor manifest.json declares, or for one that
+  states no version when it declares none;
 * the leak suite: every credential reaches only its own host, a full URL or a
   redirect to another host is refused, reads never send a write method;
 * the adapter's own code opens no network connection and runs no command

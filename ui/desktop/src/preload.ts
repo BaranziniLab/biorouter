@@ -900,9 +900,12 @@ type ElectronAPI = {
    * OP-P0-11: the person accepted a held update (`update-held`) whose bundle
    * ships no `uv.lock`, so its packages are resolved during the update. Answers
    * once the update finished or failed, which the update events report; an
-   * error here means it could not be sent at all.
+   * error here means it could not be sent at all, and `stopped` that the app is
+   * quitting, so nothing was applied and nothing is said.
    */
-  acceptUnpinnedExtensionUpdate: (heldId: string) => Promise<{ ok: true } | { error: string }>;
+  acceptUnpinnedExtensionUpdate: (
+    heldId: string
+  ) => Promise<{ ok: true } | { stopped: true } | { error: string }>;
 
   // ── Tab tear-off and merge (docs/design/astryx-adoption/tab-tear-off-and-merge.md)
   //

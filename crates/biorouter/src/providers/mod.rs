@@ -50,10 +50,10 @@ pub(crate) mod retry;
 #[cfg(feature = "aws-providers")]
 pub mod sagemaker_tgi;
 pub mod snowflake;
-pub mod testprovider;
-pub mod tetrate;
 #[cfg(test)]
 mod template_tokens_tests;
+pub mod testprovider;
+pub mod tetrate;
 #[cfg(test)]
 mod tier_tests;
 pub mod tool_turn;

@@ -666,8 +666,8 @@ pub(crate) fn matches_single_machine_install(config: &ExtensionConfig) -> bool {
 
 /// [`project_config_in`] over a whole roster, without ever producing two
 /// configs with one key: when the roster holds both ids of a rename, neither is
-/// projected (both stay as written, both are private by name, and the
-/// extension manager loads them under their own keys).
+/// projected (both stay as written, each keeps the tier of its own name, and
+/// the extension manager loads them under their own keys).
 pub fn project_configs_in(configs: Vec<ExtensionConfig>, root: &Path) -> Vec<ExtensionConfig> {
     let keys: Vec<String> = configs.iter().map(ExtensionConfig::key).collect();
     configs

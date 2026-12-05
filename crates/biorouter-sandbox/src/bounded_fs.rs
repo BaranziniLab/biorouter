@@ -584,38 +584,6 @@ impl BoundedFs {
         })
     }
 
-    /// Open `path` as a root without following a link at its last component.
-    /// Links in the folders above it resolve, as [`BoundedFs::open`] resolves
-    /// them, but the directory itself must be a real directory, opened from
-    /// its parent's handle. For a cache Biorouter owns, where a link planted
-    /// at the cache's own name would otherwise move every write it makes.
-    pub fn open_anchored(path: impl AsRef<Path>) -> io::Result<Self> {
-        let selected = if path.as_ref().is_absolute() {
-            path.as_ref().to_path_buf()
-        } else {
-            std::env::current_dir()?.join(path)
-        };
-        let (Some(parent), Some(name)) = (selected.parent(), selected.file_name()) else {
-            return Err(refused(
-                "An anchored directory needs a parent folder and a name",
-            ));
-        };
-        let name = name.to_os_string();
-        let parent = parent.canonicalize()?;
-        let directory = open_directory_at(&open_root(&parent)?, Path::new(&name))?;
-        let identity = directory_identity(&directory)?;
-        Ok(Self {
-            inner: Arc::new(Root {
-                directory,
-                canonical: parent.join(&name),
-                selected,
-                identity,
-                access: AccessMode::Write,
-                authorization: None,
-            }),
-        })
-    }
-
     pub fn root(&self) -> &Path {
         &self.inner.canonical
     }

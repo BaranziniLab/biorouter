@@ -1,8 +1,10 @@
 //! The start migration of a renamed extension id (`gptragent` -> `gptr`), end
 //! to end through the public functions, on a fake config root: the config
 //! entry, the install folder and the provenance record move once, every reader
-//! loads the current id before, during and after the move, and the private
-//! classification never drops. On Unix, the Rust installer installs an old id
+//! loads the current id before, during and after the move, and the tier never
+//! changes. gptr is public since owner decision 63 (2026-12-05); a build from
+//! before it compiled both ids as private, which is what the "older reader"
+//! checks below still protect. On Unix, the Rust installer installs an old id
 //! under its current name.
 //!
 //! No network: the fake `uv` below answers `--version` and `sync` locally.
@@ -191,7 +193,7 @@ fn folder_arg(config: &ExtensionConfig) -> PathBuf {
 }
 
 /// What every reader in this process loads for the extension, whatever state
-/// the move is in: the current id, a folder that exists, and Private.
+/// the move is in: the current id, a folder that exists, and one tier, Public.
 fn assert_loads_as_gptr(when: &str) {
     for name in ["gptragent", "gptr"] {
         let entry = get_extension_entry_by_name(name)
@@ -204,8 +206,8 @@ fn assert_loads_as_gptr(when: &str) {
         );
         assert_eq!(
             classify_extension_entry(&entry.config.key(), Some(&entry.config)),
-            ProviderTier::Private,
-            "{when}: the move never makes it public, not even for one call"
+            ProviderTier::Public,
+            "{when}: the move never changes the tier, not even for one call"
         );
     }
     let names = get_all_extension_names();
