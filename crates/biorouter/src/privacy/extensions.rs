@@ -225,15 +225,15 @@ fn resolve_extension_with(
         })
 }
 
-/// The affiliation a private receipt recorded: the institutions its row named,
-/// or no constraint when it named none. Only ever intersected with the rest.
+/// The affiliation a private receipt recorded: the allowlist its row named,
+/// an empty one included (it permits no institution), or no constraint when
+/// the row named none. Only ever intersected with the rest.
 fn recorded_affiliation(receipt: &super::provenance::ExtensionProvenance) -> ExtensionAffiliation {
-    if receipt.institutions.is_empty() {
-        ExtensionAffiliation::Any
-    } else {
-        ExtensionAffiliation::institutions(
-            receipt.institutions.iter().map(|id| InstitutionId::new(id)),
-        )
+    match &receipt.institutions {
+        None => ExtensionAffiliation::Any,
+        Some(ids) => {
+            ExtensionAffiliation::institutions(ids.iter().map(|id| InstitutionId::new(id)))
+        }
     }
 }
 
@@ -1177,6 +1177,9 @@ mod tests {
 
     use super::super::provenance::ExtensionProvenance;
 
+    /// A receipt naming `institutions`, or naming no allowlist when the slice
+    /// is empty. A receipt whose allowlist is present and empty is read from
+    /// its stored shape instead (`a_receipt_that_permits_no_institution_permits_none`).
     fn receipt(
         registry_id: &str,
         install_dir: Option<&str>,
@@ -1187,7 +1190,8 @@ mod tests {
             registry_id: registry_id.to_owned(),
             install_dir: install_dir.map(str::to_owned),
             private,
-            institutions: institutions.iter().map(|id| (*id).to_owned()).collect(),
+            institutions: (!institutions.is_empty())
+                .then(|| institutions.iter().map(|id| (*id).to_owned()).collect()),
             ..Default::default()
         }
     }

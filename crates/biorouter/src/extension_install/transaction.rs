@@ -242,33 +242,32 @@ pub struct ExtensionInstallTransaction {
 pub(crate) struct RecordedFacts {
     /// The row is private.
     pub(crate) private: bool,
-    /// The institutions a private row may be used with, in a stable order;
-    /// empty when the row names no constraint.
-    pub(crate) institutions: Vec<String>,
+    /// The allowlist a private row names, in a stable order: `None` when the
+    /// row names no constraint, and an empty list when it permits no
+    /// institution, which the receipt keeps as such.
+    pub(crate) institutions: Option<Vec<String>>,
 }
 
 impl RecordedFacts {
-    /// The facts a row carries. A private row whose allowlist is empty permits
-    /// no institution, which a receipt cannot record (its empty list means "no
-    /// constraint"), so it is refused rather than recorded wider than the row.
-    fn of(row: &crate::marketplace::MarketplaceExtensionDescriptor) -> Result<Self, &'static str> {
+    /// The facts a row carries, its allowlist exactly as the row states it.
+    /// An empty allowlist permits no institution, and is recorded as an empty
+    /// list rather than refused: the install goes ahead as it would with no
+    /// recorded tier, and the receipt never reads wider than the row.
+    fn of(row: &crate::marketplace::MarketplaceExtensionDescriptor) -> Self {
         use crate::privacy::affiliation::ExtensionAffiliation;
         if !row.privacy.is_private() {
-            return Ok(Self::default());
+            return Self::default();
         }
         let institutions = match &row.affiliation {
-            ExtensionAffiliation::Any => Vec::new(),
-            ExtensionAffiliation::Institutions(ids) if ids.is_empty() => {
-                return Err("names no institution it may be used with");
-            }
+            ExtensionAffiliation::Any => None,
             ExtensionAffiliation::Institutions(ids) => {
-                ids.iter().map(|id| id.as_str().to_owned()).collect()
+                Some(ids.iter().map(|id| id.as_str().to_owned()).collect())
             }
         };
-        Ok(Self {
+        Self {
             private: true,
             institutions,
-        })
+        }
     }
 }
 
@@ -727,11 +726,7 @@ impl ExtensionInstallTransaction {
                  privacy tier cannot be known. Nothing was installed."
             );
         };
-        self.recorded = RecordedFacts::of(row).map_err(|why| {
-            anyhow::anyhow!(
-                "The marketplace row `{registry_id}` is private but {why}. Nothing was installed."
-            )
-        })?;
+        self.recorded = RecordedFacts::of(row);
         Ok(())
     }
 

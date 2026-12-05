@@ -1334,15 +1334,15 @@ registry freshness.
 registry row before anything is downloaded, through the catalog load the app uses everywhere (live,
 then last good, then embedded), and refuses the install when no copy lists the row, because its tier
 cannot be known. The record then keeps `private` (written only when true) and the row's
-`institutions` (written only when the row names some). This is a stored tier, so it is held to the
-union rule above: it can make an extension Private and narrow its institutions, which intersect with
-the others and never union; it can never make one Public or widen an affiliation. Forging,
-corrupting or deleting it leaves the answer at least as restrictive as the compiled set and the live
-authority. What it adds is reach: a private row no build compiled is Private from its first install,
-and stays Private on that machine when a later registry drops the row. A private row whose allowlist
-is empty is refused at install, because an empty `institutions` list in the record means no
-constraint. An app that predates these fields reads a record that carries them unchanged, because
-the record ignores fields it does not know.
+`institutions` (written only when the row names an allowlist). An empty allowlist is kept as an
+empty list, which permits no institution, as the row does; only an absent list means no constraint.
+This is a stored tier, so it is held to the union rule above: it can make an extension Private and
+narrow its institutions, which intersect with the others and never union; it can never make one
+Public or widen an affiliation. Forging, corrupting or deleting it leaves the answer at least as
+restrictive as the compiled set and the live authority. What it adds is reach: a private row no build compiled is Private from its first install,
+and stays Private on that machine when a later registry drops the row. An app that predates these
+fields reads a record that carries them unchanged, because the record ignores fields it does not
+know.
 
 **Finding the record, when the name is exactly what changed.** The store is keyed by the config
 entry's name at install time, which is a direct hit in the normal case — including the case where

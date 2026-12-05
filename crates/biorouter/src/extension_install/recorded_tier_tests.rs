@@ -187,7 +187,7 @@ async fn an_install_from_an_uncompiled_private_row_is_private() {
     let receipt = extension_provenance_for_key(&key).expect("the install wrote a receipt");
     assert_eq!(receipt.registry_id, id);
     assert!(receipt.private, "{receipt:?}");
-    assert_eq!(receipt.institutions, vec![INSTITUTION.to_owned()]);
+    assert_eq!(receipt.institutions, Some(vec![INSTITUTION.to_owned()]));
     let entry = get_extension_entry_by_name(&id).expect("the install registered the entry");
     let classification = crate::privacy::resolve_extension(&key, Some(&entry.config));
     assert_eq!(classification.tier, ProviderTier::Private);
