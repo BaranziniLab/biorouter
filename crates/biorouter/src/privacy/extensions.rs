@@ -1252,7 +1252,10 @@ mod tests {
         assert_eq!(public.tier, ProviderTier::Public);
         assert_eq!(public.affiliation, ExtensionAffiliation::Any);
 
-        // The registry-id check reads the same receipts, by key.
+        // A private receipt keyed at an id raises that id's tier through the
+        // resolver, by key. The registry-id check reads the compiled set and
+        // the live authority only, as on main, so the same receipt leaves its
+        // answer alone.
         super::super::provenance::insert_test_receipt(
             "example-private-survives",
             receipt("example-private-survives", None, true, &[]),
@@ -1261,7 +1264,19 @@ mod tests {
             "example-public-survives",
             receipt("example-public-survives", None, false, &[]),
         );
-        assert!(is_registry_private("example-private-survives"));
+        assert_eq!(
+            resolve_extension("example-private-survives", None).tier,
+            ProviderTier::Private,
+            "the receipt keyed at the id did not raise its tier"
+        );
+        assert_eq!(
+            resolve_extension("example-public-survives", None).tier,
+            ProviderTier::Public
+        );
+        assert!(
+            !is_registry_private("example-private-survives"),
+            "the registry-id check read a receipt, which main's does not"
+        );
         assert!(!is_registry_private("example-public-survives"));
     }
 
