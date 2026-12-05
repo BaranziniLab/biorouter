@@ -672,6 +672,26 @@ impl InstallRetry {
         }
     }
 
+    /// [`Self::hold`] for the install handler: the archive the attempt is
+    /// pinned to and what to ask on other bytes, or `None`. An ended pin in an
+    /// attempt that showed no card asks on `card` here first.
+    async fn pin(
+        retry: &mut Option<Self>,
+        card: &OrdinaryInstallCard,
+    ) -> Result<
+        Option<(String, crate::extension_install::transaction::OtherArchive)>,
+        ExtensionManagerToolError,
+    > {
+        match Self::hold(retry, card) {
+            ArchiveHold::Free => Ok(None),
+            ArchiveHold::Pinned(sha256, ask) => Ok(Some((sha256, ask))),
+            ArchiveHold::AskFirst => {
+                card.ask().await?;
+                Ok(None)
+            }
+        }
+    }
+
     /// What the transaction asks when it reads other bytes than the pinned
     /// ones: the pin and its grant end, and the install goes on as any
     /// install does. An attempt that showed no card asks on main's ordinary
@@ -3077,14 +3097,7 @@ impl ExtensionManagerClient {
             caller: cap.tier(),
             cancel: cancel.clone(),
         };
-        let pinned = match InstallRetry::hold(&mut retry, &ordinary_card) {
-            ArchiveHold::Free => None,
-            ArchiveHold::Pinned(sha256, ask) => Some((sha256, ask)),
-            ArchiveHold::AskFirst => {
-                ordinary_card.ask().await?;
-                None
-            }
-        };
+        let pinned = InstallRetry::pin(&mut retry, &ordinary_card).await?;
 
         let attach_refusal = crate::privacy::refusal::extension_enable_refusal(
             cap,
