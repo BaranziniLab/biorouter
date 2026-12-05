@@ -982,20 +982,37 @@ fn walk_app(
     Ok(())
 }
 
-/// The secret guard's always-on floor ([`crate::secret_guard::DEFAULT_SECRET_PATTERNS`]),
-/// as a matcher over paths relative to the folder being exported. Built from
-/// the guard's own list, never a copy of it, so a file the floor keeps from
-/// every chat is also never exported.
-static SECRET_FLOOR: std::sync::LazyLock<ignore::gitignore::Gitignore> =
-    std::sync::LazyLock::new(|| {
-        let mut builder = ignore::gitignore::GitignoreBuilder::new(".");
-        for pattern in crate::secret_guard::DEFAULT_SECRET_PATTERNS {
-            let _ = builder.add_line(None, pattern);
+/// The secret guard's always-on floor ([`crate::secret_guard::DEFAULT_SECRET_PATTERNS`])
+/// and the store globs of the declared credential rows in force
+/// ([`crate::secret_guard::declared::current`]), as a matcher over lower-case
+/// paths relative to the folder being exported. Built from the guard's own
+/// lists, never a copy of them, so a file the guard keeps from every chat is
+/// also never exported. Rebuilt when the declared set grows.
+fn secret_floor() -> std::sync::Arc<ignore::gitignore::Gitignore> {
+    use std::sync::{Arc, Mutex, PoisonError};
+    static FLOOR: Mutex<Option<(u64, Arc<ignore::gitignore::Gitignore>)>> = Mutex::new(None);
+    let declared = crate::secret_guard::declared::current();
+    let mut slot = FLOOR.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((generation, floor)) = slot.as_ref() {
+        if *generation == declared.generation() {
+            return Arc::clone(floor);
         }
+    }
+    let mut builder = ignore::gitignore::GitignoreBuilder::new(".");
+    for pattern in crate::secret_guard::DEFAULT_SECRET_PATTERNS {
+        let _ = builder.add_line(None, pattern);
+    }
+    for glob in declared.store_globs() {
+        let _ = builder.add_line(None, &glob.to_lowercase());
+    }
+    let floor = Arc::new(
         builder
             .build()
-            .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty())
-    });
+            .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty()),
+    );
+    *slot = Some((declared.generation(), Arc::clone(&floor)));
+    floor
+}
 
 /// Files that hold credentials often enough that an export never carries them,
 /// judged on `rel`, the file's path inside the folder being exported, with
@@ -1008,7 +1025,7 @@ static SECRET_FLOOR: std::sync::LazyLock<ignore::gitignore::Gitignore> =
 fn looks_like_credential(rel: &str) -> bool {
     let lower = rel.replace('\\', "/").to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
-    if SECRET_FLOOR
+    if secret_floor()
         .matched_path_or_any_parents(Path::new(&lower), false)
         .is_ignore()
     {
@@ -2422,6 +2439,51 @@ mod tests {
             );
         }
         assert!(dir.join("index.html").is_file());
+    }
+
+    /// SCOPE 3.8 (K): the three entries `main` compiled into the guard's pattern table are
+    /// declarations data now, and the export reads them through [`secret_floor`]. Every record
+    /// and store `main`'s tests list for them is still never exported, at the folder's top and
+    /// nested, and every neighbour still is, as on `main`. A broken embedded copy, a floor
+    /// change that drops one of the rows, or a `secret_floor` that stops reading the declared
+    /// set fails here. The entries are data in the guard's `moved_entries_cases.json`, so this
+    /// test names none of them.
+    #[test]
+    fn main_s_moved_entries_are_never_exported() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../secret_guard/declared/moved_entries_cases.json"
+        ))
+        .expect("moved_entries_cases.json parses");
+        let list = |key: &str| -> Vec<String> {
+            cases[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("{key} is not a list"))
+                .iter()
+                .map(|item| {
+                    item.as_str()
+                        .unwrap_or_else(|| panic!("{key} holds a value that is not a string"))
+                        .to_string()
+                })
+                .collect()
+        };
+        let credentials: Vec<String> = list("records").into_iter().chain(list("stores")).collect();
+        let neighbours = list("neighbours");
+        assert!(!credentials.is_empty() && !neighbours.is_empty());
+
+        let mut wrong = Vec::new();
+        for rel in &credentials {
+            for spelled in [rel.clone(), format!("nested/{rel}"), rel.to_uppercase()] {
+                if !looks_like_credential(&spelled) {
+                    wrong.push(format!("  would export {spelled}"));
+                }
+            }
+        }
+        for rel in &neighbours {
+            if looks_like_credential(rel) {
+                wrong.push(format!("  would skip {rel}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

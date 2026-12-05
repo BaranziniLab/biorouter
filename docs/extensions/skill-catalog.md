@@ -1,7 +1,7 @@
 # The skill catalog
 
 > **What this is.** How BioRouter decides which skills exist, which of them are on, and how a per-chat choice differs from a machine-wide one. Reference for the daemon-served catalog introduced by issue #113.
-> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06).
+> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06). Built-in skills are served from the binary's text, supporting files included, since 2026-12-03 (J-P01).
 > **Audience:** contributors, and anyone debugging a skill that is installed but not usable.
 
 ## The one-sentence version
@@ -37,6 +37,7 @@ fetches.
 | Discovery and bundle derivation | `SkillCatalog::scan` |
 | The enablement rule | `skill_catalog::compose_state`, asked through `skill_catalog::Composition` |
 | Superseded names | `crates/biorouter/src/agents/skill_redirects.rs` |
+| Built-in skills and their supporting files | `crates/biorouter/src/agents/builtin_skills/`, embedded by `skills_extension.rs` and `skills_extension_assets.rs` |
 | Machine-wide preference | `~/.config/biorouter/skills-config.json`, `disabled[]` |
 | Per-chat deviation | the session row, `extension_data` key `workspace_skills/v1` |
 | HTTP surface | `crates/biorouter-server/src/routes/skills.rs` |
@@ -69,6 +70,14 @@ name, in either order (see [One name, one meaning](#one-name-one-meaning)).
 5. the working directory's `.claude/skills`, `.biorouter/skills`, `.agents/skills`
 
 A skill's identity is the `name:` in its frontmatter, never its directory name.
+
+In root 3, a built-in skill's seeded folder is served from the binary's text,
+whatever its file says (see [What a built-in skill is served from](#what-a-built-in-skill-is-served-from-and-the-files-it-ships-j-p01)).
+Another folder in that root whose frontmatter claims a built-in skill's name
+loads like any other skill. The list above does not order two folders of one
+name in one root, so which of them serves the name is decided by the order
+`read_dir` lists them. A skill of that name in a later root overrides both,
+which is how a person replaces a built-in skill for one project.
 
 ## Two scopes, and why they must not be confused
 
@@ -454,6 +463,75 @@ deleting it. The root it deletes under is chosen from
 refused, which is what makes it safe for this handler to cover
 `~/.claude/skills` and a project directory as well as Biorouter's own.
 
+## What a built-in skill is served from, and the files it ships (J-P01)
+
+A built-in skill lives in the source tree under
+`crates/biorouter/src/agents/builtin_skills/<skill>/`, and the binary carries
+that whole folder: each `SKILL.md` through the `BUILTIN_SKILLS` and
+`KNOWLEDGE_SKILLS` tables in `skills_extension.rs`, and every file through one
+`include_dir!` in `skills_extension_assets.rs`.
+
+**Supporting files are text in the skill, not files on disk.** Every file under
+`<skill>/references/` is appended to the skill's body under "Shipped supporting
+files", one heading per file in path order, whenever the skill is served from
+its seeded place or from the in-memory fallback. Shipping a page is adding the
+file: no table lists it and no digest pins it. The seeder still writes one
+`SKILL.md` per skill and nothing else, so no new file or folder appears under
+`~/.config/biorouter/skills/`.
+
+**The budget.** Tests in `skills_extension_assets.rs` hold every built-in skill
+to these limits:
+
+| Limit | Value |
+|---|---|
+| Lines in `SKILL.md` | at most **500** (the longest measured 444 on 2026-12-03) |
+| One supporting file | UTF-8 text, at most **64 KiB** |
+| All supporting files of one skill | at most **256 KiB** |
+| Where supporting files sit | under `references/`, since a file anywhere else is never served |
+| Executable files | none: no `.sh`, `.py` or `.js` file and nothing that starts with `#!` |
+
+⚠ `include_dir!` sees an edited file on the next build, but a file added since
+the last build is not seen until the crate rebuilds for another reason. A clean
+build, which CI and a release are, always sees it, and
+`the_embedded_skills_match_the_source_tree` fails on a stale incremental build.
+
+**A built-in skill at its seeded place is served from the binary.** There is no
+read-only skills folder: the agent's shell can write to
+`~/.config/biorouter/skills/`, because the shell sandbox
+(`BIOROUTER_SHELL_SANDBOX`) is off by default. So discovery does not trust the
+file there. A skill read from `<root>/<skill>/`, or from `<root>/<bundle>/<skill>/`
+for a bundled one, is served from the text this build ships whatever the file
+says, and the next start puts the file back. For a changed body and a copy
+whose frontmatter renamed it, the shipped text is served in place of the file,
+and a file that differs from it is logged once. A folder whose name differs
+from the seeded one only in case is the same folder on a filesystem that folds
+case and a folder of its own on one that does not, so it is served from the
+binary only while its file still names the built-in skill; a skill with a name
+of its own there loads from its file. A folder elsewhere in that root whose
+frontmatter claims a built-in skill's name is not a seeded place: it is read
+from its own file and loads like any other skill (see
+[The five roots](#the-five-roots-in-override-order)).
+This covers the skills in the two tables above; a skill another part of
+Biorouter seeds for a person to edit is not one of them.
+
+**Seeding never follows a link.** The skills root, the bundle folder, each
+skill's folder and each `SKILL.md` are checked before anything is written. A
+link at any of them is refused with one log line and left as it is, its target
+untouched, and a linked root or bundle folder stops the seeding below it. A
+changed `SKILL.md` is replaced by a staged file renamed over it, so a hard link
+to a file outside the folder is replaced rather than written through. Two
+limits: a link made between the check and the rename is not caught, and the
+folders above the skills root are not checked, because a linked `~/.config` is
+an ordinary setup.
+
+Tests: `cargo test -p biorouter --lib -- builtin_skill_assets`, plus
+`a_shipped_skill_at_its_place_is_always_served_from_the_binary`,
+`a_hand_made_folder_that_claims_a_shipped_name_loads_as_any_skill_does`,
+`a_skill_of_its_own_in_a_case_variant_folder_loads_as_written`,
+`seeding_never_writes_through_a_link_in_the_skills_folder` and
+`shipped_supporting_text_is_delivered_by_both_load_paths` in
+`skills_extension.rs`.
+
 ## What the model sees, and why it carries provenance (#168)
 
 `skills__searchSkills` returns a projection of the same catalog, one object per
@@ -552,7 +630,9 @@ and is asked for by `skills/SkillsView.tsx` alone.
    so no surface offers a Delete, and the removal
    (`skill_package::remove_keeping_choices`) **and `install`** both refuse that
    name under Biorouter's own skills root. It is restored on
-   every start; disable it instead.
+   every start, and a changed copy at its seeded place is never served (see
+   [What a built-in skill is served from](#what-a-built-in-skill-is-served-from-and-the-files-it-ships-j-p01));
+   disable it instead.
 6. `replacement` on a row means the skill is a redirect stub and its state is
    its replacement's. `carried` names the saved choice made before the move
    that decides it: `sessionAdded` and `sessionRemoved` are this chat's choice

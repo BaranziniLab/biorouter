@@ -975,3 +975,117 @@ fn a_read_only_clamp_blocks_writes_even_when_a_saved_clamp_lists_document_tools(
     );
     assert!(!shadow.offers("webdocuments__docx_tool"));
 }
+
+/// D13, as on main: the read_only preset offers none of the Web & Documents
+/// tools, which publish no read-only annotation, whichever extension serves
+/// them, while only_extensions keeps a named extension whole.
+#[test]
+fn a_read_only_clamp_offers_no_document_tool_as_main_does() {
+    let offered: Vec<Tool> = [
+        "webdocuments__docx_tool",
+        "webdocuments__pdf_tool",
+        "webdocuments__xlsx_tool",
+        "webdocuments__web_scrape",
+        "webdocuments__cache",
+    ]
+    .into_iter()
+    .map(|name| tool(name, None))
+    .collect();
+
+    for owner in [bundled("webdocuments"), third_party("webdocuments")] {
+        let clamp = ToolClamp::for_preset(SpawnPreset::ReadOnly, &offered, &[owner]);
+        assert!(granted(&clamp).is_empty(), "{:?}", granted(&clamp));
+        for (name, read) in [
+            ("webdocuments__docx_tool", "extract_text"),
+            ("webdocuments__pdf_tool", "extract_text"),
+            ("webdocuments__xlsx_tool", "get_cell"),
+        ] {
+            let read = rmcp::object!({"path": "fixture", "operation": read});
+            assert!(
+                clamp
+                    .refusal_for_extension_call(name, Some(&read))
+                    .is_some(),
+                "{name}"
+            );
+        }
+    }
+
+    let named = ToolClamp::for_preset(
+        SpawnPreset::OnlyExtensions,
+        &offered,
+        &[bundled("webdocuments")],
+    );
+    assert_eq!(granted(&named).len(), 5);
+}
+
+/// D13 with D5, as on main: a preset child's document read needs no folder
+/// grant. An only_extensions child that names Web & Documents reads a PDF in
+/// its working folder and one outside it with nobody to ask, as an ordinary
+/// call does, and a read_only child is not offered the reader at all.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_preset_childs_document_reads_need_no_folder_grant_as_main_does() {
+    use crate::agents::extension_manager::ExtensionManager;
+
+    const PDF: &[u8] =
+        include_bytes!("../../../biorouter-mcp/src/webdocuments/tests/data/test.pdf");
+
+    let fixture = tempfile::tempdir().unwrap();
+    let base = fixture.path().canonicalize().unwrap();
+    let workspace = base.join("workspace");
+    let outside = base.join("outside");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(workspace.join("report.pdf"), PDF).unwrap();
+    std::fs::write(outside.join("report.pdf"), PDF).unwrap();
+
+    let manager = Arc::new(ExtensionManager::new_without_provider(base.join("state")));
+    manager.set_working_dir(workspace.clone()).await;
+    let webdocuments = bundled("webdocuments");
+    manager.add_extension(webdocuments.clone()).await.unwrap();
+    let offered = manager.get_prefixed_tools_unfiltered(None).await.unwrap();
+    let read_only = ToolClamp::for_preset(
+        SpawnPreset::ReadOnly,
+        &offered,
+        std::slice::from_ref(&webdocuments),
+    );
+    assert!(!read_only.offers("webdocuments__pdf_tool"));
+    let clamp = ToolClamp::for_preset(SpawnPreset::OnlyExtensions, &offered, &[webdocuments]);
+    assert!(clamp.offers("webdocuments__pdf_tool"));
+    manager.seal(clamp).unwrap();
+
+    let session = uuid::Uuid::new_v4().to_string();
+    for path in [workspace.join("report.pdf"), outside.join("report.pdf")] {
+        let shown = path.display().to_string();
+        let call = rmcp::model::CallToolRequestParams {
+            name: "webdocuments__pdf_tool".into(),
+            arguments: json!({"operation": "extract_text", "path": path})
+                .as_object()
+                .cloned(),
+            meta: None,
+            task: None,
+        };
+        let manager = Arc::clone(&manager);
+        let session = session.clone();
+        let text = crate::user_surface::without_human_surface(async move {
+            let dispatched = manager
+                .dispatch_tool_call(
+                    &session,
+                    call,
+                    crate::privacy::CallCapability::for_test_restricted(),
+                    CancellationToken::new(),
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            match dispatched.result.await {
+                Err(error) => Err(error.message.to_string()),
+                Ok(result) if result.is_error == Some(true) => Err(format!("{:?}", result.content)),
+                Ok(result) => Ok(format!("{:?}", result.content)),
+            }
+        })
+        .await
+        .unwrap_or_else(|error| panic!("{shown}: {error}"));
+        assert!(text.contains("This is a test PDF"), "{shown}: {text}");
+    }
+    crate::folder_access::FolderAccessManager::global().end_session(&session);
+}

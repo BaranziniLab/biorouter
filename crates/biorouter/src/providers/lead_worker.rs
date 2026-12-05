@@ -641,6 +641,16 @@ impl Provider for LeadWorkerProvider {
             .uses_tool_bridge_for_tool_surface()
     }
 
+    /// Either half, for the reason `uses_tool_bridge` takes either half: a
+    /// tool result is written into the transcript before the turn that reads
+    /// it is routed, and the turn may land on the half whose server reads
+    /// template tokens out of text. Neutralising for a hosted half costs a few
+    /// replaced spellings; preserving for a local one hands it a control token.
+    fn reads_chat_template_tokens_from_text(&self) -> bool {
+        self.lead_provider.reads_chat_template_tokens_from_text()
+            || self.worker_provider.reads_chat_template_tokens_from_text()
+    }
+
     /// Streaming is forwarded, or a lead/worker pair silently loses it.
     ///
     /// `Provider`'s defaults are `supports_streaming() == false` and a `stream()`

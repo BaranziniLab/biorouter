@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use biorouter::extension_install::brxt::BrxtBundle;
+use biorouter::extension_install::brxt::{BrxtBundle, BrxtFile};
 
 fn bundle(root: &Path) -> BrxtBundle {
     BrxtBundle::open(&write_bundle(root, None)).unwrap()
@@ -115,6 +115,35 @@ fn the_shared_manifest_check_ignores_a_malformed_floor_and_keeps_a_real_one() {
         .expect_err("a released floor above the running version is refused")
         .to_string();
     assert!(error.contains("9999.0.0"), "{error}");
+}
+
+/// The install path reads the archive once, hashes it and opens those bytes
+/// (`BrxtFile::read`, then `BrxtFile::open`, as the install transaction does).
+/// Both that and opening by path run `BrxtBundle::from_archive`, so the install
+/// refuses a floor above the running host with the same words.
+#[test]
+fn the_install_path_refuses_a_floor_above_the_running_host() {
+    let running = env!("CARGO_PKG_VERSION");
+    let root = tempfile::tempdir().unwrap();
+
+    let floor = "9999.0.0";
+    let path = write_bundle(root.path(), Some(serde_json::json!(floor)));
+    let error = BrxtFile::read(&path)
+        .unwrap()
+        .open()
+        .err()
+        .expect("the install path refuses a future floor")
+        .to_string();
+    assert!(error.contains(running), "{error}");
+    assert!(error.contains(floor), "{error}");
+    let by_path = BrxtBundle::open(&path)
+        .err()
+        .expect("opening by path refuses it too")
+        .to_string();
+    assert_eq!(error, by_path);
+
+    let path = write_bundle(root.path(), Some(serde_json::json!("0.0.0")));
+    assert!(BrxtFile::read(&path).unwrap().open().is_ok());
 }
 
 #[test]

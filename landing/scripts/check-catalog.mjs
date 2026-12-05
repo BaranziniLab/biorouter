@@ -53,6 +53,10 @@
 //                  the catalogs build
 //
 // An extension row's optional min_biorouter must be a plain version (rule row).
+// --remote and --released-private also hold it to the app's releases (rule
+// released-floor, checkReleasedFloors below): it must name a published stable
+// release at or below the latest one, because the app refuses the install on
+// any version below the floor.
 // These failures never pass through the baseline: there is nothing old to
 // accept.
 //
@@ -77,8 +81,9 @@
 // its generated section. --released-private checks the published Biorouter
 // version that covers the active private rows (by compiled key, or, once the
 // pin records the tier at install, by the release alone). It reads the release
-// and its tag through GitHub's API, with GITHUB_TOKEN (else GH_TOKEN) as a
-// bearer token when one is set, sent to https://api.github.com and nowhere else:
+// and its tag through GitHub's API, as the released floor check reads the
+// app's releases, with GITHUB_TOKEN (else GH_TOKEN) as a bearer token when one
+// is set, sent to https://api.github.com and nowhere else:
 // unauthenticated, a hosted runner shares 60 requests an hour with every other
 // job on its address and the API answers 403 at random. A run without remote checks
 // makes no request. No dependencies.
@@ -1128,11 +1133,8 @@ async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBy
   }
 }
 
-/**
- * Whether release `tag` is at or above release `since`, compared as numbers.
- * A missing or malformed value answers false, which keeps the compiled-key rule.
- */
-export function pinRecordsTier(tag, since) {
+/** Whether version `tag` is at or above version `since`, compared as numbers; false when either is malformed. */
+function releaseAtOrAbove(tag, since) {
   const version = (value) => RELEASE_TAG.exec(String(value ?? ''))?.slice(1).map(Number);
   const pin = version(tag);
   const first = version(since);
@@ -1141,6 +1143,80 @@ export function pinRecordsTier(tag, since) {
     if (pin[i] !== first[i]) return pin[i] > first[i];
   }
   return true;
+}
+
+/**
+ * Whether release `tag` is at or above release `since`, compared as numbers.
+ * A missing or malformed value answers false, which keeps the compiled-key rule.
+ */
+export function pinRecordsTier(tag, since) {
+  return releaseAtOrAbove(tag, since);
+}
+
+/** A release the GitHub API gave that is published and stable, under exactly `tag`. */
+const isStableRelease = (release, tag) =>
+  release?.tag_name === tag && release.draft === false && release.prerelease === false &&
+  Number.isFinite(Date.parse(release.published_at));
+
+/**
+ * Rule released-floor. The app refuses an install when a row's min_biorouter
+ * is above the version that runs (validate_floor in crates/biorouter/src/
+ * marketplace.rs), so every floor must name a published stable app release at
+ * or below the latest one: else one data push refuses the install on every
+ * released app. Every row with a plain-version floor is read, retired ones
+ * included, since declarations.json carries them all; a floor that is not a
+ * plain version is the shape rule's. No floor, no request. A latest release
+ * that cannot be read refuses every floor rather than passing it. Its API
+ * reads carry `githubToken` (GITHUB_TOKEN or GH_TOKEN by default), as
+ * checkPrivateRelease's do; fetchBounded keeps it from every other host.
+ */
+export async function checkReleasedFloors(rows, { fetchImpl = globalThis.fetch, githubToken = githubApiToken() } = {}) {
+  const floored = rows.filter((row) => Object.hasOwn(row, 'min_biorouter') && isPlainVersion(row.min_biorouter));
+  if (!floored.length) return [];
+
+  const api = `https://api.github.com/repos/${APP_REPO}`;
+  const release = async (url) => {
+    const result = await fetchBounded(url, { fetchImpl, maxRedirects: 0, githubToken });
+    if (result.status === 'missing') return { missing: true };
+    if (result.status !== 'ok') throw new Error(result.message);
+    return { release: JSON.parse(result.text) };
+  };
+  const refuse = (why) => floored.map((row) => failure('released-floor', row.id,
+    `extension ${row.id}: min_biorouter ${row.min_biorouter} is unchecked: ${why}`, [`extension:${row.id}`]));
+
+  let latest;
+  try {
+    const answer = await release(`${api}/releases/latest`);
+    if (answer.missing) throw new Error(`${api}/releases/latest names none`);
+    const tag = answer.release?.tag_name;
+    if (typeof tag !== 'string' || !tag.startsWith('v') || !isPlainVersion(tag.slice(1)) || !isStableRelease(answer.release, tag)) {
+      throw new Error(`${JSON.stringify(tag ?? null)} is not a published stable vMAJOR.MINOR.PATCH release`);
+    }
+    latest = tag;
+  } catch (error) {
+    return refuse(`could not read the latest published stable app release (${error.message})`);
+  }
+
+  const verdicts = new Map();
+  for (const floor of new Set(floored.map((row) => row.min_biorouter))) {
+    const tag = `v${floor}`;
+    if (!releaseAtOrAbove(latest, floor)) {
+      verdicts.set(floor, `is above the latest app release ${latest}, so every released app would refuse the install`);
+      continue;
+    }
+    try {
+      const answer = await release(`${api}/releases/tags/${tag}`);
+      if (answer.missing || !isStableRelease(answer.release, tag)) {
+        verdicts.set(floor, `does not name a published stable app release (${tag})`);
+      }
+    } catch (error) {
+      verdicts.set(floor, `could not be verified as a published stable app release (${tag}: ${error.message})`);
+    }
+  }
+  return floored.flatMap((row) => {
+    const why = verdicts.get(row.min_biorouter);
+    return why ? [failure('released-floor', row.id, `extension ${row.id}: min_biorouter ${row.min_biorouter} ${why}`, [`extension:${row.id}`])] : [];
+  });
 }
 
 /**
@@ -1475,6 +1551,10 @@ async function main(argv) {
   }
   if (argv.includes('--released-private')) {
     res.errors.push(...await checkPrivateRelease(catalogs.extensions.items));
+  }
+  // Either remote run holds each min_biorouter to the app's releases, once.
+  if (argv.includes('--remote') || argv.includes('--released-private')) {
+    res.errors.push(...await checkReleasedFloors(catalogs.extensions.items));
   }
   if (argv.includes('--remote-repos')) {
     const repoFiles = await fetchExtensionRepos(catalogs.extensions.items, { fetchImpl: globalThis.fetch });

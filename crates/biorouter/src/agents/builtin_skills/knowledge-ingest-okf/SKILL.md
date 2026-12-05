@@ -138,6 +138,104 @@ paths.
   or review tasks. Label generated practice as suggested and learner confidence
   as self-reported. Record a result or completed review only when it occurred.
 
+## Examples (invented material)
+
+Everything below is invented to show the shape. Follow the base's own types and
+paths, not these.
+
+**A meeting, captured in two checkpoints.** The source is a transcript with
+numbered turns 1 to 120, landed as `raw/sync-0304/`. The first request covers
+turns 1 to 60 and writes `knowledge/meeting/fin-imaging-sync-4-march.md`:
+
+```markdown
+---
+type: Meeting
+identifier: Fin imaging sync, 4 March
+description: Chose the segmentation method for the March batch.
+sources:
+  - id: sync-0304
+    resource: raw/sync-0304/source.md
+    title: Fin imaging sync transcript
+generated: { by: "biorouter/example-model-1", at: 2026-03-04T18:10:00Z }
+---
+
+# Fin imaging sync, 4 March
+
+## Decisions
+
+- Segment the March batch with the existing
+  [outline method](/knowledge/method/outline-segmentation.md). Stated
+  rationale: it already handles the fin edge (turns 12 to 15).[^sync-0304]
+
+## Proposed, not decided
+
+- Moving to 3D stacks, raised by an unknown speaker (turn 40).[^sync-0304]
+
+## Open questions
+
+- Whether the April batch keeps the same exposure (turn 52).[^sync-0304]
+
+## Follow-ups
+
+- Re-run the March batch. Owner: Sam, assigned at turn 57. No due date was
+  set.[^sync-0304]
+
+[^sync-0304]: Fin imaging sync transcript, turns 1 to 60 of 120.
+```
+
+After the page and `index.md` are written, the checkpoint goes in the log:
+
+```json
+{"kb_id": "<the selected base>", "kind": "ingest",
+ "summary": "sync-0304: turns 1 to 60 of 120 -> meeting/fin-imaging-sync-4-march",
+ "delta": "+1 page, +1 link"}
+```
+
+On a later request to continue, read `log.md`, find the last covered range,
+check that turn 60 in the source still reads as the page cites it, and extend
+the same page with turns 61 to 120. If the transcript changed so that turn 60
+no longer matches, say so and ask which range to use.
+
+**A learning page.** The source is chapter 3 of a tutorial, landed as
+`raw/tutorial-ch3/`; the page is `knowledge/learning/mixed-models-chapter-3.md`:
+
+```markdown
+---
+type: Learning
+identifier: Mixed models, chapter 3
+description: Notes on random intercepts from a tutorial chapter.
+sources:
+  - id: tutorial-ch3
+    resource: raw/tutorial-ch3/source.md
+    title: Mixed models tutorial, chapter 3
+---
+
+# Mixed models, chapter 3
+
+A [random intercept](/knowledge/concept/random-intercept.md) lets each group
+start from its own baseline (section 3.2).[^tutorial-ch3] In the learner's
+words: "each tank gets its own starting point."
+
+## Open questions
+
+- When is a random slope worth adding?
+
+## Suggested practice (generated)
+
+- Refit the chapter's example with and without the random intercept and
+  compare the fits.
+
+Confidence: 3 of 5, self-reported.
+
+[^tutorial-ch3]: Mixed models tutorial, chapter 3, sections 3.1 to 3.4.
+```
+
+**Labeling what is not the source's own words.** "About a third of the batch
+was re-run (approximate, derived from the counts in turns 70 to 74)" says it is
+derived. Add `verified: { by: "human:sam", at: 2026-03-05T09:00:00Z }` only after
+Sam has actually checked the page; a page that passed `kb_validate_page` is
+well formed, not verified.
+
 ## The page
 
 ```yaml

@@ -3810,6 +3810,50 @@ mod tests {
         }
     }
 
+    /// OP-P0-03 through the Developer server's own check: recursive readers above each declared
+    /// account store, and `main`'s secret readers given their arguments in a variable the shell
+    /// splits, with the same rows and fake HOME as `secret_guard`'s table. Its invented declared
+    /// rows reach this server's guard because `FakeHome::new` declares them with
+    /// `declared::declare_credentials`, as a live load does.
+    #[test]
+    fn h1_developer_shell_refuses_op_p0_03_account_commands() {
+        use crate::secret_guard::h1_fixtures::{account_leaking_commands, FakeHome};
+        let fake = FakeHome::new().with_account_stores();
+        let env = fake.env();
+        let server = DeveloperServer::new().with_working_dir(fake.project.clone());
+        let leaked: Vec<String> = account_leaking_commands()
+            .into_iter()
+            .filter(|(_, command)| {
+                server
+                    .validate_shell_command_in(command, Some(&fake.project), &env)
+                    .is_ok()
+            })
+            .map(|(name, command)| format!("  {name}: {command}"))
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "{} command(s) reached an account store through developer__shell:\n{}",
+            leaked.len(),
+            leaked.join("\n")
+        );
+    }
+
+    #[test]
+    fn h1_developer_shell_allows_op_p0_03_account_ordinary_commands() {
+        use crate::secret_guard::h1_fixtures::{account_ordinary_commands, FakeHome};
+        let fake = FakeHome::new().with_account_stores();
+        let env = fake.env();
+        let server = DeveloperServer::new().with_working_dir(fake.project.clone());
+        for command in account_ordinary_commands() {
+            assert!(
+                server
+                    .validate_shell_command_in(&command, Some(&fake.project), &env)
+                    .is_ok(),
+                "refused an ordinary command: {command}"
+            );
+        }
+    }
+
     /// The per-call `working_directory` is where the command runs, so it is
     /// where a relative path has to be resolved.
     #[test]

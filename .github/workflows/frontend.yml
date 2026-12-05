@@ -230,12 +230,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test landing/scripts/declarations.test.mjs
 
-      # --released-private reads the pinned release and its tag through GitHub's
-      # API. Unauthenticated, a hosted runner shares 60 requests an hour with
-      # every other job on its address, and the API answered 403 at random. The
-      # job's read-only token lifts that limit; check-catalog.mjs sends it to
-      # https://api.github.com only. A fork's pull request gets a read-only token
-      # too, which is all a public release read needs.
+      # --released-private reads the pinned release and its tag, and the release
+      # each min_biorouter floor names, through GitHub's API. Unauthenticated, a
+      # hosted runner shares 60 requests an hour with every other job on its
+      # address, and the API answered 403 at random. The job's read-only token
+      # lifts that limit; check-catalog.mjs sends it to https://api.github.com
+      # only. A fork's pull request gets a read-only token too, which is all a
+      # public release read needs.
       - name: The BAAM catalogs agree with the page and the released private set
         working-directory: ${{ github.workspace }}
         if: ${{ !cancelled() }}

@@ -47,7 +47,8 @@ use std::sync::Arc;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use super::expand::{self, Atom, ExpandCtx, ShellEnv, Template};
+use super::declared;
+use super::expand::{self, Atom, ExpandCtx, Globbing, ShellEnv, Template};
 use super::glob::{self, Tok};
 use super::lex::{self, Piece, Token, Word, UNKNOWN};
 use super::SecretGuard;
@@ -62,6 +63,10 @@ const MAX_WALK_DIRS: usize = 256;
 const MAX_WALK_ENTRIES: usize = 8192;
 const MAX_WALK_DEPTH: usize = 8;
 const MAX_CODE_LITERALS: usize = 2048;
+/// The most fields of one word the shell splits that are judged on their own
+/// ([`Resolver::split_fields`]); the rest are left to the whole word, as `main` judges every
+/// field. A list of file names in a variable stays well under it.
+const MAX_FIELDS: usize = 1024;
 
 /// The lexical grammars one input has to be judged under, most likely first.
 ///
@@ -999,7 +1004,7 @@ impl<'a> Resolver<'a> {
             // script. When it is `echo` or `printf`, their words are.
             for argument in after {
                 for piece in argument {
-                    if let Piece::Subst { source } = piece {
+                    if let Piece::Subst { source, .. } = piece {
                         for script in self.printed_scripts(source, state) {
                             self.nested(&script, state)?;
                         }
@@ -1124,7 +1129,8 @@ impl<'a> Resolver<'a> {
     /// The program is the one behind wrappers ([`Self::program_at`]), and the commands a
     /// runner starts are read the same way ([`Self::runner_children`]: `xargs`, `find -exec`,
     /// `fd -x`, `gdb --args`, `lldb --`, `runuser -u`). Each word is read with its variables
-    /// expanded, so `F=eww; ps $F` is refused, and a program word read through a variable or a
+    /// expanded and split as the shell splits it ([`Self::argument_lines`]), so `F=eww; ps $F`
+    /// and `A='-p 1 eww'; ps $A` are refused, and a program word read through a variable or a
     /// glob is read as each program it may be, split into words as the shell splits it
     /// ([`Self::program_lines`]: `GREP=grep; $GREP -r …`, `X='ps eww'; $X`, `/bin/?s eww`). A
     /// word whose value cannot be known is not refused (`ps "$(…)"`), as elsewhere in the scan,
@@ -1442,9 +1448,11 @@ impl<'a> Resolver<'a> {
     /// ([`Self::refuse_store_folder_read`]), each as written and with its links resolved, that
     /// exist now: the files on the floor that sit in a folder of their own below the home folder
     /// (the AWS keys, SSH private keys, the Kubernetes and Docker configs, the GitHub CLI's
-    /// hosts, the Zotero MCP config, the coding agents' sign-ins, Biorouter's `secrets.yaml`)
-    /// and the shared daemon's user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`
-    /// and `BIOROUTER_PATH_ROOT` put it.
+    /// hosts, the coding agents' sign-ins, Biorouter's `secrets.yaml`), the shared daemon's
+    /// user-action key, wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and `BIOROUTER_PATH_ROOT`
+    /// put it, and every store glob of the declared set in force, found below each folder a
+    /// tool keeps its sign-in in ([`Self::declared_store_files`]). A folder that is a store
+    /// itself counts as one.
     fn store_files(&self) -> Vec<(PathBuf, PathBuf)> {
         const BELOW_HOME: &[&str] = &[
             ".aws/credentials",
@@ -1455,7 +1463,6 @@ impl<'a> Resolver<'a> {
             ".kube/config",
             ".docker/config.json",
             ".config/gh/hosts.yml",
-            ".config/zotero-mcp/config.json",
             ".codex/auth.json",
             ".claude/.credentials.json",
             ".config/biorouter/secrets.yaml",
@@ -1485,18 +1492,123 @@ impl<'a> Resolver<'a> {
             files.push(app_data.join("UCSF/biorouter/config/secrets.yaml"));
             files.push(app_data.join("UCSF/biorouter/data/daemon/user-action-key.json"));
         }
-        files
-            .into_iter()
-            .filter(|file| std::fs::symlink_metadata(file).is_ok())
-            .map(|file| {
-                let lexical = lexical_normalize(&file);
-                let physical = canonical_prefix(&lexical);
-                (lexical, physical)
-            })
-            .collect()
+        files.extend(self.declared_store_files());
+        let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for file in files {
+            if std::fs::symlink_metadata(&file).is_err() {
+                continue;
+            }
+            let lexical = lexical_normalize(&file);
+            let physical = canonical_prefix(&lexical);
+            if !out.iter().any(|(seen, _)| *seen == lexical) {
+                out.push((lexical, physical));
+            }
+        }
+        out
     }
 
-    /// [`Self::refuse_secret_reader`] for one program, `name`, and the words after it.
+    /// The files and folders the declared set's store globs name below each folder a command
+    /// line tool keeps its sign-in in: the home folder, its `.config`, `.local/share`,
+    /// `Library/Application Support`, `AppData/Roaming` and `AppData/Local`, and
+    /// `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `APPDATA` and `LOCALAPPDATA`. Each glob is walked a
+    /// segment at a time from each folder: a plain segment by its name, in any case, and a
+    /// segment with a wildcard by listing the folder, at most [`MAX_STORE_LISTING`] entries,
+    /// each folder listed once per call. A `**` ends the walk, since the folder it starts in is
+    /// the store. Whether each one exists is asked by [`Self::store_files`].
+    fn declared_store_files(&self) -> Vec<PathBuf> {
+        let mut bases: Vec<PathBuf> = Vec::new();
+        if let Some(home) = self.env.home() {
+            bases.push(home.to_path_buf());
+            for rel in [
+                ".config",
+                ".local/share",
+                "Library/Application Support",
+                "AppData/Roaming",
+                "AppData/Local",
+            ] {
+                bases.push(home.join(rel));
+            }
+        }
+        for name in [
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
+            if let Some(dir) = self.env.get(name).filter(|v| !v.is_empty()) {
+                bases.push(PathBuf::from(dir));
+            }
+        }
+        bases.dedup();
+        let declared = Arc::clone(self.guard.declared());
+        // Each folder's entries, by lower-case name, listed once.
+        let mut listings: HashMap<PathBuf, Vec<(String, PathBuf)>> = HashMap::new();
+        let mut entries = |dir: &Path| -> Vec<(String, PathBuf)> {
+            listings
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| {
+                    listed(dir, |_| true)
+                        .into_iter()
+                        .map(|path| {
+                            let name = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().to_lowercase())
+                                .unwrap_or_default();
+                            (name, path)
+                        })
+                        .collect()
+                })
+                .clone()
+        };
+        let mut files = Vec::new();
+        for glob in declared.store_globs() {
+            let segments = declared::store_glob_segments(glob);
+            if segments.is_empty() {
+                continue;
+            }
+            for base in &bases {
+                let mut here = vec![base.clone()];
+                for segment in &segments {
+                    let wanted = segment.to_ascii_lowercase();
+                    let mut next = Vec::new();
+                    for dir in &here {
+                        if declared_has_wildcard(segment) {
+                            next.extend(
+                                entries(dir)
+                                    .into_iter()
+                                    .filter(|(name, _)| declared::segment_matches(&wanted, name))
+                                    .map(|(_, path)| path),
+                            );
+                            continue;
+                        }
+                        let exact = dir.join(segment);
+                        if std::fs::symlink_metadata(&exact).is_ok() {
+                            next.push(exact);
+                        } else {
+                            next.extend(
+                                entries(dir)
+                                    .into_iter()
+                                    .filter(|(name, _)| *name == wanted)
+                                    .map(|(_, path)| path),
+                            );
+                        }
+                    }
+                    if next.len() > MAX_STORE_LISTING {
+                        next.truncate(MAX_STORE_LISTING);
+                    }
+                    here = next;
+                    if here.is_empty() {
+                        break;
+                    }
+                }
+                files.extend(here);
+            }
+        }
+        files
+    }
+
+    /// [`Self::refuse_secret_reader`] for one program, `name`, and the words after it, read as
+    /// every argument list the shell may give it ([`Self::argument_lines`]).
     fn refuse_reader_at(
         &mut self,
         name: &str,
@@ -1507,19 +1619,92 @@ impl<'a> Resolver<'a> {
         let Some(reader) = Reader::of(name.strip_suffix(".exe").unwrap_or(name)) else {
             return Ok(());
         };
-        let words: Vec<Vec<String>> = rest
-            .iter()
-            .map(|word| self.readings_as_text(word, state))
-            .collect();
-        if let Some(reason) = reader.prints_a_secret(&words) {
-            let shown = std::iter::once(program)
-                .chain(rest)
-                .map(word_text)
-                .collect::<Vec<_>>()
-                .join(" ");
-            return Err(self.finding(&shown, None, reason));
+        for words in self.argument_lines(rest, state) {
+            if let Some(reason) = reader.prints_a_secret(&words) {
+                let shown = std::iter::once(program)
+                    .chain(rest)
+                    .map(word_text)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                return Err(self.finding(&shown, None, reason));
+            }
         }
         Ok(())
+    }
+
+    /// The argument lists the words after a program may become once the shell has expanded
+    /// them (OP-P0-03), each a run of words, each word every reading it may have. The first is
+    /// always the words as `main` reads them: each word one argument with every reading it may
+    /// have. A word the shell splits ([`WordShape`]: a variable or a substitution outside double
+    /// quotes) is also read as the fields of each reading, cut where an expansion put a blank
+    /// or a value of `IFS` the guard knows ([`split_template`], [`separators_for`]), so
+    /// `A='-p 1 eww'; ps $A` reads as `ps -p 1 eww` and `B=; keyring "get x"$B` stays
+    /// `keyring "get x"`; and a brace expansion is also read as one word per alternative, in
+    /// order. Lists past [`expand::MAX_TEMPLATES`] are left to the first.
+    fn argument_lines(&self, words: &[Word], state: &State) -> Vec<Vec<Vec<String>>> {
+        let separators = self.field_separators(state);
+        let expanded: Vec<Vec<Template>> = words
+            .iter()
+            .map(|word| self.expand(word, state, false))
+            .collect();
+        let whole: Vec<Vec<String>> = expanded
+            .iter()
+            .map(|templates| templates.iter().map(|t| expand::render(t)).collect())
+            .collect();
+        let mut lines: Vec<Vec<Vec<String>>> = vec![Vec::new()];
+        for ((word, templates), readings) in words.iter().zip(&expanded).zip(&whole) {
+            let variants = word_variants(
+                templates,
+                readings,
+                WordShape::of(word),
+                &separators_for(word, &separators),
+            );
+            if let [only] = variants.as_slice() {
+                for line in &mut lines {
+                    line.extend(only.iter().cloned());
+                }
+                continue;
+            }
+            let mut grown = Vec::with_capacity(lines.len() * variants.len());
+            'grow: for line in &lines {
+                for variant in &variants {
+                    if grown.len() >= expand::MAX_TEMPLATES {
+                        break 'grow;
+                    }
+                    let mut next = line.clone();
+                    next.extend(variant.iter().cloned());
+                    grown.push(next);
+                }
+            }
+            lines = grown;
+        }
+        if !lines.contains(&whole) {
+            lines.insert(0, whole);
+        }
+        lines
+    }
+
+    /// The sets of characters the shell may split an unquoted expansion at: blanks (space,
+    /// tab, newline), and each value the command gives `IFS`, or the environment holds for it,
+    /// that the guard knows. A value it cannot know adds no set, so a word split at it is
+    /// judged whole, as `main` judges it, and at blanks.
+    fn field_separators(&self, state: &State) -> Vec<String> {
+        let mut sets = vec![" \t\n".to_string()];
+        let values: Vec<String> = match state.vars.get("IFS") {
+            Some(templates) => templates.iter().map(|t| expand::render(t)).collect(),
+            None => self
+                .env
+                .get("IFS")
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        };
+        for value in values {
+            if !value.is_empty() && !value.contains(UNKNOWN) && !sets.contains(&value) {
+                sets.push(value);
+            }
+        }
+        sets
     }
 
     // ---- extension apps ---------------------------------------------------
@@ -1592,7 +1777,11 @@ impl<'a> Resolver<'a> {
     /// path when it holds a separator: a bare name is looked up on `PATH`.
     fn word_paths(&mut self, word: &Word, state: &State, program: bool) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        for template in self.expand(word, state, false) {
+        let templates = self.expand(word, state, false);
+        // Each field of a word the shell splits is a path of its own (`A="/tmp/x $HOME/.y";
+        // cp -r $A /dest`), beside the whole word.
+        let fields = self.split_fields(word, &templates, state);
+        for template in templates.into_iter().chain(fields) {
             if matches!(template.first(), Some(Atom::Ch('-', _))) {
                 continue;
             }
@@ -2444,14 +2633,17 @@ impl<'a> Resolver<'a> {
             self.dotglob = true;
         }
         let shown = format!("{name}={}", word_text(value));
-        let templates = self.expand(value, state, true);
-        for template in &templates {
+        // The value is judged as a path with its unquoted characters globbing, which no shell
+        // does to an assignment but which can only refuse more; it is stored as the text the
+        // shell stores, so its use decides whether it globs (`F=tok*; cd ~/.x; cat "$F"` reads
+        // the one name `tok*`).
+        for template in &self.expand(value, state, true) {
             self.check_template(template, state, &shown)?;
         }
         if append {
             self.push_var(state, name, vec![Atom::Unknown]);
         }
-        for template in templates {
+        for template in self.expand_as(value, state, true, Globbing::Stored) {
             self.push_var(state, name, template);
         }
         Ok(())
@@ -2486,6 +2678,16 @@ impl<'a> Resolver<'a> {
     // ---- words ------------------------------------------------------------
 
     fn expand(&self, word: &Word, state: &State, assignment: bool) -> Vec<Template> {
+        self.expand_as(word, state, assignment, Globbing::AtUse)
+    }
+
+    fn expand_as(
+        &self,
+        word: &Word,
+        state: &State,
+        assignment: bool,
+        globbing: Globbing,
+    ) -> Vec<Template> {
         let pwd: Vec<Template> = state
             .cwds
             .iter()
@@ -2499,7 +2701,7 @@ impl<'a> Resolver<'a> {
             vars: &state.vars,
             pwd: &pwd,
         };
-        match expand::expand_word(word, &ctx, assignment) {
+        match expand::expand_word(word, &ctx, assignment, globbing) {
             Ok(templates) => templates,
             Err(_) => {
                 self.expansion_incomplete.set(true);
@@ -2521,7 +2723,7 @@ impl<'a> Resolver<'a> {
     fn walk_substitutions(&mut self, pieces: &[Piece], state: &State) -> Scan {
         for piece in pieces {
             match piece {
-                Piece::Subst { source } => {
+                Piece::Subst { source, .. } => {
                     let mut nested = State {
                         cwds: state.cwds.clone(),
                         vars: state.vars.clone(),
@@ -2542,7 +2744,15 @@ impl<'a> Resolver<'a> {
     fn check_word(&mut self, word: &Word, state: &State, shown: &str) -> Scan {
         // Substitutions are commands in their own right: `cat $(echo ~/.aws/credentials)`.
         self.walk_substitutions(word, state)?;
-        for template in self.expand(word, state, false) {
+        let templates = self.expand(word, state, false);
+        // Each field of a word the shell splits reaches the program as an argument of its own:
+        // `A="$HOME/.aws/credentials /dev/null"; cat $A` reads the credentials.
+        let fields = self.split_fields(word, &templates, state);
+        let readings = templates
+            .iter()
+            .map(|template| (template, true))
+            .chain(fields.iter().map(|field| (field, false)));
+        for (template, whole) in readings {
             if template.is_empty() {
                 continue;
             }
@@ -2557,12 +2767,46 @@ impl<'a> Resolver<'a> {
                 }
                 continue;
             }
-            self.check_template(&template, state, shown)?;
-            if has_code_chars(&template) {
-                self.scan_code_in(&expand::render(&template), state)?;
+            self.check_template(template, state, shown)?;
+            // A field is part of a whole reading, whose code has been read already.
+            if whole && has_code_chars(template) {
+                self.scan_code_in(&expand::render(template), state)?;
             }
         }
         Ok(())
+    }
+
+    /// The fields the shell may cut the readings of `word` into before a program sees them
+    /// (OP-P0-03, third review round). For a word the shell splits ([`WordShape`]: a variable
+    /// or a substitution outside double quotes, `"$@"`, an expansion the guard does not
+    /// emulate), each of `templates` is cut where an expansion put a blank or a value of `IFS`
+    /// the guard knows ([`split_template`], [`separators_for`]), and every field that is not
+    /// already one of `templates` is returned, unknown parts kept as holes, up to
+    /// [`MAX_FIELDS`] of them. Each is a path to the program, so [`Self::check_word`] and
+    /// [`Self::word_paths`] judge it as one, beside the whole reading, which is judged as
+    /// `main` judges it. Nothing when the word does not split.
+    fn split_fields(&self, word: &Word, templates: &[Template], state: &State) -> Vec<Template> {
+        let mut fields: Vec<Template> = Vec::new();
+        if !WordShape::of(word).splits {
+            return fields;
+        }
+        let separators = separators_for(word, &self.field_separators(state));
+        for template in templates {
+            for set in &separators {
+                for field in split_template(template, set) {
+                    if templates.iter().any(|whole| whole.as_slice() == field)
+                        || fields.iter().any(|seen| seen.as_slice() == field)
+                    {
+                        continue;
+                    }
+                    if fields.len() >= MAX_FIELDS {
+                        return fields;
+                    }
+                    fields.push(field.to_vec());
+                }
+            }
+        }
+        fields
     }
 
     fn extend_readings(&self, out: &mut Vec<String>, readings: impl IntoIterator<Item = String>) {
@@ -2964,7 +3208,16 @@ impl<'a> Resolver<'a> {
                 return Ok(());
             }
         }
-        for pattern in floor_components() {
+        // The declared set's store globs count as floor here too: they are
+        // statements about this machine, like the compiled table.
+        let declared: Vec<Vec<Vec<Tok>>> = self
+            .guard
+            .declared()
+            .store_globs()
+            .filter(|glob| !super::DEFAULT_SECRET_PATTERNS.contains(glob))
+            .map(pattern_components)
+            .collect();
+        for pattern in floor_components().iter().chain(&declared) {
             // Align the two right-anchored: the candidate's known tail against
             // the deny pattern's last components. Whichever is shorter is the
             // overlap that must match end-to-end.
@@ -2979,7 +3232,7 @@ impl<'a> Resolver<'a> {
                     .all(|((candidate, dot_rule), denied)| {
                         component_could_match(candidate, *dot_rule, denied)
                     });
-            if matches_end {
+            if matches_end && !only_the_folder_wildcard_lines_up(k, pattern) {
                 return Err(self.finding(shown, None, Reason::PatternTail));
             }
         }
@@ -4702,6 +4955,125 @@ impl Reader {
     }
 }
 
+/// What the shell may do to one word beyond giving it a value ([`Resolver::argument_lines`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WordShape {
+    /// The shell splits its value into words: it holds a variable or a substitution outside
+    /// double quotes, `"$@"`, an expansion the guard does not emulate (`"${A[@]}"`, which is
+    /// one word per element even in quotes), or text the guard cannot know.
+    splits: bool,
+    /// It holds a brace expansion, which the shell writes as one word per alternative.
+    spreads: bool,
+}
+
+impl WordShape {
+    fn of(word: &Word) -> Self {
+        let mut shape = Self {
+            splits: false,
+            spreads: false,
+        };
+        for piece in word {
+            match piece {
+                Piece::Lit { text, quoted } => {
+                    shape.splits |= text.contains(UNKNOWN);
+                    shape.spreads |= !quoted && text.contains('{');
+                }
+                Piece::Param { name, op, quoted } => {
+                    shape.splits |= !quoted || name == "@" || matches!(op, lex::ParamOp::Opaque);
+                }
+                Piece::Subst { quoted, .. } => shape.splits |= !quoted,
+                Piece::Unknown => shape.splits = true,
+            }
+        }
+        shape
+    }
+}
+
+/// The ways one word, expanded as `templates` and read as `readings` (the same, rendered),
+/// may reach the program: each a run of words, each word every reading it may have
+/// ([`Resolver::argument_lines`]). A word that neither splits nor spreads, or that splits into
+/// one field whatever its value, stays one word with every reading, as `main` reads it. Past
+/// [`expand::MAX_TEMPLATES`] ways the rest are left to that reading, which
+/// [`Resolver::argument_lines`] always keeps.
+fn word_variants(
+    templates: &[Template],
+    readings: &[String],
+    shape: WordShape,
+    separators: &[String],
+) -> Vec<Vec<Vec<String>>> {
+    // Each form is a run of words with one reading each.
+    let mut forms: Vec<Vec<String>> = Vec::new();
+    if shape.splits {
+        for template in templates {
+            for set in separators {
+                let form: Vec<String> = split_template(template, set)
+                    .into_iter()
+                    .map(expand::render)
+                    .collect();
+                if !forms.contains(&form) {
+                    forms.push(form);
+                }
+            }
+        }
+    } else {
+        forms = readings.iter().map(|r| vec![r.clone()]).collect();
+    }
+    let mut variants: Vec<Vec<Vec<String>>> = Vec::new();
+    if forms.iter().all(|form| form.len() == 1) {
+        let mut word: Vec<String> = Vec::new();
+        for mut form in forms {
+            let reading = form.remove(0);
+            if !word.contains(&reading) {
+                word.push(reading);
+            }
+        }
+        variants.push(vec![word]);
+    } else {
+        for form in forms {
+            variants.push(form.into_iter().map(|w| vec![w]).collect());
+        }
+    }
+    if shape.spreads && readings.len() > 1 {
+        variants.push(readings.iter().map(|r| vec![r.clone()]).collect());
+    }
+    variants.truncate(expand::MAX_TEMPLATES);
+    variants
+}
+
+/// The fields the shell cuts `template` into at the characters of `set`, empty ones dropped.
+/// Only a character an expansion put in the word outside double quotes splits it: those are
+/// the characters the expansion leaves free to glob ([`Atom::Ch`] with its flag set). A
+/// character the command wrote in quotes or after a backslash, and a tilde's home folder,
+/// never split a word, as in the shell; a character the command wrote without quotes is
+/// left to [`separators_for`].
+fn split_template<'t>(template: &'t [Atom], set: &str) -> Vec<&'t [Atom]> {
+    template
+        .split(|atom| matches!(atom, Atom::Ch(c, true) if set.contains(*c)))
+        .filter(|field| !field.is_empty())
+        .collect()
+}
+
+/// The sets of `separators` that may split `word`: blanks always, since no word holds a
+/// blank the command wrote without quotes, and a set of `IFS` characters only when the word
+/// writes none of them without quotes. The shell splits only what an expansion produced, and
+/// once the word is expanded the guard cannot tell such a character from one an unquoted
+/// expansion put there (`IFS=:; cat /tmp/a:b$B` is the one argument `/tmp/a:b`), so such a
+/// word is judged whole for that set, as `main` judges it.
+fn separators_for(word: &Word, separators: &[String]) -> Vec<String> {
+    separators
+        .iter()
+        .filter(|set| {
+            !word.iter().any(|piece| {
+                matches!(
+                    piece,
+                    Piece::Lit { text, quoted: false } if text.chars().any(|c| set.contains(c))
+                )
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// How `ps` reads one of its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PsWord {
@@ -5469,9 +5841,32 @@ fn word_text(word: &Word) -> String {
         .map(|piece| match piece {
             Piece::Lit { text, .. } => text.clone(),
             Piece::Param { name, .. } => format!("${name}"),
-            Piece::Subst { source } => format!("$({source})"),
+            Piece::Subst { source, .. } => format!("$({source})"),
             Piece::Unknown => UNKNOWN.to_string(),
         })
+        .collect()
+}
+
+/// How many entries [`listed`] reads from one folder.
+const MAX_STORE_LISTING: usize = 256;
+
+/// Whether a declared store glob's segment has a wildcard in it, as the declarations floor
+/// reads one.
+fn declared_has_wildcard(segment: &str) -> bool {
+    segment.contains(['*', '?', '['])
+}
+
+/// The entries of `dir` whose lower-case name `keep` accepts, reading at most
+/// [`MAX_STORE_LISTING`] entries. A folder that cannot be read lists nothing.
+fn listed(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .take(MAX_STORE_LISTING)
+        .filter_map(Result::ok)
+        .filter(|entry| keep(&entry.file_name().to_string_lossy().to_lowercase()))
+        .map(|entry| entry.path())
         .collect()
 }
 
@@ -5630,6 +6025,18 @@ fn component_could_match(candidate: &[Tok], dot_rule: bool, denied: &[Tok]) -> b
     false
 }
 
+/// Whether a known tail of `known` components lines up with `pattern` ([`Resolver::tails`])
+/// only through a last component that matches every name (`**`, or a lone `*`): the files of
+/// the folder before it, as a declared folder store's `<folder>/**` writes them. A tail of one
+/// name then meets that wildcard alone, and the folder is never seen, so every name would
+/// count: `find ~/.local/state -name runtime.json` would be refused for each declared folder
+/// store. `main`'s floor holds no pattern that ends this way, so such a tail is not refused,
+/// as on `main`; a tail that also names the folder (`<folder>/runtime.json` after an unknown
+/// `cd`) still lines up, and a direct read below the folder is refused by the pattern itself.
+fn only_the_folder_wildcard_lines_up(known: usize, pattern: &[Vec<Tok>]) -> bool {
+    known < 2 && pattern.len() > 1 && matches!(pattern.last().map(Vec::as_slice), Some([Tok::Star]))
+}
+
 fn literal_of(tokens: &[Tok]) -> Option<String> {
     tokens
         .iter()
@@ -5662,16 +6069,19 @@ fn floor_components() -> &'static [Vec<Vec<Tok>>] {
     static FLOOR: Lazy<Vec<Vec<Vec<Tok>>>> = Lazy::new(|| {
         super::DEFAULT_SECRET_PATTERNS
             .iter()
-            .map(|pattern| {
-                pattern
-                    .trim_start_matches("**/")
-                    .split('/')
-                    .map(glob::parse_pattern)
-                    .collect()
-            })
+            .map(|pattern| pattern_components(pattern))
             .collect()
     });
     &FLOOR
+}
+
+/// One deny pattern as component globs, after its leading `**/`.
+fn pattern_components(pattern: &str) -> Vec<Vec<Tok>> {
+    pattern
+        .trim_start_matches("**/")
+        .split('/')
+        .map(glob::parse_pattern)
+        .collect()
 }
 
 fn is_identifier(name: &str) -> bool {

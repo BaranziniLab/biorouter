@@ -47,6 +47,32 @@ def adapter_data(name: str) -> dict[str, Any]:
     return data
 
 
+def release_source(name: str) -> dict[str, Any]:
+    """A fixture as a release declares it: with no Biorouter floor.
+
+    The fixtures keep the floor the run check's tests need. The release build
+    refuses a floor while the kit names no Biorouter release that sends
+    biorouter-host-version (kit 1.2.2), so the tests that build a bundle render
+    the fixture without one. test_host_gate.py builds with a floor.
+    """
+
+    source = load_source(name)
+    source["adapter"].pop("minimum_biorouter_version", None)
+    source["manifest"].pop("minimum_biorouter_version", None)
+    return source
+
+
+# The Biorouter version every test call states in its tools/call _meta, and the
+# floor the fixtures declare (kit 1.2.0, OP-P0-07). The floor is optional since
+# kit 1.2.1, and the release build refuses one until a released Biorouter sends
+# the host version (kit 1.2.2); test_host_gate.py covers both.
+HOST_VERSION = "1.95.0"
+HOST_META = {"biorouter-host-version": HOST_VERSION}
+
+# Echo servers listen on loopback, which the kit's address floor refuses unless
+# a test says otherwise.
+LOOPBACK = safe_http.NetworkPolicy(allow_loopback=True)
+
 SECRETS = {
     "A_TOKEN": "alpha-token-7f3c9a1e5b",
     "B_KEY": "beta-key-2d8e4f6a0c",
@@ -84,7 +110,7 @@ class EchoTestCase(unittest.TestCase):
             user_agent="brxt-kit-tests/1",
             environ=dict(SECRETS if env is None else env),
             verify=self.fleet.ca.client_context(),
-            trust_env=False,
+            network=LOOPBACK,
         )
 
     def sent(self, server: Optional[str] = None) -> list[Any]:

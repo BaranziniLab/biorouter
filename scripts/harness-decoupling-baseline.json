@@ -1,0 +1,1676 @@
+{
+  "format": 1,
+  "description": "Recorded exceptions to the harness decoupling census (scripts/check-harness-decoupling.mjs): each entry is a source file in the four harness crates, a catalog name by its comparison key (letters and digits, lower case) and how many times it appears there today. This file may only shrink: a hit it does not hold fails the check, and an entry that records more hits than exist (a stale entry) fails too. Regenerate with --write-baseline and explain any growth in review.",
+  "hits": [
+    {
+      "file": "crates/biorouter-cli/src/commands/crew/args.rs",
+      "name": "ucsfhpc",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/crew/mod.rs",
+      "name": "ucsfhpc",
+      "count": 62
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/dictionary.rs",
+      "name": "spoke",
+      "count": 24
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/extension.rs",
+      "name": "spokeagent",
+      "count": 16
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/session.rs",
+      "name": "ucsfomopagent",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/session_subagents.rs",
+      "name": "codereview",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/shared_conversation.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/skill.rs",
+      "name": "brainstorming",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter-cli/src/commands/skill.rs",
+      "name": "superpowers",
+      "count": 11
+    },
+    {
+      "file": "crates/biorouter-cli/src/dictation/frontend.rs",
+      "name": "spokeknowledgegraph",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/builder.rs",
+      "name": "gptr",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/builder.rs",
+      "name": "gptragent",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/completion.rs",
+      "name": "literature",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/mod.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/thinking.rs",
+      "name": "literature",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/tui/app.rs",
+      "name": "clinvarlookup",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/tui/app.rs",
+      "name": "spokeknowledgegraph",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/tui/mod.rs",
+      "name": "singlecell",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/tui/mod.rs",
+      "name": "spokeknowledgegraph",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-cli/src/session/tui/subagents.rs",
+      "name": "literature",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/catalog.rs",
+      "name": "pathwayanalysis",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/declare.rs",
+      "name": "workflows",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/export.rs",
+      "name": "spokeagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/manifest.rs",
+      "name": "cdw",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/manifest.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
+      "name": "clinicalbiostatistics",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
+      "name": "frontenddesign",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
+      "name": "scientificresearch",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
+      "name": "singlecell",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
+      "name": "spokeagent",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
+      "name": "workflows",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/render.rs",
+      "name": "developbiorouterextension",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/validate.rs",
+      "name": "pathwayanalysis",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/validate.rs",
+      "name": "rscripting",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter-mcp/src/agent_drafter/validate.rs",
+      "name": "spokeagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-mcp/src/app_folder/rewrite.rs",
+      "name": "workflows",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/app_folder/tests.rs",
+      "name": "spokeagent",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter-mcp/src/autovisualiser/mod.rs",
+      "name": "differentialexpression",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/autovisualiser/templates/assets/mermaid.min.js",
+      "name": "alignment",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-mcp/src/autovisualiser/tools_charts.rs",
+      "name": "differentialexpression",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/autovisualiser/tools_d3.rs",
+      "name": "metaanalysis",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/computer_use/retired.rs",
+      "name": "opencomputeruseagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/developer/shell.rs",
+      "name": "spokeagent",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter-mcp/src/knowledge/biookf/lint.rs",
+      "name": "literature",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/knowledge/instructions.md",
+      "name": "literature",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/knowledge/schema_biookf.md",
+      "name": "literature",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/knowledge/schema_default.md",
+      "name": "literature",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/knowledge/schema_okf.md",
+      "name": "literature",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/knowledge/server.rs",
+      "name": "literature",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-mcp/src/memory/mod.rs",
+      "name": "ucsfhpc",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/secret_guard/declared/moved_entries_cases.json",
+      "name": "gptr",
+      "count": 12
+    },
+    {
+      "file": "crates/biorouter-mcp/src/secret_guard/declared/moved_entries_cases.json",
+      "name": "zoteromcp",
+      "count": 9
+    },
+    {
+      "file": "crates/biorouter-mcp/src/secret_guard/declared/names_kept_out_of_source.json",
+      "name": "zoteromcp",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-mcp/src/webdocuments/docx_tool.rs",
+      "name": "alignment",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-server/src/commands/agent.rs",
+      "name": "gptr",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/commands/agent.rs",
+      "name": "gptragent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/action_required.rs",
+      "name": "spokeagent",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/agent.rs",
+      "name": "ucsfomopagent",
+      "count": 12
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/apps.rs",
+      "name": "cdw",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/apps.rs",
+      "name": "clinicalbiostatistics",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/apps.rs",
+      "name": "ggplotvisualization",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/apps.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/apps.rs",
+      "name": "ucsfomop",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/apps.rs",
+      "name": "ucsfomopagent",
+      "count": 12
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/catalog.rs",
+      "name": "bioroffice",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/crew/names_tests.rs",
+      "name": "ucsfhpc",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/dictation.rs",
+      "name": "spoke",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/knowledge.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/marketplace.rs",
+      "name": "cdwagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/marketplace.rs",
+      "name": "phideidentification",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/session.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/session.rs",
+      "name": "ucsfomopagent",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/shell.rs",
+      "name": "cdw",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/shell.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/shell.rs",
+      "name": "gptr",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/shell.rs",
+      "name": "gptragent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/shell.rs",
+      "name": "singlecell",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/shell.rs",
+      "name": "spokeagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/skills.rs",
+      "name": "frontenddesign",
+      "count": 10
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/skills.rs",
+      "name": "tasteskill",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter-server/src/routes/workflow.rs",
+      "name": "workflowmanagement",
+      "count": 11
+    },
+    {
+      "file": "crates/biorouter-server/src/state.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/agent.rs",
+      "name": "gptr",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/agent.rs",
+      "name": "gptragent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/agent.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/agent.rs",
+      "name": "ucsfomopagent",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/agents/agent_effort_tier_tests.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/agent_issue545_tests.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/agent_mid_turn_switch_tests.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/approval_relay.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/bug_report/mod.rs",
+      "name": "cdwagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/chatrecall_extension.rs",
+      "name": "ucsfomop",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/code_execution_extension.rs",
+      "name": "cdwagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/code_execution_extension.rs",
+      "name": "ucsfomopagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/code_execution_extension/wait.rs",
+      "name": "cdw",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/agents/code_execution_extension/wait.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/code_execution_extension/watch.rs",
+      "name": "cdw",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/code_execution_extension/watch.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/code_execution_extension/watch/durable.rs",
+      "name": "ucsfomopagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension.rs",
+      "name": "ucsfomopagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager.rs",
+      "name": "cdwagent",
+      "count": 19
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager.rs",
+      "name": "gptr",
+      "count": 29
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager.rs",
+      "name": "gptragent",
+      "count": 33
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager.rs",
+      "name": "spokeagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager.rs",
+      "name": "ucsfomop",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager.rs",
+      "name": "ucsfomopagent",
+      "count": 132
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "bioroffice",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "biorouterplaywright",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "codegraphagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "gptr",
+      "count": 47
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "gptragent",
+      "count": 63
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "literatureagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "playwrightagent",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "spokeagent",
+      "count": 17
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_extension.rs",
+      "name": "ucsfomopagent",
+      "count": 39
+    },
+    {
+      "file": "crates/biorouter/src/agents/extension_manager_private_read_tests.rs",
+      "name": "ucsfomopagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/orchestration_plan.rs",
+      "name": "literature",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/reply_parts.rs",
+      "name": "gptr",
+      "count": 11
+    },
+    {
+      "file": "crates/biorouter/src/agents/reply_parts.rs",
+      "name": "gptragent",
+      "count": 12
+    },
+    {
+      "file": "crates/biorouter/src/agents/reply_parts.rs",
+      "name": "ucsfomopagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/resource_ref_corpus.json",
+      "name": "singlecell",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/resource_refs.rs",
+      "name": "literature",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/resource_refs.rs",
+      "name": "singlecell",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/session_skills.rs",
+      "name": "proteomics",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/session_skills.rs",
+      "name": "ralph",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/session_skills.rs",
+      "name": "singlecell",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "atlasmapping",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "bioroffice",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "brainstorming",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "crisprscreens",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "expressionmatrix",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "metabolicmodelingcobrapy",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "perturbseq",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "skillcreator",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "superpowers",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_catalog.rs",
+      "name": "systemsbiology",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_credits.rs",
+      "name": "codesimplifier",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/manifest.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/plan.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/source.rs",
+      "name": "antiaiwriting",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/tests.rs",
+      "name": "brainstorming",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/tests.rs",
+      "name": "frontenddesign",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/tests.rs",
+      "name": "gwaspipeline",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/tests.rs",
+      "name": "superpowers",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_package/tests.rs",
+      "name": "tasteskill",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "chemoinformatics",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "chemoinformaticsdatamolmedchem",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "comparativegenomics",
+      "count": 15
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "comparativegenomicsorthologinference",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "crisprscreens",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "databaseaccess",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "datamolmedchem",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "expressionmatrix",
+      "count": 17
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "fragmentanalysis",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "frontenddesign",
+      "count": 18
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "liquidbiopsy",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "orthologinference",
+      "count": 19
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "restrictionanalysis",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "restrictionfragmentanalysis",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "survivalanalysis",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "tasteskill",
+      "count": 26
+    },
+    {
+      "file": "crates/biorouter/src/agents/skill_redirects.rs",
+      "name": "variantcalling",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "bioroffice",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "brainstorming",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "crisprscreens",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "developbiorouterextension",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "frontenddesign",
+      "count": 15
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "ggplotvisualization",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "omopphenotypequery",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "opensciencereview",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "pythonscripting",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "rscripting",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "singlecell",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "superpowers",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "systematicreviewandprisma",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "systematicreviewprisma",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "tasteskill",
+      "count": 18
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/skills_extension.rs",
+      "name": "variantcalling",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_handler.rs",
+      "name": "singlecell",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_presets_tests.rs",
+      "name": "ucsfomopagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_roster.rs",
+      "name": "codereview",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_roster.rs",
+      "name": "rscripting",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_runtime_profile.rs",
+      "name": "gptr",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_runtime_profile.rs",
+      "name": "gptragent",
+      "count": 9
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_tool.rs",
+      "name": "cdwagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_tool.rs",
+      "name": "expressionmatrix",
+      "count": 9
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_tool.rs",
+      "name": "gptr",
+      "count": 13
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_tool.rs",
+      "name": "gptragent",
+      "count": 16
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_tool.rs",
+      "name": "spokeagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_tool.rs",
+      "name": "ucsfomopagent",
+      "count": 25
+    },
+    {
+      "file": "crates/biorouter/src/agents/subagent_tool_decision_tests.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_extension.rs",
+      "name": "gptr",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_extension.rs",
+      "name": "gptragent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_extension.rs",
+      "name": "proteomics",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_extension.rs",
+      "name": "ralph",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_extension.rs",
+      "name": "singlecell",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_extension.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_inspector.rs",
+      "name": "singlecell",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/agents/workspace_inspector.rs",
+      "name": "ucsfhpc",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/catalog.rs",
+      "name": "bioroffice",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/catalog.rs",
+      "name": "primerdesign",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/catalog.rs",
+      "name": "spokeagent",
+      "count": 10
+    },
+    {
+      "file": "crates/biorouter/src/catalog_search.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/catalog_search.rs",
+      "name": "metabolomics",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/catalog_search.rs",
+      "name": "microbiome",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/catalog_search.rs",
+      "name": "rnaquantification",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/catalog_search.rs",
+      "name": "rscripting",
+      "count": 10
+    },
+    {
+      "file": "crates/biorouter/src/catalog_search.rs",
+      "name": "singlecell",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/catalog_search.rs",
+      "name": "workflows",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/config/extension_renames.rs",
+      "name": "bioroffice",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/config/extension_renames.rs",
+      "name": "cdwagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/config/extension_renames.rs",
+      "name": "chemoinformatics",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/config/extension_renames.rs",
+      "name": "chemoinformaticsagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/config/extension_renames.rs",
+      "name": "chemoinformaticstools",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/config/extension_renames.rs",
+      "name": "gptr",
+      "count": 68
+    },
+    {
+      "file": "crates/biorouter/src/config/extension_renames.rs",
+      "name": "gptragent",
+      "count": 65
+    },
+    {
+      "file": "crates/biorouter/src/config/extensions.rs",
+      "name": "gptr",
+      "count": 28
+    },
+    {
+      "file": "crates/biorouter/src/config/extensions.rs",
+      "name": "gptragent",
+      "count": 42
+    },
+    {
+      "file": "crates/biorouter/src/config/permission.rs",
+      "name": "gptr",
+      "count": 51
+    },
+    {
+      "file": "crates/biorouter/src/config/permission.rs",
+      "name": "gptragent",
+      "count": 37
+    },
+    {
+      "file": "crates/biorouter/src/conversation/tool_preview.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/dictation/bias.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/brxt.rs",
+      "name": "spokeagent",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/claim.rs",
+      "name": "spokeagent",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/credentials.rs",
+      "name": "spokeagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/pinning.rs",
+      "name": "bioroffice",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "cdw",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "cdwagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "chemoinformatics",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "chemoinformaticsagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "chemoinformaticstools",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "gptr",
+      "count": 16
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "gptragent",
+      "count": 18
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "playwrightagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "spoke",
+      "count": 12
+    },
+    {
+      "file": "crates/biorouter/src/extension_install/transaction.rs",
+      "name": "spokeagent",
+      "count": 35
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "cdw",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "cdwagent",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "chemoinformatics",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "chemoinformaticsagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "chemoinformaticstools",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "gptr",
+      "count": 65
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "gptragent",
+      "count": 62
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "spokeagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/extension_rename.rs",
+      "name": "ucsfomopagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/guardrails/run_state.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/hooks/matcher.rs",
+      "name": "gptr",
+      "count": 20
+    },
+    {
+      "file": "crates/biorouter/src/hooks/matcher.rs",
+      "name": "gptragent",
+      "count": 16
+    },
+    {
+      "file": "crates/biorouter/src/hooks/mod.rs",
+      "name": "gptr",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/hooks/mod.rs",
+      "name": "gptragent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/knowledge/conversation_ingest.rs",
+      "name": "ucsfomop",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/knowledge/soul.rs",
+      "name": "workflows",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "benchlingagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "biomedicalimagingpathology",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "causalidentificationgates",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "cdw",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "cdwagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "clinicalbiostatistics",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "datavisualization",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "dnanexusagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "empiricalresearchrouter",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "ggplot2visualization",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "ggplotvisualization",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "gptragent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "longreadsequencing",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "protocolsioagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "pythonscripting",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "rscripting",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "scientificvisualcommunication",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "singlecell",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "spoke",
+      "count": 16
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "spokeagent",
+      "count": 21
+    },
+    {
+      "file": "crates/biorouter/src/marketplace.rs",
+      "name": "ucsfomop",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/marketplace_credits.rs",
+      "name": "cdwagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/marketplace_credits.rs",
+      "name": "phideidentification",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/pending_user_action.rs",
+      "name": "spokeagent",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/privacy/affiliation.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/privacy/affiliation.rs",
+      "name": "ucsfomopagent",
+      "count": 15
+    },
+    {
+      "file": "crates/biorouter/src/privacy/capability.rs",
+      "name": "ucsfomopagent",
+      "count": 19
+    },
+    {
+      "file": "crates/biorouter/src/privacy/declassify.rs",
+      "name": "ucsfomopagent",
+      "count": 14
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "cdw",
+      "count": 10
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "cdwagent",
+      "count": 21
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "chemoinformatics",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "chemoinformaticsagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "chemoinformaticstools",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "gptr",
+      "count": 20
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "gptragent",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "playwrightagent",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "spokeagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "ucsfomop",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/privacy/extensions.rs",
+      "name": "ucsfomopagent",
+      "count": 11
+    },
+    {
+      "file": "crates/biorouter/src/privacy/grant.rs",
+      "name": "cdwagent",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/privacy/grant.rs",
+      "name": "ucsfomopagent",
+      "count": 35
+    },
+    {
+      "file": "crates/biorouter/src/privacy/provenance.rs",
+      "name": "cdwagent",
+      "count": 39
+    },
+    {
+      "file": "crates/biorouter/src/privacy/provenance.rs",
+      "name": "playwrightagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/privacy/provenance.rs",
+      "name": "spokeagent",
+      "count": 21
+    },
+    {
+      "file": "crates/biorouter/src/privacy/provenance.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/privacy/refusal.rs",
+      "name": "cdwagent",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/privacy/refusal.rs",
+      "name": "gptragent",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/privacy/refusal.rs",
+      "name": "ucsfomop",
+      "count": 6
+    },
+    {
+      "file": "crates/biorouter/src/privacy/refusal.rs",
+      "name": "ucsfomopagent",
+      "count": 34
+    },
+    {
+      "file": "crates/biorouter/src/privacy/registry_live.rs",
+      "name": "cdw",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/privacy/registry_live.rs",
+      "name": "gptr",
+      "count": 17
+    },
+    {
+      "file": "crates/biorouter/src/privacy/registry_live.rs",
+      "name": "gptragent",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/privacy/system_auth.rs",
+      "name": "ucsfomopagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/prompts/workflow.md",
+      "name": "spoke",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/prompts/workflow.md",
+      "name": "spokeknowledgegraph",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/providers/codex.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/providers/coding_agent/bridge.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/providers/coding_agent/codex_stream.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/providers/coding_agent/env.rs",
+      "name": "spokeagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/providers/databricks.rs",
+      "name": "machinelearning",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/providers/decision/install.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/providers/lead_worker.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/security/policy/rule.rs",
+      "name": "gptr",
+      "count": 11
+    },
+    {
+      "file": "crates/biorouter/src/security/policy/rule.rs",
+      "name": "gptragent",
+      "count": 12
+    },
+    {
+      "file": "crates/biorouter/src/session/chat_history_search.rs",
+      "name": "ucsfomop",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/session/diagnostics.rs",
+      "name": "spoke",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/session/diagnostics.rs",
+      "name": "spokeagent",
+      "count": 4
+    },
+    {
+      "file": "crates/biorouter/src/session/extension_data.rs",
+      "name": "gptragent",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/session/session_manager.rs",
+      "name": "cdwagent",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/session/session_manager.rs",
+      "name": "proteomics",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/session/session_manager.rs",
+      "name": "singlecell",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/session/session_manager.rs",
+      "name": "spoke",
+      "count": 8
+    },
+    {
+      "file": "crates/biorouter/src/session/session_manager.rs",
+      "name": "ucsfomopagent",
+      "count": 15
+    },
+    {
+      "file": "crates/biorouter/src/subprocess.rs",
+      "name": "spokeagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/tool_monitor.rs",
+      "name": "cdwagent",
+      "count": 1
+    },
+    {
+      "file": "crates/biorouter/src/tool_monitor/job_status.rs",
+      "name": "cdw",
+      "count": 3
+    },
+    {
+      "file": "crates/biorouter/src/tool_monitor/job_status.rs",
+      "name": "cdwagent",
+      "count": 2
+    },
+    {
+      "file": "crates/biorouter/src/tool_monitor/poll_pacing.rs",
+      "name": "cdw",
+      "count": 9
+    },
+    {
+      "file": "crates/biorouter/src/workflow/local_workflows.rs",
+      "name": "workflows",
+      "count": 5
+    },
+    {
+      "file": "crates/biorouter/src/workflow_deeplink.rs",
+      "name": "cdw",
+      "count": 3
+    }
+  ]
+}

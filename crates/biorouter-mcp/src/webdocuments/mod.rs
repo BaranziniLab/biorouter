@@ -1216,6 +1216,14 @@ mod tests {
         meta
     }
 
+    /// The standalone server `biorouter mcp webdocuments` serves, with its
+    /// cache at `cache`.
+    fn standalone_with_cache(cache: &std::path::Path) -> WebDocumentsServer {
+        let mut server = WebDocumentsServer::new();
+        server.cache_dir = cache.to_path_buf();
+        server
+    }
+
     /// D5, equal to main: the in-app server reads a document with no folder
     /// grant at all, because document tools do not ask for folder access. A
     /// call that does carry Biorouter's own grant is read through it, and that
@@ -1354,6 +1362,424 @@ mod tests {
             .await
             .unwrap();
         assert!(text_of(&pdf).contains("This is a test PDF"));
+    }
+
+    async fn docx_call(
+        server: &WebDocumentsServer,
+        path: &std::path::Path,
+        operation: DocxOperation,
+        content: Option<&str>,
+    ) -> Result<CallToolResult, ErrorData> {
+        server
+            .docx_tool(Parameters(DocxToolParams {
+                path: path.to_string_lossy().into_owned(),
+                operation,
+                content: content.map(str::to_owned),
+                params: None,
+            }))
+            .await
+    }
+
+    /// D9, as on main: the standalone server reads a Word document and
+    /// writes one at the path the call names, an existing file and a new one.
+    #[tokio::test]
+    async fn the_standalone_server_reads_and_writes_word_documents_as_main_does() {
+        let folder = tempfile::tempdir().unwrap();
+        let existing = folder.path().join("report.docx");
+        let file = fs::File::create(&existing).unwrap();
+        docx_rs::Docx::new()
+            .add_paragraph(
+                docx_rs::Paragraph::new().add_run(docx_rs::Run::new().add_text("Report")),
+            )
+            .build()
+            .pack(file)
+            .unwrap();
+        let before = fs::read(&existing).unwrap();
+        let created = folder.path().join("created.docx");
+        let server = standalone_with_cache(&folder.path().join("cache"));
+
+        let read = docx_call(&server, &existing, DocxOperation::ExtractText, None)
+            .await
+            .expect("extract_text");
+        assert!(text_of(&read).contains("Report"), "{}", text_of(&read));
+        docx_call(
+            &server,
+            &existing,
+            DocxOperation::UpdateDoc,
+            Some("Appended"),
+        )
+        .await
+        .expect("update_doc on an existing file");
+        assert_ne!(fs::read(&existing).unwrap(), before);
+        let appended = docx_call(&server, &existing, DocxOperation::ExtractText, None)
+            .await
+            .expect("extract_text after update_doc");
+        assert!(
+            text_of(&appended).contains("Appended"),
+            "{}",
+            text_of(&appended)
+        );
+        docx_call(&server, &created, DocxOperation::UpdateDoc, Some("New"))
+            .await
+            .expect("update_doc on a new file");
+        assert!(created.exists());
+    }
+
+    /// D9, as on main: the standalone server extracts a PDF's text and saves
+    /// its images into its cache.
+    #[tokio::test]
+    async fn the_standalone_server_extracts_pdf_text_and_images_as_main_does() {
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let report = directory.join("report.pdf");
+        fs::write(&report, include_bytes!("tests/data/test.pdf")).unwrap();
+        let figures = directory.join("figures.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &figures);
+        let cache = directory.join("cache");
+        let server = standalone_with_cache(&cache);
+
+        let text = server
+            .pdf_tool(Parameters(PdfToolParams {
+                path: report.to_string_lossy().into_owned(),
+                operation: PdfOperation::ExtractText,
+            }))
+            .await
+            .expect("extract_text");
+        assert!(
+            text_of(&text).contains("This is a test PDF"),
+            "{}",
+            text_of(&text)
+        );
+        let images = server
+            .pdf_tool(Parameters(PdfToolParams {
+                path: figures.to_string_lossy().into_owned(),
+                operation: PdfOperation::ExtractImages,
+            }))
+            .await
+            .expect("extract_images");
+        assert!(
+            text_of(&images).contains("Saved image to:"),
+            "{}",
+            text_of(&images)
+        );
+        assert_eq!(fs::read_dir(cache.join("pdf_images")).unwrap().count(), 1);
+    }
+
+    /// D9, as on main: the standalone server reads and writes the workbook
+    /// the calls name.
+    #[tokio::test]
+    async fn the_standalone_server_reads_and_writes_workbooks_as_main_does() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("report.xlsx");
+        let mut workbook = umya_spreadsheet::new_file();
+        workbook
+            .get_sheet_by_name_mut("Sheet1")
+            .unwrap()
+            .get_cell_mut("A1")
+            .set_value("Project");
+        umya_spreadsheet::writer::xlsx::write(&workbook, &path).unwrap();
+        let before = fs::read(&path).unwrap();
+        let server = standalone_with_cache(&folder.path().join("cache"));
+        let params = |operation: &str| -> XlsxToolParams {
+            serde_json::from_value(serde_json::json!({
+                "path": path, "operation": operation, "worksheet": "Sheet1",
+                "row": 1, "col": 1, "value": "Changed",
+            }))
+            .unwrap()
+        };
+
+        let cell = server
+            .xlsx_tool(Parameters(params("get_cell")))
+            .await
+            .expect("get_cell");
+        assert!(text_of(&cell).contains("Project"), "{}", text_of(&cell));
+        server
+            .xlsx_tool(Parameters(params("update_cell")))
+            .await
+            .expect("update_cell");
+        assert_ne!(fs::read(&path).unwrap(), before);
+        let cell = server
+            .xlsx_tool(Parameters(params("get_cell")))
+            .await
+            .expect("get_cell after update_cell");
+        assert!(text_of(&cell).contains("Changed"), "{}", text_of(&cell));
+        server
+            .xlsx_tool(Parameters(params("save")))
+            .await
+            .expect("save");
+    }
+
+    /// D9, as on main: the standalone server reads the file a call names and
+    /// ignores the folder keys a client sends, a live exact read token for
+    /// that very file and a revoked one alike.
+    #[tokio::test]
+    async fn the_standalone_server_ignores_read_metadata_as_main_does() {
+        use biorouter_sandbox::DispatchAuthority;
+        use rmcp::{model::ServerResult, ServiceExt};
+
+        let folder = tempfile::tempdir().unwrap();
+        let directory = folder.path().canonicalize().unwrap();
+        let pdf = directory.join("report.pdf");
+        fs::write(&pdf, include_bytes!("tests/data/test.pdf")).unwrap();
+        let grant = read_grant(&directory);
+        let authority = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        crate::spawn_and_serve(
+            "webdocuments",
+            WebDocumentsServer::new(),
+            (server_read, server_write),
+        );
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        for (call, revoke) in [("a live token", false), ("a revoked token", true)] {
+            if revoke {
+                grant.revoke();
+            }
+            let result = client
+                .send_request(extract_text_request(
+                    "pdf_tool",
+                    &pdf,
+                    Some(read_metadata("request", authority.token())),
+                ))
+                .await
+                .unwrap_or_else(|error| panic!("{call}: {error}"));
+            let ServerResult::CallToolResult(result) = result else {
+                panic!("{call}: expected a PDF tool result");
+            };
+            assert!(
+                text_of(&result).contains("This is a test PDF"),
+                "{call}: {}",
+                text_of(&result)
+            );
+        }
+        client.cancel().await.unwrap();
+    }
+
+    /// The server's own image extraction call, with the `_meta` a dispatch
+    /// would carry.
+    async fn extract_images_with(
+        server: &WebDocumentsServer,
+        pdf: &std::path::Path,
+        meta: Meta,
+    ) -> Result<CallToolResult, ErrorData> {
+        server
+            .dispatch_pdf(
+                PdfToolParams {
+                    path: pdf.to_string_lossy().into_owned(),
+                    operation: PdfOperation::ExtractImages,
+                },
+                meta,
+            )
+            .await
+    }
+
+    /// A read grant on `folder`, as folder admission would hold it.
+    fn read_grant(folder: &std::path::Path) -> biorouter_sandbox::RootGrant {
+        biorouter_sandbox::RootGrant::new(
+            Arc::new(biorouter_sandbox::BoundedFs::open(folder).unwrap()),
+            biorouter_sandbox::AccessMode::Read,
+        )
+    }
+
+    /// The in-app server, with its cache at `cache`.
+    fn brokered_with_cache(cache: &std::path::Path) -> WebDocumentsServer {
+        let mut server = WebDocumentsServer::new_app_brokered();
+        server.cache_dir = cache.to_path_buf();
+        server
+    }
+
+    /// D10, as on main: the in-app server's image extraction reads the PDF
+    /// the call names and needs no folder grant. Read metadata a call carries,
+    /// another tool's admission or a revoked one, changes nothing, and the
+    /// images are saved into the cache's image folder each time.
+    #[tokio::test]
+    async fn image_extraction_needs_no_folder_grant_as_main_does() {
+        use biorouter_sandbox::DispatchAuthority;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let pdf = directory.join("figures.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = directory.join("cache");
+        let images = cache.join("pdf_images");
+        let server = brokered_with_cache(&cache);
+        let saved = |result: Result<CallToolResult, ErrorData>, call: &str| {
+            let result = result.unwrap_or_else(|error| panic!("{call}: {}", error.message));
+            assert!(
+                text_of(&result).contains("Saved image to:"),
+                "{call}: {}",
+                text_of(&result)
+            );
+            assert_eq!(fs::read_dir(&images).unwrap().count(), 1, "{call}");
+            fs::remove_dir_all(&images).unwrap();
+        };
+
+        saved(
+            extract_images_with(&server, &pdf, Meta::new()).await,
+            "no folder grant",
+        );
+
+        let grant = read_grant(&directory);
+        let other_tool = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Docx.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+        saved(
+            extract_images_with(&server, &pdf, read_metadata("request", other_tool.token())).await,
+            "another tool's admission",
+        );
+        drop(other_tool);
+
+        let revoked = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+        grant.revoke();
+        saved(
+            extract_images_with(&server, &pdf, read_metadata("request", revoked.token())).await,
+            "a revoked admission",
+        );
+    }
+
+    /// D11, as on main: image extraction saves into the server's cache folder
+    /// whichever folder that is, the shared temporary fallback included. The
+    /// call carries a live admission, so only the cache decides.
+    #[tokio::test]
+    async fn image_extraction_saves_into_a_fallback_cache_as_main_does() {
+        use biorouter_sandbox::DispatchAuthority;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let pdf = directory.join("figures.pdf");
+        pdf_tool::pdf_with_an_image_named(b"Im0", &pdf);
+        let cache = directory.join("cache");
+        let server = brokered_with_cache(&cache);
+        let grant = read_grant(&directory);
+        let authority = DispatchAuthority::register_exact_read(
+            "chat",
+            "request",
+            DocumentTool::Pdf.prefixed_name(),
+            &grant,
+            &pdf,
+        )
+        .unwrap();
+
+        let result =
+            extract_images_with(&server, &pdf, read_metadata("request", authority.token()))
+                .await
+                .unwrap_or_else(|error| panic!("{}", error.message));
+        assert!(
+            text_of(&result).contains("Saved image to:"),
+            "{}",
+            text_of(&result)
+        );
+        assert_eq!(fs::read_dir(cache.join("pdf_images")).unwrap().count(), 1);
+    }
+
+    /// This release brokers reads only. A read admission's token never
+    /// authorizes a write: the bound handle refuses to write, the token names
+    /// no writable path, and an XLSX write sent with it goes to the path the
+    /// call names, exactly as on main, never through the token's retained
+    /// handle. Closing that raw write path needs a held write route.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_read_admission_never_authorizes_a_write() {
+        use biorouter_sandbox::bounded_fs::{authorized_exact_read, authorized_path};
+        use biorouter_sandbox::{AccessMode, BoundedFs, DispatchAuthority, RootGrant};
+        use rmcp::{model::ServerResult, ServiceExt};
+
+        fn workbook(path: &std::path::Path, value: &str) -> Vec<u8> {
+            let mut workbook = umya_spreadsheet::new_file();
+            workbook
+                .get_sheet_by_name_mut("Sheet1")
+                .unwrap()
+                .get_cell_mut("A1")
+                .set_value(value);
+            umya_spreadsheet::writer::xlsx::write(&workbook, path).unwrap();
+            fs::read(path).unwrap()
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().canonicalize().unwrap();
+        let folder = directory.join("folder");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("report.xlsx");
+        let original = workbook(&path, "Original");
+        let scope = DocumentTool::Xlsx.prefixed_name();
+        let grant = RootGrant::new(
+            Arc::new(BoundedFs::open(&directory).unwrap()),
+            AccessMode::Read,
+        );
+        let authority =
+            DispatchAuthority::register_exact_read("chat", "request", scope, &grant, &path)
+                .unwrap();
+        let token = authority.token();
+
+        let read = authorized_exact_read(token, "chat", "request", scope).unwrap();
+        assert!(read.atomic_write(b"replaced").is_err());
+        assert!(authorized_path(token, "chat", "request", &path, AccessMode::Write).is_err());
+        assert!(authorized_path(token, "chat", "request", &path, AccessMode::Read).is_err());
+
+        // Move the approved file's folder aside and put another workbook where it was.
+        let retained = directory.join("retained");
+        fs::rename(&folder, &retained).unwrap();
+        fs::create_dir(&folder).unwrap();
+        let replacement = workbook(&path, "Replacement");
+
+        let (server_read, client_write) = tokio::io::duplex(65536);
+        let (client_read, server_write) = tokio::io::duplex(65536);
+        (crate::BUILTIN_EXTENSIONS["webdocuments"].spawn_server)(server_read, server_write, None);
+        let client = ().serve((client_read, client_write)).await.unwrap();
+        let meta = read_metadata("request", token);
+
+        let cell = client
+            .send_request(document_read_request(
+                "xlsx_tool",
+                serde_json::json!({"path": path, "operation": "get_cell", "row": 1, "col": 1}),
+                Some(meta.clone()),
+            ))
+            .await
+            .unwrap();
+        let ServerResult::CallToolResult(cell) = cell else {
+            panic!("expected an XLSX tool result");
+        };
+        assert!(text_of(&cell).contains("Original"), "{}", text_of(&cell));
+
+        let write = client
+            .send_request(document_read_request(
+                "xlsx_tool",
+                serde_json::json!({
+                    "path": path, "operation": "update_cell", "worksheet": "Sheet1",
+                    "row": 1, "col": 1, "value": "Changed",
+                }),
+                Some(meta),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(write, ServerResult::CallToolResult(_)));
+        assert_eq!(fs::read(retained.join("report.xlsx")).unwrap(), original);
+        assert_ne!(
+            fs::read(&path).unwrap(),
+            replacement,
+            "the write went to the path it named, as before"
+        );
+        client.cancel().await.unwrap();
     }
 
     /// D5, equal to main: the in-app server's workbook reads need no folder

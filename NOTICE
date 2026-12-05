@@ -207,8 +207,10 @@ Some of the skills compiled into biorouter and biorouterd
 (crates/biorouter/src/agents/builtin_skills/) follow outside work. Each is
 named here with its source and licence. Every built-in skill states its
 origin and credit line in its front matter (metadata.origin, metadata.credit,
-metadata.curated_by), in the words the BAAM page uses; the others are
-in-house, "Made by the Baranzini Lab (Wanjun Gu, UCSF).".
+metadata.curated_by), in the words the BAAM page uses; the office skills
+and knowledge-ingest-okf below are adapted, develop-biorouter-skill is
+ideas-derived, and the others are in-house, "Made by the Baranzini Lab
+(Wanjun Gu, UCSF).".
 
 
 Supporting files checklist, in develop-biorouter-skill
@@ -224,9 +226,10 @@ skill-creator, in develop-biorouter-skill
 -----------------------------------------
   Used for:  the evaluation loop and the description optimization in the
              built-in develop-biorouter-skill skill
-             (crates/biorouter/src/agents/builtin_skills/develop-biorouter-skill/SKILL.md),
-             which follow the skill-creator skill's method, rewritten for
-             Biorouter's runs, subagents, side panel and skill catalog
+             (crates/biorouter/src/agents/builtin_skills/develop-biorouter-skill/SKILL.md
+             and its references/optimizing-the-description.md), which follow
+             the skill-creator skill's method, rewritten for Biorouter's runs,
+             subagents, side panel and skill catalog
   Licence:   Apache License 2.0 (Biorouter's LICENSE carries the same text)
   Copyright: published by Anthropic; the upstream licence names no copyright
              holder and the source ships no NOTICE file
@@ -248,6 +251,197 @@ skill-creator, in develop-biorouter-skill
   ordinary phrases. No text is kept, so the skill's front matter states it as
   ideas-derived: "Made by the Baranzini Lab (Wanjun Gu, UCSF), with ideas from
   skill-creator (Anthropic)."
+
+
+ara-compiler, in knowledge-ingest-okf
+-------------------------------------
+  Used for:  the evidence guidance in the built-in knowledge-ingest-okf skill
+             (crates/biorouter/src/agents/builtin_skills/knowledge-ingest-okf/SKILL.md):
+             keeping what a source says apart from interpretation, labelling
+             derived figures and keeping conflicting accounts visible,
+             rewritten for Biorouter's Knowledge tools
+  Licence:   MIT
+  Copyright: Copyright (c) 2025 Claude AI Research Skills Contributors
+  Upstream:  https://github.com/Orchestra-Research/AI-Research-SKILLs, path
+             22-agent-native-research-artifact/compiler/SKILL.md
+  Version:   pinned at commit 773a52944ba4747a18bd4ae9ade53fff041adcbc
+  Licence text:
+    upstream             LICENSE at that commit; not redistributed, because
+                         no upstream text is kept
+
+  Measured on 2026-12-03 against the upstream at that commit, with front
+  matter and HTML comments removed, text lowercased and whitespace
+  collapsed: none of the 1,911 distinct six-word runs in SKILL.md occur
+  upstream, and the longest shared run is four ordinary words.
+
+
+notion-knowledge-capture, in knowledge-ingest-okf
+-------------------------------------------------
+  Used for:  the capture and meeting guidance in the built-in
+             knowledge-ingest-okf skill
+             (crates/biorouter/src/agents/builtin_skills/knowledge-ingest-okf/SKILL.md):
+             a scoped excerpt before filing, decisions kept apart from
+             proposals, owners only when assigned, rewritten for local
+             Knowledge bases
+  Licence:   MIT
+  Copyright: Copyright 2025 Notion Labs, Inc.
+  Upstream:  https://github.com/openai/skills, path
+             skills/.curated/notion-knowledge-capture
+  Version:   pinned at commit 49f948faa9258a0c61caceaf225e179651397431
+  Licence text:
+    upstream             skills/.curated/notion-knowledge-capture/LICENSE.txt
+                         at that commit; not redistributed, because no
+                         upstream text is kept
+
+  The licence is MIT, as the upstream LICENSE.txt at the pinned commit
+  states; an earlier work order named Apache 2.0, which was wrong.
+  Measured on 2026-12-03 against all 17 text files of that folder at that
+  commit (SKILL.md, agents, evaluations, examples and reference), the same
+  way: none of the 1,911 distinct six-word runs in SKILL.md occur upstream.
+
+
+open-knowledge-vault and learning-vault, in knowledge-ingest-okf
+----------------------------------------------------------------
+  Used for:  the checkpoint and study conventions in the built-in
+             knowledge-ingest-okf skill
+             (crates/biorouter/src/agents/builtin_skills/knowledge-ingest-okf/SKILL.md):
+             capturing an ongoing source one range at a time, resuming from
+             the last recorded range, and learning notes in the learner's own
+             words, rewritten for OKF pages
+  Licence:   MIT
+  Copyright: Copyright (c) 2025-2026 Gleb Kalinin
+  Upstream:  https://github.com/glebis/claude-skills, paths
+             open-knowledge-vault/ and learning-vault/
+  Version:   pinned at commit 6ad40256007c8085389440616fb3bfdc63cdbe61
+  Licence text:
+    upstream             LICENSE at that commit; not redistributed, because
+                         no upstream text is kept
+
+  Measured on 2026-12-03 against every text file of both folders at that
+  commit, the same way: none of the 1,911 distinct six-word runs in
+  SKILL.md occur upstream.
+
+
+Office skills, in office-word, office-excel, office-powerpoint and office-pdf
+-----------------------------------------------------------------------------
+  Used for:  rules for reading untrusted Office files, editing OOXML,
+             tracked changes and comments, recalculation and formula
+             portability, templates and deck checks, and PDF forms, in the
+             built-in skills
+             crates/biorouter/src/agents/builtin_skills/office-word/SKILL.md,
+             office-excel/SKILL.md, office-powerpoint/SKILL.md and
+             office-pdf/SKILL.md, rewritten in Biorouter's words
+  Licence:   Apache License 2.0 (Biorouter's LICENSE carries the same text)
+  Copyright: Copyright Anthropic, PBC; the upstream licence appendix line is
+             left unfilled and the source ships no NOTICE file
+  Upstream:  https://github.com/anthropics/skills, paths skills/docx,
+             skills/xlsx, skills/pptx and skills/pdf (SKILL.md, and for pdf
+             also FORMS.md and REFERENCE.md)
+  Version:   pinned at commit e4bb5d960d87126ff3b3a8af1a104b7db67560ba; the
+             Office skills are Apache-2.0 only from commit 2c5958ecac on, and
+             nothing was taken from an earlier commit
+  Credits:   Anthropic, PBC and the anthropics/skills contributors Peter Lai,
+             Mahesh Murag, Kenshiro Nakagawa (docx), Keith Lazuka and ant-andi
+  Changes:   rewritten for Biorouter's tools, folder access and privacy
+             tiers; the financial-model conventions recast as general rules;
+             the pptx palette table replaced by contrast rules; the scripts,
+             the npm and Node routes, the accept script, the LibreOffice shim
+             and the schema files are not used
+  Licence text:
+    in this repository   LICENSE
+
+
+Office generation skills, in office-word, office-powerpoint and office-pdf
+---------------------------------------------------------------------------
+  Used for:  the Pandoc route to Word (with safeguards added), the
+             python-pptx rules and claim titles for research slides, and the
+             ReportLab markup and form checks
+  Licence:   Apache License 2.0 (Biorouter's LICENSE carries the same text)
+  Copyright: Copyright 2026 AIPOCH; the source ships no NOTICE file
+  Upstream:  https://github.com/aipoch/open-science, paths
+             resources/skills/docx-generation, resources/skills/pptx-generation
+             and resources/skills/pdf-generation (SKILL.md)
+  Version:   pinned at commit d50562b5b9611b5a324f653d7e4063cb3ab102f2
+  Credits:   AIPOCH and the contributors Ewen (ewen-poch) and Roxi (roxi3906)
+             for docx-generation, and cyj1116 for pptx-generation and
+             pdf-generation (GitHub commit history at the pin); aipoch credits
+             its pptx design guidance to the anthropics/skills pptx skill
+  Changes:   rewritten for Biorouter; the host plumbing, the kernel helpers,
+             the publishing steps and the bundled reference document are not
+             used; local and remote images, raw OOXML, Lua readers, template
+             links and front matter properties are refused or removed
+  Licence text:
+    in this repository   LICENSE
+
+
+Ideas only, in office-word, office-excel, office-powerpoint and office-pdf
+---------------------------------------------------------------------------
+  Used for:  ideas, restated in new words, no text or code: reading every
+             part of a Word or PowerPoint file, slide order and hidden slides,
+             the formulas that reach outside a workbook, type rules,
+             durations and phonetic text, and reading long or scanned PDFs
+  Licence:   MIT (the parts outside ee/)
+  Copyright: Copyright (c) 2026 Different AI; 2026-present Different AI, Inc.
+  Upstream:  https://github.com/different-ai/openwork, paths
+             packages/workbook/src/office-text.ts, office-outline.ts and
+             xlsx-workbook.ts, apps/server/src/opencode-plugins/
+             openwork-pdf-attachments.ts and apps/server/src/pdf-attachments/
+  Version:   pinned at commit de0f88b56ee7f26d0093c80c08d0a9934bb06efe
+  Credits:   Different AI, Inc. and the contributors Jalil (reachjalil),
+             Suvrakamal Das (JaynouOliver), Pooja Gosika (poojagosika) and ben
+
+
+OUTSIDE WORK IN THE TOOL-OUTPUT GUARDRAIL
+=========================================
+
+Two tables in the guardrail that frames connector results as untrusted data
+(crates/biorouter/src/guardrails/) are adapted from outside work. Biorouter's
+code is its own Rust; the tables follow the upstream lists.
+
+
+OpenClaw external-content markers
+---------------------------------
+  Used for:  the look-alike character folds that detect a spoofed
+             </tool-output> close in a connector field
+             (crates/biorouter/src/guardrails/connector_fold.rs, from
+             MARKER_CHAR_FOLDS), and the chat-template special-token
+             families neutralised for a local model
+             (crates/biorouter/src/guardrails/special_tokens.rs, from
+             LLM_SPECIAL_TOKEN_LITERALS and the reserved special token
+             family)
+  Licence:   MIT
+  Copyright: Copyright (c) 2026 OpenClaw Foundation
+  Upstream:  https://github.com/openclaw/openclaw, file
+             src/security/external-content.ts
+  Version:   pinned at commit 6ea542fd97e2876aa4c871ccc494ed5419a03c5c
+
+  Biorouter adds folds the upstream table does not carry (look-alikes of "/"
+  and "-", the Unicode tag characters, Cyrillic, Greek and Armenian
+  look-alikes of the token's letters, combining marks and a
+  compatibility-decomposition fallback) and special-token families it does
+  not list. No upstream code is run or shipped; the upstream licence follows.
+
+  MIT License
+
+  Copyright (c) 2026 OpenClaw Foundation
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
 
 
 OTHER DEPENDENCIES

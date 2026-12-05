@@ -1676,4 +1676,20 @@ mod tests {
             "secret config keys the output redactor would not recognise: {missing:?}"
         );
     }
+
+    /// SCOPE 3.8 (D24): what `origin/main` shows stays shown. An OAuth field in a lower-case
+    /// JSON record and an OAuth parameter in a URL are outside the floor's shapes (private
+    /// keys, AWS keys, the provider key store, distinctive provider tokens, secret-named pairs
+    /// and URL passwords), so they pass untouched.
+    #[test]
+    fn oauth_shaped_values_main_shows_pass_untouched() {
+        for text in [
+            r#"{"access_token":"synthetic-fixture-583","token_type":"Bearer","expires_in":60}"#,
+            r#"{"refresh_token":"synthetic-fixture-583","id_token":"synthetic-fixture-584"}"#,
+            "https://example.org/callback?access_token=synthetic-fixture-583&state=demo",
+            "client_id=demo&client_secret=synthetic-fixture-583&grant_type=refresh_token",
+        ] {
+            assert_eq!(redact_text(text), None, "{text}");
+        }
+    }
 }

@@ -170,12 +170,27 @@ enum Hole<'p> {
     Unknown,
 }
 
-/// Every reading of `word`. `assignment` enables the tilde expansion bash
-/// performs after `=` and `:` in `NAME=value`.
+/// Which characters of an expanded word may still glob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Globbing {
+    /// Where the word is used: an unquoted character, and every character of an unquoted
+    /// expansion, may glob.
+    AtUse,
+    /// As a variable stores the value after `NAME=`. No shell (bash, zsh, dash) globs a
+    /// scalar assignment, so the value is text and its use decides; only a character that
+    /// already stands for a glob's matches (a `for` variable's or a script argument's, which
+    /// the guard keeps as the pattern) keeps doing so when copied. An array assignment
+    /// (`A=(…)`) does glob its elements, and is not read as one here.
+    Stored,
+}
+
+/// Every reading of `word`, with the characters that may still glob chosen by `globbing`.
+/// `assignment` enables the tilde expansion bash performs after `=` and `:` in `NAME=value`.
 pub(crate) fn expand_word(
     word: &Word,
     ctx: &ExpandCtx<'_>,
     assignment: bool,
+    globbing: Globbing,
 ) -> Result<Vec<Template>, ExpansionLimit> {
     let mut holes: Vec<Hole<'_>> = Vec::new();
     let mut seq: Vec<Elem> = Vec::new();
@@ -218,7 +233,7 @@ pub(crate) fn expand_word(
     let mut out = Vec::new();
     for alt in grouped {
         let alt = expand_tildes(alt, ctx, assignment);
-        for template in fill_holes(&alt, &holes, ctx)? {
+        for template in fill_holes(&alt, &holes, ctx, globbing)? {
             push_distinct(&mut out, template)?;
         }
     }
@@ -489,18 +504,20 @@ fn fill_holes(
     seq: &[Elem],
     holes: &[Hole<'_>],
     ctx: &ExpandCtx<'_>,
+    globbing: Globbing,
 ) -> Result<Vec<Template>, ExpansionLimit> {
+    let at_use = globbing == Globbing::AtUse;
     let mut results: Vec<Template> = vec![Vec::new()];
     for elem in seq {
         match elem {
             Elem::Ch(c, quoted) => {
                 for r in &mut results {
-                    r.push(Atom::Ch(*c, !*quoted));
+                    r.push(Atom::Ch(*c, at_use && !*quoted));
                 }
             }
             Elem::Hole(index) => {
                 let values = match holes.get(*index) {
-                    Some(hole) => hole_values(hole, ctx)?,
+                    Some(hole) => hole_values(hole, ctx, globbing)?,
                     None => vec![vec![Atom::Unknown]],
                 };
                 let mut next = Vec::new();
@@ -518,14 +535,25 @@ fn fill_holes(
     Ok(results)
 }
 
-fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Result<Vec<Template>, ExpansionLimit> {
+fn hole_values(
+    hole: &Hole<'_>,
+    ctx: &ExpandCtx<'_>,
+    globbing: Globbing,
+) -> Result<Vec<Template>, ExpansionLimit> {
     let Hole::Param { name, op, quoted } = hole else {
         return Ok(vec![vec![Atom::Unknown]]);
     };
-    let glob_active = !*quoted;
+    let glob_active = globbing == Globbing::AtUse && !*quoted;
     let as_template =
         |value: &str| -> Template { value.chars().map(|c| Atom::Ch(c, glob_active)).collect() };
 
+    // Whether a character of a stored value may glob is decided where the value is used, as
+    // the shell decides it. An assignment stores text ([`Globbing::Stored`]), so an unquoted
+    // use globs it however the assignment quoted it (`A="$HOME/.x/tok*"; cat $A`,
+    // `A=$HOME/.x/tok*; cat $A`) and a quoted use reads it as one name (`F=tok*; cat "$F"`).
+    // A value that already stands for a glob's matches (a `for` variable, a script argument,
+    // and a copy of either) stays a pattern even in quotes, since the shell expanded it
+    // before the value was stored.
     let mut values: Vec<Template> = ctx
         .vars
         .get(*name)
@@ -535,7 +563,7 @@ fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Result<Vec<Template>, Ex
                 .map(|t| {
                     t.iter()
                         .map(|a| match a {
-                            Atom::Ch(c, g) => Atom::Ch(*c, *g && glob_active),
+                            Atom::Ch(c, g) => Atom::Ch(*c, *g || glob_active),
                             Atom::Unknown => Atom::Unknown,
                         })
                         .collect()
@@ -568,10 +596,10 @@ fn hole_values(hole: &Hole<'_>, ctx: &ExpandCtx<'_>) -> Result<Vec<Template>, Ex
     match op {
         ParamOp::Plain => {}
         ParamOp::OrDefault(word) => {
-            values.extend(expand_word(word, ctx, false)?);
+            values.extend(expand_word(word, ctx, false, globbing)?);
         }
         ParamOp::IfSet(word) => {
-            values = expand_word(word, ctx, false)?;
+            values = expand_word(word, ctx, false, globbing)?;
             values.push(Vec::new());
         }
         ParamOp::Opaque => values = vec![vec![Atom::Unknown]],
@@ -631,7 +659,7 @@ mod tests {
             vars: &vars,
             pwd: &[],
         };
-        expand_word(w, &ctx, false)
+        expand_word(w, &ctx, false, Globbing::AtUse)
             .unwrap()
             .iter()
             .map(|t| render(t))
@@ -700,7 +728,7 @@ mod tests {
             vars: &vars,
             pwd: &[],
         };
-        let t = &expand_word(w, &ctx, false).unwrap()[0];
+        let t = &expand_word(w, &ctx, false, Globbing::AtUse).unwrap()[0];
         assert_eq!(t[0], Atom::Ch('*', false));
         assert_eq!(t[2], Atom::Ch('*', true));
     }
