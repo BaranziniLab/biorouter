@@ -287,6 +287,22 @@ jobs:
           ./scripts/check-docker-build.sh
           ./scripts/check-docker-build.sh --self-test
 
+      # The harness decoupling census (Brief G): the four harness crates' src
+      # name no skill, extension, connector or vendor. The names come from
+      # catalog data (landing/catalog/), never from a list in the script, and
+      # the hits that exist today sit in scripts/harness-decoupling-baseline.json,
+      # which may only shrink: a new hit fails, and so does a stale entry. Its
+      # node test plants an invented id and proves the check fails on it. This
+      # job always runs, so a catalog change on a website only pull request is
+      # checked against the crates too.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Harness names no catalog item outside the baseline
+        run: |
+          node --test scripts/check-harness-decoupling.test.mjs
+          node scripts/check-harness-decoupling.mjs
+
   # ── 2. Cross COMPILE gate — the BR-70 core. Docker, the SAME images/flags as
   #      scripts/release.sh (both source scripts/cross-env.sh). ubuntu-latest is
   #      just the docker HOST; the TARGET triple is what is being proven.
