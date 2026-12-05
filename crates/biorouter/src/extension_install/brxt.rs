@@ -165,8 +165,10 @@ impl BrxtFile {
         &self.sha256
     }
 
-    /// Check the bytes that were hashed as a bundle ([`BrxtBundle::open`]'s
-    /// checks), without reading the file again.
+    /// Check the bytes that were hashed as a bundle, without reading the file
+    /// again. These are the checks [`BrxtBundle::open`] runs on a path: both
+    /// hand their archive to `BrxtBundle::from_archive`, the one place a
+    /// bundle's checks run.
     pub fn open(self) -> Result<BrxtBundle> {
         let Some(bytes) = self.bytes else {
             bail!("The bundle is larger than {} bytes", self.bound);
@@ -221,17 +223,20 @@ impl BrxtBundle {
         BundleLock::of(&self.archive)
     }
 
-    /// Open and validate `path`, returning a friendly message if it is not a
-    /// bundle. The four structural checks and the required-field list mirror the
-    /// desktop validator exactly — a bundle the GUI accepts and the CLI refuses
-    /// (or the reverse) is a bug report nobody can reproduce.
+    /// Read `path` once and validate it, returning a friendly message if it is
+    /// not a bundle. The checks are `from_archive`'s, the same ones an
+    /// install runs on the bytes it hashed ([`BrxtFile::open`]); this adds
+    /// none of its own. Their four structural checks and the required-field
+    /// list mirror the desktop validator exactly: a bundle the GUI accepts and
+    /// the CLI refuses (or the reverse) is a bug report nobody can reproduce.
     pub fn open(path: &Path) -> Result<Self> {
         if !path.exists() {
             bail!("File not found: {}", path.display());
         }
-        // The one read of the file. Every check below and the extraction use
-        // this map (`archive` module docs), and the entry rule has already
-        // refused the whole bundle if any name is not one plain path.
+        // The one read of the file. `from_archive`'s checks and the
+        // extraction use this map (`archive` module docs), and the entry rule
+        // has already refused the whole bundle if any name is not one plain
+        // path.
         Self::from_archive(CheckedArchive::read(path)?)
     }
 
@@ -295,10 +300,11 @@ impl BrxtBundle {
         &self.skills
     }
 
-    /// Extract every entry under `dest` from the map [`Self::open`] checked,
-    /// refusing any entry whose path would leave it, and refusing the install
-    /// when a file on disk is not the entry that was checked
-    /// ([`CheckedArchive::extract_to`]).
+    /// Extract every entry under `dest` from the map the bundle's checks ran
+    /// over (`from_archive`, reached through [`Self::open`] or
+    /// [`BrxtFile::open`]), refusing any entry whose path would leave it, and
+    /// refusing the install when a file on disk is not the entry that was
+    /// checked ([`CheckedArchive::extract_to`]).
     pub fn extract_to(&self, dest: &Path) -> Result<()> {
         self.archive.extract_to(dest)
     }
