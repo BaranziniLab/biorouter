@@ -6713,6 +6713,8 @@ mod op_p0_03_main_parity_tests {
             "B=; security \"find-generic-password -w\"$B",
             "IFS=:; B=; cat \"/tmp/notes:.env\"$B",
             "IFS=:; B=; cat /tmp/notes:.env$B",
+            // A `for` variable used in quotes is one word, whatever separator its list wrote.
+            "IFS=:; for f in /tmp/a:.env; do cat \"$f\"; done",
         ]
         .iter()
         .map(|command| command.to_string())
