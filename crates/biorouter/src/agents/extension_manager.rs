@@ -5319,6 +5319,54 @@ impl ExtensionManager {
         let Some(plan) = biorouter_mcp::file_access_plan(planner_name, &arguments, &cwd)? else {
             return Ok(None);
         };
+        Self::ensure_file_access_permitted(prefixed_name, tool_name, call, &plan, &cwd)?;
+        biorouter_mcp::preflight_file_access(&plan, &cwd)?;
+        let filesystem = filesystem.ok_or_else(|| {
+            crate::folder_access::authorization_required(
+                &cwd,
+                biorouter_sandbox::AccessMode::Write,
+                "The workspace was unavailable when this chat was bound. Select an available folder before retrying.",
+            )
+        })?;
+        let manager = crate::folder_access::FolderAccessManager::global();
+        manager.pin_workspace_handle(session_id, &cwd, filesystem);
+        let analysis_depth = if tool_name == "analyze" {
+            let params: biorouter_mcp::developer::analyze::types::AnalyzeParams =
+                serde_json::from_value(arguments)?;
+            Some(params.max_depth)
+        } else {
+            None
+        };
+        // H-1: in a subagent, a folder card is also shown where a person is
+        // watching, and a direct subagent may use its parent's session grants.
+        Ok(Some(
+            manager
+                .admit_in_tree(
+                    session_id,
+                    prefixed_name,
+                    &cwd,
+                    &plan,
+                    cancel,
+                    analysis_depth,
+                    &self.context.session_manager,
+                )
+                .await?,
+        ))
+    }
+
+    /// The refusals [`Self::admit_file_access`] makes before any folder card,
+    /// in this order: the never-allow preference, managed policy, an explicit
+    /// denial of the call, and a denial for a requested directory. Split out
+    /// only so that function stays under the `clippy::too_many_lines`
+    /// baseline; it is still called before the preflight and before any
+    /// folder is admitted.
+    fn ensure_file_access_permitted(
+        prefixed_name: &str,
+        tool_name: &str,
+        call: &CallToolRequestParams,
+        plan: &biorouter_mcp::FileAccessPlan,
+        cwd: &Path,
+    ) -> Result<()> {
         let permissions = crate::config::permission::PermissionManager::instance();
         for principal in [
             prefixed_name,
@@ -5359,45 +5407,14 @@ impl ExtensionManager {
                     .iter()
                     .map(|request| request.path.clone())
                     .collect::<Vec<_>>(),
-                &cwd,
+                cwd,
                 Config::global()
                     .get_param::<bool>("PERMISSION_SCOPED_GRANTS")
                     .unwrap_or(true),
             ),
             "This file operation was denied for a requested directory"
         );
-        biorouter_mcp::preflight_file_access(&plan, &cwd)?;
-        let filesystem = filesystem.ok_or_else(|| {
-            crate::folder_access::authorization_required(
-                &cwd,
-                biorouter_sandbox::AccessMode::Write,
-                "The workspace was unavailable when this chat was bound. Select an available folder before retrying.",
-            )
-        })?;
-        let manager = crate::folder_access::FolderAccessManager::global();
-        manager.pin_workspace_handle(session_id, &cwd, filesystem);
-        let analysis_depth = if tool_name == "analyze" {
-            let params: biorouter_mcp::developer::analyze::types::AnalyzeParams =
-                serde_json::from_value(arguments)?;
-            Some(params.max_depth)
-        } else {
-            None
-        };
-        // H-1: in a subagent, a folder card is also shown where a person is
-        // watching, and a direct subagent may use its parent's session grants.
-        Ok(Some(
-            manager
-                .admit_in_tree(
-                    session_id,
-                    prefixed_name,
-                    &cwd,
-                    &plan,
-                    cancel,
-                    analysis_depth,
-                    &self.context.session_manager,
-                )
-                .await?,
-        ))
+        Ok(())
     }
 
     /// Gate C's ratchet: a permitted dispatch into a PRIVATE extension classifies
