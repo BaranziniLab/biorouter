@@ -25,6 +25,9 @@ import {
   extensionRuleItems,
   fetchBounded,
   fetchExtensionRepos,
+  GITHUB_API_ORIGIN,
+  githubApiToken,
+  isGithubApiUrl,
   loadCatalogs,
   mirroredBytes,
   movedEntries,
@@ -1132,16 +1135,30 @@ test('PV16 reads the default branch of each active row, in the folder the extens
 
 /** Runs check-catalog.mjs with the fake fetch preloaded; returns { status, stdout, urls }. */
 function cliWithFakeFetch(mode, ...args) {
+  return cliWithFakeFetchEnv({}, mode, ...args);
+}
+
+/**
+ * cliWithFakeFetch with `env` laid over this process's environment (an
+ * undefined value removes the variable). Also returns `auth`: one
+ * "<url> authorization|none" line per request, as the fake fetch logs it.
+ */
+function cliWithFakeFetchEnv(env, mode, ...args) {
   const root = mkdtempSync(join(tmpdir(), 'check-catalog-pv16-'));
   try {
     const log = join(root, 'fetch.log');
+    const authLog = join(root, 'auth.log');
     writeFileSync(log, '');
+    writeFileSync(authLog, '');
+    const childEnv = { ...process.env, ...env, PV16_FAKE_FETCH_LOG: log, PV16_FAKE_FETCH_AUTH_LOG: authLog, PV16_FAKE_FETCH_MODE: mode };
+    for (const [name, value] of Object.entries(childEnv)) if (value === undefined) delete childEnv[name];
     const r = spawnSync(
       process.execPath,
       ['--import', pathToFileURL(join(PV16_DIR, 'fake-fetch.mjs')).href, join(SCRIPTS, 'check-catalog.mjs'), ...args],
-      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PV16_FAKE_FETCH_LOG: log, PV16_FAKE_FETCH_MODE: mode } }
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: childEnv }
     );
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr, urls: readFileSync(log, 'utf8').split('\n').filter(Boolean) };
+    const lines = (file) => readFileSync(file, 'utf8').split('\n').filter(Boolean);
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, urls: lines(log), auth: lines(authLog) };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1292,6 +1309,181 @@ test('the release check accepts an uncompiled private row only once the pin reco
   });
 });
 
+// GitHub's API allows 60 unauthenticated requests an hour per address, and a
+// hosted runner shares its address with other jobs, so --released-private
+// answered 403 at random in CI. It now reads the API with GITHUB_TOKEN (else
+// GH_TOKEN). The token is a credential: it goes to https://api.github.com and
+// nowhere else, never on a redirect hop, and never into a message. The value
+// below is invented.
+const FAKE_TOKEN = 'fake-token-for-check-catalog-tests-0123456789';
+
+/** A fetchImpl that records each request's URL and Authorization header, answering from `routes` (a 404 otherwise). */
+function recordingFetch(routes = {}) {
+  const seen = [];
+  const impl = async (url, init) => {
+    seen.push({ url: String(url), authorization: new Headers(init?.headers).get('authorization') });
+    const route = routes[String(url)];
+    return route ? route(init) : new Response(null, { status: 404 });
+  };
+  return { seen, impl };
+}
+
+test('the GitHub token comes from GITHUB_TOKEN, else GH_TOKEN, trimmed', () => {
+  assert.equal(githubApiToken({}), null);
+  assert.equal(githubApiToken({ GITHUB_TOKEN: '', GH_TOKEN: '  \n' }), null);
+  assert.equal(githubApiToken({ GITHUB_TOKEN: ` ${FAKE_TOKEN}\n` }), FAKE_TOKEN);
+  assert.equal(githubApiToken({ GH_TOKEN: FAKE_TOKEN }), FAKE_TOKEN);
+  assert.equal(githubApiToken({ GITHUB_TOKEN: 'first', GH_TOKEN: 'second' }), 'first');
+  assert.equal(githubApiToken({ GITHUB_TOKEN: ' ', GH_TOKEN: 'second' }), 'second');
+});
+
+test('a GitHub token is sent to https://api.github.com and to no other address', async () => {
+  assert.equal(GITHUB_API_ORIGIN, 'https://api.github.com');
+  const ok = () => new Response('{}', { status: 200 });
+  const sentTo = async (url, githubToken) => {
+    const site = recordingFetch({ [url]: ok });
+    const result = await fetchBounded(url, { fetchImpl: site.impl, githubToken });
+    assert.equal(result.status, 'ok', `${url}: ${result.message}`);
+    assert.equal(site.seen.length, 1);
+    return site.seen[0].authorization;
+  };
+  const api = 'https://api.github.com/repos/example/example/releases/tags/v0.0.1';
+  assert.equal(await sentTo(api, FAKE_TOKEN), `Bearer ${FAKE_TOKEN}`);
+  assert.equal(await sentTo(api, ` ${FAKE_TOKEN}\n`), `Bearer ${FAKE_TOKEN}`, 'the token is trimmed');
+  // The same origin however it is spelled.
+  assert.equal(await sentTo('https://API.GitHub.com/repos/a/b', FAKE_TOKEN), `Bearer ${FAKE_TOKEN}`);
+  assert.equal(await sentTo('https://api.github.com:443/repos/a/b', FAKE_TOKEN), `Bearer ${FAKE_TOKEN}`);
+  // No token, no header: the request is what it was before tokens.
+  for (const none of [null, undefined, '', '  \n']) assert.equal(await sentTo(api, none), null, JSON.stringify(none));
+  {
+    const site = recordingFetch({ [api]: ok });
+    await fetchBounded(api, { fetchImpl: site.impl });
+    assert.equal(site.seen[0].authorization, null, 'no githubToken option sends no header');
+  }
+  // Every other address, look-alikes included, gets no header.
+  for (const other of [
+    'https://raw.githubusercontent.com/example/example/HEAD/README.md',
+    'https://github.com/example/example/releases/download/v0.0.1/a.zip',
+    'https://uploads.github.com/repos/a/b',
+    'https://api.github.com.example.test/repos/a/b',
+    'https://example.test/https://api.github.com/repos/a/b',
+    'https://api.github.com@example.test/repos/a/b',
+    'https://user:secret@api.github.com/repos/a/b',
+    'https://api.github.com:8443/repos/a/b',
+  ]) {
+    assert.equal(isGithubApiUrl(other), false, other);
+    assert.equal(await sentTo(other, FAKE_TOKEN), null, other);
+  }
+  assert.equal(isGithubApiUrl(api), true);
+  assert.equal(isGithubApiUrl('http://api.github.com/repos/a/b'), false);
+  assert.equal(isGithubApiUrl('not an address'), false);
+});
+
+test('a GitHub token is never carried across a redirect, and never shows in a message', async () => {
+  const api = 'https://api.github.com/repos/a/b/releases/tags/v0.0.1';
+  const moved = (location, status = 302) => () => new Response(null, { status, headers: { location } });
+  const ok = () => new Response('there', { status: 200 });
+  // To another host.
+  const away = recordingFetch({ [api]: moved('https://example.test/b'), 'https://example.test/b': ok });
+  assert.deepEqual(await fetchBounded(api, { fetchImpl: away.impl, githubToken: FAKE_TOKEN }), { status: 'ok', text: 'there' });
+  assert.deepEqual(away.seen, [
+    { url: api, authorization: `Bearer ${FAKE_TOKEN}` },
+    { url: 'https://example.test/b', authorization: null },
+  ]);
+  // Back to the API itself: a redirect hop never carries it either.
+  const home = recordingFetch({ [api]: moved('/repositories/1/releases/tags/v0.0.1', 301), 'https://api.github.com/repositories/1/releases/tags/v0.0.1': ok });
+  assert.equal((await fetchBounded(api, { fetchImpl: home.impl, githubToken: FAKE_TOKEN })).status, 'ok');
+  assert.deepEqual(home.seen.map((r) => r.authorization), [`Bearer ${FAKE_TOKEN}`, null]);
+  // A redirect from another host to the API does not gain it.
+  const start = 'https://example.test/a';
+  const toApi = recordingFetch({ [start]: moved(api), [api]: ok });
+  assert.equal((await fetchBounded(start, { fetchImpl: toApi.impl, githubToken: FAKE_TOKEN })).status, 'ok');
+  assert.deepEqual(toApi.seen.map((r) => r.authorization), [null, null]);
+  // An error that quotes the request (here, a thrown one) is scrubbed.
+  const quoting = async (url, init) => {
+    throw new Error(`refused ${new Headers(init?.headers).get('authorization')}`);
+  };
+  const thrown = await fetchBounded(api, { fetchImpl: quoting, githubToken: FAKE_TOKEN });
+  assert.equal(thrown.status, 'error');
+  assert.ok(!thrown.message.includes(FAKE_TOKEN), thrown.message);
+  assert.match(thrown.message, /refused Bearer <token>/);
+  // A 403 is still a failure, authenticated or not.
+  for (const githubToken of [FAKE_TOKEN, null]) {
+    const denied = recordingFetch({ [api]: () => new Response('{"message":"API rate limit exceeded"}', { status: 403 }) });
+    const result = await fetchBounded(api, { fetchImpl: denied.impl, githubToken });
+    assert.equal(result.status, 'error');
+    assert.match(result.message, /answered HTTP 403/);
+  }
+});
+
+test('the release check sends the token with its two API reads only, and a 403 still fails it', async (t) => {
+  const tag = 'v12.34.56';
+  const commit = 'd'.repeat(40);
+  const api = 'https://api.github.com/repos/BaranziniLab/biorouter';
+  const releaseUrl = `${api}/releases/tags/${tag}`;
+  const tagUrl = `${api}/git/ref/tags/${tag}`;
+  const sourceUrl = `https://raw.githubusercontent.com/BaranziniLab/biorouter/${commit}/crates/biorouter/src/privacy/registry_private.rs`;
+  const rows = [{ id: 'sample-id', manifest_name: 'sample-id', status: 'active', privacy: 'private' }];
+  const reply = (text) => () => new Response(text, { status: 200 });
+  const routes = {
+    [releaseUrl]: reply(JSON.stringify({ tag_name: tag, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z' })),
+    [tagUrl]: reply(JSON.stringify({ ref: `refs/tags/${tag}`, object: { type: 'commit', sha: commit } })),
+    [sourceUrl]: reply('pub const PRIVATE_EXTENSIONS: &[&str] = &["sample-id"];'),
+  };
+  await t.test('with a token, the API reads carry it and the raw read does not', async () => {
+    const site = recordingFetch(routes);
+    assert.deepEqual(await checkPrivateRelease(rows, { pin: { tag, commit }, fetchImpl: site.impl, githubToken: FAKE_TOKEN }), []);
+    assert.deepEqual(site.seen, [
+      { url: releaseUrl, authorization: `Bearer ${FAKE_TOKEN}` },
+      { url: tagUrl, authorization: `Bearer ${FAKE_TOKEN}` },
+      { url: sourceUrl, authorization: null },
+    ]);
+  });
+  await t.test('with no token, nothing carries one', async () => {
+    const site = recordingFetch(routes);
+    assert.deepEqual(await checkPrivateRelease(rows, { pin: { tag, commit }, fetchImpl: site.impl, githubToken: null }), []);
+    assert.deepEqual(site.seen.map((r) => r.authorization), [null, null, null]);
+  });
+  await t.test('a 403 fails the check, and the failure does not quote the token', async () => {
+    for (const githubToken of [FAKE_TOKEN, null]) {
+      const site = recordingFetch({ ...routes, [releaseUrl]: () => new Response('{"message":"API rate limit exceeded"}', { status: 403 }) });
+      const failures = await checkPrivateRelease(rows, { pin: { tag, commit }, fetchImpl: site.impl, githubToken });
+      assert.equal(failures.length, 1, JSON.stringify(failures));
+      assert.equal(failures[0].rule, 'released-private');
+      assert.match(failures[0].message, /could not verify v12\.34\.56 as a published stable release \(.* answered HTTP 403\)/);
+      assert.ok(!JSON.stringify(failures).includes(FAKE_TOKEN));
+      assert.deepEqual(site.seen.map((r) => r.url), [releaseUrl]);
+    }
+  });
+});
+
+const ACTIVE_PRIVATE_ROWS = CATALOGS.extensions.items.filter((r) => r.status === 'active' && r.privacy === 'private');
+
+test('--released-private reads the GitHub API with GITHUB_TOKEN or GH_TOKEN, and only the API', { skip: !!process.env.LANDING_ROOT || ACTIVE_PRIVATE_ROWS.length === 0 }, () => {
+  const apiLine = (run) => {
+    assert.ok(run.auth.length >= 1, run.stdout + run.stderr);
+    assert.match(run.auth[0], /^https:\/\/api\.github\.com\/repos\/BaranziniLab\/biorouter\/releases\/tags\/\S+ (authorization|none)$/);
+    return run.auth[0].split(' ')[1];
+  };
+  const withToken = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN, GH_TOKEN: undefined }, 'missing', '--released-private');
+  assert.equal(withToken.status, 1, withToken.stdout + withToken.stderr);
+  assert.equal(apiLine(withToken), 'authorization');
+  const ghOnly = cliWithFakeFetchEnv({ GITHUB_TOKEN: undefined, GH_TOKEN: FAKE_TOKEN }, 'missing', '--released-private');
+  assert.equal(apiLine(ghOnly), 'authorization');
+  const none = cliWithFakeFetchEnv({ GITHUB_TOKEN: undefined, GH_TOKEN: undefined }, 'missing', '--released-private');
+  assert.equal(apiLine(none), 'none');
+  // The mirror on raw.githubusercontent.com never gets it.
+  const remote = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'mirror', '--remote');
+  assert.equal(remote.status, 0, remote.stdout + remote.stderr);
+  assert.equal(remote.auth.length, 2);
+  assert.ok(remote.auth.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), remote.auth.join('\n'));
+  // A 403 fails the run, and nothing it prints quotes the token.
+  const denied = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'forbidden', '--released-private');
+  assert.equal(denied.status, 1, denied.stdout + denied.stderr);
+  assert.match(denied.stdout, /FAIL \[released-private\] could not verify \S+ as a published stable release \(.* answered HTTP 403\)/);
+  for (const run of [withToken, ghOnly, denied]) assert.ok(!(run.stdout + run.stderr).includes(FAKE_TOKEN));
+});
+
 // ---- Released floors --------------------------------------------------------
 // The app refuses an install when a row's min_biorouter is above the version
 // that runs (validate_floor in crates/biorouter/src/marketplace.rs). So a floor
@@ -1409,6 +1601,60 @@ test('--remote and --released-private check each floor against the app releases;
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// The floor check reads GitHub's API too, so it carries the same token on the
+// same terms as the release check above: api.github.com only, the first request
+// only, never in a message.
+test('the released floor check sends the GitHub token with its API reads only', async (t) => {
+  const rows = [floorRow('example-floor', '3.4.0')];
+  const routes = {
+    [LATEST_RELEASE_URL]: () => new Response(stableRelease('v3.4.5')),
+    [releaseTagUrl('3.4.0')]: () => new Response(stableRelease('v3.4.0')),
+  };
+  await t.test('with a token both reads carry it, and with none neither does', async () => {
+    for (const [githubToken, header] of [[FAKE_TOKEN, `Bearer ${FAKE_TOKEN}`], [null, null]]) {
+      const site = recordingFetch(routes);
+      assert.deepEqual(await catalogCheck.checkReleasedFloors(rows, { fetchImpl: site.impl, githubToken }), []);
+      assert.deepEqual(site.seen, [
+        { url: LATEST_RELEASE_URL, authorization: header },
+        { url: releaseTagUrl('3.4.0'), authorization: header },
+      ]);
+    }
+  });
+  await t.test('a 403 refuses the floor, and the failure does not quote the token', async () => {
+    const site = recordingFetch({ ...routes, [LATEST_RELEASE_URL]: () => new Response('{"message":"API rate limit exceeded"}', { status: 403 }) });
+    const failures = await catalogCheck.checkReleasedFloors(rows, { fetchImpl: site.impl, githubToken: FAKE_TOKEN });
+    assert.deepEqual(failures.map((f) => [f.rule, f.subject]), [['released-floor', 'example-floor']]);
+    assert.match(failures[0].message, /latest published stable app release \(.* answered HTTP 403\)/);
+    assert.ok(!JSON.stringify(failures).includes(FAKE_TOKEN));
+  });
+  await t.test('--remote reads GITHUB_TOKEN and sends it to the release read, not to the mirror', { skip: !!process.env.LANDING_ROOT }, () => {
+    const root = mkdtempSync(join(tmpdir(), 'check-catalog-floor-token-'));
+    try {
+      const dir = join(root, 'catalog');
+      cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
+      const catalogs = loadCatalogs(dir);
+      catalogs.extensions.items.find((r) => r.status === 'active').min_biorouter = '1.2.3';
+      writeFileSync(join(dir, 'extensions.json'), `${JSON.stringify(catalogs.extensions, null, 2)}\n`);
+      const declarations = join(root, 'declarations.json');
+      writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials })));
+      const args = ['--catalog', dir, '--declarations', declarations, '--remote'];
+      const isApi = (line) => line.startsWith('https://api.github.com/');
+      for (const [env, mark] of [[{ GITHUB_TOKEN: FAKE_TOKEN, GH_TOKEN: undefined }, 'authorization'], [{ GITHUB_TOKEN: undefined, GH_TOKEN: undefined }, 'none']]) {
+        // The fake fetch answers only the mirror, so the floor is refused; the log still shows what each request carried.
+        const run = cliWithFakeFetchEnv(env, 'mirror', ...args);
+        assert.equal(run.status, 1, run.stdout + run.stderr);
+        assert.deepEqual(run.auth.filter(isApi), [`${LATEST_RELEASE_URL} ${mark}`]);
+        const others = run.auth.filter((line) => !isApi(line));
+        assert.equal(others.length, 2, run.auth.join('\n'));
+        assert.ok(others.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), others.join('\n'));
+        assert.ok(!(run.stdout + run.stderr).includes(FAKE_TOKEN));
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 // ---- The declarations channel ----------------------------------------------

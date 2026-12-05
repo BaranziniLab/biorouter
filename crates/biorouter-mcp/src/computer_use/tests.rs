@@ -62,8 +62,9 @@ impl Fixture {
         let engine = dir.path().join("engine");
         std::fs::create_dir_all(&engine).unwrap();
         let executable = engine.join("agent-desktop");
-        std::fs::write(&executable, ENGINE).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Written by a child process, so a fork elsewhere in this test binary cannot make its
+        // exec fail with ETXTBSY (see `write_executable`).
+        runner::tests::write_executable(&executable, ENGINE);
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(2000, 1000)
             .write_to(&mut png, image::ImageOutputFormat::Png)
