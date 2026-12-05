@@ -1220,12 +1220,12 @@
     {
       "file": "crates/biorouter/src/extension_rename.rs",
       "name": "gptr",
-      "count": 64
+      "count": 65
     },
     {
       "file": "crates/biorouter/src/extension_rename.rs",
       "name": "gptragent",
-      "count": 61
+      "count": 62
     },
     {
       "file": "crates/biorouter/src/extension_rename.rs",
@@ -1420,12 +1420,12 @@
     {
       "file": "crates/biorouter/src/privacy/extensions.rs",
       "name": "cdw",
-      "count": 2
+      "count": 10
     },
     {
       "file": "crates/biorouter/src/privacy/extensions.rs",
       "name": "cdwagent",
-      "count": 19
+      "count": 21
     },
     {
       "file": "crates/biorouter/src/privacy/extensions.rs",
@@ -1445,7 +1445,7 @@
     {
       "file": "crates/biorouter/src/privacy/extensions.rs",
       "name": "gptr",
-      "count": 11
+      "count": 20
     },
     {
       "file": "crates/biorouter/src/privacy/extensions.rs",
@@ -1465,12 +1465,12 @@
     {
       "file": "crates/biorouter/src/privacy/extensions.rs",
       "name": "ucsfomop",
-      "count": 2
+      "count": 4
     },
     {
       "file": "crates/biorouter/src/privacy/extensions.rs",
       "name": "ucsfomopagent",
-      "count": 10
+      "count": 11
     },
     {
       "file": "crates/biorouter/src/privacy/grant.rs",
@@ -1521,6 +1521,21 @@
       "file": "crates/biorouter/src/privacy/refusal.rs",
       "name": "ucsfomopagent",
       "count": 34
+    },
+    {
+      "file": "crates/biorouter/src/privacy/registry_live.rs",
+      "name": "cdw",
+      "count": 7
+    },
+    {
+      "file": "crates/biorouter/src/privacy/registry_live.rs",
+      "name": "gptr",
+      "count": 17
+    },
+    {
+      "file": "crates/biorouter/src/privacy/registry_live.rs",
+      "name": "gptragent",
+      "count": 7
     },
     {
       "file": "crates/biorouter/src/privacy/system_auth.rs",
