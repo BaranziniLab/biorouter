@@ -3,9 +3,7 @@
 // landing/catalog/app-holds.json names them. A held skill is left out of the
 // skills.json mirror, so every generator and check that reads the mirror (the
 // registry, the credits, the card and download checks) treats it as absent, and
-// the mirror comparison removes the same items from the upstream catalog before
-// it compares. Nothing else about the mirror changes: it is still catalog.json at
-// one commit, byte for byte, minus the held items and the source_commit line.
+// the mirror comparison removes the same items from the upstream base catalog.
 //
 // The skill keeps its published ZIP and its row upstream. Lifting a hold is
 // deleting its entry and running sync-skill-catalog.mjs again.
