@@ -10,7 +10,10 @@
 //! [`read_package`] is what the importer calls. It reads every name from the
 //! central directory first, decides the wrapper on the whole list, and then
 //! inflates only the files a plan can use. A repository's docs, registry and
-//! build output are never inflated, so they never count against the limit.
+//! build output are never inflated, so they never count against the limit. The
+//! one exception is the few documents a bundle keeps at its root
+//! ([`ROOT_DOCUMENTS`]), which are read last, from what the plan's files leave
+//! of the limit, and left out when they do not fit.
 
 use anyhow::{bail, Result};
 use std::collections::BTreeSet;
@@ -36,6 +39,16 @@ const MANIFEST_INPUTS: &[&str] = &[
 /// The shared package folders a bundle keeps beside its components, as
 /// `plan::keep_bundle_files` names them.
 const SHARED_ROOTS: &[&str] = &["assets", "references", "scripts"];
+
+/// The documents a bundle keeps at its root beside its components, by these
+/// exact names: its provenance and credits record, its README and its licence,
+/// so the credits its components share and its licence text travel with the
+/// install (`plan::keep_bundle_files`).
+pub(super) const ROOT_DOCUMENTS: &[&str] = &[
+    crate::agents::skill_catalog::CREDITS_RECORD_FILE,
+    "README.md",
+    "LICENSE",
+];
 
 /// The one sentence a person reads when a source is over `limit`, whichever
 /// limit it hit: the downloaded archive, or the skill files read from it.
@@ -235,16 +248,80 @@ pub(crate) fn read_package_limited(
             .collect();
     }
 
-    let keep = {
+    let reads = {
         let names: Vec<&str> = listed.iter().map(|file| file.name.as_str()).collect();
         plan_reads(&names)
     };
-    let wanted = listed
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(file, keep)| keep.then_some(file))
-        .collect();
-    Ok((inflate(&mut archive, wanted, limit)?, wrapper))
+    let mut wanted = Vec::new();
+    let mut documents = Vec::new();
+    for (file, read) in listed.into_iter().zip(reads) {
+        match read {
+            PlanRead::Plan => wanted.push(file),
+            PlanRead::Document => documents.push(file),
+            PlanRead::Skip => {}
+        }
+    }
+    // The plan's files first, within the whole limit exactly as before, so a
+    // document never takes budget a plan's file needs.
+    let indexes: Vec<usize> = wanted.iter().map(|file| file.index).collect();
+    let entries = inflate(&mut archive, wanted, limit)?;
+    let spent: u64 = entries.iter().map(|entry| entry.data.len() as u64).sum();
+    let mut read: Vec<(usize, Entry)> = indexes.into_iter().zip(entries).collect();
+    read.extend(inflate_documents(
+        &mut archive,
+        documents,
+        limit.saturating_sub(spent),
+    ));
+    // Archive order, the order the full reader gives.
+    read.sort_by_key(|(index, _)| *index);
+    Ok((read.into_iter().map(|(_, entry)| entry).collect(), wrapper))
+}
+
+/// Inflate a bundle's root `documents` in archive order from `budget`, what
+/// the plan's files left of the limit. One that does not fit, or cannot be
+/// read, is left out: a bundle keeps these documents when it can, so they never
+/// refuse an archive whose skills import.
+fn inflate_documents(
+    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
+    documents: Vec<Listed>,
+    mut budget: u64,
+) -> Vec<(usize, Entry)> {
+    let mut read = Vec::new();
+    for file in documents {
+        let Ok(mut reader) = archive.by_index(file.index) else {
+            continue;
+        };
+        let mut data = Vec::new();
+        let complete = reader
+            .by_ref()
+            .take(budget.saturating_add(1))
+            .read_to_end(&mut data)
+            .is_ok();
+        if !complete || data.len() as u64 > budget {
+            continue;
+        }
+        budget -= data.len() as u64;
+        read.push((
+            file.index,
+            Entry {
+                name: file.name,
+                data,
+            },
+        ));
+    }
+    read
+}
+
+/// What [`read_package`] does with one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlanRead {
+    /// A file a plan reads, inflated within the limit, which refuses the
+    /// archive when the files pass it.
+    Plan,
+    /// A document a bundle may keep at its root ([`ROOT_DOCUMENTS`]), read
+    /// after the plan's files from what they leave of the limit.
+    Document,
+    Skip,
 }
 
 /// Which of `names` (already unwrapped) a plan can read.
@@ -260,7 +337,11 @@ pub(crate) fn read_package_limited(
 /// ⚠ Keeping too much costs only budget. Keeping too little drops a file from
 /// an install without a word, so when `plan.rs` or `manifest.rs` learns to
 /// read another file, it goes here too.
-fn plan_reads(names: &[&str]) -> Vec<bool> {
+///
+/// Beside those, a [`ROOT_DOCUMENTS`] name at the root or at any skill's parent
+/// is a [`PlanRead::Document`]: a superset of the bundle roots
+/// `plan::keep_bundle_files` keeps them from.
+fn plan_reads(names: &[&str]) -> Vec<PlanRead> {
     let skill_dirs: BTreeSet<&str> = names
         .iter()
         .filter_map(|name| {
@@ -272,7 +353,7 @@ fn plan_reads(names: &[&str]) -> Vec<bool> {
         })
         .collect();
     if skill_dirs.contains("") {
-        return vec![true; names.len()];
+        return vec![PlanRead::Plan; names.len()];
     }
 
     let mut parents: BTreeSet<&str> = BTreeSet::from([""]);
@@ -298,10 +379,18 @@ fn plan_reads(names: &[&str]) -> Vec<bool> {
     names
         .iter()
         .map(|name| {
-            MANIFEST_INPUTS.contains(name)
+            let (parent, leaf) = name.rsplit_once('/').unwrap_or(("", name));
+            if MANIFEST_INPUTS.contains(name)
                 || prefixes
                     .iter()
                     .any(|prefix| name.starts_with(prefix.as_str()))
+            {
+                PlanRead::Plan
+            } else if parents.contains(parent) && ROOT_DOCUMENTS.contains(&leaf) {
+                PlanRead::Document
+            } else {
+                PlanRead::Skip
+            }
         })
         .collect()
 }

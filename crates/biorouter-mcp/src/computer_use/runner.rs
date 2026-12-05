@@ -734,7 +734,39 @@ mod platform {
 #[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+
+    /// Write an executable (mode 0700) that a test then runs, from a child process.
+    ///
+    /// Linux refuses to `exec` a file that any process holds open for writing (ETXTBSY, "Text
+    /// file busy"). Written by this process with `std::fs::write`, the file is open here for
+    /// the moment the write takes; a test on another thread that spawns a process in that
+    /// moment gives its child a copy of the descriptor, and the child keeps it until its own
+    /// exec. Running the file in that window failed the spawn on the Linux CI runner
+    /// (`malformed_oversized_and_wrong_contract_output_is_refused`). Written by a child `sh`,
+    /// the descriptor never exists in this process, so no fork here can carry it, and once
+    /// that child has exited nothing holds the file open for writing. macOS lets a file open
+    /// for writing be run, so the race never shows there. The fake CLIs of `biorouter`'s
+    /// `providers/codex.rs` are written the same way.
+    pub fn write_executable(path: &Path, contents: &str) {
+        use std::io::Write;
+        let mut writer = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"cat > "$1" && chmod 700 "$1""#, "sh"])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sh to write the executable");
+        writer
+            .stdin
+            .take()
+            .expect("sh's standard input")
+            .write_all(contents.as_bytes())
+            .expect("write the executable");
+        assert!(
+            writer.wait().expect("wait for sh").success(),
+            "sh could not write {}",
+            path.display()
+        );
+    }
 
     /// A stand-in engine: a shell script that records its argv, environment and standard input
     /// and prints what the test scripted.
@@ -743,8 +775,7 @@ pub(crate) mod tests {
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$AGENT_DESKTOP_HOME/argv\"\nenv > \"$AGENT_DESKTOP_HOME/env\"\n{body}\n"
         );
-        std::fs::write(&executable, script).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        write_executable(&executable, &script);
         let home = root.join("home");
         let temp = root.join("tmp");
         std::fs::create_dir_all(&home).unwrap();
