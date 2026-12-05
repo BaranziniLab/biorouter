@@ -31,7 +31,10 @@ impl From<ToolResult<rmcp::model::CallToolResult>> for ToolCallResult {
 }
 
 use super::agent::{tool_stream, ToolStream};
-use super::session_confirmation::{SessionApproval, SkillSearch, SESSION_APPROVAL_DISPATCH};
+use super::install_retry_approval::InstallRetryCall;
+use super::session_confirmation::{
+    SessionApproval, SessionApprovedTool, SkillSearch, SESSION_APPROVAL_DISPATCH,
+};
 use crate::agents::Agent;
 use crate::conversation::message::{
     ActionRequired, ActionRequiredData, Message, MessageContent, ToolRequest,
@@ -508,6 +511,34 @@ impl Agent {
                 } else {
                     SessionApproval::Ineligible
                 };
+                // A retry of one pinned install the person allowed for this chat.
+                // Only this ordinary card is skipped here, for this request alone:
+                // its admission rides this request's dispatch below, and the
+                // extension checks the whole binding and the archive's bytes, and
+                // asks again on any change.
+                let install_admission = match session_approval {
+                    SessionApproval::Ineligible
+                        if !requires_a_human
+                            && security_message.is_none()
+                            && matches!(delegation, crate::agents::approval_relay::Delegation::NotDelegated) =>
+                    {
+                        match InstallRetryCall::ordinary_prompt(&tool_call.name, &arguments, &request.id, inspection_results) {
+                            Some(call) => self.reuse_install_retry_approval(
+                                session,
+                                session_incarnation,
+                                &call,
+                                &request.id,
+                                cancellation_token.as_ref(),
+                            ).await,
+                            None => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let session_approval = match install_admission {
+                    Some(_) => SessionApproval::Reused,
+                    None => session_approval,
+                };
 
                 // No hook decision: notify hooks that a permission prompt is
                 // being shown, then fall through to the normal confirmation.
@@ -675,11 +706,20 @@ impl Agent {
                 }
 
                 if confirmation.permission == Permission::AllowOnce || confirmation.permission == Permission::AlwaysAllow {
+                    // An install admission is carried on this dispatch's own result
+                    // the moment it returns, and on nothing else: a refused dispatch
+                    // drops it, and the result ends it.
                     let dispatch = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session);
                     let (req_id, tool_result) = if matches!(session_approval, SessionApproval::Ineligible) {
                         dispatch.await
                     } else {
-                        SESSION_APPROVAL_DISPATCH.scope((), dispatch).await
+                        SESSION_APPROVAL_DISPATCH
+                            .scope(SessionApprovedTool::of(&tool_call.name), dispatch)
+                            .await
+                    };
+                    let tool_result = match install_admission {
+                        Some(admission) => admission.carry(tool_result),
+                        None => tool_result,
                     };
                     let mut futures = tool_futures.lock().await;
 
