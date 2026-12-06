@@ -1535,12 +1535,71 @@ pub fn session_notice_line(
     ))
 }
 
+/// How often a terminal session looks whether its own turn has ended before
+/// it applies skill updates. A turn in a terminal is short, so this is much
+/// shorter than the daemon's five minutes; each look reads one atomic.
+const SESSION_DEFER_STEP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What one terminal session's skill update run did.
+#[derive(Debug)]
+pub(crate) enum SessionSkillRun {
+    /// A run that could act finished within the daemon's cadence (a day, or an
+    /// hour after an offline one): nothing was fetched or read.
+    NotDue,
+    /// The session's turn did not end within the deferral limit; left for the
+    /// next run.
+    Deferred,
+    /// The run, as `update::check_now` answered.
+    Ran(anyhow::Result<biorouter::agents::skill_package::update::RunReport>),
+}
+
+/// The run a terminal session makes: only when the daemon's cadence says one
+/// is due ([`update::scheduled_run_due`]), and only once `busy` (the session's
+/// own turn) answers false, as the daemon defers for its turns. `load` fetches
+/// the declarations, and is not called unless the run goes ahead. The turn is
+/// looked at again after the fetch, because the person may have sent a message
+/// while it ran.
+pub(crate) async fn session_skill_run<L, F>(
+    env: &biorouter::agents::skill_package::update::UpdateEnv,
+    sessions: Option<&biorouter::session::SessionManager>,
+    busy: impl Fn() -> bool,
+    step: std::time::Duration,
+    limit: std::time::Duration,
+    load: L,
+) -> SessionSkillRun
+where
+    L: FnOnce() -> F,
+    F: std::future::Future<Output = biorouter::marketplace_declarations::DeclarationsLoad>,
+{
+    use biorouter::agents::skill_package::update::{self, RunMode};
+    let due_env = env.clone();
+    let due = tokio::task::spawn_blocking(move || update::scheduled_run_due(&due_env))
+        .await
+        .unwrap_or(false);
+    if !due {
+        return SessionSkillRun::NotDue;
+    }
+    if !update::wait_until_idle(&busy, step, limit).await {
+        return SessionSkillRun::Deferred;
+    }
+    let load = load().await;
+    if !update::wait_until_idle(&busy, step, limit).await {
+        return SessionSkillRun::Deferred;
+    }
+    SessionSkillRun::Ran(update::check_now(env, &load, RunMode::SCHEDULED, None, sessions).await)
+}
+
 /// What an interactive `biorouter session` does about skill updates: claim
-/// the notices the terminal has not shown and print one dim line, then start
-/// the same run the daemon makes, in this process and silently. Only when
-/// standard input and output are both terminals.
-pub fn start_session_skill_updates(sessions: std::sync::Arc<biorouter::session::SessionManager>) {
-    use biorouter::agents::skill_package::update::{self, NoticeSurface, RunMode, UpdateEnv};
+/// the notices the terminal has not shown and print one dim line, then, when
+/// the daemon's cadence says a run is due, make the same run the daemon makes,
+/// in this process and silently, once this session's turn is not running.
+/// Only when standard input and output are both terminals.
+pub fn start_session_skill_updates(
+    sessions: std::sync::Arc<biorouter::session::SessionManager>,
+    agent: std::sync::Arc<biorouter::agents::Agent>,
+) {
+    use biorouter::agents::loop_phase::LoopPhase;
+    use biorouter::agents::skill_package::update::{self, NoticeSurface, UpdateEnv};
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return;
@@ -1557,10 +1616,24 @@ pub fn start_session_skill_updates(sessions: std::sync::Arc<biorouter::session::
     tokio::spawn(async move {
         let repair_env = env.clone();
         let _ = tokio::task::spawn_blocking(move || update::repair_at_start(&repair_env)).await;
-        let load = update::fresh_load().await;
-        match update::check_now(&env, &load, RunMode::SCHEDULED, None, Some(&*sessions)).await {
-            Ok(_) => {}
-            Err(error) => {
+        let busy = move || agent.loop_phase_snapshot().0 != LoopPhase::Idle;
+        let run = session_skill_run(
+            &env,
+            Some(&*sessions),
+            busy,
+            SESSION_DEFER_STEP,
+            update::DEFER_LIMIT,
+            update::fresh_load,
+        )
+        .await;
+        match run {
+            SessionSkillRun::NotDue | SessionSkillRun::Ran(Ok(_)) => {}
+            SessionSkillRun::Deferred => {
+                tracing::debug!(
+                    "skill updates waited for this session's turn; left for the next run"
+                )
+            }
+            SessionSkillRun::Ran(Err(error)) => {
                 tracing::debug!(error = %format!("{error:#}"), "skill update run in this session")
             }
         }
@@ -2435,6 +2508,151 @@ mod tests {
              to review."
         );
         assert!(!line.contains('\n'), "one line: {line}");
+    }
+
+    /// A terminal session makes the daemon's run at the daemon's cadence, and
+    /// never while its own turn runs. Opening many sessions costs one fetch
+    /// and one walk a day (an hour after a run with no live copy), and a
+    /// session whose turn never ends leaves the run for later without
+    /// fetching anything.
+    #[tokio::test]
+    async fn a_terminal_session_runs_skill_updates_at_the_daemons_cadence() {
+        use biorouter::agents::skill_package::baam::LegacyTrees;
+        use biorouter::agents::skill_package::update::{self, UpdateEnv};
+        use biorouter::marketplace::MarketplaceCatalogSource;
+        use biorouter::marketplace_declarations::{Declarations, DeclarationsLoad};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, SystemTime};
+
+        let tmp = TempDir::new().unwrap();
+        let env_in = |name: &str| {
+            let env = UpdateEnv {
+                root: tmp.path().join(name).join("skills"),
+                seeded_root: tmp.path().join(name).join("seeded"),
+                state_dir: tmp.path().join(name).join("state"),
+                legacy: LegacyTrees::default(),
+            };
+            fs::create_dir_all(&env.root).unwrap();
+            env
+        };
+        let fetched = Arc::new(AtomicUsize::new(0));
+        let load = |source: MarketplaceCatalogSource| {
+            let fetched = fetched.clone();
+            move || async move {
+                fetched.fetch_add(1, Ordering::SeqCst);
+                DeclarationsLoad {
+                    declarations: Arc::new(Declarations::default()),
+                    source,
+                    fetched_at: (source == MarketplaceCatalogSource::Live).then(SystemTime::now),
+                }
+            }
+        };
+        let (step, limit) = (Duration::from_millis(10), Duration::from_millis(60));
+        let fetches = || fetched.load(Ordering::SeqCst);
+
+        // A turn that never ends: the run waits, then is left for later, and
+        // nothing was fetched.
+        let env = env_in("busy");
+        let run = session_skill_run(
+            &env,
+            None,
+            || true,
+            step,
+            limit,
+            load(MarketplaceCatalogSource::Live),
+        )
+        .await;
+        assert!(matches!(run, SessionSkillRun::Deferred), "{run:?}");
+        assert_eq!(fetches(), 0);
+        assert!(update::scheduled_run_due(&env));
+
+        // A turn the person starts while the declarations download is waited
+        // for too: nothing is applied, and the run stays due.
+        let started = env_in("started");
+        let turn = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let in_turn = turn.clone();
+        let fetch = load(MarketplaceCatalogSource::Live);
+        let run = session_skill_run(
+            &started,
+            None,
+            move || in_turn.load(Ordering::SeqCst),
+            step,
+            limit,
+            move || {
+                turn.store(true, Ordering::SeqCst);
+                fetch()
+            },
+        )
+        .await;
+        assert!(matches!(run, SessionSkillRun::Deferred), "{run:?}");
+        assert_eq!(fetches(), 1);
+        assert!(update::scheduled_run_due(&started));
+        fetched.store(0, Ordering::SeqCst);
+
+        // A live run, then every session that day: nothing fetched or read.
+        let run = session_skill_run(
+            &env,
+            None,
+            || false,
+            step,
+            limit,
+            load(MarketplaceCatalogSource::Live),
+        )
+        .await;
+        match run {
+            SessionSkillRun::Ran(Ok(report)) => assert!(report.acted),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fetches(), 1);
+        for _ in 0..3 {
+            let run = session_skill_run(
+                &env,
+                None,
+                || false,
+                step,
+                limit,
+                load(MarketplaceCatalogSource::Live),
+            )
+            .await;
+            assert!(matches!(run, SessionSkillRun::NotDue), "{run:?}");
+        }
+        assert_eq!(fetches(), 1, "a session within the day fetched again");
+        let now = chrono::Utc::now();
+        assert!(!update::scheduled_run_due_at(
+            &env,
+            now + chrono::Duration::hours(23)
+        ));
+        assert!(update::scheduled_run_due_at(
+            &env,
+            now + chrono::Duration::hours(25)
+        ));
+        // A clock moved back reads as due, never as never.
+        assert!(update::scheduled_run_due_at(
+            &env,
+            now - chrono::Duration::hours(1)
+        ));
+
+        // A run without a live copy is tried again after an hour, not a day.
+        let env = env_in("offline");
+        let run = session_skill_run(
+            &env,
+            None,
+            || false,
+            step,
+            limit,
+            load(MarketplaceCatalogSource::Embedded),
+        )
+        .await;
+        match run {
+            SessionSkillRun::Ran(Ok(report)) => assert!(!report.acted),
+            other => panic!("{other:?}"),
+        }
+        assert!(!update::scheduled_run_due(&env));
+        assert!(update::scheduled_run_due_at(
+            &env,
+            now + chrono::Duration::minutes(61)
+        ));
     }
 
     /// Every state has words, and the ones that name a version name the

@@ -45,13 +45,15 @@ Three rules keep a package from forging its own receipt on case-insensitive file
 | Daemon start | The leftover repair runs at once. The first run waits for the declarations fetch the daemon already makes at start, for at most 60 seconds, and starts no earlier than 30 seconds after the server listens. It never fetches a second time. |
 | Every 24 hours | While the daemon runs, with a fresh fetch; one hour after a run that had no live copy. |
 | On demand | The desktop menu's **Check for Extension and Skill Updates**, Settings, `biorouter skill update`, the agent's tools. A result under a minute old is reused. |
-| Interactive terminal | `biorouter session` starts the same run in process, so a person who only uses the terminal is covered. |
+| Interactive terminal | `biorouter session` makes the same run in process, so a person who only uses the terminal is covered, at the daemon's cadence: only when no whole run has applied (or could have) in the last 24 hours, or in the last hour after a run with no live copy (`update::scheduled_run_due`). Opening many sessions costs one fetch and one walk a day; a session that is not due fetches and reads nothing. |
 
 One run at a time per machine (`<state>/skill-updates/run.lock`). A scheduled run that finds it held skips; an on-demand run waits up to 30 seconds.
 
 **Only a live copy acts.** A run downloads, applies, adopts and switches only from a declarations copy this process fetched in the last 25 hours. From the last good or the embedded copy it computes states for display and changes nothing.
 
-**A running chat defers applying.** When a turn runs in the daemon and no person asked, the run computes states for display, then looks again every 5 minutes for up to 2 hours and applies once the turns stop. A person's request applies at once.
+**A running chat defers applying.** When a turn runs in the daemon and no person asked, the run computes states for display, then looks again every 5 minutes for up to 2 hours and applies once the turns stop. A terminal session waits the same way for its own turn (the agent's loop phase), looking every 5 seconds, and fetches nothing until the turn has ended; it looks again after the fetch, so a message the person sent while the declarations downloaded is waited for too. A person's request applies at once.
+
+The daemon and the terminal read one cadence, `update::SCHEDULED_EVERY` and `update::OFFLINE_RETRY`, and one deferral limit, `update::DEFER_LIMIT`. A whole run that applied, or would have with a live copy, is recorded in `state.json` (`lastApplyingRun`); a run that only computed states for display, or a person's approval of a few items, is not.
 
 ## What a run compares
 
@@ -97,6 +99,8 @@ Two pools per install id, three each: **routine** backups (an unedited release, 
 
 An edit is a listed file whose digest differs or that is missing, a file not listed (except files tools make on their own: `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `__pycache__/`, `.ipynb_checkpoints/`, `*.pyc`), or a symbolic link.
 
+Files tools make on their own are never listed in a receipt, even when a release's archive ships one: the importer still writes it, but `receipt::plan_digests` leaves it out, as the walk does, and a listed one is never compared. Otherwise a stale `__pycache__/*.pyc` that Python later removed would read as the person's edit and hold every later update.
+
 The automatic path never touches an edited skill. It becomes `changedLocally`, the person is told once per published release, and every surface offers **Update** (the edited copy is kept as a `changed` backup) and **Keep my version** (`updates: off`, history `kept`).
 
 ⚠ **Asking for a check is not approving an overwrite.** A person's **Check for updates** (Settings, the desktop menu, `biorouter skill update`, resuming a skill) runs as `RunMode::PERSON`, which only waits for leases instead of skipping them. It holds an edited copy exactly as the schedule does, superseded or not, with a receipt or without one. Only an approval of the item itself replaces a copy that may hold the person's edits: **Update** or **Switch** in the row, a yes to `biorouter skill update`'s question (or `--yes`), and `POST /skills/updates/apply`, all of which reach `Engine::apply_waiting` (`RunCtx::approved`).
@@ -121,8 +125,10 @@ A folder named and shaped like a published skill with neither piece of evidence 
 1. The published stub release is downloaded and must agree with the row: every `SKILL.md` a redirect stub naming the row's replacement. Any disagreement is a failure, and nothing changes.
 2. An edited copy waits for the person (**Switch** or **Keep my version**).
 3. The replacement is used where Biorouter already manages it, or installed from BAAM. If any skill root holds some other skill under the replacement's name, the switch waits (`switchWaiting`) and nothing is pinned onto it.
-4. Every choice saved under the old name is pinned onto the replacement (`skill_redirects::keep_choices_through_switch`, the same rule the stub's redirect applies at read time).
+4. Every choice saved under the old name is pinned onto the replacement (`skill_redirects::keep_choices_through_switch`, the same rule the stub's redirect applies at read time), in every chat and in `skills-config.json`. A chat that saved no choice about the old name is not written.
 5. Only then the stub is installed over the old folder, with a `switch` backup.
+
+If the stub cannot be written after step 4 (another process holds the folder's lease, or the person edited the folder while the stub downloaded), the pins stay, and they are harmless: they name only the replacement, which is installed by then, so the old skill keeps working with every choice it had. The switch is tried again on the next run (or waits for the person, for an edited folder) and finds nothing more to pin.
 
 ## What is never touched
 
@@ -166,10 +172,10 @@ Extensions have no global switch, so skills have none. A person stops one skill'
 
 ## Tests
 
-- `cargo test -p biorouter --lib -- skill` covers the receipt, the lease, backups, adoption, edits, switches, the history and the notices (`skill_package::update_tests`, `receipt_tests`, `baam_tests`, `tests`), with offline fetchers and negative controls.
+- `cargo test -p biorouter --lib -- skill` covers the receipt, the lease, backups (on one file system and copied across two), adoption, edits, files tools make, switches, the history and the notices (`skill_package::update_tests`, `receipt_tests`, `baam_tests`, `tests`), with offline fetchers and negative controls. The switch tests that pin choices into a session store (`a_switch_carries_every_saved_choice_to_the_replacement`, `a_switch_that_stops_after_pinning_leaves_the_old_skill_working`) each run in a process of their own, against Biorouter's own skills root under a relocated path root, because the switch reads the process-wide catalog.
 - `cargo test -p biorouter-server --lib -- routes::skills skill_updates` covers the tokenless person gate, the registry id rule, the deferral and the schedule's timing.
 - `cargo test -p biorouter-server --test skill_updates_no_user_key` covers SD-21 on a keyless `biorouter serve` daemon: the served page is admitted, a caller with only the secret (or naming a provider) is refused, and the reads need only the secret.
-- `cargo test -p biorouter-cli --lib` covers the terminal's notice line.
+- `cargo test -p biorouter-cli --lib` covers the terminal's notice line, and the terminal run's cadence and its wait for the session's own turn.
 - `ui/desktop`: `npx vitest run src/components/skills src/components/baam` covers the rows, the strip, the menus, Browse matching and the notices.
 
 ## Related documentation

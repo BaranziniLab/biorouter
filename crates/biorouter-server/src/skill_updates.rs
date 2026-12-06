@@ -47,13 +47,15 @@ pub struct Timing {
 }
 
 impl Timing {
+    /// The cadence and the deferral limit are the engine's, which a terminal
+    /// session keeps too (`update::scheduled_run_due`).
     pub const DAEMON: Timing = Timing {
         first_delay: Duration::from_secs(30),
         startup_wait: Duration::from_secs(60),
-        every: Duration::from_secs(24 * 3600),
-        after_offline: Duration::from_secs(3600),
+        every: update::SCHEDULED_EVERY,
+        after_offline: update::OFFLINE_RETRY,
         defer_step: Duration::from_secs(5 * 60),
-        defer_limit: Duration::from_secs(2 * 3600),
+        defer_limit: update::DEFER_LIMIT,
     };
 }
 
@@ -133,14 +135,7 @@ pub(crate) async fn wait_for_startup_fetch(timing: &Timing, done: impl Future<Ou
 /// Wait until `busy` answers false, looking every `defer_step` for up to
 /// `defer_limit`. Returns whether it became idle.
 pub(crate) async fn wait_until_idle(busy: impl Fn() -> bool, timing: &Timing) -> bool {
-    let started = tokio::time::Instant::now();
-    while busy() {
-        if started.elapsed() >= timing.defer_limit {
-            return false;
-        }
-        tokio::time::sleep(timing.defer_step).await;
-    }
-    true
+    update::wait_until_idle(busy, timing.defer_step, timing.defer_limit).await
 }
 
 /// One scheduled run: applies at once when no turn runs, otherwise computes

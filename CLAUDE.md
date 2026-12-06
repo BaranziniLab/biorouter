@@ -2033,7 +2033,10 @@ the root. The version only blocks a downgrade. A copy the person edited is held
 and named once per surface (Update, or Keep my version). A folder from before
 receipts is adopted only on positive evidence that it is BAAM's, with a backup;
 a person's own skill and any other root are never touched; a retired skill keeps working,
-and a superseded one switches replacement first, then becomes its stub. ⚠ The
+and a superseded one switches replacement first, then becomes its stub. An
+interactive `biorouter session` makes the daemon's run in process, but only at
+the daemon's cadence (`update::scheduled_run_due`, from `lastApplyingRun` in
+`state.json`) and never while its own turn runs. ⚠ The
 person routes (`/skills/updates/apply|settings|restore|notices/claim`) ask what
 package removal asks (`shell::package_removal_allowed`; SD-21 on `serve`), and
 `updateSkills` is withheld wherever no person can approve it.
