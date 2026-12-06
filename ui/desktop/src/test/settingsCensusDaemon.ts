@@ -125,7 +125,8 @@ const COPILOT_SETUP = {
   status: 'ready',
   runtime_version: '0.1.0',
   target: 'aarch64-apple-darwin',
-  executable: '/Applications/Biorouter.app/Contents/Resources/bin/agent-desktop',
+  executable:
+    '/Applications/Biorouter.app/Contents/Resources/computer-use/Biorouter Copilot.app/Contents/MacOS/engine',
   app_bundle: '/Applications/Biorouter.app/Contents/Resources/Biorouter Copilot.app',
   permissions: { accessibility: true, screen_recording: true },
   desktop_available: true,
