@@ -19237,10 +19237,19 @@ pub(crate) mod tests {
     /// any installed extension. `workspace_set_tools` resolves their config, `workspace_open`
     /// lets the name through to `start_session`, and `manage_extensions {enable}` does not
     /// answer that it is a built-in capability.
+    ///
+    /// For each capability not yet offered. These doors read the person's configuration, where
+    /// an offered capability's own entry takes its key
+    /// (`config::extensions::inject_platform_extensions`): the pull request that offers one
+    /// decides how the two coexist there. The rule itself, whatever is offered, is
+    /// `person_tools`' `a_name_is_refused_only_while_no_extension_of_the_persons_answers_to_it`.
     #[tokio::test]
     async fn a_persons_own_extension_keyed_settings_or_models_is_not_refused_at_the_doors() {
         for capability in crate::agents::person_tools::PERSON_ONLY {
             let key = capability.extension_key();
+            if !crate::agents::extension::is_not_yet_offered(key) {
+                continue;
+            }
             let refusal = capability.attach_refusal().expect("refused at every door");
             crate::config::with_config_overrides(extensions_override(key, key, true), async {
                 for caller in [public_caller(), private_caller()] {

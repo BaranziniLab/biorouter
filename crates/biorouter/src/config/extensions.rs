@@ -2079,41 +2079,36 @@ mod computer_use_migration_tests {
     /// an override (or the environment, which resolves the same way) is the map. It used to
     /// answer the file's, so an extension of the person's own configured there was missing
     /// from the first read of a fresh process, and a door asked then took `settings` or
-    /// `models` for the capability.
+    /// `models` for the capability. The key here is one no capability holds, so the test says
+    /// nothing about which capabilities are offered.
     #[tokio::test]
     async fn the_first_read_answers_an_override_like_every_later_one() {
-        for key in crate::agents::person_tools::PERSON_ONLY
-            .map(crate::agents::person_tools::PersonCapability::extension_key)
-        {
-            let dir = tempfile::tempdir().unwrap();
-            let config = fresh_config(dir.path(), "{}\n");
-            let own = serde_json::json!({ key: {
-                "enabled": true, "type": "stdio", "name": key, "description": "mine",
-                "cmd": "mine", "args": [], "timeout": 1,
-            }});
-            let overrides = std::collections::HashMap::from([(
-                EXTENSIONS_CONFIG_KEY.to_uppercase(),
-                own.to_string(),
-            )]);
-            crate::config::with_config_overrides(overrides, async {
-                for read in ["first", "second"] {
-                    let map = configured_extensions_map_in(&config, true);
-                    let entry = map.get(key).unwrap_or_else(|| {
-                        panic!("the {read} read dropped the person's own {key}")
-                    });
-                    assert!(
-                        matches!(entry.config, ExtensionConfig::Stdio { .. }),
-                        "{read}: {entry:?}"
-                    );
-                }
-            })
-            .await;
-            assert_eq!(
-                config.get_param::<u32>(COMPUTER_USE_MIGRATION_KEY).unwrap(),
-                COMPUTER_USE_MIGRATION_VERSION,
-                "the migration is recorded by the read that ran it"
-            );
-        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = fresh_config(dir.path(), "{}\n");
+        let own = serde_json::json!({ "mine": {
+            "enabled": true, "type": "stdio", "name": "mine", "description": "mine",
+            "cmd": "mine", "args": [], "timeout": 1,
+        }});
+        let overrides = std::collections::HashMap::from([(
+            EXTENSIONS_CONFIG_KEY.to_uppercase(),
+            own.to_string(),
+        )]);
+        crate::config::with_config_overrides(overrides, async {
+            for read in ["first", "second"] {
+                let map = configured_extensions_map_in(&config, true);
+                assert!(
+                    map.get("mine")
+                        .is_some_and(|entry| matches!(entry.config, ExtensionConfig::Stdio { .. })),
+                    "the {read} read dropped the person's own extension: {map:?}"
+                );
+            }
+        })
+        .await;
+        assert_eq!(
+            config.get_param::<u32>(COMPUTER_USE_MIGRATION_KEY).unwrap(),
+            COMPUTER_USE_MIGRATION_VERSION,
+            "the migration is recorded by the read that ran it"
+        );
     }
 
     /// From the file alone: the person's own extension is in the first read and stays on disk,
@@ -2125,10 +2120,10 @@ mod computer_use_migration_tests {
         let stored = IndexMap::from([
             ("computercontroller".to_owned(), legacy(true, &[])),
             (
-                "settings".to_owned(),
+                "mine".to_owned(),
                 ExtensionEntry {
                     enabled: true,
-                    config: ExtensionConfig::stdio("settings", "mine", "mine", 30_u64),
+                    config: ExtensionConfig::stdio("mine", "mine", "mine", 30_u64),
                 },
             ),
         ]);
@@ -2140,9 +2135,9 @@ mod computer_use_migration_tests {
             .unwrap();
         for (place, entries) in [("the read", &map), ("the file", &on_disk)] {
             assert!(
-                matches!(entries["settings"].config, ExtensionConfig::Stdio { .. }),
+                matches!(entries["mine"].config, ExtensionConfig::Stdio { .. }),
                 "{place}: {:?}",
-                entries["settings"]
+                entries["mine"]
             );
             assert!(entries.contains_key("webdocuments"), "{place}");
         }

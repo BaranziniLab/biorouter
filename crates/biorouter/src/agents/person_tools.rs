@@ -823,6 +823,26 @@ mod tests {
         }
     }
 
+    /// The rule the doors that take a name share, on extensions handed to it, so it says the
+    /// same whichever capabilities are offered: the name is refused unless an extension of the
+    /// person's own holds it. The capability's own client and an extension of any other name
+    /// do not make it theirs.
+    #[test]
+    fn a_name_is_refused_only_while_no_extension_of_the_persons_answers_to_it() {
+        for capability in PERSON_ONLY {
+            let refused = |configured: &[ExtensionConfig]| {
+                attach_refused_capability_among(capability.extension_key(), configured)
+            };
+            let built_in = test_clients::own_client(capability);
+            let theirs = test_clients::persons_own(capability);
+            let other = ExtensionConfig::stdio("notes", "their-notes", "mine", 30_u64);
+            assert_eq!(refused(&[]), Some(capability));
+            assert_eq!(refused(&[built_in.clone(), other]), Some(capability));
+            assert_eq!(refused(std::slice::from_ref(&theirs)), None);
+            assert_eq!(refused(&[built_in, theirs]), None, "{capability:?}");
+        }
+    }
+
     /// The bridge takes every Crew tool, and every tool of a Model setup or Settings client the
     /// chat holds, only from the chat's roster. Any other tool may also come from the registry,
     /// an extension of the person's own keyed `models` or `settings` included: that is where

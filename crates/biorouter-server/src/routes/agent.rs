@@ -4665,25 +4665,19 @@ mod new_session_provider_binding_tests {
 
     /// The handler, the other side: a proof-less new chat that names the built-in platform
     /// Settings (or Model setup) is refused with the capability's sentence, before any chat
-    /// exists, and starts with the person's proof.
+    /// exists, and starts with the person's proof. The person has it off for new chats here, by
+    /// their own saved entry, so the answer does not depend on which capabilities are offered
+    /// or on by default.
     #[tokio::test(flavor = "multi_thread")]
     #[serial]
     async fn a_proof_less_new_chat_naming_the_built_in_settings_is_refused() {
-        use biorouter::agents::person_tools::{
-            MODELS_UNPROVEN_ADD_REFUSAL, SETTINGS_UNPROVEN_ADD_REFUSAL,
-        };
         install_test_user_action_key();
         let state = AppState::new().await.unwrap();
-        for (key, sentence) in [
-            (
-                biorouter::agents::settings_extension::EXTENSION_NAME,
-                SETTINGS_UNPROVEN_ADD_REFUSAL,
-            ),
-            (
-                biorouter::agents::models_extension::EXTENSION_NAME,
-                MODELS_UNPROVEN_ADD_REFUSAL,
-            ),
-        ] {
+        for capability in biorouter::agents::person_tools::PERSON_ONLY {
+            let key = capability.extension_key();
+            let sentence = capability
+                .unproven_add_refusal()
+                .expect("asks the person's proof");
             let working_dir = format!("/tmp/biorouter-new-chat-built-in-{key}");
             let built_in = ExtensionConfig::Platform {
                 name: key.to_string(),
@@ -4691,8 +4685,18 @@ mod new_session_provider_binding_tests {
                 bundled: Some(true),
                 available_tools: Vec::new(),
             };
+            let saved = biorouter::config::ExtensionEntry {
+                enabled: false,
+                config: built_in.clone(),
+            };
+            let mut off_for_new_chats =
+                provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND"));
+            off_for_new_chats.insert(
+                "EXTENSIONS".to_string(),
+                serde_json::json!({ key: saved }).to_string(),
+            );
             let refused = with_config_overrides(
-                provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND")),
+                off_for_new_chats.clone(),
                 start_agent(
                     State(Arc::clone(&state)),
                     HeaderMap::new(),
@@ -4716,7 +4720,7 @@ mod new_session_provider_binding_tests {
                     .expect("a header-safe test key"),
             );
             let started = with_config_overrides(
-                provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND")),
+                off_for_new_chats,
                 start_agent(
                     State(Arc::clone(&state)),
                     proven,
