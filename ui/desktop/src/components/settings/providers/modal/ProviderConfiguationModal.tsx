@@ -314,6 +314,7 @@ export default function ProviderConfigurationModal({
   return (
     <>
       <ModalShell
+        data-setting-id="elsewhere.providers"
         open={!!error}
         onOpenChange={(open) => !open && !submittingRef.current && setError(null)}
         size="md"
@@ -392,6 +393,7 @@ export default function ProviderConfigurationModal({
         </div>
       </ModalShell>
       <ModalShell
+        data-setting-id="elsewhere.providers"
         open={!error}
         onOpenChange={(open) => !open && handleCancel()}
         onOpenAutoFocus={restOnDialog}

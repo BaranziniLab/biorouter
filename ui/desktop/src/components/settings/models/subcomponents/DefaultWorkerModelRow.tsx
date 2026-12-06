@@ -148,6 +148,7 @@ export function DefaultWorkerModelRow() {
 
   return (
     <SettingRow
+      data-setting-id="elsewhere.worker_model"
       label={defaultWorkerModelCopy.row}
       help={defaultWorkerModelCopy.help}
       value={value}

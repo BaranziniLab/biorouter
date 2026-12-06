@@ -53,6 +53,7 @@ export default function BrowserSettingsSection() {
     >
       {(status?.imports ?? []).map((summary) => (
         <SettingRow
+          data-setting-id="elsewhere.remove_imported_data"
           key={summary.id}
           label={summaryLine(summary)}
           help={summaryDetails(summary)}
@@ -71,6 +72,7 @@ export default function BrowserSettingsSection() {
         </SettingRow>
       ))}
       <SettingRow
+        data-setting-id="elsewhere.chrome_import"
         label={COPY.importRow}
         help={status && !status.available ? COPY.notFound : COPY.importRowHelp}
       >

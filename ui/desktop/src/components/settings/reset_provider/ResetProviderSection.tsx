@@ -50,7 +50,11 @@ export default function ResetProviderSection(_props: ResetProviderSectionProps) 
 
   return (
     <>
-      <SettingRow label={modelsDangerCopy.row} help={modelsDangerCopy.rowHelp}>
+      <SettingRow
+        data-setting-id="elsewhere.reset_provider"
+        label={modelsDangerCopy.row}
+        help={modelsDangerCopy.rowHelp}
+      >
         <Button
           type="button"
           variant="critical"

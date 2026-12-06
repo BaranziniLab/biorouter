@@ -198,6 +198,7 @@ function DesktopUpdateSection() {
   return (
     <>
       <SettingRow
+        data-setting-id="elsewhere.updates"
         label={aboutCopy.version}
         help={aboutCopy.versionHelp}
         value={currentVersion || aboutCopy.development}

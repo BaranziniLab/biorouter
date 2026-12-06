@@ -55,6 +55,7 @@ export default function DictationHistorySettingsRows({ status }: { status: Dicta
       data-testid="settings-dictation-history"
     >
       <SettingRow
+        data-setting-id="dictation.history"
         label={labels.keep}
         help={dictionaryMessage('MSG-HISTORY-HELP')}
         status={keep.reason ?? undefined}
@@ -71,6 +72,7 @@ export default function DictationHistorySettingsRows({ status }: { status: Dicta
       </SettingRow>
       {settings.keep_history ? (
         <SettingRow
+          data-setting-id="dictation.public_by_default"
           label={labels.publicByDefault}
           help={dictionaryMessage('MSG-HISTORY-PUBLIC-HELP')}
           status={publicByDefault.reason ?? undefined}

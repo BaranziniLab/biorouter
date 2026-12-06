@@ -249,6 +249,7 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
       data-testid="reset-panel"
     >
       <SettingRow
+        data-setting-id="elsewhere.reset_data"
         label={resetCopy.row}
         help={resetCopy.rowHelp}
         status={completed ? resetCopy.complete : undefined}
@@ -274,6 +275,7 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
       )}
 
       <ModalShell
+        data-setting-id="elsewhere.reset_data"
         open={open}
         onOpenChange={(next) => !next && !resetting && setOpen(false)}
         size="md"

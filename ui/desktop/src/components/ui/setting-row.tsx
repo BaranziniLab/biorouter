@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { cn } from '../../utils';
+import type { SettingId } from '../../settings/registry.generated';
 import { InfoTip, plainTextOf, useInfoTipId } from './info-tip';
 
 /**
@@ -56,6 +57,14 @@ export interface SettingRowProps {
   disabled?: boolean;
   className?: string;
   'data-testid'?: string;
+  /**
+   * The settings registry id the row's control changes (`settings/registry.generated.ts`). Every
+   * control in Settings sits inside an element carrying this or `data-setting-exempt`, which
+   * `settingsRegistryCensus.test.tsx` checks.
+   */
+  'data-setting-id'?: SettingId;
+  /** Why the row's control is not a registry setting: an action, a list, a picker owned elsewhere. */
+  'data-setting-exempt'?: string;
 }
 
 function mergeIds(...ids: Array<string | undefined | null | false>): string | undefined {
@@ -74,6 +83,8 @@ export function SettingRow({
   disabled,
   className,
   'data-testid': testId,
+  'data-setting-id': settingId,
+  'data-setting-exempt': settingExempt,
 }: SettingRowProps) {
   const generatedId = React.useId();
   const controlId = controlIdProp ?? `setting-${generatedId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -128,6 +139,8 @@ export function SettingRow({
       data-slot="setting-row"
       data-disabled={disabled ? 'true' : undefined}
       data-testid={testId}
+      data-setting-id={settingId}
+      data-setting-exempt={settingExempt}
       onClick={onRowClick}
     >
       <div className="br-setting-row-text">
@@ -174,6 +187,13 @@ export interface SettingSectionProps {
   children?: React.ReactNode;
   className?: string;
   'data-testid'?: string;
+  /**
+   * A registry id for the control in the header (`action`), as on `SettingRow`. It is drawn on
+   * the header alone, so it never covers the rows below it.
+   */
+  'data-setting-id'?: SettingId;
+  /** Why the header's `action` is not a registry setting, as on `SettingRow`. */
+  'data-setting-exempt'?: string;
 }
 
 export function SettingSection({
@@ -184,6 +204,8 @@ export function SettingSection({
   children,
   className,
   'data-testid': testId,
+  'data-setting-id': settingId,
+  'data-setting-exempt': settingExempt,
 }: SettingSectionProps) {
   const generatedId = React.useId();
   const titleId = `${id ?? `section-${generatedId.replace(/[^a-zA-Z0-9_-]/g, '')}`}-title`;
@@ -196,7 +218,11 @@ export function SettingSection({
       data-slot="setting-section"
       data-testid={testId}
     >
-      <div className="biorouter-settings-section-header br-setting-section-header">
+      <div
+        className="biorouter-settings-section-header br-setting-section-header"
+        data-setting-id={settingId}
+        data-setting-exempt={settingExempt}
+      >
         <h2 id={titleId} className="br-setting-section-title text-caps text-text-muted">
           {title}
         </h2>

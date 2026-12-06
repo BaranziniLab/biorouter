@@ -627,6 +627,7 @@ export default function LocalModelInventory() {
       )}
 
       <ModalShell
+        data-setting-id="elsewhere.local_models"
         open={!!selectedModel}
         onOpenChange={(open) => !open && setSelectedModel(null)}
         size="lg"

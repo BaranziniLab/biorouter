@@ -222,6 +222,7 @@ export default function MemorySection() {
   return (
     <SettingSection
       id={SETTINGS_SECTION_IDS.memory}
+      data-setting-id="elsewhere.memory"
       title={memoryCopy.section}
       help={memoryCopy.help}
       data-testid="memory-section"

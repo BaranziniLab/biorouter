@@ -151,7 +151,11 @@ export default function ExternalBackendSection() {
 
   return (
     <SettingSection id="external-backend" title={serverCopy.section} help={serverCopy.sectionHelp}>
-      <SettingRow label={serverCopy.useExternal} help={serverCopy.useExternalHelp}>
+      <SettingRow
+        data-setting-id="general.external_server"
+        label={serverCopy.useExternal}
+        help={serverCopy.useExternalHelp}
+      >
         <Switch
           checked={config.enabled}
           onCheckedChange={(checked) => saveConfig(updateField('enabled', checked))}
@@ -162,6 +166,7 @@ export default function ExternalBackendSection() {
       {config.enabled && (
         <>
           <SettingRow
+            data-setting-id="general.external_server_url"
             label={serverCopy.url}
             controlId="external-url"
             status={
@@ -185,6 +190,7 @@ export default function ExternalBackendSection() {
           </SettingRow>
 
           <SettingRow
+            data-setting-id="general.external_server_secret"
             label={serverCopy.secret}
             help={serverCopy.secretHelp}
             controlId="external-secret"
@@ -202,6 +208,7 @@ export default function ExternalBackendSection() {
           </SettingRow>
 
           <SettingRow
+            data-setting-id="general.external_server_user_action"
             label={serverCopy.userActionKey}
             help={serverCopy.userActionKeyHelp}
             controlId="external-user-action-key"

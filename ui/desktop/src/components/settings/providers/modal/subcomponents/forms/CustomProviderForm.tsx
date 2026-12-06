@@ -492,6 +492,7 @@ export function CustomProviderDialog({
   const removingStep = removeStep !== 'form';
   return (
     <ModalShell
+      data-setting-id="elsewhere.providers"
       open={open}
       onOpenChange={onOpenChange}
       size="md"
