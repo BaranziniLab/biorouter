@@ -1265,6 +1265,7 @@ export const SwitchModelModal = ({
 
   return (
     <ModalShell
+      data-setting-id="elsewhere.default_model"
       open
       onOpenChange={handleClose}
       size="md"

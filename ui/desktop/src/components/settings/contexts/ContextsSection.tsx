@@ -6,6 +6,7 @@ import { fetchSkillCatalog } from '../../skills/useSkillCatalog';
 import { cleanCreditText } from '../../baam/credits';
 import type { CatalogView } from '../../../api';
 import { CONTEXTS, contextConfigKey } from './contexts';
+import { settingIdForConfigKey } from '../../../settings/registry.generated';
 
 /**
  * A Context's credit line, from the front matter the daemon read (`metadata.credit` of the
@@ -74,6 +75,7 @@ export const ContextsSection = () => {
         const credit = contextCredit(catalog, context.id);
         return (
           <SettingRow
+            data-setting-id={settingIdForConfigKey(contextConfigKey(context.id))}
             key={context.id}
             label={context.label}
             help={credit ? `${context.description} ${credit}` : context.description}

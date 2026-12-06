@@ -174,6 +174,7 @@ export default function SessionSharingSection() {
                 <Lock className="w-5 h-5 text-text-muted" />
               ) : (
                 <Switch
+                  data-setting-exempt="chat sharing: not mounted in Settings"
                   checked={sessionSharingConfig.enabled}
                   disabled={!!envBaseUrlShare}
                   onCheckedChange={toggleSharing}
@@ -192,6 +193,7 @@ export default function SessionSharingSection() {
                 </div>
                 <div className="flex items-center">
                   <Input
+                    data-setting-exempt="chat sharing: not mounted in Settings"
                     id="session-sharing-url"
                     type="url"
                     placeholder="https://example.com/api"

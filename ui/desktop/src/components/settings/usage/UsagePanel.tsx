@@ -333,6 +333,7 @@ export function UsagePanel({ summary, dayRows, modelRows, showCosts = true }: Us
   return (
     <div data-testid="usage-panel">
       <SettingRow
+        data-setting-exempt="this month's usage, and the report it opens"
         label={copy.rowLabel}
         help={showCosts ? copy.rowHelp(summary.month) : copy.rowHelpNoCost(summary.month)}
         value={
@@ -365,6 +366,7 @@ export function UsagePanel({ summary, dayRows, modelRows, showCosts = true }: Us
       </SettingRow>
 
       <ModalShell
+        data-setting-exempt="the usage report"
         open={reportOpen}
         onOpenChange={setReportOpen}
         size="lg"

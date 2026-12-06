@@ -250,6 +250,7 @@ function SpeechModelRows({ status }: { status: DictationStatus }) {
         <div
           className="flex items-center px-2 text-label text-text-default"
           data-testid="speech-suggest-from-chats"
+          data-setting-id="capabilities.dictionary"
         >
           {/* The label sits 8px from the square: the hit target's 4px inset and this 4px gap. */}
           <label className="inline-flex cursor-pointer items-center gap-1">
@@ -582,6 +583,7 @@ function FolderRow({ status, enabled }: { status: DictationStatus; enabled: bool
 
   return (
     <SettingRow
+      data-setting-id="elsewhere.speech_model_folder"
       label={copy.folder}
       help={dictationMessage('MSG-FOLDER-HELP')}
       data-testid="speech-model-folder"
@@ -659,6 +661,7 @@ function LanguageRow({ status, enabled }: { status: DictationStatus; enabled: bo
   ) : undefined;
   return (
     <SettingRow
+      data-setting-id="dictation.language"
       label={copy.language}
       help={dictationMessage('MSG-LANGUAGE-HELP')}
       data-testid="speech-language"
@@ -924,6 +927,7 @@ function MicrophoneRow({ status }: { status: DictationStatus }) {
   return (
     <>
       <SettingRow
+        data-setting-id="dictation.microphone"
         label={copy.microphone}
         help={dictationMessage('MSG-MIC-HELP')}
         data-testid="speech-microphone"
@@ -995,6 +999,7 @@ function SpeedRow({ status }: { status: DictationStatus }) {
   );
   return (
     <SettingRow
+      data-setting-exempt="runs a speed test"
       label={copy.speed}
       help={dictationMessage('MSG-SPEED-HELP')}
       data-testid="speech-speed"
@@ -1089,6 +1094,7 @@ function AnywhereSettingsRows({
           still asks through the native message box; until it is answered yes, `checked` stays
           false and the switch stays off. */}
       <SettingRow
+        data-setting-id="dictation.anywhere"
         label={DICTATION_ACTIONS.dictateIntoOtherApps}
         help={dictationMessage('MSG-CLIPBOARD-EXPLAIN')}
         status={
@@ -1114,7 +1120,11 @@ function AnywhereSettingsRows({
       </SettingRow>
       {snapshot.enabled && <FnOtherAppsRow />}
       {snapshot.enabled && (
-        <SettingRow label="Dictation shortcut" help={dictationMessage('MSG-SHORTCUT-HELP')}>
+        <SettingRow
+          data-setting-id="dictation.shortcut"
+          label="Dictation shortcut"
+          help={dictationMessage('MSG-SHORTCUT-HELP')}
+        >
           <Input
             machine
             aria-label="Dictation shortcut"

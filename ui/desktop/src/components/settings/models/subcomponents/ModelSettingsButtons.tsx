@@ -38,7 +38,11 @@ export default function ModelSettingsButtons({ setView, modelValue }: ConfigureM
 
   return (
     <>
-      <SettingRow label={defaultModelCopy.model} value={modelValue}>
+      <SettingRow
+        data-setting-id="elsewhere.default_model"
+        label={defaultModelCopy.model}
+        value={modelValue}
+      >
         <Button
           variant="secondary"
           size="sm"
@@ -60,7 +64,7 @@ export default function ModelSettingsButtons({ setView, modelValue }: ConfigureM
       <DefaultWorkerModelRow />
       <CrewTaskModelRow />
       {!hasPredefinedModels && (
-        <SettingRow label={defaultModelCopy.providers}>
+        <SettingRow data-setting-id="elsewhere.providers" label={defaultModelCopy.providers}>
           <Button
             variant="secondary"
             size="sm"

@@ -114,11 +114,19 @@ export const ModeSection = () => {
 
   return (
     <SettingSection id={SETTINGS_SECTION_IDS.approvals} title={approvalsCopy.section}>
-      <SettingRow label={approvalsCopy.mode} help={approvalsCopy.modeHelp}>
+      <SettingRow
+        data-setting-id="approvals.mode"
+        label={approvalsCopy.mode}
+        help={approvalsCopy.modeHelp}
+      >
         <ApprovalModeSelect value={currentMode ?? null} onValueChange={handleModeChange} />
       </SettingRow>
 
-      <SettingRow label={approvalsCopy.toolPermissions} help={approvalsCopy.toolPermissionsHelp}>
+      <SettingRow
+        data-setting-id="approvals.tool_permission"
+        label={approvalsCopy.toolPermissions}
+        help={approvalsCopy.toolPermissionsHelp}
+      >
         <Button
           type="button"
           variant="secondary"

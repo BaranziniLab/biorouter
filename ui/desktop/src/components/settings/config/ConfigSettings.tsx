@@ -293,6 +293,7 @@ export default function ConfigSettings() {
   return (
     <SettingSection id={SETTINGS_SECTION_IDS.configuration} title={configCopy.section}>
       <SettingRow
+        data-setting-id="elsewhere.configuration_editor"
         label={configCopy.row}
         help={configCopy.help}
         value={providerName}
@@ -312,6 +313,7 @@ export default function ConfigSettings() {
       </SettingRow>
 
       <ModalShell
+        data-setting-id="elsewhere.configuration_editor"
         open={isModalOpen}
         onOpenChange={handleModalClose}
         size="lg"

@@ -71,6 +71,7 @@ export default function ExtensionCredentialsDialog({ name, onClose, onDeleted }:
 
   return (
     <ModalShell
+      data-setting-exempt="an extension's own credentials: Extension Manager owns them"
       open
       onOpenChange={(open) => {
         if (!open && !busy) onClose();

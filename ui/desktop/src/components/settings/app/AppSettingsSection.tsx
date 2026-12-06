@@ -137,7 +137,11 @@ export default function AppSettingsSection() {
   return (
     <>
       <SettingSection id={SETTINGS_SECTION_IDS.general} title={generalCopy.section}>
-        <SettingRow label={generalCopy.notifications} help={generalCopy.notificationsHelp}>
+        <SettingRow
+          data-setting-id="elsewhere.notifications"
+          label={generalCopy.notifications}
+          help={generalCopy.notificationsHelp}
+        >
           {/* The visible words are the name (label in name), not the row's label. */}
           <Button
             variant="secondary"
@@ -155,7 +159,7 @@ export default function AppSettingsSection() {
           </Button>
         </SettingRow>
 
-        <SettingRow label={generalCopy.menuBar}>
+        <SettingRow data-setting-id="general.menu_bar_icon" label={generalCopy.menuBar}>
           <StoredSwitch
             checked={menuBarIconEnabled ?? null}
             onCheckedChange={handleMenuBarIconToggle}
@@ -163,7 +167,7 @@ export default function AppSettingsSection() {
         </SettingRow>
 
         {isMacOS && (
-          <SettingRow label={generalCopy.dock}>
+          <SettingRow data-setting-id="general.dock_icon" label={generalCopy.dock}>
             <StoredSwitch
               disabled={isDockSwitchDisabled}
               checked={dockIconEnabled ?? null}
@@ -172,7 +176,11 @@ export default function AppSettingsSection() {
           </SettingRow>
         )}
 
-        <SettingRow label={generalCopy.preventSleep} help={generalCopy.preventSleepHelp}>
+        <SettingRow
+          data-setting-id="general.prevent_sleep"
+          label={generalCopy.preventSleep}
+          help={generalCopy.preventSleepHelp}
+        >
           <StoredSwitch checked={wakelockEnabled ?? null} onCheckedChange={handleWakelockToggle} />
         </SettingRow>
 
@@ -180,20 +188,24 @@ export default function AppSettingsSection() {
         <OpenSubagentTabsRow />
 
         {COST_TRACKING_ENABLED && (
-          <SettingRow label={generalCopy.showCosts} help={generalCopy.showCostsHelp}>
+          <SettingRow
+            data-setting-id="display.show_costs"
+            label={generalCopy.showCosts}
+            help={generalCopy.showCostsHelp}
+          >
             <Switch checked={showPricing} onCheckedChange={handleShowPricingToggle} />
           </SettingRow>
         )}
       </SettingSection>
 
       <SettingSection id={SETTINGS_SECTION_IDS.appearance} title={appearanceCopy.section}>
-        <SettingRow label={appearanceCopy.theme}>
+        <SettingRow data-setting-id="appearance.theme" label={appearanceCopy.theme}>
           <ThemeSelector />
         </SettingRow>
-        <SettingRow label={appearanceCopy.palette}>
+        <SettingRow data-setting-id="appearance.palette" label={appearanceCopy.palette}>
           <ThemeFamilySelector />
         </SettingRow>
-        <SettingRow label={appearanceCopy.textSize}>
+        <SettingRow data-setting-id="appearance.text_size" label={appearanceCopy.textSize}>
           <FontSizeSelector />
         </SettingRow>
       </SettingSection>
@@ -214,12 +226,17 @@ export default function AppSettingsSection() {
         ) : (
           // A build pinned to a version has no updater.
           <SettingRow
+            data-setting-id="elsewhere.updates"
             label={aboutCopy.version}
             value={String(pinnedVersion || aboutCopy.development)}
             valueMono
           />
         )}
-        <SettingRow label={aboutCopy.feedback} help={aboutCopy.feedbackHelp}>
+        <SettingRow
+          data-setting-exempt="links to file feedback"
+          label={aboutCopy.feedback}
+          help={aboutCopy.feedbackHelp}
+        >
           <FeedbackLinks />
         </SettingRow>
       </SettingSection>

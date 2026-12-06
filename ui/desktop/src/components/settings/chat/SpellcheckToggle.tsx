@@ -44,6 +44,7 @@ export const SpellcheckRow = () => {
 
   return (
     <SettingRow
+      data-setting-id="display.spellcheck"
       label={displayCopy.spellcheck}
       help={displayCopy.spellcheckHelp}
       status={needsRestart ? displayCopy.restartToApply : undefined}

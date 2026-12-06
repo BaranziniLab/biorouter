@@ -14,7 +14,11 @@ export function OpenLinksInRow() {
   const [target, setTarget] = useState<LinkTarget>(readLinkTarget);
   if (isBrowserSurface()) return null;
   return (
-    <SettingRow label={displayCopy.openLinksIn} help={displayCopy.openLinksInHelp}>
+    <SettingRow
+      data-setting-id="display.open_links_in"
+      label={displayCopy.openLinksIn}
+      help={displayCopy.openLinksInHelp}
+    >
       <SegmentedControl<LinkTarget>
         options={displayCopy.openLinksOptions.map((option) => ({
           value: option.key as LinkTarget,

@@ -249,6 +249,7 @@ export default function ExtensionItem({
           disabled={isToggling}
           aria-labelledby={titleId}
           aria-describedby={description || provenance ? secondaryId : undefined}
+          data-setting-exempt="an installed extension's switch: Extension Manager owns it"
         />
       </div>
     </RowContextMenu>

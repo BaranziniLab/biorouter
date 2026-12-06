@@ -135,6 +135,7 @@ export function CrewTaskModelRow() {
 
   return (
     <SettingRow
+      data-setting-id="elsewhere.crew_task_model"
       label={crewTaskModelCopy.row}
       help={crewTaskModelCopy.help}
       value={value}
