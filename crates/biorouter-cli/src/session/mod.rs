@@ -1272,11 +1272,11 @@ impl CliSession {
         Ok(())
     }
 
+    /// The mode this session enforces, which is its agent's, not a fresh read of
+    /// the configuration: another window or terminal may have saved a different
+    /// one since this session started.
     fn handle_show_mode(&self) {
-        let mode = Config::global()
-            .get_biorouter_mode()
-            .unwrap_or(BioRouterMode::Auto);
-        output::biorouter_mode_message(&input::mode_status_line(mode));
+        output::biorouter_mode_message(&input::mode_status_line(self.agent.mode()));
     }
 
     /// `/dictionary add <term>` in the classic REPL: add a term from this chat, under
@@ -1528,7 +1528,11 @@ impl CliSession {
                 return Ok(());
             }
         };
+        // Saved for new sessions, and applied to this one from its next tool
+        // call: the agent enforces its own mode, which the saved value does not
+        // reach once the session has started.
         config.set_biorouter_mode(mode)?;
+        self.agent.set_mode(mode);
         output::biorouter_mode_message(&format!("Biorouter mode set to '{:?}'", mode));
         Ok(())
     }
