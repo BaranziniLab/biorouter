@@ -10,7 +10,7 @@ Biorouter connects to a wide range of LLM providers: commercial cloud APIs, inst
 
 > **Note.** These representative bundled lists change between releases. The authoritative definitions are the provider constants in `crates/biorouter/src/providers/` and the JSON files in `crates/biorouter/src/providers/declarative/`. The picker uses those definitions or the provider's own discovery path. A listed model still needs to be available to your account or endpoint.
 
-For a bundled list, new provider setup starts with its declared default and the picker moves that default first when it is in the available list and retains the other entries' order. Live Codex and GitHub Copilot lists use the account's reported priority instead. A saved selection remains selected, including a model no longer suggested for new chats.
+For a bundled list, new provider setup starts with its declared default and the picker moves that default first when it is in the available list and retains the other entries' order. GitHub Copilot's live list uses the account's reported priority instead. Codex's live list puts Biorouter's default first when the account lists it, else Codex's own default, then the account's order. A saved selection remains selected, including a model no longer suggested for new chats.
 
 ## Provider configuration panel
 
