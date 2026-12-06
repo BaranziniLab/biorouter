@@ -5,8 +5,8 @@
 > availability, correctness, tool calling at the size of a real first turn, streaming, speed,
 > and the security invariants the managed sidecar must keep.
 > **Status:** Current. Rewritten on 2026-10-10 for the two-model catalog at llama.cpp build
-> b11429, and updated on 2026-12-05 for the pin's move to build b12977, which this battery has
-> not yet been run against. Checked against
+> b11429, updated on 2026-12-05 for the pin's move to build b12977, and run against b12977 on
+> 2026-12-06 (the integration suite and the survey, both models). Checked against
 > [`crates/biorouter/src/providers/llamacpp.rs`](../../../crates/biorouter/src/providers/llamacpp.rs)
 > and [`crates/biorouter/src/providers/llamacpp_sidecar.rs`](../../../crates/biorouter/src/providers/llamacpp_sidecar.rs),
 > which stay the source of truth. A pass is only meaningful against the build it ran on.
@@ -72,16 +72,19 @@ LLAMACPP_TEST_MODEL=gemma4-31b \
 | `switching_models_restarts_sidecar` | A model switch restarts the server. |
 
 ⚠ The provider runs every reply through Biorouter's text recovery before a test sees it, so a
-reply that is a whole call written as JSON text (the 2026-10 failure itself) reaches both tool
-tests as a tool request and passes. None of these checks (the two tests, and the survey's rows
-4 and 5 below) looks at the `recovered_from_text` marker or prints logs, so a pass does not by
-itself prove llama-server parsed the call. In a real chat on the model, Biorouter's log tells
-them apart: a recovered call logs `recovered tool calls the model wrote as text`, with the model
-and the leak format.
+reply that is a whole call written as JSON text (the 2026-10 failure itself) reaches the tests
+as a tool request. Since 2026-12-06 the two tool tests above also fail when a tool request
+carries the `recovered_from_text` marker, so their pass means llama-server parsed the call
+itself. The survey's rows 4 and 5 below still accept a recovered call. In a real chat on the
+model, Biorouter's log tells them apart: a recovered call logs `recovered tool calls the model
+wrote as text`, with the model and the leak format.
 
-Measured on 2026-10-10 on an Apple M4 Max: Qwen3.8 27B passed 11 of 11 in 450 s. The binary
-leaves its last server running when it exits, because the sidecar manager lives in a static;
-the next Biorouter process to start a model reaps it.
+Measured on an Apple M4 Max: on 2026-10-10 at build b11429, Qwen3.8 27B passed 11 of 11 in
+450 s; on 2026-12-06 at build b12977, both models passed 11 of 11 starting from an empty model
+store, downloads included, Qwen3.8 27B in 484 s and Gemma 4 31B in 564 s. Each first launch
+was `-hf <spec> --hf-file <file>`. The binary leaves its last server running when it exits,
+because the sidecar manager lives in a static; the next Biorouter process to start a model
+reaps it.
 
 ### The survey (every model, a report)
 
@@ -121,8 +124,13 @@ reused by later runs, by the app and by Ollama's own tooling.
 
 Reference numbers, measured on 2026-10-10 on an M4 Max with nothing else on the GPU, at build
 b11429 (128k window, q8_0 KV cache, thinking off): Qwen3.8 27B prefilled ~31,000 tokens in 156 s and wrote
-free text at 18.3 tokens per second; Gemma 4 31B took 238 s and wrote at 16.9. A machine at the
-32 GiB minimum has a fraction of those GPU cores and will be several times slower.
+free text at 18.3 tokens per second; Gemma 4 31B took 238 s and wrote at 16.9. The survey on
+2026-12-06 at build b12977, same machine and settings with the CPU busy compiling: Qwen3.8 27B
+answered a 37,303-token prompt in 179 s (about 208 tokens per second) and wrote at 20.4; Gemma 4
+31B answered 39,096 tokens in 261 s (about 150) and wrote at 21.3. The Qwen3.8 file was the
+2026-12-01 upload, not the one the catalog pins (see
+[the model catalog](model-catalog.md#the-two-models)). A machine at the 32 GiB minimum has a
+fraction of those GPU cores and will be several times slower.
 
 ## Launch flags to expect
 

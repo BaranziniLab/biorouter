@@ -763,8 +763,18 @@ prompt both catalog models made structured tool calls reliably.
   #32962). The pin before it, b11429 (2026-10-05), was the first build with
   every fix the two catalog models need (Qwen3 tool parser, `reasoning_effort`
   in templates, the Gemma 4 required-tool grammar fix, `-hf` skipping draft
-  files), and b12977 carries them all. The measurements above are labelled
-  with the build they ran on; none was re-run on b12977. Bump the pin
+  files), and b12977 carries them all. Measured on b12977 (2026-12-06, M4
+  Max): the integration suite passed 11 of 11 for both models from an empty
+  cache through `-hf <spec> --hf-file <file>`, the survey passed all seven
+  checks for both, and the staged binary loads every library from its own
+  folder; the speed figures above are b11429's. ⚠ ggml-org re-uploaded
+  `Qwen3.8-27B-Q4_K_M.gguf` on 2026-11-08 (new source weights) and on
+  2026-12-01 as a re-conversion with a fused `ssm_beta_alpha` tensor. b11429
+  cannot load the 2026-12-01 file (`tensor 'blk.0.ssm_beta.weight' not
+  found`), so on that pin a fresh download of the default model fails to start.
+  b12977 loads it and the 2026-10 file whose size and SHA-256 `MODEL_CATALOG`
+  still pins; a fresh download no longer matches the pin, so the sidecar logs
+  a warning and uses it. Bump the pin
   deliberately and smoke-test, because llama.cpp releases multiple times a day
   with no semver.
 - **Linux floor:** llama-server needs glibc ≥ 2.35-ish plus `libssl3` and
@@ -793,9 +803,11 @@ prompt both catalog models made structured tool calls reliably.
   reuse `ollama pull qwen3.8:27b-q4_K_M`; `LLAMACPP_TEST_MODEL=gemma4-31b` or a
   raw spec switches it):
   `BIOROUTER_LLAMACPP_BIN=ui/desktop/src/bin/llamacpp/llama-server cargo test -p biorouter --test llamacpp_integration -- --ignored --test-threads=1`
-  (11 tests, 450 s for Qwen3.8 on 2026-10-10). ⚠ Its tool tests (and the
-  survey's) accept any `ToolRequest`, and replies pass through text recovery
-  first, so a whole-reply JSON call passes too. The binary leaves its last
+  (11 tests, 450 s for Qwen3.8 on 2026-10-10 at b11429; 484 s for Qwen3.8 and
+  564 s for Gemma 4 on 2026-12-06 at b12977, downloads included). Replies pass
+  through text recovery first; its two tool tests refuse a call carrying the
+  `recovered_from_text` marker, but the survey's tool rows still accept a
+  whole-reply JSON call. The binary leaves its last
   sidecar running at exit — statics never drop — and the next Biorouter
   process's `ensure()` reaps it. Checklist:
   [`docs/providers/llama-server/model-catalog-qa-checklist.md`](docs/providers/llama-server/model-catalog-qa-checklist.md).

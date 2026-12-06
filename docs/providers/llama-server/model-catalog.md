@@ -6,7 +6,7 @@
 > [`crates/biorouter/src/providers/llamacpp.rs`](../../../crates/biorouter/src/providers/llamacpp.rs)
 > and against [`llamacpp_sidecar.rs`](../../../crates/biorouter/src/providers/llamacpp_sidecar.rs)
 > on 2026-10-10 at llama.cpp build b11429, and again on 2026-12-05 when the pin moved to build
-> b12977. The code is the source of truth.
+> b12977; both models were run on b12977 on 2026-12-06. The code is the source of truth.
 > **Audience:** end users choosing a local model, and developers changing the catalog.
 
 Until October 2026 the catalog offered seven Gemma 4 and Qwen3.6 models, defaulting to small
@@ -30,6 +30,13 @@ entry pins the exact GGUF file name, byte size and SHA-256 (measured 2026-10-09)
 llama.cpp's downloader cannot pin a repository revision and ggml-org has re-uploaded files under
 the same names. A cached file whose size differs from the pin is still used, with a warning in
 the log.
+
+That has happened to Qwen3.8. ggml-org replaced `Qwen3.8-27B-Q4_K_M.gguf` on 2026-11-08 (new
+source weights, 19,403,684,480 bytes) and again on 2026-12-01 (19,403,678,976 bytes), so a
+download today does not match the pinned 18,973,870,528-byte file. The 2026-12-01 conversion
+fuses two tensors into one (`ssm_beta_alpha`), which build b11429 cannot load; build b12977
+loads both that file and the pinned one (checked 2026-12-06). Gemma 4's file has not changed
+since July 2026 and matches its pin.
 
 Any other GGUF can still be run by giving a raw Hugging Face spec, `owner/repo:QUANT`, as the
 model name. Such a spec is validated strictly before it reaches the server.
@@ -76,10 +83,10 @@ The sidecar looks for a copy already on disk before downloading anything:
    as downloaded.
 3. **A download** with llama.cpp's `-hf`, into the shared model store (`OLLAMA_MODELS`, or
    `~/.ollama/models`). A catalog model also names its pinned file with `--hf-file`, so the
-   download is exactly that file. From build b12977 llama.cpp matches the quant in a spec only
-   as a whole word, and `:Q4_0` alone no longer finds Gemma 4's `gemma-4-31B_q4_0-it.gguf`. A
-   raw `owner/repo:QUANT` spec still relies on that match, so in its file name the quant must
-   follow a `-`, `.` or `/` (as in `model-Q4_K_M.gguf`), not a `_`.
+   download is the file of that name in the repository today. From build b12977 llama.cpp
+   matches the quant in a spec only as a whole word, and `:Q4_0` alone no longer finds Gemma 4's
+   `gemma-4-31B_q4_0-it.gguf`. A raw `owner/repo:QUANT` spec still relies on that match, so in
+   its file name the quant must follow a `-`, `.` or `/` (as in `model-Q4_K_M.gguf`), not a `_`.
 
 `biorouter models local list` labels each model with the copy the sidecar would start from, in
 this order.
@@ -142,8 +149,11 @@ off. Reasoning is shown in the terminal, one block per thinking phase when the p
 ## Speed
 
 Measured on 2026-10-10 on an Apple M4 Max with nothing else on the GPU, at llama.cpp build
-b11429 (128k window, q8_0 KV cache, thinking off). These figures have not been re-measured on
-the current pin, b12977:
+b11429 (128k window, q8_0 KV cache, thinking off). On the current pin, b12977, the survey
+harness re-measured the first two columns on 2026-12-06 with longer prompts (about 208 and 150
+prompt tokens per second, 20.4 and 21.3 tokens per second of free text; see the
+[QA checklist](model-catalog-qa-checklist.md#the-battery-per-model)); rewriting a file was not
+re-measured:
 
 | Model | Cold prompt of ~31,000 tokens | Free text | Rewriting a file |
 | --- | --- | --- | --- |
