@@ -42,7 +42,6 @@ use crate::catalog::{
 use crate::config::extensions::{
     name_to_key, remove_extension, set_extension_silent, ExtensionEntry,
 };
-use crate::conversation::message::SecretDestination;
 use crate::pending_user_action::UserActionOutcome;
 
 use super::brxt::{
@@ -1274,7 +1273,7 @@ impl ExtensionInstallTransaction {
                 ttl,
             } => {
                 let spec = CredentialSpec {
-                    destination: SecretDestination::ExtensionEnv {
+                    destination: super::credentials::ExtensionDestination::ExtensionEnv {
                         extension_name: manifest.name.clone(),
                     },
                     vars: unmet.to_vec(),

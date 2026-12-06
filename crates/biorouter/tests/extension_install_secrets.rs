@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use biorouter::conversation::message::{SecretDestination, SecretKeyRequest};
 use biorouter::extension_install::{
     classify_supplied, compose_config, submit_credentials, BrxtEnvVar, BrxtManifest,
-    CredentialSpec, SubmitOutcome,
+    CredentialSpec, ExtensionDestination, SubmitOutcome,
 };
 use biorouter::pending_user_action::{
     PendingUserActions, ResolveOutcome, SecretsRequest, UserActionOutcome, UserActionRequest,
@@ -142,6 +142,7 @@ fn the_published_card_carries_no_value() {
             label: "SPOKEAGENT_PASSCODE".to_string(),
             description: Some("From the UCSF wiki credentials page".to_string()),
             required: true,
+            hint: None,
         }],
         SecretDestination::ExtensionEnv {
             extension_name: "spokeagent".to_string(),
@@ -171,6 +172,7 @@ async fn a_value_bearing_answer_to_a_credential_card_is_refused() {
                 label: "SPOKEAGENT_PASSCODE".to_string(),
                 description: None,
                 required: true,
+                hint: None,
             }],
             destination: SecretDestination::Keyring,
         }),
@@ -214,7 +216,7 @@ async fn the_install_learns_key_names_and_nothing_else() {
         None,
         "Configure".to_string(),
         CredentialSpec {
-            destination: SecretDestination::ExtensionEnv {
+            destination: ExtensionDestination::ExtensionEnv {
                 extension_name: "spokeagent".to_string(),
             },
             vars: vec![var("SPOKEAGENT_PASSCODE", true, true)],
@@ -306,6 +308,7 @@ fn a_credential_card_is_never_written_into_the_session() {
                 label: "SPOKEAGENT_PASSCODE".to_string(),
                 description: None,
                 required: true,
+                hint: None,
             }],
             SecretDestination::Keyring,
         ),
@@ -338,6 +341,7 @@ fn flattening_a_conversation_that_contains_the_card_yields_no_value() {
                 label: "SPOKEAGENT_PASSCODE".to_string(),
                 description: Some("From the UCSF wiki".to_string()),
                 required: true,
+                hint: None,
             }],
             SecretDestination::ExtensionEnv {
                 extension_name: "spokeagent".to_string(),

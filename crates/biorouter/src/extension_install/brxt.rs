@@ -54,6 +54,7 @@ impl BrxtEnvVar {
             label: self.key.clone(),
             description: (!self.description.is_empty()).then(|| self.description.clone()),
             required: self.required,
+            hint: None,
         }
     }
 }

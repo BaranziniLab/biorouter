@@ -34,8 +34,9 @@ mod recorded_tier_tests;
 pub use brxt::{BrxtBundle, BrxtEnvVar, BrxtManifest, BundledSkill};
 pub use claim::{ClaimPhase, ClaimSource, InstallClaim};
 pub use credentials::{
-    cancel_credentials, park_credentials, request_credentials, submit_credentials,
-    CredentialRequests, CredentialSpec, ParkedCredentials, SubmitOutcome, DEFAULT_CREDENTIAL_TTL,
+    cancel_credentials, park_credentials, request_credentials, submit_any_credentials,
+    submit_credentials, CredentialRequests, CredentialSpec, ExtensionDestination,
+    ParkedCredentials, SubmitOutcome, DEFAULT_CREDENTIAL_TTL,
 };
 pub use transaction::{
     classify_supplied, compose_config, CredentialPolicy, ExtensionInstallTransaction,

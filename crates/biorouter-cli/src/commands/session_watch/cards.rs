@@ -1076,6 +1076,7 @@ mod tests {
                 label: "API key".into(),
                 description: None,
                 required: true,
+                hint: None,
             }],
             destination: SecretDestination::Keyring,
         });
