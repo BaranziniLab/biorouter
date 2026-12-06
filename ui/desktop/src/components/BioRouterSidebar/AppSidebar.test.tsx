@@ -590,10 +590,23 @@ describe('AppSidebar: Dictionary', () => {
       'Knowledge',
       'Dictionary',
       'Applications',
+      'Models',
     ]);
     expect(screen.getByTestId('sidebar-dictionary-button')).toHaveClass('br-nav-row');
     // Reading the status store is not loading it: nothing went out when the sidebar mounted.
     expect(mocks.listDictionaryEntries).not.toHaveBeenCalled();
+  });
+
+  it('ends with Models, drawn with the model glyph, on the /models route', () => {
+    window.localStorage.setItem('biorouter:sidebar-components-expanded', 'true');
+    renderSidebar('/models');
+    const labels = componentLabels();
+    expect(labels[labels.length - 1]).toBe('Models');
+    const models = screen.getByTestId('sidebar-models-button');
+    expect(models).toHaveClass('br-nav-row');
+    expect(models).toHaveAttribute('aria-current', 'page');
+    // ENTITY_ICONS.model, the glyph every model chip uses.
+    expect(models.querySelector('svg')).toHaveClass('lucide-brain');
   });
 
   it('opens the group on the Dictionary route, as on any component route', () => {

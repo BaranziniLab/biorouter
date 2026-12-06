@@ -14,14 +14,23 @@ export const defaultModelCopy = {
   section: 'Default model',
   sectionHelp:
     'New chats start on this model. A chat can use another one from its composer without changing this.',
-  model: 'Model',
+  /** The row of the model new chats start on (the Models page's In use section). */
+  model: 'New chats',
   change: 'Change…',
   /** The button's accessible name. Pinned by hostManagedSettings and the focus-return tests. */
   changeName: 'Switch models',
-  providers: 'Providers',
-  manage: 'Manage…',
-  /** The button's accessible name. Pinned by hostManagedSettings. */
-  manageName: 'Configure providers',
+} as const;
+
+/**
+ * Settings › Models after the Models page (models page design PR 2, decision 3): one row that
+ * opens the page, and the danger zone.
+ */
+export const modelsPageLinkCopy = {
+  section: 'Models',
+  row: 'Models now have their own page',
+  open: 'Open Models',
+  /** The button's accessible name. */
+  openName: 'Open the Models page',
 } as const;
 
 /**

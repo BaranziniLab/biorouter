@@ -4430,7 +4430,7 @@ function deliverPendingAnywhereSettings(win: BrowserWindow) {
   )
     return;
   anywhereSettingsPendingNavigation.delete(win.id);
-  win.webContents.send('set-view', 'settings', 'dictation');
+  win.webContents.send('set-view', 'models', 'dictation');
 }
 
 async function openAnywhereSettings() {
@@ -9048,7 +9048,8 @@ function buildApplicationMenu() {
         {
           label: 'Switch Model…',
           click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'settings', 'models');
+            // The Models page (models page design PR 2), where the default model is changed.
+            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'models');
           },
         },
         {
