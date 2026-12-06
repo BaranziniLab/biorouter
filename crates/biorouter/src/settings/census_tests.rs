@@ -1,7 +1,8 @@
 //! Censuses 1, 2, 3, 6, 7 and 8: the registry is complete, it covers every key the code
-//! reads, it never offers a capability or destination key, sensitive entries are never
-//! plainly direct, no entry names a secret, and no built-in skill names a registry id.
-//! Census 5 is `golden_tiers.rs`.
+//! reads (directly or through a helper that forwards its key), it never offers a capability
+//! or destination key, sensitive entries are never plainly direct, no entry names a secret,
+//! and no built-in skill names a registry id. Beside them, every lock kind sits exactly on
+//! the entries whose door its policy narrows. Census 5 is `golden_tiers.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,9 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
 
-use super::registry::{registry, Area, Class, ListItem, Rule, Store, Tier, ValueType};
+use super::registry::{
+    registry, Area, Class, ListItem, Lock, Rule, Store, Surface, Tier, ValueType,
+};
 use super::unregistered::{unregistered_reason, UNREGISTERED_CONFIG_KEYS};
 
 fn crates_dir() -> PathBuf {
@@ -174,13 +177,59 @@ static ENV: Lazy<Regex> = Lazy::new(|| {
     )
     .expect("env pattern")
 });
-/// A string constant in one of Biorouter's own namespaces, counted wherever it is used.
-static CONST: Lazy<Regex> = Lazy::new(|| {
+/// A whole string literal in one of Biorouter's own namespaces, counted wherever it appears: as
+/// a constant's value, an argument to a helper the scan cannot follow
+/// (`ModelConfig::new_with_context_env(model, Some("BIOROUTER_PLANNER_CONTEXT_LIMIT"))`), or an
+/// element of a list a loop reads. A literal ending in `_` names a prefix (`"BIOROUTER_"`,
+/// `"BIOROUTER_SERVER__"`), not a key, and is not counted.
+static NAMESPACED_LITERAL: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
-        r#"const\s+[A-Z0-9_]+\s*:\s*&(?:'static\s+)?str\s*=\s*"((?:BIOROUTER_|LLAMACPP_|OLLAMA_|SMART_APPROVE_|SECURITY_|PERMISSION_)[A-Z0-9_]+)""#,
+        r#""((?:BIOROUTER_|LLAMACPP_|OLLAMA_|SMART_APPROVE_|SECURITY_|PERMISSION_)[A-Z0-9_]*[A-Z0-9])""#,
     )
-    .expect("const pattern")
+    .expect("namespaced literal pattern")
 });
+/// A key read whose key is a variable, `get_param::<usize>(key)` or `set_param(&key, …)`: inside
+/// a function or closure whose parameter it is, that function forwards its argument as a key.
+static PARAM_BY_NAME: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"\b(?:get_param|get_persisted_param|set_param)\s*(?:::\s*<[^"(]*>)?\s*\(\s*&?\s*([a-z_][a-z0-9_]*)\s*(?:\.\s*as_(?:str|ref)\s*\(\s*\)\s*)?[,)]"#,
+    )
+    .expect("param by name pattern")
+});
+/// An environment read whose name is a variable, `env::var(name)`.
+static ENV_BY_NAME: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"\benv::var(?:_os)?\s*\(\s*&?\s*([a-z_][a-z0-9_]*)\s*(?:\.\s*as_(?:str|ref)\s*\(\s*\)\s*)?\)"#,
+    )
+    .expect("env by name pattern")
+});
+/// A function item: `fn name`, with any `pub`, `pub(crate)`, `const`, `async`, `unsafe` or
+/// `extern "C"` before it.
+static FN_ITEM: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"(?:\b(pub)\b\s*(?:\([^)]*\)\s*)?)?(?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?)\s+)*\bfn\s+([a-z_][a-z0-9_]*)\b"#,
+    )
+    .expect("fn item pattern")
+});
+/// A closure bound to a name: `let read = |key: &str| …`, `let flag = move |k| …`, with any
+/// type written after the name.
+static CLOSURE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"\blet\s+(?:mut\s+)?([a-z_][a-z0-9_]*)\s*(?::[^=;]*)?=\s*(?:move\s+)?\|")
+        .expect("closure pattern")
+});
+/// A call by name, as a method (`.name(`) or not, with any turbofish.
+static CALL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"(\.\s*)?\b([a-z_][a-z0-9_]*)\s*(?:::\s*<[^"(;{}]*>\s*)?\("#)
+        .expect("call pattern")
+});
+/// An argument that names a constant, `WORKER_MODEL_KEY` or `setup::CREW_TASK_MODEL`.
+static CONSTANT_ARGUMENT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"^(?:(?:crate|self|super|[a-z_][a-z0-9_]*)\s*::\s*)*([A-Z][A-Z0-9_]*)$")
+        .expect("constant argument pattern")
+});
+/// An argument that is a key written as a literal.
+static LITERAL_ARGUMENT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"^"([A-Za-z0-9_\.]+)"$"#).expect("literal argument pattern"));
 /// Every string constant or static, of any value, so a key passed by its constant resolves.
 static STRING_CONST: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
@@ -627,13 +676,39 @@ fn child_module_dir(file: &Path) -> PathBuf {
     }
 }
 
-/// The workspace's non-test source, each file with its test code removed, and every string
-/// constant the code defines.
+/// The workspace's non-test source, each file with its test code removed, every string constant
+/// the code defines, and every helper that passes one of its arguments on as a key.
 struct WorkspaceSource {
     /// `(path shown, code)` for every file that is not test code.
     files: Vec<(String, String)>,
+    /// How the lexer reads each file's code, by the file's index.
+    kinds: Vec<Vec<Lexeme>>,
     /// Constant name to every value a constant of that name holds somewhere.
     constants: BTreeMap<String, BTreeSet<String>>,
+    /// The functions and closures whose callers' arguments are keys.
+    forwarders: Vec<Forwarder>,
+}
+
+impl WorkspaceSource {
+    fn new(files: Vec<(String, String)>) -> Self {
+        let mut constants: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (_, code) in &files {
+            for capture in STRING_CONST.captures_iter(code) {
+                constants
+                    .entry(capture[1].to_string())
+                    .or_default()
+                    .insert(capture[2].to_string());
+            }
+        }
+        let kinds: Vec<Vec<Lexeme>> = files.iter().map(|(_, code)| lex(code)).collect();
+        let forwarders = find_forwarders(&files, &kinds);
+        WorkspaceSource {
+            files,
+            kinds,
+            constants,
+            forwarders,
+        }
+    }
 }
 
 static WORKSPACE_SOURCE: Lazy<WorkspaceSource> = Lazy::new(|| {
@@ -665,16 +740,9 @@ static WORKSPACE_SOURCE: Lazy<WorkspaceSource> = Lazy::new(|| {
     }
 
     let mut files = Vec::new();
-    let mut constants: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (path, code) in stripped {
         if test_files.contains(&path) || test_dirs.iter().any(|dir| path.starts_with(dir)) {
             continue;
-        }
-        for capture in STRING_CONST.captures_iter(&code) {
-            constants
-                .entry(capture[1].to_string())
-                .or_default()
-                .insert(capture[2].to_string());
         }
         let shown = path
             .strip_prefix(&crates)
@@ -683,8 +751,403 @@ static WORKSPACE_SOURCE: Lazy<WorkspaceSource> = Lazy::new(|| {
             .to_string();
         files.push((shown, code));
     }
-    WorkspaceSource { files, constants }
+    WorkspaceSource::new(files)
 });
+
+// ------------------------------------------------- census 2: keys read through a helper
+
+/// A function or closure that passes one of its arguments on as a configuration or environment
+/// key, directly (`fn config_usize(key: &str, …) { get_param::<usize>(key) }`) or through
+/// another forwarder. The scan reads its callers' arguments as keys, so a setting read through
+/// a helper is seen as one read in place. S1's review found `context_budget.rs` and
+/// `workspace_summary.rs` reading ten keys that way, and `BIOROUTER_DECISION_PROVIDER` read
+/// only through a closure, none of them registered or listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Forwarder {
+    name: String,
+    /// The file a private function or a closure is defined in, whose calls alone can reach it;
+    /// `None` for a `pub` function or a method, which other files call.
+    file: Option<usize>,
+    /// It takes `self`, so it is called as `.name(…)`.
+    method: bool,
+    /// Its parameters, `self` not counted. A call with another count is something else.
+    arity: usize,
+    /// Which argument is the key.
+    key_at: usize,
+    /// The key goes to `env::var`, so only Biorouter's own namespaces count.
+    env: bool,
+}
+
+/// A function or a closure bound to a name: its parameters (`self` not counted) and its body.
+struct Callable {
+    name: String,
+    file: usize,
+    public: bool,
+    method: bool,
+    params: Vec<String>,
+    body: std::ops::Range<usize>,
+}
+
+/// The index of the bracket that closes the one at `open`, counting only code.
+fn closing(code: &str, kinds: &[Lexeme], open: usize) -> usize {
+    let bytes = code.as_bytes();
+    let mut depth = 0usize;
+    for i in open..bytes.len() {
+        if kinds[i] != Lexeme::Code {
+            continue;
+        }
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    bytes.len()
+}
+
+/// The pieces of `code[start..end]` split at top-level commas, a trailing comma ignored. With
+/// `angles`, `<…>` nests as well (a parameter's `HashMap<K, V>`), `->` and `=>` aside.
+fn split_top_level<'c>(
+    code: &'c str,
+    kinds: &[Lexeme],
+    start: usize,
+    end: usize,
+    angles: bool,
+) -> Vec<&'c str> {
+    let bytes = code.as_bytes();
+    let mut pieces = Vec::new();
+    let mut depth = 0i64;
+    let mut piece_start = start;
+    for i in start..end.min(bytes.len()) {
+        if kinds[i] != Lexeme::Code {
+            continue;
+        }
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'<' if angles => depth += 1,
+            b'>' if angles && !matches!(bytes.get(i.wrapping_sub(1)), Some(b'-' | b'=')) => {
+                depth -= 1
+            }
+            b',' if depth == 0 => {
+                pieces.push(code.get(piece_start..i).unwrap_or_default());
+                piece_start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = code.get(piece_start..end).unwrap_or_default();
+    if !last.trim().is_empty() {
+        pieces.push(last);
+    }
+    pieces
+}
+
+/// A parameter's name; `None` for `self` in any form, and "" for a pattern that is not one name.
+fn parameter_name(param: &str) -> Option<String> {
+    let head = param.split(':').next().unwrap_or_default().trim();
+    let mut bare = head.trim_start_matches('&').trim_start();
+    if let Some(lifetime) = bare.strip_prefix('\'') {
+        bare = lifetime
+            .trim_start_matches(|character: char| character.is_alphanumeric() || character == '_')
+            .trim_start();
+    }
+    for prefix in ["mut ", "ref "] {
+        bare = bare.strip_prefix(prefix).unwrap_or(bare).trim_start();
+    }
+    if bare == "self" {
+        return None;
+    }
+    let one_name = bare
+        .bytes()
+        .next()
+        .is_some_and(|byte| !byte.is_ascii_digit())
+        && bare
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    Some(if one_name {
+        bare.to_string()
+    } else {
+        String::new()
+    })
+}
+
+/// Where a function's body opens: the first `{` at depth 0, or `None` for a declaration that
+/// ends at `;` (`fn get(&self, key: &str) -> u8;` in a trait).
+fn body_start(code: &str, kinds: &[Lexeme], from: usize) -> Option<usize> {
+    let bytes = code.as_bytes();
+    let mut depth = 0i64;
+    for i in from..bytes.len() {
+        if kinds[i] != Lexeme::Code {
+            continue;
+        }
+        match bytes[i] {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            b'{' if depth == 0 => return Some(i),
+            b';' | b'}' if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Where an expression that starts at `from` ends: a `;` or `,` at its depth, or the bracket
+/// that closes the one around it.
+fn expression_end(code: &str, kinds: &[Lexeme], from: usize) -> usize {
+    let bytes = code.as_bytes();
+    let mut depth = 0i64;
+    for i in from..bytes.len() {
+        if kinds[i] != Lexeme::Code {
+            continue;
+        }
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return i;
+                }
+            }
+            b';' | b',' if depth == 0 => return i,
+            _ => {}
+        }
+    }
+    bytes.len()
+}
+
+/// Every function and named closure in one file.
+fn callables_in(file: usize, code: &str, kinds: &[Lexeme]) -> Vec<Callable> {
+    let bytes = code.as_bytes();
+    let skip_space = |mut i: usize| {
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        i
+    };
+    let mut callables = Vec::new();
+    for capture in FN_ITEM.captures_iter(code) {
+        let Some(name) = capture.get(2) else {
+            continue;
+        };
+        if kinds[name.start()] != Lexeme::Code {
+            continue;
+        }
+        let mut i = skip_space(name.end());
+        if bytes.get(i) == Some(&b'<') {
+            let mut depth = 0i64;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'<' => depth += 1,
+                    b'>' if bytes[i - 1] != b'-' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            i = skip_space(i);
+        }
+        if bytes.get(i) != Some(&b'(') {
+            continue;
+        }
+        let close = closing(code, kinds, i);
+        let mut method = false;
+        let mut params = Vec::new();
+        for piece in split_top_level(code, kinds, i + 1, close, true) {
+            match parameter_name(piece) {
+                Some(param) => params.push(param),
+                None => method = true,
+            }
+        }
+        let Some(open) = body_start(code, kinds, close + 1) else {
+            continue;
+        };
+        callables.push(Callable {
+            name: name.as_str().to_string(),
+            file,
+            public: capture.get(1).is_some(),
+            method,
+            params,
+            body: open..closing(code, kinds, open),
+        });
+    }
+    for capture in CLOSURE.captures_iter(code) {
+        let Some(whole) = capture.get(0) else {
+            continue;
+        };
+        if kinds[whole.start()] != Lexeme::Code {
+            continue;
+        }
+        let open_bar = whole.end() - 1;
+        let Some(close_bar) =
+            (open_bar + 1..bytes.len()).find(|&i| kinds[i] == Lexeme::Code && bytes[i] == b'|')
+        else {
+            continue;
+        };
+        let params: Vec<String> = split_top_level(code, kinds, open_bar + 1, close_bar, true)
+            .into_iter()
+            .filter_map(parameter_name)
+            .collect();
+        let mut start = first_code(code, kinds, close_bar + 1);
+        if code.get(start..).is_some_and(|rest| rest.starts_with("->")) {
+            match (start..bytes.len()).find(|&i| kinds[i] == Lexeme::Code && bytes[i] == b'{') {
+                Some(open) => start = open,
+                None => continue,
+            }
+        }
+        let body = if bytes.get(start) == Some(&b'{') {
+            start..closing(code, kinds, start)
+        } else {
+            start..expression_end(code, kinds, start)
+        };
+        callables.push(Callable {
+            name: capture[1].to_string(),
+            file,
+            public: false,
+            method: false,
+            params,
+            body,
+        });
+    }
+    callables
+}
+
+/// The reads in one file whose key is a variable: where, the variable, and whether it is an
+/// environment read.
+fn reads_by_name(code: &str, kinds: &[Lexeme]) -> Vec<(usize, String, bool)> {
+    let mut reads = Vec::new();
+    for (pattern, env) in [(&*PARAM_BY_NAME, false), (&*ENV_BY_NAME, true)] {
+        for capture in pattern.captures_iter(code) {
+            let (Some(whole), Some(variable)) = (capture.get(0), capture.get(1)) else {
+                continue;
+            };
+            if kinds[whole.start()] == Lexeme::Code {
+                reads.push((variable.start(), variable.as_str().to_string(), env));
+            }
+        }
+    }
+    reads
+}
+
+/// The calls in one file that reach a forwarder: where, which forwarder, and the arguments.
+fn forwarder_calls<'c, 'f>(
+    code: &'c str,
+    kinds: &[Lexeme],
+    file: usize,
+    forwarders: &'f [Forwarder],
+) -> Vec<(usize, &'f Forwarder, Vec<&'c str>)> {
+    let mut calls = Vec::new();
+    if forwarders.is_empty() {
+        return calls;
+    }
+    for capture in CALL.captures_iter(code) {
+        let (Some(whole), Some(name)) = (capture.get(0), capture.get(2)) else {
+            continue;
+        };
+        if kinds[name.start()] != Lexeme::Code {
+            continue;
+        }
+        // `fn name(` defines it rather than calling it.
+        let before = code.get(..name.start()).unwrap_or_default().trim_end();
+        if before.ends_with("fn")
+            && !before
+                .get(..before.len() - 2)
+                .and_then(|rest| rest.bytes().last())
+                .is_some_and(is_ident_byte)
+        {
+            continue;
+        }
+        let method = capture.get(1).is_some();
+        let reached: Vec<&Forwarder> = forwarders
+            .iter()
+            .filter(|forwarder| {
+                forwarder.name == name.as_str()
+                    && forwarder.method == method
+                    && forwarder.file.is_none_or(|own| own == file)
+            })
+            .collect();
+        if reached.is_empty() {
+            continue;
+        }
+        let open = whole.end() - 1;
+        let args = split_top_level(code, kinds, open + 1, closing(code, kinds, open), false);
+        for forwarder in reached {
+            if forwarder.arity == args.len() {
+                calls.push((name.start(), forwarder, args.clone()));
+            }
+        }
+    }
+    calls
+}
+
+/// Every forwarder in the workspace: those that read a parameter as a key, then those that pass
+/// a parameter to a forwarder, until no more are found.
+fn find_forwarders(files: &[(String, String)], kinds: &[Vec<Lexeme>]) -> Vec<Forwarder> {
+    let callables: Vec<Vec<Callable>> = files
+        .iter()
+        .enumerate()
+        .map(|(file, (_, code))| callables_in(file, code, &kinds[file]))
+        .collect();
+    let forwarder = |callable: &Callable, key_at: usize, env: bool| Forwarder {
+        name: callable.name.clone(),
+        file: (!callable.public && !callable.method).then_some(callable.file),
+        method: callable.method,
+        arity: callable.params.len(),
+        key_at,
+        env,
+    };
+    // A parameter named at `at` inside a callable's body makes it a forwarder.
+    let forwarders_at = |file: usize, at: usize, variable: &str, env: bool| -> Vec<Forwarder> {
+        callables[file]
+            .iter()
+            .filter(|callable| callable.body.contains(&at))
+            .filter_map(|callable| {
+                let key_at = callable.params.iter().position(|param| param == variable)?;
+                Some(forwarder(callable, key_at, env))
+            })
+            .collect()
+    };
+    let mut found: Vec<Forwarder> = Vec::new();
+    for (file, (_, code)) in files.iter().enumerate() {
+        for (at, variable, env) in reads_by_name(code, &kinds[file]) {
+            for candidate in forwarders_at(file, at, &variable, env) {
+                if !found.contains(&candidate) {
+                    found.push(candidate);
+                }
+            }
+        }
+    }
+    loop {
+        let mut more = Vec::new();
+        for (file, (_, code)) in files.iter().enumerate() {
+            for (at, callee, args) in forwarder_calls(code, &kinds[file], file, &found) {
+                let Some(argument) = args.get(callee.key_at) else {
+                    continue;
+                };
+                let variable = argument.trim().trim_start_matches('&').trim();
+                for candidate in forwarders_at(file, at, variable, callee.env) {
+                    if !found.contains(&candidate) && !more.contains(&candidate) {
+                        more.push(candidate);
+                    }
+                }
+            }
+        }
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
+    }
+}
 
 /// What the scan of the workspace found: every key read, with the first file that reads it,
 /// and every constant passed as a key that no string constant defines.
@@ -694,12 +1157,17 @@ struct KeysRead {
 }
 
 /// Every configuration and Biorouter environment key the workspace's non-test code reads,
-/// whether written as a literal or passed by its constant.
+/// written as a literal or passed by its constant, directly or through a helper, and every
+/// literal in Biorouter's own namespaces.
 fn keys_the_code_reads() -> KeysRead {
-    let source = &*WORKSPACE_SOURCE;
+    keys_read_in(&WORKSPACE_SOURCE)
+}
+
+fn keys_read_in(source: &WorkspaceSource) -> KeysRead {
     let mut keys = BTreeMap::new();
     let mut unresolved = BTreeSet::new();
-    for (shown, code) in &source.files {
+    for (file, (shown, code)) in source.files.iter().enumerate() {
+        let kinds = &source.kinds[file];
         let mut found = |key: &str| {
             keys.entry(key.to_string()).or_insert_with(|| shown.clone());
         };
@@ -735,8 +1203,28 @@ fn keys_the_code_reads() -> KeysRead {
                 _ => {}
             }
         }
-        for capture in CONST.captures_iter(code) {
-            found(&capture[1]);
+        for (_, forwarder, args) in forwarder_calls(code, kinds, file, &source.forwarders) {
+            let Some(argument) = args.get(forwarder.key_at) else {
+                continue;
+            };
+            let argument = argument.trim().trim_start_matches('&').trim();
+            if let Some(literal) = LITERAL_ARGUMENT.captures(argument) {
+                if !forwarder.env || OWN_NAMESPACE.is_match(&literal[1]) {
+                    found(&literal[1]);
+                }
+            } else if let Some(constant) = CONSTANT_ARGUMENT.captures(argument) {
+                resolve(&constant[1], forwarder.env, &mut found);
+            }
+        }
+        for capture in NAMESPACED_LITERAL.captures_iter(code) {
+            let Some(quote) = capture.get(0).map(|whole| whole.start()) else {
+                continue;
+            };
+            let opens_a_literal = kinds[quote] == Lexeme::Literal
+                && (quote == 0 || kinds[quote - 1] != Lexeme::Literal);
+            if opens_a_literal {
+                found(&capture[1]);
+            }
         }
         for capture in MACRO.captures_iter(code) {
             found(&capture[1]);
@@ -809,6 +1297,161 @@ fn the_scan_sees_keys_passed_by_their_constants() {
     ] {
         assert!(read.contains_key(key), "the scan did not see {key}");
     }
+}
+
+/// S1's second review: keys read through a helper that takes the key as a parameter were
+/// invisible, so a setting added that way passed the census unregistered. Each is read only
+/// through such a helper or closure, or named only as an argument the scan cannot follow.
+#[test]
+fn the_scan_sees_keys_read_through_helpers() {
+    let read = keys_the_code_reads().keys;
+    for key in [
+        // `context_budget.rs`'s private `config_usize`.
+        "CONTEXT_INJECTION_BUDGET_TOKENS",
+        "MAX_HINTS_FILE_TOKENS",
+        "MAX_MOIM_TOKENS",
+        "MAX_SKILL_BODY_TOKENS",
+        // `workspace_summary.rs`'s `config_bool`, `config_usize` and `config_u64`.
+        "CONTEXT_WORKSPACE_SUMMARY",
+        "CONTEXT_WORKSPACE_SUMMARY_BUDGET_MS",
+        "CONTEXT_WORKSPACE_SUMMARY_MAX_DEPTH",
+        "CONTEXT_WORKSPACE_SUMMARY_MAX_ENTRIES",
+        "CONTEXT_WORKSPACE_SUMMARY_MAX_TOKENS",
+        "CONTEXT_WORKSPACE_SUMMARY_TTL_SECS",
+        // A `read` closure in `decision/service.rs` and `commands/decide.rs`.
+        "BIOROUTER_DECISION_PROVIDER",
+        // The `flag` closure in `routes/apps.rs`.
+        "brsdk_tracing",
+        // A literal handed to `ModelConfig::new_with_context_env`.
+        "BIOROUTER_PLANNER_CONTEXT_LIMIT",
+    ] {
+        assert!(read.contains_key(key), "the scan did not see {key}");
+    }
+    let forwarders = &WORKSPACE_SOURCE.forwarders;
+    let file_of = |shown: &str| {
+        WORKSPACE_SOURCE
+            .files
+            .iter()
+            .position(|(file, _)| file.ends_with(shown))
+            .expect("the file is scanned")
+    };
+    for (name, file) in [
+        ("config_usize", "biorouter/src/context_budget.rs"),
+        ("config_u64", "biorouter/src/agents/workspace_summary.rs"),
+        ("read", "biorouter/src/decision/service.rs"),
+    ] {
+        assert!(
+            forwarders
+                .iter()
+                .any(|forwarder| forwarder.name == name && forwarder.file == Some(file_of(file))),
+            "{name} in {file} is not seen forwarding its key"
+        );
+    }
+    // `Config::get(&self, key, is_secret)` forwards to `get_param`, and other files call it.
+    assert!(forwarders.iter().any(|forwarder| forwarder.name == "get"
+        && forwarder.method
+        && forwarder.file.is_none()
+        && forwarder.arity == 2
+        && forwarder.key_at == 0));
+}
+
+/// Each shape a helper takes, and what is not a helper.
+#[test]
+fn the_scan_follows_keys_through_helpers() {
+    let a = r#"
+fn config_usize(key: &str, default: usize) -> usize {
+    Config::global().get_param::<usize>(key).unwrap_or(default)
+}
+fn budget() -> usize { config_usize("HELPER_KEY", 4) }
+fn wrapped(name: &str) -> usize { config_usize(name, 1) }
+fn through() -> usize { wrapped("TRANSITIVE_KEY") }
+const BY_CONSTANT: &str = "CONSTANT_KEY";
+fn constant() -> usize { config_usize(BY_CONSTANT, 2) }
+fn closures(config: &Config) {
+    let read = |key: &str| config.get_param::<String>(key).ok();
+    read("CLOSURE_KEY");
+    let flag = move |k: &str, fallback: bool| -> bool {
+        config.get_param::<bool>(k).unwrap_or(fallback)
+    };
+    flag("TYPED_CLOSURE_KEY", false);
+}
+struct Reader;
+impl Reader {
+    pub fn read_flag<'a>(&'a self, key: &str) -> bool {
+        self.inner().get_param::<bool>(key).unwrap_or(false)
+    }
+}
+fn env_helper(name: &str) -> bool { std::env::var(name).is_ok() }
+fn envs() { env_helper("BIOROUTER_ENV_HELPER_KEY"); env_helper("HOME"); }
+fn wrong_arity() { config_usize("ARITY_KEY"); }
+fn not_a_key(key: &str) -> usize { key.len() }
+fn plain() { not_a_key("NOT_A_KEY"); }
+fn named() -> &'static str { "BIOROUTER_ONLY_NAMED" }
+fn escaped() -> &'static str { "say \"BIOROUTER_ESCAPED\" twice" }
+const PREFIXES: &[&str] = &["BIOROUTER_", "BIOROUTER_PRIVATE__"];
+"#;
+    let b = r#"
+fn config_usize(key: &str, default: usize) -> usize { key.len() + default }
+fn elsewhere(reader: &Reader) {
+    config_usize("OTHER_FILE_KEY", 1);
+    reader.read_flag("METHOD_KEY");
+    budget("NOT_A_HELPER_KEY");
+}
+"#;
+    let source = WorkspaceSource::new(vec![
+        ("a.rs".to_string(), a.to_string()),
+        ("b.rs".to_string(), b.to_string()),
+    ]);
+    let KeysRead { keys, unresolved } = keys_read_in(&source);
+    assert!(unresolved.is_empty(), "{unresolved:?}");
+    for key in [
+        "HELPER_KEY",
+        "TRANSITIVE_KEY",
+        "CONSTANT_KEY",
+        "CLOSURE_KEY",
+        "TYPED_CLOSURE_KEY",
+        "METHOD_KEY",
+        "BIOROUTER_ENV_HELPER_KEY",
+        "BIOROUTER_ONLY_NAMED",
+    ] {
+        assert!(keys.contains_key(key), "missed {key}: {keys:?}");
+    }
+    for key in [
+        // The call does not match the helper's parameters.
+        "ARITY_KEY",
+        // The function reads its parameter, but not as a key.
+        "NOT_A_KEY",
+        // b.rs has its own private `config_usize`, which is no helper.
+        "OTHER_FILE_KEY",
+        // `budget` takes no key.
+        "NOT_A_HELPER_KEY",
+        // An environment helper counts only Biorouter's own names.
+        "HOME",
+        // Part of a longer literal.
+        "BIOROUTER_ESCAPED",
+        // Prefixes, not keys.
+        "BIOROUTER_",
+        "BIOROUTER_PRIVATE__",
+    ] {
+        assert!(!keys.contains_key(key), "counted {key}: {keys:?}");
+    }
+    let config_usize: Vec<&Forwarder> = source
+        .forwarders
+        .iter()
+        .filter(|forwarder| forwarder.name == "config_usize")
+        .collect();
+    assert_eq!(config_usize.len(), 1, "{config_usize:?}");
+    assert_eq!(
+        config_usize[0].file,
+        Some(0),
+        "a private helper is its file's"
+    );
+    let read_flag = source
+        .forwarders
+        .iter()
+        .find(|forwarder| forwarder.name == "read_flag")
+        .expect("the method helper");
+    assert!(read_flag.method && read_flag.file.is_none() && read_flag.arity == 1);
 }
 
 #[test]
@@ -929,6 +1572,88 @@ fn the_scan_leaves_no_test_function_behind() {
         leaks.is_empty(),
         "files whose test code the scan kept: {leaks:#?}"
     );
+}
+
+// ---------------------------------------------------------------------------- locks
+
+/// Each lock kind sits on the entries whose door a policy narrows today, so a write that asks the
+/// locks first meets them (DESIGN, "Asked before any write"). S1's second review found
+/// `managed:dictation` and `host_managed` defined and attached to nothing, which read every
+/// dictionary and history setting as unlocked under a managed dictation policy. The sets are
+/// pinned: a door a policy starts narrowing adds its entry here and in `registry.json` together,
+/// and a new lock kind does not compile until it has its arm.
+#[test]
+fn every_lock_kind_sits_where_its_policy_narrows_a_door() {
+    let expected = |lock: Lock| -> BTreeSet<&'static str> {
+        match lock {
+            // `PermissionManager` refuses a change to a tool the managed policy names.
+            Lock::ManagedPermissions => {
+                BTreeSet::from(["approvals.tool_permission", "approvals.smart_permission"])
+            }
+            // The managed `dictation:` block. `dictionary` and `dictionary_agent_writes` deny
+            // every `dictionary__` tool and refuse raising the dictionary's settings
+            // (`routes/dictionary.rs`, `authority_of`); `history` refuses raising the history
+            // switches (`routes/dictation_history.rs`, `authority_of`); `enabled` and `capture`
+            // refuse turning on dictation into other apps (`main.ts`, `dictation:anywhere:set`).
+            // The other dictation rows have no door that reads the policy.
+            Lock::ManagedDictation => BTreeSet::from([
+                "capabilities.dictionary",
+                "dictation.anywhere",
+                "dictation.history",
+                "dictation.public_by_default",
+                "dictionary.agent_terms",
+                "dictionary.learn_from_chats",
+            ]),
+            // A browser-served daemon refuses a capability-key write from a page it did not admit
+            // (SD-1, SD-18), so Switch models (the default and the decision models) and the
+            // provider reset are disabled there; Manage providers stays live.
+            Lock::HostManaged => BTreeSet::from([
+                "elsewhere.default_model",
+                "elsewhere.decision_model",
+                "elsewhere.reset_provider",
+            ]),
+        }
+    };
+    for lock in [
+        Lock::ManagedPermissions,
+        Lock::ManagedDictation,
+        Lock::HostManaged,
+    ] {
+        let attached: BTreeSet<&str> = registry()
+            .settings
+            .iter()
+            .filter(|entry| entry.locks.contains(&lock))
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert!(!attached.is_empty(), "{lock:?} sits on no entry");
+        assert_eq!(attached, expected(lock), "the entries {lock:?} sits on");
+    }
+
+    // What the pinned lists must agree with, read from the entries themselves.
+    for entry in &registry().settings {
+        assert_eq!(
+            matches!(entry.store, Store::Permission { .. }),
+            entry.locks.contains(&Lock::ManagedPermissions),
+            "{}: a permission store and only a permission store carries managed:permissions",
+            entry.id
+        );
+        if let Store::Record { record, .. } = &entry.store {
+            if matches!(record.as_str(), "dictionary" | "dictation_history") {
+                assert!(
+                    entry.locks.contains(&Lock::ManagedDictation),
+                    "{}: the managed dictation block narrows its record",
+                    entry.id
+                );
+            }
+        }
+        if entry.locks.contains(&Lock::HostManaged) {
+            assert!(
+                entry.surfaces.contains(&Surface::Served),
+                "{}: host management exists only on a served daemon",
+                entry.id
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------- census 3

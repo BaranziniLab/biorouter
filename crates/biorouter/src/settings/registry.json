@@ -29,6 +29,7 @@
     {"id": "certificates", "label": "Certificates"},
     {"id": "loop_pacing", "label": "Loop pacing"},
     {"id": "context", "label": "Context and compaction"},
+    {"id": "context_budgets", "label": "Context budgets and file map"},
     {"id": "local_runtime", "label": "Local runtime"},
     {"id": "diagnostics", "label": "Diagnostics"},
     {"id": "workspace", "label": "Workspace and tabs"},
@@ -1758,7 +1759,8 @@
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "dictionary"}
+      "ui": {"section": "dictionary"},
+      "locks": ["managed:dictation"]
     },
     {
       "id": "contexts.office_word",
@@ -2099,7 +2101,8 @@
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop"],
-      "ui": {"section": "dictation"}
+      "ui": {"section": "dictation"},
+      "locks": ["managed:dictation"]
     },
     {
       "id": "dictation.shortcut",
@@ -2225,7 +2228,8 @@
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "dictation-history"}
+      "ui": {"section": "dictation-history"},
+      "locks": ["managed:dictation"]
     },
     {
       "id": "dictation.public_by_default",
@@ -2241,7 +2245,8 @@
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "dictation-history"}
+      "ui": {"section": "dictation-history"},
+      "locks": ["managed:dictation"]
     },
     {
       "id": "dictation.idle_unload",
@@ -2291,7 +2296,8 @@
         "tighten": "direct"
       },
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "dictionary"}
+      "ui": {"section": "dictionary"},
+      "locks": ["managed:dictation"]
     },
     {
       "id": "dictionary.learn_from_chats",
@@ -2307,7 +2313,8 @@
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "dictionary"}
+      "ui": {"section": "dictionary"},
+      "locks": ["managed:dictation"]
     },
     {
       "id": "usage.monthly_limit",
@@ -3312,6 +3319,166 @@
       "surfaces": ["desktop", "served", "terminal"]
     },
     {
+      "id": "advanced.injection_budget",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "Instruction budget",
+      "help": "Tokens that extension instructions and project instruction files may take together each turn. 0 has no ceiling.",
+      "words": ["injection budget", "instruction budget"],
+      "type": {"kind": "int", "min": 0, "max": 1000000, "unit": "tokens", "example": 48000, "zero_means": "no ceiling"},
+      "default": 48000,
+      "store": {"kind": "config", "key": "CONTEXT_INJECTION_BUDGET_TOKENS"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.hints_file_budget",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "Instruction file size",
+      "help": "Tokens one project instruction file may take before it is cut. 0 has no ceiling.",
+      "words": ["hints file size", "agents.md size"],
+      "type": {"kind": "int", "min": 0, "max": 1000000, "unit": "tokens", "example": 24000, "zero_means": "no ceiling"},
+      "default": 24000,
+      "store": {"kind": "config", "key": "MAX_HINTS_FILE_TOKENS"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.context_note_budget",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "Context note size",
+      "help": "Tokens one context note may take before it is cut. 0 has no ceiling.",
+      "words": ["context note budget", "moim size"],
+      "type": {"kind": "int", "min": 0, "max": 1000000, "unit": "tokens", "example": 8000, "zero_means": "no ceiling"},
+      "default": 8000,
+      "store": {"kind": "config", "key": "MAX_MOIM_TOKENS"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.skill_body_budget",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "Skill text size",
+      "help": "Tokens a skill you choose may add to a turn before it is cut. 0 has no ceiling.",
+      "words": ["skill size", "skill budget"],
+      "type": {"kind": "int", "min": 0, "max": 1000000, "unit": "tokens", "example": 16000, "zero_means": "no ceiling"},
+      "default": 16000,
+      "store": {"kind": "config", "key": "MAX_SKILL_BODY_TOKENS"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.workspace_map",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "Workspace file map",
+      "help": "Give the model a short map of the files in the chat's folder each turn.",
+      "words": ["file map", "folder map", "workspace summary"],
+      "type": {"kind": "bool", "on": "On", "off": "Off"},
+      "default": true,
+      "store": {"kind": "config", "key": "CONTEXT_WORKSPACE_SUMMARY"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.workspace_map_entries",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "File map entries",
+      "help": "Most files the workspace file map lists.",
+      "words": ["file map entries"],
+      "type": {"kind": "int", "min": 1, "max": 20000, "unit": "files", "example": 200},
+      "default": 200,
+      "store": {"kind": "config", "key": "CONTEXT_WORKSPACE_SUMMARY_MAX_ENTRIES"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.workspace_map_depth",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "File map depth",
+      "help": "Folder levels the workspace file map walks.",
+      "words": ["file map depth"],
+      "type": {"kind": "int", "min": 1, "max": 32, "unit": "levels", "example": 3},
+      "default": 3,
+      "store": {"kind": "config", "key": "CONTEXT_WORKSPACE_SUMMARY_MAX_DEPTH"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.workspace_map_tokens",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "File map size",
+      "help": "Tokens the workspace file map may take. 0 has no ceiling.",
+      "words": ["file map size"],
+      "type": {"kind": "int", "min": 0, "max": 100000, "unit": "tokens", "example": 2000, "zero_means": "no ceiling"},
+      "default": 2000,
+      "store": {"kind": "config", "key": "CONTEXT_WORKSPACE_SUMMARY_MAX_TOKENS"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.workspace_map_refresh",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "File map refresh",
+      "help": "Seconds a workspace file map is reused before the folder is walked again.",
+      "words": ["file map cache"],
+      "type": {"kind": "int", "min": 0, "max": 86400, "unit": "seconds", "example": 30},
+      "default": 30,
+      "store": {"kind": "config", "key": "CONTEXT_WORKSPACE_SUMMARY_TTL_SECS"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
+      "id": "advanced.workspace_map_wait",
+      "area": "advanced",
+      "group": "context_budgets",
+      "label": "File map wait",
+      "help": "Milliseconds a turn waits for the folder walk before going on without a map. 0 means the default.",
+      "words": ["file map timeout"],
+      "type": {"kind": "int", "min": 0, "max": 60000, "unit": "milliseconds", "example": 1500, "zero_means": "the default"},
+      "default": 1500,
+      "store": {"kind": "config", "key": "CONTEXT_WORKSPACE_SUMMARY_BUDGET_MS"},
+      "scope": "machine",
+      "effect": "next_turn",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"]
+    },
+    {
       "id": "advanced.llamacpp_context_size",
       "area": "advanced",
       "group": "local_runtime",
@@ -3848,7 +4015,8 @@
       "class": "X",
       "rule": {"kind": "delegated"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "defaultModel"}
+      "ui": {"section": "defaultModel"},
+      "locks": ["host_managed"]
     },
     {
       "id": "elsewhere.model_options",
@@ -3928,7 +4096,8 @@
       "class": "$",
       "rule": {"kind": "delegated"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "defaultModel"}
+      "ui": {"section": "defaultModel"},
+      "locks": ["host_managed"]
     },
     {
       "id": "elsewhere.local_models",
@@ -4264,7 +4433,8 @@
       "class": "D",
       "rule": {"kind": "person"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "modelsDangerZone"}
+      "ui": {"section": "modelsDangerZone"},
+      "locks": ["host_managed"]
     },
     {
       "id": "elsewhere.chrome_import",

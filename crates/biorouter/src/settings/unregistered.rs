@@ -1,6 +1,9 @@
-//! Configuration and environment keys the code reads that the registry deliberately does not
+//! Configuration and environment keys the code names that the registry deliberately does not
 //! list, each with its reason. Census 2 (`every_config_key_the_code_reads_is_registered`)
-//! requires every key it finds to be registered or here.
+//! requires every key it finds to be registered or here: a key read directly or through a
+//! helper that forwards it, and any whole string literal in Biorouter's own namespaces
+//! (`BIOROUTER_`, `LLAMACPP_`, `OLLAMA_` and the approval prefixes), which also catches a few
+//! names Biorouter only sets for a process it starts.
 //!
 //! A key here is not settable from a chat (unknown keys are refused, decision O-6); the
 //! person can still edit `config.yaml` in Settings > App > Configuration. A pattern ending in
@@ -19,6 +22,8 @@ const SECTION: &str = "a configuration section another capability owns";
 const DEAD: &str = "its section is not mounted (inventory F6)";
 const RECORD: &str =
     "a migration or activation record Biorouter keeps for itself, not a preference";
+const CHILD_ENV: &str =
+    "a variable Biorouter sets for a hook or child process it starts; it never reads it";
 
 pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     // Models.
@@ -35,7 +40,9 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_EDITOR_MODEL", MODELS),
     ("BIOROUTER_PLANNER_MODEL", MODELS),
     ("BIOROUTER_PLANNER_PROVIDER", MODELS),
+    ("BIOROUTER_PLANNER_CONTEXT_LIMIT", MODELS),
     ("BIOROUTER_DECISION_MODEL", MODELS),
+    ("BIOROUTER_DECISION_PROVIDER", MODELS),
     ("BIOROUTER_WORKER_MODEL", MODELS),
     ("BIOROUTER_WORKER_PROVIDER", MODELS),
     ("BIOROUTER_WORKER_CONTEXT_LIMIT", MODELS),
@@ -108,12 +115,18 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
         "a serve flag (SD-16)",
     ),
     ("BIOROUTER_SHARED_DAEMON", LAUNCH),
+    // The daemon's server namespace: the secret above is the one row read as a secret; the
+    // desktop's legacy `envToggles` set `BIOROUTER_SERVER__MEMORY` and
+    // `BIOROUTER_SERVER__COMPUTER_CONTROLLER` in the daemon's environment at launch.
+    ("BIOROUTER_SERVER__*", LAUNCH),
     ("BIOROUTER_DAEMON_STARTUP_LOG", LAUNCH),
     (
         "BIOROUTER_DISABLE_KEYRING",
         "where secrets are stored, chosen when Biorouter starts",
     ),
     ("BIOROUTER_SESSION_ID", LAUNCH),
+    ("BIOROUTER_HOOK_EVENT", CHILD_ENV),
+    ("BIOROUTER_PROJECT_DIR", CHILD_ENV),
     ("BIOROUTER_WORKING_DIR", LAUNCH),
     ("BIOROUTER_TERMINAL", LAUNCH),
     ("BIOROUTER_ACP_CLIENT", LAUNCH),
@@ -197,6 +210,7 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("computer_use_capabilities_version", RECORD),
     ("dictation_dictionary_activation_version", RECORD),
     ("extension_rename_survivors", RECORD),
+    ("BIOROUTER_ONBOARDING_SKIPPED", RECORD),
     ("BIOROUTER_TUNNEL", DEAD),
     ("BIOROUTER_TUNNEL_WORKER_URL", DEAD),
     ("tunnel_auto_start", DEAD),

@@ -25,7 +25,7 @@ Nothing in a chat writes a setting yet; the registry is read only. The **Approva
 - [Privacy](#privacy) (4): privacy tiers, mixing
 - [This chat](#this-chat) (3): effort, compaction, limit
 - [Terminal](#terminal) (13): classic CLI
-- [Advanced](#advanced) (71): agent loop tunables
+- [Advanced](#advanced) (81): agent loop tunables
 - [Elsewhere](#elsewhere) (34): owned by other tools
 
 ## Appearance
@@ -319,6 +319,16 @@ Area `advanced`: agent loop tunables.
 | `advanced.moim_anchored` | **Keep context notes in place** (Context and compaction). Leave each context note where it was first written, which keeps the provider's cache warm. | `true`, `false` | on | `BIOROUTER_MOIM_ANCHORED` in `config.yaml` | V | direct |
 | `advanced.session_blob_lazy_load` | **Load large messages on demand** (Context and compaction). Leave large stored messages on disk until a chat needs them. | `true`, `false` | off | `BIOROUTER_SESSION_BLOB_LAZY_LOAD` in `config.yaml` | V | direct |
 | `advanced.session_blob_threshold` | **Large message size** (Context and compaction). Bytes above which a message is stored on its own. | 1024 to 1073741824, bytes | `65536` | `BIOROUTER_SESSION_BLOB_THRESHOLD_BYTES` in `config.yaml` | V | direct |
+| `advanced.injection_budget` | **Instruction budget** (Context budgets and file map). Tokens that extension instructions and project instruction files may take together each turn. 0 has no ceiling. | 0 to 1000000, tokens, 0 means no ceiling | `48000` | `CONTEXT_INJECTION_BUDGET_TOKENS` in `config.yaml` | V | direct |
+| `advanced.hints_file_budget` | **Instruction file size** (Context budgets and file map). Tokens one project instruction file may take before it is cut. 0 has no ceiling. | 0 to 1000000, tokens, 0 means no ceiling | `24000` | `MAX_HINTS_FILE_TOKENS` in `config.yaml` | V | direct |
+| `advanced.context_note_budget` | **Context note size** (Context budgets and file map). Tokens one context note may take before it is cut. 0 has no ceiling. | 0 to 1000000, tokens, 0 means no ceiling | `8000` | `MAX_MOIM_TOKENS` in `config.yaml` | V | direct |
+| `advanced.skill_body_budget` | **Skill text size** (Context budgets and file map). Tokens a skill you choose may add to a turn before it is cut. 0 has no ceiling. | 0 to 1000000, tokens, 0 means no ceiling | `16000` | `MAX_SKILL_BODY_TOKENS` in `config.yaml` | V | direct |
+| `advanced.workspace_map` | **Workspace file map** (Context budgets and file map). Give the model a short map of the files in the chat's folder each turn. | `true`, `false` | on | `CONTEXT_WORKSPACE_SUMMARY` in `config.yaml` | V | direct |
+| `advanced.workspace_map_entries` | **File map entries** (Context budgets and file map). Most files the workspace file map lists. | 1 to 20000, files | `200` | `CONTEXT_WORKSPACE_SUMMARY_MAX_ENTRIES` in `config.yaml` | V | direct |
+| `advanced.workspace_map_depth` | **File map depth** (Context budgets and file map). Folder levels the workspace file map walks. | 1 to 32, levels | `3` | `CONTEXT_WORKSPACE_SUMMARY_MAX_DEPTH` in `config.yaml` | V | direct |
+| `advanced.workspace_map_tokens` | **File map size** (Context budgets and file map). Tokens the workspace file map may take. 0 has no ceiling. | 0 to 100000, tokens, 0 means no ceiling | `2000` | `CONTEXT_WORKSPACE_SUMMARY_MAX_TOKENS` in `config.yaml` | V | direct |
+| `advanced.workspace_map_refresh` | **File map refresh** (Context budgets and file map). Seconds a workspace file map is reused before the folder is walked again. | 0 to 86400, seconds | `30` | `CONTEXT_WORKSPACE_SUMMARY_TTL_SECS` in `config.yaml` | V | direct |
+| `advanced.workspace_map_wait` | **File map wait** (Context budgets and file map). Milliseconds a turn waits for the folder walk before going on without a map. 0 means the default. | 0 to 60000, milliseconds, 0 means the default | `1500` | `CONTEXT_WORKSPACE_SUMMARY_BUDGET_MS` in `config.yaml` | V | direct |
 | `advanced.llamacpp_context_size` | **Llama Server context window** (Local runtime). Tokens of context the local Llama Server allocates. 0 picks one for this computer. | 0 to 262144, tokens, 0 means automatic | `0` | `LLAMACPP_CONTEXT_SIZE` in `config.yaml` | V | direct |
 | `advanced.llamacpp_thinking` | **Llama Server thinking** (Local runtime). Let local models think before answering at Normal effort. | `true`, `false` | off | `LLAMACPP_ENABLE_THINKING` in `config.yaml` | V | direct |
 | `advanced.llamacpp_parallel` | **Llama Server requests at once** (Local runtime). How many requests the local Llama Server serves at once. | 1 to 16, requests | `1` | `LLAMACPP_PARALLEL` in `config.yaml` | V | direct |
