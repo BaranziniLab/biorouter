@@ -724,8 +724,9 @@ fn apply_request_policy(payload: &mut Value, alias: &str, thinking: Thinking) {
             object.insert("chat_template_kwargs".to_string(), Value::Object(kwargs));
         }
     }
-    // The OpenAI-family top-level field is honoured by b11429 and handed to the
-    // template verbatim; a value Qwen3.8's template rejects fails the request.
+    // The OpenAI-family top-level field is honoured by b11429 and b12977 and
+    // handed to the template; a value Qwen3.8's template rejects fails the
+    // request (HTTP 500 on b11429; b12977 refuses it with a 400 first).
     // Thinking is controlled through `chat_template_kwargs` above instead.
     if entry.is_some_and(|e| e.thinking == ThinkingControl::QwenReasoningEffort) {
         object.remove("reasoning_effort");

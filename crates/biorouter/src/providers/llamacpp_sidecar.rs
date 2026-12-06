@@ -564,8 +564,9 @@ fn model_cache_status_in_dir(cache_dir: &Path, hf_spec: &str) -> ModelCacheStatu
 
 /// Files llama.cpp's `-hf` picker never treats as the model: projectors, an
 /// importance matrix, and the speculative-decoding drafters ggml-org ships next
-/// to the weights (`mtp-`, `dflash-`, `eagle3-`, `dspark-`). Mirrors b11429's
-/// `gguf_filename_is_model`; b9611 lacked the drafter names and resolved
+/// to the weights (`mtp-`, `dflash-`, `eagle3-`, `dspark-`). Mirrors llama.cpp's
+/// `gguf_filename_is_model`, whose list is the same at b11429 and b12977; b9611
+/// lacked the drafter names and resolved
 /// `ggml-org/Qwen3.8-27B-GGUF:Q4_0` to `dflash-Qwen3.8-27B-Q4_0.gguf`.
 fn is_model_gguf_name(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
@@ -1272,8 +1273,8 @@ fn looks_like_unsupported_argument(log: &str) -> bool {
 /// either required or the user's own `LLAMACPP_EXTRA_ARGS`.
 const OPTIONAL_FLAGS: &[&str] = &["--spec-type"];
 
-/// The argument llama-server says it rejected, in either of b11429's two
-/// shapes: `error: invalid argument: --threads=8` for a flag it does not know,
+/// The argument llama-server says it rejected, in either of its two shapes
+/// (the same at b11429 and b12977): `error: invalid argument: --threads=8` for a flag it does not know,
 /// and `error while handling argument "--spec-type": unknown speculative type:
 /// x` for a value it does not take.
 fn rejected_argument(log: &str) -> Option<String> {
@@ -1410,8 +1411,8 @@ pub async fn current_context_size() -> Option<usize> {
 }
 
 /// A loopback probe client carrying the sidecar's bearer key when one is set.
-/// `/health` is public on b11429; `/props`, `/slots`, `/v1/models` and every
-/// completion endpoint answer 401 without the key.
+/// `/health` is public on b11429 and b12977; `/props`, `/slots`, `/v1/models`
+/// and every completion endpoint answer 401 without the key.
 fn probe_request(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
     let request = client.get(url);
     match current_api_key() {
@@ -1531,7 +1532,8 @@ fn build_args(
         "--parallel".to_string(),
         configured_parallel().to_string(),
         "--jinja".to_string(),
-        // `--no-webui` is deprecated on b11429 ("use --ui/--no-ui"). A pin that
+        // `--no-webui` is deprecated since b11429 ("use --ui/--no-ui") and still
+        // only an alias at b12977. A pin that
         // drops the alias would fail at argv parse on every start, and self-heal
         // only drops the optional acceleration flags, so it would not recover.
         "--no-ui".to_string(),
@@ -1632,8 +1634,11 @@ enum Arity {
 /// `--models-*`, `--props`, `--api-*`, `--ssl-*`, `--rpc`, `--reuse-port`,
 /// `--context-shift` (it would truncate an over-long prompt silently instead of
 /// rejecting it, which is the very failure the Ollama provider was fixed for),
-/// `--spec-draft-model`/`--spec-draft-hf` (another model file or download), and
-/// anything `--host`/`--port`.
+/// `--spec-draft-model`/`--spec-draft-hf` (another model file or download),
+/// `--hf-file` (the catalog names its own file), anything `--host`/`--port`,
+/// and the flags b12977 added that reach past the loopback or the key:
+/// `--connect`, `--connect-code`, `--allow-unauthenticated-tools` and
+/// `--media-allow-private-urls`.
 const ALLOWED_EXTRA_FLAGS: &[(&[&str], Arity)] = &[
     (&["-t", "--threads"], Arity::One),
     (&["-tb", "--threads-batch"], Arity::One),
@@ -1742,7 +1747,8 @@ fn canonical_flag(flag: &str) -> String {
 /// swallow.
 ///
 /// `--flag=value` is passed on as two tokens: b11429 accepts no `=` form at
-/// all (`--threads=8` is "error: invalid argument: --threads=8", exit 1), so
+/// all (`--threads=8` is "error: invalid argument: --threads=8", exit 1), and
+/// b12977's argument parser is unchanged, so
 /// forwarding it verbatim failed every launch — and the argument error then
 /// tripped the self-heal that switches speculative decoding off for the rest
 /// of the process. A flag whose value is missing or not one it takes is
@@ -3626,7 +3632,7 @@ mod tests {
             args.iter().filter(|arg| arg.as_str() == "--port").count(),
             1
         );
-        // b11429 deprecates `--no-webui` in favour of `--no-ui`.
+        // b11429 deprecated `--no-webui` in favour of `--no-ui`.
         assert!(joined.contains("--no-ui"));
         assert!(!joined.contains("--no-webui"));
         assert!(joined.contains("--no-slots"));
@@ -3922,8 +3928,8 @@ mod tests {
     /// Only an error in one of the optional flags switches them off. Any argv
     /// error used to, process-wide and for good, so a typo in
     /// `LLAMACPP_EXTRA_ARGS` cost speculative decoding until a restart even
-    /// after it was fixed. The two error shapes are b11429's own, captured from
-    /// the pinned binary.
+    /// after it was fixed. The two error shapes were captured from the b11429
+    /// binary; b12977 prints them from the same, unchanged code.
     #[test]
     fn only_an_optional_flag_error_switches_the_optional_flags_off() {
         assert_eq!(
@@ -4019,6 +4025,18 @@ mod tests {
             "-hf evil/model",
             "--chat-template-kwargs {}",
             "--reuse-port",
+            // Added by b12977: a peer-to-peer tunnel to the server, a tool
+            // switch that drops the API key's protection, the web UI's agent,
+            // and two switches that let the server fetch private addresses.
+            "--connect",
+            "--connect-code 123456",
+            "--allow-unauthenticated-tools",
+            "--ui-agent",
+            "--media-allow-private-urls",
+            "--ui-mcp-proxy-allow-private-urls",
+            // The catalog's own `--hf-file` is Biorouter's, never the user's.
+            "--hf-file other.gguf",
+            "-hff other.gguf",
         ] {
             assert_eq!(
                 sanitize_extra_args(refused),
@@ -4040,6 +4058,11 @@ mod tests {
 
         for (allowed, expected) in [
             ("--threads 8", vec!["--threads", "8"]),
+            // New in b12977, and a `--spec-*` sizing knob like the others.
+            (
+                "--spec-draft-n-ubatch 256",
+                vec!["--spec-draft-n-ubatch", "256"],
+            ),
             ("-ngl -1", vec!["-ngl", "-1"]),
             ("--n-gpu-layers 99", vec!["--n-gpu-layers", "99"]),
             ("--flash-attn on", vec!["--flash-attn", "on"]),
@@ -4107,6 +4130,10 @@ mod tests {
             "LLAMA_ARG_TOOLS",
             "LLAMA_ARG_HOST",
             "LLAMA_ARG_UI_MCP_PROXY",
+            // b12977's `--connect` and `--allow-unauthenticated-tools`.
+            "LLAMA_ARG_CONNECT",
+            "LLAMA_ARG_ALLOW_UNAUTHENTICATED_TOOLS",
+            "LLAMA_ARG_HF_FILE",
             "LLAMA_API_KEY",
             "llama_arg_tools",
             "HF_TOKEN",
