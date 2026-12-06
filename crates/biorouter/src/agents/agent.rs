@@ -1380,6 +1380,20 @@ const CODING_AGENT_BRIDGE_ALLOWED_CREW_TOOLS: &[&str] = &[
     "crew__request",
 ];
 
+// Model setup and Settings, as Crew's person tools: the list says only what may cross; the
+// chat's own roster decides what does (`person_tools::offer`), and both tools come only from
+// that roster, never from the registry (`person_tools::comes_only_from_the_chats_roster`).
+// Every change runs on Biorouter's side behind its own card. Neither capability lists a tool
+// until its host lands (Models pull request 4, agent-settings S5).
+const CODING_AGENT_BRIDGE_ALLOWED_MODELS_TOOLS: &[&str] = &[
+    crate::agents::models_extension::READ_TOOL,
+    crate::agents::models_extension::CHANGE_TOOL,
+];
+const CODING_AGENT_BRIDGE_ALLOWED_SETTINGS_TOOLS: &[&str] = &[
+    crate::agents::settings_extension::READ_TOOL,
+    crate::agents::settings_extension::CHANGE_TOOL,
+];
+
 const CODING_AGENT_BRIDGE_POLICIES: &[CodingAgentBridgePolicy] = &[
     CodingAgentBridgePolicy {
         capability_name: "Developer",
@@ -1460,6 +1474,16 @@ const CODING_AGENT_BRIDGE_POLICIES: &[CodingAgentBridgePolicy] = &[
         capability_name: "Crew",
         target_name: "crew",
         tools: CODING_AGENT_BRIDGE_ALLOWED_CREW_TOOLS,
+    },
+    CodingAgentBridgePolicy {
+        capability_name: crate::agents::models_extension::LABEL,
+        target_name: crate::agents::models_extension::EXTENSION_NAME,
+        tools: CODING_AGENT_BRIDGE_ALLOWED_MODELS_TOOLS,
+    },
+    CodingAgentBridgePolicy {
+        capability_name: crate::agents::settings_extension::LABEL,
+        target_name: crate::agents::settings_extension::EXTENSION_NAME,
+        tools: CODING_AGENT_BRIDGE_ALLOWED_SETTINGS_TOOLS,
     },
 ];
 
@@ -8670,6 +8694,28 @@ impl Agent {
             .insert(skill.to_string());
     }
 
+    /// Why a `/ext:` marker must not attach the bundled extension `canonical`, which is
+    /// not on in this chat yet, as the note the model is shown; `None` when it may.
+    async fn ext_marker_attach_refusal(&self, canonical: &str) -> Option<String> {
+        // Model setup and Settings come to a chat only from its own switch, which
+        // carries the person's proof. A turn cannot tell the person's composer from
+        // a caller holding only the daemon secret, so a marker is an agent door
+        // here and refuses both by name (`person_tools::attach_refusal`).
+        if let Some(refusal) = crate::agents::person_tools::attach_refusal(canonical) {
+            return Some(format!(
+                "`{canonical}` was not enabled: {refusal} Tell the user to switch it on from this chat's own controls."
+            ));
+        }
+        self.extension_manager
+            .is_extension_enabled(canonical)
+            .await
+            .then(|| {
+                format!(
+                    "`{canonical}` is occupied by a different extension, so the selected bundled extension was not enabled."
+                )
+            })
+    }
+
     async fn extension_resource_context(&self, session_id: &str, extensions: &[String]) -> String {
         let mut selected = Vec::new();
         let mut notes = Vec::new();
@@ -8714,14 +8760,8 @@ impl Agent {
 
             if !target_is_enabled {
                 if let Some(target) = target {
-                    if self
-                        .extension_manager
-                        .is_extension_enabled(&canonical)
-                        .await
-                    {
-                        notes.push(format!(
-                            "`{canonical}` is occupied by a different extension, so the selected bundled extension was not enabled."
-                        ));
+                    if let Some(note) = self.ext_marker_attach_refusal(&canonical).await {
+                        notes.push(note);
                         continue;
                     }
                     let config = target.clone().into_config(format!(
@@ -11064,8 +11104,10 @@ impl Agent {
         // Crew's tools come only from `tools`, the chat's own roster, which the Crew standing
         // already narrowed (AO-12; D3). The registry lists every Crew tool whatever the chat
         // is, so recovering one from it would offer a subagent or an app's chat a person tool
-        // that dispatch then refuses.
-        registry_tools.retain(|tool| !crate::agents::crew_extension::is_crew_tool(&tool.name));
+        // that dispatch then refuses. Model setup's and Settings' tools likewise.
+        registry_tools.retain(|tool| {
+            !crate::agents::person_tools::comes_only_from_the_chats_roster(&tool.name)
+        });
         // The same for the tools only a person's own chat is offered (the browser's and the
         // Dictionary's): `tools` already went without them, and the registry would bring them
         // back.
@@ -11885,7 +11927,8 @@ impl Agent {
             working_dir: session.working_dir.clone(),
             tool_name: tool_call.name.to_string(),
         };
-        // AO-12: a Crew person tool's host learns which tool call it serves.
+        // AO-12: a person tool's host (Crew's, Model setup's, Settings') learns which tool
+        // call it serves.
         let mut inner = crate::crew::tool_host::scope_tool_call_id(
             tool_call.name.as_ref(),
             &request_id,
@@ -23624,6 +23667,35 @@ mod tests {
         );
     }
 
+    /// An `/ext:` marker in a message never attaches Model setup or Settings, in either
+    /// spelling: the turn cannot tell the person's composer from a caller holding only the
+    /// daemon secret, so a marker follows the agent doors' rule, and the chat's own switch is
+    /// the way on. Nothing is attached, and the note names the refusal.
+    #[tokio::test]
+    async fn an_ext_marker_never_attaches_model_setup_or_settings() {
+        use crate::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
+        let agent = Agent::new();
+        let context = agent
+            .extension_resource_context(
+                "ext-marker",
+                &["settings".to_string(), "Model setup".to_string()],
+            )
+            .await;
+        for (key, sentence) in [
+            ("settings", SETTINGS_ATTACH_REFUSAL),
+            ("models", MODELS_ATTACH_REFUSAL),
+        ] {
+            assert!(
+                context.contains(&format!("`{key}` was not enabled: {sentence}")),
+                "{context}"
+            );
+            assert!(
+                !agent.extension_manager.is_extension_enabled(key).await,
+                "{key} was attached"
+            );
+        }
+    }
+
     /// Decisions went missing from Claude Code and Codex chats because a
     /// bundled capability with no entry in `CODING_AGENT_BRIDGE_POLICIES` is
     /// dropped from the bridge, and nothing said whether a drop was meant. The
@@ -23766,6 +23838,26 @@ mod tests {
             ]),
             "Crew's bridge row admits every Crew tool; the chat's roster decides (CP-4)"
         );
+        // Model setup and Settings are bridged with both of their tools, under the labels a
+        // person reads; the chat's roster decides, as for Crew.
+        for (key, label, tools) in [
+            ("models", "Model setup", ["models__read", "models__change"]),
+            (
+                "settings",
+                "Settings",
+                ["settings__read", "settings__change"],
+            ),
+        ] {
+            let policy = CODING_AGENT_BRIDGE_POLICIES
+                .iter()
+                .find(|policy| key_of(policy.target_name) == key)
+                .unwrap_or_else(|| panic!("{key} must have a bridge policy"));
+            assert_eq!(policy.capability_name, label);
+            assert_eq!(policy.tools, tools);
+            for tool in tools {
+                assert!(coding_agent_bridge_policy_allows_tool(tool), "{tool}");
+            }
+        }
     }
 
     /// What a bridged model reads about a capability with no tool this turn:

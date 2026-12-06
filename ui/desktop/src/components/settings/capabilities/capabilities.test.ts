@@ -60,11 +60,28 @@ describe('capabilities', () => {
     ].map((match) => match[1]);
     expect(modules).toContain('decisions_extension');
     expect(modules.length).toBeGreaterThanOrEqual(8);
+    // Registered before their hosts land, and kept out of the configuration until then, so
+    // the person never sees them and they have no row yet (`NOT_YET_OFFERED` in
+    // extension.rs). Read from the Rust list, so the pull request that turns one on, which
+    // deletes its line there, must add its row here in the same change.
+    const notYetOfferedStart = registry.indexOf('pub const NOT_YET_OFFERED');
+    expect(notYetOfferedStart, 'NOT_YET_OFFERED is declared in extension.rs').toBeGreaterThan(-1);
+    const notYetOfferedBlock = registry.slice(notYetOfferedStart);
+    const notYetOffered = new Set(
+      [
+        ...notYetOfferedBlock
+          .slice(0, notYetOfferedBlock.indexOf('];'))
+          .matchAll(/(?:crate::agents::)?(\w+)::EXTENSION_NAME/g),
+      ].map((match) => match[1])
+    );
+    for (const module of notYetOffered) {
+      expect(modules, `${module} is registered`).toContain(module);
+    }
     for (const module of modules) {
       const source = readFileSync(join(agents, `${module}.rs`), 'utf8');
       const name = source.match(/pub (?:static|const) EXTENSION_NAME: &str = "([^"]+)";/)?.[1];
       expect(name, module).toBeTruthy();
-      expect(isCapabilityExtension({ name: name! }), name).toBe(true);
+      expect(isCapabilityExtension({ name: name! }), name).toBe(!notYetOffered.has(module));
     }
   });
 

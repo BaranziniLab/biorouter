@@ -380,6 +380,13 @@ pub fn bundled_extension_display_name(name: &str) -> Option<&'static str> {
         "decisions" => return Some("Decisions"),
         // BB-09: the side panel browser the agent drives.
         "Browser" | "browser" => return Some("Biorouter Browser"),
+        // The person's own capabilities, registered before their hosts (pull request W).
+        crate::agents::models_extension::EXTENSION_NAME => {
+            return Some(crate::agents::models_extension::LABEL)
+        }
+        crate::agents::settings_extension::EXTENSION_NAME => {
+            return Some(crate::agents::settings_extension::LABEL)
+        }
         _ => {}
     }
     BUILTIN_EXTENSION_METADATA
@@ -407,6 +414,11 @@ fn is_retired_builtin_extension(entry: &ExtensionEntry) -> bool {
 
 fn inject_platform_extensions(extensions: &mut IndexMap<String, ExtensionEntry>) {
     for (key, def) in PLATFORM_EXTENSIONS.iter() {
+        // Registered, but not offered until its host lands: no entry, so nothing saves it as
+        // off, and an extension of the person's that happens to hold the key is left alone.
+        if crate::agents::extension::is_not_yet_offered(key) {
+            continue;
+        }
         let configured_platform = extensions
             .get(*key)
             .filter(|entry| platform_entry_matches_key(entry, key))
@@ -1903,6 +1915,43 @@ mod platform_extension_tests {
         inject_platform_extensions(&mut saved);
         assert!(!saved[key].enabled, "a saved off was turned on");
         assert_eq!(saved.len(), fresh.len());
+    }
+
+    /// Model setup and Settings are registered but not yet offered: a fresh configuration
+    /// gains no entry for either, so an extension write never saves one as off, and an
+    /// extension of the person's that already holds the key is kept as it is.
+    #[test]
+    fn capabilities_not_yet_offered_never_enter_the_configuration() {
+        let mut fresh = IndexMap::new();
+        inject_platform_extensions(&mut fresh);
+        for key in crate::agents::extension::NOT_YET_OFFERED {
+            assert!(
+                !fresh.contains_key(*key),
+                "{key} entered a fresh configuration"
+            );
+            assert!(
+                !fresh.values().any(|entry| entry.config.key() == *key),
+                "{key} entered a fresh configuration under another key"
+            );
+        }
+        assert_eq!(
+            fresh.len(),
+            PLATFORM_EXTENSIONS.len() - crate::agents::extension::NOT_YET_OFFERED.len()
+        );
+
+        let mut own = IndexMap::from([(
+            "settings".to_string(),
+            ExtensionEntry {
+                enabled: true,
+                config: ExtensionConfig::stdio("settings", "mine", "custom", 30_u64),
+            },
+        )]);
+        inject_platform_extensions(&mut own);
+        assert!(own["settings"].enabled);
+        assert!(matches!(
+            own["settings"].config,
+            ExtensionConfig::Stdio { .. }
+        ));
     }
 }
 

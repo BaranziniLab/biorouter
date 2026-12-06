@@ -1,0 +1,554 @@
+//! The rule the person tools share: what a chat is offered of a capability whose tools act as
+//! the person or change what is theirs (Crew, Model setup, Settings), and the names that rule
+//! keeps away from every other door.
+//!
+//! Each capability has two tools, `<key>__read` and `<key>__change`, offered only in a person's
+//! own chat ([`crate::agents::person_chat::is_persons_chat`]) and only where a host is installed.
+//! [`offer`] is the one place the three-way rule is written; Crew calls it with
+//! `direct_only_ok: false`, which is what Crew always did, and Models will too. Settings calls it
+//! with `true`, so a chat where no card can be approved keeps the changes that need none.
+//!
+//! Model setup and Settings are registered before their hosts exist: in this build their clients
+//! list no tools. What is here already holds for them is everything that keeps them out of a
+//! chat that is not the person's: the refusal at every door that attaches extensions
+//! ([`attach_refusal`], and the proof `/agent/add_extension` and `/agent/start` ask), ACP's
+//! WebSocket server, the drop from a subagent's inherited roster, the bridge registry and the
+//! Code Execution catalogue and its script backstop ([`is_person_tool`],
+//! [`comes_only_from_the_chats_roster`]). So is everything a host keys a change on or relies
+//! on: the tool-call id from the agent loop and from the bridge, and the permission inspector
+//! leaving the asking to the capability's own card ([`PersonCapability::asks_the_person_itself`]).
+
+use crate::agents::{models_extension, settings_extension};
+use crate::crew::tool_host::PersonTool;
+
+/// Whether, and how, a chat is offered a capability's change tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeOffer {
+    /// Offered, with every change, the ones that wait on the person's card included.
+    Full,
+    /// Offered for the changes that apply on the person's instruction alone. A change that
+    /// needs a card answers where the person can make it instead. Only a capability that asks
+    /// for it gets this ([`offer`]'s `direct_only_ok`).
+    DirectOnly,
+    /// Not offered.
+    None,
+}
+
+impl ChangeOffer {
+    /// Whether the change tool is offered at all.
+    pub fn is_offered(self) -> bool {
+        !matches!(self, ChangeOffer::None)
+    }
+}
+
+/// What a chat is offered of one person capability: its read tool, and its change tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub read: bool,
+    pub change: ChangeOffer,
+}
+
+/// The offer rule, once. `persons_chat` is [`crate::agents::person_chat::is_persons_chat`]'s
+/// answer, `host` whether the capability's host is installed in this process, `proof` whether a
+/// person's proof can be obtained so a proof-backed card can be approved
+/// ([`crate::pending_user_action::user_proof_available`]).
+///
+/// Nothing is offered outside a person's own chat or without a host. In one, the read tool is
+/// offered, and the change tool fully when a card can be approved. Without a proof the change
+/// tool is offered only to a capability that passes `direct_only_ok`, and then only for the
+/// changes that need no card.
+pub fn offer(persons_chat: bool, host: bool, proof: bool, direct_only_ok: bool) -> Offer {
+    if !(persons_chat && host) {
+        return Offer {
+            read: false,
+            change: ChangeOffer::None,
+        };
+    }
+    let change = if proof {
+        ChangeOffer::Full
+    } else if direct_only_ok {
+        ChangeOffer::DirectOnly
+    } else {
+        ChangeOffer::None
+    };
+    Offer { read: true, change }
+}
+
+/// The capabilities whose tools act as the person or change what is theirs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersonCapability {
+    Crew,
+    Models,
+    Settings,
+}
+
+impl PersonCapability {
+    pub const ALL: [PersonCapability; 3] = [
+        PersonCapability::Crew,
+        PersonCapability::Models,
+        PersonCapability::Settings,
+    ];
+
+    /// The `PLATFORM_EXTENSIONS` key, which is also the prefix its tools carry.
+    pub const fn extension_key(self) -> &'static str {
+        match self {
+            PersonCapability::Crew => crate::agents::crew_extension::EXTENSION_NAME,
+            PersonCapability::Models => models_extension::EXTENSION_NAME,
+            PersonCapability::Settings => settings_extension::EXTENSION_NAME,
+        }
+    }
+
+    /// The name a person reads for it.
+    pub const fn label(self) -> &'static str {
+        match self {
+            PersonCapability::Crew => "Crew",
+            PersonCapability::Models => models_extension::LABEL,
+            PersonCapability::Settings => settings_extension::LABEL,
+        }
+    }
+
+    /// The read tool, as the model calls it.
+    pub const fn read_tool(self) -> &'static str {
+        match self {
+            PersonCapability::Crew => PersonTool::Read.name(),
+            PersonCapability::Models => models_extension::READ_TOOL,
+            PersonCapability::Settings => settings_extension::READ_TOOL,
+        }
+    }
+
+    /// The change tool, as the model calls it.
+    pub const fn change_tool(self) -> &'static str {
+        match self {
+            PersonCapability::Crew => PersonTool::Change.name(),
+            PersonCapability::Models => models_extension::CHANGE_TOOL,
+            PersonCapability::Settings => settings_extension::CHANGE_TOOL,
+        }
+    }
+
+    /// Whether the capability keeps the changes that need no card where no card can be
+    /// approved. Only Settings does: a Crew change and a model setup change always wait on one.
+    pub const fn direct_only_ok(self) -> bool {
+        matches!(self, PersonCapability::Settings)
+    }
+
+    /// [`offer`] for this capability.
+    pub fn offer(self, persons_chat: bool, host: bool, proof: bool) -> Offer {
+        offer(persons_chat, host, proof, self.direct_only_ok())
+    }
+
+    /// The capability whose `PLATFORM_EXTENSIONS` key is exactly `key`, if any: a Code
+    /// Execution module path's first part (`models` in `models/change`).
+    pub fn of_extension_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|capability| capability.extension_key() == key)
+    }
+
+    /// Whether `leaf`, unprefixed as a script names it (`change` in `models/change`), is this
+    /// capability's read or change tool.
+    pub fn names_tool_leaf(self, leaf: &str) -> bool {
+        [self.read_tool(), self.change_tool()]
+            .into_iter()
+            .any(|tool| {
+                tool.strip_prefix(self.extension_key())
+                    .and_then(|rest| rest.strip_prefix("__"))
+                    == Some(leaf)
+            })
+    }
+
+    /// The capability whose read or change tool `tool_name` (prefixed) is, if any.
+    pub fn of_tool(tool_name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|capability| {
+            tool_name == capability.read_tool() || tool_name == capability.change_tool()
+        })
+    }
+
+    /// Whether `tool_name` (prefixed) is one of this capability's tools, whatever it is called.
+    pub fn owns_tool(self, tool_name: &str) -> bool {
+        tool_name
+            .strip_prefix(self.extension_key())
+            .is_some_and(|rest| rest.starts_with("__"))
+    }
+
+    /// Why an agent's door may not attach this capability to a chat. Crew has its own rules
+    /// (a grant or a Crew task), so it has none here.
+    pub const fn attach_refusal(self) -> Option<&'static str> {
+        match self {
+            PersonCapability::Crew => None,
+            PersonCapability::Models => Some(MODELS_ATTACH_REFUSAL),
+            PersonCapability::Settings => Some(SETTINGS_ATTACH_REFUSAL),
+        }
+    }
+
+    /// Why a subagent may neither be given nor lose this capability, for the spawn's refusal.
+    pub const fn subagent_refusal(self) -> &'static str {
+        match self {
+            PersonCapability::Crew => "Crew comes to a chat only from a Crew grant or a Crew task",
+            PersonCapability::Models => "Model setup is never given to a subagent",
+            PersonCapability::Settings => "Settings is never given to a subagent",
+        }
+    }
+
+    /// What `/agent/call_tool` answers a direct call to one of its read or change tools.
+    pub const fn direct_call_refusal(self) -> Option<&'static str> {
+        match self {
+            PersonCapability::Crew => None,
+            PersonCapability::Models => Some(MODELS_DIRECT_CALL_REFUSAL),
+            PersonCapability::Settings => Some(SETTINGS_DIRECT_CALL_REFUSAL),
+        }
+    }
+
+    /// What `/agent/add_extension` and `/agent/start` answer a request that names it without
+    /// the person's proof.
+    pub const fn unproven_add_refusal(self) -> Option<&'static str> {
+        match self {
+            PersonCapability::Crew => None,
+            PersonCapability::Models => Some(MODELS_UNPROVEN_ADD_REFUSAL),
+            PersonCapability::Settings => Some(SETTINGS_UNPROVEN_ADD_REFUSAL),
+        }
+    }
+
+    /// What ACP's WebSocket server answers a `--with-builtin` that names it. Its peer is
+    /// artifact content, never the person, so the capability is not served there at all, as
+    /// the Dictionary is not. Crew has its own rules.
+    pub const fn acp_websocket_refusal(self) -> Option<&'static str> {
+        match self {
+            PersonCapability::Crew => None,
+            PersonCapability::Models => Some(MODELS_ACP_WEBSOCKET_REFUSAL),
+            PersonCapability::Settings => Some(SETTINGS_ACP_WEBSOCKET_REFUSAL),
+        }
+    }
+
+    /// Why the generic permission inspector asks nothing more about this capability's tools:
+    /// the capability asks the person itself, on its own proof-backed card, for every change
+    /// that needs asking, so a generic card would make one change ask twice.
+    pub const fn asks_the_person_itself(self) -> &'static str {
+        match self {
+            PersonCapability::Crew => {
+                "Crew asks the person for each change itself, with its own approval"
+            }
+            PersonCapability::Models => {
+                "Model setup asks the person for each change itself, with its own approval"
+            }
+            PersonCapability::Settings => {
+                "Settings asks the person itself for each change that needs approval, with its own card"
+            }
+        }
+    }
+
+    /// Whether the person has this capability on for new chats: its own platform entry in the
+    /// configuration, enabled. A start that names nothing gets it then, so `/agent/start`
+    /// does not ask the proof again for a start that names it. Never while it is
+    /// [`crate::agents::extension::NOT_YET_OFFERED`], which keeps it out of the configuration;
+    /// an extension of the person's that only holds the key does not count.
+    pub fn on_for_new_chats(self) -> bool {
+        let key = self.extension_key();
+        !crate::agents::extension::is_not_yet_offered(key)
+            && crate::config::extensions::get_all_extensions()
+                .into_iter()
+                .any(|entry| {
+                    entry.enabled
+                        && matches!(
+                            entry.config,
+                            crate::agents::ExtensionConfig::Platform { .. }
+                        )
+                        && entry.config.key() == key
+                })
+    }
+}
+
+/// Said at every agent door that would attach Model setup to a chat.
+pub const MODELS_ATTACH_REFUSAL: &str =
+    "Model setup comes only to your own chats, where you switch it on. An agent can't add it to a chat.";
+/// Said at every agent door that would attach Settings to a chat.
+pub const SETTINGS_ATTACH_REFUSAL: &str =
+    "The Settings capability comes only to your own chats, where you switch it on. An agent can't add it to a chat.";
+/// What `/agent/call_tool` answers `models__read` or `models__change`.
+pub const MODELS_DIRECT_CALL_REFUSAL: &str = "models__read and models__change run only in a chat's own turn, where their approval cards can be shown. Use the Models page or ask in a chat instead.";
+/// What `/agent/call_tool` answers `settings__read` or `settings__change`.
+pub const SETTINGS_DIRECT_CALL_REFUSAL: &str = "settings__read and settings__change run only in a chat's own turn, where a change's approval card can be shown. Use Settings or ask in a chat instead.";
+/// What `/agent/add_extension` answers Model setup without the person's proof.
+pub const MODELS_UNPROVEN_ADD_REFUSAL: &str = "Model setup is switched on for a chat only by you, from the chat's own controls. This request did not come from them.";
+/// What `/agent/add_extension` answers Settings without the person's proof.
+pub const SETTINGS_UNPROVEN_ADD_REFUSAL: &str = "The Settings capability is switched on for a chat only by you, from the chat's own controls. This request did not come from them.";
+/// What ACP's WebSocket server answers `--with-builtin models`.
+pub const MODELS_ACP_WEBSOCKET_REFUSAL: &str =
+    "The Model setup capability is unavailable over ACP WebSocket.";
+/// What ACP's WebSocket server answers `--with-builtin settings`.
+pub const SETTINGS_ACP_WEBSOCKET_REFUSAL: &str =
+    "The Settings capability is unavailable over ACP WebSocket.";
+
+/// The capability among Model setup and Settings that an extension reference names, by key or
+/// by the label a person reads, in any case and with any punctuation (`models`, `Model setup`,
+/// `model-setup`, `Settings`). Crew is not among them: its doors are its own.
+///
+/// Asked by NAME, before anything is looked up, so a door answers the same whether or not the
+/// capability is in this process's configuration.
+pub fn attach_refused_capability(name: &str) -> Option<PersonCapability> {
+    let reference = reference_key(name);
+    [PersonCapability::Models, PersonCapability::Settings]
+        .into_iter()
+        .find(|capability| {
+            reference == reference_key(capability.extension_key())
+                || reference == reference_key(capability.label())
+        })
+}
+
+/// An extension reference reduced to letters and digits, lowercased: the comparison
+/// `resolve_bundled_extension` makes, so `Model setup`, `model-setup` and `model_setup` agree.
+fn reference_key(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The sentence an agent's door refuses `name` with when it names Model setup or Settings
+/// (design "Doors that could attach it to another chat"). `None` for every other name.
+pub fn attach_refusal(name: &str) -> Option<&'static str> {
+    attach_refused_capability(name).and_then(PersonCapability::attach_refusal)
+}
+
+/// Whether `tool_name` (prefixed) is a person capability's read or change tool. Such a tool runs
+/// only from the agent loop: its card needs the loop's call id, so it never enters the Code
+/// Execution catalogue, and `/agent/call_tool` refuses it.
+pub fn is_person_tool(tool_name: &str) -> bool {
+    PersonCapability::of_tool(tool_name).is_some()
+}
+
+/// Whether a coding agent's bridge may take `tool_name` (prefixed) only from the chat's own
+/// roster, which the person-chat rule already narrowed, and never from the extension registry,
+/// which lists every tool whatever the chat is. Every Crew tool (the worker tools included,
+/// as before) and every Model setup and Settings tool.
+pub fn comes_only_from_the_chats_roster(tool_name: &str) -> bool {
+    crate::agents::crew_extension::is_crew_tool(tool_name)
+        || PersonCapability::Models.owns_tool(tool_name)
+        || PersonCapability::Settings.owns_tool(tool_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rule's whole table, and what each capability makes of it: Crew and Model setup
+    /// offer no change tool without a proof, Settings keeps its direct changes.
+    #[test]
+    fn the_offer_table_names_all_three_capabilities() {
+        use ChangeOffer::{DirectOnly, Full, None as Withheld};
+        // (persons_chat, host, proof) -> (read, Crew change, Models change, Settings change)
+        let table = [
+            ((true, true, true), (true, Full, Full, Full)),
+            ((true, true, false), (true, Withheld, Withheld, DirectOnly)),
+            ((true, false, true), (false, Withheld, Withheld, Withheld)),
+            ((true, false, false), (false, Withheld, Withheld, Withheld)),
+            ((false, true, true), (false, Withheld, Withheld, Withheld)),
+            ((false, true, false), (false, Withheld, Withheld, Withheld)),
+            ((false, false, true), (false, Withheld, Withheld, Withheld)),
+            ((false, false, false), (false, Withheld, Withheld, Withheld)),
+        ];
+        for ((persons_chat, host, proof), (read, crew, models, settings)) in table {
+            let row = (persons_chat, host, proof);
+            for (capability, change) in [
+                (PersonCapability::Crew, crew),
+                (PersonCapability::Models, models),
+                (PersonCapability::Settings, settings),
+            ] {
+                assert_eq!(
+                    capability.offer(persons_chat, host, proof),
+                    Offer { read, change },
+                    "{capability:?} at {row:?}"
+                );
+            }
+        }
+    }
+
+    /// Crew's own rule, written before the shared one existed, gives the same answers: the
+    /// switch in pull request W changes nothing for Crew.
+    #[test]
+    fn crew_keeps_exactly_the_offers_it_had() {
+        for persons_chat in [false, true] {
+            for host in [false, true] {
+                for proof in [false, true] {
+                    let offered = PersonCapability::Crew.offer(persons_chat, host, proof);
+                    assert_eq!(offered.read, persons_chat && host);
+                    assert_eq!(offered.change.is_offered(), persons_chat && host && proof);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_capability_names_its_two_tools() {
+        let tools: Vec<_> = PersonCapability::ALL
+            .into_iter()
+            .flat_map(|capability| [capability.read_tool(), capability.change_tool()])
+            .collect();
+        assert_eq!(
+            tools,
+            [
+                "crew__read",
+                "crew__change",
+                "models__read",
+                "models__change",
+                "settings__read",
+                "settings__change",
+            ]
+        );
+        for capability in PersonCapability::ALL {
+            assert_eq!(
+                PersonCapability::of_tool(capability.read_tool()),
+                Some(capability)
+            );
+            assert_eq!(
+                PersonCapability::of_tool(capability.change_tool()),
+                Some(capability)
+            );
+            assert!(capability.owns_tool(capability.read_tool()));
+            assert!(
+                crate::agents::extension::PLATFORM_EXTENSIONS
+                    .contains_key(capability.extension_key()),
+                "{capability:?} is a registered capability"
+            );
+        }
+        for other in [
+            "crew__request",
+            "crew__connections",
+            "models__",
+            "settings",
+            "settingsx__read",
+            "developer__shell",
+            "read",
+        ] {
+            assert!(!is_person_tool(other), "{other}");
+        }
+    }
+
+    /// A Code Execution module path names a person capability by its exact key and its tools
+    /// by their leaf (`models/change`); nothing else does, so the import explanation can never
+    /// shadow a module that exists.
+    #[test]
+    fn module_paths_name_the_capability_and_its_two_tools() {
+        for capability in PersonCapability::ALL {
+            assert_eq!(
+                PersonCapability::of_extension_key(capability.extension_key()),
+                Some(capability)
+            );
+            assert!(capability.names_tool_leaf("read"), "{capability:?}");
+            assert!(capability.names_tool_leaf("change"), "{capability:?}");
+            for other in ["", "request", "connections", "write", "readx", "__read"] {
+                assert!(!capability.names_tool_leaf(other), "{capability:?} {other}");
+            }
+        }
+        for other in [
+            "Models",
+            "settingsx",
+            "model_setup",
+            "Model setup",
+            "developer",
+            "",
+        ] {
+            assert_eq!(PersonCapability::of_extension_key(other), None, "{other}");
+        }
+    }
+
+    /// Model setup and Settings are not offered yet, so neither is on for new chats whatever
+    /// the configuration holds: `/agent/start` asks the proof of every start that names one.
+    #[test]
+    fn a_capability_not_yet_offered_is_never_on_for_new_chats() {
+        for capability in [PersonCapability::Models, PersonCapability::Settings] {
+            assert!(crate::agents::extension::is_not_yet_offered(
+                capability.extension_key()
+            ));
+            assert!(!capability.on_for_new_chats(), "{capability:?}");
+        }
+    }
+
+    /// Each capability that asks the person itself says so, by name, to the permission
+    /// inspector; Crew's sentence is the one it always had.
+    #[test]
+    fn each_capability_says_it_asks_the_person_itself() {
+        assert_eq!(
+            PersonCapability::Crew.asks_the_person_itself(),
+            "Crew asks the person for each change itself, with its own approval"
+        );
+        for capability in PersonCapability::ALL {
+            assert!(
+                capability
+                    .asks_the_person_itself()
+                    .starts_with(capability.label()),
+                "{capability:?}"
+            );
+        }
+        assert_eq!(PersonCapability::Crew.acp_websocket_refusal(), None);
+        assert_eq!(
+            PersonCapability::Models.acp_websocket_refusal(),
+            Some(MODELS_ACP_WEBSOCKET_REFUSAL)
+        );
+        assert_eq!(
+            PersonCapability::Settings.acp_websocket_refusal(),
+            Some(SETTINGS_ACP_WEBSOCKET_REFUSAL)
+        );
+    }
+
+    /// The doors refuse Model setup and Settings in every spelling a model might send, and
+    /// nothing else: Crew, Dictionary and names that only contain the word pass through.
+    #[test]
+    fn the_doors_refuse_both_names_in_every_spelling() {
+        for name in [
+            "models",
+            "Models",
+            "MODELS",
+            "Model setup",
+            "model-setup",
+            "model_setup",
+        ] {
+            assert_eq!(attach_refusal(name), Some(MODELS_ATTACH_REFUSAL), "{name}");
+        }
+        for name in ["settings", "Settings", " settings ", "SETTINGS"] {
+            assert_eq!(
+                attach_refusal(name),
+                Some(SETTINGS_ATTACH_REFUSAL),
+                "{name}"
+            );
+        }
+        for name in [
+            "crew",
+            "Crew",
+            "dictionary",
+            "model",
+            "setting",
+            "settings-sync",
+            "my_models",
+            "developer",
+            "",
+        ] {
+            assert_eq!(attach_refusal(name), None, "{name}");
+        }
+    }
+
+    /// The bridge takes every Crew tool, and every Model setup and Settings tool, only from the
+    /// chat's roster; any other tool may also come from the registry.
+    #[test]
+    fn the_bridge_takes_the_person_capabilities_only_from_the_roster() {
+        for name in [
+            "crew__read",
+            "crew__connections",
+            "crew__request",
+            "models__read",
+            "models__change",
+            "settings__read",
+            "settings__change",
+        ] {
+            assert!(comes_only_from_the_chats_roster(name), "{name}");
+        }
+        for name in [
+            "developer__shell",
+            "todo__write",
+            "dictionary__list_terms",
+            "settingsx__read",
+            "modelsread",
+        ] {
+            assert!(!comes_only_from_the_chats_roster(name), "{name}");
+        }
+    }
+}

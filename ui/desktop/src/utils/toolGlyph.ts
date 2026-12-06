@@ -168,6 +168,8 @@ export const BUILT_IN_EXTENSION_KEYS: ReadonlySet<string> = new Set([
   'dictionary',
   'crew',
   'decisions',
+  'models',
+  'settings',
   'platform',
   'workflow',
 ]);

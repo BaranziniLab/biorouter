@@ -311,21 +311,40 @@ fn agent_loop_tool_refusal(named: &str) -> String {
     )
 }
 
-/// What a script is told when it reaches for one of Crew's person tools (AO-12), which the
-/// catalogue strips as a POLICY (`reply_parts::runs_only_from_the_agent_loop`): the host keys
-/// each change on the agent loop's id for the tool call, and a script's sub-call has none.
+/// What a script is told when it reaches for a person capability's tool (Crew's AO-12, and
+/// Model setup's and Settings' read and change tools), which the catalogue strips as a POLICY
+/// (`reply_parts::runs_only_from_the_agent_loop`): the host keys each change on the agent
+/// loop's id for the tool call, and a script's sub-call has none.
 ///
 /// Without it the miss read "Module not found: crew" or "Tool not found: crew/change", the
 /// dead end `kb_delete_base` recorded (GPT-5.5 then told the person it could not be done),
 /// with no pointer to the direct call that works. Like [`agent_loop_tool_refusal`] it must
 /// not promise the tools are on the list: a granted chat, a subagent, `biorouter serve` and
 /// a process with no host are not offered them, so the wording is true either way.
-fn person_tool_script_refusal(named: &str) -> String {
+fn person_tool_script_refusal(
+    named: &str,
+    capability: crate::agents::person_tools::PersonCapability,
+) -> String {
+    use crate::agents::person_tools::PersonCapability;
+    let why = match capability {
+        PersonCapability::Crew => {
+            "Crew's tools that act as the person are direct calls, so each change gets its own \
+             approval"
+        }
+        PersonCapability::Models => {
+            "Model setup's tools are direct calls, so each change gets its own approval"
+        }
+        PersonCapability::Settings => {
+            "The Settings capability's tools are direct calls, so a change that needs the \
+             person's approval gets its own card"
+        }
+    };
     format!(
-        "`{named}` can't be imported or called from a script. Crew's tools that act as the \
-         person are direct calls, so each change gets its own approval and a retried call is \
-         applied once. If `crew__read` and `crew__change` are on your tool list, call them \
-         directly. If they are not, this chat can't use them."
+        "`{named}` can't be imported or called from a script. {why} and a retried call is \
+         applied once. If `{read}` and `{change}` are on your tool list, call them directly. \
+         If they are not, this chat can't use them.",
+        read = capability.read_tool(),
+        change = capability.change_tool(),
     )
 }
 
@@ -3435,15 +3454,20 @@ impl CodeExecutionClient {
         // knowledge/kb_delete_base", which reads as a spelling mistake — the
         // exact failure mode issue #141 recorded — and the remedy (a direct
         // call, which does work) is not in the message.
-        // Crew's person tools are the other POLICY strip, and a person's own chat imports
-        // nothing from `crew` at all, so both the bare module and a person tool's leaf get
+        // The person capabilities' read and change tools (Crew's, Model setup's, Settings')
+        // are the other POLICY strip, and a person's own chat imports nothing from `crew`,
+        // `models` or `settings` at all, so both the bare module and a person tool's leaf get
         // the direct-call explanation (`person_tool_script_refusal`).
-        let names_a_person_tool = parts.first()
-            == Some(&crate::agents::crew_extension::EXTENSION_NAME)
-            && (parts.len() == 1
-                || parts.last().is_some_and(|leaf| {
-                    crate::crew::tool_host::PersonTool::from_tool_name(leaf).is_some()
-                }));
+        let names_a_person_tool = parts
+            .first()
+            .copied()
+            .and_then(crate::agents::person_tools::PersonCapability::of_extension_key)
+            .filter(|capability| {
+                parts.len() == 1
+                    || parts
+                        .last()
+                        .is_some_and(|leaf| capability.names_tool_leaf(leaf))
+            });
         let explain_platform = |failed: &str| {
             if parts.first() == Some(&platform_tools::PLATFORM_EXTENSION_NAME) {
                 agent_loop_tool_refusal(path)
@@ -3451,8 +3475,8 @@ impl CodeExecutionClient {
                 crate::security::knowledge_delete::is_knowledge_delete_tool(leaf)
             }) {
                 crate::security::knowledge_delete::sandbox_import_refusal(path)
-            } else if names_a_person_tool {
-                person_tool_script_refusal(path)
+            } else if let Some(capability) = names_a_person_tool {
+                person_tool_script_refusal(path, capability)
             } else {
                 failed.to_string()
             }
@@ -4140,15 +4164,17 @@ impl CodeExecutionClient {
         {
             return Some(("workspace_tier_crossing", refusal));
         }
-        // AO-12, as DEFENCE IN DEPTH: the catalogue never lists Crew's person tools, so no
-        // binding reaches here today (`reply_parts::runs_only_from_the_agent_loop`). If one
-        // ever did, the host would key the change on a fresh id each run, because a script's
-        // sub-call carries no tool-call id, and a retried script could act as the person
-        // twice. Asked last, so no check above moves.
-        if crate::crew::tool_host::PersonTool::from_name(tool_name).is_some() {
+        // AO-12, as DEFENCE IN DEPTH: the catalogue never lists a person capability's read or
+        // change tool (Crew's, Model setup's, Settings'), so no binding reaches here today
+        // (`reply_parts::runs_only_from_the_agent_loop`, the same predicate). If one ever did,
+        // the host would key the change on a fresh id each run, because a script's sub-call
+        // carries no tool-call id, and a retried script could act as the person twice. Asked
+        // last, so no check above moves.
+        if let Some(capability) = crate::agents::person_tools::PersonCapability::of_tool(tool_name)
+        {
             return Some((
                 "person_tool_in_script",
-                person_tool_script_refusal(tool_name),
+                person_tool_script_refusal(tool_name, capability),
             ));
         }
         None
@@ -5595,6 +5621,50 @@ mod tests {
             .await
             .expect_err("an unknown module is still unknown");
         assert_eq!(error, "Module not found: platformish");
+    }
+
+    /// Model setup's and Settings' read and change tools are stripped from the catalogue as
+    /// Crew's are, so importing the bare module or either tool gets the direct-call
+    /// explanation naming that capability's own two tools, never "Module not found". A leaf
+    /// that is not one of the two keeps the ordinary answer.
+    #[tokio::test]
+    async fn read_module_explains_that_model_setup_and_settings_are_direct_calls() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let client = CodeExecutionClient::new(PlatformExtensionContext {
+            extension_manager: None,
+            session_manager: Arc::new(crate::session::SessionManager::new(
+                temp_dir.path().to_path_buf(),
+            )),
+        })
+        .unwrap();
+        let read = |path: &'static str| {
+            client.handle_read_module(
+                Some(object!({ "module_path": path })),
+                crate::privacy::CallCapability::for_test_restricted(),
+                "test-session-id",
+            )
+        };
+        for (path, pair) in [
+            ("models", "`models__read` and `models__change`"),
+            ("models/change", "`models__read` and `models__change`"),
+            ("/models/read", "`models__read` and `models__change`"),
+            ("settings", "`settings__read` and `settings__change`"),
+            ("settings/change", "`settings__read` and `settings__change`"),
+        ] {
+            let error = read(path).await.expect_err("never importable");
+            assert!(
+                error.contains("can't be imported or called from a script") && error.contains(pair),
+                "{path}: {error}"
+            );
+        }
+        assert_eq!(
+            read("settings/list").await.expect_err("not a tool"),
+            "Tool not found: settings/list"
+        );
+        assert_eq!(
+            read("modelsx").await.expect_err("not a module"),
+            "Module not found: modelsx"
+        );
     }
 
     #[test]
@@ -10330,6 +10400,70 @@ mod crew_catalogue_tests {
         )
         .await
         .is_ok());
+    }
+
+    /// The same backstop holds Model setup's and Settings' read and change tools, by the
+    /// predicate the catalogue strip asks (`person_tools`), so a binding for one that ever
+    /// reached the sub-call door could not act as the person twice on a retried script. Each
+    /// refusal names the capability's own two tools; a name that only shares the prefix
+    /// passes.
+    #[tokio::test]
+    async fn a_script_call_of_model_setup_or_settings_is_refused_before_dispatch() {
+        let capability =
+            crate::privacy::CallCapability::for_test(crate::privacy::ProviderTier::Private, true);
+        let cancel = CancellationToken::new();
+        for (tool, pair) in [
+            ("models__read", "`models__read` and `models__change`"),
+            ("models__change", "`models__read` and `models__change`"),
+            ("settings__read", "`settings__read` and `settings__change`"),
+            (
+                "settings__change",
+                "`settings__read` and `settings__change`",
+            ),
+        ] {
+            let refusal = CodeExecutionClient::admit_sub_call(
+                "a-chat",
+                capability,
+                None,
+                tool,
+                r#"{"key":"theme","value":"dark"}"#,
+                &cancel,
+            )
+            .await
+            .expect_err("a person tool never runs from a script");
+            assert_eq!(refusal.kind, "person_tool_in_script", "{tool}");
+            assert!(
+                refusal.error.contains(pair) && refusal.error.contains("call them directly"),
+                "{tool}: {}",
+                refusal.error
+            );
+        }
+        for other in ["models__other", "settings__list", "settingsx__read"] {
+            assert!(
+                CodeExecutionClient::admit_sub_call(
+                    "a-chat", capability, None, other, "{}", &cancel,
+                )
+                .await
+                .is_ok(),
+                "{other} is not a person tool"
+            );
+        }
+    }
+
+    /// Crew's sentence is the one it always had: generalising the refusal to Model setup and
+    /// Settings moved no word of it.
+    #[test]
+    fn crew_keeps_its_script_refusal_sentence() {
+        assert_eq!(
+            person_tool_script_refusal(
+                "crew__change",
+                crate::agents::person_tools::PersonCapability::Crew
+            ),
+            "`crew__change` can't be imported or called from a script. Crew's tools that act as \
+             the person are direct calls, so each change gets its own approval and a retried \
+             call is applied once. If `crew__read` and `crew__change` are on your tool list, \
+             call them directly. If they are not, this chat can't use them."
+        );
     }
 
     /// A chat holding a Crew grant imports exactly the grant's two worker tools, and never a
