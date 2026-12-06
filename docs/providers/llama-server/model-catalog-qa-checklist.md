@@ -61,8 +61,8 @@ LLAMACPP_TEST_MODEL=gemma4-31b \
 | Test | What it proves |
 | --- | --- |
 | `chat_completion_roundtrip`, `streaming_completion_works` | The model answers, blocking and streamed. |
-| `tool_calling_emits_tool_request` | A tool request arrives. See the note below the table: the check also passes on a call recovered from text. |
-| `a_bootstrap_sized_prompt_fits_and_still_calls_tools` | A ~28,000-token prompt, the size of Biorouter's real first turn, fits the window and still produces a tool request. |
+| `tool_calling_emits_tool_request` | A structured tool request arrives, parsed by llama-server rather than recovered from text (see the note below the table). |
+| `a_bootstrap_sized_prompt_fits_and_still_calls_tools` | A ~28,000-token prompt, the size of Biorouter's real first turn, fits the window and still produces a structured tool request. |
 | `a_long_prefill_streams_progress_and_still_answers` | A cold prefill sends `prompt_progress` frames, which keep the idle timeout fed. |
 | `concurrent_requests_queue_instead_of_failing` | Two requests at once both succeed; the second waits. |
 | `a_request_queued_behind_a_long_generation_does_not_time_out` | A request waiting for the server's one slot waits inside Biorouter and never times out. |
@@ -80,9 +80,12 @@ model, Biorouter's log tells them apart: a recovered call logs `recovered tool c
 wrote as text`, with the model and the leak format.
 
 Measured on an Apple M4 Max: on 2026-10-10 at build b11429, Qwen3.8 27B passed 11 of 11 in
-450 s; on 2026-12-06 at build b12977, both models passed 11 of 11 starting from an empty model
-store, downloads included, Qwen3.8 27B in 484 s and Gemma 4 31B in 564 s. Each first launch
-was `-hf <spec> --hf-file <file>`. The binary leaves its last server running when it exits,
+450 s. On 2026-12-06 at build b12977, both models passed 11 of 11 starting from an empty model
+store, downloads included, Qwen3.8 27B in 484 s and Gemma 4 31B in 564 s; each first launch
+was `-hf <spec> --hf-file <file>`. A second run that day, from the cached files and with the
+`recovered_from_text` check in the two tool tests, passed 11 of 11 again: Qwen3.8 27B in 372 s
+and Gemma 4 31B in 466 s. That second run is the one that shows llama-server parsing both
+models' tool calls itself. The binary leaves its last server running when it exits,
 because the sidecar manager lives in a static; the next Biorouter process to start a model
 reaps it.
 

@@ -810,11 +810,13 @@ prompt both catalog models made structured tool calls reliably.
   reuse `ollama pull qwen3.8:27b-q4_K_M`; `LLAMACPP_TEST_MODEL=gemma4-31b` or a
   raw spec switches it):
   `BIOROUTER_LLAMACPP_BIN=ui/desktop/src/bin/llamacpp/llama-server cargo test -p biorouter --test llamacpp_integration -- --ignored --test-threads=1`
-  (11 tests, 450 s for Qwen3.8 on 2026-10-10 at b11429; 484 s for Qwen3.8 and
-  564 s for Gemma 4 on 2026-12-06 at b12977, downloads included). Replies pass
-  through text recovery first; its two tool tests refuse a call carrying the
-  `recovered_from_text` marker, but the survey's tool rows still accept a
-  whole-reply JSON call. The binary leaves its last
+  (11 tests, 450 s for Qwen3.8 on 2026-10-10 at b11429; on 2026-12-06 at
+  b12977, 484 s for Qwen3.8 and 564 s for Gemma 4 from an empty cache, downloads
+  included). Replies pass through text recovery first; its two tool tests refuse
+  a call carrying the `recovered_from_text` marker, a check first run live in a
+  second b12977 run the same day (cached files, 11 of 11: 372 s for Qwen3.8,
+  466 s for Gemma 4). The survey's tool rows still accept a whole-reply JSON
+  call. The binary leaves its last
   sidecar running at exit — statics never drop — and the next Biorouter
   process's `ensure()` reaps it. Checklist:
   [`docs/providers/llama-server/model-catalog-qa-checklist.md`](docs/providers/llama-server/model-catalog-qa-checklist.md).
