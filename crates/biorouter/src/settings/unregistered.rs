@@ -17,6 +17,8 @@ const TEST: &str = "test-only";
 const DIAGNOSTIC: &str = "an internal timing or diagnostic knob with no user meaning";
 const SECTION: &str = "a configuration section another capability owns";
 const DEAD: &str = "its section is not mounted (inventory F6)";
+const RECORD: &str =
+    "a migration or activation record Biorouter keeps for itself, not a preference";
 
 pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     // Models.
@@ -37,6 +39,7 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_WORKER_MODEL", MODELS),
     ("BIOROUTER_WORKER_PROVIDER", MODELS),
     ("BIOROUTER_WORKER_CONTEXT_LIMIT", MODELS),
+    ("CREW_TASK_MODEL", MODELS),
     (
         "BIOROUTER_LEAD_*",
         "retired lead and worker keys, carried across once at start",
@@ -170,6 +173,10 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_PHASE_TIMING", DIAGNOSTIC),
     ("BIOROUTER_DEBUG_ALLOC", DIAGNOSTIC),
     ("BIOROUTER_AUTOVIS_DEBUG", DIAGNOSTIC),
+    (
+        "BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS",
+        "an operations cap on prompts injected into one conversation at once",
+    ),
     ("BIOROUTER_SHARED_MCP_POOL", "an experiment, off by default"),
     (
         "BIOROUTER_APPS_CATALOG_STRICT",
@@ -186,7 +193,10 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
         "Extension Manager owns it; capability defaults are capabilities.*",
     ),
     ("hooks", SECTION),
-    ("server", SECTION),
+    ("slash_commands", SECTION),
+    ("computer_use_capabilities_version", RECORD),
+    ("dictation_dictionary_activation_version", RECORD),
+    ("extension_rename_survivors", RECORD),
     ("BIOROUTER_TUNNEL", DEAD),
     ("BIOROUTER_TUNNEL_WORKER_URL", DEAD),
     ("tunnel_auto_start", DEAD),

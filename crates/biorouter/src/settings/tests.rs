@@ -101,6 +101,15 @@ fn a_sensitive_value_reads_set_or_not_set() {
     assert!(text.contains("= set"), "{text}");
     assert!(!text.contains("rm -rf"), "{text}");
     assert!(line(registry, checks, &defaults(checks)).contains("= not set"));
+
+    let paths = registry.entry("safety.search_paths").unwrap();
+    let set = Effective {
+        value: Some(json!(["/Users/person/private-study/bin"])),
+        source: Source::Config,
+    };
+    let text = line(registry, paths, &set);
+    assert!(text.contains("= set"), "{text}");
+    assert!(!text.contains("private-study"), "{text}");
 }
 
 #[test]

@@ -16,6 +16,7 @@ import { HostManagedModelNote, type HostManagedTopic } from '../../privacy/HostM
 import { isDestinationConfigKey } from '../destinationConfigKeys';
 import { ModalShell } from '../../ModalShell';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
+import { settingIdForConfigKey } from '../../../settings/registry.generated';
 import { configCopy } from './copy';
 import { configFieldLabel } from './configLabels';
 import { machineStringProps } from './machineString';
@@ -366,7 +367,11 @@ export default function ConfigSettings() {
                 // ⚠ Exactly one button per row, and the row is this `div.grid`: two browser-surface
                 // tests find a row with `closest('.grid')` and take its only button. No InfoTip here.
                 return (
-                  <div key={key} className="br-config-row grid items-center gap-3">
+                  <div
+                    key={key}
+                    className="br-config-row grid items-center gap-3"
+                    data-setting-id={settingIdForConfigKey(key)}
+                  >
                     {/* The key itself is the label's tooltip, in the mono face: it is the name a
                       person looks for in the file. It was a native `title`, which opens on no
                       keyboard and looks like the OS. */}

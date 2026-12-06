@@ -269,11 +269,11 @@ impl ValueType {
                 Regex::new(pattern).is_ok_and(|compiled| compiled.is_match(text))
             }),
             ValueType::Shortcut => value.is_null() || value.as_str().is_some_and(is_shortcut),
-            ValueType::List { max_items, .. } => value.as_array().is_some_and(|items| {
+            ValueType::List { max_items, item } => value.as_array().is_some_and(|items| {
                 items.len() <= *max_items
                     && items
                         .iter()
-                        .all(|item| item.as_str().is_some_and(|text| !text.trim().is_empty()))
+                        .all(|entry| entry.as_str().is_some_and(|text| item.accepts(text)))
             }),
             ValueType::Limit { units } => {
                 value.is_null()
@@ -326,6 +326,33 @@ pub enum ListItem {
     Command,
     Path,
     FileName,
+}
+
+impl ListItem {
+    /// Whether one item has this kind's shape, so a list cannot hold prose: a file name is one
+    /// name with no folder, space or control character; a path or a command is one line. None
+    /// may be blank. Paths and commands are `sensitive_value` (census), so the model never reads
+    /// one back.
+    pub fn accepts(self, text: &str) -> bool {
+        if text.trim().is_empty() {
+            return false;
+        }
+        match self {
+            ListItem::FileName => {
+                text.len() <= 128
+                    && text != "."
+                    && text != ".."
+                    && !text.chars().any(|character| {
+                        matches!(character, '/' | '\\')
+                            || character.is_whitespace()
+                            || character.is_control()
+                    })
+            }
+            ListItem::Path | ListItem::Command => {
+                text.len() <= 4096 && !text.chars().any(char::is_control)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

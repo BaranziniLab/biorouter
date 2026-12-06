@@ -873,7 +873,8 @@
       "effect": "next_session",
       "class": "X",
       "rule": {"kind": "any_change"},
-      "surfaces": ["desktop", "served", "terminal"]
+      "surfaces": ["desktop", "served", "terminal"],
+      "sensitive_value": true
     },
     {
       "id": "safety.done_gate",
@@ -2025,9 +2026,9 @@
       "id": "dictation.microphone",
       "area": "dictation",
       "label": "Microphone",
-      "help": "Which microphone dictation records from; System default when unset.",
+      "help": "Which microphone dictation records from, by the browser's device id; System default when unset.",
       "words": ["mic", "microphone", "input device", "headset"],
-      "type": {"kind": "text", "pattern": "^.{0,200}$", "example": "default"},
+      "type": {"kind": "text", "pattern": "^(default|[A-Za-z0-9+/=_-]{8,128})$", "example": "default"},
       "default": "default",
       "store": {
         "kind": "app_window",

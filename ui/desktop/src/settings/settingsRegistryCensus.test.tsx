@@ -2,17 +2,32 @@
  * Census 12 of the agent settings design: every control in Settings is a registry setting or says
  * why it is not.
  *
- * Two halves:
+ * Three halves:
  *
  * 1. **Rendered.** The real `SettingsView` is rendered on each tab, once per platform (`darwin`,
- *    `win32`, `linux`) and on the browser surface, with Show costs on and off, and the dialogs a
- *    row opens that render without a daemon (Permission rules, the Configuration editor, the
- *    Project hints editor). Every interactive control (switch, radio, slider, select, combobox,
- *    checkbox, text field, pressed button) must sit inside an element carrying `data-setting-id`
- *    equal to a registry id, or `data-setting-exempt` with a reason. The daemon is offline here,
- *    exactly as on CI (every request is refused), so a control drawn only from a daemon answer is
- *    not rendered; the static half covers those rows.
- * 2. **Static.** Every `<SettingRow>` and every `<ModalShell>` under `components/settings/**` (and
+ *    `win32`, `linux`) and on the browser surface, with Show costs on and off, twice over:
+ *    - with the daemon refused (as on CI with nothing listening), so the offline and loading
+ *      variants of each row are held too;
+ *    - against a census daemon (`test/settingsCensusDaemon.ts`) that answers every route Settings
+ *      reads, with dictation history kept and not kept (the only history setting whose rows change
+ *      with it), a managed policy in force and not (the managed lock on the dictation rows; the
+ *      served page's provider controls are host managed there too), the external server on and a
+ *      Chrome import recorded, so the rows drawn only from daemon and main answers (the Models
+ *      tab, Speech models, dictation, dictionary and history, usage limits, privacy, memory, the
+ *      Configuration editor, Remove imported data) render.
+ *    Every dialog or panel a Settings row opens is opened against the census daemon (Permission
+ *    rules and one extension's tool rules, Switch models, the Configuration editor, the Project
+ *    hints editor, Copilot Check setup, a local model's details, the speech model install and
+ *    remove confirmations, Remove imported data); an opener that is missing or disabled fails, and
+ *    so does one that opens nothing, so this half cannot pass by opening nothing.
+ *    Every interactive control (switch, radio, slider, select, combobox, checkbox, text field,
+ *    pressed button) must sit inside an element carrying `data-setting-id` equal to a registry id,
+ *    or `data-setting-exempt` with a reason.
+ * 2. **Covered.** Every registry entry that names a Settings section is seen rendered with its id
+ *    in at least one case or dialog, unless `NOT_DRAWN` says why no control of its own draws it;
+ *    a `NOT_DRAWN` id that is seen fails, so the list cannot go stale. This is what makes a census
+ *    that renders too little fail.
+ * 3. **Static.** Every `<SettingRow>` and every `<ModalShell>` under `components/settings/**` (and
  *    the serve update rows) carries one of the two attributes in its opening tag, and every literal
  *    `data-setting-id` in the renderer is a registry id. The `SettingId` type also makes a typed
  *    literal on `SettingRow` fail `tsc`.
@@ -29,7 +44,29 @@ import { ConfigProvider } from '../components/ConfigContext';
 import { ModelAndProviderProvider } from '../components/ModelAndProviderContext';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { BROWSER_SURFACE_MARKER } from '../utils/surface';
-import { isSettingId } from './registry.generated';
+import { resetDictationApiForTests } from '../components/dictation/dictationApi';
+import { resetDictationStoreForTests } from '../components/dictation/dictationStore';
+import { resetFnKeyStoreForTests } from '../components/dictation/fnKeyStore';
+import { resetSharedOriginNoticeForTests } from '../components/dictation/sharedOriginGate';
+import { resetDictionaryStoreForTests } from '../components/dictionary/useDictionary';
+import { resetHistoryStoreForTests } from '../components/dictionary/useDictationHistory';
+import { resetSuggestionScanForTests } from '../components/dictionary/useSuggestionScan';
+import { resetLlamaServerStoreForTests } from '../components/settings/models/llamaServerStore';
+import { resetSpeechModelsForTests } from '../components/settings/models/speechModelStore';
+import { resetChromeImportStatusForTests } from '../components/browser/chromeImport/useChromeImportStatus';
+import { CHROME_IMPORT_COPY } from '../components/browser/chromeImport/copy';
+import type { ChromeImportStatus } from '../browser/types';
+import { approvalsCopy, projectCopy } from '../components/settings/chat/copy';
+import { configCopy } from '../components/settings/config/copy';
+import {
+  defaultModelCopy,
+  localModelsCopy,
+  speechModelsCopy,
+} from '../components/settings/models/copy';
+import { copilotSetupCopy } from '../components/copilot/copy';
+import { COPILOT_SETUP_PANEL_ID } from '../components/copilot/CopilotSetup';
+import { censusDaemon, type CensusDaemonState } from '../test/settingsCensusDaemon';
+import { isSettingId, SETTINGS_REGISTRY, SETTING_IDS, type SettingId } from './registry.generated';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(here, '..');
@@ -109,15 +146,87 @@ function member(answers: Record<string, unknown>, name: string): unknown {
   );
 }
 
-/** An Electron bridge whose every method answers "nothing", with the platform given. */
-function electronFor(platform: string) {
+/** One Chrome import main has recorded, so its Remove imported data row renders. */
+const CHROME_IMPORTS: ChromeImportStatus = {
+  available: true,
+  offerFirstUse: false,
+  loginsSupported: true,
+  asksForKeyAccess: true,
+  imports: [
+    {
+      id: 'import-1',
+      profileName: 'Person 1',
+      importedAt: Date.UTC(2026, 10, 19, 12),
+      logins: 'imported',
+      cookies: 120,
+      cookieSites: 14,
+      skipped: 0,
+      failed: 0,
+      bookmarks: 40,
+      history: null,
+      settings: null,
+    },
+  ],
+};
+
+/**
+ * An Electron bridge with the platform given. Offline, every method answers "nothing"; online, the
+ * main process answers as a configured app does (the external server on, the dictation shortcut,
+ * fn key and Type into the app you are using available, a Chrome import recorded), so their rows
+ * render.
+ */
+function electronFor(platform: string, online: boolean) {
   const answers: Record<string, unknown> = {
-    getSettings: {},
+    getSettings: online
+      ? {
+          externalBiorouterd: {
+            enabled: true,
+            url: 'https://biorouter.example.org',
+            secret: '',
+            userActionKey: '',
+          },
+        }
+      : {},
     getMenuBarIconState: true,
     getDockIconState: true,
     getWakelockState: false,
     getSpellcheckState: true,
     getVersion: '0.0.0-test',
+    ...(online
+      ? {
+          getSecretKey: 'census-secret',
+          dictationMicStatus: 'granted',
+          dictationAnywhereGet: {
+            enabled: true,
+            shortcut: 'CommandOrControl+Shift+Space',
+            disclosureShown: true,
+            tray: true,
+            gnomeWayland: false,
+            captureAllowed: true,
+            capturePolicyReason: 'MSG-POLICY',
+          },
+          dictationFnGet: {
+            settings: {
+              enabled: platform === 'darwin',
+              otherApps: true,
+              combination: 'automatic',
+              modifier: 'option',
+            },
+            status: {
+              supported: platform === 'darwin',
+              active: true,
+              permission: 'granted',
+              listening: true,
+              fnUsage: 2,
+              failed: false,
+              collidingApp: null,
+            },
+            anywhereOn: true,
+          },
+          dictationInsertGet: { supported: true, enabled: true, allowed: true },
+          'browserImport.status': CHROME_IMPORTS,
+        }
+      : {}),
   };
   return new Proxy(
     {},
@@ -132,7 +241,7 @@ function electronFor(platform: string) {
 }
 
 async function settle() {
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 6; round++) {
     await act(async () => {
       await new Promise((resolveTick) => setTimeout(resolveTick, 0));
     });
@@ -156,9 +265,281 @@ function renderSettings(section: string) {
   );
 }
 
-beforeEach(() => {
+function resetStores() {
+  resetDictationApiForTests();
+  resetDictationStoreForTests();
+  resetSpeechModelsForTests();
+  resetFnKeyStoreForTests();
+  resetSharedOriginNoticeForTests();
+  resetDictionaryStoreForTests();
+  resetHistoryStoreForTests();
+  resetSuggestionScanForTests();
+  resetLlamaServerStoreForTests();
+  resetChromeImportStatusForTests();
+}
+
+interface CensusCase {
+  name: string;
+  platform: string;
+  browser: boolean;
+  costs: boolean;
+  /** `null`: the daemon refuses every request, as on CI. */
+  daemon: CensusDaemonState | null;
+}
+
+/** Set the stage for one case: the bridge, the surface, Show costs and the daemon. */
+function stage(census: CensusCase) {
+  Object.assign(window, { electron: electronFor(census.platform, census.daemon !== null) });
+  if (census.browser) document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+  localStorage.setItem('show_pricing', String(census.costs));
+  if (census.daemon) {
+    // The daemon's address, as the desktop's main process hands it to the renderer; the dictation
+    // routes build their URLs from it.
+    Object.assign(window, {
+      appConfig: {
+        get: vi.fn((key: string) =>
+          key === 'BIOROUTER_API_HOST' ? 'http://localhost' : undefined
+        ),
+        getAll: vi.fn(() => ({ BIOROUTER_API_HOST: 'http://localhost' })),
+      },
+    });
+    const daemon = censusDaemon(census.daemon);
+    vi.stubGlobal('fetch', daemon.fetch);
+    return daemon;
+  }
+  return null;
+}
+
+const OFFLINE: CensusCase[] = [
+  { name: 'darwin, offline', platform: 'darwin', browser: false, costs: true, daemon: null },
+  {
+    name: 'darwin, offline, costs off',
+    platform: 'darwin',
+    browser: false,
+    costs: false,
+    daemon: null,
+  },
+  { name: 'win32, offline', platform: 'win32', browser: false, costs: true, daemon: null },
+  { name: 'linux, offline', platform: 'linux', browser: false, costs: true, daemon: null },
+  { name: 'browser, offline', platform: 'darwin', browser: true, costs: true, daemon: null },
+];
+
+const ONLINE: CensusCase[] = [
+  {
+    name: 'darwin, history kept',
+    platform: 'darwin',
+    browser: false,
+    costs: true,
+    daemon: { history: true, managed: false },
+  },
+  {
+    name: 'darwin, history off, managed, costs off',
+    platform: 'darwin',
+    browser: false,
+    costs: false,
+    daemon: { history: false, managed: true },
+  },
+  {
+    name: 'win32, history kept',
+    platform: 'win32',
+    browser: false,
+    costs: true,
+    daemon: { history: true, managed: false },
+  },
+  {
+    name: 'linux, history off, managed',
+    platform: 'linux',
+    browser: false,
+    costs: true,
+    daemon: { history: false, managed: true },
+  },
+  {
+    name: 'browser, history kept',
+    platform: 'darwin',
+    browser: true,
+    costs: true,
+    daemon: { history: true, managed: false },
+  },
+];
+
+/** What a rendered case found: unannotated controls, and every registry id it drew. */
+interface Finding {
+  problems: string[];
+  seen: Set<string>;
+}
+
+const findings = new Map<string, Finding>();
+
+async function renderCase(census: CensusCase): Promise<Finding> {
+  stage(census);
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  for (const tab of TABS) {
+    renderSettings(tab);
+    await settle();
+    for (const problem of unannotatedControls()) problems.push(`${tab}: ${problem}`);
+    for (const id of annotatedIds()) seen.add(id);
+    cleanup();
+  }
+  const finding = { problems, seen };
+  findings.set(census.name, finding);
+  return finding;
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+/** A dialog or panel a Settings row opens: the tab, how a person opens it, and what appears. */
+interface CensusDialog {
+  name: string;
+  tab: (typeof TABS)[number];
+  open: (user: User) => Promise<void>;
+  /** What must appear once it is open; a dialog by default. */
+  opens?: string;
+}
+
+/** Click the enabled button named `name`; a missing or disabled opener fails the dialog. */
+async function press(user: User, name: string | RegExp) {
+  const opener = await screen.findByRole('button', { name });
+  expect(opener, `the opener ${String(name)} should be enabled`).toBeEnabled();
+  expect(opener, `the opener ${String(name)} should be enabled`).not.toHaveAttribute(
+    'aria-disabled',
+    'true'
+  );
+  await user.click(opener);
+}
+
+/** Open the row menu named `menu` and choose `item`, as a person does. */
+async function choose(user: User, menu: string, item: string) {
+  await press(user, menu);
+  await user.click(await screen.findByRole('menuitem', { name: item }));
+}
+
+const DIALOGS: CensusDialog[] = [
+  {
+    name: 'Permission rules',
+    tab: 'chat',
+    open: (user) => press(user, approvalsCopy.editToolPermissions),
+  },
+  {
+    name: "Developer's tool rules",
+    tab: 'chat',
+    open: async (user) => {
+      await press(user, approvalsCopy.editToolPermissions);
+      await press(user, 'Developer');
+    },
+  },
+  {
+    name: 'Switch models',
+    tab: 'models',
+    open: (user) => press(user, defaultModelCopy.changeName),
+  },
+  {
+    name: "a local model's details",
+    tab: 'models',
+    open: (user) => choose(user, localModelsCopy.more('Qwen3.8 27B'), localModelsCopy.viewInfo),
+  },
+  {
+    name: 'the speech model install confirmation',
+    tab: 'models',
+    open: (user) => press(user, `${speechModelsCopy.install} Whisper large-v3 turbo`),
+  },
+  {
+    name: 'the speech model remove confirmation',
+    tab: 'models',
+    open: (user) =>
+      choose(user, speechModelsCopy.more('Whisper small.en (Light)'), speechModelsCopy.remove),
+  },
+  {
+    name: 'Configuration editor',
+    tab: 'app',
+    open: (user) => press(user, configCopy.editName),
+  },
+  {
+    name: 'Project hints editor',
+    tab: 'chat',
+    open: (user) => press(user, projectCopy.editHints),
+  },
+  {
+    name: 'Copilot Check setup',
+    tab: 'chat',
+    open: (user) => press(user, copilotSetupCopy.check),
+    opens: `#${COPILOT_SETUP_PANEL_ID}`,
+  },
+  {
+    name: 'Remove imported data',
+    tab: 'app',
+    open: (user) => press(user, CHROME_IMPORT_COPY.removeNamed('Person 1')),
+  },
+];
+
+const DIALOG_STATE: CensusCase = {
+  name: 'dialogs',
+  platform: 'darwin',
+  browser: false,
+  costs: true,
+  daemon: { history: true, managed: false },
+};
+
+async function renderDialog(dialog: CensusDialog): Promise<Finding> {
+  stage(DIALOG_STATE);
+  const user = userEvent.setup();
+  renderSettings(dialog.tab);
+  await settle();
+  await dialog.open(user);
+  await settle();
+  const opened = document.querySelectorAll(dialog.opens ?? '[role="dialog"], [role="alertdialog"]');
+  expect(opened.length, `${dialog.name} should open`).toBeGreaterThan(0);
+  const problems = unannotatedControls().map((problem) => `${dialog.name}: ${problem}`);
+  const seen = new Set(annotatedIds());
+  cleanup();
+  const finding = { problems, seen };
+  findings.set(`dialog: ${dialog.name}`, finding);
+  return finding;
+}
+
+/**
+ * Registry entries that name a Settings section but that no control of their own draws, with the
+ * reason. Each is read and changed through the settings tools; its section is where the agent
+ * points a person who asks where it lives.
+ */
+const NOT_DRAWN: Partial<Record<SettingId, string>> = {
+  'approvals.smart_permission':
+    "Smart mode's per-tool rules have no control: Permission rules edits the tool family only.",
+  'approvals.max_tool_calls':
+    'No control in Approvals (inventory F9): set from a chat, or in the Configuration editor once the key is in the file.',
+  'approvals.reply_budget_seconds':
+    'No control in Approvals (inventory F9): set from a chat, or in the Configuration editor once the key is in the file.',
+  'approvals.reply_budget_tokens':
+    'No control in Approvals (inventory F9): set from a chat, or in the Configuration editor once the key is in the file.',
+  'approvals.reply_budget_usd':
+    'No control in Approvals (inventory F9): set from a chat, or in the Configuration editor once the key is in the file.',
+  'safety.client_certificate_private':
+    'The Configuration editor hides every key with _KEY in its name, so its file is set from a chat.',
+  'dictation.noise_reduction':
+    'A field of the dictation viewer record with no control anywhere; set from a chat only.',
+  'dictation.floating_button':
+    'A field of the dictation viewer record with no control anywhere; set from a chat only.',
+  'privacy.mixing':
+    "No control of its own: the operating system's confirmation sets it, and the Configuration editor shows it read-only.",
+  'privacy.disclosure_acknowledgement':
+    'Given in the first-run disclosure, not in Settings; Privacy shows the statement it acknowledges.',
+  'elsewhere.privacy_notice':
+    'The first-run notice, shown once before Settings exists; Privacy holds what it says.',
+  'elsewhere.model_options':
+    "A provider's own options are set in its configuration dialog, which carries elsewhere.providers.",
+  'elsewhere.decision_model':
+    "Chosen in Switch models' provider menu under its Decision models heading; that menu is the elsewhere.default_model control.",
+};
+
+/** The stage every case starts from: no daemon, no layout, no surface, no stored preference. */
+function baseStage() {
+  cleanup();
+  resetStores();
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.biorouterSurface;
+  localStorage.clear();
   // CI's daemon: nothing listens, so every request is refused. Stubbed here so the suite's network
-  // guard does not count the refusals this census expects.
+  // guard does not count the refusals this census expects; an online case replaces it.
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => {
@@ -177,64 +558,61 @@ beforeEach(() => {
   Object.assign(window, {
     appConfig: { get: vi.fn(() => undefined), getAll: vi.fn(() => ({})) },
   });
-});
+}
+
+beforeEach(baseStage);
 
 afterEach(() => {
   cleanup();
+  resetStores();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.biorouterSurface;
   localStorage.clear();
 });
 
 describe('every Settings control is in the registry', () => {
-  const cases: { platform: string; browser: boolean; costs: boolean }[] = [
-    { platform: 'darwin', browser: false, costs: true },
-    { platform: 'darwin', browser: false, costs: false },
-    { platform: 'win32', browser: false, costs: true },
-    { platform: 'linux', browser: false, costs: true },
-    { platform: 'darwin', browser: true, costs: true },
-  ];
-
-  it.each(cases)(
-    'on $platform (browser surface: $browser, costs: $costs), every tab',
-    async ({ platform, browser, costs }) => {
-      Object.assign(window, { electron: electronFor(platform) });
-      if (browser) document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
-      localStorage.setItem('show_pricing', String(costs));
-      const problems: string[] = [];
-      const seen = new Set<string>();
-      for (const tab of TABS) {
-        renderSettings(tab);
-        await settle();
-        for (const problem of unannotatedControls()) problems.push(`${tab}: ${problem}`);
-        for (const id of annotatedIds()) seen.add(id);
-        cleanup();
-      }
-      expect(problems).toEqual([]);
-      // The instrument: the rows that render without a daemon are annotated, so a census that
-      // found no controls at all could not pass.
-      for (const id of ['approvals.mode', 'appearance.theme', 'elsewhere.default_model']) {
-        expect(seen, `${id} should render on ${platform}`).toContain(id);
-      }
-    }
-  );
-
-  it('the dialogs a row opens without a daemon', async () => {
-    Object.assign(window, { electron: electronFor('darwin') });
-    const user = userEvent.setup();
-    const problems: string[] = [];
-
-    renderSettings('chat');
-    await settle();
-    const opener = screen.queryByRole('button', { name: 'Edit tool permissions' });
-    if (opener) {
-      await user.click(opener);
-      await settle();
-      for (const problem of unannotatedControls()) problems.push(`permission rules: ${problem}`);
-    }
-    cleanup();
-
+  it.each(OFFLINE)('$name, every tab', async (census) => {
+    const { problems, seen } = await renderCase(census);
     expect(problems).toEqual([]);
+    // The instrument: the rows that render without a daemon are annotated, so a census that
+    // found no controls at all could not pass.
+    for (const id of ['approvals.mode', 'appearance.theme', 'elsewhere.default_model']) {
+      expect(seen, `${id} should render (${census.name})`).toContain(id);
+    }
+  });
+
+  it.each(ONLINE)('$name, every tab, against the census daemon', async (census) => {
+    const { problems } = await renderCase(census);
+    expect(problems).toEqual([]);
+  });
+
+  it.each(DIALOGS)('the $name dialog', async (dialog) => {
+    const { problems } = await renderDialog(dialog);
+    expect(problems).toEqual([]);
+  });
+
+  it('every registry entry a Settings control draws is rendered', async () => {
+    // Cases a filtered run skipped are rendered now, so this test stands on its own.
+    for (const census of [...OFFLINE, ...ONLINE]) {
+      if (!findings.has(census.name)) await renderCase(census);
+      baseStage();
+    }
+    for (const dialog of DIALOGS) {
+      if (!findings.has(`dialog: ${dialog.name}`)) await renderDialog(dialog);
+      baseStage();
+    }
+    const seen = new Set<string>();
+    for (const finding of findings.values()) for (const id of finding.seen) seen.add(id);
+
+    const shown = SETTING_IDS.filter((id) => SETTINGS_REGISTRY[id].section !== undefined);
+    const missing = shown.filter((id) => !seen.has(id) && NOT_DRAWN[id] === undefined);
+    expect(missing, 'shown in Settings but never rendered with its id').toEqual([]);
+    const stale = Object.keys(NOT_DRAWN).filter((id) => seen.has(id));
+    expect(stale, 'NOT_DRAWN ids that a control does draw').toEqual([]);
+    const unshown = Object.keys(NOT_DRAWN).filter(
+      (id) => !isSettingId(id) || SETTINGS_REGISTRY[id].section === undefined
+    );
+    expect(unshown, 'NOT_DRAWN ids that name no Settings section').toEqual([]);
   });
 
   it('flags a control with no registry id around it', () => {

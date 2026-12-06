@@ -204,7 +204,7 @@ Area `dictation`: speech input.
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
 | `dictation.language` | **Language**. The language dictation listens for, as a language code. Settings > Models > Speech models. | text, for example `en` | `en` | `BIOROUTER_DICTATION_LANGUAGE` in `config.yaml` | V | direct |
-| `dictation.microphone` | **Microphone**. Which microphone dictation records from; System default when unset. Settings > Models > Speech models. | text, for example `default` | `default` | the app's `biorouter:dictation-viewer` (`deviceId`) | V | direct |
+| `dictation.microphone` | **Microphone**. Which microphone dictation records from, by the browser's device id; System default when unset. Settings > Models > Speech models. | text, for example `default` | `default` | the app's `biorouter:dictation-viewer` (`deviceId`) | V | direct |
 | `dictation.noise_reduction` | **Noise reduction**. Reduce background noise while recording. Settings > Models > Speech models. | `true`, `false` | off | the app's `biorouter:dictation-viewer` (`noiseReduction`) | V | direct |
 | `dictation.floating_button` | **Dictation button**. Show the microphone button in the composer. Settings > Models > Speech models. | `true`, `false` | on | the app's `biorouter:dictation-viewer` (`showButton`) | V | direct |
 | `dictation.anywhere` | **Dictate into other apps**. A shortcut and tray item dictate into whatever app is in front. Settings > Models > Speech models. | `true`, `false` | off | `dictation/anywhere.json` (`enabled`) | P | on needs approval |

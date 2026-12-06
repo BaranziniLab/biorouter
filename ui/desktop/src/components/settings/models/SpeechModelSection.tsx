@@ -496,6 +496,7 @@ function SpeechModelRowView({
   const body = (
     <div
       className="biorouter-settings-row br-setting-row"
+      data-setting-id="elsewhere.speech_model"
       data-testid={`speech-model-${model.id}`}
       data-active={row.active ? 'true' : undefined}
     >
