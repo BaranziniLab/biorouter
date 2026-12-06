@@ -61,7 +61,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agents::background_tool_job::argument_fingerprint;
 use crate::agents::extension_manager::ExtensionManager;
 use crate::agents::reply_parts::BACKGROUND_FIELD;
-use crate::config::BioRouterMode;
+use crate::config::{BioRouterMode, ModeHandle};
 use crate::conversation::message::ToolRequest;
 use crate::conversation::Conversation;
 use crate::guardrails::tool_output::{
@@ -367,7 +367,10 @@ fn object_needs_original_base(object: &rmcp::model::JsonObject) -> bool {
 /// and a grant that outlived its turn would be a capability with no owner.
 pub struct BridgeGrant {
     session: Session,
-    mode: BioRouterMode,
+    /// The approval mode, live: the agent's own cell, so a mode change made
+    /// while the child's turn runs (`Agent::set_mode`) reaches its next call.
+    /// Sampled once per call, in [`Self::dispatch_one`].
+    mode: ModeHandle,
     dispatcher: Arc<dyn BridgeToolDispatch>,
     inspections: Arc<ToolInspectionManager>,
     /// Sampled ONCE, when the grant is issued, and threaded from there.
@@ -600,7 +603,7 @@ impl BridgeGrant {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         session: Session,
-        mode: BioRouterMode,
+        mode: impl Into<ModeHandle>,
         dispatcher: Arc<dyn BridgeToolDispatch>,
         inspections: Arc<ToolInspectionManager>,
         capability: CallCapability,
@@ -613,7 +616,7 @@ impl BridgeGrant {
     ) -> Self {
         Self {
             session,
-            mode,
+            mode: mode.into(),
             dispatcher,
             inspections,
             capability,
@@ -840,19 +843,22 @@ impl BridgeGrant {
             tool_meta: None,
         }];
 
+        // One sample per call: the inspection and its hook re-inspection below
+        // must judge in the same mode.
+        let mode = self.mode.get();
         let mut inspections = self
             .inspections
             .inspect_tools_with_capability(
                 &requests,
                 self.conversation.messages(),
-                self.mode,
+                mode,
                 &self.session,
                 Some(self.capability),
             )
             .await
             .map_err(|e| format!("could not inspect `{name}`: {e}"))?;
 
-        self.collect_hook_rewrites(&mut requests, &mut inspections)
+        self.collect_hook_rewrites(&mut requests, &mut inspections, mode)
             .await
             .map_err(|e| format!("could not re-inspect the rewritten `{name}`: {e}"))?;
 
@@ -1205,6 +1211,7 @@ impl BridgeGrant {
         &self,
         requests: &mut [ToolRequest],
         inspections: &mut Vec<crate::tool_inspection::InspectionResult>,
+        mode: BioRouterMode,
     ) -> anyhow::Result<()> {
         let ids: Vec<String> = requests.iter().map(|r| r.id.clone()).collect();
         let rewrites = self
@@ -1232,7 +1239,7 @@ impl BridgeGrant {
                 &[crate::hooks::inspector::HOOK_INSPECTOR_NAME],
                 requests,
                 self.conversation.messages(),
-                self.mode,
+                mode,
                 &self.session,
                 Some(self.capability),
             )
@@ -3751,7 +3758,7 @@ mod tests {
 
     fn memory_bridge_grant(
         tool: &'static str,
-        mode: BioRouterMode,
+        mode: impl Into<ModeHandle>,
     ) -> (
         BridgeGrant,
         Arc<RecordingBridgeDispatch>,
@@ -4238,6 +4245,62 @@ mod tests {
         assert!(still_parked);
         assert!(next_dispatcher.calls.lock().unwrap().is_empty());
         assert!(!PendingUserActions::global().has_pending_in_session(&session));
+    }
+
+    /// S0: a grant holds its agent's live mode. A change made after the grant
+    /// was issued reaches its next call, and each call samples the mode exactly
+    /// once: no snapshot taken when the grant was built, and no second read
+    /// that could judge the call and its hook re-inspection in two modes.
+    #[tokio::test]
+    async fn a_grant_judges_each_call_in_the_mode_its_cell_holds_then() {
+        use crate::pending_user_action::ResolveOutcome;
+        use crate::permission::Permission;
+
+        let _guard = path_jail_lock().await;
+        const TOOL: &str = "approval_probe__live_mode";
+        let cell = crate::config::ModeCell::new(BioRouterMode::Approve);
+        let handle = cell.handle();
+        let (grant, dispatcher, _permissions, _root) = memory_bridge_grant(TOOL, handle.clone());
+        let session = grant.session.id.clone();
+        let grant = Arc::new(grant);
+        let call = CallToolRequestParams {
+            name: TOOL.into(),
+            arguments: Some(serde_json::Map::new()),
+            meta: None,
+            task: None,
+        };
+
+        // Issued in Manual approval, called in Completely Autonomous: no card.
+        cell.replace_mode(BioRouterMode::Auto);
+        let before = handle.reads_for_test();
+        tokio::time::timeout(Duration::from_secs(5), grant.call(call.clone()))
+            .await
+            .expect("a call made after a move to Completely Autonomous must not park")
+            .unwrap();
+        assert_eq!(handle.reads_for_test() - before, 1, "one sample per call");
+        assert_eq!(dispatcher.calls.lock().unwrap().len(), 1);
+        assert!(!PendingUserActions::global().has_pending_in_session(&session));
+
+        // Back to Manual approval: the next call asks.
+        cell.replace_mode(BioRouterMode::Approve);
+        let before = handle.reads_for_test();
+        let running = tokio::spawn({
+            let grant = Arc::clone(&grant);
+            let call = call.clone();
+            async move { grant.call(call).await }
+        });
+        let id = approval_card_id(&session).await;
+        assert_eq!(handle.reads_for_test() - before, 1, "one sample per call");
+        assert_eq!(
+            memory_bridge_answer(&session, &id, Permission::AllowOnce),
+            ResolveOutcome::Delivered
+        );
+        tokio::time::timeout(Duration::from_secs(5), running)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(dispatcher.calls.lock().unwrap().len(), 2);
     }
 
     /// A Knowledge-view workflow has no agent loop to render an approval card.

@@ -56,7 +56,7 @@ use crate::agents::types::SessionConfig;
 use crate::agents::types::{FrontendTool, SharedProvider, ToolResultReceiver};
 use crate::checkpoint::{CheckpointConfig, CheckpointKind, CheckpointManager};
 use crate::config::permission::PermissionManager;
-use crate::config::{BioRouterMode, Config};
+use crate::config::{BioRouterMode, Config, ModeCell};
 use crate::context_mgmt::{
     check_if_compaction_needed, compact_messages, compact_messages_with_recovery,
     overflow_recovery_for_attempt, session_auto_compact_threshold,
@@ -788,7 +788,6 @@ pub struct ReplyContext {
     pub tools: Vec<Tool>,
     pub toolshim_tools: Vec<Tool>,
     pub system_prompt: String,
-    pub biorouter_mode: BioRouterMode,
     bridge_plan: Option<CodingAgentBridgePlan>,
     /// The transcript as it stood before the turn started — the snapshot the retry
     /// path restores from. A `Conversation` (not a `Vec<Message>`) so taking it is
@@ -4598,7 +4597,15 @@ pub struct AgentConfig {
     pub session_manager: Arc<SessionManager>,
     pub permission_manager: Arc<PermissionManager>,
     pub scheduler_service: Option<Arc<dyn SchedulerTrait>>,
-    pub biorouter_mode: BioRouterMode,
+    /// The approval mode this agent enforces. Read from the configuration once,
+    /// by whoever built the config, and changed afterwards only by
+    /// [`Agent::set_mode`]. Every tool call, and the system prompt, reads it
+    /// here at that moment; see [`ModeCell`] for why a clone is a copy.
+    ///
+    /// Crate-private: another crate reads it with [`Agent::mode`] and changes
+    /// it with [`Agent::set_mode`], the door that also tells Copilot and the
+    /// Browser.
+    pub(crate) biorouter_mode: ModeCell,
     /// Whether this agent honours a project's own `.biorouter/hooks.yaml`,
     /// decided by whoever built the config.
     ///
@@ -4626,7 +4633,7 @@ impl AgentConfig {
             session_manager,
             permission_manager,
             scheduler_service,
-            biorouter_mode,
+            biorouter_mode: ModeCell::new(biorouter_mode),
             allow_project_hooks: None,
         }
     }
@@ -6887,6 +6894,62 @@ impl Agent {
         self.folds_decision_axes.load(Ordering::SeqCst)
     }
 
+    /// The approval mode this agent enforces right now.
+    pub fn mode(&self) -> BioRouterMode {
+        self.config.biorouter_mode.get()
+    }
+
+    /// Change the approval mode this chat enforces, from its next tool call.
+    ///
+    /// Sets [`AgentConfig::biorouter_mode`], which the reply loop samples once
+    /// per tool batch and the coding-agent bridge and a script's call judge
+    /// sample once per call, and tells Biorouter Copilot and the Biorouter
+    /// Browser, which revoke every grant on a move to Chat mode. The next system
+    /// prompt this agent builds names the new mode too.
+    ///
+    /// It writes no configuration and reaches no other chat: a caller that also
+    /// wants new chats, scheduled runs and background watches to follow writes
+    /// `BIOROUTER_MODE` as well (see `every_reader_of_the_approval_mode_is_classified`
+    /// for what each reader of that key does with a change). Writing the key
+    /// also moves the desktop's file preview allowlist in every window, which
+    /// this call alone never does. Returns the mode it replaced.
+    ///
+    /// The only door: shipped code sets the cell nowhere else
+    /// (`only_agent_set_mode_changes_an_agents_mode`).
+    pub fn set_mode(&self, mode: BioRouterMode) -> BioRouterMode {
+        let previous = self.config.biorouter_mode.replace_mode(mode);
+        self.extension_manager.computer_use.set_mode(mode);
+        self.extension_manager.browser_use.set_mode(mode);
+        if previous != mode {
+            tracing::info!(from = ?previous, to = ?mode, "approval mode changed for this chat");
+        }
+        previous
+    }
+
+    /// The judge for the calls a Code Execution script makes in `session`, in
+    /// this agent's own inspector stack and its live mode.
+    ///
+    /// The one construction for an agent's scripts: `dispatch_tool_call` builds
+    /// it for an `execute_code` call and a direct background job
+    /// (`background_tool_job::direct`) for the job it starts. It holds a
+    /// [`crate::config::ModeHandle`], not the mode as it stands now, so a
+    /// [`Self::set_mode`] made while the script runs reaches its next call
+    /// (`a_mode_change_made_while_a_script_runs_reaches_its_next_call`).
+    pub(crate) fn script_call_gate(
+        &self,
+        session: &Session,
+    ) -> super::script_call_gate::ScriptCallGate {
+        super::script_call_gate::ScriptCallGate::new(
+            Arc::clone(&self.tool_inspection_manager),
+            self.config.biorouter_mode.handle(),
+            session.clone(),
+            Arc::clone(&self.hooks_manager),
+            // D10: the store the judge walks to find the conversation a person
+            // is watching, when this session is a delegated child.
+            Some(Arc::clone(&self.config.session_manager)),
+        )
+    }
+
     pub fn with_config(config: AgentConfig) -> Self {
         // Create channels with buffer size 32 (adjust if needed)
         let (tool_tx, tool_rx) = mpsc::channel(32);
@@ -6926,12 +6989,9 @@ impl Agent {
         // in — this agent's own, which is the one its workspace handler reads.
         let inspector_sessions = Arc::clone(&config.session_manager);
         let extension_manager = Arc::new(ExtensionManager::new(provider.clone(), session_manager));
-        extension_manager
-            .computer_use
-            .set_mode(config.biorouter_mode);
-        extension_manager
-            .browser_use
-            .set_mode(config.biorouter_mode);
+        let mode = config.biorouter_mode.get();
+        extension_manager.computer_use.set_mode(mode);
+        extension_manager.browser_use.set_mode(mode);
         Self {
             provider: provider.clone(),
             config,
@@ -8558,7 +8618,6 @@ impl Agent {
             tools,
             toolshim_tools,
             system_prompt,
-            biorouter_mode: self.config.biorouter_mode,
             bridge_plan,
             initial_messages,
         })
@@ -11182,7 +11241,9 @@ impl Agent {
         let incarnation = dispatch.plan.background_incarnation;
         let mut grant = coding_agent_bridge::BridgeGrant::new(
             session.clone(),
-            self.config.biorouter_mode,
+            // A live view, sampled once per bridged call: a mode change made
+            // while the child's turn runs reaches its next call.
+            self.config.biorouter_mode.handle(),
             // #109: the bridge dispatches through a trait now, so a knowledge
             // macro or scheduled workflow can bridge its own small tool surface.
             Arc::new(dispatch),
@@ -11964,20 +12025,9 @@ impl Agent {
         // direct calls are — see `script_call_gate`. Built here, where `self`
         // still is, and installed below around the tool's BODY: a scope around
         // this function alone would be gone before the script ran.
-        let script_gate = super::code_execution_extension::is_execute_code_call(
-            tool_call.name.as_ref(),
-        )
-        .then(|| {
-            Arc::new(super::script_call_gate::ScriptCallGate::new(
-                Arc::clone(&self.tool_inspection_manager),
-                self.config.biorouter_mode,
-                session.clone(),
-                Arc::clone(&self.hooks_manager),
-                // D10: the store the judge walks to find the conversation a
-                // person is watching, when this session is a delegated child.
-                Some(Arc::clone(&self.config.session_manager)),
-            ))
-        });
+        let script_gate =
+            super::code_execution_extension::is_execute_code_call(tool_call.name.as_ref())
+                .then(|| Arc::new(self.script_call_gate(session)));
 
         (
             request_id,
@@ -12392,7 +12442,7 @@ impl Agent {
         if !self.subagent_tool_enabled.load(Ordering::Relaxed) {
             return false;
         }
-        if self.config.biorouter_mode != BioRouterMode::Auto {
+        if self.config.biorouter_mode.get() != BioRouterMode::Auto {
             return false;
         }
         // Only the model's name is read, so the binding is read without the privacy and
@@ -16019,7 +16069,6 @@ impl Agent {
             mut tools,
             mut toolshim_tools,
             mut system_prompt,
-            biorouter_mode,
             mut bridge_plan,
             initial_messages,
         } = context;
@@ -17148,6 +17197,12 @@ impl Agent {
                                 // cumulative total is checked against `max_tool_calls`
                                 // at the top of the next iteration.
                                 tool_calls_taken = tool_calls_taken.saturating_add(num_tool_requests as u32);
+
+                                // The approval mode this batch is judged in, sampled once
+                                // here and threaded, so a change made by the previous
+                                // batch (`Agent::set_mode`) applies from this one and the
+                                // chat-mode skip and the inspectors cannot disagree.
+                                let biorouter_mode = self.config.biorouter_mode.get();
 
                                 // The spawn's usage-limit gate counts the request
                                 // that asks for the child, whose usage an
@@ -19579,6 +19634,7 @@ impl Agent {
             .builder()
             .with_extensions(extensions_info.into_iter())
             .with_frontend_instructions(self.frontend_instructions.lock().await.clone())
+            .with_biorouter_mode(self.mode())
             .build();
 
         let workflow_prompt = prompt_manager.get_workflow_prompt().await;
@@ -25826,7 +25882,7 @@ mod tests {
     async fn coding_agent_bridge_steering_is_scoped_to_direct_children_and_live_mode() {
         let _clear_override = ClearWorkspaceServicesOverride;
         coding_agent_bridge::publish_base_url("http://127.0.0.1:1");
-        let (mut agent, parent_id) = agent_with_one_extension_for_tests().await;
+        let (agent, parent_id) = agent_with_one_extension_for_tests().await;
         let working_dir = agent
             .config
             .session_manager
@@ -25880,7 +25936,7 @@ mod tests {
             .get_session(&parent_id, true)
             .await
             .expect("read the bridge parent");
-        agent.config.biorouter_mode = BioRouterMode::Approve;
+        agent.set_mode(BioRouterMode::Approve);
         let dispatch = agent.chat_bridge_dispatch(&iteration_provider, None, plan);
         let call = |session_id: &str, mode: &str, extra: Option<(&str, Value)>| {
             let mut arguments = object!({
@@ -26059,7 +26115,7 @@ mod tests {
         manager
             .register_agent(child.id.clone(), Arc::clone(&target_agent))
             .await;
-        agent.config.biorouter_mode = BioRouterMode::Auto;
+        agent.set_mode(BioRouterMode::Auto);
         let auto_lease =
             issue_test_tool_bridge(&agent, &iteration_provider, &parent, &conversation, &tools)
                 .await
@@ -35202,3 +35258,9 @@ mod mid_turn_switch_tests;
 #[cfg(test)]
 #[path = "agent_issue545_tests.rs"]
 mod issue545_tests;
+
+/// S0 of the agent settings design: `Agent::set_mode` reaches the calling chat
+/// at its next tool call, and the prompt names the agent's own mode.
+#[cfg(test)]
+#[path = "agent_mode_cell_tests.rs"]
+mod mode_cell_tests;

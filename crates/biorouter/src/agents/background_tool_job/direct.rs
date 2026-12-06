@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{argument_fingerprint, submit_with_fingerprint, JobReach, JobRequest};
 use crate::agents::reply_parts::{background_control_available, can_request_background, TOOL_JOB};
-use crate::agents::script_call_gate::{judging_script_calls, ScriptCallGate, ScriptCallVerdict};
+use crate::agents::script_call_gate::{judging_script_calls, ScriptCallVerdict};
 use crate::agents::Agent;
 use crate::hooks::HookEvent;
 use crate::permission::tool_risk::ToolRiskRegistry;
@@ -96,13 +96,9 @@ pub async fn start(
     let capability = CallCapability::public_enforced();
     check_session(&agent.config.session_manager, session, incarnation).await?;
     let risks = admission_risks(agent, session, &call.name).await?;
-    let gate = Arc::new(ScriptCallGate::new(
-        Arc::clone(&agent.tool_inspection_manager),
-        agent.config.biorouter_mode,
-        session.clone(),
-        agent.hooks_manager(),
-        Some(Arc::clone(&agent.config.session_manager)),
-    ));
+    // The agent's own judge, holding its live mode: a mode change made while
+    // the job runs reaches the job's next call.
+    let gate = Arc::new(agent.script_call_gate(session));
     let stop = CancellationToken::new();
     let cancel_preparation = stop.clone().drop_guard();
     let verdict =

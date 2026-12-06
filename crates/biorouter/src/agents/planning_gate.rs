@@ -835,7 +835,7 @@ impl Agent {
         bridge_surface: bool,
     ) {
         let enforced = enforcement_applies(
-            self.config.biorouter_mode,
+            self.config.biorouter_mode.get(),
             session.session_type == SessionType::SubAgent,
             bridge_surface,
             // A toolshim turn hands the provider no tools and keeps them here.

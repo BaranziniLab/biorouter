@@ -272,6 +272,7 @@ pub struct SystemPromptBuilder<'a, M> {
     todo_sidecar: bool,
     privacy_withheld_note: Option<String>,
     variant: PromptVariant,
+    biorouter_mode: BioRouterMode,
 }
 
 impl<'a> SystemPromptBuilder<'a, PromptManager> {
@@ -360,6 +361,19 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
         self
     }
 
+    /// The approval mode the prompt describes. Pass the mode of the agent the
+    /// prompt is for (`Agent::mode`, sampled once for the whole build), never a
+    /// fresh read of `BIOROUTER_MODE`: the agent enforces its own mode, which a
+    /// change to the configuration does not reach, so a prompt read from the
+    /// configuration could name a mode the chat's gates do not apply, and every
+    /// open chat's prompt (and its provider cache) would move whenever anyone
+    /// changed the setting. Without this call the prompt describes Completely
+    /// Autonomous, the default mode.
+    pub fn with_biorouter_mode(mut self, mode: BioRouterMode) -> Self {
+        self.biorouter_mode = mode;
+        self
+    }
+
     pub fn build(self) -> String {
         self.build_at(chrono::Local::now())
     }
@@ -378,6 +392,7 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
             todo_sidecar,
             privacy_withheld_note,
             variant,
+            biorouter_mode,
         } = self;
         let mut extensions_info = extensions_info;
         name_crew_without_a_host(
@@ -389,8 +404,6 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
         }
         let (extensions_info, hints) =
             prepare_injected_context(extensions_info, frontend_instructions, hints);
-        let config = Config::global();
-        let biorouter_mode = config.get_biorouter_mode().unwrap_or(BioRouterMode::Auto);
         let mut context = build_system_prompt_context(
             manager,
             extensions_info,
@@ -916,6 +929,7 @@ impl PromptManager {
             todo_sidecar: false,
             privacy_withheld_note: None,
             variant: PromptVariant::Default,
+            biorouter_mode: BioRouterMode::Auto,
         }
     }
 
@@ -1070,6 +1084,50 @@ mod tests {
         assert!(!result.contains('\u{E0043}'));
         assert!(result.contains("System prompt"));
         assert!(result.contains("with hidden text"));
+    }
+
+    /// The prompt names the mode it is given, never the configuration's: the
+    /// caller passes the agent's own mode, which `Agent::set_mode` changes and
+    /// `BIOROUTER_MODE` does not.
+    #[tokio::test]
+    async fn the_prompt_names_the_mode_it_is_given_not_the_configured_one() {
+        const CHAT_ONLY: &str = "Right now you are in the chat only mode";
+        let manager = PromptManager::new();
+        let configured_chat = HashMap::from([("BIOROUTER_MODE".to_string(), "chat".to_string())]);
+        let default = crate::config::with_config_overrides(configured_chat.clone(), async {
+            manager.builder().build()
+        })
+        .await;
+        assert!(
+            !default.contains(CHAT_ONLY),
+            "a builder given no mode describes Completely Autonomous whatever the \
+             configuration says"
+        );
+        let auto = crate::config::with_config_overrides(configured_chat, async {
+            manager
+                .builder()
+                .with_biorouter_mode(BioRouterMode::Auto)
+                .build()
+        })
+        .await;
+        assert!(!auto.contains(CHAT_ONLY));
+
+        let configured_auto = HashMap::from([("BIOROUTER_MODE".to_string(), "auto".to_string())]);
+        let chat = crate::config::with_config_overrides(configured_auto, async {
+            manager
+                .builder()
+                .with_biorouter_mode(BioRouterMode::Chat)
+                .build()
+        })
+        .await;
+        assert_eq!(chat.matches(CHAT_ONLY).count(), 1, "{chat}");
+        for mode in [BioRouterMode::Approve, BioRouterMode::SmartApprove] {
+            assert!(!manager
+                .builder()
+                .with_biorouter_mode(mode)
+                .build()
+                .contains(CHAT_ONLY));
+        }
     }
 
     #[test]
