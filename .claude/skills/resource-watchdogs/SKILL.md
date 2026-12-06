@@ -149,9 +149,9 @@ hashes the archive by reading it back, appends to `MANIFEST.jsonl`, and removes 
 when every check passed. It refuses folders written in the last 20 minutes, folders a process
 uses, and folders holding credential files: by name (Claude Code's `.claude.json` and its
 backups, `auth.json`, SSH keys, env files, `secrets.yaml`, keychains and more), and by a key-name
-scan of small JSON, YAML and TOML files in config, profile, electron, home or provider folders (an
-Electron `settings.json` with a daemon `secret` or `userActionKey`), inside tar and zip members
-too. Public files in packages and tool caches pass and are named as public. The refusal names
+scan of small JSON, YAML and TOML files in config, profile, electron, home or provider folders and
+MCP server lists (an Electron `settings.json` with a daemon `secret` or `userActionKey`, a
+`.mcp.json` with an `API_KEY`), inside tar and zip members too. Public files in packages and tool caches pass and are named as public. The refusal names
 files and key paths, never a value. `--scan-only` runs that check alone, for a planner or a
 re-check after quarantine. Without `--remove-source` it keeps the source. Never park what a live
 lane or a pinned path uses. Detail: `reference/disk.md`.

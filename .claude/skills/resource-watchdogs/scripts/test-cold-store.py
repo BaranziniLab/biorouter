@@ -15,10 +15,15 @@ inside a temporary folder.
 4. The credential check (--scan-only, and the refusal of a real run): every credential file name
    is refused (Claude Code's .claude.json and its backups, auth.json, SSH keys, env files, ...);
    public files inside venvs, node_modules, crate sources and tool caches pass and are named as
-   public; the key-name scan refuses a JSON, YAML or TOML file in a config, profile, electron,
-   home or provider folder that holds a secret-named key with a non-empty string, and passes
-   empty, null, boolean and number values, files over 1 MiB and node_modules; tar and zip members
-   are judged the same way. No fake secret VALUE may appear in any output.
+   public; the key-name scan refuses a JSON, YAML or TOML file (UTF-8 or UTF-16) in a config,
+   profile, electron, home or provider folder that holds a secret-named key with a non-empty
+   string or a list holding one, and passes empty, null, boolean and number values, lists of
+   environment variable names, files over 1 MiB and node_modules; tar and zip members are judged
+   the same way. Every rule (each secret word, word ending, word start, word pair, container,
+   descriptor, folder, file name word, public folder, skipped folder, manifest and masked key
+   shape) has a probe that only it decides, so taking any one rule out of cold-store.py fails a
+   check. A refusal must name exactly the expected key paths. No fake secret VALUE, and no key
+   that looks like a token, may appear in any output.
 
 Archives go to the temporary folder (--allow-any-dest); nothing outside it is touched.
 
@@ -151,6 +156,12 @@ def verdicts(out):
     return result
 
 
+def line_keys(line):
+    """The key paths a refusal line names, sorted; None when it names none."""
+    m = re.search(r"  \(keys: (.*)\)$", line)
+    return None if m is None else sorted(k for k in m.group(1).split(", ") if k != "...")
+
+
 def make_tar(path, members):
     """A tar (gzip when PATH ends in .tar.gz) whose members are {name: bytes}."""
     import io
@@ -243,7 +254,9 @@ def credential_checks(script, base, dest, check):
         ("keys-yaml-empty", {"run/config/app.yml": (
             "password: \"\"\ntoken: ~\napi_key: null\nsecret: false\ntoken_url: https://example.test\n"
             "api_key_env: OPENAI_API_KEY\nmax_tokens: 4096\nauth_type: oauth\n"
-            "notes: |\n  token: %s\n" % VALUE).encode()}, "clean", {}, []),
+            "notes: |\n  token: %s\n"
+            "configured_secrets:\n  - OPENAI_API_KEY\n  - ANTHROPIC_API_KEY\n"
+            "tokens_doc:\n  help: |\n    - %s\n" % (VALUE, VALUE)).encode()}, "clean", {}, []),
         ("keys-toml", {"run/home/.config/tool/settings.toml": (
             "[registry]\ntoken = \"%s\"\n[ui]\ntheme = \"dark\"\n" % VALUE).encode()},
          "FAIL", {"run/home/.config/tool/settings.toml": ["registry.token"]}, []),
@@ -269,12 +282,130 @@ def credential_checks(script, base, dest, check):
         ("keys-manifest", {"run/config/package.json": j({"dependencies": {"@auth/core": "^1",
                                                                           "jsonwebtoken": "^9"}})},
          "clean", {}, []),
-        ("keys-jsonc", {"run/electron/settings.json":
-                        ('{\n  // a comment\n  "secret": "%s",\n}\n' % VALUE).encode()},
-         "FAIL", {"run/electron/settings.json": ["secret"]}, []),
+        ("keys-jsonc", {"run/electron/settings.json": (
+            '{\n  // a comment\n  "secret": "%s",\n  "tokens": ["%s", "GITHUB_TOKEN"],\n}\n'
+            % (VALUE, VALUE)).encode()},
+         "FAIL", {"run/electron/settings.json": ["secret", "tokens[0]"]}, []),
         ("keys-token-like-key", {"run/config/keys.json": j({"tokens": {"ghp_" + "A" * 36: VALUE}})},
          "FAIL", {"run/config/keys.json": ["tokens.<40-char key>"]}, []),
+        # A list under a secret-named key: each string item counts, except an environment
+        # variable's name (two or more capital words), which a list of key names holds.
+        ("keys-list-json", {"run/config/lists.json": j({
+            "tokens": [VALUE, "GITHUB_TOKEN"], "api_keys": ["X" + "7" * 19],
+            "passwords": ["HUNTER"], "password": "DB_PASSWORD",
+            "configured_secrets": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"], "secret_names": [VALUE],
+            "scopes": ["read"], "credentials": [{"name": "gh", "value": VALUE}]})},
+         "FAIL", {"run/config/lists.json": ["tokens[0]", "api_keys[0]", "passwords[0]", "password",
+                                            "credentials[0].value"]}, []),
+        ("keys-list-toml", {"run/config/lists.toml": (
+            'tokens = ["%s", "GITHUB_TOKEN"]\nconfigured_secrets = ["OPENAI_API_KEY"]\n'
+            'passwords = [\n  "%s",  # a comment\n  "OPENAI_API_KEY",\n]\n' % (VALUE, VALUE)).encode()},
+         "FAIL", {"run/config/lists.toml": ["tokens[0]", "passwords[0]"]}, []),
+        ("keys-list-yaml", {"run/config/lists.yaml": (
+            'tokens: ["%s,x", GITHUB_TOKEN]\nsecrets:\n  - %s\n  - OPENAI_API_KEY\n'
+            "configured_secrets:\n- OPENAI_API_KEY\nouter:\n  passwords:\n  - '%s'\n  port: 1\n"
+            % (VALUE, VALUE, VALUE)).encode()},
+         "FAIL", {"run/config/lists.yaml": ["tokens[0]", "secrets[0]", "outer.passwords[0]"]}, []),
+        # UTF-16, with a byte order mark and without one.
+        ("keys-utf16", {"run/electron/settings.json": settings_secret.decode().encode("utf-16")},
+         "FAIL", {"run/electron/settings.json": ["externalBiorouterd.secret",
+                                                 "externalBiorouterd.userActionKey"]}, []),
+        ("keys-utf16le", {"run/config/app.yaml": ("token: %s\n" % VALUE).encode("utf-16-le")},
+         "FAIL", {"run/config/app.yaml": ["token"]}, []),
+        # A list at the top of a file: an item no key holds is not judged, a map in it is.
+        ("keys-top-list", {"run/config/list.json": j([VALUE, {"token": VALUE}])}, "FAIL",
+         {"run/config/list.json": ["[1].token"]}, []),
+        # Long key names that read as words are shown; masking is for token-shaped names only.
+        ("mask-not-names", {"run/config/k.json": j({"secrets": {
+            "github_personal_access": VALUE, "externalBiorouterdSecretKey": VALUE}})},
+         "FAIL", {"run/config/k.json": ["secrets.github_personal_access",
+                                        "secrets.externalBiorouterdSecretKey"]}, []),
     ]
+
+    # One probe per rule, which only that rule decides: taking any one rule out of cold-store.py
+    # must fail a check here. A probe file holds one key, so the refusal names exactly that key.
+    # Case folder names are plain words and numbers, so the folders inside decide.
+    rule_keys = [
+        # a word that is a secret by itself
+        "tokens", "passphrase", "apikeys", "auth", "authorization", "bearer", "creds",
+        "accesskey", "privatekey", "sessionkey", "useractionkey",
+        # a word that ends like one
+        "clientsecret", "githubtoken", "dbpassword", "rootpasswd", "openaiapikey",
+        "awscredential", "awscredentials",
+        # a word that starts like one
+        "secretvalue", "passwordvalue", "passwdvalue", "credentialvalue", "oauthstate",
+        # two words, snake_case and camelCase, one key or several
+        "api_key", "apiKey", "api_keys", "access_key", "accessKey", "accessKeys", "private_key",
+        "privateKey", "session_key", "sessionKey", "action_key", "userActionKey",
+        # words that more than one rule catches
+        "secret", "secrets", "token", "password", "passwords", "passwd", "apikey", "oauth",
+        "oauth2", "credential", "credentials", "client_secret", "refresh_token", "BEARER_TOKEN",
+    ]
+    for i, key in enumerate(rule_keys):
+        cases.append((f"key-{i}", {"run/config/k.json": j({key: VALUE})}, "FAIL",
+                      {"run/config/k.json": [key]}, []))
+    # A map whose every child is a secret: its children count whatever they are called.
+    containers = ["secret", "secrets", "token", "tokens", "password", "passwords", "credential",
+                  "credentials", "creds", "apikeys", "api_keys", "accessKeys"]
+    for i, c in enumerate(containers):
+        cases.append((f"container-{i}", {"run/config/k.json": j({c: {"github": VALUE}})}, "FAIL",
+                      {"run/config/k.json": [f"{c}.github"]}, []))
+    # A last word that names, locates or describes a secret keeps the key out.
+    descriptors = ["name", "names", "type", "types", "kind", "url", "uri", "urls", "endpoint",
+                   "host", "path", "paths", "file", "files", "dir", "directory", "env", "var",
+                   "variable", "command", "cmd", "helper", "method", "mode", "provider", "scheme",
+                   "enabled", "required", "count", "limit", "limits", "length", "size", "expiry",
+                   "expires", "expiration", "ttl", "at", "version", "format", "source", "store",
+                   "storage", "backend", "service", "label", "description", "hint", "prompt",
+                   "id", "ids", "field", "placeholder"]
+    cases.append(("key-descriptors", {"run/config/k.json": j({f"token_{d}": "x" for d in descriptors})},
+                  "clean", {}, []))
+    # Folders whose structured files are all read: config-like folders and tool sign-in folders
+    # (whose cache is read too), and file names that are read wherever they sit.
+    for i, d in enumerate(("config", "profile", "electron", "home", "provider")):
+        cases.append((f"folder-{i}", {f"run/{d}/data.json": j({"token": VALUE})}, "FAIL",
+                      {f"run/{d}/data.json": ["token"]}, []))
+    signin = [".aws", ".azure", ".kube", ".docker", ".gnupg", ".ssh", "gcloud", ".claude",
+              ".codex", ".gemini", "gh", "github-copilot"]
+    for i, d in enumerate(signin):
+        cases.append((f"signin-{i}", {f"run/{d}/cache/state.json": j({"accessToken": VALUE})},
+                      "FAIL", {f"run/{d}/cache/state.json": ["accessToken"]}, []))
+    file_names = ["mysettings.json", "myconfig.json", "myprofile.json", "mycredential.json",
+                  "mysecret.json", "mytoken.json", "myauth.json", "myhosts.json", ".mcp.json",
+                  "mcp.json"]
+    for i, n in enumerate(file_names):
+        cases.append((f"file-{i}", {f"run/data/{n}": j({"token": VALUE})}, "FAIL",
+                      {f"run/data/{n}": ["token"]}, []))
+    # Only an MCP server list is read by its name, not any file whose name holds "mcp" (a
+    # GitHub workflow's "id-token: write" is a permission, not a secret).
+    cases.append(("file-mcp-word", {"run/data/publish-mcpcentral.yml":
+                                    b"permissions:\n  id-token: write\n"}, "clean", {}, []))
+    # Folders whose credential-looking names are public files, folders the key-name scan never
+    # enters, and package manifests it never reads.
+    public_dirs = ["node_modules", "bower_components", "site-packages", "dist-packages", ".venv",
+                   "venv", ".tox", ".nox", ".rustup", ".npm", ".pnpm-store", ".yarn", ".m2",
+                   ".gradle", ".cargo/registry", ".cargo/git", "hermit/pkg", "go/pkg/mod",
+                   "tool-cache"]
+    cases.append(("public-each-folder", {f"run/{d}/x/test.pem": b"x\n" for d in public_dirs},
+                  "clean", {}, []))
+    cases.append(("key-skipped-folders", {f"run/config/{d}/settings.json": j({"token": VALUE})
+                                          for d in ("target", ".git", ".hg", ".svn")},
+                  "clean", {}, []))
+    toml_token, yaml_token = ('token = "%s"\n' % VALUE).encode(), ("token: %s\n" % VALUE).encode()
+    cases.append(("key-manifests", {
+        "run/config/package.json": j({"token": VALUE}),
+        "run/config/package-lock.json": j({"token": VALUE}),
+        "run/config/npm-shrinkwrap.json": j({"token": VALUE}),
+        "run/config/composer.json": j({"token": VALUE}),
+        "run/config/Cargo.toml": toml_token, "run/config/pyproject.toml": toml_token,
+        "run/config/pnpm-lock.yaml": yaml_token}, "clean", {}, []))
+    # Key names that may themselves be credentials are shown as <N-char key>: a known token
+    # prefix, more than 40 characters, or a random-looking mix of cases and digits.
+    masked = [p + "A" * 20 for p in ("sk-", "sk_", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_",
+                                     "xoxb-", "AKIA", "eyJ")] + ["aB3" * 8, "a" * 41]
+    for i, k in enumerate(masked):
+        cases.append((f"mask-{i}", {"run/config/k.json": j({"tokens": {k: VALUE}})}, "FAIL",
+                      {"run/config/k.json": [f"tokens.<{len(k)}-char key>"]}, []))
 
     # Archives inside a source: members are judged like files in the tree.
     archive_dir = os.path.join(base, "archives", "run")
@@ -306,7 +437,9 @@ def credential_checks(script, base, dest, check):
     rc, out = scan_only(script, srcs + [os.path.join(base, "archives"), lone_tar])
     found = verdicts(out)
     check("credential scan: no fake secret value in the output", VALUE not in out)
-    check("credential scan: a key that looks like a token is not printed", "ghp_" + "A" * 36 not in out)
+    for k in ["ghp_" + "A" * 36, "aB3" * 4] + masked:
+        check(f"credential scan: a key that looks like a token ({len(k)} chars) is not printed",
+              k not in out)
     check("credential scan: exits 1 when a source holds credential files", rc == 1)
 
     for case, files, status, flagged, public in cases:
@@ -317,8 +450,11 @@ def credential_checks(script, base, dest, check):
             path = os.path.join(src, rel)
             line = next((l for l in lines if l == path or l.startswith(path + "  (")), None)
             check(f"{case}: names {rel}", line is not None)
-            for k in keys or []:
-                check(f"{case}: {rel} names key {k}", line is not None and k in line)
+            if keys is None:
+                check(f"{case}: {rel} is refused by name, with no detail", line == path)
+            else:
+                check(f"{case}: {rel} names exactly the keys {keys}",
+                      line is not None and line_keys(line) == sorted(keys))
         for rel in public:
             check(f"{case}: names {rel} as public", f"public {os.path.join(src, rel)}" in lines)
         flagged_lines = [l for l in lines if not l.startswith("public ") and not l.startswith("...")]
@@ -331,8 +467,13 @@ def credential_checks(script, base, dest, check):
         path = os.path.join(src, rel)
         line = next((l for l in lines if l == path or l.startswith(path + "  (")), None)
         check(f"archives: names {rel}", line is not None)
-        for k in ([detail] if isinstance(detail, str) else detail or []):
-            check(f"archives: {rel} says {k}", line is not None and k in line)
+        if detail is None:
+            check(f"archives: {rel} is refused by name, with no detail", line == path)
+        elif isinstance(detail, str):
+            check(f"archives: {rel} says {detail}", line is not None and detail in line)
+        else:
+            check(f"archives: {rel} names exactly the keys {detail}",
+                  line is not None and line_keys(line) == sorted(detail))
     check("archives: the clean tar.gz is not named",
           not [l for l in lines if "clean.tar.gz::" in l and not l.startswith("public ")])
     got, lines = found.get(lone_tar, ("missing", []))

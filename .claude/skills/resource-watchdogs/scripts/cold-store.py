@@ -19,17 +19,22 @@ The credential check refuses a source that holds:
     (secrets.yaml.bak-20261104, .env.orig, auth.json~) counts too. node_modules, site-packages,
     venvs, crate and Go module sources and tool caches ship such files publicly (certifi's
     cacert.pem, cmake's .pfx templates), so there they are only noted;
-  * a JSON, YAML or TOML file under 1 MiB in a config, profile, electron, home or provider folder
-    or a tool's sign-in folder (.aws, .azure, .kube, .docker, .gnupg, .ssh, gcloud, .claude,
-    .codex, .gemini, gh; a cache inside one, such as ~/.aws/sso/cache, is scanned too), or named
-    like settings.json, config.yaml, hosts.yml or *credentials*.json, with a key whose NAME looks
-    secret (secret, token, password, passwd, api key, access key, private key, session key,
-    userActionKey, auth, oauth, credential, bearer) and whose value is a non-empty string.
-    A key that names or locates a secret (*_name, *_url, *_path, *_file, *_env, *_type, *_id and
-    the like) does not count, nor does an empty, null, boolean or number value. This scan skips
-    node_modules, target, .git, venvs and caches, and package manifests and lockfiles;
+  * a JSON, YAML or TOML file (UTF-8 or UTF-16) under 1 MiB in a config, profile, electron, home
+    or provider folder or a tool's sign-in folder (.aws, .azure, .kube, .docker, .gnupg, .ssh,
+    gcloud, .claude, .codex, .gemini, gh; a cache inside one, such as ~/.aws/sso/cache, is
+    scanned too), or named like settings.json, config.yaml, hosts.yml, .mcp.json or
+    *credentials*.json, with a key whose NAME looks secret (secret, token, password, passwd,
+    api key(s), access key(s), private key(s), session key(s), userActionKey, auth, oauth,
+    credential, bearer) and whose value is a non-empty string, or a list holding one
+    (tokens: [...]). An environment variable's name in such a list (configured_secrets:
+    [OPENAI_API_KEY]) does not count. A key that names or locates a secret (*_name, *_url,
+    *_path, *_file, *_env, *_type, *_id and the like) does not count, nor does an empty, null,
+    boolean or number value. This scan skips node_modules, target, .git, venvs and caches, and
+    package manifests and lockfiles;
   * the same, for the members of a tar or zip archive found in the source.
-The refusal lists file paths and key paths only, never a value. --scan-only runs this check alone.
+The refusal lists file paths and key paths only, never a value; a key name that itself looks like
+a token (a known prefix, over 40 characters, or switching between lower case, capitals and digits
+the way a random string does) is shown as <N-char key>. --scan-only runs this check alone.
 
 usage:
   python3 -I cold-store.py SRC [SRC ...] --dest-root /Volumes/<disk>/biorouter-backup/<campaign>
@@ -88,22 +93,25 @@ SKIP_DIRS = {"target", ".git", ".hg", ".svn"}
 CREDENTIAL_DIRS = {".aws", ".azure", ".kube", ".docker", ".gnupg", ".ssh", "gcloud", ".claude",
                    ".codex", ".gemini", "gh", "github-copilot"}
 CONFIG_DIR = re.compile(r"config|profile|electron|home|provider", re.I)
-CONFIG_FILE = re.compile(r"settings|config|profile|credential|secret|token|auth|hosts", re.I)
+CONFIG_FILE = re.compile(r"settings|config|profile|credential|secret|token|auth|hosts|^\.?mcp\.json$", re.I)
 STRUCTURED = re.compile(r"\.(json|ya?ml|toml)$", re.I)
 # Dependency maps hold package names such as "@auth/core" or "jsonwebtoken", never a secret.
+# (Lockfiles that are not JSON, YAML or TOML, such as Cargo.lock, are never read anyway.)
 MANIFESTS = {"package.json", "package-lock.json", "npm-shrinkwrap.json", "composer.json",
-             "composer.lock", "cargo.toml", "cargo.lock", "pyproject.toml", "poetry.lock",
-             "pnpm-lock.yaml", "uv.lock"}
+             "cargo.toml", "pyproject.toml", "pnpm-lock.yaml"}
 ARCHIVE = re.compile(r"\.(tar|tgz|tbz2?|txz|tar\.(gz|bz2|xz)|zip)$", re.I)
 
 SECRET_WORDS = {"secret", "secrets", "token", "tokens", "password", "passwords", "passwd",
                 "passphrase", "apikey", "apikeys", "auth", "oauth", "oauth2", "authorization",
                 "bearer", "credential", "credentials", "creds", "accesskey", "privatekey",
                 "sessionkey", "useractionkey"}
+# A word ending or starting so is one too (clientsecret, dbpassword, oauthstate); several words
+# above are also caught this way and are listed for the reader.
 SECRET_ENDS = ("secret", "token", "password", "passwd", "apikey", "credential", "credentials")
 SECRET_STARTS = ("secret", "password", "passwd", "credential", "oauth")
+# Two words that name a secret together (secret_key needs no pair: "secret" alone is one).
 SECRET_PAIRS = {("api", "key"), ("access", "key"), ("private", "key"), ("session", "key"),
-                ("secret", "key"), ("action", "key")}
+                ("action", "key")}
 # A parent with one of these names holds secrets under any child name: tokens.github
 CONTAINER_WORDS = {"secret", "secrets", "token", "tokens", "password", "passwords", "credential",
                    "credentials", "creds", "apikeys"}
@@ -116,6 +124,9 @@ DESCRIPTOR_WORDS = {"name", "names", "type", "types", "kind", "url", "uri", "url
                     "storage", "backend", "service", "label", "description", "hint", "prompt",
                     "id", "ids", "field", "placeholder"}
 TOKEN_LIKE_KEY = re.compile(r"^(sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|xox[abpr]-|AKIA|eyJ)")
+# An environment variable's NAME, as a list of key names holds it (OPENAI_API_KEY, GITHUB_TOKEN):
+# capitals and digits in two or more words. One word (TOKEN, an access key id) is not taken for one.
+ENV_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 
 
 def newest_mtime(path):
@@ -182,51 +193,69 @@ def words(key):
     return [w for w in re.split(r"[^a-z0-9]+", s.lower()) if w]
 
 
+def secret_pair(a, b):
+    """True when words A, B name a secret together: api key, access keys, userActionKey."""
+    return (a, "key" if b == "keys" else b) in SECRET_PAIRS
+
+
 def secret_key(key):
     w = words(key)
     if not w or w[-1] in DESCRIPTOR_WORDS:
         return False
     if any(x in SECRET_WORDS or x.endswith(SECRET_ENDS) or x.startswith(SECRET_STARTS) for x in w):
         return True
-    return any(pair in SECRET_PAIRS for pair in zip(w, w[1:]))
+    return any(secret_pair(a, b) for a, b in zip(w, w[1:]))
 
 
 def container_key(key):
+    """A map whose every child is a secret: tokens, credentials, api_keys."""
     w = words(key)
-    return bool(w) and w[-1] in CONTAINER_WORDS
+    return bool(w) and (w[-1] in CONTAINER_WORDS
+                        or (len(w) > 1 and w[-1] == "keys" and secret_pair(w[-2], w[-1])))
 
 
-def value_kind(v):
+def string_kind(s, item):
+    """Kind of string S: empty, a variable's name (only as an ITEM of a list), or a string."""
+    s = s.strip()
+    return "empty" if not s else "name" if item and ENV_NAME.fullmatch(s) else "string"
+
+
+def value_kind(v, item=False):
     if isinstance(v, bool):
         return "bool"
     if v is None:
         return "null"
     if isinstance(v, str):
-        return "string" if v.strip() else "empty"
+        return string_kind(v, item)
     if isinstance(v, (int, float)):
         return "number"
     return "other"
 
 
-def json_leaves(obj, keys=()):
+def json_leaves(obj, keys=(), item=False):
     """(key path, value kind) for every scalar; a list index is an int in the path."""
     if isinstance(obj, dict):
         for k, v in obj.items():
             yield from json_leaves(v, keys + (str(k),))
     elif isinstance(obj, list):
         for i, v in enumerate(obj):
-            yield from json_leaves(v, keys + (i,))
+            yield from json_leaves(v, keys + (i,), True)
     elif keys:
-        yield keys, value_kind(obj)
+        yield keys, value_kind(obj, item)
 
 
 JSON_PAIR = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"')
+JSON_LIST = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:\s*(\[[^\[\]{}]*\])')
 
 
 def json_fallback_leaves(text):
-    """For JSON that does not parse (comments, trailing commas): every "key": "string" pair."""
+    """For JSON that does not parse (comments, trailing commas): every "key": "string" pair and
+    every "key": [flat list] (a comment inside the list is read as an item, which only adds)."""
     for m in JSON_PAIR.finditer(text):
-        yield (m.group(1),), "string" if m.group(2).strip() else "empty"
+        yield (m.group(1),), string_kind(m.group(2), False)
+    for m in JSON_LIST.finditer(text):
+        for n, item in enumerate(seq_items(m.group(2))):
+            yield (m.group(1), n), inline_kind(item, True)
 
 
 def scalar_kind(raw):
@@ -263,46 +292,82 @@ def quoted(v, q):
     return "".join(out), False
 
 
-def flow_pairs(body, sep):
-    """Split an inline {k: v} or {k = v} body at top-level commas into (key, value) pairs."""
-    depth, cur, parts = 0, [], []
-    for c in body:
+def outside_quotes(v):
+    """(index, character) of each character of V that is not inside a quoted string."""
+    quote, escaped = None, False
+    for i, c in enumerate(v):
+        if quote:
+            if escaped:
+                escaped = False
+            elif c == "\\" and quote == '"':
+                escaped = True
+            elif c == quote:
+                quote = None
+        elif c in "\"'":
+            quote = c
+        else:
+            yield i, c
+
+
+def split_top(body):
+    """Split an inline {..} or [..] body at the commas outside brackets and quotes."""
+    depth, start, parts = 0, 0, []
+    for i, c in outside_quotes(body):
         if c in "[{":
             depth += 1
         elif c in "]}":
             depth -= 1
-        if c == "," and depth == 0:
-            parts.append("".join(cur))
-            cur = []
-        else:
-            cur.append(c)
-    parts.append("".join(cur))
-    for part in parts:
+        elif c == "," and depth == 0:
+            parts.append(body[start:i])
+            start = i + 1
+    parts.append(body[start:])
+    return [p for p in parts if p.strip()]
+
+
+def flow_pairs(body, sep):
+    """Split an inline {k: v} or {k = v} body at top-level commas into (key, value) pairs."""
+    for part in split_top(body):
         if sep in part:
             k, v = part.split(sep, 1)
             yield k.strip().strip("\"'"), v.strip()
 
 
-def inline_kind(v):
+def seq_items(v):
+    """The items of an inline [a, b] list written from its "[" on (unclosed: to the end)."""
+    depth = 0
+    for i, c in outside_quotes(v):
+        if c in "[{":
+            depth += 1
+        elif c in "]}":
+            depth -= 1
+            if depth == 0:
+                return split_top(v[1:i])
+    return split_top(v[1:])
+
+
+def inline_kind(v, item=False):
     v = v.strip()
     if v[:1] in ("'", '"'):
         content, _ = quoted(v, v[0])
-        return "string" if content.strip() else "empty"
+        return string_kind(content, item)
     if v[:1] in ("[", "{"):
         return "other"
-    return scalar_kind(v)
+    kind = scalar_kind(v)
+    return string_kind(v, item) if kind == "string" else kind
 
 
 YAML_KEY = re.compile(
     r"""^(?P<ind>[ \t]*)(?P<dash>(?:-[ \t]+)*)"""
     r"""(?:"(?P<dq>(?:[^"\\]|\\.)*)"|'(?P<sq>(?:[^']|'')*)'|(?P<pk>[^\s#'"{\[&*!|>%@`-][^#]*?|-[^\s#][^#]*?))"""
     r"""[ \t]*:(?:[ \t]+(?P<val>.*?))?[ \t]*$""")
+YAML_ITEM = re.compile(r"^(?P<ind>[ \t]*)(?:-[ \t]+)+(?P<val>\S.*?)[ \t]*$")
 
 
 def yaml_leaves(text):
     """(key path, value kind) from a YAML file, read line by line; no YAML library needed."""
     lines = text.splitlines()
     stack, skip_deeper = [], None  # stack of (column, key); skip lines of a block scalar
+    counts = {}  # key path -> index of the last "- item" seen under it
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -316,22 +381,34 @@ def yaml_leaves(text):
         if not stripped or stripped.startswith("#") or stripped.startswith("%"):
             continue
         if stripped in ("---", "...") or stripped.startswith("--- "):
-            stack = []
+            stack, counts = [], {}
             continue
         m = YAML_KEY.match(line)
-        if not m:
-            continue
-        key = m.group("dq") if m.group("dq") is not None else (
-            m.group("sq").replace("''", "'") if m.group("sq") is not None else m.group("pk").strip())
-        kcol = len(m.group("ind")) + len(m.group("dash"))
-        while stack and stack[-1][0] >= kcol:
-            stack.pop()
-        path = tuple(k for _, k in stack) + (key,)
+        if m:  # key: value
+            key = m.group("dq") if m.group("dq") is not None else (
+                m.group("sq").replace("''", "'") if m.group("sq") is not None else m.group("pk").strip())
+            kcol = len(m.group("ind")) + len(m.group("dash"))
+            while stack and stack[-1][0] >= kcol:
+                stack.pop()
+            path, item = tuple(k for _, k in stack) + (key,), False
+        else:  # - value: an item of the list under the nearest key above it
+            m = YAML_ITEM.match(line)
+            if not m:
+                continue
+            kcol = len(m.group("ind"))
+            while stack and stack[-1][0] > kcol:
+                stack.pop()
+            parent = tuple(k for _, k in stack)
+            if not parent:
+                continue
+            counts[parent] = counts.get(parent, -1) + 1
+            path, item = parent + (counts[parent],), True
         v = (m.group("val") or "").strip()
         while v[:1] in ("&", "!"):  # an anchor or a tag before the value
             v = v.split(None, 1)[1] if len(v.split(None, 1)) > 1 else ""
         if not v or v.startswith("#"):
-            stack.append((kcol, key))
+            if not item:
+                stack.append((kcol, key))
             continue
         if v[0] in "|>":
             following = [l for l in lines[i:i + 50] if l.strip()]
@@ -343,20 +420,25 @@ def yaml_leaves(text):
             for k, sub in flow_pairs(v.strip("{} "), ":"):
                 yield path + (k,), inline_kind(sub)
             continue
+        if v[0] == "[":
+            for n, sub in enumerate(seq_items(v)):
+                yield path + (n,), inline_kind(sub, True)
+            continue
         if v[0] == "*":
             yield path, "other"
             continue
         if v[0] in "'\"":
             content, closed = quoted(v, v[0])
-            yield path, "string" if (content.strip() or not closed) else "empty"
+            yield path, string_kind(content, item) if closed else "string"
             continue
-        yield path, inline_kind(re.split(r"\s#", v, maxsplit=1)[0])
+        yield path, inline_kind(re.split(r"\s#", v, maxsplit=1)[0], item)
 
 
 TOML_TABLE = re.compile(r"^\s*\[\[?\s*(.+?)\s*\]\]?\s*(#.*)?$")
 TOML_KV = re.compile(r"""^\s*((?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_\-]+)"""
                      r"""(?:\s*\.\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_\-]+))*)\s*=\s*(.*)$""")
 TOML_KEY_PART = re.compile(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|([A-Za-z0-9_\-]+)')
+TOML_COMMENT = re.compile(r"(^|\s)#.*$")  # a "#" inside a string cuts it too, which only adds
 
 
 def toml_key(raw):
@@ -397,10 +479,13 @@ def toml_line_leaves(text):
                     yield path + toml_key(k), inline_kind(sub)
             elif v.startswith("["):
                 depth = v.count("[") - v.count("]")
+                parts = [TOML_COMMENT.sub("", v)]
                 while depth > 0 and i < len(lines):  # a multi-line array
                     depth += lines[i].count("[") - lines[i].count("]")
+                    parts.append(TOML_COMMENT.sub("", lines[i]))
                     i += 1
-                yield path, "other"
+                for n, sub in enumerate(seq_items("\n".join(parts))):
+                    yield path + (n,), inline_kind(sub, True)
             else:
                 yield path, inline_kind(re.split(r"\s#", v, maxsplit=1)[0])
 
@@ -414,21 +499,36 @@ def toml_leaves(text):
     return list(toml_line_leaves(text))
 
 
+def looks_random(k):
+    """True for a key name of 16 or more characters that switches between lower case, capitals,
+    digits and other characters as often as a random token does (at least once in every three
+    characters); a camelCase or snake_case name switches about twice a word."""
+    if len(k) < 16 or any(c.isspace() for c in k):
+        return False
+    cls = ["l" if c.islower() else "u" if c.isupper() else "d" if c.isdigit() else "o" for c in k]
+    return sum(a != b for a, b in zip(cls, cls[1:])) * 3 >= len(k) - 1
+
+
 def show_key(keys):
     out = ""
     for k in keys:
         if isinstance(k, int):
             out += f"[{k}]"
             continue
-        if len(k) > 40 or TOKEN_LIKE_KEY.match(k):
+        if len(k) > 40 or TOKEN_LIKE_KEY.match(k) or looks_random(k):
             k = f"<{len(k)}-char key>"  # a key that may itself be a credential
         out += ("." if out else "") + k
     return out
 
 
+def decode(data):
+    """Text of a structured file: UTF-8 (with or without a byte order mark), UTF-16 or UTF-32."""
+    return data.decode(json.detect_encoding(data), "replace").lstrip("﻿")
+
+
 def secret_key_paths(data, name):
     """Key paths of DATA (a JSON, YAML or TOML file's bytes) that hold a secret-looking string."""
-    text = data.decode("utf-8", "replace").lstrip("﻿")
+    text = decode(data)
     ext = name.lower().rsplit(".", 1)[-1]
     try:
         if ext == "json":
@@ -444,10 +544,12 @@ def secret_key_paths(data, name):
         return []
     found = []
     for keys, kind in leaves:
-        if kind != "string" or isinstance(keys[-1], int):
-            continue  # a string item of a list (a set of key NAMES, say) is not a key's value
+        if kind != "string":
+            continue  # "name": a variable's name in a list of key names (configured_secrets)
         names = [k for k in keys if not isinstance(k, int)]
-        leaf = names[-1]
+        if not names:
+            continue  # an item of a list that no key holds
+        leaf = names[-1]  # for an item of a list, the key that holds the list
         lw = words(leaf)
         inherited = (len(names) > 1 and container_key(names[-2])
                      and not (lw and lw[-1] in DESCRIPTOR_WORDS))
