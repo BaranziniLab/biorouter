@@ -232,6 +232,10 @@ pub struct Config {
     // A leaf lock: taken and released with nothing else acquired while it is
     // held, so it cannot join the `guard` → `values_read` → `values_cache` order.
     last_write_error: Mutex<WriteFailureRecord>,
+    // Told the NAMES of the keys a write changed, never their values: see
+    // `observe_writes`. Set once (the daemon and the CLI register
+    // `model_setup`'s observer on `Config::global()` at start).
+    write_observer: std::sync::OnceLock<ConfigWriteObserver>,
     // Test-only replacement for the OS credential store, so cache and
     // chunking behavior can be exercised without touching a real keyring
     // (which would show authorization prompts on macOS).
@@ -346,6 +350,10 @@ impl DefinitionChange<'_> {
     }
 }
 
+/// Told the names of the keys one configuration write changed, never their
+/// values. See [`Config::observe_writes`].
+pub type ConfigWriteObserver = std::sync::Arc<dyn Fn(&[String]) + Send + Sync>;
+
 enum SecretChange<'a> {
     Replace {
         key: &'a str,
@@ -426,6 +434,7 @@ impl Default for Config {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             #[cfg(test)]
             test_keyring_store: None,
             #[cfg(test)]
@@ -949,6 +958,7 @@ impl Config {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             #[cfg(test)]
             test_keyring_store: None,
             #[cfg(test)]
@@ -977,6 +987,7 @@ impl Config {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             #[cfg(test)]
             test_keyring_store: None,
             #[cfg(test)]
@@ -1769,9 +1780,72 @@ impl Config {
         staged
     }
 
+    /// Tell `observer` the names of the keys every later write to this
+    /// configuration changes, never their values: `config.yaml` writes
+    /// ([`Self::save_values`], the one choke point every setting write passes),
+    /// secret writes, and custom provider or provider profile definitions (by
+    /// the definition's file stem: the custom provider id, or the profile's
+    /// `provider@alias`). Returns false when an observer is already set; there
+    /// is one per configuration.
+    ///
+    /// ⚠ The observer runs inside the write, with this configuration's writer
+    /// lock held. It must not read or write this `Config` (that would deadlock)
+    /// and should do no more than record the names; `model_setup`'s observer
+    /// writes a changed-at marker per name and publishes a catalog change.
+    pub fn observe_writes(&self, observer: ConfigWriteObserver) -> bool {
+        self.write_observer.set(observer).is_ok()
+    }
+
+    fn notify_written(&self, mut names: Vec<String>) {
+        if names.is_empty() {
+            return;
+        }
+        names.sort();
+        names.dedup();
+        if let Some(observer) = self.write_observer.get() {
+            observer(&names);
+        }
+    }
+
+    /// The top-level keys whose value differs between `before` and `after`,
+    /// including keys only one of them holds.
+    fn changed_keys(before: &Mapping, after: &Mapping) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for (key, value) in after {
+            if before.get(key) != Some(value) {
+                names.extend(key.as_str().map(str::to_string));
+            }
+        }
+        for key in before.keys() {
+            if !after.contains_key(key) {
+                names.extend(key.as_str().map(str::to_string));
+            }
+        }
+        names
+    }
+
     fn save_values(&self, values: Mapping) -> Result<(), ConfigError> {
         #[cfg(test)]
         self.io_probe.note_config_write();
+
+        // What the file held before this write, read only when someone observes
+        // writes, so the observer can be told which keys changed. Best effort:
+        // a file that cannot be read or parsed counts as empty, which reports
+        // every key written as changed (a stale result dropped, never kept).
+        let before: Option<Mapping> = self.write_observer.get().map(|_| {
+            SavedFile::read(&self.config_path)
+                .ok()
+                .and_then(|saved| {
+                    saved
+                        .bytes()
+                        .and_then(|bytes| serde_yaml::from_slice::<Mapping>(bytes).ok())
+                })
+                .unwrap_or_default()
+        });
+        let changed = before
+            .as_ref()
+            .map(|before| Self::changed_keys(before, &values))
+            .unwrap_or_default();
 
         // Create backup before writing new config
         self.create_backup_if_needed()?;
@@ -1833,6 +1907,7 @@ impl Config {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .error = None;
+            self.notify_written(changed);
         }
 
         staged
@@ -2548,9 +2623,22 @@ impl Config {
             _ => true,
         };
 
+        // The definition's file stem (a custom provider id, or a profile's
+        // `provider@alias`), reported to the write observer when the commit
+        // changes the file.
+        let definition_name = definition
+            .as_ref()
+            .filter(|change| change.replacement.is_some() || change.expected.is_some())
+            .filter(|change| change.replacement != change.expected)
+            .and_then(|change| change.path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned());
+
         let Some(secret) = secret else {
             return match write_definition() {
-                Ok(()) => Ok(None),
+                Ok(()) => {
+                    self.notify_written(definition_name.into_iter().collect());
+                    Ok(None)
+                }
                 Err(error) if restore_definition() => Err(error),
                 Err(_) => Err(ConfigError::IndeterminateSavedState),
             };
@@ -2564,6 +2652,10 @@ impl Config {
             }
             SavedSecrets::Keyring(entries) => Self::keyring_entries_values(entries)?,
         };
+        // The secret key reported to the write observer when its value changes.
+        // A profile's credentials are reported by the profile's definition name
+        // instead: their storage key names no provider.
+        let mut changed_secret: Option<String> = None;
         let previous = match secret {
             SecretChange::Replace {
                 key,
@@ -2572,6 +2664,9 @@ impl Config {
             } => {
                 if expected.is_some_and(|expected| values.get(key) != Some(expected)) {
                     return Ok(None);
+                }
+                if values.get(key) != replacement.as_ref() {
+                    changed_secret = Some(key.to_string());
                 }
                 match replacement {
                     Some(value) => values.insert(key.to_string(), value),
@@ -2603,6 +2698,7 @@ impl Config {
                 Self::select_file_storage_for_future_defaults();
             }
             *self.secrets_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(values);
+            self.notify_written(definition_name.into_iter().chain(changed_secret).collect());
             return Ok(previous);
         }
 
@@ -6402,6 +6498,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(std::sync::Arc::new(PanicsOnRead)),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),
@@ -6570,6 +6667,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(store.clone()),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),
@@ -6630,6 +6728,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(std::sync::Arc::new(NoSecretService)),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),
@@ -6671,6 +6770,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(store.clone()),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),
