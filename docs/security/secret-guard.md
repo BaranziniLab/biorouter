@@ -109,12 +109,14 @@ A row has an `id`, `used_by` (the catalog items that need it) and `stores` (path
 name a whole folder of ordinary files. The format also has a `token_commands` field; the app
 parses it with its row and keeps it, and it refuses nothing.
 
-The catalog holds the three rows that were names in the guard's code until this change: an
+The catalog holds the rows that were names in the guard's code until this change: an
 extension's records of the sessions it serves, an MCP server's key file and a command line tool's
 token file, each with the same glob the guard compiled in before. The guard's code names none of
 them. Each row makes the guard refuse a read of every store it lists, so the file carries only
-these three, whose stores the compiled floor already refused, and a row for any other store is a
-new refusal that only the owner may decide to add. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
+rows whose stores the compiled floor already refused, and a row for any other store is a new
+refusal that only the owner may decide to add. The catalog check's `credentials-approved` rule
+(`landing/scripts/check-catalog.mjs`) holds the file to the rows the owner approved, by a digest of
+each, and refuses an added, changed or removed row until the owner decides. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
 every process, before any scan and with no call: the rows of the `declarations.json` embedded in the
 build, and the rows of the last good copy the daemon saved,
 `<state>/marketplace/declarations-last-good.json`, when one is there. A CLI session, a
