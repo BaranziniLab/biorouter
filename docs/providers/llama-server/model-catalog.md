@@ -6,7 +6,8 @@
 > [`crates/biorouter/src/providers/llamacpp.rs`](../../../crates/biorouter/src/providers/llamacpp.rs)
 > and against [`llamacpp_sidecar.rs`](../../../crates/biorouter/src/providers/llamacpp_sidecar.rs)
 > on 2026-10-10 at llama.cpp build b11429, and again on 2026-12-05 when the pin moved to build
-> b12977; both models were run on b12977 on 2026-12-06. The code is the source of truth.
+> b12977; both models were run on b12977 on 2026-12-06, and Qwen3.8's pinned file was refreshed
+> that day. The code is the source of truth.
 > **Audience:** end users choosing a local model, and developers changing the catalog.
 
 Until October 2026 the catalog offered seven Gemma 4 and Qwen3.6 models, defaulting to small
@@ -26,17 +27,42 @@ or task-scope compliance. The catalog was cut to those two; the
 | `gemma4-31b` | Gemma 4 31B | `google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0`, Google's own quantization-aware-trained build | 18 GB | 32 GiB minimum, 48 GiB recommended |
 
 Both are dense models with a 262,144-token native window, and both are Apache 2.0. Each catalog
-entry pins the exact GGUF file name, byte size and SHA-256 (measured 2026-10-09), because
-llama.cpp's downloader cannot pin a repository revision and ggml-org has re-uploaded files under
-the same names. A cached file whose size differs from the pin is still used, with a warning in
-the log.
+entry pins the exact GGUF file name, byte size and SHA-256 of the upload it was tested with,
+because llama.cpp's downloader cannot pin a repository revision and ggml-org has re-uploaded
+files under the same names. Gemma 4's values were read from the Hugging Face API on 2026-10-09
+and Qwen3.8's on 2026-12-06. Only the size is checked: a file in the Hugging Face cache whose
+size differs from the pin is still used, with a warning in the log at each launch. Nothing
+refuses a model by its SHA-256.
 
-That has happened to Qwen3.8. ggml-org replaced `Qwen3.8-27B-Q4_K_M.gguf` on 2026-11-08 (new
-source weights, 19,403,684,480 bytes) and again on 2026-12-01 (19,403,678,976 bytes), so a
-download today does not match the pinned 18,973,870,528-byte file. The 2026-12-01 conversion
-fuses two tensors into one (`ssm_beta_alpha`), which build b11429 cannot load; build b12977
-loads both that file and the pinned one (checked 2026-12-06). Gemma 4's file has not changed
-since July 2026 and matches its pin.
+### Qwen3.8's uploads
+
+ggml-org has replaced `Qwen3.8-27B-Q4_K_M.gguf` three times. Every upload has its own size, so
+the size check tells them apart:
+
+| Uploaded | Revision | Bytes | SHA-256 | Notes |
+| --- | --- | --- | --- | --- |
+| 2026-08-14 | `97c30c65` | 18,973,870,432 | `31629f53165ab6a7dad8c9847dcfd1fdf55829dac1e6e748f4a68581b0033d34` | Never run by Biorouter's tests. |
+| 2026-09-19 | `cc54a8a3` | 18,973,870,528 | `c600de0300ae8a0eb3a6c0b8b5561b8b96f16bd2c863c2a66c42de29d391a747` | The pin from 2026-10-09 to 2026-12-06. Runs on builds b11429 and b12977. |
+| 2026-11-08 | `8ccda149` | 19,403,684,480 | `d15d4b6de55f662ac40e867702d31afe738d032fa06b829b2b1a21a49d4a48ee` | The 2026-09-19 tensor layout with the 2026-12-01 chat template. Not run. |
+| 2026-12-01 | `04022f64` | 19,403,678,976 | `53c76c79094c8f908c185c12a7b341454be014f18bf43f140c4589890657c8cb` | The pin since 2026-12-06, and what a download fetches. Runs on b12977; b11429 cannot load it. |
+
+All four hold the same model. The 18 weight files of `Qwen/Qwen3.8-27B` are identical at both
+source revisions ggml-org converted (`1d4bf0f2` and `37561816`), and every upload carries the
+same tokenizer. The 2026-11-08 conversion took the newer source revision, whose chat template
+only adds `{% generation %}` markers; llama.cpp ignores them at both builds, so the prompt it
+renders is unchanged. That conversion also keeps the output projections at Q8_0 instead of
+Q6_K, which accounts for its extra 430 MB. The 2026-12-01 conversion joins `attn_qkv` with
+`attn_gate` and `ssm_beta` with `ssm_alpha` in the 48 linear-attention layers. Build b11429
+cannot load that (`tensor 'blk.0.ssm_beta.weight' not found`), so on b11429 a fresh download of
+the default model never starts. Build b12977 accepts either layout, and the live runs on
+2026-12-06 used the 2026-12-01 upload.
+
+A copy of an older upload in the Hugging Face cache is still found, started with `-m`, and
+logged at each launch as not the pinned upload. A model pulled into Ollama is Ollama's own
+conversion and is never compared with the pin. A later check that verifies the SHA-256 has to
+decide what such an older copy gets, because refusing it costs the person a 19 GB download.
+
+Gemma 4's file has not changed since 2026-07-17 and still matches its pin (checked 2026-12-06).
 
 Any other GGUF can still be run by giving a raw Hugging Face spec, `owner/repo:QUANT`, as the
 model name. Such a spec is validated strictly before it reaches the server.

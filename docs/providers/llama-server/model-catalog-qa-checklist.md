@@ -128,8 +128,8 @@ free text at 18.3 tokens per second; Gemma 4 31B took 238 s and wrote at 16.9. T
 2026-12-06 at build b12977, same machine and settings with the CPU busy compiling: Qwen3.8 27B
 answered a 37,303-token prompt in 179 s (about 208 tokens per second) and wrote at 20.4; Gemma 4
 31B answered 39,096 tokens in 261 s (about 150) and wrote at 21.3. The Qwen3.8 file was the
-2026-12-01 upload, not the one the catalog pins (see
-[the model catalog](model-catalog.md#the-two-models)). A machine at the 32 GiB minimum has a
+2026-12-01 upload, which the catalog has pinned since 2026-12-06 (see
+[Qwen3.8's uploads](model-catalog.md#qwen38s-uploads)). A machine at the 32 GiB minimum has a
 fraction of those GPU cores and will be several times slower.
 
 ## Launch flags to expect

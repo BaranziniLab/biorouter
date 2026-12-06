@@ -622,8 +622,10 @@ prompt both catalog models made structured tool calls reliably.
   Qwen publishes no GGUF), 19 GB, **the default on every memory tier** — and
   `gemma4-31b` — Gemma 4 31B, Google's own QAT `google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0`,
   18 GB. Both dense, 262k native window, 32 GiB minimum / 48 GiB recommended.
-  Each entry pins its GGUF file name, byte size and SHA-256 (measured
-  2026-10-09), its Ollama tags (the bare manifest-list tag plus the GGUF-only
+  Each entry pins its GGUF file name, byte size and SHA-256 (Gemma 4 read
+  2026-10-09, Qwen3.8 refreshed 2026-12-06 to ggml-org's 2026-12-01 upload;
+  only the size is checked, and a mismatch is logged, never refused), its
+  Ollama tags (the bare manifest-list tag plus the GGUF-only
   `qwen3.8:27b-q4_K_M` / `gemma4:31b-it-q4_K_M`), its thinking control, vendor
   sampling and `--spec-type`. Unlisted models are still accepted as raw
   `owner/repo:QUANT` HF specs (strictly validated). ⚠ This block described a
@@ -767,14 +769,19 @@ prompt both catalog models made structured tool calls reliably.
   Max): the integration suite passed 11 of 11 for both models from an empty
   cache through `-hf <spec> --hf-file <file>`, the survey passed all seven
   checks for both, and the staged binary loads every library from its own
-  folder; the speed figures above are b11429's. ⚠ ggml-org re-uploaded
-  `Qwen3.8-27B-Q4_K_M.gguf` on 2026-11-08 (new source weights) and on
-  2026-12-01 as a re-conversion with a fused `ssm_beta_alpha` tensor. b11429
-  cannot load the 2026-12-01 file (`tensor 'blk.0.ssm_beta.weight' not
-  found`), so on that pin a fresh download of the default model fails to start.
-  b12977 loads it and the 2026-10 file whose size and SHA-256 `MODEL_CATALOG`
-  still pins; a fresh download no longer matches the pin, so the sidecar logs
-  a warning and uses it. Bump the pin
+  folder; the speed figures above are b11429's. ⚠ ggml-org has replaced
+  `Qwen3.8-27B-Q4_K_M.gguf` under the same name three times (2026-09-19,
+  2026-11-08, 2026-12-01), always from the same weights and tokenizer. The
+  2026-12-01 conversion fuses `attn_qkv`+`attn_gate` and
+  `ssm_beta`+`ssm_alpha`, which b11429 cannot load (`tensor
+  'blk.0.ssm_beta.weight' not found`), so on that pin a fresh download of the
+  default model never starts. b12977 loads both layouts, and `MODEL_CATALOG`
+  now pins the 2026-12-01 file (19,403,678,976 bytes), the one a download
+  fetches and the live runs used. A copy of an older upload still launches
+  and logs that it is not the pinned upload; a future SHA-256 check must decide
+  what such a copy gets. Uploads, digests and what changed:
+  [`docs/providers/llama-server/model-catalog.md`](docs/providers/llama-server/model-catalog.md#qwen38s-uploads).
+  Bump the pin
   deliberately and smoke-test, because llama.cpp releases multiple times a day
   with no semver.
 - **Linux floor:** llama-server needs glibc ≥ 2.35-ish plus `libssl3` and
