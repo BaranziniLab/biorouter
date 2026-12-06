@@ -4,6 +4,7 @@ import { Button } from '../ui/button';
 import { ModelStatusChip } from './ModelStatusChip';
 import { ProviderLine, lineFor } from './ProviderLine';
 import { rowCopy } from './copy';
+import { tierWords } from './tierWords';
 import { shownCheck, shownState } from './useModelChecks';
 import './models.css';
 
@@ -26,8 +27,12 @@ export function needsConfirm(row: ModelRow): boolean {
   return Boolean(row.destination?.note);
 }
 
-/** Under a row's name: where its key goes, or why it cannot be checked from here. */
-export function RowLine({ row }: { row: ModelRow }) {
+/**
+ * Under a row's name: where its key goes, or why it cannot be checked from here. `showTier` puts
+ * the row's tier and institution before the address, for a section with no catalog tab to say
+ * them (the decision models).
+ */
+export function RowLine({ row, showTier = false }: { row: ModelRow; showTier?: boolean }) {
   if (row.reduced) {
     return (
       <span className="br-model-row-note" data-testid={`model-row-note-${row.id}`}>
@@ -35,7 +40,13 @@ export function RowLine({ row }: { row: ModelRow }) {
       </span>
     );
   }
-  return <ProviderLine {...lineFor(row.destination)} testId={`provider-line-${row.id}`} />;
+  return (
+    <ProviderLine
+      {...lineFor(row.destination)}
+      tier={showTier ? tierWords(row) : null}
+      testId={`provider-line-${row.id}`}
+    />
+  );
 }
 
 export interface ModelRowSlotProps {
@@ -93,8 +104,10 @@ export interface CheckConfirmProps {
 }
 
 /**
- * A row whose line warns, after its Check: the row expands in place to the warning and two
- * buttons, with **Cancel** focused so Enter does not send the key by accident.
+ * A row whose line warns, after its Check: the row expands in place to the provider with its tier
+ * and institution, the warning (which names the address) and two buttons, with **Cancel** focused
+ * so Enter does not send the key by accident. The tier words are said here even under a catalog
+ * tab, because this is the last thing the person reads before the key goes somewhere unusual.
  */
 export function CheckConfirm({ row, onConfirm, onCancel }: CheckConfirmProps) {
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -114,6 +127,9 @@ export function CheckConfirm({ row, onConfirm, onCancel }: CheckConfirmProps) {
         }
       }}
     >
+      <p className="br-model-confirm__who" data-testid={`model-confirm-who-${row.id}`}>
+        {row.display_name} · {tierWords(row)}
+      </p>
       <p className="br-model-confirm__warning">{row.destination?.note}</p>
       <div className="br-model-confirm__actions">
         <Button

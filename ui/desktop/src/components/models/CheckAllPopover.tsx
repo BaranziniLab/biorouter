@@ -5,6 +5,7 @@ import { Checkbox } from '../ui/Checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { ProviderLine, lineFor } from './ProviderLine';
 import { checkAllCopy, modelsPageCopy } from './copy';
+import { tierWords } from './tierWords';
 import './models.css';
 
 /**
@@ -33,9 +34,11 @@ export interface CheckAllPopoverProps {
 /**
  * The band's **Check all** (models page design, "Check all"). It always opens this popover first,
  * because one click sends many keys to many addresses and costs a little on each paid provider:
- * one checkbox per set-up target, checked by default, with its address and any warning line; the
- * cost line; the rows left out and why; **Check** and **Cancel**, with Cancel focused so Enter
- * does not send by accident. Check posts the ids still checked, never "everything".
+ * one checkbox per set-up target, checked by default, with its tier and institution (one flat
+ * list mixes Public, institutional and local rows, and no tab says which is which), its address
+ * and any warning line; the cost line; the rows left out and why; **Check** and **Cancel**, with
+ * Cancel focused so Enter does not send by accident. Check posts the ids still checked, never
+ * "everything".
  */
 export function CheckAllPopover({ rows, onCheck, disabled = false }: CheckAllPopoverProps) {
   const [open, setOpen] = useState(false);
@@ -96,6 +99,7 @@ export function CheckAllPopover({ rows, onCheck, disabled = false }: CheckAllPop
                     <span className="br-check-all-popover__name">{row.display_name}</span>
                     <ProviderLine
                       {...lineFor(row.destination)}
+                      tier={tierWords(row)}
                       testId={`models-check-all-line-${row.id}`}
                     />
                   </label>

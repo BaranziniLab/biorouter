@@ -12,29 +12,46 @@ export interface ProviderLineProps {
    * the provider dialog for an address being typed.
    */
   note?: string | null;
+  /**
+   * The target's tier and institution (`tierWords`: "Public", "Private · UCSF"), before the
+   * address, where no catalog tab says them: Check all's list, the decision model rows.
+   */
+  tier?: string | null;
   className?: string;
   testId?: string;
 }
 
 /**
  * Where a saved key is sent, under a row's name (models page design, "Sections"; decision 10 as
- * reversed: every action that sends a saved key shows its destination). The address in muted
- * ink, then, only when the address is not the default, the warning line in ink, never red: the
- * words carry it (design.md 9.14). Draws nothing for a target that sends no key anywhere a
+ * reversed: every action that sends a saved key shows its provider, tier, institution and
+ * destination). The tier words when given, and the address, in muted ink on one line, then, only
+ * when the address is not the default, the warning line in ink, never red: the words carry it
+ * (design.md 9.14). Draws nothing for a target with no tier words that sends no key anywhere a
  * person names (a coding agent's own CLI, a speech model).
  */
 export function ProviderLine({
   host,
   note,
+  tier,
   className,
   testId = 'provider-line',
 }: ProviderLineProps) {
-  if (!host && !note) return null;
+  if (!host && !note && !tier) return null;
   return (
     <span className={cn('br-provider-line', className)} data-testid={testId}>
-      {host ? (
-        <span className="br-provider-line__address" data-testid={`${testId}-address`}>
-          {host}
+      {tier || host ? (
+        <span className="br-provider-line__where">
+          {tier ? (
+            <span className="br-provider-line__tier" data-testid={`${testId}-tier`}>
+              {tier}
+            </span>
+          ) : null}
+          {tier && host ? ' · ' : null}
+          {host ? (
+            <span className="br-provider-line__address" data-testid={`${testId}-address`}>
+              {host}
+            </span>
+          ) : null}
         </span>
       ) : null}
       {note ? (

@@ -59,6 +59,17 @@ export const statusWords: Record<RowState, string> = {
   signed_out: 'Signed out',
 };
 
+/**
+ * A row's tier words (`tierWords`), shown where no catalog tab says them: Check all's list, the
+ * decision model rows and a row's inline confirm. The tier labels are `PrivacyBadge`'s, and the
+ * place is the affiliation chip's word for a local model.
+ */
+export const tierCopy = {
+  public: 'Public',
+  private: 'Private',
+  onThisMachine: 'On this machine',
+} as const;
+
 export const rowCopy = {
   check: 'Check',
   /** A Check button's accessible name: a list of rows is not a list of buttons called Check. */

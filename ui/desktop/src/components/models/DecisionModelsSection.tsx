@@ -79,7 +79,7 @@ export default function DecisionModelsSection({
               <div className="br-models-row__main">
                 <div className="br-models-row__identity">
                   <span className="br-models-row__name">{row.display_name}</span>
-                  <RowLine row={row} />
+                  <RowLine row={row} showTier />
                 </div>
                 <ModelRowSlot
                   row={row}

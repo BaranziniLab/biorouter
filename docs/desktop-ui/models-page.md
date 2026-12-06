@@ -49,10 +49,17 @@ A row has its name, the address its saved key goes to, a status chip and one **C
   provider gets "Sends the key saved for Anthropic.". The warning is in ink, never red (design.md
   9.14). A target that sends no key anywhere a person names (a coding agent's own CLI, a speech
   model) draws no line.
+- **The tier and institution** come before the address where no catalog tab says them:
+  `tierWords` (`components/models/tierWords.ts`) reads "Public", "Private · UCSF", "Private · On
+  this machine" or "Private" from `ModelRow.tier`, `institutions` and `local`. A decision model
+  row shows them on its line (`RowLine`'s `showTier`); a Chat models row takes them from its tab
+  and institution heading. "On this machine" is for a private local row only: a cloud tag served
+  through a loopback Ollama is local and Public.
 - **Check** starts a check of that one row at once, because the row already shows where the key
   goes and the click is the person's. A row whose line warns asks once more first: the row opens
-  in place to the warning and **Check anyway** and **Cancel**, with Cancel focused so Enter does
-  not send by accident (`needsConfirm` and `CheckConfirm` in `ModelRowControls.tsx`).
+  in place to its name with the tier words ("Anthropic · Public"), the warning, and **Check
+  anyway** and **Cancel**, with Cancel focused so Enter does not send by accident (`needsConfirm`
+  and `CheckConfirm` in `ModelRowControls.tsx`).
 - **No Check** for a row that is not set up, one that is being checked, or a reduced row (below).
   A row that is not set up keeps its catalog action, Configure.
 
@@ -86,8 +93,9 @@ asks first.
 **Check all** always opens a popover first (`CheckAllPopover.tsx`), because one click sends a key
 to many addresses and costs a little on each paid provider:
 
-- one checkbox per set-up target, checked each time the popover opens, with its name, its address
-  and any warning line;
+- one checkbox per set-up target, checked each time the popover opens, with its name, its tier
+  and institution, its address and any warning line ("Private · UCSF · versa.example.edu"). The
+  list is flat, Public, institutional and local rows together, so each item says its own tier;
 - the cost line, "Sends one short request to each paid provider checked (about 300 tokens each).";
 - a **Left out** list for the rows the daemon left out of a page check
   (`left_out_of_check_all`), each with its reason: a local model answering a chat, a Llama Server
@@ -196,6 +204,7 @@ the rows come from") and Check all lists it under Left out.
 | `ui/desktop/src/components/models/ModelRowControls.tsx` | A row's line, chip and Check, and the inline confirm |
 | `ui/desktop/src/components/models/ModelStatusChip.tsx`, `ModelCheckList.tsx` | The chip, its readout card and the card's step list |
 | `ui/desktop/src/components/models/ProviderLine.tsx`, `addressLine.ts` | Where a key goes, for a saved row and for a typed address |
+| `ui/desktop/src/components/models/tierWords.ts` | A row's tier and institution in a few words |
 | `ui/desktop/src/components/models/CheckAllPopover.tsx` | Check all's list, cost line and Left out |
 | `ui/desktop/src/components/models/useModelChecks.ts` | Status reads, the page's job and its progress |
 | `ui/desktop/src/components/models/copy.ts`, `models.css` | The page's words (tests import them) and its geometry |

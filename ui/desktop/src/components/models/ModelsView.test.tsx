@@ -304,6 +304,10 @@ describe('the Models page', () => {
     expect(confirm).toHaveTextContent(
       'Sends your key to proxy.example.org, not api.anthropic.com.'
     );
+    // Provider, tier and institution before the key goes anywhere unusual (decision 10).
+    expect(screen.getByTestId('model-confirm-who-chat/anthropic')).toHaveTextContent(
+      'Anthropic · Public'
+    );
     expect(screen.getByTestId('model-confirm-cancel-chat/anthropic')).toHaveFocus();
     expect(mocks.startChecks).not.toHaveBeenCalled();
 
@@ -330,7 +334,18 @@ describe('the Models page', () => {
       left_out_of_check_all: 'not loaded; check it on its row',
     });
     const unset = row({ id: 'chat/groq', display_name: 'Groq', state: 'not_set_up' });
-    answer([OPENAI, PROXY, busy, unset]);
+    const versa = row({
+      id: 'chat/versa_azure',
+      display_name: 'Versa API Azure',
+      tier: 'private',
+      institutions: [{ id: 'ucsf', display_name: 'UCSF' }],
+      destination: {
+        default: { kind: 'no_declared_default' },
+        host: 'versa.example.ucsf.edu',
+        key_names: ['VERSA_AZURE_API_KEY'],
+      },
+    });
+    answer([OPENAI, PROXY, busy, unset, versa]);
     renderPage();
     await screen.findByTestId('model-chip-chat/openai');
 
@@ -353,6 +368,13 @@ describe('the Models page', () => {
     expect(screen.getByTestId('models-check-all-line-chat/anthropic-warning')).toHaveTextContent(
       'not api.anthropic.com'
     );
+    // One flat list mixes tiers, so each item says its tier and institution before its address.
+    expect(screen.getByTestId('models-check-all-line-chat/openai-tier')).toHaveTextContent(
+      'Public'
+    );
+    expect(screen.getByTestId('models-check-all-line-chat/versa_azure')).toHaveTextContent(
+      'Private · UCSF · versa.example.ucsf.edu'
+    );
     expect(screen.getByTestId('models-check-all-left-out-chat/llamacpp')).toHaveTextContent(
       'Llama Server: not loaded; check it on its row'
     );
@@ -362,7 +384,10 @@ describe('the Models page', () => {
     await user.click(screen.getByTestId('models-check-all-confirm'));
     await waitFor(() =>
       expect(mocks.startChecks).toHaveBeenCalledWith(
-        expect.objectContaining({ headers: PROOF, body: { targets: ['chat/openai'] } })
+        expect.objectContaining({
+          headers: PROOF,
+          body: { targets: ['chat/openai', 'chat/versa_azure'] },
+        })
       )
     );
   });
@@ -496,6 +521,10 @@ describe('the Models page', () => {
     const decision = await screen.findByTestId('model-row-decision/baseten_decision/tev1');
     expect(decision).toHaveTextContent('TEV1 on Baseten');
     expect(decision).toHaveTextContent('inference.baseten.co');
+    // No catalog tab says a decision model's tier, so its row does (DR-33 counts it).
+    expect(
+      screen.getByTestId('provider-line-decision/baseten_decision/tev1-tier')
+    ).toHaveTextContent('Public');
     expect(screen.getByText(decisionModelsCopy.monitorsLine)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: decisionModelsCopy.installName }));
