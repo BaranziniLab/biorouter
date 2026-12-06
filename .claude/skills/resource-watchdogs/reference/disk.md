@@ -173,8 +173,47 @@ the internal disk runs low (2026-11-10). Other external disks need the owner's w
 - **Do not trust `df` on the exFAT disk;** it has reported the same free space for a copy that
   succeeded and one that hit "no space left". A failed write is the real signal.
 - **Never move** what a live lane or a pinned path uses (a released-binaries folder an install
-  matrix points at), and never carry credential files (`secrets.yaml`, `.env`, keys) to the
-  external disk. Delete those copies first, or ask.
+  matrix points at), and never carry credential files to the external disk. Delete those copies
+  first, quarantine them on the internal disk, or ask. Never pass `--allow-secrets` without the
+  owner's word.
+- **What cold-store refuses as a credential file** (`credential_scan` in the script):
+  - By name, anywhere, even in a cache: sign-in state (`.claude.json` and its backups such as
+    `.claude/backups/.claude.json.backup.*`, `.credentials.json`, `auth.json`, `.netrc`,
+    `.pgpass`, `.git-credentials`, `user-action-key.json`), keychain and keyring stores, and
+    `live-test.env`.
+  - By name, outside a public package or tool cache: `.env`, `.env.*` and `*.env` (not
+    `.env.example`, `.env.sample` or `.env.template`), `secrets.yaml`, `credentials` (and
+    `.json`, `.toml`, `.yaml`, `.db`), `access_tokens.db`, SSH keys and their `.pub`, `*.pem`,
+    `*.key`, `*.p12`, `*.pfx`, `*.keystore`, `.npmrc`, `.pypirc`. A backup suffix
+    (`.bak-20261104`, `.orig`, `~`) does not hide one. `node_modules`, `site-packages`, any folder holding `pyvenv.cfg`, `.cargo/registry`,
+    Go's `pkg/mod`, hermit's `pkg` and any `*cache*` folder ship such files publicly (certifi's
+    `cacert.pem`, cmake's `Windows_TemporaryKey.pfx`), so there they are printed as `public`
+    and let through. `credentials.py` package source matches no name.
+  - By key name: a JSON, YAML or TOML file (UTF-8 or UTF-16) under 1 MiB in a config, profile,
+    electron, home or provider folder, or in a tool's sign-in folder (`.aws`, `.azure`, `.kube`,
+    `.docker`, `.gnupg`, `.ssh`, `gcloud`, `.claude`, `.codex`, `.gemini`, `gh`, where even a
+    cache such as `~/.aws/sso/cache` is read), or named like `settings.json`, `config.yaml`,
+    `hosts.yml` or an MCP server list (`.mcp.json`, `mcp.json`), with a key whose name holds
+    secret, token, password, passwd, api key(s), access key(s), private key(s), session key(s),
+    userActionKey, auth, oauth, credential or bearer, at any depth, and a non-empty string value
+    or a list holding one (`tokens: [...]`). Any string under a map of secrets counts too
+    (`tokens.github`, `api_keys.openai`).
+    Empty, null, boolean and number values do not count, nor does a key that names or locates a
+    secret (`*_name`, `*_url`, `*_path`, `*_env`, `*_type`, `*_id`), nor an environment
+    variable's name in a list (`configured_secrets: [OPENAI_API_KEY]`; a name is two or more
+    capital words joined by `_`). Package manifests and lockfiles are not read, and the scan never
+    enters `node_modules`, `target`, `.git`, venvs or caches, so a large tree stays fast.
+    The scan reads key names, not meaning, so text saved as YAML in a config folder (a browser
+    page snapshot whose label says "Shiba Token") can be refused; read its key paths, then
+    quarantine it or ask.
+  - The same rules for every member of a tar or zip archive in the source, or given as the
+    source; an archive that cannot be read is refused.
+  - The refusal prints file paths and key paths only, never a value. A key name that may itself be
+    a credential (a token prefix such as `sk-` or `ghp_`, more than 40 characters, or a mix of
+    cases and digits as random as a token) is shown as `<N-char key>`.
+    `cold-store.py --scan-only <path>` runs this check alone, with no destination, and exits 1
+    when it finds anything. Run it on archive files, not on a folder listing that also names
+    macOS `._*` sidecar files: those are not archives and are refused as unreadable.
 - **Git bundles and WIP patches move here instead of being deleted.** A bundle can be the only copy
   of a force-deleted branch.
 - macOS ships openrsync, which rejects rsync 3 flags such as `--info=progress2`; another reason to
