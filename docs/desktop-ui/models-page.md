@@ -2,10 +2,10 @@
 
 > **What this is.** How the desktop app's Models page (`/models`) is built: the sidebar row that
 > opens it, its four sections, the status chip and check every row shares, Check all, the provider
-> dialog's check before a save, what stayed in Settings' Models tab, and the guard that keeps every
-> sentence pointing at the page.
-> **Status:** Current (models page design PR 2). Setting up models from a chat (PR 4), install and
-> sign-in rows (PR 5) and the local Clef decision models (PR 6) are not built yet.
+> dialog's check before a save, what a chat's check shows, what stayed in Settings' Models tab, and
+> the guard that keeps every sentence pointing at the page.
+> **Status:** Current (models page design PRs 2 and 4). Install and sign-in rows (PR 5) and the local
+> Clef decision models (PR 6) are not built yet.
 > **Audience:** contributors working on the desktop renderer, the provider catalog or the model
 > check routes.
 
@@ -144,6 +144,41 @@ same check job a chat's setup ends in, for that provider (`savedProviderTarget` 
 `ModelsView.tsx`), and the row moves through Checking… to its result. That check asks nothing
 more: the dialog showed the address and its warning line beside the field the person saved.
 
+## From a chat
+
+A chat does what this page does through the `models` capability
+([Model setup](../extensions/built-in/models.md)), whose switch is in Settings > Chat >
+Capabilities. Each change opens a card in the chat that names the provider, the model with its tier
+and institution, and the address its key goes to. A key is typed into the card's password box,
+never into the chat. On a `biorouter serve` page and in the terminal a chat reads only, and the
+agent names this page or `biorouter models setup`.
+
+A change made from a chat shows here at once, because both read the same status: the catalog feed
+reports it, and the page reads `GET /models/status` again.
+
+A check started from a chat is the same daemon job a row's **Check** starts, and its tool row draws
+the same list:
+
+- **While it runs**, the row's label is the line the check sends ("Checking 2 of 4: Versa API
+  Azure, reply"). Under it, each model that has started is one line: a spinner and the step it is
+  on, or its result. A check that has sent no line yet reads "Checking 4 models".
+- **When it ends**, the row says what it found ("Checked 3 models · 1 needs attention", "Checked
+  OpenAI gpt-4o · Works"). One model reads as its steps, the list its readout card shows here,
+  with what to do under them. Several read as one line each: the status word, or what to do.
+- **It is open without a click** for a `check` or a `set_up_provider`, because the person asked
+  for it on a card, and the header closes it. A read of earlier checks (`models__read` `checks`)
+  starts closed.
+- **A public chat's result of a private model** says where to look ("Open Models > Chat models for
+  details") once, in place of each step. A check still running when the call answered says so and
+  shows no spinner; the agent follows it with `models__read` `checks`.
+
+The list is `ModelCheckList`, so the page and the chat never differ, and `ModelCheckToolSummary.tsx`
+reads a result or a progress line into it. A result it cannot read is drawn as any other tool
+output. The running list arrives in the progress notification's `_meta`, under
+`biorouter/model-check` (`CHECK_PROGRESS_META` in `model_setup/tool_host.rs` and in
+`ModelCheckToolSummary.tsx`): one entry per model with its display name, its phase, the step it is
+on and its outcome, and nothing a provider wrote.
+
 ## What stayed in Settings
 
 Settings' Models tab (`settings/models/ModelsSection.tsx`) keeps two things:
@@ -190,14 +225,12 @@ The Chat models section uses the provider routes as the Settings catalog does
 desktop. A private row on a page whose operator's model is Public comes back reduced (see "Where
 the rows come from") and Check all lists it under Left out.
 
-## What PR 2 leaves for later
+## What is left for later
 
 - **Fix…, Details… and Sign in…** are reached through the chip's card (its fix and Check again),
   not as separate row buttons.
 - **Install and sign-in rows** for coding agents and runtimes, and the commands a `serve` page
   shows for them, are PR 5.
-- **Setting up a model from a chat** and the **Model setup** capability switch in Settings › Chat
-  › Capabilities are PR 4.
 - **Clef 27B and Clef-Flash 9B** rows in Decision models are PR 6.
 
 ## Files
@@ -209,7 +242,8 @@ the rows come from") and Check all lists it under Left out.
 | `ui/desktop/src/components/models/ChatModelsSection.tsx` | The catalog in `page` mode and the Downloaded models disclosure |
 | `ui/desktop/src/components/models/DecisionModelsSection.tsx` | Decision model rows and Install… |
 | `ui/desktop/src/components/models/ModelRowControls.tsx` | A row's line, chip and Check, and the inline confirm |
-| `ui/desktop/src/components/models/ModelStatusChip.tsx`, `ModelCheckList.tsx` | The chip, its readout card and the card's step list |
+| `ui/desktop/src/components/models/ModelStatusChip.tsx`, `ModelCheckList.tsx` | The chip, its readout card and the step list the card and a chat's check row share |
+| `ui/desktop/src/components/models/ModelCheckToolSummary.tsx` | A chat's check: the row's label, its meta and the list, from a result or a progress line; `ToolCallWithResponse.tsx` mounts it |
 | `ui/desktop/src/components/models/ProviderLine.tsx`, `addressLine.ts` | Where a key goes, for a saved row and for a typed address |
 | `ui/desktop/src/components/models/tierWords.ts` | A row's tier and institution in a few words |
 | `ui/desktop/src/components/models/CheckAllPopover.tsx` | Check all's list, cost line and Left out |
@@ -226,14 +260,19 @@ the rows come from") and Check all lists it under Left out.
   row rests on a transparent 1px border with no line above it, the chip's card peeks after the
   hover delay and pins on a click, nothing runs past the column at the 721px window floor at the
   three Text sizes, and the Check all popover stays below the band and scrolls in a short window.
+- `components/ToolCallWithResponse.modelCheck.test.tsx`: a chat's check row, finished and running.
+  `components/modelCheckToolRow.browser.test.tsx` (Chromium): the list shows without a click,
+  every word stays inside the well in the chat column and in the narrowest pane at the three Text
+  sizes, the well is one fill with no lines, and a failed model's glyph is ink.
 - `components/models/modelsCopyGuard.test.ts`: the copy rule above.
 - `ProviderConfigurationModal.unreachable.test.tsx` and `DefaultSubmitHandler.test.ts`: Save
   anyway and Try again.
 
 ## Related documentation
 
-- [Model setup design](../providers/model-setup.md): the design this page follows, and what PR 1
-  built under it.
+- [Model setup](../extensions/built-in/models.md): what a chat can read and change, and its cards.
+- [Model setup design](../providers/model-setup.md): the design this page follows, and what each
+  pull request built under it.
 - [The provider catalog](provider-catalog.md): the Chat models section's tabs, rows and dialogs.
 - [Decision models in the desktop app](decision-models.md): the install panel and the Monitors
   dialog.

@@ -2714,7 +2714,7 @@ differs from the text above:
 - **The page keeps a list of its check jobs.** A row's Check, a Check again or a dialog's save
   during Check all starts a second job beside the first, as the daemon allows; Stop cancels every
   running job, and a row shows the newest job that holds it.
-- **The Model setup capability switch** in Settings › Chat › Capabilities comes with the
+- **The Model setup capability switch** in Settings › Chat › Capabilities came with the
   `models` capability, in PR 4.
 - **The Baseten decision key** is pointed at Models › Chat models, where the Baseten provider row
   is, since the Decision models section lists installed models and the key belongs to the
@@ -2748,11 +2748,11 @@ guide is [Model setup](../extensions/built-in/models.md). Where it differs from 
   each line's `progress` is a counter with no total, so the newest line wins. The terminal and a
   bridged call have no row and show nothing. A longer job is followed with `models__read`
   `checks` and its `job_id`.
-- **The tool row shows the result as text, and `ModelCheckList` waits for PR 2.** The renderer
-  is PR 2's component (`components/models/ModelCheckList.tsx` on `platform/models-page`), which
-  this branch does not have; a second copy here would be the divergence that component exists to
-  prevent and an add/add conflict when the two merge. The row keeps the default tool output
-  until PR 2 lands, and the change that mounts it in the tool row is PR 2's follow-up.
+- **The tool row draws the page's list.** `ModelCheckToolSummary.tsx` reads a check's result, or
+  the newest progress notification of a running one, into PR 2's `ModelCheckList`; the running
+  list rides that notification's `_meta` (`tool_host::CHECK_PROGRESS_META`), and the result names
+  each target (`tool_host::job_result`). [The Models page](../desktop-ui/models-page.md#from-a-chat)
+  describes it.
 - **`models__read models` follows the call's capability.** For a Public capability (a public
   chat, or a bridged call) a private provider's read returns its id, display name and "Open
   Models > Chat models for details", never its default model or its model list
@@ -2772,9 +2772,8 @@ guide is [Model setup](../extensions/built-in/models.md). Where it differs from 
   `set_crew_task_model`, `switch_chat` and each target of `check` run `preview_axes` and write
   the model into the provider line ("New chats will start on Ollama gpt-oss:120b-cloud
   (Public)."). An Ollama cloud tag adds "Ollama sends this model to ollama.com, so it is
-  public."; a private provider at an address that is not its own reads Public with a line saying
-  when the tier is confirmed (when the chat switches, a chat starts on it, a subagent or a Crew
-  task starts on it, or a chat uses it).
+  public."; a private provider sent to an address that makes it public adds "Its address is not
+  the provider's own, so it is public."
 - **Stop while a card is open** answers "Nothing was changed: the chat was stopped." (or
   "Nothing was saved: the chat was stopped." for a provider card), withdraws the card and frees
   the chat's one card. A provider card whose address moved while it was open answers the card's
@@ -2783,16 +2782,20 @@ guide is [Model setup](../extensions/built-in/models.md). Where it differs from 
   has one", because the host does not read either permission before the card.
 - **The `remove_provider_key` card names what stops working** (new chats, the worker model, Crew
   tasks, and chats on the provider) but does not count the chats.
-- **The DR-26 preview is read from metadata.** `preview_axes` builds no provider: a non-default
-  address shows as Public until the switch confirms the tier, and
-  `ExtensionManager::cross_affiliation_preview` gives the card the warnings the bind would give.
+- **The DR-26 preview is read from metadata, and equals the bind.** `preview_axes` builds no
+  provider: it resolves the configured address with the function the provider's constructor calls
+  and asks the predicate the provider's own `tier()` asks, which
+  `the_preview_axes_match_the_built_instance` holds for every provider. So an Ollama moved to
+  another loopback port stays Private, a Versa sent elsewhere is Public, and an Ollama model whose
+  facts are not cached reads what the bound instance would say (the "tier confirmed when you
+  switch" line above is not needed: that instance refuses to send to a model it then learns is
+  remote). `ExtensionManager::cross_affiliation_preview` gives the card the warnings the bind
+  would give.
 - **`set_default` adopts nothing.** It writes through `write_default_provider`; open chats keep
   their model, and no agent is refreshed.
 - **`biorouter models setup <provider>`** is `biorouter configure --provider <provider>
   --secret-stdin` followed by `biorouter models check <provider>`. It takes the provider's secret
   settings only; an address is still changed with `biorouter configure`.
-- **There is no `docs/desktop-ui/models-page.md` on this branch**, so the "From a chat" section
-  is the user guide named above.
 
 ## Related documentation
 
