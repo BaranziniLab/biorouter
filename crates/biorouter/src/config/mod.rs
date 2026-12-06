@@ -20,7 +20,7 @@ pub use crate::agents::ExtensionConfig;
 pub use base::{
     is_reserved_profile_key, with_config_overrides, Config, ConfigError, ConfigWriteFailure,
 };
-pub use biorouter_mode::BioRouterMode;
+pub use biorouter_mode::{BioRouterMode, ModeCell, ModeHandle};
 pub use declarative_providers::DeclarativeProviderConfig;
 pub use experiments::ExperimentManager;
 pub use extensions::{

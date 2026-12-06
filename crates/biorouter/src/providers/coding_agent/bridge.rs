@@ -61,7 +61,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agents::background_tool_job::argument_fingerprint;
 use crate::agents::extension_manager::ExtensionManager;
 use crate::agents::reply_parts::BACKGROUND_FIELD;
-use crate::config::BioRouterMode;
+use crate::config::{BioRouterMode, ModeHandle};
 use crate::conversation::message::ToolRequest;
 use crate::conversation::Conversation;
 use crate::guardrails::tool_output::{
@@ -367,7 +367,10 @@ fn object_needs_original_base(object: &rmcp::model::JsonObject) -> bool {
 /// and a grant that outlived its turn would be a capability with no owner.
 pub struct BridgeGrant {
     session: Session,
-    mode: BioRouterMode,
+    /// The approval mode, live: the agent's own cell, so a mode change made
+    /// while the child's turn runs (`Agent::set_mode`) reaches its next call.
+    /// Sampled once per call, in [`Self::dispatch_one`].
+    mode: ModeHandle,
     dispatcher: Arc<dyn BridgeToolDispatch>,
     inspections: Arc<ToolInspectionManager>,
     /// Sampled ONCE, when the grant is issued, and threaded from there.
@@ -600,7 +603,7 @@ impl BridgeGrant {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         session: Session,
-        mode: BioRouterMode,
+        mode: impl Into<ModeHandle>,
         dispatcher: Arc<dyn BridgeToolDispatch>,
         inspections: Arc<ToolInspectionManager>,
         capability: CallCapability,
@@ -613,7 +616,7 @@ impl BridgeGrant {
     ) -> Self {
         Self {
             session,
-            mode,
+            mode: mode.into(),
             dispatcher,
             inspections,
             capability,
@@ -840,19 +843,22 @@ impl BridgeGrant {
             tool_meta: None,
         }];
 
+        // One sample per call: the inspection and its hook re-inspection below
+        // must judge in the same mode.
+        let mode = self.mode.get();
         let mut inspections = self
             .inspections
             .inspect_tools_with_capability(
                 &requests,
                 self.conversation.messages(),
-                self.mode,
+                mode,
                 &self.session,
                 Some(self.capability),
             )
             .await
             .map_err(|e| format!("could not inspect `{name}`: {e}"))?;
 
-        self.collect_hook_rewrites(&mut requests, &mut inspections)
+        self.collect_hook_rewrites(&mut requests, &mut inspections, mode)
             .await
             .map_err(|e| format!("could not re-inspect the rewritten `{name}`: {e}"))?;
 
@@ -1205,6 +1211,7 @@ impl BridgeGrant {
         &self,
         requests: &mut [ToolRequest],
         inspections: &mut Vec<crate::tool_inspection::InspectionResult>,
+        mode: BioRouterMode,
     ) -> anyhow::Result<()> {
         let ids: Vec<String> = requests.iter().map(|r| r.id.clone()).collect();
         let rewrites = self
@@ -1232,7 +1239,7 @@ impl BridgeGrant {
                 &[crate::hooks::inspector::HOOK_INSPECTOR_NAME],
                 requests,
                 self.conversation.messages(),
-                self.mode,
+                mode,
                 &self.session,
                 Some(self.capability),
             )

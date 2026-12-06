@@ -1,4 +1,6 @@
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,5 +24,173 @@ impl FromStr for BioRouterMode {
             "chat" => Ok(BioRouterMode::Chat),
             _ => Err(format!("invalid mode: {}", s)),
         }
+    }
+}
+
+impl BioRouterMode {
+    /// The byte a [`ModeCell`] stores. Private, and matched exhaustively, so a
+    /// new mode cannot be added without a byte of its own.
+    const fn to_byte(self) -> u8 {
+        match self {
+            BioRouterMode::Auto => 0,
+            BioRouterMode::Approve => 1,
+            BioRouterMode::SmartApprove => 2,
+            BioRouterMode::Chat => 3,
+        }
+    }
+
+    /// The mode a [`ModeCell`] byte stands for. Only [`Self::to_byte`] writes the
+    /// byte, so the last arm cannot be reached; if it ever were, the agent would
+    /// ask before every tool call rather than run one unasked.
+    const fn from_byte(byte: u8) -> Self {
+        match byte {
+            0 => BioRouterMode::Auto,
+            1 => BioRouterMode::Approve,
+            2 => BioRouterMode::SmartApprove,
+            3 => BioRouterMode::Chat,
+            _ => BioRouterMode::Approve,
+        }
+    }
+}
+
+/// The approval mode one agent enforces, changeable while it runs.
+///
+/// An agent reads `BIOROUTER_MODE` once, when it is built, and keeps the answer
+/// here (`AgentConfig::biorouter_mode`). Everything that judges one of its tool
+/// calls reads this cell at that call: the reply loop samples it once per tool
+/// batch, and the coding-agent bridge's grant and a script's call judge hold a
+/// [`ModeHandle`] and sample it once per call. The agent's system prompt reads
+/// it too, never the configuration. So `Agent::set_mode` reaches the chat at
+/// its next tool call, and the prompt and the gates always name the same mode.
+///
+/// ⚠ Cloning a `ModeCell` copies the mode into a NEW cell. A cloned
+/// `AgentConfig` (a subagent's, a bridged child's) starts from this agent's
+/// mode and does not follow it afterwards, exactly as when the field was a
+/// plain [`BioRouterMode`]. A live view is [`Self::handle`], which shares.
+#[derive(Debug)]
+pub struct ModeCell(Arc<AtomicU8>);
+
+impl ModeCell {
+    pub fn new(mode: BioRouterMode) -> Self {
+        Self(Arc::new(AtomicU8::new(mode.to_byte())))
+    }
+
+    /// The mode right now. Read it once per decision and thread the value: two
+    /// reads of one decision can straddle a change.
+    pub fn get(&self) -> BioRouterMode {
+        BioRouterMode::from_byte(self.0.load(Ordering::Acquire))
+    }
+
+    /// Replace the mode and return the one it replaced. Callers go through
+    /// `Agent::set_mode`, which also tells Biorouter Copilot and the Biorouter
+    /// Browser.
+    pub fn set(&self, mode: BioRouterMode) -> BioRouterMode {
+        BioRouterMode::from_byte(self.0.swap(mode.to_byte(), Ordering::AcqRel))
+    }
+
+    /// A read-only view that follows every later [`Self::set`] on this cell.
+    pub fn handle(&self) -> ModeHandle {
+        ModeHandle(Arc::clone(&self.0))
+    }
+}
+
+impl Clone for ModeCell {
+    /// A copy, not a share: see the type's documentation.
+    fn clone(&self) -> Self {
+        Self::new(self.get())
+    }
+}
+
+impl From<BioRouterMode> for ModeCell {
+    fn from(mode: BioRouterMode) -> Self {
+        Self::new(mode)
+    }
+}
+
+/// A read-only, live view of one [`ModeCell`].
+///
+/// Held by what judges an agent's tool calls from outside the agent (the
+/// coding-agent bridge's grant, a script's call judge), so a mode change made
+/// while a bridged turn or a script runs reaches the next call it judges.
+/// Cloning shares the view. A `ModeHandle` made from a bare [`BioRouterMode`]
+/// views a cell of its own that nothing changes: the shape for a caller that
+/// has no agent, such as a workflow's own bridge or a test.
+#[derive(Clone, Debug)]
+pub struct ModeHandle(Arc<AtomicU8>);
+
+impl ModeHandle {
+    /// The mode right now. Read it once per call and thread the value.
+    pub fn get(&self) -> BioRouterMode {
+        BioRouterMode::from_byte(self.0.load(Ordering::Acquire))
+    }
+}
+
+impl From<BioRouterMode> for ModeHandle {
+    fn from(mode: BioRouterMode) -> Self {
+        ModeCell::new(mode).handle()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERY_MODE: [BioRouterMode; 4] = [
+        BioRouterMode::Auto,
+        BioRouterMode::Approve,
+        BioRouterMode::SmartApprove,
+        BioRouterMode::Chat,
+    ];
+
+    #[test]
+    fn every_mode_round_trips_through_the_cell() {
+        for mode in EVERY_MODE {
+            assert_eq!(ModeCell::new(mode).get(), mode);
+            assert_eq!(BioRouterMode::from_byte(mode.to_byte()), mode);
+        }
+    }
+
+    /// The unreachable byte fails toward asking, never toward running unasked.
+    #[test]
+    fn an_unknown_byte_reads_as_manual_approval() {
+        assert_eq!(BioRouterMode::from_byte(200), BioRouterMode::Approve);
+    }
+
+    #[test]
+    fn set_returns_the_mode_it_replaced() {
+        let cell = ModeCell::new(BioRouterMode::Approve);
+        assert_eq!(cell.set(BioRouterMode::Auto), BioRouterMode::Approve);
+        assert_eq!(cell.set(BioRouterMode::Chat), BioRouterMode::Auto);
+        assert_eq!(cell.get(), BioRouterMode::Chat);
+    }
+
+    #[test]
+    fn a_handle_follows_its_cell_and_a_clone_of_the_handle_does_too() {
+        let cell = ModeCell::new(BioRouterMode::Auto);
+        let handle = cell.handle();
+        let shared = handle.clone();
+        cell.set(BioRouterMode::Approve);
+        assert_eq!(handle.get(), BioRouterMode::Approve);
+        assert_eq!(shared.get(), BioRouterMode::Approve);
+    }
+
+    /// A cloned `AgentConfig` (a subagent's) must keep the snapshot semantics it
+    /// had when the field was a plain mode: a later change to the parent does not
+    /// reach it, and a change to it does not reach the parent.
+    #[test]
+    fn a_cloned_cell_is_a_copy_not_a_share() {
+        let parent = ModeCell::new(BioRouterMode::Auto);
+        let child = parent.clone();
+        assert_eq!(child.get(), BioRouterMode::Auto);
+        parent.set(BioRouterMode::Approve);
+        assert_eq!(child.get(), BioRouterMode::Auto);
+        child.set(BioRouterMode::Chat);
+        assert_eq!(parent.get(), BioRouterMode::Approve);
+    }
+
+    #[test]
+    fn a_handle_from_a_bare_mode_is_fixed() {
+        let handle = ModeHandle::from(BioRouterMode::SmartApprove);
+        assert_eq!(handle.get(), BioRouterMode::SmartApprove);
     }
 }

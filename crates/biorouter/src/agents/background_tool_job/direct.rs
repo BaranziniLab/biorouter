@@ -98,7 +98,7 @@ pub async fn start(
     let risks = admission_risks(agent, session, &call.name).await?;
     let gate = Arc::new(ScriptCallGate::new(
         Arc::clone(&agent.tool_inspection_manager),
-        agent.config.biorouter_mode,
+        agent.config.biorouter_mode.handle(),
         session.clone(),
         agent.hooks_manager(),
         Some(Arc::clone(&agent.config.session_manager)),

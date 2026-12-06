@@ -126,7 +126,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::permission::PermissionLevel;
-use crate::config::BioRouterMode;
+use crate::config::{BioRouterMode, ModeHandle};
 use crate::conversation::message::ToolRequest;
 use crate::conversation::tool_preview::ToolPreview;
 use crate::hooks::{HookDecision, HookEvent, HookPayload, HooksManager};
@@ -328,10 +328,12 @@ pub struct ScriptCallGate {
     /// The agent's own inspector stack — the same `Arc` its direct calls use,
     /// so a user's "Always allow" recorded here is the one they will see there.
     inspections: Arc<ToolInspectionManager>,
-    /// The agent's mode. `Agent::config.biorouter_mode` is the value the reply
-    /// loop hands its own inspectors, so a script's calls and the loop's cannot
-    /// be judged in two different modes.
-    mode: BioRouterMode,
+    /// The agent's mode, live. `Agent::config.biorouter_mode` is the cell the
+    /// reply loop samples for its own inspectors, so a script's calls and the
+    /// loop's cannot be judged in two different modes, and a mode change made
+    /// while the script runs (`Agent::set_mode`) reaches its next call. Sampled
+    /// once per call, in [`Self::judge_one`].
+    mode: ModeHandle,
     /// The session whose turn dispatched the script: its working directory for
     /// path arguments, and the home of every ask this judge raises.
     session: Session,
@@ -362,14 +364,14 @@ pub struct ScriptCallGate {
 impl ScriptCallGate {
     pub(crate) fn new(
         inspections: Arc<ToolInspectionManager>,
-        mode: BioRouterMode,
+        mode: impl Into<ModeHandle>,
         session: Session,
         hooks: Arc<HooksManager>,
         sessions: Option<Arc<crate::session::SessionManager>>,
     ) -> Self {
         Self {
             inspections,
-            mode,
+            mode: mode.into(),
             session,
             hooks,
             sessions,
@@ -393,7 +395,7 @@ impl ScriptCallGate {
     pub(crate) fn detached(&self) -> Self {
         Self::new(
             Arc::clone(&self.inspections),
-            self.mode,
+            self.mode.clone(),
             self.session.clone(),
             Arc::clone(&self.hooks),
             self.sessions.clone(),
@@ -447,6 +449,9 @@ impl ScriptCallGate {
         cancel: &CancellationToken,
     ) -> ScriptCallVerdict {
         let name = call.name.to_string();
+        // One sample per call: the inspection and its hook re-inspection below
+        // must judge in the same mode.
+        let mode = self.mode.get();
         let confidential = super::code_execution_extension::confidential_page_admission();
         let excluded = if confidential {
             if self
@@ -483,7 +488,7 @@ impl ScriptCallGate {
                 excluded,
                 &requests,
                 &[],
-                self.mode,
+                mode,
                 &self.session,
                 capability,
                 risks,
@@ -494,7 +499,7 @@ impl ScriptCallGate {
             Err(error) => return unjudged(&name, &error.to_string()),
         };
         if let Err(error) = self
-            .collect_hook_rewrites(&mut requests, &mut inspections, capability, risks)
+            .collect_hook_rewrites(&mut requests, &mut inspections, mode, capability, risks)
             .await
         {
             return unjudged(&name, &error.to_string());
@@ -546,6 +551,7 @@ impl ScriptCallGate {
         &self,
         requests: &mut [ToolRequest],
         inspections: &mut Vec<InspectionResult>,
+        mode: BioRouterMode,
         capability: CallCapability,
         risks: &ToolRiskRegistry,
     ) -> anyhow::Result<()> {
@@ -563,7 +569,7 @@ impl ScriptCallGate {
                 NOT_FOR_A_REWRITE,
                 requests,
                 &[],
-                self.mode,
+                mode,
                 &self.session,
                 capability,
                 risks,
