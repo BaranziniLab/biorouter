@@ -52,6 +52,8 @@ pub mod loop_phase;
 pub mod mcp_client;
 pub mod mcp_pool;
 pub mod mistakes;
+// The `models` capability (Model setup): registered with no tools until its host lands.
+pub mod models_extension;
 pub mod moim;
 pub mod operation_outcome;
 // A chat's orchestration plan (phases of delegated work) and the roster of its
@@ -180,3 +182,5 @@ pub use types::{FrontendTool, RetryConfig, SessionConfig, SuccessCheck};
 pub use vault_refs::VaultRefs;
 
 pub mod crew_extension;
+// The `settings` capability: registered with no tools until its host lands.
+pub mod settings_extension;
