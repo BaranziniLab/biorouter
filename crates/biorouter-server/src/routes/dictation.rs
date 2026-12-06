@@ -3195,6 +3195,10 @@ async fn run_install(
                 "dictation model installed"
             );
             *lock(&job.outcome) = Some(Ok(()));
+            biorouter::model_setup::changed(
+                &biorouter::model_setup::CheckTarget::speech(job.model),
+                "a speech model was installed",
+            );
             // The first load after an install compiles the model's Metal pipelines,
             // 3.0 to 4.2 s [M]; the warm up pays that now, not at the first stop.
             if outcomes.iter().any(|o| o.id == job.model && o.downloaded) {
@@ -3253,7 +3257,15 @@ pub async fn delete_dictation_model(
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
     match remove_model(&headers, body).await {
-        Ok(removed) => (StatusCode::OK, Json(removed)).into_response(),
+        Ok(removed) => {
+            for id in &removed.removed {
+                biorouter::model_setup::changed(
+                    &biorouter::model_setup::CheckTarget::speech(id),
+                    "a speech model was deleted",
+                );
+            }
+            (StatusCode::OK, Json(removed)).into_response()
+        }
         Err(refusal) => refusal.into_response(),
     }
 }
