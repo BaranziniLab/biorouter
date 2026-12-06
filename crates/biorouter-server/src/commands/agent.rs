@@ -598,6 +598,10 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // any route is mounted so no request is served against `standard` on a
     // machine whose user chose `strict`.
     biorouter::privacy::load_mixing_policy_from_record();
+    // A configuration write drops the stored model check result of every
+    // target that reads the key, whichever door wrote it. Registered before
+    // the migrations below, so a setting they move counts as a change.
+    biorouter::model_setup::observe_config_writes();
     // Lead/worker mode is retired: carry an old setup onto the chat model and
     // the default worker model before anything reads the default provider,
     // and before `install_user_action_proof` pins the capability keys this
