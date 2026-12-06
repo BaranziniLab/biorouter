@@ -10014,12 +10014,20 @@ impl SessionStorage {
         // proof, so an imported roster (or the workflow it carries) never brings either; an
         // extension of the person's own keyed `models` or `settings` is kept.
         let mut workflow = import.workflow;
-        crate::agents::person_tools::drop_from_imported_chat(
+        let dropped = crate::agents::person_tools::drop_from_imported_chat(
             &mut extension_data,
             workflow
                 .as_mut()
                 .and_then(|workflow| workflow.extensions.as_mut()),
         );
+        if dropped > 0 {
+            tracing::info!(
+                session_id = %session.id,
+                dropped,
+                "an imported chat named Model setup or Settings, which come only from a chat's \
+                 own switch; they were left out"
+            );
+        }
 
         let mut builder = session_manager
             .update(&session.id)
