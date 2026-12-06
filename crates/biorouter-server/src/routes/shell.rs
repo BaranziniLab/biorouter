@@ -2489,10 +2489,13 @@ where
     Ok(lock)
 }
 
+/// Carried by a `biorouter serve` daemon that serves without a browser token:
+/// package removal and the skill update routes then admit a same-origin page
+/// script as the person (SD-21). Public because the skill update handlers are.
 #[derive(Clone, Copy)]
-pub(crate) struct TokenlessServedPackageRemoval;
+pub struct TokenlessServedPackageRemoval;
 
-fn package_removal_allowed(
+pub(crate) fn package_removal_allowed(
     proof: biorouter_server::auth::UserActionProof,
     key_expected: bool,
     served_person: bool,

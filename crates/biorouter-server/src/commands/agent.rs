@@ -756,6 +756,12 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // copy on disk or the copy this release embeds stands.
     biorouter::marketplace_declarations::spawn_refresh();
 
+    // BAAM skills follow their published releases (docs/extensions/skill-updates.md):
+    // the leftover repair now, the first run once the fetch above is in, then
+    // every 24 hours, deferring while a turn runs. Every daemon, the desktop's
+    // and `biorouter serve`'s alike, so a skill stays current with nobody there.
+    biorouter_server::skill_updates::spawn(app_state.clone());
+
     // QA 2026-09-10, F2 — the same problem for `schedule.json`. A schedule
     // another process writes (`biorouter schedule add` when it cannot reach this
     // daemon, which from an agent's shell it never can; a terminal session's
