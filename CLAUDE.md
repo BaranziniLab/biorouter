@@ -2018,6 +2018,25 @@ deleted, not kept in step.
   the display name lives in the plugin manifest's `interface` block, and package
   identity was resolved before the single-skill collapse. A fixture is a
   statement about what you *think* the world looks like.
+- **One function writes, under one lease.** `skill_package::install_in` is the
+  only code that replaces a folder in a skills root, and it holds that folder's
+  lease (`skill_package/lease.rs`); `remove` takes the same lease. An update
+  that races a person's install or removal loses, never the person.
+
+**BAAM skills update themselves; nothing else is touched.** Reference:
+[`docs/extensions/skill-updates.md`](docs/extensions/skill-updates.md). A skill
+installed from BAAM (Browse, Add skill with a BAAM address, the agent tool, the
+CLI, or a copy whose digest BAAM publishes) gets `.biorouter-receipt.json`, and
+the engine (`skill_package/update.rs`) compares its digest with the declarations'
+`skills` map and applies a newer release with a backup in `skill-backups/` beside
+the root. The version only blocks a downgrade. A copy the person edited is held
+and named once per surface (Update, or Keep my version). A folder from before
+receipts is adopted only on positive evidence that it is BAAM's, with a backup;
+a person's own skill and any other root are never touched; a retired skill keeps working,
+and a superseded one switches replacement first, then becomes its stub. ⚠ The
+person routes (`/skills/updates/apply|settings|restore|notices/claim`) ask what
+package removal asks (`shell::package_removal_allowed`; SD-21 on `serve`), and
+`updateSkills` is withheld wherever no person can approve it.
 
 Tests: `cargo test -p biorouter --lib -- skill`,
 `cargo test -p biorouter-server --lib -- routes::skills`,

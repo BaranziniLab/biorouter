@@ -7,7 +7,7 @@
 > retired, how long the launch token stays good for, which chats the deprecated
 > `biorouter web` may still open, when a decision model may make a chat public there, what app
 > pages on the served origin may do with a microphone grant, how the person on the page
-> updates it, and who in the page reads the dictation history. Each record states the ruling, the alternatives it
+> updates it, who in the page reads the dictation history, and who may act on skill updates. Each record states the ruling, the alternatives it
 > displaced, and the consequence a future change would have to accept.
 > **Status:** Current.
 > **Audience:** developers working on the daemon, the CLI, or release packaging; agents making
@@ -1835,11 +1835,78 @@ binary because the user action digest and the served operator are process-global
 
 ---
 
+## SD-21: The person in the served page acts on skill updates, and an agent still cannot
+
+**Decided (2026-12-05)**, with [automatic updates for BAAM skills](../extensions/skill-updates.md)
+(decision 10 of that design: no global switch, a per-skill stop, and this record for `serve`). A
+`serve` daemon runs the same update schedule as the desktop's, so a shared lab host keeps its BAAM
+skills current with nobody signed in: clean updates apply by themselves, and nothing here changes
+that. What needs a person is everything that overwrites or pins a person's own content.
+
+**What it admits, and nothing more.** On a daemon that holds no user action key and whose launcher
+never meant to hand it one, the person in the served page (`auth::served_person_present`, the
+served document's `HttpOnly` cookie and Fetch Metadata saying that page's own script sent the
+request, the signals SD-18 to SD-20 read) may:
+
+- apply a waiting update, including over a copy they changed, and switch an edited superseded skill
+  to its replacement (`POST /skills/updates/apply`);
+- keep their own version, and stop or resume a skill's automatic updates
+  (`POST /skills/updates/settings`);
+- restore a backup (`POST /skills/updates/restore`);
+- mark a skill notice shown for the `served` surface (`POST /skills/updates/notices/claim`);
+- skip the running-chat deferral of a check (`POST /skills/updates/check`).
+
+These routes ask `routes::shell::package_removal_allowed`, the admission removing a package already
+makes (`brxt_uninstall`), rather than a new rule: the user action proof on a daemon that holds a
+key, the served person on a keyless `serve` daemon, and a same-origin page script on a tokenless
+loopback `serve` daemon. A request stating `X-Caller-Provider` is a model, and is refused on every
+daemon. Anyone else holding the secret, which is what a chat's model that recovered it from the
+environment has, is refused with one sentence that names Settings > Skills and `biorouter skill
+update`. It may still read every state, the history and the notices (`GET /skills/updates`,
+`GET /skills/updates/history`, `GET /skills/updates/notices`), and ask for a check, which does only
+what the schedule would do on its own.
+
+**Why.** A served host's person would otherwise have no way to answer the one question the engine
+asks a person (Update or Keep my version) except a terminal on the server, and the notice for it
+would be used up by the first secret holder that asked, so the person would never see it.
+
+**Displaced alternatives.**
+
+- *Admit every holder of the secret on a keyless daemon.* Rejected: an update over an edited copy
+  replaces the person's analysis files, and a chat's model holds `developer__shell`.
+- *Refuse these routes on `serve` and point at the terminal.* Rejected: the same person installs
+  skills from the served page, and would be stuck with an update they cannot apply.
+- *A global switch for automatic updates.* Rejected by the design, as extensions have none; the
+  per-skill **Stop automatic updates** is the control.
+
+**Consequences to accept.**
+
+- As for SD-18 to SD-20, the cookie and the Fetch Metadata are not a proof of a person against
+  something that reads the daemon's environment; the owner's ruling of 2026-09-29 applies.
+- Every browser that opens the printed address is the person (SD-9, SD-10): a colleague given the
+  address can apply or restore the host's skills.
+- The agent's `updateSkills` tool needs an approval carrying proof of a person, which a `serve`
+  daemon can never grant, so the roster withholds it there with the other proof-backed skill
+  mutations (SD-8); the person in the page uses Settings.
+
+Implemented in `crates/biorouter-server/src/routes/skills.rs` (`a_person_asked`,
+`refuse_without_a_person`) and `routes/shell.rs` (`package_removal_allowed`, now `pub(crate)`).
+Pinned by `crates/biorouter-server/tests/skill_updates_no_user_key.rs` (the served page's cookie
+with same-origin Fetch Metadata is admitted; the secret alone, the cookie alone, a cross-site
+request, a wrong cookie and a request naming a provider are refused; the reads need only the
+secret), its own binary because the user action digest and the served operator are process-global
+`OnceLock`s. The tokenless arm (`--no-token`) is pinned by
+`routes::skills::tests::a_tokenless_serve_page_is_admitted_and_an_agent_naming_its_provider_is_not`,
+which runs in a process of its own.
+
+---
+
 ## Related documentation
 
 - [Architecture of the serving path](serve-architecture.md) — how the decisions above are built.
 - [Browser access](browser-access.md) — the user-facing guide to `biorouter serve`.
 - [Privacy tiers](../security/privacy-tiers.md) — the classification system SD-1 protects.
 - [Dictation history](../dictation/history.md): the store and the rules SD-20 serves.
+- [Automatic updates for BAAM skills](../extensions/skill-updates.md): the routes SD-21 gates.
 - [Environment variables](../configuration/environment-variables.md) — the settings the daemon
   and the command read.
