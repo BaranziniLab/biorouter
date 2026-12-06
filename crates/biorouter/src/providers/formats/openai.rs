@@ -191,10 +191,11 @@ impl Delta {
 impl StreamingChunk {
     /// A llama-server prefill-progress frame and nothing else.
     ///
-    /// ⚠ Not "`choices` is empty". The pinned b11429 sends every progress
+    /// ⚠ Not "`choices` is empty". b11429 sends every progress
     /// frame as `{"choices":[{"index":0,"finish_reason":null,"delta":
     /// {"role":"assistant","content":null}}],…,"prompt_progress":{…}}` (recorded
-    /// in `llamacpp.rs`'s `b11429_progress_frames_decode_to_nothing`), so the
+    /// in `llamacpp.rs`'s `b11429_progress_frames_decode_to_nothing`; b12977
+    /// builds the frame with the same code), so the
     /// earlier `choices.is_empty()` test never matched a real frame. Those
     /// frames still decoded to nothing — by luck, through the generic path's
     /// "no text, no usage" fall-through — but they also set the reply's id
@@ -2901,7 +2902,7 @@ data: [DONE]
 
     /// LC-8: llama-server's `return_progress` frames are consumed silently;
     /// they used to be a decode error or an empty yield. The first line is the
-    /// shape the pinned b11429 really sends (one choice, an empty delta that
+    /// shape b11429 really sends, and b12977 too (one choice, an empty delta that
     /// names only the role); the next two are the `choices: []` and
     /// no-`choices` spellings other builds use.
     #[tokio::test]

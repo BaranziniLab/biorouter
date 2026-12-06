@@ -3,13 +3,22 @@
 // biorouterd, which is how the Rust sidecar manager locates it).
 //
 // Pinned build: keep LLAMA_BUILD in sync with LLAMA_SERVER_BUILD in
-// crates/biorouter/src/providers/llamacpp_sidecar.rs. b11429 (2026-10-05) is the
-// first pin that carries every fix the two catalog models need: the Qwen3
-// tool-call parser, `reasoning_effort` passed to the chat template, the
-// Gated-DeltaNet normalization fix measured on Qwen3.8-27B, the Gemma 4
-// required-tool grammar fix, the n-gram draft fix at temperature > 0, and the
-// `-hf` file picker skipping `dflash-`/`eagle3-` draft files (b9611 resolved
+// crates/biorouter/src/providers/llamacpp_sidecar.rs (a Rust test reads this
+// file and fails when the two differ). b12977 (2026-12-04, llama.cpp v1.1.1) is
+// the first named release with the decision-model fixes local Clef models need
+// (#32713, #32962). b11429 (2026-10-05), the previous pin, was the first that
+// carried every fix the two catalog models need: the Qwen3 tool-call parser,
+// `reasoning_effort` passed to the chat template, the Gated-DeltaNet
+// normalization fix measured on Qwen3.8-27B, the Gemma 4 required-tool grammar
+// fix, the n-gram draft fix at temperature > 0, and the `-hf` file picker
+// skipping `dflash-`/`eagle3-` draft files (b9611 resolved
 // `ggml-org/Qwen3.8-27B-GGUF:Q4_0` to the dflash draft instead of the model).
+//
+// What each archive holds was listed for b12977 (2026-12-05): the same shipped
+// file set as b11429 under new library versions (ggml 1.2.0, llama 1.1.1), every
+// @rpath / $ORIGIN dependency of llama-server present in the shipped set, and a
+// new `llama-connect` executable (the --connect peer-to-peer tunnel) that
+// wantedFile below leaves out on every platform.
 //
 // Per-platform variants (deliberate choices, see CLAUDE.md):
 //   - macOS arm64:     Metal build (tiny, GPU out of the box on Apple Silicon)
@@ -40,19 +49,19 @@ const AdmZip = require('adm-zip');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
-const LLAMA_BUILD = 'b11429';
+const LLAMA_BUILD = 'b12977';
 // SHA-256 of each release asset this script can fetch, for LLAMA_BUILD only.
 const ASSET_SHA256 = {
   [`llama-${LLAMA_BUILD}-bin-macos-arm64.tar.gz`]:
-    '740288ec6887be94280a5dfa25b5e23a78285cab104519e6c7e218904ee82459',
+    '3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9',
   [`llama-${LLAMA_BUILD}-bin-macos-x64.tar.gz`]:
-    '29ac3ea02be6bd143e824973f2cc5fa74bc4094393a9eaab0ff6814f19dd8522',
+    '3c8fd1a9910907f13bb47481499222bad2ad47d23772347cb1c16663ace83a0f',
   [`llama-${LLAMA_BUILD}-bin-win-vulkan-x64.zip`]:
-    '1bfe78ad9168b79fa02bf67f6af9f5e17a966d824d77238517f7bef12ac73b36',
+    '7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f',
   [`llama-${LLAMA_BUILD}-bin-ubuntu-x64.tar.gz`]:
-    'f6d25dde8f51133143d1453da4fd5f73b145127177612a283bf7995957af3392',
+    '59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b',
   [`llama-${LLAMA_BUILD}-bin-ubuntu-arm64.tar.gz`]:
-    'ed44c0f79c3d02424f62bdc87e106318b0b89f49050e2e80c5f352723d14e00b',
+    '529eec8ca95e3efda5bfe0adc5d9b14ea034dfeb43d6916028f75e74aa071b8d',
 };
 // SHA-256 of LICENSE at the pinned tag (fetched only for the Windows zip).
 const LICENSE_SHA256 = '94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d';

@@ -4,8 +4,9 @@
 > it, for verifying every model in the bundled **Llama Server** (`llamacpp`) provider catalog:
 > availability, correctness, tool calling at the size of a real first turn, streaming, speed,
 > and the security invariants the managed sidecar must keep.
-> **Status:** Current. Rewritten on 2026-10-10 for the two-model catalog and the pinned
-> llama.cpp build b11429, checked against
+> **Status:** Current. Rewritten on 2026-10-10 for the two-model catalog at llama.cpp build
+> b11429, updated on 2026-12-05 for the pin's move to build b12977, and run against b12977 on
+> 2026-12-06 (the integration suite and the survey, both models). Checked against
 > [`crates/biorouter/src/providers/llamacpp.rs`](../../../crates/biorouter/src/providers/llamacpp.rs)
 > and [`crates/biorouter/src/providers/llamacpp_sidecar.rs`](../../../crates/biorouter/src/providers/llamacpp_sidecar.rs),
 > which stay the source of truth. A pass is only meaningful against the build it ran on.
@@ -60,8 +61,8 @@ LLAMACPP_TEST_MODEL=gemma4-31b \
 | Test | What it proves |
 | --- | --- |
 | `chat_completion_roundtrip`, `streaming_completion_works` | The model answers, blocking and streamed. |
-| `tool_calling_emits_tool_request` | A tool request arrives. See the note below the table: the check also passes on a call recovered from text. |
-| `a_bootstrap_sized_prompt_fits_and_still_calls_tools` | A ~28,000-token prompt, the size of Biorouter's real first turn, fits the window and still produces a tool request. |
+| `tool_calling_emits_tool_request` | A structured tool request arrives, parsed by llama-server rather than recovered from text (see the note below the table). |
+| `a_bootstrap_sized_prompt_fits_and_still_calls_tools` | A ~28,000-token prompt, the size of Biorouter's real first turn, fits the window and still produces a structured tool request. |
 | `a_long_prefill_streams_progress_and_still_answers` | A cold prefill sends `prompt_progress` frames, which keep the idle timeout fed. |
 | `concurrent_requests_queue_instead_of_failing` | Two requests at once both succeed; the second waits. |
 | `a_request_queued_behind_a_long_generation_does_not_time_out` | A request waiting for the server's one slot waits inside Biorouter and never times out. |
@@ -71,16 +72,22 @@ LLAMACPP_TEST_MODEL=gemma4-31b \
 | `switching_models_restarts_sidecar` | A model switch restarts the server. |
 
 ⚠ The provider runs every reply through Biorouter's text recovery before a test sees it, so a
-reply that is a whole call written as JSON text (the 2026-10 failure itself) reaches both tool
-tests as a tool request and passes. None of these checks (the two tests, and the survey's rows
-4 and 5 below) looks at the `recovered_from_text` marker or prints logs, so a pass does not by
-itself prove llama-server parsed the call. In a real chat on the model, Biorouter's log tells
-them apart: a recovered call logs `recovered tool calls the model wrote as text`, with the model
-and the leak format.
+reply that is a whole call written as JSON text (the 2026-10 failure itself) reaches the tests
+as a tool request. Since 2026-12-06 the two tool tests above also fail when a tool request
+carries the `recovered_from_text` marker, so their pass means llama-server parsed the call
+itself. The survey's rows 4 and 5 below still accept a recovered call. In a real chat on the
+model, Biorouter's log tells them apart: a recovered call logs `recovered tool calls the model
+wrote as text`, with the model and the leak format.
 
-Measured on 2026-10-10 on an Apple M4 Max: Qwen3.8 27B passed 11 of 11 in 450 s. The binary
-leaves its last server running when it exits, because the sidecar manager lives in a static;
-the next Biorouter process to start a model reaps it.
+Measured on an Apple M4 Max: on 2026-10-10 at build b11429, Qwen3.8 27B passed 11 of 11 in
+450 s. On 2026-12-06 at build b12977, both models passed 11 of 11 starting from an empty model
+store, downloads included, Qwen3.8 27B in 484 s and Gemma 4 31B in 564 s; each first launch
+was `-hf <spec> --hf-file <file>`. A second run that day, from the cached files and with the
+`recovered_from_text` check in the two tool tests, passed 11 of 11 again: Qwen3.8 27B in 372 s
+and Gemma 4 31B in 466 s. That second run is the one that shows llama-server parsing both
+models' tool calls itself. The binary leaves its last server running when it exits,
+because the sidecar manager lives in a static; the next Biorouter process to start a model
+reaps it.
 
 ### The survey (every model, a report)
 
@@ -118,18 +125,25 @@ reused by later runs, by the app and by Ollama's own tooling.
 | 6 | **Streaming** | A streamed count to five | More than one chunk, non-empty text |
 | 7 | **Speed** | A timed generation | Tokens per second from the reported output tokens |
 
-Reference numbers, measured on 2026-10-10 on an M4 Max with nothing else on the GPU (128k
-window, q8_0 KV cache, thinking off): Qwen3.8 27B prefilled ~31,000 tokens in 156 s and wrote
-free text at 18.3 tokens per second; Gemma 4 31B took 238 s and wrote at 16.9. A machine at the
-32 GiB minimum has a fraction of those GPU cores and will be several times slower.
+Reference numbers, measured on 2026-10-10 on an M4 Max with nothing else on the GPU, at build
+b11429 (128k window, q8_0 KV cache, thinking off): Qwen3.8 27B prefilled ~31,000 tokens in 156 s and wrote
+free text at 18.3 tokens per second; Gemma 4 31B took 238 s and wrote at 16.9. The survey on
+2026-12-06 at build b12977, same machine and settings with the CPU busy compiling: Qwen3.8 27B
+answered a 37,303-token prompt in 179 s (about 208 tokens per second) and wrote at 20.4; Gemma 4
+31B answered 39,096 tokens in 261 s (about 150) and wrote at 21.3. The Qwen3.8 file was the
+2026-12-01 upload, which the catalog has pinned since 2026-12-06 (see
+[Qwen3.8's uploads](model-catalog.md#qwen38s-uploads)). A machine at the 32 GiB minimum has a
+fraction of those GPU cores and will be several times slower.
 
 ## Launch flags to expect
 
-The sidecar logs its argv at start (`Starting llama-server (b11429) ...`). Check it against
+The sidecar logs its argv at start (`Starting llama-server (b12977) ...`). Check it against
 this list:
 
 - `-m <file>` when the model is cached (the catalog's Hugging Face file first, then a GGUF in
-  Ollama's store), and `-hf <spec>` only when nothing is cached.
+  Ollama's store), and `-hf <spec>` only when nothing is cached. For a catalog model `-hf` is
+  followed by `--hf-file <file>`, the file the catalog pins (`Qwen3.8-27B-Q4_K_M.gguf` or
+  `gemma-4-31B_q4_0-it.gguf`); without it build b12977 cannot find the Gemma 4 file.
 - `--alias <name> --ctx-size <n> --parallel 1 --jinja --no-ui --no-slots --no-mmproj`.
 - `--ctx-size` 131072 with at least 48 GiB of GPU-addressable memory, else 65536, unless
   `LLAMACPP_CONTEXT_SIZE` pins it. Never 32768: Biorouter's instructions and tools alone take
@@ -178,7 +192,11 @@ Each is enforced in code and covered by a unit test. Do not regress them:
   the way llama.cpp parses them: `_` becomes `-` in a `--` flag, `--flag=value` is split, and a
   argument arity and value-token shape are checked. Missing or flag-shaped required values
   are rejected; `--flash-attn` values get an explicit enum check. Most numeric and range
-  constraints remain for llama-server to validate.
+  constraints remain for llama-server to validate. Flags a newer build adds are refused until
+  someone adds them on purpose; build b12977 added `--connect` and `--connect-code` (a
+  peer-to-peer tunnel through a `llama-connect` program the app does not ship),
+  `--allow-unauthenticated-tools`, `--ui-agent` and two switches that let the server fetch
+  private network addresses, and the tests name each of them.
 - **The bind and the key file come last** in the argv, after the user's arguments, as a second
   layer behind the allowlist.
 - **The child's environment is scrubbed.** Every `LLAMA_*` variable (llama-server reads most

@@ -2,7 +2,7 @@
 
 This folder covers the bundled **Llama Server** (`llamacpp`) provider: the zero-setup
 local-inference path, where the desktop app ships a pinned `llama-server` binary from llama.cpp
-(build b11429) and manages it as a sidecar process. It offers exactly two models, Qwen3.8 27B
+(build b12977) and manages it as a sidecar process. It offers exactly two models, Qwen3.8 27B
 (the default) and Gemma 4 31B. The pages here say what those models are and how the sidecar
 runs them, and how to confirm, after a change, that both still load, answer, call tools and
 stream, and that the sidecar's security invariants still hold.
@@ -22,8 +22,8 @@ apply to them. For the environment variables themselves, see
 
 | Document | What it covers |
 |----------|----------------|
-| [Llama Server model catalog](model-catalog.md) | The two models and their sources, memory needs and suitability ratings, what a name from an earlier catalog does, the order the sidecar looks for a copy on disk, and the context window, request, thinking and speed policy. Current, checked against the code on 2026-10-10. |
-| [Llama Server model catalog QA checklist](model-catalog-qa-checklist.md) | A repeatable checklist, plus the integration suite and survey harness that execute most of it, for verifying each catalog model's availability, tool calling at the size of a real first turn, streaming and speed, the launch flags to expect, and the sidecar's security invariants. Current, rewritten for build b11429 on 2026-10-10. |
+| [Llama Server model catalog](model-catalog.md) | The two models and their sources, memory needs and suitability ratings, what a name from an earlier catalog does, the order the sidecar looks for a copy on disk, and the context window, request, thinking and speed policy. Current, checked against the code on 2026-10-10 and for build b12977 on 2026-12-05; both models run on b12977 on 2026-12-06. |
+| [Llama Server model catalog QA checklist](model-catalog-qa-checklist.md) | A repeatable checklist, plus the integration suite and survey harness that execute most of it, for verifying each catalog model's availability, tool calling at the size of a real first turn, streaming and speed, the launch flags to expect, and the sidecar's security invariants. Current, rewritten for build b11429 on 2026-10-10 and run against build b12977 on 2026-12-06. |
 
 ## Related documentation
 
