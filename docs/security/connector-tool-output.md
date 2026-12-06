@@ -197,6 +197,13 @@ projection's own rewrite is stored, so a result integrated while the chat was
 bound to a provider that declares the property keeps
 `[special token removed]` after the chat moves to a hosted model.
 
+The test `every_provider_that_reads_template_tokens_respells_each_request_it_builds`
+in `providers/template_tokens_tests.rs` finds every provider source file that
+declares the property, naming none, and fails unless each function there that
+builds a request through a message formatter from `providers/formats/` first
+passes its messages through `neutralize_tool_responses` with the provider's
+own policy.
+
 ## What was removed
 
 Until December 2026 this page described a `ConnectorBinding`: per-field

@@ -502,7 +502,8 @@ impl Provider for ExampleEngine {
 }
 
 /// A request path that respells its messages, then formats them.
-const RESPELLED: &str = "let messages = neutralize_tool_responses(messages, SpecialTokenPolicy::for_provider(self));
+const RESPELLED: &str =
+    "let messages = neutralize_tool_responses(messages, SpecialTokenPolicy::for_provider(self));
         let body = example_format_request(&self.model, &messages, tools);";
 
 /// The same request path without the respelling.
@@ -579,7 +580,8 @@ fn the_census_fails_a_respelling_that_leaves_the_stored_messages_in_reach() {
 
 #[test]
 fn the_census_fails_a_respelling_under_a_policy_other_than_the_providers_own() {
-    let preserved = "let messages = neutralize_tool_responses(messages, SpecialTokenPolicy::Preserve);
+    let preserved =
+        "let messages = neutralize_tool_responses(messages, SpecialTokenPolicy::Preserve);
         let body = example_format_request(&self.model, &messages, tools);";
     let gaps = gaps_of(&example_engine("true", RESPELLED, preserved));
     assert_eq!(gaps.len(), 1, "{gaps:#?}");
@@ -699,12 +701,521 @@ fn the_census_skips_test_only_items() {
 }
 
 impl Formatters {
-    fn from_sources<'a>(_sources: impl IntoIterator<Item = &'a str>) -> Self {
-        Self::default()
+    /// The formatters the given format module sources define.
+    fn from_sources<'a>(sources: impl IntoIterator<Item = &'a str>) -> Self {
+        let message_list = regex::Regex::new(MESSAGE_LIST).expect("a static pattern");
+        let structure =
+            regex::Regex::new(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)").expect("a static pattern");
+        let mut formatters = Self::default();
+        for source in sources {
+            let code = production_code(source);
+            for function in functions(&code) {
+                if message_list.is_match(function.params) {
+                    formatters.functions.insert(function.name.to_string());
+                }
+            }
+            for caps in structure.captures_iter(&code) {
+                let name = caps.get(1).expect("the pattern's one group");
+                let Some(offset) = code[name.end()..].find(['{', '(', ';']) else {
+                    continue;
+                };
+                let open = name.end() + offset;
+                let Some(close) = matching(&code, open) else {
+                    continue;
+                };
+                if !message_list.is_match(&code[open..close]) {
+                    continue;
+                }
+                // A struct with named fields is built with braces, a tuple
+                // struct like a call.
+                if code.as_bytes()[open] == b'{' {
+                    formatters.types.insert(name.as_str().to_string());
+                } else {
+                    formatters.functions.insert(name.as_str().to_string());
+                }
+            }
+        }
+        formatters
+    }
+
+    /// A pattern that finds a request built through one of these formatters:
+    /// a call of a formatting function, or a wire type built with braces.
+    fn request_pattern(&self) -> Option<regex::Regex> {
+        let names = |set: &BTreeSet<String>| {
+            set.iter()
+                .map(|name| regex::escape(name))
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        // An optional turbofish between the name and what follows it.
+        const TURBOFISH: &str = r"\s*(?:::\s*<[^>]*>\s*)?";
+        let mut alternatives = Vec::new();
+        if !self.functions.is_empty() {
+            alternatives.push(format!(r"\b(?:{}){TURBOFISH}\(", names(&self.functions)));
+        }
+        if !self.types.is_empty() {
+            alternatives.push(format!(r"\b(?:{}){TURBOFISH}\{{", names(&self.types)));
+        }
+        (!alternatives.is_empty())
+            .then(|| regex::Regex::new(&alternatives.join("|")).expect("escaped names"))
     }
 }
 
-/// Not written yet: every check above that expects a gap fails until it is.
-fn census(_file: &str, _source: &str, _formatters: &Formatters) -> Census {
-    Census::default()
+/// Read one provider source file. See the section's opening comment for the
+/// rule; the census is a reading of text, so it states the form it accepts:
+///
+/// - A file declares the property when it overrides [`DECLARATION`] with any
+///   answer but `false`. An answer that asks another provider (a wrapper) is a
+///   declaration too, but not one of its own: the provider it wraps is held
+///   to the rule in its own file.
+/// - In such a file, every function that builds a request body through a
+///   formatter from `providers/formats/` first binds the respelled messages
+///   with `let NAME = neutralize_tool_responses(...)`, before the first
+///   request it builds. Each parameter of the function that holds a whole
+///   conversation is one of the names bound that way, so the request cannot
+///   be built from the messages as stored, and every respelling passes the
+///   provider's own policy.
+/// - A file that declares the property with an answer of its own builds at
+///   least one request through a formatter, so a provider whose requests the
+///   census cannot see fails rather than passing with nothing checked.
+///
+/// Comments, string and character literals and items under a test-only
+/// `#[cfg]` are not read.
+fn census(file: &str, source: &str, formatters: &Formatters) -> Census {
+    let mut census = Census::default();
+    let code = code_only(source);
+    for (open, close) in [('{', '}'), ('(', ')'), ('[', ']')] {
+        if code.matches(open).count() != code.matches(close).count() {
+            census.gaps.push(format!(
+                "{file}: the census cannot read this file: its `{open}` and `{close}` do not \
+                 balance once comments and literals are set aside"
+            ));
+            return census;
+        }
+    }
+    let code = without_test_items(&code);
+    let functions = functions(&code);
+    let forwarding = format!(".{DECLARATION}(");
+    let mut overrides = false;
+    for function in functions.iter().filter(|f| f.name == DECLARATION) {
+        let answer: String = function.body.split_whitespace().collect();
+        if answer == "false" {
+            continue;
+        }
+        overrides = true;
+        if !answer.contains(&forwarding) {
+            census.declares_itself = true;
+        }
+    }
+    if !overrides {
+        return census;
+    }
+    let Some(builds) = formatters.request_pattern() else {
+        census.gaps.push(format!(
+            "{file}: declares `{DECLARATION}`, and no formatter is known"
+        ));
+        return census;
+    };
+    let binding = regex::Regex::new(&format!(
+        r"\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=;]*)?=\s*(?:[A-Za-z_][A-Za-z0-9_]*\s*::\s*)*{RESPELLING}\s*\("
+    ))
+    .expect("a static pattern");
+    let respelling = regex::Regex::new(&format!(r"\b{RESPELLING}\s*\(")).expect("a static pattern");
+    for function in &functions {
+        let Some(first_build) = builds.find(function.body).map(|found| found.start()) else {
+            continue;
+        };
+        let name = function.name;
+        census.request_builders.push(name.to_string());
+        for call in respelling.find_iter(function.body) {
+            let open = call.end() - 1;
+            let arguments: String = matching(function.body, open)
+                .map_or("", |close| &function.body[open + 1..close])
+                .split_whitespace()
+                .collect();
+            if !arguments.contains(OWN_POLICY) {
+                census.gaps.push(format!(
+                    "{file}: `{name}` respells its messages under a policy other than its \
+                     own; pass `{OWN_POLICY}`"
+                ));
+            }
+        }
+        let bound: Vec<&str> = binding
+            .captures_iter(function.body)
+            .filter(|caps| caps.get(0).is_some_and(|found| found.start() < first_build))
+            .filter_map(|caps| caps.get(1).map(|name| name.as_str()))
+            .collect();
+        if bound.is_empty() {
+            census.gaps.push(format!(
+                "{file}: `{name}` builds a request from messages it has not respelled; \
+                 before the request, write `let messages = {RESPELLING}(messages, {OWN_POLICY});`"
+            ));
+            continue;
+        }
+        for parameter in message_parameters(function.params) {
+            if !bound.contains(&parameter) {
+                census.gaps.push(format!(
+                    "{file}: `{name}` builds a request while its parameter `{parameter}` still \
+                     holds the messages as stored; bind the respelled messages to `{parameter}`"
+                ));
+            }
+        }
+    }
+    if census.declares_itself && census.request_builders.is_empty() {
+        census.gaps.push(format!(
+            "{file}: declares `{DECLARATION}` but builds no request through a message \
+             formatter from providers/formats/, so the census cannot see whether it respells \
+             them; build its requests with one, or teach this census how it builds them"
+        ));
+    }
+    census
+}
+
+/// One function the census read: its name, the text between its parameter
+/// list's parentheses, and the text between its body's braces.
+struct Function<'a> {
+    name: &'a str,
+    params: &'a str,
+    body: &'a str,
+}
+
+/// Every function with a body in `code`, nested ones included.
+fn functions(code: &str) -> Vec<Function<'_>> {
+    let header = regex::Regex::new(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)").expect("a static pattern");
+    let bytes = code.as_bytes();
+    let mut out = Vec::new();
+    for caps in header.captures_iter(code) {
+        let name = caps.get(1).expect("the pattern's one group");
+        let mut at = skip_space(code, name.end());
+        if bytes.get(at) == Some(&b'<') {
+            let Some(close) = generics_end(code, at) else {
+                continue;
+            };
+            at = skip_space(code, close + 1);
+        }
+        if bytes.get(at) != Some(&b'(') {
+            continue;
+        }
+        let Some(close) = matching(code, at) else {
+            continue;
+        };
+        let params = &code[at + 1..close];
+        // The body is the first brace after the signature outside any bracket
+        // (`-> [u8; 4]` holds a `;`); a `;` first means there is none.
+        let Some(open) = first_outside_brackets(code, close + 1, &[b'{', b';']) else {
+            continue;
+        };
+        if bytes[open] != b'{' {
+            continue;
+        }
+        let Some(end) = matching(code, open) else {
+            continue;
+        };
+        out.push(Function {
+            name: name.as_str(),
+            params,
+            body: &code[open + 1..end],
+        });
+    }
+    out
+}
+
+/// The names of the parameters in `params` whose type holds a whole
+/// conversation.
+fn message_parameters(params: &str) -> Vec<&str> {
+    let message_list = regex::Regex::new(MESSAGE_LIST).expect("a static pattern");
+    let bytes = params.as_bytes();
+    let mut pieces = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (at, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' | b'[' | b'<' => depth += 1,
+            // The arrow of `impl Fn() -> T` closes nothing.
+            b'>' if at > 0 && bytes[at - 1] == b'-' => {}
+            b')' | b']' | b'>' => depth -= 1,
+            b',' if depth == 0 => {
+                pieces.push(&params[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    pieces.push(&params[start..]);
+    pieces
+        .into_iter()
+        .filter_map(|parameter| {
+            let (pattern, kind) = parameter.split_once(':')?;
+            let pattern = pattern.trim();
+            let pattern = pattern.strip_prefix("mut ").map_or(pattern, str::trim);
+            let is_name = !pattern.is_empty() && pattern.bytes().all(is_identifier_byte);
+            (is_name && message_list.is_match(kind)).then_some(pattern)
+        })
+        .collect()
+}
+
+/// `source` with every comment, every test-only item and the contents of
+/// every string and character literal blanked to spaces.
+fn production_code(source: &str) -> String {
+    without_test_items(&code_only(source))
+}
+
+fn is_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// `source` with every comment and the contents of every string and character
+/// literal blanked to spaces, byte for byte the same length, so a search or a
+/// bracket count over it sees code alone and its offsets are the source's.
+/// Lines are kept.
+fn code_only(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let mut out = bytes.to_vec();
+    let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
+        for byte in &mut out[from..to.min(bytes.len())] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1).copied();
+        match bytes[at] {
+            b'/' if next == Some(b'/') => {
+                let end = source[at..].find('\n').map_or(bytes.len(), |k| at + k);
+                blank(&mut out, at, end);
+                at = end;
+            }
+            b'/' if next == Some(b'*') => {
+                let (mut depth, mut end) = (0usize, at);
+                while end < bytes.len() {
+                    if bytes[end..].starts_with(b"/*") {
+                        depth += 1;
+                        end += 2;
+                    } else if bytes[end..].starts_with(b"*/") {
+                        depth -= 1;
+                        end += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        end += 1;
+                    }
+                }
+                blank(&mut out, at, end);
+                at = end;
+            }
+            b'r' if raw_string_at(bytes, at).is_some() => {
+                let (content, hashes) = raw_string_at(bytes, at).expect("just matched");
+                let mut closing = vec![b'"'];
+                closing.extend(std::iter::repeat_n(b'#', hashes));
+                let end = bytes[content..]
+                    .windows(closing.len())
+                    .position(|window| window == closing.as_slice())
+                    .map_or(bytes.len(), |k| content + k);
+                blank(&mut out, content, end);
+                at = end + closing.len();
+            }
+            b'"' => {
+                let mut end = at + 1;
+                while end < bytes.len() && bytes[end] != b'"' {
+                    end += if bytes[end] == b'\\' { 2 } else { 1 };
+                }
+                blank(&mut out, at + 1, end);
+                at = end + 1;
+            }
+            b'\'' => match char_literal_end(source, at) {
+                Some(end) => {
+                    blank(&mut out, at + 1, end);
+                    at = end + 1;
+                }
+                // A lifetime or a label.
+                None => at += 1,
+            },
+            _ => at += 1,
+        }
+    }
+    String::from_utf8(out).expect("whole characters were blanked to ASCII spaces")
+}
+
+/// Where the contents of a raw string starting at `at` begin, and how many
+/// `#` close it, when `at` starts one (`r"`, `r#"`, `br"`, `cr"`) rather than
+/// an identifier that ends in `r`.
+fn raw_string_at(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    let starts_a_token = match at.checked_sub(1).map(|before| bytes[before]) {
+        None => true,
+        Some(b'b' | b'c') => at < 2 || !is_identifier_byte(bytes[at - 2]),
+        Some(before) => !is_identifier_byte(before),
+    };
+    if !starts_a_token {
+        return None;
+    }
+    let hashes = bytes[at + 1..]
+        .iter()
+        .take_while(|&&byte| byte == b'#')
+        .count();
+    (bytes.get(at + 1 + hashes) == Some(&b'"')).then_some((at + 2 + hashes, hashes))
+}
+
+/// The closing quote of a character literal opening at `at`, or `None` when
+/// the quote opens a lifetime or a label.
+fn char_literal_end(source: &str, at: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    if bytes.get(at + 1) == Some(&b'\\') {
+        // `'\n'`, `'\''`, `'\u{1F600}'`: the escaped character, then the quote.
+        return bytes
+            .get(at + 3..)?
+            .iter()
+            .take(10)
+            .position(|&byte| byte == b'\'')
+            .map(|k| at + 3 + k);
+    }
+    let character = source.get(at + 1..)?.chars().next()?;
+    let end = at + 1 + character.len_utf8();
+    (bytes.get(end) == Some(&b'\'')).then_some(end)
+}
+
+/// `code` with every item under a test-only `#[cfg(...)]` (`test`, or `all`
+/// with `test` among its terms) blanked to spaces. `not(test)` is production.
+fn without_test_items(code: &str) -> String {
+    let attribute = regex::Regex::new(r"#\s*\[\s*cfg\s*\(").expect("a static pattern");
+    let mut out = code.as_bytes().to_vec();
+    let mut from = 0;
+    while let Some(found) = attribute.find_at(code, from) {
+        let open = found.end() - 1;
+        let Some(close) = matching(code, open) else {
+            break;
+        };
+        let Some(attribute_end) = code[close..].find(']').map(|k| close + k + 1) else {
+            break;
+        };
+        from = attribute_end;
+        let predicate: String = code[open + 1..close].split_whitespace().collect();
+        if !is_test_only(&predicate) {
+            continue;
+        }
+        let end = item_end(code, attribute_end);
+        for byte in &mut out[found.start()..end] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+        from = end;
+    }
+    String::from_utf8(out).expect("whole characters were blanked to ASCII spaces")
+}
+
+/// Whether a `cfg` predicate, its blanks removed, holds only in a test build.
+fn is_test_only(predicate: &str) -> bool {
+    if predicate == "test" {
+        return true;
+    }
+    let Some(terms) = predicate
+        .strip_prefix("all(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (at, byte) in terms.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b',' if depth == 0 => {
+                if &terms[start..at] == "test" {
+                    return true;
+                }
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    &terms[start..] == "test"
+}
+
+/// Where the item that follows an attribute ending at `from` ends: past its
+/// other attributes, at its closing brace, or at its `;`.
+fn item_end(code: &str, from: usize) -> usize {
+    let bytes = code.as_bytes();
+    let mut at = skip_space(code, from);
+    while bytes.get(at) == Some(&b'#') {
+        let Some(open) = code[at..].find('[').map(|k| at + k) else {
+            return code.len();
+        };
+        let Some(close) = matching(code, open) else {
+            return code.len();
+        };
+        at = skip_space(code, close + 1);
+    }
+    match first_outside_brackets(code, at, &[b'{', b';']) {
+        Some(open) if bytes[open] == b'{' => matching(code, open).map_or(code.len(), |k| k + 1),
+        Some(semicolon) => semicolon + 1,
+        None => code.len(),
+    }
+}
+
+/// The first of `targets` at or after `from` that is outside any `(` or `[`.
+fn first_outside_brackets(code: &str, from: usize, targets: &[u8]) -> Option<usize> {
+    let mut depth = 0i32;
+    for (offset, &byte) in code.as_bytes()[from..].iter().enumerate() {
+        match byte {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            _ if depth == 0 && targets.contains(&byte) => return Some(from + offset),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The index of the bracket that closes the one at `open`.
+fn matching(code: &str, open: usize) -> Option<usize> {
+    let bytes = code.as_bytes();
+    let (opener, closer) = match bytes.get(open)? {
+        b'{' => (b'{', b'}'),
+        b'(' => (b'(', b')'),
+        b'[' => (b'[', b']'),
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    for (offset, &byte) in bytes[open..].iter().enumerate() {
+        if byte == opener {
+            depth += 1;
+        } else if byte == closer {
+            depth -= 1;
+            if depth == 0 {
+                return Some(open + offset);
+            }
+        }
+    }
+    None
+}
+
+/// The `>` that closes generic parameters opening at `open`; a `->` inside
+/// them (`F: Fn() -> T`) closes nothing.
+fn generics_end(code: &str, open: usize) -> Option<usize> {
+    let bytes = code.as_bytes();
+    let mut depth = 0usize;
+    for (at, &byte) in bytes.iter().enumerate().skip(open) {
+        match byte {
+            b'<' => depth += 1,
+            b'>' if bytes[at - 1] == b'-' => {}
+            b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn skip_space(code: &str, from: usize) -> usize {
+    from + code[from..]
+        .bytes()
+        .take_while(u8::is_ascii_whitespace)
+        .count()
 }
