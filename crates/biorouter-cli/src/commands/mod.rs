@@ -14,6 +14,7 @@ pub mod exe_path;
 pub mod extension;
 pub mod info;
 pub mod knowledge;
+pub mod model_checks;
 pub mod models;
 pub mod needs_terminal;
 pub mod project;

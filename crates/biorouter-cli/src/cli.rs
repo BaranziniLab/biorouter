@@ -1267,6 +1267,42 @@ enum ModelsCommand {
         #[command(subcommand)]
         command: DecisionModelCommand,
     },
+
+    /// Every model Biorouter can use, whether it is set up, and its last check
+    #[command(
+        about = "Show every chat, decision and speech model: set up or not, where its key goes, \
+                 and its last check"
+    )]
+    Status {
+        #[arg(
+            long = "format",
+            value_name = "FORMAT",
+            default_value = "text",
+            value_parser = clap::builder::PossibleValuesParser::new(["text", "json"])
+        )]
+        format: String,
+    },
+
+    /// Check that models answer, with a short request to each
+    #[command(
+        about = "Check that models answer: a short request to each, step by step",
+        long_about = "Sends a short request to each model named (an id from `biorouter models \
+                      status`, or a provider name such as openai), or to every model that is set \
+                      up when none is named, and prints each step as it lands. A check sends the \
+                      saved key to the provider, so the address each key goes to is printed \
+                      first, and a target whose address is not the provider's default, or that \
+                      sends another provider's key, is asked about (y/N) unless --yes. Exits 1 \
+                      when any check failed."
+    )]
+    Check {
+        /// Target ids from `biorouter models status`, or provider names. None: every set-up model.
+        #[arg(value_name = "TARGET")]
+        targets: Vec<String>,
+
+        /// Send without asking, even to an address that is not the provider's default.
+        #[arg(long = "yes", short = 'y')]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -4093,6 +4129,12 @@ async fn handle_models_subcommand(command: ModelsCommand) -> Result<()> {
                 crate::commands::decision_pull::handle_models_decision_pull(model).await
             }
         },
+        ModelsCommand::Status { format } => {
+            crate::commands::model_checks::handle_models_status(&format).await
+        }
+        ModelsCommand::Check { targets, yes } => {
+            crate::commands::model_checks::handle_models_check(targets, yes).await
+        }
     }
 }
 
@@ -4936,6 +4978,44 @@ mod cli_tests {
             "gpt-5.5",
         ])
         .is_ok());
+    }
+
+    #[test]
+    fn models_status_and_check_parse() {
+        let check = |argv: &[&str]| -> Option<(Vec<String>, bool)> {
+            match Cli::try_parse_from(argv).ok()?.command {
+                Some(Command::Models {
+                    command: ModelsCommand::Check { targets, yes },
+                }) => Some((targets, yes)),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            check(&["biorouter", "models", "check"]),
+            Some((Vec::new(), false))
+        );
+        assert_eq!(
+            check(&[
+                "biorouter",
+                "models",
+                "check",
+                "--yes",
+                "chat/openai",
+                "speech/base.en"
+            ]),
+            Some((
+                vec!["chat/openai".to_string(), "speech/base.en".to_string()],
+                true
+            ))
+        );
+        assert!(matches!(
+            Cli::try_parse_from(["biorouter", "models", "status", "--format", "json"])
+                .unwrap()
+                .command,
+            Some(Command::Models {
+                command: ModelsCommand::Status { .. }
+            })
+        ));
     }
 
     #[test]
