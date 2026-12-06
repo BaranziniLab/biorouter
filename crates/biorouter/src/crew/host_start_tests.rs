@@ -344,7 +344,6 @@ async fn only_this_computers_own_unused_host_setup_can_start() {
 /// (NUL-separated) and then behaves as `mode` says.
 #[cfg(unix)]
 fn write_fake_ssh(root: &Path, mode: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let behaviour = match mode {
@@ -387,8 +386,7 @@ for arg; do printf '%s\0' "$arg" >> '{log}'; done
         log = root.join("args.log").display(),
         preflight = root.join("preflight.log").display(),
     );
-    fs::write(bin.join("ssh"), script).unwrap();
-    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_sandbox::write_executable(bin.join("ssh"), script, 0o700);
 }
 
 #[cfg(unix)]

@@ -357,6 +357,62 @@ fn relocate(vars: Vec<(&'static str, Option<String>)>) -> env_lock::EnvGuard<'st
     env_lock::lock_env(vars)
 }
 
+/// Write `contents` to `path` with permission bits `mode`, from a child process, for a
+/// test that then runs the file.
+///
+/// Linux refuses to `exec` a file that any process holds open for writing (ETXTBSY,
+/// "Text file busy", os error 26). Written by this process with `std::fs::write`, the
+/// file is open here while the write runs, and a test on another thread that spawns a
+/// process in that moment gives its child a copy of the descriptor: close-on-exec acts
+/// only at the child's own exec, so until then the child holds the file open for
+/// writing, and running the file in that window fails the spawn. It showed at random
+/// on Linux CI; measured on Linux 6.12, 690 to 732 of 12,000 runs failed when the test
+/// process wrote the file, and none of 12,000 when a child did. Written by a child
+/// `sh`, the descriptor never exists in this process, so no fork here can carry it,
+/// and once that child has exited nothing holds the file open for writing. `#[serial]`
+/// does not help: it orders only the tests that carry it, and every other test in the
+/// binary still spawns processes at the same time. macOS lets a file open for writing
+/// be run, so the race never shows there. `biorouter-mcp`'s `computer_use` fakes and
+/// the fake coding-agent CLIs in `biorouter`'s providers are written the same way.
+#[cfg(all(test, unix))]
+#[allow(dead_code)] // `#[path]`-included by integration binaries that run no fake executable
+pub(crate) fn write_executable(path: &std::path::Path, contents: &[u8], mode: u32) {
+    use std::io::Write;
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod "$2" "$1""#, "sh"])
+        .arg(path)
+        .arg(format!("{mode:o}"))
+        // The system's own `cat` and `chmod`, whatever `PATH` a sibling test has set.
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| {
+            panic!(
+                "could not start /bin/sh to write {}: {error}",
+                path.display()
+            )
+        });
+    let written = writer
+        .stdin
+        .take()
+        .expect("sh's standard input is piped")
+        .write_all(contents);
+    // The pipe is closed by now, so `cat` sees the end of the contents.
+    let output = writer.wait_with_output().unwrap_or_else(|error| {
+        panic!("could not wait for sh writing {}: {error}", path.display())
+    });
+    assert!(
+        written.is_ok() && output.status.success(),
+        "sh could not write the executable {} with mode {mode:o} ({}; sending the contents: \
+         {written:?}): {}",
+        path.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use biorouter::config::Config;
@@ -466,6 +522,47 @@ mod tests {
              second connection fails with (code: 14). (This call resolved {} only \
              because the ctor's sandbox happened to be the ambient root when it ran.)",
             pinned.display()
+        );
+    }
+
+    /// `write_executable` writes exactly the bytes it is given, at a path with a space in
+    /// it, with the mode asked for, and the file it leaves runs.
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_leaves_the_exact_bytes_and_mode_and_the_file_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().expect("scratch directory");
+        let path = scratch.path().join("a fake tool");
+        let script: &[u8] = b"#!/bin/sh\nprintf 'ran %s' \"$1\"\n";
+        super::write_executable(&path, script, 0o750);
+        assert_eq!(std::fs::read(&path).expect("the file reads back"), script);
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("the file's metadata")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o750
+        );
+        let output = std::process::Command::new(&path)
+            .arg("ok")
+            .output()
+            .expect("the written file runs");
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"ran ok");
+    }
+
+    /// A write that cannot happen fails the test that asked for it, naming the path,
+    /// rather than leaving a missing file for a later spawn to trip over.
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "sh could not write the executable")]
+    fn write_executable_panics_when_the_file_cannot_be_written() {
+        let scratch = tempfile::tempdir().expect("scratch directory");
+        super::write_executable(
+            &scratch.path().join("no such folder").join("tool"),
+            b"#!/bin/sh\n",
+            0o700,
         );
     }
 }

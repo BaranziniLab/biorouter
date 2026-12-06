@@ -1233,15 +1233,13 @@ pub(crate) mod tests_without_esbuild {
     /// standing in for esbuild. Unix only: it is `/bin/sh`.
     #[cfg(unix)]
     pub(crate) fn write_stub(dir: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("esbuild-stub");
-        std::fs::write(
+        crate::test_sandbox::write_executable(
             &path,
             "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --outfile=*) out=\"${a#--outfile=}\";; esac; done\n\
              printf '(()=>{})();\\n' > \"$out\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
         path
     }
 }
@@ -2925,11 +2923,13 @@ mod tests {
         // esbuild ran and failed: the refresh it was given is put back.
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             let stubs = TempDir::new().unwrap();
             let failing = stubs.path().join("esbuild-fails");
-            std::fs::write(&failing, "#!/bin/sh\necho 'x [ERROR] nope' >&2\nexit 1\n").unwrap();
-            std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_sandbox::write_executable(
+                &failing,
+                "#!/bin/sh\necho 'x [ERROR] nope' >&2\nexit 1\n",
+                0o755,
+            );
             let dir = project(Some(older), main);
             let report =
                 tests_without_esbuild::run_with_stub(&failing, || build_app(dir.path()).unwrap());
@@ -3936,19 +3936,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_timed_out_esbuild_reaps_its_whole_process_group() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = TempDir::new().unwrap();
         let shim = dir.path().join("esbuild-shim");
         let descendant_pid = dir.path().join("descendant.pid");
-        std::fs::write(
+        crate::test_sandbox::write_executable(
             &shim,
             "#!/bin/sh\npidfile=\"$1\"\nsleep 30 &\necho \"$!\" > \"$pidfile\"\nwait\n",
-        )
-        .unwrap();
-        let mut permissions = std::fs::metadata(&shim).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&shim, permissions).unwrap();
+            0o755,
+        );
 
         let entry = dir.path().join("main.ts");
         let out = dir.path().join("app.js");
@@ -4825,7 +4820,6 @@ document.getElementById("edit")!.addEventListener("click", () => {
     #[cfg(unix)]
     mod esbuild_child_env {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         /// Child half. `#[ignore]` keeps it out of a normal run.
         #[test]
@@ -4869,13 +4863,11 @@ document.getElementById("edit")!.addEventListener("click", () => {
             let shim = shim_dir.path().join("esbuild");
             // Absolute `printenv`, and `PATH`/`HOME` pinned below — see
             // [`crate::agent_drafter::printenv_bin`].
-            std::fs::write(
+            crate::test_sandbox::write_executable(
                 &shim,
                 format!("#!/bin/sh\nexec {}\n", crate::agent_drafter::printenv_bin()),
-            )
-            .expect("write esbuild shim");
-            std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod esbuild shim");
+                0o755,
+            );
 
             let m = module_path!();
             let without_crate = m.split_once("::").map(|(_, rest)| rest).unwrap_or(m);

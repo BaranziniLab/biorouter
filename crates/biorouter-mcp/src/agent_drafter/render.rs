@@ -5224,13 +5224,12 @@ if (late.listeners.click) throw new Error("bound twice");
         assert!(!lib.contains("TMPDIR"));
     }
 
-    /// Write `name` into `dir`, executable.
+    /// Write `name` into `dir`, executable, from a child process
+    /// ([`crate::test_sandbox::write_executable`]), since the launcher runs it.
     #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_sandbox::write_executable(&path, body, 0o755);
         path
     }
 
@@ -6463,12 +6462,10 @@ console.log(JSON.stringify([
             let stub_dir = dir.path().join("stub");
             std::fs::create_dir_all(&stub_dir).unwrap();
             let stub = stub_dir.join("biorouterd");
-            std::fs::write(&stub, "#!/bin/sh\nexit 0\n").unwrap();
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            crate::test_sandbox::write_executable(&stub, "#!/bin/sh\nexit 0\n", 0o755);
+            #[cfg(not(unix))]
+            std::fs::write(&stub, "#!/bin/sh\nexit 0\n").unwrap();
             // The program goes to Bash as a file, like the syntax check above. Passed with
             // `-c`, the whole launcher crosses the Windows command line, and Git Bash's
             // argument parsing re-reads the quotes and glob characters in it: the launch-page
@@ -6511,7 +6508,6 @@ console.log(JSON.stringify([
     #[test]
     fn serve_mjs_serves_only_the_app_and_only_to_its_own_host() {
         use std::io::{BufRead, BufReader, Read, Write};
-        use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
         let dir = tempfile::tempdir().unwrap();
@@ -6587,16 +6583,15 @@ http.createServer((req, res) => {{
         // Hermit's `node` is a shell shim. Darwin cannot use a script as a
         // shebang interpreter, but an explicit shell exec can run that shim.
         let quote = |path: &Path| path.to_string_lossy().replace('\'', "'\\''");
-        std::fs::write(
+        crate::test_sandbox::write_executable(
             &daemon,
             format!(
                 "#!/bin/sh\nexec '{}' '{}' \"$@\"\n",
                 quote(&node),
                 quote(&daemon_script)
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&daemon, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
 
         let mut serve = Command::new(&node)
             .arg(folder.join("serve.mjs"))

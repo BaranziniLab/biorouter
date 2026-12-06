@@ -147,7 +147,6 @@ async fn get_windows_path_async(shell: &str) -> Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
     struct ProcessCleanup(Option<libc::pid_t>);
@@ -170,12 +169,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shell = dir.path().join("fake-shell");
         let marker = dir.path().join("pid");
-        std::fs::write(
+        crate::test_sandbox::write_executable(
             &shell,
             "#!/bin/sh\nprintf '%s\\n' \"$$\" > \"${0%/*}/pid\"\nexec /bin/sleep 30\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+            0o700,
+        );
         let task = tokio::spawn(async move { get_unix_path_async(shell.to_str().unwrap()).await });
 
         let pid = tokio::time::timeout(Duration::from_secs(5), async {

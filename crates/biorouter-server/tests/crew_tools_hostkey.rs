@@ -214,7 +214,6 @@ fn fake_tool_or_fixture() {
     }
     let root = fixture_root();
     let prepared = (|| -> std::io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         for directory in ["bin", "profile/home/.ssh"] {
             fs::create_dir_all(root.join(directory))?;
         }
@@ -225,13 +224,15 @@ fn fake_tool_or_fixture() {
         }
         for tool in ["ssh", "ssh-keyscan"] {
             let script = root.join("bin").join(tool);
-            fs::write(
+            // Written by a child process, though no other thread exists yet, so that a later
+            // move of this write cannot bring back the ETXTBSY race (`write_executable`).
+            test_sandbox::write_executable(
                 &script,
                 format!(
                     "#!/bin/sh\n{FAKE_ROOT}='{root_text}' {FAKE_TOOL}='{tool}' exec '{executable_text}' \"$@\"\n"
                 ),
+                0o700,
             )?;
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
         }
         Ok(())
     })();

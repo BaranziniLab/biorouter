@@ -371,7 +371,6 @@ fn fake_ssh_or_fixture() {
     }
     let root = fixture_root();
     let prepared = (|| -> std::io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         for directory in ["bin", "profile", "scenarios"] {
             fs::create_dir_all(root.join(directory))?;
         }
@@ -381,11 +380,13 @@ fn fake_ssh_or_fixture() {
             return Err(std::io::Error::other("a fixture path contains a quote"));
         }
         let ssh = root.join("bin").join("ssh");
-        fs::write(
+        // Written by a child process, though no other thread exists yet, so that a later
+        // move of this write cannot bring back the ETXTBSY race (`write_executable`).
+        test_sandbox::write_executable(
             &ssh,
             format!("#!/bin/sh\n{FAKE_SSH_ROOT}='{root_text}' exec '{executable_text}' \"$@\"\n"),
-        )?;
-        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700))
+            0o700,
+        )
     })();
     if let Err(error) = prepared {
         eprintln!(
