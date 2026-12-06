@@ -1982,6 +1982,9 @@ impl CliSession {
         interactive: bool,
         cancel_token: CancellationToken,
     ) -> Result<()> {
+        // Dropped after the stream, so the session's own skill updates wait for
+        // exactly as long as the turn runs, cancelled or failed ones included.
+        let _turn = crate::commands::skill::SessionTurn::start(&self.agent);
         self.last_abort = None;
         self.turn_started = Some(Instant::now());
         self.turn_cancelled = false;
@@ -4243,6 +4246,89 @@ mod tests {
             "a finished turn leaves no cancel note: {stored:#?}"
         );
         assert!(!session.messages.messages().iter().any(is_cancel_note));
+    }
+
+    /// The skill updates this session makes in the background wait for its turn
+    /// (`commands::skill::session_turns`), so the turn must be seen while the
+    /// model works and be over once it ends, however it ends: cancelled, whole,
+    /// failed, or answered by a command without the model.
+    #[tokio::test]
+    async fn a_turn_is_seen_by_the_skill_updates_until_it_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = std::sync::Arc::new(biorouter::session::SessionManager::new(
+            tmp.path().to_path_buf(),
+        ));
+        let mut session = test_cli_session(manager.clone(), "text").await;
+        let turns = crate::commands::skill::session_turns(session.agent.clone());
+        assert!(!turns.running(), "a new session is in no turn");
+
+        // Cancelled while the model works.
+        let asked = Arc::new(tokio::sync::Notify::new());
+        session
+            .agent
+            .update_provider(
+                Arc::new(UnansweringModel {
+                    asked: asked.clone(),
+                }),
+                &session.session_id,
+            )
+            .await
+            .unwrap();
+        session.push_message(Message::user().with_text("Write one sentence about foxes."));
+        let cancel = CancellationToken::new();
+        let watcher = {
+            let (cancel, turns) = (cancel.clone(), turns.clone());
+            tokio::spawn(async move {
+                asked.notified().await;
+                let seen = turns.running();
+                cancel.cancel();
+                seen
+            })
+        };
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            session.process_agent_response(false, cancel),
+        )
+        .await
+        .expect("the cancelled turn ends")
+        .unwrap();
+        assert!(watcher.await.unwrap(), "the model worked and no turn ran");
+        assert!(!turns.running(), "a cancelled turn still runs");
+
+        // A command that answers without the model.
+        session.push_message(Message::user().with_text("/effort deep"));
+        session
+            .process_agent_response(false, CancellationToken::default())
+            .await
+            .unwrap();
+        assert!(!turns.running(), "a command's turn still runs");
+
+        // A whole turn.
+        session
+            .agent
+            .update_provider(Arc::new(AnsweringModel), &session.session_id)
+            .await
+            .unwrap();
+        session.push_message(Message::user().with_text("And one about bears."));
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            session.process_agent_response(false, CancellationToken::default()),
+        )
+        .await
+        .expect("the turn ends")
+        .unwrap();
+        assert!(!turns.running(), "a whole turn still runs");
+
+        // One that fails: this session's row is gone.
+        manager.delete_session(&session.session_id).await.unwrap();
+        session.push_message(Message::user().with_text("And one about owls."));
+        let _ = tokio::time::timeout(
+            Duration::from_secs(60),
+            session.process_agent_response(false, CancellationToken::default()),
+        )
+        .await
+        .expect("the failed turn ends");
+        assert!(!turns.running(), "a failed turn still runs");
     }
 
     /// W1-24: a backend slash command (`/effort deep`) yields the person's own prompt

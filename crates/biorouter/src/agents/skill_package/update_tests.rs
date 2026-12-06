@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -180,7 +181,22 @@ impl World {
             env: self.env.clone(),
             fetcher: &self.fetcher,
             sessions: None,
+            turns: None,
         }
+    }
+
+    /// [`Self::engine`] as the schedule runs it: between `turns`.
+    async fn run_between(&self, turns: &Turns) -> RunReport {
+        Engine {
+            turns: Some(turns.clone()),
+            ..self.engine()
+        }
+        .run(
+            &self.load(MarketplaceCatalogSource::Live),
+            RunMode::SCHEDULED,
+        )
+        .await
+        .unwrap()
     }
 
     /// [`Self::engine`] with the session store the switch pins choices into.
@@ -189,6 +205,7 @@ impl World {
             env: self.env.clone(),
             fetcher: &self.fetcher,
             sessions: Some(sessions),
+            turns: None,
         }
     }
 
@@ -246,6 +263,19 @@ fn item<'a>(report: &'a RunReport, id: &str) -> &'a SkillUpdateItem {
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
+}
+
+/// A turn a test starts and ends, and what a run asks about it.
+fn turn() -> (Arc<AtomicBool>, Turns) {
+    let running = Arc::new(AtomicBool::new(false));
+    let seen = running.clone();
+    (running, Turns::new(move || seen.load(Ordering::SeqCst)))
+}
+
+/// A turn that starts once a run has looked `looks` times, and never ends.
+fn turn_after(looks: usize) -> Turns {
+    let asked = AtomicUsize::new(0);
+    Turns::new(move || asked.fetch_add(1, Ordering::SeqCst) >= looks)
 }
 
 fn tree(path: &Path) -> BTreeMap<String, String> {
@@ -566,6 +596,7 @@ async fn a_shipped_name_is_never_touched_or_installed_over() {
         env: env.clone(),
         fetcher: &world.fetcher,
         sessions: None,
+        turns: None,
     };
     let report = engine
         .run(&world.load(MarketplaceCatalogSource::Live), RunMode::PERSON)
@@ -723,6 +754,7 @@ async fn a_lease_someone_else_holds_defers_the_update_and_a_removal_wins() {
         backup: Some(BackupReason::Update),
         contention: Contention::Skip,
         registry_hint: Some("demo".into()),
+        turns: None,
     };
     let error = install::install_in(
         &world.env.seeded_root,
@@ -768,6 +800,7 @@ async fn a_folder_that_changed_since_the_survey_is_not_overwritten() {
         backup: Some(BackupReason::Update),
         contention: Contention::Skip,
         registry_hint: Some("demo".into()),
+        turns: None,
     };
     let error = install::install_in(
         &world.env.seeded_root,
@@ -1587,6 +1620,231 @@ async fn a_component_waits_while_another_skill_holds_its_replacements_name() {
     assert_eq!(item(&report, "beta").state, UpdateState::Switched);
 }
 
+/// Install `kit` 0.9.0 whole, with these components, and edit it, so no run
+/// brings it to the release `publish_superseded_pack` lists.
+fn install_older_kit(world: &World, components: &[(&str, &str)]) {
+    let kit = bundle("kit", "0.9.0", components);
+    let mut kit_row = row("kit", "0.9.0", &kit, SkillReleaseKind::Bundle);
+    kit_row.components = components.iter().map(|(n, _)| n.to_string()).collect();
+    world.install("kit", &kit, &kit_row);
+    std::fs::write(world.folder("kit").join("mine.md"), "mine\n").unwrap();
+}
+
+/// `id` is the working copy it was: its files, no backup, no stub, and a
+/// sentence that says why it did not move.
+fn still_working(
+    world: &World,
+    report: &RunReport,
+    id: &str,
+    before: &BTreeMap<String, String>,
+    why: &str,
+) {
+    let kept = item(report, id);
+    assert_eq!(kept.state, UpdateState::Superseded, "{id}");
+    assert!(!kept.state.needs_person(), "{id}");
+    assert_eq!(kept.reason.as_deref(), Some(why), "{id}");
+    assert_eq!(&tree(&world.folder(id)), before, "{id}");
+    assert!(!folder_is_a_stub(&world.folder(id)), "{id} leads nowhere");
+    assert!(
+        backup::list(&world.env.backup_root(), id).is_empty(),
+        "{id}"
+    );
+}
+
+/// A replacement bundle installed whole is a home for a component only if it
+/// has it: an older copy without the part leaves the component working, and
+/// nothing is installed beside the bundle. The part it does have (beta's) is
+/// switched to inside it, and once the bundle has the other, so is that.
+#[tokio::test]
+async fn a_whole_bundle_without_the_part_is_not_the_replacement() {
+    let world = World::new();
+    publish_superseded_pack(&world);
+    install_older_kit(&world, &[("beta-two", "b-old"), ("gamma-two", "g-old")]);
+    let alpha_before = tree(&world.folder("alpha"));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    still_working(
+        &world,
+        &report,
+        "alpha",
+        &alpha_before,
+        "Moved in BAAM to kit/alpha-two, which kit does not have here yet. This copy keeps \
+         working.",
+    );
+    assert!(!world.folder("alpha-two").exists());
+    // beta's home is in the installed bundle.
+    assert_eq!(item(&report, "beta").state, UpdateState::Switched);
+    assert_eq!(
+        install::stub_set(&world.folder("beta")),
+        [("beta".to_owned(), Some("kit/beta-two".to_owned()), false)]
+            .into_iter()
+            .collect()
+    );
+    assert!(
+        !world.folder("beta-two").exists(),
+        "a second copy of the part was installed"
+    );
+
+    // The person takes kit's update: the next run switches alpha.
+    world
+        .engine()
+        .apply_waiting(
+            &world.load(MarketplaceCatalogSource::Live),
+            &strings(&["kit"]),
+        )
+        .await
+        .unwrap();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "alpha").state, UpdateState::Switched);
+    assert!(folder_is_a_stub(&world.folder("alpha")));
+}
+
+/// Nor is a whole bundle whose part is a redirect stub itself.
+#[tokio::test]
+async fn a_whole_bundle_whose_part_is_a_stub_is_not_the_replacement() {
+    let world = World::new();
+    publish_superseded_pack(&world);
+    install_older_kit(&world, &[("alpha-two", "a-old"), ("beta-two", "b-old")]);
+    std::fs::write(
+        world.folder("kit").join("alpha-two/SKILL.md"),
+        stub_skill("alpha-two", "elsewhere"),
+    )
+    .unwrap();
+    let alpha_before = tree(&world.folder("alpha"));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    still_working(
+        &world,
+        &report,
+        "alpha",
+        &alpha_before,
+        "Moved in BAAM to kit/alpha-two, which kit does not have here yet. This copy keeps \
+         working.",
+    );
+    assert_eq!(item(&report, "beta").state, UpdateState::Switched);
+}
+
+/// Nor is the part installed as a skill of its own, once that is a stub.
+#[tokio::test]
+async fn a_part_that_is_a_stub_itself_is_not_the_replacement() {
+    let world = World::new();
+    publish_superseded_pack(&world);
+    let kit = bundle(
+        "kit",
+        "1.0.0",
+        &[("alpha-two", "a-new"), ("beta-two", "b-new")],
+    );
+    let kit_row = world.rows.lock().unwrap()["kit"].clone();
+    let mut installed = row("kit", "1.0.0", &kit, SkillReleaseKind::Bundle);
+    installed.components = kit_row.components.clone();
+    install_components(&world, &kit, &installed, &["alpha-two"]);
+    std::fs::write(
+        world.folder("alpha-two").join("SKILL.md"),
+        stub_skill("alpha-two", "elsewhere"),
+    )
+    .unwrap();
+    let alpha_before = tree(&world.folder("alpha"));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    still_working(
+        &world,
+        &report,
+        "alpha",
+        &alpha_before,
+        "Moved in BAAM to kit/alpha-two, which was itself replaced. This copy keeps working.",
+    );
+    assert_eq!(item(&report, "beta").state, UpdateState::Switched);
+}
+
+/// A whole skill's replacement is held to the same: installed, and neither a
+/// stub itself nor without the part its stub names.
+#[tokio::test]
+async fn a_replacement_that_would_not_work_is_not_switched_to() {
+    // The installed replacement is a stub itself.
+    let world = World::new();
+    let old = single("old-skill", "1.0.0", "old");
+    let r_old = row("old-skill", "1.0.0", &old, SkillReleaseKind::Skill);
+    world.install("old-skill", &old, &r_old);
+    let new = single("new-skill", "0.9.0", "older");
+    world.install(
+        "new-skill",
+        &new,
+        &row("new-skill", "0.9.0", &new, SkillReleaseKind::Skill),
+    );
+    std::fs::write(
+        world.folder("new-skill").join("SKILL.md"),
+        stub_skill("new-skill", "newest"),
+    )
+    .unwrap();
+    publish_switch(&world, "old-skill", "new-skill");
+    let before = tree(&world.folder("old-skill"));
+    let report = world.run(RunMode::SCHEDULED).await;
+    still_working(
+        &world,
+        &report,
+        "old-skill",
+        &before,
+        "Moved in BAAM to new-skill, which was itself replaced. This copy keeps working.",
+    );
+
+    // The published replacement is a stub itself: it is not installed either.
+    let world = World::new();
+    world.install("old-skill", &old, &r_old);
+    publish_switch(&world, "old-skill", "new-skill");
+    let stub = zip_of(&[(
+        "new-skill/SKILL.md".to_owned(),
+        stub_skill("new-skill", "newest"),
+    )]);
+    world.publish(
+        row("new-skill", "1.0.0", &stub, SkillReleaseKind::Skill),
+        &stub,
+    );
+    let report = world.run(RunMode::SCHEDULED).await;
+    still_working(
+        &world,
+        &report,
+        "old-skill",
+        &before,
+        "Moved in BAAM to new-skill, which was itself replaced. This copy keeps working.",
+    );
+    assert!(!world.folder("new-skill").exists());
+
+    // A stub that names a part of the replacement bundle: the installed copy
+    // without it, the published one without it, and the one that has it.
+    let part_switch = |world: &World, kit: &[(&str, &str)]| {
+        world.install("old-skill", &old, &r_old);
+        let kit = bundle("kit", "1.0.0", kit);
+        world.publish(row("kit", "1.0.0", &kit, SkillReleaseKind::Bundle), &kit);
+        let stub = zip_of(&[(
+            "old-skill/SKILL.md".to_owned(),
+            stub_skill("old-skill", "kit/part"),
+        )]);
+        let mut superseded = row("old-skill", "9.0.0", &stub, SkillReleaseKind::Skill);
+        superseded.status = SkillReleaseStatus::Superseded;
+        superseded.replacement = Some(SkillReplacement::Catalog("kit".into()));
+        world.publish(superseded, &stub);
+    };
+    let why = "Moved in BAAM to kit/part, which kit does not have here yet. This copy keeps \
+               working.";
+    let world = World::new();
+    part_switch(&world, &[("part", "p"), ("other", "o")]);
+    install_older_kit(&world, &[("other", "o"), ("third", "t")]);
+    let report = world.run(RunMode::SCHEDULED).await;
+    still_working(&world, &report, "old-skill", &before, why);
+
+    let world = World::new();
+    part_switch(&world, &[("other", "o"), ("third", "t")]);
+    let report = world.run(RunMode::SCHEDULED).await;
+    still_working(&world, &report, "old-skill", &before, why);
+    assert!(!world.folder("kit").exists());
+
+    let world = World::new();
+    part_switch(&world, &[("part", "p"), ("other", "o")]);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "old-skill").state, UpdateState::Switched);
+    assert!(read(&world.folder("kit").join("part/SKILL.md")).contains("# part"));
+}
+
 /// Decision 6's choices for components: a chat's choice saved under a
 /// component of a superseded bundle is pinned onto the replacement's name
 /// before the stub takes the folder, and a chat that saved nothing is left
@@ -1719,6 +1977,507 @@ async fn only_a_run_that_could_apply_sets_the_schedules_cadence() {
         &world.env,
         chrono::Utc::now() + chrono::Duration::minutes(61)
     ));
+}
+
+/// Sessions that start together make one scheduled run between them: the
+/// first takes it before it fetches, the rest find it taken. A run that
+/// applies clears the claim; a session that closed before its run finished
+/// holds it for an hour; and a claim from a clock that moved back holds
+/// nothing.
+#[tokio::test]
+async fn one_caller_claims_a_scheduled_run() {
+    let world = World::new();
+    let callers: Vec<_> = (0..8)
+        .map(|_| {
+            let env = world.env.clone();
+            std::thread::spawn(move || claim_scheduled_run(&env).unwrap())
+        })
+        .collect();
+    let won = callers
+        .into_iter()
+        .map(|c| c.join().unwrap())
+        .filter(|won| *won)
+        .count();
+    assert_eq!(won, 1, "{won} callers took the same run");
+    assert!(
+        !scheduled_run_due(&world.env),
+        "a run being made is still due"
+    );
+
+    // The claim lapses after an hour, and only then.
+    let now = chrono::Utc::now();
+    assert!(!claim_scheduled_run_at(&world.env, now + chrono::Duration::minutes(55)).unwrap());
+    let later = now + chrono::Duration::minutes(61);
+    assert!(scheduled_run_due_at(&world.env, later));
+    assert!(claim_scheduled_run_at(&world.env, later).unwrap());
+    // That claim is an hour ahead of the clock now, so it holds nothing.
+    assert!(scheduled_run_due(&world.env));
+    assert!(claim_scheduled_run(&world.env).unwrap());
+
+    // A run that only computes states leaves the claim; one that applies
+    // clears it, and sets the cadence instead.
+    world.run(RunMode::DISPLAY).await;
+    assert!(read_state(&world.env).run_claim.is_some());
+    world.run(RunMode::SCHEDULED).await;
+    assert!(read_state(&world.env).run_claim.is_none());
+    let at = |minutes: i64| chrono::Utc::now() + chrono::Duration::minutes(minutes);
+    assert!(!claim_scheduled_run_at(&world.env, at(61)).unwrap());
+    assert!(claim_scheduled_run_at(&world.env, at(24 * 60 + 1)).unwrap());
+}
+
+// ---------------------------------------------------------------------------
+// Turns.
+// ---------------------------------------------------------------------------
+
+/// Install `id` 1.0.0 and publish 1.1.0 of it.
+fn publish_update(world: &World, id: &str) {
+    let old = single(id, "1.0.0", "old");
+    world.install(id, &old, &row(id, "1.0.0", &old, SkillReleaseKind::Skill));
+    let new = single(id, "1.1.0", "new");
+    world.publish(row(id, "1.1.0", &new, SkillReleaseKind::Skill), &new);
+}
+
+/// A turn that starts while a run applies ends the run's changes there: the
+/// folder about to be moved is left exactly as it was, nothing after it is
+/// even downloaded, and the run is not the one the cadence counts from. The
+/// next run does the rest.
+#[tokio::test]
+async fn a_turn_that_starts_while_a_run_applies_ends_its_changes() {
+    let world = World::new();
+    for id in ["aaa", "bbb", "ccc"] {
+        publish_update(&world, id);
+    }
+    let (running, turns) = turn();
+    // The turn starts as the second download lands: after the run last looked
+    // before this skill, and before its folder is moved.
+    let start = running.clone();
+    world.on_fetch("bbb", move || start.store(true, Ordering::SeqCst));
+    let before: Vec<_> = ["bbb", "ccc"]
+        .iter()
+        .map(|id| tree(&world.folder(id)))
+        .collect();
+
+    let report = world.run_between(&turns).await;
+
+    assert!(report.deferred);
+    assert_eq!(report.changed, strings(&["aaa"]));
+    assert_eq!(item(&report, "aaa").state, UpdateState::Updated);
+    for (id, before) in ["bbb", "ccc"].iter().zip(&before) {
+        assert_eq!(item(&report, id).state, UpdateState::UpdateListed, "{id}");
+        assert_eq!(
+            &tree(&world.folder(id)),
+            before,
+            "{id} was swapped under a turn"
+        );
+        assert!(
+            backup::list(&world.env.backup_root(), id).is_empty(),
+            "{id}"
+        );
+        assert!(
+            leftovers(&world, id).is_empty(),
+            "{:?}",
+            leftovers(&world, id)
+        );
+    }
+    assert_eq!(world.asked(), 2, "a run kept downloading under a turn");
+    assert!(
+        scheduled_run_due(&world.env),
+        "a run that left work counted as the day's run"
+    );
+    assert!(pending_notices(&world.env, NoticeSurface::Desktop).is_empty());
+
+    running.store(false, Ordering::SeqCst);
+    let report = world.run_between(&turns).await;
+    assert!(!report.deferred);
+    assert_eq!(report.changed, strings(&["bbb", "ccc"]));
+    assert!(!scheduled_run_due(&world.env));
+}
+
+/// A turn running when a run starts: nothing is downloaded or changed.
+#[tokio::test]
+async fn a_run_changes_nothing_while_a_turn_runs() {
+    let world = World::new();
+    publish_update(&world, "demo");
+    let (running, turns) = turn();
+    running.store(true, Ordering::SeqCst);
+    let report = world.run_between(&turns).await;
+    assert!(report.deferred);
+    assert!(report.changed.is_empty());
+    assert_eq!(item(&report, "demo").state, UpdateState::UpdateListed);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    assert_eq!(world.asked(), 0);
+
+    // Through the functions the daemon and a terminal call, which hand the
+    // turns on: a turn at the start, and one that starts once the wait for it
+    // is over.
+    let load = world.load(MarketplaceCatalogSource::Live);
+    let report = check_between_turns(&world.env, &load, None, None, &turns)
+        .await
+        .unwrap();
+    assert!(report.deferred && report.changed.is_empty());
+    let step = Duration::from_millis(1);
+    let report = run_between_turns(
+        &world.env,
+        &load,
+        None,
+        &turn_after(1),
+        step,
+        Duration::ZERO,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(report.deferred && report.changed.is_empty());
+    assert!(
+        run_between_turns(&world.env, &load, None, &turns, step, Duration::ZERO)
+            .await
+            .is_none()
+    );
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+
+    // A person's own check does not wait for it.
+    let report = world.run(RunMode::PERSON).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Updated);
+}
+
+/// The last look is right before the folder moves, after a backup that had to
+/// be copied to another file system; a swap that stops there takes that copy
+/// back with it.
+#[tokio::test]
+async fn a_swap_a_turn_stops_leaves_no_copy_behind() {
+    let world = World::new();
+    publish_update(&world, "demo");
+    let before = tree(&world.folder("demo"));
+    let new = single("demo", "1.1.0", "new");
+    let plan = baam::plan_release_bytes(
+        "demo",
+        &new,
+        Some(&row("demo", "1.1.0", &new, SkillReleaseKind::Skill)),
+        true,
+        Door::Update,
+    )
+    .unwrap();
+    for other_device in [false, true] {
+        let options = InstallOptions {
+            expect: Expect::Receipt(FolderState::of(&world.folder("demo")).unwrap()),
+            backup: Some(BackupReason::Update),
+            contention: Contention::Skip,
+            registry_hint: Some("demo".into()),
+            turns: Some(Turns::new(|| true)),
+        };
+        backup::other_device::force(other_device);
+        let stopped = install::install_in(
+            &world.env.seeded_root,
+            Payload::Plan(&plan),
+            &world.env.root,
+            &options,
+        );
+        backup::other_device::force(false);
+        assert!(turn_running(&stopped.unwrap_err()));
+        assert_eq!(tree(&world.folder("demo")), before);
+        let kept = world.env.backup_root().join("demo");
+        assert!(
+            !kept.exists() || std::fs::read_dir(&kept).unwrap().next().is_none(),
+            "a swap that never happened kept a copy (other device: {other_device})"
+        );
+        assert!(
+            leftovers(&world, "demo").is_empty(),
+            "{:?}",
+            leftovers(&world, "demo")
+        );
+    }
+}
+
+/// Wherever a turn stops a bundle's update, the next run finishes the same
+/// one: an `all` selection still takes every component the bundle added, and
+/// each receipt lists the whole release.
+#[tokio::test]
+async fn an_all_selection_a_turn_stopped_still_takes_every_new_component() {
+    let whole = strings(&["alpha", "beta", "delta", "gamma"]);
+    let mut stopped = 0;
+    for looks in 0..24 {
+        let world = World::new();
+        let v1 = bundle("pack", "1.0.0", &[("alpha", "a1"), ("beta", "b1")]);
+        let mut r1 = row("pack", "1.0.0", &v1, SkillReleaseKind::Bundle);
+        r1.components = strings(&["alpha", "beta"]);
+        install_components(&world, &v1, &r1, &["alpha", "beta"]);
+        let v2 = bundle(
+            "pack",
+            "1.1.0",
+            &[
+                ("alpha", "a2"),
+                ("beta", "b2"),
+                ("gamma", "g2"),
+                ("delta", "d2"),
+            ],
+        );
+        let mut r2 = row("pack", "1.1.0", &v2, SkillReleaseKind::Bundle);
+        r2.components = whole.clone();
+        world.publish(r2, &v2);
+
+        let report = world.run_between(&turn_after(looks)).await;
+        stopped += usize::from(report.deferred);
+        assert_eq!(report.deferred, scheduled_run_due(&world.env));
+        // A component at the new release is whole; the rest are untouched.
+        for (id, old) in [("alpha", "a1"), ("beta", "b1")] {
+            let text = read(&world.folder(id).join("SKILL.md"));
+            let updated = report.changed.contains(&id.to_owned());
+            assert_eq!(text.contains(old), !updated, "{id} after {looks} looks");
+        }
+
+        world.run(RunMode::SCHEDULED).await;
+        for id in &whole {
+            let text = read(&world.folder(id).join("SKILL.md"));
+            assert!(text.contains("1.1.0"), "{id} after {looks} looks: {text}");
+            let mut listed = receipt::read(&world.folder(id))
+                .valid()
+                .unwrap()
+                .selection
+                .unwrap()
+                .release_components;
+            listed.sort();
+            assert_eq!(listed, whole, "{id} after {looks} looks");
+        }
+    }
+    // The sweep reached both ends: a turn at each look, and none at all.
+    assert!((8..24).contains(&stopped), "{stopped} runs were stopped");
+}
+
+/// Wherever a turn stops a switch, no skill is left leading nowhere: each is
+/// its own working copy or a stub whose replacement is installed, and the next
+/// run finishes the switch.
+#[tokio::test]
+async fn a_switch_a_turn_stopped_leaves_every_skill_working() {
+    let mut stopped = 0;
+    for looks in 0..24 {
+        let world = World::new();
+        publish_superseded_pack(&world);
+        let old = single("old-skill", "1.0.0", "old");
+        world.install(
+            "old-skill",
+            &old,
+            &row("old-skill", "1.0.0", &old, SkillReleaseKind::Skill),
+        );
+        publish_switch(&world, "old-skill", "new-skill");
+
+        let report = world.run_between(&turn_after(looks)).await;
+        stopped += usize::from(report.deferred);
+        for (id, new) in [
+            ("alpha", "alpha-two"),
+            ("beta", "beta-two"),
+            ("old-skill", "new-skill"),
+        ] {
+            let stub = folder_is_a_stub(&world.folder(id));
+            assert!(
+                !stub || world.folder(new).is_dir(),
+                "{id} leads nowhere after {looks} looks"
+            );
+            assert_eq!(
+                stub,
+                report.changed.contains(&id.to_owned()),
+                "{id} after {looks} looks"
+            );
+            assert!(
+                leftovers(&world, id).is_empty() && leftovers(&world, new).is_empty(),
+                "{id} after {looks} looks"
+            );
+        }
+
+        world.run(RunMode::SCHEDULED).await;
+        for (id, new) in [
+            ("alpha", "alpha-two"),
+            ("beta", "beta-two"),
+            ("old-skill", "new-skill"),
+        ] {
+            assert!(
+                folder_is_a_stub(&world.folder(id)),
+                "{id} after {looks} looks"
+            );
+            assert!(world.folder(new).is_dir(), "{new} after {looks} looks");
+            assert_eq!(
+                backup::list(&world.env.backup_root(), id).len(),
+                1,
+                "{id} after {looks} looks"
+            );
+        }
+    }
+    assert!((8..24).contains(&stopped), "{stopped} runs were stopped");
+}
+
+/// A switch a turn stops before the folder moves pins no choice: the chat
+/// keeps exactly what it saved until the replacement is really there.
+#[tokio::test(flavor = "current_thread")]
+async fn a_switch_a_turn_stopped_pins_no_choice() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let temp = TempDir::new().unwrap();
+    let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+    let world = World::in_biorouter_root();
+    let manager = crate::session::SessionManager::new(temp.path().join("sessions"));
+    let old = single("switch-old", "1.0.0", "old");
+    world.install(
+        "switch-old",
+        &old,
+        &row("switch-old", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let off = chat(&manager, temp.path(), &[], &["switch-old"]).await;
+    publish_switch(&world, "switch-old", "switch-new");
+    let (running, turns) = turn();
+    // The turn starts while the replacement downloads.
+    let start = running.clone();
+    world.on_fetch("switch-new", move || start.store(true, Ordering::SeqCst));
+    let run = || async {
+        Engine {
+            turns: Some(turns.clone()),
+            ..world.engine_with(&manager)
+        }
+        .run(
+            &world.load(MarketplaceCatalogSource::Live),
+            RunMode::SCHEDULED,
+        )
+        .await
+        .unwrap()
+    };
+
+    let report = run().await;
+    assert!(report.deferred);
+    assert_eq!(item(&report, "switch-old").state, UpdateState::Superseded);
+    assert!(!world.folder("switch-new").exists());
+    assert_eq!(
+        choices(&manager, &off).await,
+        (vec![], strings(&["switch-old"]))
+    );
+
+    running.store(false, Ordering::SeqCst);
+    let report = run().await;
+    assert_eq!(item(&report, "switch-old").state, UpdateState::Switched);
+    assert_eq!(
+        choices(&manager, &off).await,
+        (vec![], strings(&["switch-old", "switch-new"]))
+    );
+
+    // The same where the replacement is there already, so nothing is installed
+    // between the look at the turns and the choices: a whole skill, whose turn
+    // starts while its stub downloads, and a component, whose turn starts while
+    // the bundle that has its replacement does.
+    let old = single("ready-old", "1.0.0", "old");
+    world.install(
+        "ready-old",
+        &old,
+        &row("ready-old", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("ready-new", "1.0.0", "replacement");
+    world.install(
+        "ready-new",
+        &new,
+        &row("ready-new", "1.0.0", &new, SkillReleaseKind::Skill),
+    );
+    publish_switch(&world, "ready-old", "ready-new");
+    publish_superseded_pack(&world);
+    let kit = world.rows.lock().unwrap()["kit"].clone();
+    let archive = world.fetcher.files.lock().unwrap()[&skill_release_address("kit")].clone();
+    install_components(&world, &archive, &kit, &["alpha-two"]);
+    for (old, new, fetched) in [
+        ("ready-old", "ready-new", "ready-old"),
+        ("alpha", "alpha-two", "kit"),
+    ] {
+        let off = chat(&manager, temp.path(), &[], &[old]).await;
+        let start = running.clone();
+        world.on_fetch(fetched, move || start.store(true, Ordering::SeqCst));
+        let report = run().await;
+        assert!(report.deferred, "{old}");
+        assert_eq!(item(&report, old).state, UpdateState::Superseded);
+        assert!(world.folder(new).is_dir());
+        assert_eq!(
+            choices(&manager, &off).await,
+            (vec![], strings(&[old])),
+            "{old}"
+        );
+        running.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The schedule's run waits for the turns, runs again each time one that
+/// started meanwhile ends, says everything it did in one report, and gives up
+/// at its limit. With no live copy it changes nothing, so it waits for none.
+#[tokio::test(start_paused = true)]
+async fn the_schedules_run_goes_between_turns() {
+    const STEP: Duration = Duration::from_secs(5);
+    const LIMIT: Duration = Duration::from_secs(60);
+    let report = |id: &str, deferred: bool| RunReport {
+        changed: strings(&[id]),
+        changed_skills: strings(&[id]),
+        failed: deferred,
+        deferred,
+        ..Default::default()
+    };
+
+    // Waits for the turn, runs, is stopped by the next one, runs again.
+    let (running, turns) = turn();
+    running.store(true, Ordering::SeqCst);
+    let ends = running.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        ends.store(false, Ordering::SeqCst);
+    });
+    let runs = AtomicUsize::new(0);
+    let done = between_turns(&turns, true, STEP, LIMIT, || {
+        assert!(!turns.running(), "a run started under a turn");
+        let n = runs.fetch_add(1, Ordering::SeqCst);
+        async move { Ok(report(if n == 0 { "first" } else { "second" }, n == 0)) }
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    assert!(!done.deferred);
+    assert!(done.failed, "a failure before the turn was forgotten");
+    assert_eq!(done.changed, strings(&["first", "second"]));
+    assert_eq!(done.changed_skills, strings(&["first", "second"]));
+
+    // The turns never stop: nothing runs.
+    let (running, turns) = turn();
+    running.store(true, Ordering::SeqCst);
+    let never = between_turns(&turns, true, STEP, LIMIT, || async {
+        panic!("a run started under a turn")
+    })
+    .await;
+    assert!(never.is_none());
+    // Without a live copy nothing can change, so it runs at once.
+    let offline = between_turns(&turns, false, STEP, LIMIT, || async {
+        Ok(report("states", false))
+    })
+    .await;
+    assert!(offline.unwrap().is_ok());
+
+    // A turn at every look: it stops at the limit with what it did.
+    let (_running, turns) = turn();
+    let started = tokio::time::Instant::now();
+    let done = between_turns(&turns, true, STEP, LIMIT, || async {
+        Ok(report("again", true))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(done.deferred);
+    assert!(started.elapsed() <= LIMIT + STEP);
+
+    // The rest of a run failing keeps what the first part did.
+    let runs = AtomicUsize::new(0);
+    let done = between_turns(&turns, true, STEP, LIMIT, || {
+        let n = runs.fetch_add(1, Ordering::SeqCst);
+        async move {
+            match n {
+                0 => Ok(report("first", true)),
+                _ => Err(anyhow::anyhow!("held")),
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(done.changed, strings(&["first"]));
 }
 
 #[test]
@@ -1910,6 +2669,7 @@ async fn a_backup_on_another_file_system_is_copied_and_checked_first() {
         backup: Some(BackupReason::Update),
         contention: Contention::Skip,
         registry_hint: Some("demo".into()),
+        turns: None,
     };
 
     backup::other_device::force(true);
@@ -2317,6 +3077,57 @@ async fn removing_a_skill_keeps_the_copies_of_a_persons_edits() {
         read(&world.folder("demo").join("references/notes.md")),
         "my notes\n"
     );
+}
+
+/// Removal deletes only the copies it knows are routine. A copy whose
+/// `backup.json` is damaged, or from a build that wrote other fields, may hold
+/// the person's edits, so it stays on disk, whole; and the skill's folder in
+/// the backup root goes only once it is empty.
+#[tokio::test]
+async fn removing_a_skill_keeps_a_copy_whose_metadata_cannot_be_read() {
+    let world = World::new();
+    let backups = world.env.backup_root();
+    for (i, damage) in [
+        Some("{\"reason\": \"chan"),
+        Some("{\"reason\": \"changed\"}"),
+        Some(""),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("demo-{i}");
+        let bytes = single(&id, "1.0.0", "installed");
+        world.install(
+            &id,
+            &bytes,
+            &row(&id, "1.0.0", &bytes, SkillReleaseKind::Skill),
+        );
+        let routine = plant_backup(&world, &id, "20261102T000000Z", true);
+        let mine = plant_backup(&world, &id, "20261101T000000Z", false);
+        let mine = backup::folder_of(&backups, &mine).unwrap();
+        match damage {
+            Some(text) => std::fs::write(mine.join("backup.json"), text).unwrap(),
+            None => std::fs::remove_file(mine.join("backup.json")).unwrap(),
+        }
+        assert_eq!(
+            backup::list(&backups, &id).len(),
+            1,
+            "the copy under test is still readable"
+        );
+
+        install::remove_in(&world.env.seeded_root, &id, &world.env.root, None).unwrap();
+        assert!(!world.folder(&id).exists());
+        assert!(
+            !backup::folder_of(&backups, &routine).unwrap().exists(),
+            "the routine copy outlived its skill"
+        );
+        assert_eq!(
+            read(&mine.join(backup::TREE).join("SKILL.md")),
+            "20261101T000000Z\n",
+            "removal deleted a copy it could not read ({damage:?})"
+        );
+    }
 }
 
 /// Saved copies can be deleted one at a time or all at once, including the

@@ -1987,6 +1987,8 @@ export const previewSkillPackage = <ThrowOnError extends boolean = false>(option
 
 /**
  * Remove an installed package or single skill, and every component with it.
+ *
+ * The saved copies of the person's own edits are kept.
  */
 export const removeSkillPackage = <ThrowOnError extends boolean = false>(options: Options<RemoveSkillPackageData, ThrowOnError>) => (options.client ?? client).post<RemoveSkillPackageResponses, RemoveSkillPackageErrors, ThrowOnError>({
     security: [{ name: 'X-Secret-Key', type: 'apiKey' }],

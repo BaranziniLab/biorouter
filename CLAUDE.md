@@ -2035,8 +2035,11 @@ receipts is adopted only on positive evidence that it is BAAM's, with a backup;
 a person's own skill and any other root are never touched; a retired skill keeps working,
 and a superseded one switches replacement first, then becomes its stub. An
 interactive `biorouter session` makes the daemon's run in process, but only at
-the daemon's cadence (`update::scheduled_run_due`, from `lastApplyingRun` in
-`state.json`) and never while its own turn runs. ⚠ The
+the daemon's cadence (`update::scheduled_run_due`, from `lastApplyingRun` and the
+claim in `state.json`). Neither moves a skill folder while a turn of its own process
+runs: a run looks again immediately before each move (`InstallOptions::turns`) and
+leaves the rest for when the turn ends. ⚠ It cannot see a turn in another Biorouter
+process. ⚠ The
 person routes (`/skills/updates/apply|settings|restore|notices/claim`) ask what
 package removal asks (`shell::package_removal_allowed`; SD-21 on `serve`), and
 `updateSkills` is withheld wherever no person can approve it.

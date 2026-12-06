@@ -1190,6 +1190,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::skills::SkillUpdateSettingsRequest,
         super::routes::skills::RestoreSkillBackupRequest,
         super::routes::skills::DeleteSkillBackupsRequest,
+        super::routes::skills::RemovedPackage,
         biorouter::agents::skill_catalog::PackageSummary,
         biorouter::agents::skill_catalog::SkillRoot,
         biorouter::agents::skill_catalog::SkillSource,

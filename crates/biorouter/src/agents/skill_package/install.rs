@@ -15,6 +15,7 @@
 //! back.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -171,6 +172,10 @@ pub struct InstallOptions {
     /// receipt of its own (an adoption, or a reinstall over a folder named
     /// like a BAAM id).
     pub registry_hint: Option<String>,
+    /// Asked immediately before the folder moves: a chat turn running then
+    /// refuses the swap ([`InstallRefusal::TurnRunning`]). Only a run nobody
+    /// asked for sets it; a person's own door moves the folder at once.
+    pub turns: Option<Turns>,
 }
 
 impl InstallOptions {
@@ -181,7 +186,29 @@ impl InstallOptions {
             backup: None,
             contention: Contention::PERSON,
             registry_hint: None,
+            turns: None,
         }
+    }
+}
+
+/// Whether a chat turn is running now, as far as the process asking can see:
+/// the daemon's own turns, or a terminal session's own.
+#[derive(Clone)]
+pub struct Turns(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl Turns {
+    pub fn new(running: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(running))
+    }
+
+    pub fn running(&self) -> bool {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for Turns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Turns")
     }
 }
 
@@ -195,6 +222,8 @@ pub enum InstallRefusal {
     Gone(String),
     #[error("`{0}` is already there, so it was left as it is")]
     Present(String),
+    #[error("a chat turn is running, so `{0}` was left as it is")]
+    TurnRunning(String),
 }
 
 /// [`install`] against an explicit seeded root, with its options stated.
@@ -580,6 +609,11 @@ fn staged_components(staging: &Path) -> Result<Vec<(String, bool)>> {
 /// anywhere in between is finished by [`repair_id`]. When the backup root is
 /// on another file system, the destination is copied into the backup and
 /// checked before anything moves.
+///
+/// The last look at [`InstallOptions::turns`] is here, after everything slow
+/// (the download, the staging, a copied backup) and right before the first
+/// rename, so a turn that starts while an update is being prepared still finds
+/// the folder it had.
 fn swap_in(
     root: &Path,
     backups: &Path,
@@ -654,6 +688,15 @@ fn swap_in(
         }
     };
 
+    if options.turns.as_ref().is_some_and(Turns::running) {
+        drop_intent();
+        if let Some((name, _, true)) = &pending {
+            if let Ok(folder) = backup::folder_of(backups, name) {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        }
+        bail!(InstallRefusal::TurnRunning(id.to_owned()));
+    }
     if replaced {
         if let Err(error) = std::fs::rename(&destination, &replaced_dir) {
             drop_intent();
@@ -1216,8 +1259,10 @@ pub(super) fn delete_backups_in(
 }
 
 /// Delete the routine backups of `id` (unedited releases an update replaced),
-/// keeping every copy of the person's own edits. When nothing is left, the
-/// id's folder in the backup root goes too, with any half-written backup.
+/// keeping everything else: every copy of the person's own edits, and any
+/// folder whose `backup.json` cannot be read, which may hold one. Only a folder
+/// whose metadata says it is routine is deleted, and the id's own folder in the
+/// backup root goes only when it is empty.
 /// The caller holds the lease. Returns the names deleted.
 fn delete_routine_backups(backups: &Path, id: &str) -> Vec<String> {
     let mut deleted = Vec::new();
@@ -1231,10 +1276,32 @@ fn delete_routine_backups(backups: &Path, id: &str) -> Vec<String> {
             }
         }
     }
-    if backup::list(backups, id).is_empty() {
-        let _ = std::fs::remove_dir_all(backups.join(id));
-    }
+    let _ = std::fs::remove_dir(backups.join(id));
     deleted
+}
+
+/// The saved copies of a person's own edits of `id` in `root`'s backup root:
+/// the ones removing the skill keeps (its routine copies go with it).
+pub fn edited_copies(id: &str, root: &Path) -> usize {
+    let id = super::sanitize_package_id(id).unwrap_or_else(|| id.to_owned());
+    backup::list(&backup::backup_root(root), &id)
+        .iter()
+        .filter(|entry| !entry.meta.routine)
+        .count()
+}
+
+/// The one line every surface says about copies a removal keeps, or `None`
+/// when it keeps none. The desktop's dialog builds the same words
+/// (`SKILLS_COPY.confirmDeleteKeepsEditedCopies`).
+pub fn kept_copies_notice(kept: usize) -> Option<String> {
+    (kept > 0).then(|| {
+        format!(
+            "{kept} saved {} of your edits {} kept; delete {} in Settings > Skills.",
+            if kept == 1 { "copy" } else { "copies" },
+            if kept == 1 { "is" } else { "are" },
+            if kept == 1 { "it" } else { "them" },
+        )
+    })
 }
 
 /// Delete one backup of `id`, or all of them and the id's folder in the

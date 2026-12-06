@@ -1772,7 +1772,7 @@ pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
     // BAAM skills follow their releases for a person who only uses the
     // terminal too (docs/extensions/skill-updates.md): one dim line about any
     // skill that waits for them, then the daemon's run, in process and silent,
-    // at the daemon's cadence and never while this session's turn runs.
+    // at the daemon's cadence and between this session's turns.
     // Not for `--no-session`, whose private store must stay the only one it
     // writes, and not for scripted runs.
     if session_config.interactive

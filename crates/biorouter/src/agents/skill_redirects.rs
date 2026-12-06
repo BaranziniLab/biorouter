@@ -717,7 +717,11 @@ fn carried_level<'r>(
 /// content, and resolving to it would switch, load and inline it under the old
 /// name with a notice that looks right. So a target whose bundle is missing,
 /// or older than the move, resolves to nothing and says which.
-fn bundle_member(bundle: &str, part: &str, skills: &HashMap<String, Skill>) -> Option<String> {
+pub(crate) fn bundle_member(
+    bundle: &str,
+    part: &str,
+    skills: &HashMap<String, Skill>,
+) -> Option<String> {
     let in_bundle = |skill: &Skill| skill.bundle_name.as_deref() == Some(bundle);
     if skills.get(part).is_some_and(in_bundle) {
         return Some(part.to_string());

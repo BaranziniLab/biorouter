@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use super::baam::{self, AssetFetcher, DigestMismatch};
 use super::backup::{self, BackupEntry, BackupReason, VersionDigest};
+pub use super::install::Turns;
 use super::install::{self, Expect, FolderState, InstallOptions, InstallRefusal, Payload};
 use super::lease::{Contention, LeaseBusy};
 use super::receipt::{
@@ -288,6 +289,10 @@ struct StateFile {
     /// A run that only computed states (deferring for a turn) is not one.
     #[serde(default)]
     last_applying_run: Option<ApplyingRun>,
+    /// When a Biorouter took the next scheduled run, before it fetched
+    /// anything ([`claim_scheduled_run`]). A run that applies clears it.
+    #[serde(default)]
+    run_claim: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -379,6 +384,25 @@ pub struct RunReport {
     /// The notices this run made that no earlier run had made.
     #[serde(default)]
     pub notices: Vec<SkillNotice>,
+    /// A chat turn was running, so from there on the run changed nothing: what
+    /// it left waits until the turn ends.
+    #[serde(default)]
+    pub deferred: bool,
+}
+
+impl RunReport {
+    /// This run's result with what `earlier`, the run it continues, did.
+    fn after(mut self, earlier: RunReport) -> Self {
+        for (mine, theirs) in [
+            (&mut self.changed, earlier.changed),
+            (&mut self.changed_skills, earlier.changed_skills),
+        ] {
+            mine.splice(0..0, theirs);
+        }
+        self.notices.splice(0..0, earlier.notices);
+        self.failed |= earlier.failed;
+        self
+    }
 }
 
 /// The run lock is held by another Biorouter.
@@ -422,34 +446,73 @@ fn source_name(load: &DeclarationsLoad) -> &'static str {
 
 /// Whether a scheduled run is due at the daemon's cadence: no whole run has
 /// applied yet, or the last one is older than [`SCHEDULED_EVERY`] (or than
-/// [`OFFLINE_RETRY`] when it had no live copy). An interactive terminal session
-/// asks this before it fetches or walks anything, so opening many sessions
-/// costs one run a day, as the daemon does.
+/// [`OFFLINE_RETRY`] when it had no live copy), and no Biorouter claimed the
+/// next one in the last [`OFFLINE_RETRY`] ([`claim_scheduled_run`]). An
+/// interactive terminal session asks this before it fetches or walks anything.
 pub fn scheduled_run_due(env: &UpdateEnv) -> bool {
     scheduled_run_due_at(env, chrono::Utc::now())
 }
 
-/// [`scheduled_run_due`] at `now`. A last run stamped after `now` (a clock
-/// that moved back) counts as due rather than as never due again.
+/// [`scheduled_run_due`] at `now`. A last run or a claim stamped after `now` (a
+/// clock that moved back) counts as due rather than as never due again.
 pub fn scheduled_run_due_at(env: &UpdateEnv, now: chrono::DateTime<chrono::Utc>) -> bool {
-    let Some(last) = read_state(env).last_applying_run else {
-        return true;
+    run_due(&read_state(env), now)
+}
+
+fn run_due(state: &StateFile, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let within = |at: &str, wait: Duration| {
+        chrono::DateTime::parse_from_rfc3339(at)
+            .ok()
+            .and_then(|at| {
+                now.signed_duration_since(at.with_timezone(&chrono::Utc))
+                    .to_std()
+                    .ok()
+            })
+            .is_some_and(|elapsed| elapsed < wait)
     };
-    let Ok(at) = chrono::DateTime::parse_from_rfc3339(&last.at) else {
-        return true;
-    };
-    let wait = if last.live {
-        SCHEDULED_EVERY
-    } else {
-        OFFLINE_RETRY
-    };
-    match now
-        .signed_duration_since(at.with_timezone(&chrono::Utc))
-        .to_std()
-    {
-        Ok(elapsed) => elapsed >= wait,
-        Err(_) => true,
-    }
+    let ran = state.last_applying_run.as_ref().is_some_and(|last| {
+        let wait = if last.live {
+            SCHEDULED_EVERY
+        } else {
+            OFFLINE_RETRY
+        };
+        within(&last.at, wait)
+    });
+    let claimed = state
+        .run_claim
+        .as_deref()
+        .is_some_and(|at| within(at, OFFLINE_RETRY));
+    !ran && !claimed
+}
+
+/// Take the scheduled run that is due: true for the one caller that does,
+/// false for every other until that run applies or its claim is an hour old (a
+/// session that closed before its run finished). Stamped before anything is
+/// fetched, so sessions opened together make one fetch between them.
+pub fn claim_scheduled_run(env: &UpdateEnv) -> Result<bool> {
+    claim_with(env, chrono::Utc::now)
+}
+
+/// [`claim_scheduled_run`] at `now`.
+pub fn claim_scheduled_run_at(env: &UpdateEnv, now: chrono::DateTime<chrono::Utc>) -> Result<bool> {
+    claim_with(env, || now)
+}
+
+/// `clock` is read once the state is locked. A caller that read it first and
+/// then waited for the lock would find the winner's claim ahead of its own
+/// time, which reads as a clock that moved back, and take the run as well.
+fn claim_with(
+    env: &UpdateEnv,
+    clock: impl FnOnce() -> chrono::DateTime<chrono::Utc>,
+) -> Result<bool> {
+    with_state(env, |state| {
+        let now = clock();
+        let due = run_due(state, now);
+        if due {
+            state.run_claim = Some(now.to_rfc3339());
+        }
+        due
+    })
 }
 
 /// Wait until `busy` answers false, looking every `step` for up to `limit`.
@@ -488,6 +551,30 @@ pub async fn check_now(
     wait: Option<Duration>,
     sessions: Option<&crate::session::SessionManager>,
 ) -> Result<RunReport> {
+    check_with(env, load, mode, wait, sessions, None).await
+}
+
+/// A run nobody asked for ([`RunMode::SCHEDULED`]), which looks at `turns`
+/// before each folder it changes and changes nothing more once a turn runs
+/// ([`RunReport::deferred`]).
+pub async fn check_between_turns(
+    env: &UpdateEnv,
+    load: &DeclarationsLoad,
+    wait: Option<Duration>,
+    sessions: Option<&crate::session::SessionManager>,
+    turns: &Turns,
+) -> Result<RunReport> {
+    check_with(env, load, RunMode::SCHEDULED, wait, sessions, Some(turns)).await
+}
+
+async fn check_with(
+    env: &UpdateEnv,
+    load: &DeclarationsLoad,
+    mode: RunMode,
+    wait: Option<Duration>,
+    sessions: Option<&crate::session::SessionManager>,
+    turns: Option<&Turns>,
+) -> Result<RunReport> {
     let lock_env = env.clone();
     let _lock = blocking(move || acquire_run_lock(&lock_env, wait)).await??;
     let fetcher = baam::HttpAssetFetcher;
@@ -495,10 +582,65 @@ pub async fn check_now(
         env: env.clone(),
         fetcher: &fetcher,
         sessions,
+        turns: turns.cloned(),
     };
     let report = engine.run(load, mode).await?;
     announce(&report);
     Ok(report)
+}
+
+/// The run the daemon's schedule and a terminal session make: once no turn
+/// runs, and again each time a turn that starts meanwhile ends, for up to
+/// `limit` in all, until a run had nothing left to leave for later. `None`
+/// when the turns never stopped, so nothing ran. A run with no live copy
+/// changes nothing, so it does not wait.
+pub async fn run_between_turns(
+    env: &UpdateEnv,
+    load: &DeclarationsLoad,
+    sessions: Option<&crate::session::SessionManager>,
+    turns: &Turns,
+    step: Duration,
+    limit: Duration,
+) -> Option<Result<RunReport>> {
+    between_turns(turns, load.is_live_within(LIVE_WITHIN), step, limit, || {
+        check_between_turns(env, load, None, sessions, turns)
+    })
+    .await
+}
+
+/// [`run_between_turns`] over any `run`.
+async fn between_turns<F>(
+    turns: &Turns,
+    live: bool,
+    step: Duration,
+    limit: Duration,
+    run: impl Fn() -> F,
+) -> Option<Result<RunReport>>
+where
+    F: std::future::Future<Output = Result<RunReport>>,
+{
+    let started = tokio::time::Instant::now();
+    let mut done: Option<RunReport> = None;
+    loop {
+        let left = limit.saturating_sub(started.elapsed());
+        if live && !wait_until_idle(|| turns.running(), step, left).await {
+            return done.map(Ok);
+        }
+        let report = match (run().await, done.take()) {
+            (Ok(report), Some(earlier)) => report.after(earlier),
+            (Ok(report), None) => report,
+            (Err(error), Some(earlier)) => {
+                tracing::debug!(error = %format!("{error:#}"), "the rest of a skill update run");
+                return Some(Ok(earlier));
+            }
+            (Err(error), None) => return Some(Err(error)),
+        };
+        if !report.deferred || started.elapsed() >= limit {
+            return Some(Ok(report));
+        }
+        done = Some(report);
+        tokio::time::sleep(step).await;
+    }
 }
 
 /// [`Engine::apply_waiting`] with the real downloader, under the run lock.
@@ -516,6 +658,7 @@ pub async fn apply_now(
         env: env.clone(),
         fetcher: &fetcher,
         sessions,
+        turns: None,
     };
     let report = engine.apply_waiting(load, ids).await?;
     announce(&report);
@@ -716,12 +859,17 @@ pub fn overview(env: &UpdateEnv) -> SkillUpdatesOverview {
 // The run.
 // ---------------------------------------------------------------------------
 
-/// The engine: where it works, how it downloads, and (optionally) the session
-/// store the switch pins choices into.
+/// The engine: where it works, how it downloads, (optionally) the session
+/// store the switch pins choices into, and (for a run nobody asked for) the
+/// turns it keeps clear of.
 pub struct Engine<'a> {
     pub env: UpdateEnv,
     pub fetcher: &'a dyn AssetFetcher,
     pub sessions: Option<&'a crate::session::SessionManager>,
+    /// Asked before each folder is changed, and again as it is moved
+    /// ([`InstallOptions::turns`]). A turn running then ends the run's
+    /// changes.
+    pub turns: Option<Turns>,
 }
 
 /// What one folder is, as the run found it.
@@ -792,6 +940,7 @@ impl Engine<'_> {
         // together, after the whole releases.
         let mut components: BTreeMap<String, Vec<(String, Receipt, FolderState)>> = BTreeMap::new();
         for (id, folder) in found {
+            self.yield_to_turn(&mut ctx);
             match folder {
                 Found::Receipt(receipt, state) if receipt.shape == ReceiptShape::Component => {
                     components
@@ -808,6 +957,7 @@ impl Engine<'_> {
             }
         }
         for (registry_id, members) in components {
+            self.yield_to_turn(&mut ctx);
             self.component_group(&mut ctx, &registry_id, members).await;
         }
 
@@ -845,6 +995,7 @@ impl Engine<'_> {
                 state.last_run = Some(run_at.clone());
                 state.last_source = source.clone();
                 if applying {
+                    state.run_claim = None;
                     state.last_applying_run = Some(ApplyingRun {
                         at: run_at.clone(),
                         live,
@@ -872,6 +1023,38 @@ impl Engine<'_> {
         // read builds them again rather than serving the state before the run.
         crate::agents::skill_catalog::invalidate();
         Ok(report)
+    }
+
+    // -- turns -------------------------------------------------------------
+
+    /// Stop changing folders once a turn runs: the rest of the run computes
+    /// states only, as a run that deferred from the start does, and is not the
+    /// run the cadence counts from. Returns whether it stopped.
+    fn yield_to_turn(&self, ctx: &mut RunCtx<'_>) -> bool {
+        if ctx.live && ctx.mode.apply && self.turns.as_ref().is_some_and(Turns::running) {
+            self.leave_the_rest(ctx);
+        }
+        ctx.report.deferred
+    }
+
+    fn leave_the_rest(&self, ctx: &mut RunCtx<'_>) {
+        ctx.mode.apply = false;
+        ctx.report.deferred = true;
+    }
+
+    /// An item the run cannot act on now: what BAAM lists for it.
+    fn listed(&self, ctx: &mut RunCtx<'_>, mut item: SkillUpdateItem, release: &SkillRelease) {
+        match (effective_status(release), &release.replacement) {
+            (SkillReleaseStatus::Superseded, Some(replacement)) => {
+                item.state = UpdateState::Superseded;
+                item.reason = Some(format!(
+                    "Replaced in BAAM by {}.",
+                    replacement_name(replacement)
+                ));
+            }
+            _ => item.state = UpdateState::UpdateListed,
+        }
+        self.record(ctx, item);
     }
 
     // -- recording ---------------------------------------------------------
@@ -1435,6 +1618,7 @@ impl Engine<'_> {
             backup,
             contention: self.contention(ctx.mode),
             registry_hint: Some(receipt.registry_id.clone()),
+            turns: self.turns.clone(),
         };
         let from = VersionDigest {
             version: receipt.installed_version().map(|v| v.to_string()),
@@ -1480,6 +1664,10 @@ impl Engine<'_> {
             Some(InstallRefusal::Gone(_)) => {
                 ctx.records.remove(&item.install_id);
             }
+            Some(InstallRefusal::TurnRunning(_)) => {
+                self.leave_the_rest(ctx);
+                self.listed(ctx, item, release);
+            }
             _ if error.downcast_ref::<LeaseBusy>().is_some() => {
                 let mut item = item;
                 item.state = UpdateState::UpdateListed;
@@ -1523,6 +1711,8 @@ impl Engine<'_> {
             backup: None,
             contention: self.contention(mode),
             registry_hint: None,
+            // A receipt is one file beside the skill's own; no folder moves.
+            turns: None,
         };
         blocking(move || {
             install::install_in(
@@ -1586,8 +1776,17 @@ impl Engine<'_> {
         }
         // 3. The replacement, only where Biorouter manages it.
         if let SkillReplacement::Catalog(replacement_id) = replacement {
-            match self.replacement_ready(ctx, replacement_id).await {
+            match self
+                .replacement_ready(ctx, replacement_id, targets.values())
+                .await
+            {
                 Ok(()) => {}
+                Err(SwitchBlock::NotReady(reason)) => {
+                    item.state = UpdateState::Superseded;
+                    item.reason = Some(reason);
+                    self.record(ctx, item);
+                    return;
+                }
                 Err(SwitchBlock::InTheWay(place)) => {
                     item.state = UpdateState::SwitchWaiting;
                     item.reason = Some(format!(
@@ -1596,6 +1795,10 @@ impl Engine<'_> {
                          removed."
                     ));
                     self.record(ctx, item);
+                    return;
+                }
+                Err(SwitchBlock::Failed(error)) if turn_running(&error) => {
+                    self.install_failed(ctx, item, release, error, PersonAction::Switch);
                     return;
                 }
                 Err(SwitchBlock::Failed(error)) => {
@@ -1610,12 +1813,16 @@ impl Engine<'_> {
                 }
             }
         }
+        if self.yield_to_turn(ctx) {
+            self.listed(ctx, item, release);
+            return;
+        }
         // 4. The choices are carried. A stub write that then fails (the lease
-        // is held, or the person edited the folder while the stub downloaded)
-        // leaves these pins in place, and that is harmless: they name only the
-        // replacement, which is installed by now, so the old skill keeps
-        // working with every choice it had, and the switch that lands later
-        // finds nothing more to pin
+        // is held, a turn started, or the person edited the folder while the
+        // stub downloaded) leaves these pins in place, and that is harmless:
+        // they name only the replacement, which is installed by now, so the
+        // old skill keeps working with every choice it had, and the switch
+        // that lands later finds nothing more to pin
         // (`a_switch_that_stops_after_pinning_leaves_the_old_skill_working`).
         let dir = self.env.root.join(&id);
         self.carry_choices(&id, &dir, &targets).await;
@@ -1636,6 +1843,7 @@ impl Engine<'_> {
             backup: Some(backup),
             contention: self.contention(ctx.mode),
             registry_hint,
+            turns: self.turns.clone(),
         };
         match self.install(stub.clone(), options).await {
             Ok(_) => {
@@ -1686,16 +1894,39 @@ impl Engine<'_> {
     }
 
     /// Make sure the catalog replacement is installed in Biorouter's root from
-    /// BAAM, installing it when nothing holds its name anywhere.
+    /// BAAM, installing it when nothing holds its name anywhere, and that it
+    /// works: it is not a stub itself, and every `<replacement>/<part>` among
+    /// the stub's `targets` is a working skill inside it. An older copy that
+    /// lacks the part would leave the stub leading nowhere.
     async fn replacement_ready(
         &self,
         ctx: &mut RunCtx<'_>,
         replacement_id: &str,
+        targets: impl IntoIterator<Item = &String>,
     ) -> Result<(), SwitchBlock> {
+        let parts: BTreeSet<String> = targets
+            .into_iter()
+            .filter_map(|target| target.split_once('/'))
+            .filter(|(bundle, _)| *bundle == replacement_id)
+            .map(|(_, part)| part.to_owned())
+            .collect();
         let folder = self.env.root.join(replacement_id);
         if folder.is_dir() {
             return match receipt::read(&folder) {
-                ReceiptRead::Valid(r) if r.registry_id == replacement_id => Ok(()),
+                ReceiptRead::Valid(r)
+                    if r.registry_id == replacement_id && r.shape != ReceiptShape::Component =>
+                {
+                    if folder_is_a_stub(&folder) {
+                        return Err(SwitchBlock::itself_replaced(replacement_id));
+                    }
+                    match parts
+                        .iter()
+                        .find(|part| working_member(&self.env.root, replacement_id, part).is_none())
+                    {
+                        Some(part) => Err(SwitchBlock::lacks(replacement_id, part)),
+                        None => Ok(()),
+                    }
+                }
                 _ => Err(SwitchBlock::InTheWay(self.env.root.display().to_string())),
             };
         }
@@ -1726,11 +1957,24 @@ impl Engine<'_> {
             }
             Err(error) => return Err(SwitchBlock::Failed(error)),
         };
+        if plan_stub(&plan).is_some() {
+            return Err(SwitchBlock::itself_replaced(replacement_id));
+        }
+        let all: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
+        let works = |part: &String| {
+            plan_member(&plan, part)
+                .and_then(|name| component_plan(&plan, &name, SelectionMode::All, &all))
+                .is_some_and(|sub| plan_stub(&sub).is_none())
+        };
+        if let Some(part) = parts.iter().find(|part| !works(part)) {
+            return Err(SwitchBlock::lacks(replacement_id, part));
+        }
         let options = InstallOptions {
             expect: Expect::Absent,
             backup: None,
             contention: self.contention(ctx.mode),
             registry_hint: None,
+            turns: self.turns.clone(),
         };
         let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
         self.install(plan, options)
@@ -1906,6 +2150,7 @@ impl Engine<'_> {
                 backup: Some(BackupReason::Adopted),
                 contention: self.contention(ctx.mode),
                 registry_hint: Some(release.id.clone()),
+                turns: self.turns.clone(),
             };
             let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
             match self.install(plan, options).await {
@@ -1943,6 +2188,7 @@ impl Engine<'_> {
                 backup: Some(BackupReason::Changed),
                 contention: Contention::PERSON,
                 registry_hint: Some(release.id.clone()),
+                turns: None,
             };
             let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
             match self.install(plan, options).await {
@@ -2000,6 +2246,8 @@ impl Engine<'_> {
             }
         }
         let mut due = Vec::new();
+        // The members already at this release.
+        let mut current = Vec::new();
         for (id, receipt, state) in members {
             let mut item = self.base_item(
                 ctx,
@@ -2020,6 +2268,7 @@ impl Engine<'_> {
             };
             if receipt.archive_sha256.as_deref() == Some(release.sha256.as_str()) {
                 self.record(ctx, item);
+                current.push(id);
                 continue;
             }
             if effective_status(release) == SkillReleaseStatus::Retired {
@@ -2039,17 +2288,7 @@ impl Engine<'_> {
                 continue;
             }
             if !(ctx.live && ctx.mode.apply) {
-                match (effective_status(release), &release.replacement) {
-                    (SkillReleaseStatus::Superseded, Some(replacement)) => {
-                        item.state = UpdateState::Superseded;
-                        item.reason = Some(format!(
-                            "Replaced in BAAM by {}.",
-                            replacement_name(replacement)
-                        ));
-                    }
-                    _ => item.state = UpdateState::UpdateListed,
-                }
-                self.record(ctx, item);
+                self.listed(ctx, item, release);
                 continue;
             }
             due.push((id, receipt, state, item));
@@ -2084,30 +2323,27 @@ impl Engine<'_> {
         };
         let release_components: Vec<String> =
             plan.components.iter().map(|c| c.name.clone()).collect();
-        for (id, receipt, state, item) in due {
-            self.component_member(
-                ctx,
-                &release,
-                &plan,
-                &release_components,
-                id,
-                receipt,
-                state,
-                item,
-            )
-            .await;
-        }
         // An `all` selection takes the components the bundle added. A
         // superseded bundle adds none, and a redirect stub on its own is no
-        // skill to add.
+        // skill to add. They come before the members' own updates, and each
+        // one's receipt lists only the components known or added so far: a
+        // member's new receipt lists the whole release, so a run that stopped
+        // for a turn after one would never add the rest. Once all are in, each
+        // lists the whole release too, so one the person removes stays removed.
         if all_mode && effective_status(&release) == SkillReleaseStatus::Active {
             for name in &release_components {
                 if known.contains(name) {
                     continue;
                 }
-                let Some(sub) =
-                    component_plan(&plan, name, SelectionMode::All, &release_components)
-                else {
+                if self.yield_to_turn(ctx) {
+                    break;
+                }
+                let listed: Vec<String> = release_components
+                    .iter()
+                    .filter(|c| known.contains(*c) || *c == name)
+                    .cloned()
+                    .collect();
+                let Some(sub) = component_plan(&plan, name, SelectionMode::All, &listed) else {
                     continue;
                 };
                 if plan_stub(&sub).is_some()
@@ -2121,9 +2357,17 @@ impl Engine<'_> {
                     backup: None,
                     contention: self.contention(ctx.mode),
                     registry_hint: None,
+                    turns: self.turns.clone(),
                 };
                 let sub_id = sub.id.clone();
-                if self.install(sub, options).await.is_ok() {
+                let installed = self.install(sub, options).await;
+                if installed.as_ref().is_err_and(turn_running) {
+                    self.leave_the_rest(ctx);
+                    break;
+                }
+                if installed.is_ok() {
+                    known.insert(name.clone());
+                    current.push(sub_id.clone());
                     let line = self.line(
                         &sub_id,
                         Some(&release.id),
@@ -2146,6 +2390,57 @@ impl Engine<'_> {
                     self.record(ctx, item);
                 }
             }
+            if !ctx.report.deferred {
+                for id in &current {
+                    self.list_the_whole_release(ctx, id, &release_components)
+                        .await;
+                }
+            }
+        }
+        for (id, receipt, state, item) in due {
+            if self.yield_to_turn(ctx) {
+                self.listed(ctx, item, &release);
+                continue;
+            }
+            self.component_member(
+                ctx,
+                &release,
+                &plan,
+                &release_components,
+                id,
+                receipt,
+                state,
+                item,
+            )
+            .await;
+        }
+    }
+
+    /// Make the receipt of the component `id` list every component of the
+    /// release it is at, where it was added before the rest of them.
+    async fn list_the_whole_release(
+        &self,
+        ctx: &RunCtx<'_>,
+        id: &str,
+        release_components: &[String],
+    ) {
+        let folder = self.env.root.join(id);
+        let (Some(mut receipt), Ok(state)) =
+            (receipt::read(&folder).valid(), FolderState::of(&folder))
+        else {
+            return;
+        };
+        match &mut receipt.selection {
+            Some(selection) if selection.release_components != release_components => {
+                selection.release_components = release_components.to_vec();
+            }
+            _ => return,
+        }
+        if let Err(error) = self
+            .write_receipt(receipt, Expect::Receipt(state), ctx.mode)
+            .await
+        {
+            tracing::debug!(id, error = %format!("{error:#}"), "a component's receipt");
         }
     }
 
@@ -2331,6 +2626,12 @@ impl Engine<'_> {
                 self.record(ctx, item);
                 return;
             }
+            Err(SwitchBlock::NotReady(reason)) => {
+                item.state = UpdateState::Superseded;
+                item.reason = Some(reason);
+                self.record(ctx, item);
+                return;
+            }
             Err(SwitchBlock::InTheWay(place)) => {
                 let shown = target.rsplit_once('/').map_or(target, |(_, part)| part);
                 item.state = UpdateState::SwitchWaiting;
@@ -2341,6 +2642,10 @@ impl Engine<'_> {
                 self.record(ctx, item);
                 return;
             }
+            Err(SwitchBlock::Failed(error)) if turn_running(&error) => {
+                self.install_failed(ctx, item, release, error, PersonAction::Switch);
+                return;
+            }
             Err(SwitchBlock::Failed(error)) => {
                 match ctx.decl.skill_release(target_registry).cloned() {
                     Some(r) => self.download_failed(ctx, item, &r, &error),
@@ -2349,6 +2654,10 @@ impl Engine<'_> {
                 return;
             }
         };
+        if self.yield_to_turn(ctx) {
+            self.listed(ctx, item, release);
+            return;
+        }
         // 2. The choices are carried, onto the name the replacement answers
         // to here.
         let dir = self.env.root.join(&id);
@@ -2367,6 +2676,7 @@ impl Engine<'_> {
             backup: Some(backup),
             contention: self.contention(ctx.mode),
             registry_hint: Some(receipt.registry_id.clone()),
+            turns: self.turns.clone(),
         };
         let names: Vec<String> = stub.components.iter().map(|c| c.name.clone()).collect();
         match self.install(stub, options).await {
@@ -2421,7 +2731,7 @@ impl Engine<'_> {
         }
         match part {
             None if registry != release.id => self
-                .replacement_ready(ctx, registry)
+                .replacement_ready(ctx, registry, [])
                 .await
                 .map(|()| Some(registry.to_owned())),
             None => Ok(None),
@@ -2430,9 +2740,11 @@ impl Engine<'_> {
     }
 
     /// Make sure the component `part` of the bundle `replacement` is
-    /// installed in Biorouter's root from BAAM: inside the whole bundle, or as
-    /// its own skill with `mode`, installing it as one when nothing holds its
-    /// name anywhere. Returns the name the choices are pinned onto: the
+    /// installed in Biorouter's root from BAAM and works there: inside the
+    /// whole bundle, or as its own skill with `mode`, installing it as one when
+    /// nothing holds its name anywhere. A whole bundle without the part (an
+    /// older copy), or whose part is a stub itself, is not ready: the stub
+    /// would lead nowhere. Returns the name the choices are pinned onto: the
     /// stub's own `<bundle>/<part>` inside a whole bundle, which resolves
     /// there, or the component's name, which is what a skill of its own
     /// answers to.
@@ -2446,7 +2758,10 @@ impl Engine<'_> {
         let registry = replacement.id.clone();
         if let ReceiptRead::Valid(whole) = receipt::read(&self.env.root.join(&registry)) {
             if whole.registry_id == registry && whole.shape == ReceiptShape::Bundle {
-                return Ok(Some(format!("{registry}/{part}")));
+                return match working_member(&self.env.root, &registry, part) {
+                    Some(_) => Ok(Some(format!("{registry}/{part}"))),
+                    None => Err(SwitchBlock::lacks(&registry, part)),
+                };
             }
         }
         if replacement.kind != SkillReleaseKind::Bundle {
@@ -2461,20 +2776,7 @@ impl Engine<'_> {
             }
             Err(error) => return Err(SwitchBlock::Failed(error)),
         };
-        // The part is a component's name or its folder (catalog rule D4).
-        let named = plan
-            .components
-            .iter()
-            .find(|c| c.name == part)
-            .or_else(|| {
-                plan.components.iter().find(|c| {
-                    Path::new(&c.directory)
-                        .file_name()
-                        .is_some_and(|f| f == part)
-                })
-            })
-            .map(|c| c.name.clone());
-        let Some(name) = named else {
+        let Some(name) = plan_member(&plan, part) else {
             return Ok(None);
         };
         let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
@@ -2490,6 +2792,9 @@ impl Engine<'_> {
                 ReceiptRead::Valid(r)
                     if r.registry_id == registry && r.component.as_deref() == Some(&name) =>
                 {
+                    if folder_is_a_stub(&folder) {
+                        return Err(SwitchBlock::itself_replaced(&format!("{registry}/{part}")));
+                    }
                     Ok(Some(name))
                 }
                 _ => Err(SwitchBlock::InTheWay(self.env.root.display().to_string())),
@@ -2510,6 +2815,7 @@ impl Engine<'_> {
             backup: None,
             contention: self.contention(ctx.mode),
             registry_hint: None,
+            turns: self.turns.clone(),
         };
         self.install(sub, options)
             .await
@@ -2551,6 +2857,7 @@ impl Engine<'_> {
             backup,
             contention: self.contention(ctx.mode),
             registry_hint: Some(receipt.registry_id.clone()),
+            turns: self.turns.clone(),
         };
         let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
         match self.install(plan, options).await {
@@ -2847,6 +3154,7 @@ impl Engine<'_> {
             backup: Some(BackupReason::Restore),
             contention: Contention::PERSON,
             registry_hint: chosen.meta.registry_id.clone(),
+            turns: None,
         };
         blocking(move || {
             install::install_in(&seeded, Payload::Backup(backup_name), &root, &options)
@@ -2899,8 +3207,62 @@ impl Engine<'_> {
 }
 
 enum SwitchBlock {
+    /// Another skill, in this place, holds the replacement's name.
     InTheWay(String),
+    /// The replacement would not work here yet; the sentence the row shows.
+    NotReady(String),
     Failed(anyhow::Error),
+}
+
+impl SwitchBlock {
+    /// The installed (or published) `bundle` has no working skill `part`.
+    fn lacks(bundle: &str, part: &str) -> Self {
+        Self::NotReady(format!(
+            "Moved in BAAM to {bundle}/{part}, which {bundle} does not have here yet. This copy \
+             keeps working."
+        ))
+    }
+
+    /// The replacement is a stub itself.
+    fn itself_replaced(target: &str) -> Self {
+        Self::NotReady(format!(
+            "Moved in BAAM to {target}, which was itself replaced. This copy keeps working."
+        ))
+    }
+}
+
+/// The swap was refused because a turn is running.
+fn turn_running(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<InstallRefusal>(),
+        Some(InstallRefusal::TurnRunning(_))
+    )
+}
+
+/// The component of a bundle plan that `part` names: a component's name, or
+/// its folder (catalog rule D4).
+fn plan_member(plan: &ImportPlan, part: &str) -> Option<String> {
+    plan.components
+        .iter()
+        .find(|c| c.name == part)
+        .or_else(|| {
+            plan.components.iter().find(|c| {
+                Path::new(&c.directory)
+                    .file_name()
+                    .is_some_and(|f| f == part)
+            })
+        })
+        .map(|c| c.name.clone())
+}
+
+/// The working skill a redirect to `<bundle>/<part>` leads to in `root`, by
+/// the rule the redirect itself is resolved by; `None` when the installed
+/// bundle has no such part, or the part is a stub.
+fn working_member(root: &Path, bundle: &str, part: &str) -> Option<String> {
+    let skills = SkillsClient::discover_skills_in_directories(&[root.to_path_buf()]);
+    let name = crate::agents::skill_redirects::bundle_member(bundle, part, &skills)?;
+    let metadata = &skills.get(&name)?.metadata;
+    (metadata.superseded_by.is_none() && !metadata.retired).then_some(name)
 }
 
 fn item_from(item: &SkillUpdateItem) -> VersionDigest {

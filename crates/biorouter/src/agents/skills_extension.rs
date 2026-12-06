@@ -3299,8 +3299,10 @@ impl SkillsClient {
         session_id: &str,
         cancellation_token: &CancellationToken,
     ) -> Result<Vec<Content>, String> {
+        use crate::agents::skill_package::install;
+
         let params: RemoveSkillPackageParams = Self::parse_tool_args(arguments)?;
-        let root = crate::agents::skill_package::install::install_root();
+        let root = install::install_root();
         let targets = Self::preflight_removal_targets(params, &root, &root)?;
         let planned: Vec<_> = targets
             .into_iter()
@@ -3318,14 +3320,25 @@ impl SkillsClient {
                 "components": skills,
             })).collect::<Vec<_>>(),
         }));
+        // What the person is agreeing to: the packages go, and any saved copy
+        // of their own edits does not.
+        let mut question = format!(
+            "Permanently remove {} installed skill package(s)?",
+            planned.len()
+        );
+        let kept: usize = planned
+            .iter()
+            .map(|(target, _)| install::edited_copies(target, &root))
+            .sum();
+        if let Some(notice) = install::kept_copies_notice(kept) {
+            question.push(' ');
+            question.push_str(&notice);
+        }
         Self::require_skill_mutation_approval(
             "removeSkillPackage",
             session_id,
             approval,
-            format!(
-                "Permanently remove {} installed skill package(s)?",
-                planned.len()
-            ),
+            question,
             crate::permission::tool_risk::ToolRisk::High,
             cancellation_token,
         )
@@ -3369,6 +3382,11 @@ impl SkillsClient {
                     let seen = kept.seen_from_chat(session_id);
                     if seen != Default::default() {
                         result["keptChoices"] = serde_json::json!(seen);
+                    }
+                    let copies = install::edited_copies(&target, &root);
+                    if let Some(notice) = install::kept_copies_notice(copies) {
+                        result["keptSavedCopies"] = serde_json::json!(copies);
+                        result["notice"] = serde_json::json!(notice);
                     }
                     results.push(result);
                 }
@@ -3986,6 +4004,7 @@ impl SkillsClient {
             env: env.clone(),
             fetcher: &engine_fetcher,
             sessions: Some(&*self.context.session_manager),
+            turns: None,
         };
         match action.as_str() {
             "update" | "switch" => {
@@ -6492,6 +6511,161 @@ Working dir biorouter content
         assert_eq!(payload["results"].as_array().unwrap().len(), 2);
         assert!(!skills_root.join("alpha").exists());
         assert!(!skills_root.join("beta").exists());
+        skill_catalog::invalidate();
+    }
+
+    /// Removing a skill keeps the saved copies of the person's edits, so the
+    /// card asks about exactly that, and the result says it to the model. A
+    /// skill with only routine copies, which go with it, says nothing.
+    #[tokio::test(flavor = "current_thread")]
+    async fn removing_a_skill_says_which_saved_copies_are_kept() {
+        use crate::agents::skill_package::backup::{self, BackupMeta, BackupReason, VersionDigest};
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let skills_root = crate::agents::skill_package::install::install_root();
+        for name in ["edited", "plain", "other"] {
+            let directory = skills_root.join(name);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: fixture\n---\nBody\n"),
+            )
+            .unwrap();
+        }
+        let copies = backup::backup_root(&skills_root);
+        for (id, name, reason) in [
+            ("edited", "20261101T000000Z-changed", BackupReason::Changed),
+            ("edited", "20261102T000000Z-changed", BackupReason::Changed),
+            ("edited", "20261103T000000Z-update", BackupReason::Update),
+            ("plain", "20261103T000000Z-update", BackupReason::Update),
+        ] {
+            let folder = copies.join(id).join(name);
+            fs::create_dir_all(folder.join(backup::TREE)).unwrap();
+            fs::write(folder.join(backup::TREE).join("SKILL.md"), "a copy\n").unwrap();
+            backup::write_meta(
+                &folder,
+                &BackupMeta {
+                    reason,
+                    from: VersionDigest::default(),
+                    to: VersionDigest::default(),
+                    registry_id: Some(id.to_string()),
+                    routine: reason == BackupReason::Update,
+                    time: "2026-11-01T00:00:00Z".to_string(),
+                },
+            )
+            .unwrap();
+        }
+        skill_catalog::refresh();
+
+        let session_manager = Arc::new(SessionManager::new(temp.path().join("sessions")));
+        let session = session_manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "removal".to_string(),
+                crate::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let client = Arc::new(
+            SkillsClient::new(PlatformExtensionContext {
+                extension_manager: None,
+                session_manager,
+            })
+            .unwrap(),
+        );
+        // Ask to remove `names`, answer the card, and return what the card
+        // asked with the tool's result.
+        let remove = |names: serde_json::Value| {
+            let (client, session_id) = (client.clone(), session.id.clone());
+            async move {
+                let meta = McpMeta::new(
+                    session_id.clone(),
+                    crate::privacy::CallCapability::for_test_restricted(),
+                );
+                let arguments = serde_json::json!({ "names": names })
+                    .as_object()
+                    .unwrap()
+                    .clone();
+                let call = tokio::spawn(async move {
+                    client
+                        .call_tool(
+                            "removeSkillPackage",
+                            Some(arguments),
+                            meta,
+                            CancellationToken::new(),
+                        )
+                        .await
+                });
+                crate::action_required_manager::ActionRequiredManager::global()
+                    .request_arrived(&session_id)
+                    .await;
+                let (id, prompt) = crate::action_required_manager::ActionRequiredManager::global()
+                    .drain_requests(&session_id)
+                    .iter()
+                    .flat_map(|message| &message.content)
+                    .find_map(|content| {
+                        match content {
+                        crate::conversation::message::MessageContent::ActionRequired(action) => {
+                            match &action.data {
+                                crate::conversation::message::ActionRequiredData::ToolConfirmation {
+                                    id,
+                                    prompt,
+                                    ..
+                                } => Some((id.clone(), prompt.clone().unwrap_or_default())),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                    })
+                    .expect("removal must publish an approval card");
+                assert_eq!(
+                    crate::pending_user_action::PendingUserActions::global().resolve_in_session(
+                        &session_id,
+                        &id,
+                        crate::pending_user_action::UserActionOutcome::Approved {
+                            permission: crate::permission::Permission::AllowOnce,
+                        },
+                        crate::pending_user_action::DecisionAuthority::for_test_proven(),
+                    ),
+                    crate::pending_user_action::ResolveOutcome::Delivered
+                );
+                let removed = call.await.unwrap().unwrap();
+                let text = tool_text(&removed);
+                assert_ne!(removed.is_error, Some(true), "{text}");
+                let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
+                (prompt, payload)
+            }
+        };
+
+        // The negative control first: a batch that keeps nothing.
+        let (question, payload) = remove(serde_json::json!(["plain", "other"])).await;
+        assert_eq!(question, "Permanently remove 2 installed skill package(s)?");
+        for result in payload["results"].as_array().unwrap() {
+            assert!(result.get("keptSavedCopies").is_none(), "{payload}");
+            assert!(result.get("notice").is_none(), "{payload}");
+        }
+        assert!(
+            backup::list(&copies, "plain").is_empty(),
+            "a routine copy outlived its skill"
+        );
+
+        let notice = "2 saved copies of your edits are kept; delete them in Settings > Skills.";
+        let (question, payload) = remove(serde_json::json!(["edited"])).await;
+        assert_eq!(
+            question,
+            format!("Permanently remove 1 installed skill package(s)? {notice}")
+        );
+        let result = &payload["results"][0];
+        assert_eq!(result["status"], "removed", "{payload}");
+        assert_eq!(result["keptSavedCopies"], 2, "{payload}");
+        assert_eq!(result["notice"], notice, "{payload}");
+        assert!(!skills_root.join("edited").exists());
+        assert_eq!(backup::list(&copies, "edited").len(), 2);
         skill_catalog::invalidate();
     }
 

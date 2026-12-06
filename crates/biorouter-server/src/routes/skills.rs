@@ -466,11 +466,85 @@ mod tests {
         )
         .await
         .expect("the removal lands");
-        assert_eq!(removed.id, name);
+        assert_eq!(removed.package.id, name);
+        // The reinstall kept the copy it replaced, which has no receipt to say
+        // it was not edited.
+        assert_eq!(removed.kept_saved_copies, 1);
         assert_eq!(
             published_since(before),
             vec![(CatalogChangeReason::Uninstall, CatalogEntryChange::Removed)]
         );
+    }
+
+    /// The removal reply says which saved copies of the person's edits it kept,
+    /// in the words the desktop, the terminal and the agent's card use.
+    #[tokio::test]
+    async fn the_removal_reply_says_which_saved_copies_are_kept() {
+        use biorouter::agents::skill_package::backup::{
+            self, BackupMeta, BackupReason, VersionDigest,
+        };
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let sandbox = tempfile::tempdir().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(sandbox.path());
+        let root = biorouter::agents::skill_package::install::install_root();
+        std::fs::create_dir_all(root.join("edited")).unwrap();
+        std::fs::write(
+            root.join("edited/SKILL.md"),
+            "---\nname: edited\ndescription: a skill\n---\n\nbody\n",
+        )
+        .unwrap();
+        for (name, routine) in [
+            ("20261101T000000Z-changed", false),
+            ("20261102T000000Z-update", true),
+        ] {
+            let folder = backup::backup_root(&root).join("edited").join(name);
+            std::fs::create_dir_all(folder.join(backup::TREE)).unwrap();
+            std::fs::write(folder.join(backup::TREE).join("SKILL.md"), "a copy\n").unwrap();
+            let reason = if routine {
+                BackupReason::Update
+            } else {
+                BackupReason::Changed
+            };
+            backup::write_meta(
+                &folder,
+                &BackupMeta {
+                    reason,
+                    from: VersionDigest::default(),
+                    to: VersionDigest::default(),
+                    registry_id: Some("edited".to_string()),
+                    routine,
+                    time: "2026-11-01T00:00:00Z".to_string(),
+                },
+            )
+            .unwrap();
+        }
+        biorouter::agents::skill_catalog::invalidate();
+
+        let axum::Json(removed) = super::remove_skill_package(
+            axum::extract::State(crate::state::AppState::new().await.unwrap()),
+            axum::Json(super::RemovePackageRequest {
+                id: "edited".to_string(),
+                source_root: None,
+            }),
+        )
+        .await
+        .expect("the removal lands");
+        let reply = serde_json::to_value(&removed).unwrap();
+        assert_eq!(reply["id"], "edited", "{reply}");
+        assert_eq!(reply["keptSavedCopies"], 1, "{reply}");
+        assert_eq!(
+            reply["notice"], "1 saved copy of your edits is kept; delete it in Settings > Skills.",
+            "{reply}"
+        );
+        assert_eq!(
+            backup::list(&backup::backup_root(&root), "edited").len(),
+            1,
+            "the reply counted a copy that was not kept"
+        );
+        biorouter::agents::skill_catalog::invalidate();
     }
 
     /// J-P06 at the HTTP doors: a per-chat switch naming an old skill name is
@@ -588,7 +662,10 @@ mod tests {
         )
         .await
         .expect("the removal lands");
-        assert_eq!(removed.id, "taste-skill");
+        assert_eq!(removed.package.id, "taste-skill");
+        // Nothing was kept, so nothing is said about it.
+        assert_eq!(removed.kept_saved_copies, 0);
+        assert_eq!(removed.notice, None);
         let over =
             biorouter::agents::session_skills::for_session(state.session_manager(), &session.id)
                 .await
@@ -686,9 +763,19 @@ mod tests {
                 && body.contains("&& state.has_active_turns();"),
             "only a check without a person is deferred, and only while a turn runs"
         );
-        assert!(body.contains("(true, _) => RunMode::DISPLAY,"));
-        assert!(body.contains("(false, true) => RunMode::PERSON,"));
-        assert!(body.contains("(false, false) => RunMode::SCHEDULED,"));
+        let arm = |from: &str, to: &str| {
+            let after = body.split_once(from).unwrap_or_else(|| panic!("{from}")).1;
+            after.split_once(to).unwrap_or_else(|| panic!("{to}")).0
+        };
+        assert!(arm("(true, _) =>", "(false, true) =>").contains("RunMode::DISPLAY"));
+        assert!(arm("(false, true) =>", "(false, false) =>").contains("RunMode::PERSON"));
+        let scheduled = arm("(false, false) =>", ".map_err(");
+        assert!(
+            scheduled.contains("skill_update::check_between_turns(")
+                && scheduled.contains("crate::skill_updates::turns(&state)"),
+            "a check without a person looks at the turns before each folder too: {scheduled}"
+        );
+        assert!(body.contains("let deferred = deferred || report.deferred;"));
         assert!(body.contains("crate::skill_updates::defer_apply(state.clone(), load);"));
     }
 
@@ -1015,13 +1102,28 @@ pub async fn install_skill_package(
     }))
 }
 
+/// A package that was removed, and what its removal kept.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedPackage {
+    #[serde(flatten)]
+    pub package: PackageSummary,
+    /// The saved copies of the person's own edits, which outlive the skill.
+    /// Settings > Skills restores or deletes them.
+    pub kept_saved_copies: usize,
+    /// The same in one line for a person, when there are any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
 /// Remove an installed package or single skill, and every component with it.
+/// The saved copies of the person's own edits are kept.
 #[utoipa::path(
     post,
     path = "/skills/packages/remove",
     request_body = RemovePackageRequest,
     responses(
-        (status = 200, description = "Removed", body = PackageSummary),
+        (status = 200, description = "Removed", body = RemovedPackage),
         (status = 401, description = "Unauthorized - invalid or missing secret key"),
         (status = 404, description = "No such package"),
     ),
@@ -1031,7 +1133,7 @@ pub async fn install_skill_package(
 pub async fn remove_skill_package(
     State(state): State<Arc<AppState>>,
     Json(request): Json<RemovePackageRequest>,
-) -> Result<Json<PackageSummary>, (StatusCode, String)> {
+) -> Result<Json<RemovedPackage>, (StatusCode, String)> {
     let root = match request.source_root.as_deref() {
         None => skill_package::install::install_root(),
         Some(requested) => skill_catalog::roots()
@@ -1055,7 +1157,12 @@ pub async fn remove_skill_package(
     // The package id stands in for its components: consumers refetch on the
     // revision and read nothing else from the event.
     CatalogEvents::global().publish_skill_package_removed(std::slice::from_ref(&removed.id), None);
-    Ok(Json(removed))
+    let kept = skill_package::install::edited_copies(&request.id, &root);
+    Ok(Json(RemovedPackage {
+        package: removed,
+        kept_saved_copies: kept,
+        notice: skill_package::install::kept_copies_notice(kept),
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1233,20 +1340,24 @@ pub async fn check_skill_updates(
             let deferred = !person
                 && load.is_live_within(skill_update::LIVE_WITHIN)
                 && state.has_active_turns();
-            let mode = match (deferred, person) {
-                (true, _) => RunMode::DISPLAY,
-                (false, true) => RunMode::PERSON,
-                (false, false) => RunMode::SCHEDULED,
-            };
-            let report = skill_update::check_now(
-                &UpdateEnv::biorouter(),
-                &load,
-                mode,
-                Some(std::time::Duration::from_secs(30)),
-                Some(state.session_manager()),
-            )
-            .await
+            let env = UpdateEnv::biorouter();
+            let wait = Some(std::time::Duration::from_secs(30));
+            let sessions = Some(state.session_manager());
+            let report = match (deferred, person) {
+                (true, _) => {
+                    skill_update::check_now(&env, &load, RunMode::DISPLAY, wait, sessions).await
+                }
+                (false, true) => {
+                    skill_update::check_now(&env, &load, RunMode::PERSON, wait, sessions).await
+                }
+                (false, false) => {
+                    let turns = crate::skill_updates::turns(&state);
+                    skill_update::check_between_turns(&env, &load, wait, sessions, &turns).await
+                }
+            }
             .map_err(update_error)?;
+            // A turn that started during the run leaves the rest for later.
+            let deferred = deferred || report.deferred;
             crate::skill_updates::remember(&report);
             if deferred {
                 crate::skill_updates::defer_apply(state.clone(), load);
@@ -1440,6 +1551,7 @@ pub async fn set_skill_update_settings(
         env: UpdateEnv::biorouter(),
         fetcher: &fetcher,
         sessions: Some(state.session_manager()),
+        turns: None,
     };
     engine
         .set_updates(
@@ -1516,6 +1628,7 @@ pub async fn restore_skill_backup(
         env: UpdateEnv::biorouter(),
         fetcher: &fetcher,
         sessions: Some(state.session_manager()),
+        turns: None,
     };
     let restored = engine
         .restore(&request.id, request.backup.as_deref())
@@ -1571,6 +1684,7 @@ pub async fn delete_skill_backups(
         env: UpdateEnv::biorouter(),
         fetcher: &fetcher,
         sessions: Some(state.session_manager()),
+        turns: None,
     };
     let deleted = engine
         .delete_backups(&request.id, request.backup.as_deref())

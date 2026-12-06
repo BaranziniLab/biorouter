@@ -7127,6 +7127,21 @@ export type RemovePackageRequest = {
     sourceRoot?: string | null;
 };
 
+/**
+ * A package that was removed, and what its removal kept.
+ */
+export type RemovedPackage = PackageSummary & {
+    /**
+     * The saved copies of the person's own edits, which outlive the skill.
+     * Settings > Skills restores or deletes them.
+     */
+    keptSavedCopies: number;
+    /**
+     * The same in one line for a person, when there are any.
+     */
+    notice?: string | null;
+};
+
 export type Rename = {
     from: string;
     to: string;
@@ -7427,6 +7442,11 @@ export type RunReport = {
      * Skill names whose files changed, for the catalog event.
      */
     changedSkills: Array<string>;
+    /**
+     * A chat turn was running, so from there on the run changed nothing: what
+     * it left waits until the turn ends.
+     */
+    deferred?: boolean;
     /**
      * Any skill failed to update in this run.
      */
@@ -19195,7 +19215,7 @@ export type RemoveSkillPackageResponses = {
     /**
      * Removed
      */
-    200: PackageSummary;
+    200: RemovedPackage;
 };
 
 export type RemoveSkillPackageResponse = RemoveSkillPackageResponses[keyof RemoveSkillPackageResponses];

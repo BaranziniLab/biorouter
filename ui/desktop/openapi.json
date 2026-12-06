@@ -13464,6 +13464,7 @@
           "skills"
         ],
         "summary": "Remove an installed package or single skill, and every component with it.",
+        "description": "The saved copies of the person's own edits are kept.",
         "operationId": "remove_skill_package",
         "requestBody": {
           "content": {
@@ -13481,7 +13482,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PackageSummary"
+                  "$ref": "#/components/schemas/RemovedPackage"
                 }
               }
             }
@@ -28601,6 +28602,32 @@
           }
         }
       },
+      "RemovedPackage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PackageSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "keptSavedCopies"
+            ],
+            "properties": {
+              "keptSavedCopies": {
+                "type": "integer",
+                "description": "The saved copies of the person's own edits, which outlive the skill.\nSettings > Skills restores or deletes them.",
+                "minimum": 0
+              },
+              "notice": {
+                "type": "string",
+                "description": "The same in one line for a person, when there are any.",
+                "nullable": true
+              }
+            }
+          }
+        ],
+        "description": "A package that was removed, and what its removal kept."
+      },
       "Rename": {
         "type": "object",
         "required": [
@@ -29384,6 +29411,10 @@
               "type": "string"
             },
             "description": "Skill names whose files changed, for the catalog event."
+          },
+          "deferred": {
+            "type": "boolean",
+            "description": "A chat turn was running, so from there on the run changed nothing: what\nit left waits until the turn ends."
           },
           "failed": {
             "type": "boolean",
