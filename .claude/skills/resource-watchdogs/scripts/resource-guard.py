@@ -21,6 +21,7 @@ only; works with the system Python 3.9. Tested on macOS; on Linux the macOS-only
 (memory pressure, paging, thermal, CPU idle) are recorded as null.
 """
 import argparse
+import calendar
 import fcntl
 import json
 import os
@@ -67,6 +68,19 @@ ORPHAN_NAME = re.compile(
     re.I,
 )
 SYSTEM_PREFIXES = ("/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/")
+
+# Docker build cache. The filtered prune removes cache unused for DOCKER_CACHE_DAYS; the whole
+# step (measurements, filtered prune and fallback) shares one time budget.
+DOCKER_CACHE_DAYS = 7
+DOCKER_CACHE_BUDGET_S = 600
+DOCKER_MEASURE_S = 120
+DOCKER_FALLBACK_MIN_S = 60  # the fallback is skipped when less than this is left of the budget
+# A drop in reclaimable build cache smaller than this (or 1% of it) is rounding or a concurrent
+# build, not a prune that worked: docker prints sizes to three or four significant digits.
+DOCKER_NOTHING_FREED = 10 * 1000 ** 2
+DOCKER_SIZE = re.compile(r"\s*([0-9.]+(?:e[+-]?[0-9]+)?)\s*([kKMGTPE]?)(i?)B\b")
+DOCKER_SINCE_UNITS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400,
+                      "month": 30 * 86400, "year": 365 * 86400}
 
 STOP = False
 
@@ -208,6 +222,143 @@ def processes():
 def command_lines():
     """Every running command line joined into one string, or None when ps failed."""
     return output(["ps", "-axww", "-o", "command="])
+
+
+# ---------------------------------------------------------------------------- docker build cache
+
+
+def docker_bytes(text):
+    """Bytes in a size docker prints ("29.7MB", "1.85kB", "0B", "1e+03MB", "14.69GB (98%)")."""
+    m = DOCKER_SIZE.match(str(text or ""))
+    if not m:
+        return None
+    try:
+        value = float(m.group(1))
+    except ValueError:
+        return None
+    power = {"": 0, "K": 1, "M": 2, "G": 3, "T": 4, "P": 5, "E": 6}[m.group(2).upper()]
+    return int(value * (1024 if m.group(3) else 1000) ** power)
+
+
+def docker_time(text):
+    """Epoch seconds of a time docker prints as Go's time.String()
+    ("2026-10-13 20:50:58.44824059 +0000 UTC") or as RFC 3339, else None."""
+    m = re.match(r"\s*(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.\d+)?\s*(Z|[+-]\d\d:?\d\d)?",
+                 str(text or ""))
+    if not m:
+        return None
+    fields = [int(x) for x in m.groups()[:6]]
+    zone = m.group(7) or "Z"
+    offset = 0
+    if zone != "Z":
+        digits = zone[1:].replace(":", "")
+        offset = (int(digits[:2]) * 3600 + int(digits[2:]) * 60) * (1 if zone[0] == "+" else -1)
+    try:
+        return calendar.timegm(tuple(fields) + (0, 0, 0)) - offset
+    except (OverflowError, ValueError):
+        return None
+
+
+def docker_since(text):
+    """Seconds in docker's "3 weeks ago", "About an hour ago", "Less than a second ago", else None.
+    Docker rounds these down, so a parsed age is never more than the real one."""
+    t = str(text or "").strip().lower()
+    if t.startswith("less than a second"):
+        return 0
+    m = re.match(r"(?:about )?(an?|\d+) (second|minute|hour|day|week|month|year)s? ago$", t)
+    if not m:
+        return None
+    n = 1 if m.group(1) in ("a", "an") else int(m.group(1))
+    return n * DOCKER_SINCE_UNITS[m.group(2)]
+
+
+def docker_true(value):
+    return value is True or str(value).strip().lower() == "true"
+
+
+def cache_usage_from_records(records, now):
+    """Sum the build cache records of `docker system df -v`: "private" is what no running build
+    holds and no image shares (what `docker builder prune -f` can free; `docker system df` calls it
+    reclaimable), "stale" the part of it last used more than DOCKER_CACHE_DAYS ago, None when a
+    record's time cannot be read."""
+    cutoff = now - DOCKER_CACHE_DAYS * 86400
+    private = stale = 0
+    ages_known = True
+    for r in records:
+        if not isinstance(r, dict) or docker_true(r.get("InUse")) or docker_true(r.get("Shared")):
+            continue
+        size = docker_bytes(r.get("Size")) or 0
+        private += size
+        used = docker_time(r.get("LastUsedAt"))
+        if used is None:
+            age = docker_since(r.get("LastUsedSince"))
+            used = None if age is None else now - age
+        if used is None:
+            ages_known = False
+        elif used <= cutoff:
+            stale += size
+    return {"private": private, "stale": stale if ages_known else None, "records": len(records)}
+
+
+def build_cache_usage(deadline):
+    """({"private", "stale", "records"}, None) for the build cache, or (None, why) when docker gave
+    no figure. Read-only: `docker system df`."""
+    def budget():
+        return max(1, min(DOCKER_MEASURE_S, deadline - time.time()))
+
+    if deadline - time.time() < 1:
+        return None, "no time left in the budget"
+    rc, out, err = run(["docker", "system", "df", "-v", "--format", "{{json .}}"], budget())
+    if rc == 0:
+        try:
+            records = json.loads(out).get("BuildCache")
+        except (ValueError, AttributeError):
+            records = None
+        if isinstance(records, list):
+            return cache_usage_from_records(records, time.time()), None
+    # A CLI without per-record output still prints the daemon's reclaimable figure.
+    rc2, out2, err2 = run(["docker", "system", "df", "--format", "{{json .}}"], budget())
+    if rc2 == 0:
+        for line in out2.splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("Type") == "Build Cache":
+                private = docker_bytes(row.get("Reclaimable"))
+                if private is not None:
+                    return {"private": private, "stale": None, "records": None}, None
+    why = (err2 or err).strip() or "docker system df printed no build cache figure"
+    return None, why.splitlines()[-1][:200]
+
+
+def docker_prune(cmd, timeout):
+    """(returncode, last output line) of a prune command; returncode None when it could not run
+    or timed out."""
+    rc, out, err = run(cmd, timeout)
+    return rc, (out.strip().splitlines() or [err.strip() or "no output"])[-1][:200]
+
+
+def docker_build_running(commands):
+    """True when a docker build seems to run (docker build, buildx build or bake, compose build,
+    buildctl), None when ps failed. Matched on argv[0] and whole words, so a path containing
+    "build" or another program's "--docker" flag does not count."""
+    if commands is None:
+        return None
+    for line in commands.splitlines():
+        tokens = line.split()
+        if not tokens:
+            continue
+        name = os.path.basename(tokens[0])
+        if name == "buildctl":
+            return True
+        if name in ("docker", "docker-buildx", "docker-compose") and any(t in ("build", "bake") for t in tokens[1:]):
+            return True
+    return False
+
+
+def gib(n):
+    return None if n is None else round(n / GIB, 2)
 
 
 # ---------------------------------------------------------------------------- cargo targets
@@ -633,15 +784,95 @@ class Guard:
         if rc != 0:
             self.log({"event": "skip", "rule": "docker", "why": "docker not answering"})
             return
-        steps = (("docker-dangling-images", ["docker", "image", "prune", "-f"], 300),
-                 ("docker-build-cache-7d", ["docker", "builder", "prune", "-a", "-f", "--filter", "until=168h"], 600))
-        for rule, cmd, timeout in steps:
-            if self.a.dry_run:
-                self.log({"event": "purge", "rule": rule, "cmd": " ".join(cmd), "dry_run": True})
-                continue
-            rc, out, err = run(cmd, timeout)
-            last = (out.strip().splitlines() or [err.strip() or "no output"])[-1]
-            self.log({"event": "purge", "rule": rule, "rc": rc, "result": last[:200], "dry_run": False})
+        cmd = ["docker", "image", "prune", "-f"]
+        if self.a.dry_run:
+            self.log({"event": "purge", "rule": "docker-dangling-images", "cmd": " ".join(cmd), "dry_run": True})
+        else:
+            rc, last = docker_prune(cmd, 300)
+            self.log({"event": "purge", "rule": "docker-dangling-images", "rc": rc, "result": last, "dry_run": False})
+        self.purge_build_cache()
+
+    def purge_build_cache(self):
+        """Build cache unused for DOCKER_CACHE_DAYS, on the classic and the containerd image store.
+
+        The filtered prune works on the classic store. On Docker 29.5.3 with the containerd image
+        store every filtered prune freed 0 B (2026-12-05 and 06) while `docker builder prune -f`
+        freed 5.9 GB. So when the filtered prune frees nothing and at least --docker-fallback-gib of
+        cache unused for DOCKER_CACHE_DAYS is still reclaimable, the unfiltered prune runs, unless a
+        docker build is running. On that store it removes every unused record no image shares,
+        recent ones too. No `-a` there: it would add records shared with images, whose bytes the
+        image keeps, and the Dockerfile frontend, which the next build downloads again. BuildKit
+        never removes a record a running build holds, and builder prune never touches volumes or
+        tagged images. Measurements and both prunes share DOCKER_CACHE_BUDGET_S."""
+        deadline = time.time() + DOCKER_CACHE_BUDGET_S
+        floor = self.a.docker_fallback_gib * GIB
+        window = f"unused for over {DOCKER_CACHE_DAYS} days"
+        filtered = ["docker", "builder", "prune", "-a", "-f", "--filter", f"until={DOCKER_CACHE_DAYS * 24}h"]
+        fallback = ["docker", "builder", "prune", "-f"]
+
+        def sizes(rec, usage, tag):
+            if usage is not None:
+                rec[f"reclaimable_{tag}_gib"] = gib(usage["private"])
+                rec[f"stale_{tag}_gib"] = gib(usage["stale"])
+            return rec
+
+        before, why = build_cache_usage(deadline)
+        if before is not None and before["private"] == 0:
+            self.log({"event": "skip", "rule": "docker-build-cache", "records": before["records"],
+                      "why": "no reclaimable build cache: every record is in use or shared with an image"})
+            return
+        if self.a.dry_run:
+            rec = {"event": "purge", "rule": "docker-build-cache-7d", "cmd": " ".join(filtered),
+                   "fallback_cmd": " ".join(fallback), "dry_run": True,
+                   "fallback": f"runs only if the filtered prune frees nothing and at least "
+                               f"{self.a.docker_fallback_gib:g} GiB {window} stays reclaimable"}
+            if before is None:
+                rec["measure"] = why
+            self.log(sizes(rec, before, "before"))
+            return
+
+        rc, last = docker_prune(filtered, max(1, deadline - time.time()))
+        after, why_after = build_cache_usage(deadline) if before is not None else (None, why)
+        rec = {"event": "purge", "rule": "docker-build-cache-7d", "cmd": " ".join(filtered), "rc": rc,
+               "result": last, "dry_run": False}
+        sizes(sizes(rec, before, "before"), after, "after")
+        skip, left, what = None, None, window
+        if before is None or after is None:
+            skip = f"skipped: could not measure the build cache ({why_after})"
+        else:
+            freed = before["private"] - after["private"]
+            rec["freed_gib"] = gib(max(0, freed))
+            left = after["stale"] if after["stale"] is not None else after["private"]
+            if after["stale"] is None:
+                what = "reclaimable (record ages unreadable)"
+            busy = docker_build_running(command_lines())  # now, not at the start of the pass
+            if rc != 0:
+                skip = "skipped: the filtered prune failed"
+            elif freed >= max(DOCKER_NOTHING_FREED, before["private"] // 100):
+                skip = "not needed: the filtered prune freed space"
+            elif left < floor:
+                skip = f"not needed: {gib(left)} GiB {what}, under the {self.a.docker_fallback_gib:g} GiB floor"
+            elif busy is None:
+                skip = "skipped: ps failed, so a docker build may be running"
+            elif busy:
+                skip = "skipped: a docker build is running"
+            elif deadline - time.time() < DOCKER_FALLBACK_MIN_S:
+                skip = f"skipped: under {DOCKER_FALLBACK_MIN_S} s left of the {DOCKER_CACHE_BUDGET_S} s budget"
+        rec["fallback"] = skip or f"ran: the filtered prune freed nothing and {gib(left)} GiB {what} stayed"
+        self.log(rec)
+        if skip:
+            return
+
+        rc, last = docker_prune(fallback, max(1, deadline - time.time()))
+        final, why_final = build_cache_usage(deadline)
+        rec = {"event": "purge", "rule": "docker-build-cache-unused", "cmd": " ".join(fallback), "rc": rc,
+               "result": last, "dry_run": False}
+        sizes(sizes(rec, after, "before"), final, "after")
+        if final is None:
+            rec["measure"] = why_final
+        else:
+            rec["freed_gib"] = gib(max(0, after["private"] - final["private"]))
+        self.log(rec)
 
     def goal_met(self):
         return not self.a.dry_run and free_gib(self.volume) >= self.a.goal_gib
@@ -786,7 +1017,12 @@ def parse_args(argv):
     p.add_argument("--skip-download-caches", action="store_true",
                    help="leave the Homebrew, pip and npm download caches alone")
     p.add_argument("--docker", action="store_true",
-                   help="tier 2+: prune dangling images and build cache older than 7 days (never volumes)")
+                   help="tier 2+: prune dangling images and build cache unused for 7 days "
+                        "(never volumes or tagged images)")
+    p.add_argument("--docker-fallback-gib", type=float, default=1,
+                   help="with --docker: when the filtered build cache prune frees nothing (the containerd "
+                        "image store), run `docker builder prune -f` if at least this much cache unused for "
+                        "7 days stays reclaimable")
     p.add_argument("--swapout-rate", type=float, default=200, help="swapouts per second that count as paging")
     p.add_argument("--streak", type=int, default=3, help="consecutive samples before a paging or orphan alert")
     p.add_argument("--orphan-cpu", type=float, default=50, help="CPU percent that makes an orphan suspect")
@@ -802,6 +1038,8 @@ def parse_args(argv):
         p.error("tiers must satisfy t1 > t2 > t3 > 0")
     if a.goal_gib <= a.t1:
         p.error("--goal-gib must be above --t1")
+    if a.docker_fallback_gib < 0:
+        p.error("--docker-fallback-gib must be 0 or more")
     return a
 
 
