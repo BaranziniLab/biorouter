@@ -5,7 +5,8 @@
 > **Status:** Current. Checked against `MODEL_CATALOG` and `RETIRED_MODELS` in
 > [`crates/biorouter/src/providers/llamacpp.rs`](../../../crates/biorouter/src/providers/llamacpp.rs)
 > and against [`llamacpp_sidecar.rs`](../../../crates/biorouter/src/providers/llamacpp_sidecar.rs)
-> on 2026-10-10, at the pinned llama.cpp build b11429. The code is the source of truth.
+> on 2026-10-10 at llama.cpp build b11429, and again on 2026-12-05 when the pin moved to build
+> b12977. The code is the source of truth.
 > **Audience:** end users choosing a local model, and developers changing the catalog.
 
 Until October 2026 the catalog offered seven Gemma 4 and Qwen3.6 models, defaulting to small
@@ -74,7 +75,11 @@ The sidecar looks for a copy already on disk before downloading anything:
    Silicon the bare tag pulls an MLX build, which llama-server cannot load, so it does not count
    as downloaded.
 3. **A download** with llama.cpp's `-hf`, into the shared model store (`OLLAMA_MODELS`, or
-   `~/.ollama/models`).
+   `~/.ollama/models`). A catalog model also names its pinned file with `--hf-file`, so the
+   download is exactly that file. From build b12977 llama.cpp matches the quant in a spec only
+   as a whole word, and `:Q4_0` alone no longer finds Gemma 4's `gemma-4-31B_q4_0-it.gguf`. A
+   raw `owner/repo:QUANT` spec still relies on that match, so in its file name the quant must
+   follow a `-`, `.` or `/` (as in `model-Q4_K_M.gguf`), not a `_`.
 
 `biorouter models local list` labels each model with the copy the sidecar would start from, in
 this order.
@@ -136,8 +141,9 @@ off. Reasoning is shown in the terminal, one block per thinking phase when the p
 
 ## Speed
 
-Measured on 2026-10-10 on an Apple M4 Max with nothing else on the GPU (128k window, q8_0 KV
-cache, thinking off):
+Measured on 2026-10-10 on an Apple M4 Max with nothing else on the GPU, at llama.cpp build
+b11429 (128k window, q8_0 KV cache, thinking off). These figures have not been re-measured on
+the current pin, b12977:
 
 | Model | Cold prompt of ~31,000 tokens | Free text | Rewriting a file |
 | --- | --- | --- | --- |

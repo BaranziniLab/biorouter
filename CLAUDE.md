@@ -649,7 +649,11 @@ prompt both catalog models made structured tool calls reliably.
   followed — an Apple Silicon pull of the bare tag is MLX safetensors, which is
   not loadable and counts as not downloaded); only then `-hf`, which downloads
   into the Ollama model store (`LLAMA_CACHE` = `OLLAMA_MODELS` or
-  `~/.ollama/models`). Port 11543, q8_0 KV cache.
+  `~/.ollama/models`). A catalog model's `-hf` also passes `--hf-file` with
+  the pinned file name: from b12977 llama.cpp matches the quant tag only as a
+  whole token (#31620), so `:Q4_0` alone no longer finds Gemma 4's
+  `gemma-4-31B_q4_0-it.gguf`. A raw spec still relies on the tag search.
+  Port 11543, q8_0 KV cache.
 - **Context window:** `default_context_size()` is 128k at ≥48 GiB of
   GPU-addressable memory (unified memory on Apple Silicon, VRAM on a discrete
   GPU, system RAM on a CPU-only machine), else 64k. **There is no 32k tier**:
@@ -744,18 +748,24 @@ prompt both catalog models made structured tool calls reliably.
   **Orphan reaping:** statics never drop, so `kill_on_drop` cannot cover
   process exit; spawns are recorded in `<data>/llamacpp/run/<ppid>.pid` and
   the next `ensure()` in any Biorouter process kills children of dead parents.
-- **Pinned build:** `LLAMA_SERVER_BUILD = "b11429"` in the sidecar must match
-  `LLAMA_BUILD` in `ui/desktop/scripts/fetch-llama-server.js`, which downloads
+- **Pinned build:** `LLAMA_SERVER_BUILD = "b12977"` in the sidecar must match
+  `LLAMA_BUILD` in `ui/desktop/scripts/fetch-llama-server.js` (a sidecar test,
+  `the_desktop_fetch_script_pins_the_same_build`, fails when they differ), which downloads
   per-platform archives at package time into `src/bin/llamacpp/` and checks
   each against its pinned SHA-256 (`ASSET_SHA256`, plus the LICENSE) before
   extracting — an asset with no pinned digest is refused, so a bump must add the
   digests from `gh api repos/ggml-org/llama.cpp/releases/tags/<build>`. Builds:
   mac arm64 = Metal, mac x64 = CPU only, win = Vulkan with CPU fallback via ggml
   dynamic backends, linux = CPU; CUDA stays opt-in via
-  `BIOROUTER_LLAMACPP_BIN`. b11429 (2026-10-05) is the first build with every
-  fix the two models need (Qwen3 tool parser, `reasoning_effort` in templates,
-  the Gemma 4 required-tool grammar fix, `-hf` skipping draft files). Bump the
-  pin deliberately and smoke-test — llama.cpp releases multiple times a day
+  `BIOROUTER_LLAMACPP_BIN`. b12977 (2026-12-04, llama.cpp v1.1.1) is the first
+  named release with the two fixes local decision models need (non-causal
+  prompts batched with `--parallel` above 1, #32713; Clef-Flash on ARM CPUs,
+  #32962). The pin before it, b11429 (2026-10-05), was the first build with
+  every fix the two catalog models need (Qwen3 tool parser, `reasoning_effort`
+  in templates, the Gemma 4 required-tool grammar fix, `-hf` skipping draft
+  files), and b12977 carries them all. The measurements above are labelled
+  with the build they ran on; none was re-run on b12977. Bump the pin
+  deliberately and smoke-test, because llama.cpp releases multiple times a day
   with no semver.
 - **Linux floor:** llama-server needs glibc ≥ 2.35-ish plus `libssl3` and
   `libgomp1` (declared in the deb/rpm maker configs in `forge.config.ts`) —

@@ -59,7 +59,7 @@ surfaces and checks can be compared line for line.
   `llamacpp_integration` suite and the `llamacpp_survey` harness verifies each model's
   availability, tool calling at the size of a real first turn, streaming and speed, and records
   the security invariants the sidecar must not regress. Both were rewritten on 2026-10-10 for
-  llama.cpp build b11429.
+  llama.cpp build b11429 and updated on 2026-12-05 for build b12977.
 - **[Local inference validation record](../history/local-inference-2026-10/local-inference-validation.md)**: the historical source-scoped local and
   live validation record for the local inference fix. The privacy-corrected code passes six compilation
   boundaries, 9,328 workspace tests, 21 local gates and five fresh-executable checks. Interim H1

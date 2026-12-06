@@ -4,8 +4,9 @@
 > it, for verifying every model in the bundled **Llama Server** (`llamacpp`) provider catalog:
 > availability, correctness, tool calling at the size of a real first turn, streaming, speed,
 > and the security invariants the managed sidecar must keep.
-> **Status:** Current. Rewritten on 2026-10-10 for the two-model catalog and the pinned
-> llama.cpp build b11429, checked against
+> **Status:** Current. Rewritten on 2026-10-10 for the two-model catalog at llama.cpp build
+> b11429, and updated on 2026-12-05 for the pin's move to build b12977, which this battery has
+> not yet been run against. Checked against
 > [`crates/biorouter/src/providers/llamacpp.rs`](../../../crates/biorouter/src/providers/llamacpp.rs)
 > and [`crates/biorouter/src/providers/llamacpp_sidecar.rs`](../../../crates/biorouter/src/providers/llamacpp_sidecar.rs),
 > which stay the source of truth. A pass is only meaningful against the build it ran on.
@@ -118,18 +119,20 @@ reused by later runs, by the app and by Ollama's own tooling.
 | 6 | **Streaming** | A streamed count to five | More than one chunk, non-empty text |
 | 7 | **Speed** | A timed generation | Tokens per second from the reported output tokens |
 
-Reference numbers, measured on 2026-10-10 on an M4 Max with nothing else on the GPU (128k
-window, q8_0 KV cache, thinking off): Qwen3.8 27B prefilled ~31,000 tokens in 156 s and wrote
+Reference numbers, measured on 2026-10-10 on an M4 Max with nothing else on the GPU, at build
+b11429 (128k window, q8_0 KV cache, thinking off): Qwen3.8 27B prefilled ~31,000 tokens in 156 s and wrote
 free text at 18.3 tokens per second; Gemma 4 31B took 238 s and wrote at 16.9. A machine at the
 32 GiB minimum has a fraction of those GPU cores and will be several times slower.
 
 ## Launch flags to expect
 
-The sidecar logs its argv at start (`Starting llama-server (b11429) ...`). Check it against
+The sidecar logs its argv at start (`Starting llama-server (b12977) ...`). Check it against
 this list:
 
 - `-m <file>` when the model is cached (the catalog's Hugging Face file first, then a GGUF in
-  Ollama's store), and `-hf <spec>` only when nothing is cached.
+  Ollama's store), and `-hf <spec>` only when nothing is cached. For a catalog model `-hf` is
+  followed by `--hf-file <file>`, the file the catalog pins (`Qwen3.8-27B-Q4_K_M.gguf` or
+  `gemma-4-31B_q4_0-it.gguf`); without it build b12977 cannot find the Gemma 4 file.
 - `--alias <name> --ctx-size <n> --parallel 1 --jinja --no-ui --no-slots --no-mmproj`.
 - `--ctx-size` 131072 with at least 48 GiB of GPU-addressable memory, else 65536, unless
   `LLAMACPP_CONTEXT_SIZE` pins it. Never 32768: Biorouter's instructions and tools alone take
@@ -178,7 +181,11 @@ Each is enforced in code and covered by a unit test. Do not regress them:
   the way llama.cpp parses them: `_` becomes `-` in a `--` flag, `--flag=value` is split, and a
   argument arity and value-token shape are checked. Missing or flag-shaped required values
   are rejected; `--flash-attn` values get an explicit enum check. Most numeric and range
-  constraints remain for llama-server to validate.
+  constraints remain for llama-server to validate. Flags a newer build adds are refused until
+  someone adds them on purpose; build b12977 added `--connect` and `--connect-code` (a
+  peer-to-peer tunnel through a `llama-connect` program the app does not ship),
+  `--allow-unauthenticated-tools`, `--ui-agent` and two switches that let the server fetch
+  private network addresses, and the tests name each of them.
 - **The bind and the key file come last** in the argv, after the user's arguments, as a second
   layer behind the allowlist.
 - **The child's environment is scrubbed.** Every `LLAMA_*` variable (llama-server reads most

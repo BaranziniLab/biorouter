@@ -2,7 +2,7 @@
 
 This folder covers the bundled **Llama Server** (`llamacpp`) provider: the zero-setup
 local-inference path, where the desktop app ships a pinned `llama-server` binary from llama.cpp
-(build b11429) and manages it as a sidecar process. It offers exactly two models, Qwen3.8 27B
+(build b12977) and manages it as a sidecar process. It offers exactly two models, Qwen3.8 27B
 (the default) and Gemma 4 31B. The pages here say what those models are and how the sidecar
 runs them, and how to confirm, after a change, that both still load, answer, call tools and
 stream, and that the sidecar's security invariants still hold.
