@@ -117,7 +117,8 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
   const [error, setError] = useState<string | null>(null);
   const nothingToCompactId = useId();
   const barRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
+  // The drag in progress: the chat it began on, and its one way to end.
+  const dragRef = useRef<{ incarnation: string; end: (save: boolean) => void } | null>(null);
   const pendingPctRef = useRef<number | null>(null);
   const live = useRef(false);
   const writeSequence = useRef(0);
@@ -137,6 +138,20 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
     [showThreshold]
   );
 
+  // An incarnation names one chat for that chat's whole life. The same id with another one is
+  // another chat (a deleted chat's id can be handed out again), so it is never followed: a
+  // reading of the chat being dragged leaves the marker to the pointer, and a reading of any
+  // other chat, or of one that can no longer be edited, ends the drag unsaved.
+  const takeReading = useCallback(
+    (reading: SessionCompactionResponse) => {
+      const drag = dragRef.current;
+      if (drag && reading.editable && reading.incarnation === drag.incarnation) return;
+      drag?.end(false);
+      showPreference(reading);
+    },
+    [showPreference]
+  );
+
   useEffect(() => {
     live.current = true;
     const request = new AbortController();
@@ -144,12 +159,8 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
     if (sessionId) {
       void readSessionCompaction(sessionId, request.signal)
         .then((reading) => {
-          if (
-            !request.signal.aborted &&
-            readSequence === writeSequence.current &&
-            !draggingRef.current
-          ) {
-            showPreference(reading);
+          if (!request.signal.aborted && readSequence === writeSequence.current) {
+            takeReading(reading);
           }
         })
         .catch(() => {
@@ -171,7 +182,7 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
       live.current = false;
       request.abort();
     };
-  }, [sessionId, readConfigValue, showPreference, showThreshold, storedDefault, storedCeiling]);
+  }, [sessionId, readConfigValue, takeReading, showThreshold, storedDefault, storedCeiling]);
 
   const incarnation = preference?.incarnation;
   const editable = Boolean(sessionId && incarnation && preference?.editable);
@@ -187,44 +198,23 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
       void writeSessionCompaction(sessionId, incarnation, value)
         .then((reading) => {
           latestReading.current = reading;
-          if (live.current && mine === writeSequence.current && !draggingRef.current) {
-            showPreference(reading);
-          }
+          if (live.current && mine === writeSequence.current) takeReading(reading);
         })
         .catch(() => {
           if (live.current && mine === writeSequence.current) {
-            if (!draggingRef.current && latestReading.current) {
+            if (!dragRef.current && latestReading.current) {
               showPreference(latestReading.current);
             }
             setError('Could not save this chat’s auto-compaction.');
           }
         });
     },
-    [sessionId, incarnation, showPreference]
+    [sessionId, incarnation, showPreference, takeReading]
   );
 
-  // Keying the gauge by session leaves the cleanup bound to the chat where the drag began.
-  const flush = useRef(saveThreshold);
-  useEffect(() => {
-    flush.current = saveThreshold;
-  }, [saveThreshold]);
-  useEffect(
-    () => () => {
-      if (pendingPctRef.current !== null) {
-        flush.current(pendingPctRef.current / 100);
-        pendingPctRef.current = null;
-      }
-    },
-    []
-  );
-
-  const persistThreshold = useCallback(
-    (pctValue: number) => {
-      pendingPctRef.current = null;
-      saveThreshold(pctValue / 100);
-    },
-    [saveThreshold]
-  );
+  // Switching chats remounts the gauge, so a drag it cuts short is saved as its release would
+  // have saved it: to the chat where it began.
+  useEffect(() => () => dragRef.current?.end(true), []);
 
   // Live updates during drag don't hit the API — we only persist on release
   // so a single drag costs one POST, not dozens.
@@ -237,7 +227,8 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
 
   const handleSliderChange = (raw: number) => {
     setThresholdPct(raw);
-    persistThreshold(raw);
+    pendingPctRef.current = null;
+    saveThreshold(raw / 100);
   };
 
   const computePctFromClientX = useCallback((clientX: number): number => {
@@ -249,16 +240,18 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
     return Math.max(1, Math.min(AUTO_COMPACT_MAX_PCT, Math.round(ratio * 100)));
   }, []);
 
-  // Each drag owns its listeners, and only its release, the next press or the
-  // unmount takes them off. An effect that removed them whenever a handler's
-  // identity changed ran its cleanup late (React yields to a paint first), so a
-  // press right after the reply that makes the marker movable lost its moves.
-  const stopDragRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopDragRef.current?.(), []);
-
+  // Each drag owns its listeners, and only its release, the next press, another
+  // chat's reading or the unmount takes them off. An effect that removed them
+  // whenever a handler's identity changed ran its cleanup late (React yields to a
+  // paint first), so a press right after the reply that makes the marker movable
+  // lost its moves.
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
-      if (!editable) return;
+      if (!editable || !incarnation) return;
+      // A reading that has landed but is not drawn yet: the marker under the pointer is
+      // the chat before it, so there is nothing here to drag.
+      const latest = latestReading.current;
+      if (latest && (latest.incarnation !== incarnation || !latest.editable)) return;
       // NOT `preventDefault()`: the press's own focus is what keeps the card.
       // A press inside any footer card moves focus into it (onto the marker,
       // which is focusable, or onto the card's surface for a press on the bar),
@@ -270,25 +263,27 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
       // default also stopped, a text selection dragged out of the bar, is
       // `user-select: none` on `.br-context-gauge` (pickers.css).
       e.stopPropagation();
-      stopDragRef.current?.();
+      // A press while a drag is still open means its release never reached the window. The
+      // marker has one value and this press sets it, so the older one goes unsaved on purpose.
+      dragRef.current?.end(false);
       const move = (event: MouseEvent) => updateThresholdLive(computePctFromClientX(event.clientX));
-      const release = () => {
-        stopDragRef.current?.();
-        if (pendingPctRef.current !== null) persistThreshold(pendingPctRef.current);
-      };
-      stopDragRef.current = () => {
-        draggingRef.current = false;
+      // `saveThreshold` here is the press's own, so it can only write to the chat it names.
+      const end = (save: boolean) => {
+        dragRef.current = null;
         window.removeEventListener('mousemove', move);
         window.removeEventListener('mouseup', release);
-        stopDragRef.current = null;
+        const pending = pendingPctRef.current;
+        pendingPctRef.current = null;
+        if (save && pending !== null) saveThreshold(pending / 100);
       };
-      draggingRef.current = true;
+      const release = () => end(true);
+      dragRef.current = { incarnation, end };
       // Snap to where the user clicked; persist on release.
       move(e.nativeEvent);
       window.addEventListener('mousemove', move);
       window.addEventListener('mouseup', release);
     },
-    [computePctFromClientX, editable, persistThreshold]
+    [computePctFromClientX, editable, incarnation, saveThreshold]
   );
 
   const maxThresholdPct = Math.max(AUTO_COMPACT_MAX_PCT, thresholdPct);

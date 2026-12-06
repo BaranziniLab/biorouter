@@ -338,6 +338,33 @@ describe('the context card’s body', () => {
     }
   });
 
+  // The release can be lost (a native menu takes it). The marker has one value, so the press that
+  // follows replaces the one it left behind: one save, and nothing of the first drag left over.
+  it('lets a second press replace a drag whose release was lost', async () => {
+    const rect = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ left: 0, top: 0, width: 200, height: 8 } as DOMRect);
+    try {
+      const { unmount } = render(gauge());
+      const bar = screen.getByRole('progressbar');
+      await waitFor(() =>
+        expect(screen.getByRole('slider')).toHaveAttribute('aria-disabled', 'false')
+      );
+      fireEvent.mouseDown(bar, { clientX: 100 });
+      fireEvent.mouseMove(window, { clientX: 120 });
+      fireEvent.mouseDown(bar, { clientX: 60 });
+      expect(mocks.write).not.toHaveBeenCalled();
+      // Closing the card saves the drag it cuts short, and no listener of either outlives it.
+      unmount();
+      expect(mocks.write).toHaveBeenCalledExactlyOnceWith('chat-a', '111', 0.3);
+      fireEvent.mouseMove(window, { clientX: 160 });
+      fireEvent.mouseUp(window, { clientX: 160 });
+      expect(mocks.write).toHaveBeenCalledTimes(1);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
   it('runs compaction from a text button, the footer cards’ one action', async () => {
     const user = userEvent.setup();
     const onCompact = vi.fn();
