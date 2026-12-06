@@ -3827,13 +3827,16 @@ mod tests {
     }
 
     /// Forwards a bridged call to a real Extension Manager client, so the card
-    /// the update tool parks is the tool's own, not a stand-in's.
+    /// the update tool parks is the tool's own, not a stand-in's. Unix only,
+    /// like the one test that uses it.
+    #[cfg(unix)]
     struct ExtensionManagerToolDispatch {
         client: crate::agents::extension_manager_extension::ExtensionManagerClient,
         // Keeps the manager the client points at alive for the test.
         _manager: Arc<crate::agents::extension_manager::ExtensionManager>,
     }
 
+    #[cfg(unix)]
     #[async_trait::async_trait]
     impl BridgeToolDispatch for ExtensionManagerToolDispatch {
         async fn dispatch(
@@ -3868,6 +3871,10 @@ mod tests {
     /// cannot prove a person, the bridge's included) is refused and the updater
     /// never starts; a proven allow runs it once; and an "Always allow" leaves
     /// no rule, so the next call asks again.
+    ///
+    /// Unix only: the fake CLI is a `#!/bin/sh` script written by
+    /// `coding_agent::test_support`, which is gated the same way.
+    #[cfg(unix)]
     #[tokio::test]
     async fn update_bridge_cannot_approve_a_cli_update_without_a_person() {
         use crate::pending_user_action::{DecisionAuthority, ResolveOutcome};
