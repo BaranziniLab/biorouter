@@ -1414,6 +1414,7 @@ impl Engine<'_> {
 
     // -- whole releases ----------------------------------------------------
 
+    #[allow(clippy::too_many_lines)]
     async fn release_item(
         &self,
         ctx: &mut RunCtx<'_>,
@@ -1731,6 +1732,7 @@ impl Engine<'_> {
     /// Switch a superseded skill: check the stub release names the row's
     /// replacement, install the replacement (or find it), pin the choices, and
     /// only then turn the old folder into the stub.
+    #[allow(clippy::too_many_lines)]
     async fn switch(
         &self,
         ctx: &mut RunCtx<'_>,
@@ -1998,6 +2000,7 @@ impl Engine<'_> {
 
     // -- adoption ------------------------------------------------------------
 
+    #[allow(clippy::too_many_lines)]
     async fn adoption_item(&self, ctx: &mut RunCtx<'_>, id: &str, scan: FolderScan) {
         let dir = self.env.root.join(id);
         let history = history(&self.env, Some(id));
@@ -2224,6 +2227,7 @@ impl Engine<'_> {
 
     // -- components ----------------------------------------------------------
 
+    #[allow(clippy::too_many_lines)]
     async fn component_group(
         &self,
         ctx: &mut RunCtx<'_>,
@@ -2451,7 +2455,7 @@ impl Engine<'_> {
     /// then the stub. One the release retires, or no longer carries, is left
     /// installed and working. Anything else is an ordinary update, held for
     /// the person when they changed their copy.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     async fn component_member(
         &self,
         ctx: &mut RunCtx<'_>,
@@ -2889,6 +2893,7 @@ impl Engine<'_> {
     /// Apply the named waiting items (or every waiting one when `ids` is
     /// empty): an update over a changed copy, or a switch over an edited one,
     /// keeping backups. Runs against `load`, which must be live.
+    #[allow(clippy::too_many_lines)]
     pub async fn apply_waiting(
         &self,
         load: &DeclarationsLoad,

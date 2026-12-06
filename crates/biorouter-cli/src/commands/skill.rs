@@ -1405,6 +1405,7 @@ fn print_history(lines: &[biorouter::agents::skill_package::update::HistoryLine]
 }
 
 /// `biorouter skill update`.
+#[allow(clippy::too_many_lines)]
 pub async fn handle_update(args: UpdateArgs) -> Result<()> {
     use biorouter::agents::skill_package::receipt::UpdatesMode;
     use biorouter::agents::skill_package::update::{self, RunMode, UpdateEnv};

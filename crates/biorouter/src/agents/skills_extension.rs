@@ -3293,6 +3293,7 @@ impl SkillsClient {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn handle_remove_skill_package(
         &self,
         arguments: Option<JsonObject>,
@@ -3881,6 +3882,7 @@ impl SkillsClient {
         )])
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn handle_update_skills(
         &self,
         arguments: Option<JsonObject>,

@@ -614,6 +614,7 @@ fn staged_components(staging: &Path) -> Result<Vec<(String, bool)>> {
 /// (the download, the staging, a copied backup) and right before the first
 /// rename, so a turn that starts while an update is being prepared still finds
 /// the folder it had.
+#[allow(clippy::too_many_lines)]
 fn swap_in(
     root: &Path,
     backups: &Path,
