@@ -1957,9 +1957,13 @@ test('check-catalog reads landing/declarations.json itself', () => {
 
 // ---- credentials-approved --------------------------------------------------
 // Each credentials row makes the secret guard of released apps refuse a read of
-// the stores it lists, so which rows exist is the owner's decision. The check
-// holds every row to a digest the owner approved (APPROVED_CREDENTIAL_ROWS),
-// computed over the row as declarations.json publishes it. These tests compute
+// the stores it lists, so which refusals exist is the owner's decision. The
+// check holds every row to a digest the owner approved (APPROVED_CREDENTIAL_ROWS),
+// computed over the row's stores and token commands as declarations.json
+// publishes them: the stores are its refusals, and the app parses its token
+// commands for refusals to come. Its id and used_by refuse nothing (used_by
+// only says which catalog items need the row, and changes whenever one is
+// added or removed), so they are not part of the digest. These tests compute
 // that digest from buildDeclarations itself, never through the check's own
 // helper, and every row below is picked by position or invented, never named.
 
@@ -1971,11 +1975,12 @@ const canonicalJson = (value) => {
   }
   return JSON.stringify(value);
 };
-/** SHA-256 of the object buildDeclarations publishes for `row`. */
-const publishedDigest = (row) =>
-  createHash('sha256')
-    .update(canonicalJson(buildDeclarations({ extensions: { items: [] }, credentials: { rows: [row] } }).credentials[0]))
-    .digest('hex');
+/** SHA-256 of the stores and token commands buildDeclarations publishes for `row`, and nothing else. */
+const publishedDigest = (row) => {
+  const published = buildDeclarations({ extensions: { items: [] }, credentials: { rows: [row] } }).credentials[0];
+  const refusing = { stores: published.stores, token_commands: published.token_commands };
+  return createHash('sha256').update(canonicalJson(refusing)).digest('hex');
+};
 const approvalFailures = (res) => res.errors.filter((e) => e.rule === 'credentials-approved');
 const withCredentialRows = (edit) => {
   const catalogs = clone(CATALOGS);
@@ -1987,6 +1992,7 @@ const inventedCredentialRow = () => ({
   used_by: [CATALOGS.extensions.items.find((r) => r.status === 'active').id],
   stores: ['**/.example-approval-cli/token.json'],
 });
+const exampleTokenCommand = () => ({ programs: ['example-approval-cli'], path: [['auth'], ['token']] });
 const NEW_REFUSAL = /is a refusal in released apps/;
 const OWNER = /owner decision/;
 const LOWERED = /lowers a refusal/;
@@ -1998,7 +2004,8 @@ test('credentials-approved: the committed rows are exactly the approved ones', (
   assert.equal(new Set(approved).size, approved.length, 'no digest is listed twice');
   const rows = CATALOGS.credentials.rows;
   assert.ok(rows.length > 0, 'credentials.json holds rows');
-  assert.deepEqual([...approved].sort(), rows.map(publishedDigest).sort());
+  // Two rows that refuse the same stores share a digest, which is approved once.
+  assert.deepEqual([...approved].sort(), [...new Set(rows.map(publishedDigest))].sort());
   assert.deepEqual(approvalFailures(check()), []);
 });
 
@@ -2051,6 +2058,62 @@ test('credentials-approved: changing an approved row\'s store fails both ways', 
   assert.ok(lost.message.includes(publishedDigest(before)), lost.message);
 });
 
+test('credentials-approved: adding or changing a row\'s token command fails both ways', () => {
+  // The app parses a row's token commands with the row and keeps them for
+  // refusals to come, so they are part of what the owner approves.
+  const before = CATALOGS.credentials.rows[0];
+  const catalogs = withCredentialRows((rows) => {
+    rows[0].token_commands = [...(rows[0].token_commands ?? []), exampleTokenCommand()];
+  });
+  const after = catalogs.credentials.rows[0];
+  const res = check({ catalogs });
+  assert.equal(fails(res, 'credentials'), false, 'the changed row still passes the floors');
+  assert.notEqual(publishedDigest(after), publishedDigest(before));
+  const found = approvalFailures(res);
+  assert.deepEqual(found.map((e) => e.subject).sort(), [`unapproved:${after.id}`, `unmatched:${publishedDigest(before)}`].sort());
+  assert.ok(found.find((e) => e.subject.startsWith('unapproved:')).message.includes(publishedDigest(after)));
+
+  // A token command the owner approved, then changed in place.
+  const row = { ...inventedCredentialRow(), token_commands: [exampleTokenCommand()] };
+  const approved = [...catalogCheck.APPROVED_CREDENTIAL_ROWS, publishedDigest(row)];
+  const withRow = withCredentialRows((rows) => rows.push(row));
+  assert.deepEqual(catalogCheck.credentialsApprovalFailures(withRow.credentials, approved), []);
+  const changes = {
+    'its path': (c) => { c.path = [['auth'], ['print']]; },
+    'its programs': (c) => { c.programs = ['example-approval-tool']; },
+    'a flag': (c) => { c.flag = { names: ['show-token'], boolean: true }; },
+  };
+  for (const [label, change] of Object.entries(changes)) {
+    const changed = clone(withRow);
+    change(changed.credentials.rows.at(-1).token_commands[0]);
+    const subjects = catalogCheck.credentialsApprovalFailures(changed.credentials, approved).map((e) => e.subject).sort();
+    assert.deepEqual(subjects, [`unapproved:${row.id}`, `unmatched:${publishedDigest(row)}`].sort(), label);
+  }
+});
+
+test('credentials-approved: renaming a row or changing its used_by keeps its digest, and needs no owner decision', () => {
+  // Neither field refuses anything: the id names the row, and used_by only
+  // says which catalog items need it, so it changes whenever one of them is
+  // added or removed. The other item is picked by status, never by name.
+  const original = CATALOGS.credentials.rows[0];
+  const other = CATALOGS.extensions.items.find((r) => r.status === 'active' && !original.used_by.includes(r.id)).id;
+  const edits = {
+    'a renamed id': (row) => { row.id = 'example-renamed-row'; },
+    'an item added to used_by': (row) => { row.used_by = [...row.used_by, other]; },
+    'used_by naming another item': (row) => { row.used_by = [other]; },
+    'a renamed id and another used_by': (row) => { row.id = 'example-renamed-row'; row.used_by = [other]; },
+  };
+  for (const [label, edit] of Object.entries(edits)) {
+    const catalogs = withCredentialRows((rows) => edit(rows[0]));
+    const row = catalogs.credentials.rows[0];
+    assert.notDeepEqual(row, original, `${label}: the edit must apply, or this proves nothing`);
+    const res = check({ catalogs });
+    assert.equal(fails(res, 'credentials'), false, `${label}: the row still passes the credentials rule`);
+    assert.equal(publishedDigest(row), publishedDigest(original), label);
+    assert.deepEqual(approvalFailures(res), [], label);
+  }
+});
+
 test('credentials-approved: a source-only key or the order of a row\'s keys never changes its digest', () => {
   const catalogs = withCredentialRows((rows) => {
     rows.forEach((row, i) => {
@@ -2066,10 +2129,6 @@ test('credentials-approved: a source-only key or the order of a row\'s keys neve
   });
   assert.equal(fails(check({ catalogs }), 'credentials'), false);
   assert.deepEqual(approvalFailures(check({ catalogs })), []);
-  // A field the build publishes does change it.
-  const renamed = { ...CATALOGS.credentials.rows[0], id: 'example-renamed-row' };
-  assert.notEqual(publishedDigest(renamed), publishedDigest(CATALOGS.credentials.rows[0]));
-  assert.equal(approvalFailures(check({ catalogs: withCredentialRows((rows) => rows.splice(0, 1, renamed)) })).length, 2);
 });
 
 test('credentials-approved: the plain command line run checks it and makes no request', { skip: !!process.env.LANDING_ROOT }, () => {

@@ -7,6 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,7 @@ import {
   ORDINARY_FILES,
   SHARED_FOLDERS,
   buildDeclarations,
+  credentialRowDigest,
   credentialRowRefusal,
   credentialsSourceFailures,
   extensionEntryRefusal,
@@ -223,6 +225,56 @@ test('a credentials row may carry id_is_ordinary_word: true, a source mark the b
   // A misspelt mark is still an unknown key.
   const typo = { ...sources.credentials, rows: [{ ...sources.credentials.rows[0], id_is_ordinary_words: true }] };
   assert.deepEqual(credentialsSourceFailures(typo, ids).map((f) => f.subject), ['row-key:example-tool-b:id_is_ordinary_words']);
+});
+
+test('a credentials row\'s approval digest covers its stores and token commands, and not its id or used_by', () => {
+  // check-catalog.mjs's credentials-approved rule holds each row to a digest
+  // the owner approved. A row adds a refusal through the stores it lists, and
+  // the app parses its token commands for refusals to come. Its id and used_by
+  // refuse nothing: used_by only says which catalog items need the row, and
+  // changes whenever one is added or removed, which needs no owner decision.
+  const row = {
+    id: 'example-digest-cli',
+    used_by: ['example-zeta'],
+    stores: ['**/.example-digest-cli/token.json'],
+    token_commands: [{ programs: ['example-digest-cli'], path: [['auth'], ['token']], flag: { names: ['show-token'], boolean: true } }],
+  };
+  assert.equal(credentialRowRefusal(row), null);
+  const digest = credentialRowDigest(row);
+  // Exactly the published stores and token_commands, as JSON with every
+  // object's keys sorted and no whitespace.
+  const canonical =
+    '{"stores":["**/.example-digest-cli/token.json"],' +
+    '"token_commands":[{"flag":{"boolean":true,"names":["show-token"]},"path":[["auth"],["token"]],"programs":["example-digest-cli"]}]}';
+  assert.equal(digest, createHash('sha256').update(canonical, 'utf8').digest('hex'));
+
+  const same = {
+    'a renamed id': { ...row, id: 'example-renamed-cli' },
+    'an item added to used_by': { ...row, used_by: ['example-zeta', 'example-notes'] },
+    'used_by naming another item': { ...row, used_by: ['example-notes'] },
+    'a source-only key': { ...row, id_is_ordinary_word: true },
+    'the row\'s keys in another order': Object.fromEntries(Object.entries(row).reverse()),
+  };
+  for (const [label, other] of Object.entries(same)) assert.equal(credentialRowDigest(other), digest, label);
+  const withoutStores = { ...row };
+  delete withoutStores.stores;
+  assert.equal(credentialRowDigest(withoutStores), credentialRowDigest({ ...row, stores: [] }), 'an absent field digests as published, empty');
+
+  const command = row.token_commands[0];
+  const different = {
+    'a changed store': { ...row, stores: ['**/.example-digest-cli/other.json'] },
+    'an added store': { ...row, stores: [...row.stores, '**/.example-digest-cli/second.json'] },
+    'no stores': { ...row, stores: [] },
+    'a changed token command path': { ...row, token_commands: [{ ...command, path: [['auth'], ['print']] }] },
+    'a changed token command program': { ...row, token_commands: [{ ...command, programs: ['example-digest-tool'] }] },
+    'a changed token command flag': { ...row, token_commands: [{ ...command, flag: { names: ['show-token'], boolean: false } }] },
+    'an added token command': { ...row, token_commands: [command, { programs: ['example-digest-tool'], path: [['token']] }] },
+    'no token commands': { ...row, token_commands: [] },
+  };
+  for (const [label, other] of Object.entries(different)) {
+    assert.equal(credentialRowRefusal(other), null, `${label}: the row still passes the floors`);
+    assert.notEqual(credentialRowDigest(other), digest, label);
+  }
 });
 
 test('declarations.json is deterministic and current', () => {
