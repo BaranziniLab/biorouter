@@ -294,57 +294,72 @@ test('mutant caught: jobs.json and the rules library disagree about the threshol
 // A row whose id or manifest_name the map renames records the new id in
 // renamed_locally_to and in aliases, and no row records a rename the map lacks.
 
-test('the gptragent row records the rename the map holds and is superseded by the gptr row', () => {
+test('gptragent has no listing while the map keeps its rename to gptr', () => {
+  // Owner decision 2026-12-06: the gptragent marketplace listing was removed,
+  // and the compiled rename gptragent -> gptr stays so installs keep working.
+  // So the map holds a rename whose old id has no catalog row: no superseded
+  // row, no "Replaces" sentence and no Moved and retired entry. The gptr row
+  // keeps gptragent in aliases, which no page or generated file publishes: it
+  // keeps the old id reserved (rule D2) while the map still names it.
   assert.ok(RENAMES.some((r) => r.from === 'gptragent' && r.to === 'gptr'), 'the map renames gptragent to gptr');
-  const row = ext(CATALOGS, 'gptragent');
-  assert.equal(row.renamed_locally_to, 'gptr');
-  assert.ok(row.aliases.includes('gptr'));
-  assert.equal(row.status, 'superseded_by:gptr');
-  assert.equal(row.manifest_name, 'gptragent');
-  assert.equal(row.version, '1.3.1');
-  assert.equal(row.release.tag, 'v1.3.1');
-  assert.equal(row.release.asset, 'gptragent.brxt');
-  assert.equal(row.release.sha256, '446e76bf8aa981334e6d7d0bbe4756be3e0455570b18c9fb72e97c4943b90c80');
-  // The catalog installs the named bridge from its prerelease tag.
-  // GitHub Latest continues to serve the legacy gptragent bundle.
-  const next = ext(CATALOGS, 'gptr');
-  assert.equal(next.status, 'active');
-  assert.equal(next.manifest_name, 'gptr');
-  assert.equal(next.version, '1.5.0');
-  assert.equal(next.release.tag, 'bridge-v1.5.0');
-  assert.equal(next.release.asset, 'gptr.brxt');
-  assert.equal(next.release.sha256, 'aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696');
-  assert.deepEqual(next.aliases, ['gptragent', 'gptr-live-r']);
-  // Owner decision 63 (2026-12-05): gptr is public under both of its ids.
-  assert.equal(next.privacy, 'public');
+  const keyed = (r) => [r.id, r.manifest_name].map((v) => String(v ?? '').replace(/\s+/g, '').toLowerCase());
+  assert.equal(CATALOGS.extensions.items.filter((r) => keyed(r).includes('gptragent')).length, 0, 'no row for gptragent');
+  const row = ext(CATALOGS, 'gptr');
+  assert.equal(row.status, 'active');
+  assert.equal(row.manifest_name, 'gptr');
+  assert.equal(row.renamed_locally_to, undefined);
+  assert.equal(row.version, '1.5.0');
+  assert.equal(row.release.tag, 'bridge-v1.5.0');
+  assert.equal(row.release.asset, 'gptr.brxt');
+  assert.equal(row.release.sha256, 'aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696');
+  assert.deepEqual(row.aliases, ['gptragent', 'gptr-live-r']);
+  assert.ok(!row.summary.includes('GptrAgent'));
+  // Owner decision 63 (2026-12-05): gptr is public.
   assert.equal(row.privacy, 'public');
-  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0, 'one registry row for gptr');
-  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr').length, 1);
-  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length,
-    'every renamed id records renamed_locally_to on its old row');
+  assert.equal(CATALOGS.extensions.items.filter((r) => r.status === 'superseded_by:gptr').length, 0);
+  assert.equal(movedEntries(HTML).filter((m) => m.id === 'gptragent' || m.to === 'gptr').length, 0);
+  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0);
+  const card = REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr');
+  assert.equal(card.length, 1);
+  assert.ok(!card[0].description.includes('GptrAgent'));
+  // Every other renamed id records renamed_locally_to on its old row.
+  const unlisted = RENAMES.filter((r) => !CATALOGS.extensions.items.some((row) => keyed(row).includes(r.from)));
+  assert.deepEqual(unlisted.map((r) => r.from), ['gptragent'], 'gptragent is the one renamed id without a row');
+  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length - 1,
+    'every other renamed id records renamed_locally_to on its old row');
 });
 
 test('mutant caught: a renamed row without renamed_locally_to', () => {
   const c = clone(CATALOGS);
-  delete ext(c, 'gptragent').renamed_locally_to;
-  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:gptragent'));
+  delete ext(c, 'zoteroagent').renamed_locally_to;
+  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:zoteroagent'));
 });
 
 test('mutant caught: a renamed row whose renamed_locally_to is not the map\'s new id', () => {
   const c = clone(CATALOGS);
-  ext(c, 'gptragent').renamed_locally_to = 'gptr-agent';
+  ext(c, 'zoteroagent').renamed_locally_to = 'zotero-agent';
   const res = check({ catalogs: c });
-  assert.ok(fails(res, 'rename', 'renamed-to:gptragent'));
+  assert.ok(fails(res, 'rename', 'renamed-to:zoteroagent'));
   // Claiming a rename the map does not hold is the second, separate failure.
-  assert.ok(fails(res, 'rename', 'unmapped:gptragent'));
+  assert.ok(fails(res, 'rename', 'unmapped:zoteroagent'));
 });
 
 test('mutant caught: a renamed row without the new id in aliases', () => {
   const c = clone(CATALOGS);
-  ext(c, 'gptragent').aliases = [];
+  ext(c, 'zoteroagent').aliases = [];
   const res = check({ catalogs: c });
-  assert.ok(fails(res, 'rename', 'alias:gptragent'));
-  assert.equal(fails(res, 'rename', 'renamed-to:gptragent'), false, 'only the alias is missing');
+  assert.ok(fails(res, 'rename', 'alias:zoteroagent'));
+  assert.equal(fails(res, 'rename', 'renamed-to:zoteroagent'), false, 'only the alias is missing');
+});
+
+test('mutant caught: a gptragent row that comes back is held to the rename the map keeps', () => {
+  // The map still renames gptragent, so a row under that id or manifest_name
+  // must record gptr in renamed_locally_to and in aliases, as any renamed row does.
+  const c = clone(CATALOGS);
+  c.extensions.items.push({ ...clone(ext(c, 'zoteroagent')), id: 'gptragent', manifest_name: 'gptragent', renamed_locally_to: undefined, aliases: [] });
+  const res = check({ catalogs: c });
+  assert.ok(failsAt(res, 'rename', 'renamed-to:gptragent'));
+  assert.ok(failsAt(res, 'rename', 'alias:gptragent'));
 });
 
 test('mutant caught: a row that claims a rename the map lacks', () => {
@@ -377,10 +392,10 @@ test('a rename whose old id is a row\'s manifest_name, not its id, is held to th
 
 test('the rename rule holds a superseded row too, so the turn-on keeps the record', () => {
   const c = clone(CATALOGS);
-  const old = ext(c, 'gptragent');
-  old.status = 'superseded_by:gptr';
+  const old = ext(c, 'zoteroagent');
+  old.status = 'superseded_by:zotero';
   delete old.renamed_locally_to;
-  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:gptragent'));
+  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:zoteroagent'));
 });
 
 test('the mirror is catalog.json plus one source_commit line', () => {

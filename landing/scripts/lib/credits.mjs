@@ -183,7 +183,6 @@ function skillLinks(row, commit) {
  */
 export const EXTENSION_NOTICE_PATHS = Object.freeze({
   gptr: 'mcp-bridge/NOTICE',
-  gptragent: 'mcp-bridge/NOTICE', // the superseded row keeps its links
 });
 
 function extensionLinks(row) {
