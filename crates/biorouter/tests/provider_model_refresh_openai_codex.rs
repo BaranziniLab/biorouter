@@ -189,12 +189,14 @@ for line in sys.stdin:
         ]);
         let provider = CodexProvider::for_tests(fixture.command.clone(), "gpt-5.5");
         let models = provider.fetch_recommended_models().await.unwrap().unwrap();
+        // Biorouter's default leads when the account lists it; the rest keep
+        // the CLI's order, its own default included, each id once.
         assert_eq!(
             models,
             [
-                "account-only-default-fixture",
-                "gpt-6-astra",
                 "gpt-6.2-sol",
+                "gpt-6-astra",
+                "account-only-default-fixture",
                 "gpt-6.1-terra"
             ]
         );
@@ -234,7 +236,7 @@ for line in sys.stdin:
                 .map(|model| model.name)
                 .collect();
             assert_eq!(models, expected);
-            assert_eq!(models.first().map(String::as_str), Some("gpt-6-astra"));
+            assert_eq!(models.first().map(String::as_str), Some(CODEX_DEFAULT_MODEL));
             assert!(fixture
                 .methods()
                 .iter()

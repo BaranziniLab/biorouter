@@ -315,26 +315,40 @@ mod tests {
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// This test binary installs no user-action digest, as `biorouter serve`
-    /// starts its daemon: the update is refused to everyone, with a sentence
-    /// that names this backend as the reason, never an empty 403. The keyed
-    /// half lives in `tests/coding_agent_update_keyed.rs`.
+    /// A request that proves no person never starts the updater, on either kind
+    /// of daemon: a 403 with a sentence, never an empty one. Which sentence
+    /// depends on whether this binary holds a digest (another module's tests
+    /// install one), so each is pinned in its own binary:
+    /// `tests/coding_agent_update_keyed.rs` and
+    /// `tests/coding_agent_update_no_user_key.rs`.
     #[tokio::test]
-    async fn a_keyless_daemon_refuses_the_update_with_a_sentence() {
-        assert_eq!(
-            user_action_proof(&HeaderMap::new()),
-            UserActionProof::NoKeyInstalled,
-            "something in this binary installed a user-action digest"
-        );
-        for key in [None, Some("anything")] {
+    async fn an_unproven_update_is_refused_with_a_sentence() {
+        for key in [None, Some("not-the-key")] {
             let (status, body) = call("POST", "/coding_agents/codex/update", key).await;
             assert_eq!(status, StatusCode::FORBIDDEN);
             let message: serde_json::Value = serde_json::from_str(&body).unwrap();
-            assert_eq!(message["message"], UPDATE_NO_USER_KEY);
+            let message = message["message"].as_str().unwrap_or_default();
+            assert!(
+                message == UPDATE_NO_USER_KEY || message == UPDATE_NEEDS_USER,
+                "{message}"
+            );
         }
         // The proof is asked before anything about the provider is said.
         let (status, _) = call("POST", "/coding_agents/openai/update", None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    /// Each refusal names its own reason: a daemon that holds a key says only a
+    /// person can start it, one that holds none says it cannot ask a person.
+    #[test]
+    fn each_refusal_names_its_reason() {
+        assert!(require_person(UserActionProof::Proven).is_ok());
+        let unproven = require_person(UserActionProof::Unproven).unwrap_err();
+        assert_eq!(unproven.status, StatusCode::FORBIDDEN);
+        assert_eq!(unproven.message, UPDATE_NEEDS_USER);
+        let keyless = require_person(UserActionProof::NoKeyInstalled).unwrap_err();
+        assert_eq!(keyless.status, StatusCode::FORBIDDEN);
+        assert_eq!(keyless.message, UPDATE_NO_USER_KEY);
     }
 
     #[tokio::test]
