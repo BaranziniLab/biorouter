@@ -35,6 +35,19 @@ pub const ASK_THE_USER_TO_SWITCH: &str =
     "ask the user to switch this chat to a private model first, in the desktop app under \
      Models > In use, or with the model chip in the composer.";
 
+/// The opening of [`ASK_THE_USER_TO_SWITCH`], up to the place in the app it names.
+///
+/// A reader of SAVED text (the bug report's failure extractor) keys on this, not
+/// on the whole sentence, because a transcript keeps the sentence its refusal was
+/// written with. The rest has changed twice: the first wording put a dash after
+/// "first" and the second a comma, both naming the Settings tab, and the Models
+/// page moved the place to "Models > In use". Every one of them starts with this,
+/// so a refusal stored under any of them still reads as deliberate.
+/// `ask_the_user_to_switch_starts_with_its_opening` pins the two together; a
+/// reword that changes the opening must keep the old opening readable.
+pub const ASK_THE_USER_TO_SWITCH_OPENING: &str =
+    "ask the user to switch this chat to a private model first";
+
 /// The substring that marks a refusal as *"this request carried no proof it came
 /// from the user"*, as opposed to any other failure of the same route.
 ///
@@ -1339,6 +1352,19 @@ mod tests {
         let named = kb_refusal_explained(false, true, Some(&joey())).unwrap();
         assert!(named.contains("joey-1"), "{named}");
         assert!(named.contains("knowledge bases"), "{named}");
+    }
+
+    /// The saved-text reader keys on the opening, so the sentence every refusal
+    /// ends on must start with it. A reword that moved only the sentence would
+    /// leave every refusal in a new transcript unlabelled in a bug report.
+    #[test]
+    fn ask_the_user_to_switch_starts_with_its_opening() {
+        assert!(
+            ASK_THE_USER_TO_SWITCH.starts_with(ASK_THE_USER_TO_SWITCH_OPENING),
+            "{ASK_THE_USER_TO_SWITCH}"
+        );
+        // It stops before the place, which is the part that moves.
+        assert!(!ASK_THE_USER_TO_SWITCH_OPENING.contains("Models"));
     }
 
     /// Gate C's refusal, exercised the way `check_enable_allowed`'s four tests

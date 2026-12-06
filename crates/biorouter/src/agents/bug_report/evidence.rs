@@ -195,15 +195,21 @@ impl Evidence {
 /// Keyed on constants the privacy layer EXPORTS, not on prose copied from it:
 /// `ASK_THE_USER_TO_SWITCH` is composed into every gate refusal that a model
 /// could clear by changing the chat's model, and `TURN_REFUSAL_MARKER` marks
-/// the turn barrier. A reword on that side moves the constant and this keeps
-/// working; a rename breaks the build here, which is the point.
+/// the turn barrier. A rename breaks the build here, which is the point.
+///
+/// ⚠ It reads SAVED text, so it keys on `ASK_THE_USER_TO_SWITCH_OPENING`, not
+/// on the whole sentence. A transcript keeps the sentence its refusal was
+/// written with, and the place in the app that sentence names has moved (the
+/// Models page moved it to "Models > In use"): matching the whole current
+/// sentence turned every refusal in an older session into an unlabelled
+/// failure, the real exported fixture's own Gate C refusal included.
 ///
 /// It is deliberately narrow. Missing a refusal costs an over-eager push-back
 /// and an unlabelled line — both safe. Claiming a real malfunction is deliberate
 /// would suppress the report, so the check errs the other way.
 fn looks_deliberate(text: &str) -> bool {
-    use crate::privacy::refusal::{ASK_THE_USER_TO_SWITCH, TURN_REFUSAL_MARKER};
-    text.contains(ASK_THE_USER_TO_SWITCH) || text.contains(TURN_REFUSAL_MARKER)
+    use crate::privacy::refusal::{ASK_THE_USER_TO_SWITCH_OPENING, TURN_REFUSAL_MARKER};
+    text.contains(ASK_THE_USER_TO_SWITCH_OPENING) || text.contains(TURN_REFUSAL_MARKER)
 }
 
 fn first_line(text: &str) -> &str {
@@ -874,6 +880,36 @@ mod tests {
         // Still reported, so a genuinely wrong refusal can be described.
         evidence.failures[0].looks_deliberate = false;
         assert!(evidence.is_conclusive());
+    }
+
+    /// A saved session keeps the sentence its refusal was written with, so a
+    /// refusal that named an earlier place in the app (a dash or a comma after
+    /// "first", and another place) must still read as deliberate. Keying on the
+    /// whole current sentence missed every one of them.
+    #[test]
+    fn a_refusal_saved_with_an_earlier_place_is_still_labelled() {
+        use crate::privacy::refusal::{ASK_THE_USER_TO_SWITCH, ASK_THE_USER_TO_SWITCH_OPENING};
+        let current = crate::privacy::refusal::workspace_out_of_reach();
+        assert!(current.contains(ASK_THE_USER_TO_SWITCH), "{current}");
+        assert!(looks_deliberate(&current));
+
+        for rest in [
+            ", in the desktop app under an older place, or with the model chip in the composer.",
+            " \u{2014} in the desktop app under an older place, or with the model chip in the \
+             composer.",
+        ] {
+            let saved = current.replace(
+                ASK_THE_USER_TO_SWITCH,
+                &format!("{ASK_THE_USER_TO_SWITCH_OPENING}{rest}"),
+            );
+            assert!(!saved.contains(ASK_THE_USER_TO_SWITCH), "{saved}");
+            assert!(looks_deliberate(&saved), "{saved}");
+        }
+
+        // Still narrow: a failure that only mentions a private model is not one.
+        assert!(!looks_deliberate(
+            "error: could not reach the private model's endpoint (connection refused)"
+        ));
     }
 
     /// Even nine of them. Repetition is how a model reacts to a refusal that
