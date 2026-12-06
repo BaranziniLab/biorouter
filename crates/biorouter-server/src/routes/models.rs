@@ -106,25 +106,22 @@ fn display_name(map: &KeyMap, target: &CheckTarget) -> String {
         .unwrap_or_else(|| target.id())
 }
 
-/// Refuse when any of `targets` is private and the caller lacks standing.
-fn refuse_private_without_standing(
+/// The refusal when any of `targets` is private and the caller lacks standing.
+fn private_target_refusal(
     map: &KeyMap,
     targets: &[CheckTarget],
     standing: DetailStanding,
-) -> Result<(), Response> {
+) -> Option<Response> {
     if standing == DetailStanding::Private {
-        return Ok(());
+        return None;
     }
-    match targets
+    let target = targets
         .iter()
-        .find(|target| map.tier(target) == ProviderTier::Private)
-    {
-        Some(target) => Err(plain(
-            StatusCode::FORBIDDEN,
-            private_check_refusal(&display_name(map, target), &target.id()),
-        )),
-        None => Ok(()),
-    }
+        .find(|target| map.tier(target) == ProviderTier::Private)?;
+    Some(plain(
+        StatusCode::FORBIDDEN,
+        private_check_refusal(&display_name(map, target), &target.id()),
+    ))
 }
 
 #[utoipa::path(
@@ -185,7 +182,9 @@ async fn start_checks(
             }
         }
     }
-    refuse_private_without_standing(&map, &targets, standing)?;
+    if let Some(refusal) = private_target_refusal(&map, &targets, standing) {
+        return Err(refusal);
+    }
 
     let mut left_out = Vec::new();
     if request.all {
@@ -275,7 +274,9 @@ async fn cancel_check_job(
         .ok_or_else(|| plain(StatusCode::NOT_FOUND, "No such check."))?;
     let standing = standing(&http_caller(&headers).await);
     let map = KeyMap::load().await;
-    refuse_private_without_standing(&map, &info.targets, standing)?;
+    if let Some(refusal) = private_target_refusal(&map, &info.targets, standing) {
+        return Err(refusal);
+    }
     let view = jobs
         .cancel(&id)
         .ok_or_else(|| plain(StatusCode::NOT_FOUND, "No such check."))?;
