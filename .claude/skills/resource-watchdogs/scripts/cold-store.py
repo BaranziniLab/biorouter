@@ -150,14 +150,14 @@ def main(argv):
             continue
         parent, name = os.path.split(src)
         tmp = dest + ".partial"
-        made = subprocess.run(["tar", "-cf", tmp, "-C", parent, name], capture_output=True, text=True)
+        made = subprocess.run(["tar", "-cf", tmp, "-C", parent, ("./" + name) if name.startswith("-") else name], capture_output=True, text=True, errors="replace")  # a name starting with "-" reads as a tar flag
         if made.returncode != 0:
             print(f"FAIL tar {src}: rc {made.returncode}: {made.stderr.strip()[:300]}")
             if os.path.exists(tmp):
                 os.remove(tmp)
             failed += 1
             continue
-        listed = subprocess.run(["tar", "-tf", tmp], capture_output=True, text=True)
+        listed = subprocess.run(["tar", "-tf", tmp], capture_output=True, text=True, errors="surrogateescape")  # names need not be UTF-8
         archived = len([l for l in listed.stdout.splitlines() if l.strip()])
         expected = count_entries(src) if os.path.isdir(src) else 1
         if listed.returncode != 0 or archived != expected:
