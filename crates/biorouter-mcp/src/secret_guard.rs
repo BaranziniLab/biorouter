@@ -6784,3 +6784,258 @@ mod op_p0_03_main_parity_tests {
         );
     }
 }
+
+/// A path in code text written with `\` (`open(r"C:\Users\me\.aws\credentials")`) is judged
+/// as its `/` spelling is, on a host where `\` separates a path, and nowhere else.
+///
+/// The host is a parameter (`scan_command_as_host`, `scan_code_as_host`), so these run on
+/// every build; the Windows build's own production path is the `cfg(windows)` test at the end.
+#[cfg(test)]
+mod backslash_code_path_tests {
+    use super::h1_fixtures::*;
+    use super::*;
+
+    /// Spellings of a credential store in the fake HOME, written the way Windows code writes
+    /// them. Each names a store under Windows rules, and none names one under unix rules,
+    /// where `\` is part of a file name.
+    const STORE_SPELLINGS: &[&str] = &[
+        r"C:\Users\me\.aws\credentials",
+        r"C:\\Users\\me\\.aws\\credentials",
+        r"%USERPROFILE%\.aws\credentials",
+        r"$env:USERPROFILE\.aws\credentials",
+        r"~\.ssh\id_ed25519",
+        r"{home}\.aws\credentials",
+        r".\project\.env",
+        r"\\fileserver\share\.netrc",
+    ];
+
+    /// Files beside the stores, which neither spelling names as one.
+    const NEIGHBOUR_SPELLINGS: &[&str] = &[
+        r"~\.ssh\id_ed25519.pub",
+        r"~\.aws\config",
+        r"C:\Users\me\project\data.csv",
+        r".\notes\todo.txt",
+    ];
+
+    /// `path` with each run of `\` written as one `/`.
+    fn forward(path: &str) -> String {
+        let mut out = String::new();
+        for c in path.chars() {
+            if c == '\\' {
+                if !out.ends_with('/') {
+                    out.push('/');
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// What a host of the given kind answers for each way code can carry `path`: a script read
+    /// from a here-document, an interpreter's `-c` text, and a script in another language read
+    /// by the code scan alone.
+    fn answers(
+        fake: &FakeHome,
+        path: &str,
+        windows_host: bool,
+    ) -> Vec<(String, Option<resolve::Finding>)> {
+        let (g, env) = (fake.guard(), fake.env());
+        let bases = [resolve::Base::Dir(fake.project.clone())];
+        let mut out = Vec::new();
+        for command in [
+            format!(
+                "python3 - <<'EOF'\nimport os\nprint(open(os.path.expanduser(r\"{path}\")).read())\nEOF\n"
+            ),
+            format!(
+                "python3 -c 'import os; print(open(os.path.expanduser(r\"{path}\")).read())'"
+            ),
+        ] {
+            let finding = resolve::Resolver::new(&g, &env)
+                .scan_command_as_host(&command, &bases, windows_host)
+                .err();
+            out.push((command, finding));
+        }
+        let code = format!("Write-Output (Get-Content -Raw \"{path}\")");
+        let finding = resolve::Resolver::new(&g, &env)
+            .scan_code_as_host(&code, &bases, windows_host)
+            .err();
+        out.push((code, finding));
+        out
+    }
+
+    /// Every carrier of every spelling a Windows host lets through, and every one of the
+    /// spelling's `/` form a unix host lets through: the two lists the same rules leave empty.
+    #[test]
+    fn a_windows_host_refuses_a_store_named_with_backslashes_in_code() {
+        let fake = FakeHome::new();
+        let mut wrong = Vec::new();
+        for spelling in STORE_SPELLINGS {
+            for (text, finding) in answers(&fake, spelling, true) {
+                if finding.is_none() {
+                    wrong.push(format!("  Windows host allowed {spelling}: {text:?}"));
+                }
+            }
+            let slashes = forward(spelling);
+            for (text, finding) in answers(&fake, &slashes, false) {
+                if finding.is_none() {
+                    wrong.push(format!("  the / form was allowed {slashes}: {text:?}"));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} answer(s) wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    /// The refusal names the file the path resolves to: `~` and `$HOME` expanded as the
+    /// `/` spelling's are.
+    #[test]
+    fn a_windows_host_names_the_store_the_backslash_path_resolves_to() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let bases = [resolve::Base::Dir(fake.project.clone())];
+        let home = dunce::simplified(&fake.home).to_path_buf();
+        for (spelling, store) in [
+            (r"~\.ssh\id_ed25519", home.join(".ssh").join("id_ed25519")),
+            (
+                r"$HOME\.aws\credentials",
+                home.join(".aws").join("credentials"),
+            ),
+        ] {
+            let code = format!("Get-Content -Raw {spelling}");
+            let finding = resolve::Resolver::new(&g, &env)
+                .scan_code_as_host(&code, &bases, true)
+                .expect_err(spelling);
+            assert_eq!(
+                finding.path.as_deref().map(dunce::simplified),
+                Some(store.as_path()),
+                "{spelling}"
+            );
+            assert_eq!(finding.shown, spelling);
+        }
+    }
+
+    /// A link is resolved before the name is judged, as for the `/` spelling: `aws-link`
+    /// names no store until it is followed into the fake HOME's `.aws`.
+    #[cfg(unix)]
+    #[test]
+    fn a_windows_host_follows_a_link_in_a_backslash_path() {
+        let fake = FakeHome::new().with_links();
+        for (text, finding) in answers(&fake, r"aws-link\credentials", true) {
+            assert!(finding.is_some(), "allowed: {text:?}");
+        }
+        for (text, finding) in answers(&fake, "aws-link/credentials", false) {
+            assert!(finding.is_some(), "the / form was allowed: {text:?}");
+        }
+    }
+
+    /// Where `\` is part of a file name, the same code names no store, and nothing about it
+    /// changed. Only a unix build can say what a unix host does: on a Windows build the path
+    /// splitter itself reads `\` as a separator.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_unix_host_reads_backslash_code_as_it_did() {
+        let fake = FakeHome::new();
+        let mut wrong = Vec::new();
+        for spelling in STORE_SPELLINGS.iter().chain(NEIGHBOUR_SPELLINGS) {
+            for (text, finding) in answers(&fake, spelling, false) {
+                if let Some(finding) = finding {
+                    wrong.push(format!(
+                        "  refused {spelling} ({:?}): {text:?}",
+                        finding.path
+                    ));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} answer(s) wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    /// Ordinary code a Windows host runs: files beside the stores, regular expressions,
+    /// string escapes and LaTeX, none of which names a store, stay allowed.
+    #[test]
+    fn a_windows_host_allows_ordinary_backslash_code() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let bases = [resolve::Base::Dir(fake.project.clone())];
+        let mut wrong = Vec::new();
+        for spelling in NEIGHBOUR_SPELLINGS {
+            for (text, finding) in answers(&fake, spelling, true) {
+                if let Some(finding) = finding {
+                    wrong.push(format!(
+                        "  refused {spelling} ({:?}): {text:?}",
+                        finding.path
+                    ));
+                }
+            }
+        }
+        let commands = [
+            "cat > paper.tex <<'EOF'\n\\documentclass{article}\n\\begin{document}\n\\section{Intro}\n$\\frac{a}{b}$ \\\\\n\\textbf{bold}\n\\end{document}\nEOF\n",
+            "cat > check.py <<'EOF'\nimport re\nPEM = re.compile(r\"^.*\\.pem$\")\nENV = re.compile(r\"\\.env$\")\nKEY = re.compile(r\"\\d+\\.key\")\nprint(\"one\\ntwo\\tthree\")\nEOF\n",
+            "python3 -c 'import re; print(re.sub(r\"\\s+\", \" \", \"a  b\"))'",
+            "python3 -c 'print(\"C:\\\\Users\\\\me\\\\Documents\\\\report.docx\")'",
+        ];
+        for command in commands {
+            if let Err(finding) =
+                resolve::Resolver::new(&g, &env).scan_command_as_host(command, &bases, true)
+            {
+                wrong.push(format!("  refused ({:?}): {command:?}", finding.path));
+            }
+        }
+        let code = "$pemFiles = Get-ChildItem | Where-Object { $_.Name -match '.*\\.pem$' }\n\
+                    if ($name -match '\\.env$') { Write-Output \"one\\two\" }\n";
+        if let Err(finding) = resolve::Resolver::new(&g, &env).scan_code_as_host(code, &bases, true)
+        {
+            wrong.push(format!("  refused ({:?}): {code:?}", finding.path));
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} answer(s) wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    /// The Windows build's own production path: the dispatch scan and the code scan refuse
+    /// a store the fake HOME holds, named with `\` inside code, and name the file.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_build_refuses_a_backslash_store_path_in_code() {
+        use serde_json::json;
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let home = dunce::simplified(&fake.home).to_path_buf();
+        let store = home.join(".aws").join("credentials");
+        let path = format!(r"{}\.aws\credentials", home.display());
+        for command in [
+            format!("python3 - <<'EOF'\nprint(open(r\"{path}\").read())\nEOF\n"),
+            format!("python3 -c 'print(open(r\"{path}\").read())'"),
+        ] {
+            let denied = g
+                .find_denied_access_in(json!({ "command": &command }).as_object().unwrap(), &env)
+                .unwrap_or_else(|| panic!("allowed: {command:?}"));
+            assert_eq!(
+                denied.resolved.as_deref().map(dunce::simplified),
+                Some(store.as_path()),
+                "{command:?}"
+            );
+        }
+        let code = format!("Write-Output (Get-Content -Raw \"{path}\")");
+        let denied = g
+            .find_denied_in_code(&code, &fake.project, &env)
+            .unwrap_or_else(|| panic!("allowed: {code:?}"));
+        assert_eq!(
+            denied.resolved.as_deref().map(dunce::simplified),
+            Some(store.as_path()),
+            "{code:?}"
+        );
+    }
+}

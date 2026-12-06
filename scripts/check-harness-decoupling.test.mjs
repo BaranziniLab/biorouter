@@ -9,14 +9,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import * as censusModule from './check-harness-decoupling.mjs';
-import { catalogNames, DEFAULT_BASELINE, main } from './check-harness-decoupling.mjs';
-
-// The ordinary words the census never reads from a credentials row, taken from
-// the module so that this file spells none of them.
-const ORDINARY_WORDS = censusModule.ORDINARY_WORDS ?? new Set();
+import { BASE_FOLDERS, catalogNames, DEFAULT_BASELINE, keyOf, main } from './check-harness-decoupling.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
+const REPO = path.resolve(HERE, '..');
 
 /** A temporary tree holding `files` (path -> text or JSON value). */
 function tree(t, files) {
@@ -171,18 +167,24 @@ test('a home base folder is never a store anchor, even when only one row uses it
   assert.equal(result.status, 0, result.err);
 });
 
-test('an ordinary word read from a credentials row is not a name', (t) => {
-  assert.ok(ORDINARY_WORDS.size > 0, 'the census exports ORDINARY_WORDS with at least one word');
-  const word = [...ORDINARY_WORDS][0];
+// A credentials row marked `id_is_ordinary_word` says its id is an ordinary
+// English word the harness uses for its own features. `examplecommon` stands
+// in for such a word here; the real one is read from the catalog below, so no
+// file of the census spells it.
+test('the id of a credentials row marked id_is_ordinary_word is not a name', (t) => {
+  const word = 'examplecommon';
   const credentials = {
     format: 1,
     rows: [
       {
         id: word,
+        id_is_ordinary_word: true,
         used_by: ['example-ordinary-user'],
         stores: [`**/.${word}.toml`, `**/.config/${word}/settings.json`],
       },
       { id: 'example-plain-row', used_by: [], stores: ['**/.exampleplain/credentials'] },
+      // Only `true` marks a row.
+      { id: 'examplealmost', id_is_ordinary_word: 'yes', used_by: [], stores: ['**/.examplealmost/token'] },
     ],
   };
   const source = [
@@ -192,22 +194,77 @@ test('an ordinary word read from a credentials row is not a name', (t) => {
     'const USER: &str = "example-ordinary-user";',
   ].join('\n');
   const root = tree(t, { [CREDENTIALS]: credentials, [LIB]: source });
-  const { names } = catalogNames(root);
-  assert.ok(!names.has(word), 'the ordinary word is not a name');
+  const { names, ordinary } = catalogNames(root);
+  assert.ok(!names.has(word), 'the marked id is not a name');
   // The segments after the word's own folder are that tool's layout, not names.
   assert.ok(!names.has('settings'), 'did not expect the name settings');
   // The rest of the row, and the other rows, are still read.
   assert.ok(names.has('exampleordinaryuser'));
   assert.ok(names.has('exampleplain'));
+  assert.ok(names.has('examplealmost'), 'a mark that is not true marks nothing');
+  assert.deepEqual(
+    ordinary.map((o) => o.origin),
+    [
+      `${CREDENTIALS} rows[0].id`,
+      `${CREDENTIALS} rows[0] anchor of **/.${word}.toml`,
+      `${CREDENTIALS} rows[0] anchor of **/.config/${word}/settings.json`,
+    ]
+  );
   const result = run(root);
   assert.equal(result.status, 1);
   assert.match(result.err, /names catalog item "exampleordinaryuser" 1 time/);
   assert.doesNotMatch(result.err, new RegExp(`catalog item "${word}"`));
-  assert.match(run(root, '--list-names').out, /\(ordinary word, not a name\)/);
+  const listed = run(root, '--list-names').out.split('\n');
+  assert.ok(listed.includes(`(ordinary word, not a name)\t${word}\t${CREDENTIALS} rows[0].id`), listed.join('\n'));
+  assert.ok(listed.includes(`(ordinary word, not a name)\t${word}\t${CREDENTIALS} rows[0] anchor of **/.${word}.toml`));
+
+  // With no mark, the same row's id is a name.
+  const unmarked = structuredClone(credentials);
+  delete unmarked.rows[0].id_is_ordinary_word;
+  assert.ok(catalogNames(tree(t, { [CREDENTIALS]: unmarked, [LIB]: source })).names.has(word));
 
   // An extension that carries the same word still makes it a name.
   const both = tree(t, { [CREDENTIALS]: credentials, [EXTENSIONS]: extensionCatalog(extension(word)), [LIB]: source });
-  assert.ok(catalogNames(both).names.has(word), 'an extension id is read whatever ORDINARY_WORDS says');
+  assert.ok(catalogNames(both).names.has(word), 'an extension id is read whatever a credentials row marks');
+});
+
+test('the real catalog: the ordinary words are the marked rows, and no census file spells one', () => {
+  const rows = JSON.parse(readFileSync(path.join(REPO, CREDENTIALS), 'utf8')).rows;
+  const marked = new Set(rows.filter((row) => row.id_is_ordinary_word === true).map((row) => keyOf(row.id)));
+  assert.ok(marked.size > 0, `${CREDENTIALS} marks the ordinary word the census skips`);
+  const { names, ordinary } = catalogNames(REPO);
+  assert.ok(ordinary.length > 0);
+  for (const { spelling, origin } of ordinary) {
+    assert.ok(marked.has(keyOf(spelling)), `${spelling} (${origin}) is skipped because a row marks it`);
+  }
+  for (const key of marked) {
+    assert.ok(!names.get(key)?.kinds.has('credentials'), `${key} is never read from a credentials row`);
+  }
+  // The word lives in catalog data only: the census, its tests, the module that
+  // validates the mark, its tests and the catalog's documentation spell none.
+  const files = [
+    'scripts/check-harness-decoupling.mjs',
+    'scripts/check-harness-decoupling.test.mjs',
+    'landing/scripts/lib/declarations.mjs',
+    'landing/scripts/declarations.test.mjs',
+    'docs/extensions/baam-catalog.md',
+  ];
+  for (const rel of files) {
+    const text = readFileSync(path.join(REPO, rel), 'utf8').toLowerCase();
+    for (const key of marked) {
+      assert.doesNotMatch(text, new RegExp(`(?<![a-z0-9])${key}(?![a-z0-9])`), `${rel} spells an ordinary word; read it from ${CREDENTIALS}`);
+    }
+  }
+});
+
+test('every shared folder of the declarations floor is a home base folder of the census', () => {
+  // By the census's own comparison key. BASE_FOLDERS holds more than the
+  // floor's list; the comment above it says why.
+  const cases = JSON.parse(readFileSync(path.join(REPO, 'landing/scripts/lib/declarations-cases.json'), 'utf8'));
+  assert.ok(cases.shared_folders.length > 0);
+  for (const folder of cases.shared_folders) {
+    assert.ok(BASE_FOLDERS.has(keyOf(folder)), `the shared folder ${folder} (key ${keyOf(folder)}) is missing from BASE_FOLDERS`);
+  }
 });
 
 test('a stale baseline entry fails until the baseline shrinks', (t) => {

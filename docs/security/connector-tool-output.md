@@ -1,7 +1,7 @@
 # Tool output a model reads
 
 > **What this is.** How every tool result, a connector's included, is shown to a model: the untrusted-data frame, the match that keeps a body from closing it in any spelling, and the special-token policy for providers that read chat-template tokens out of text.
-> **Status:** Current. The frame, the close-token fold and the special-token policy are in place with their tests (OP-P0-04, December 2026). Both funnels call the projection: the parent model's funnel with the special-token policy of the provider the chat is bound to, and the coding-agent bridge with the guard alone and `Preserve`; a provider that reads template tokens also respells stored tool results in each request it builds (see "Where it runs"). The connector binding this page used to describe was removed in the same campaign (see "What was removed").
+> **Status:** Current. The frame, the close-token fold and the special-token policy are in place with their tests (OP-P0-04, December 2026). Both funnels call the projection: the parent model's funnel with the special-token policy of the provider the chat is bound to, and the coding-agent bridge with the guard alone and `Preserve`; a provider that reads template tokens also respells stored tool results in each request it builds (see "Where it runs"). The connector binding this page used to describe was removed in the same December 2026 change (see "What was removed").
 > **Audience:** developers working on tools, connectors, providers, the agent loop or the coding-agent bridge.
 
 A tool can return text that a stranger wrote: the body of an email, a web page,
@@ -9,8 +9,8 @@ a message in a shared channel. A model that reads that text as instructions can
 be steered by whoever wrote it. Every tool result is therefore framed as
 untrusted data before it reaches a model (see the module notes in
 `crates/biorouter/src/guardrails/tool_output.rs`), and the frame holds whatever
-the body says. `OP-P0-04` is this work's identifier in the December 2026
-platform campaign.
+the body says. `OP-P0-04` is this work's identifier among the December 2026
+platform changes.
 
 ## The frame
 
@@ -196,6 +196,13 @@ messages it was given. Nothing stored is changed by this pass. The
 projection's own rewrite is stored, so a result integrated while the chat was
 bound to a provider that declares the property keeps
 `[special token removed]` after the chat moves to a hosted model.
+
+The test `every_provider_that_reads_template_tokens_respells_each_request_it_builds`
+in `providers/template_tokens_tests.rs` finds every provider source file that
+declares the property, naming none, and fails unless each function there that
+builds a request through a message formatter from `providers/formats/` first
+passes its messages through `neutralize_tool_responses` with the provider's
+own policy.
 
 ## What was removed
 

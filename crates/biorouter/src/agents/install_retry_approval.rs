@@ -20,10 +20,16 @@
 //!    inside the one dispatch the agent's tool loop let past its ordinary
 //!    card. Other bytes end the pin and the grant, and that attempt asks on
 //!    the ordinary install card before anything is locked or written, as
-//!    every install does. The loop's skip (`Agent::reuse_install_retry_approval`)
-//!    is the one place that checks a managed ask, an always-confirm rule, a
-//!    security finding, a delegated or subagent chat and the tool's grade, and
-//!    the one place that admits a call ([`InstallRetryApprovals::admit`]).
+//!    every install does. So does an attempt whose grant ended while it ran:
+//!    it asks [`InstallRetryApprovals::grant_stands`] again before it
+//!    downloads and once it has read the archive, so a revocation that
+//!    cancelled no turn (a chat deleted from another surface, the agent's
+//!    removal), another attempt's success or other bytes send it to the
+//!    ordinary card first.
+//!    The loop's skip (`Agent::reuse_install_retry_approval`) is the one place
+//!    that checks a managed ask, an always-confirm rule, a security finding, a
+//!    delegated or subagent chat and the tool's grade, and the one place that
+//!    admits a call ([`InstallRetryApprovals::admit`]).
 //!    Nothing is stored: the loop carries the admission on the admitted
 //!    request's own dispatch ([`InstallRetryAdmission::carry`]), as a
 //!    task-local around that dispatch's result. The scope is the whole
@@ -45,12 +51,14 @@
 //! Nothing here refuses an install main makes. The grant ends with success, a
 //! cancelled credential card or a changed archive, and with Stop, the chat's
 //! deletion or a restart: it is held in memory only and never written to the
-//! permission store. A registry entry that changed after the card is refused
-//! as on every install. A destination or local installation that changed
-//! after the card ends the pin, and the attempt goes on as any install does,
-//! on the ordinary card first when it showed none. It never lifts a deny, a
-//! privacy gate or the attach's own gate, and it lifts the extension's card
-//! only behind the loop's guards above.
+//! permission store. An attempt that was running under it when it ended asks
+//! on the ordinary card before anything is locked or written, as an attempt
+//! whose archive changed does. A registry entry that changed after the card
+//! is refused as on every install. A destination or local installation that
+//! changed after the card ends the pin, and the attempt goes on as any install
+//! does, on the ordinary card first when it showed none. It never lifts a
+//! deny, a privacy gate or the attach's own gate, and it lifts the extension's
+//! card only behind the loop's guards above.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -603,6 +611,25 @@ impl InstallRetryApprovals {
         }
     }
 
+    /// Whether the grant `ticket` was planned under still stands: no
+    /// revocation (Stop, the chat's deletion, the agent's removal) came since
+    /// the ticket was taken, whether or not it cancelled a turn, and the chat
+    /// still allows retries of the same archive for this install. Another
+    /// attempt's success or other bytes have ended it otherwise. A poisoned
+    /// store answers no, which asks on a card.
+    pub(super) fn grant_stands(&self, ticket: &InstallTicket) -> bool {
+        let Some(sha256) = ticket.pinned.as_deref() else {
+            return false;
+        };
+        let Ok(state) = self.state.lock() else {
+            return false;
+        };
+        state.revocations(&ticket.session.id) == ticket.revocations
+            && state
+                .pin(&ticket.session, &ticket.scope)
+                .is_some_and(|pin| pin.granted && pin.sha256.eq_ignore_ascii_case(sha256))
+    }
+
     /// Record what an attempt learned. A revocation since the ticket was taken,
     /// or a cancelled turn, leaves everything as the revocation left it.
     pub(super) fn settle(&self, ticket: &InstallTicket, report: &InstallReport, cancelled: bool) {
@@ -1138,6 +1165,65 @@ mod tests {
             ),
             Some(ConfirmationOutcome::Delivered)
         );
+    }
+
+    /// What an attempt that showed no card asks before it goes on: whether the
+    /// grant its ticket was planned under still stands. A revocation (Stop,
+    /// the chat's deletion, the agent's removal) ends it whether or not a turn
+    /// was cancelled, and a grant made again after it is not the one the
+    /// ticket holds. Another attempt's success or other bytes end it too. A
+    /// retry that failed again on the same bytes keeps it.
+    #[tokio::test]
+    async fn a_tickets_grant_stands_until_a_revocation_or_its_pin_ends() {
+        let destination = tempfile::tempdir().unwrap();
+        let scope = scope_at(destination.path());
+        let session = key("standing-chat", 9);
+        let approvals = InstallRetryApprovals::default();
+        let actions = Arc::new(PendingUserActions::default());
+
+        // No pin, and a pin a person has not allowed retries of: no grant.
+        let (_, fresh) = approvals.plan(&session, scope.clone());
+        assert!(!approvals.grant_stands(&fresh));
+        approvals.settle(&fresh, &failed(Some(FIRST)), false);
+        let (_, pinned) = approvals.plan(&session, scope.clone());
+        assert!(!approvals.grant_stands(&pinned));
+
+        // Granted, it stands, and a retry that failed again on the same bytes
+        // keeps it.
+        granted(&approvals, &actions, &session, &scope);
+        let (_, ticket) = approvals.plan(&session, scope.clone());
+        assert!(approvals.grant_stands(&ticket));
+        let (_, again) = approvals.plan(&session, scope.clone());
+        approvals.settle(&again, &failed(Some(FIRST)), false);
+        assert!(approvals.grant_stands(&ticket));
+        // Never for another chat incarnation of the same id.
+        let (_, elsewhere) = approvals.plan(&key("standing-chat", 10), scope.clone());
+        assert!(!approvals.grant_stands(&elsewhere));
+
+        // A revocation ends it, and a grant made again afterwards is another.
+        approvals.revoke(&session.id);
+        assert!(!approvals.grant_stands(&ticket));
+        granted(&approvals, &actions, &session, &scope);
+        assert!(!approvals.grant_stands(&ticket));
+
+        // Another attempt's success ends it.
+        let (_, ticket) = approvals.plan(&session, scope.clone());
+        assert!(approvals.grant_stands(&ticket));
+        let (_, success) = approvals.plan(&session, scope.clone());
+        approvals.settle(
+            &success,
+            &report(InstallState::Installed, Some(FIRST)),
+            false,
+        );
+        assert!(!approvals.grant_stands(&ticket));
+
+        // Another attempt that read other bytes ends it.
+        granted(&approvals, &actions, &session, &scope);
+        let (_, ticket) = approvals.plan(&session, scope.clone());
+        assert!(approvals.grant_stands(&ticket));
+        let (_, other) = approvals.plan(&session, scope.clone());
+        approvals.settle(&other, &failed(Some(OTHER)), false);
+        assert!(!approvals.grant_stands(&ticket));
     }
 
     /// What the extension does with the admission its dispatch holds: spend it
