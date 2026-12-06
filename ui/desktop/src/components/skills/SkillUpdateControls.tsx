@@ -30,6 +30,8 @@ export interface RowUpdateHandlers {
   onSetUpdates: (installId: string, updates: 'auto' | 'off') => void;
   onRestore: (installId: string, backup: string) => void;
   onReplace: (installId: string) => void;
+  /** Delete every saved copy, after the person confirms. */
+  onDeleteSaved: (installId: string) => void;
 }
 
 /** Whether the row waits for the person. */
@@ -55,9 +57,11 @@ export function UpdateVersion({
   updates: RowUpdates | null;
   showVersion?: boolean;
 }) {
-  if (!updates?.summary) return null;
+  if (!updates) return null;
   const { summary, status } = updates;
-  const version = showVersion ? (summary.version ?? status?.installedVersion ?? null) : null;
+  // A folder named like a BAAM skill that nothing ties to BAAM says why it never updates.
+  if (!summary && status?.state !== 'notTracked') return null;
+  const version = showVersion ? (summary?.version ?? status?.installedVersion ?? null) : null;
   const lines = [
     status ? stateLine(status) : SKILL_UPDATES_COPY.automatic,
     status?.latest ? historyLineText(status.latest) : null,
@@ -123,8 +127,9 @@ export function WaitingActions({
 
 /**
  * The row menu's update items: Check for updates, Stop or Resume automatic updates, Restore
- * previous version (each backup, newest first), and Replace with the BAAM version for a folder
- * without a receipt that is named like a BAAM skill. Empty for a row that is not BAAM's.
+ * previous version (each backup, newest first) and Delete saved copies, and Replace with the BAAM
+ * version for a folder without a receipt that is named like a BAAM skill. Empty for a row that is
+ * not BAAM's.
  */
 export function updateMenuItems(
   updates: RowUpdates | null,
@@ -133,7 +138,7 @@ export function updateMenuItems(
   if (!updates) return [];
   const items: RowActionItem[] = [];
   const { installId, summary, status } = updates;
-  const tracked = Boolean(summary || status);
+  const tracked = Boolean(summary || (status && status.state !== 'notTracked'));
   if (tracked) {
     items.push({ label: SKILL_UPDATES_COPY.checkNow, onSelect: handlers.onCheck });
     const stopped = (summary?.updates ?? status?.updates) === 'off';
@@ -163,6 +168,11 @@ export function updateMenuItems(
         testId: 'skill-update-restore',
       });
     }
+    items.push({
+      label: SKILL_UPDATES_COPY.deleteSaved,
+      onSelect: () => handlers.onDeleteSaved(installId),
+      testId: 'skill-update-delete-saved',
+    });
   }
   if (!summary && updates.replaceable) {
     items.push({

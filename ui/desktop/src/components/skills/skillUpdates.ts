@@ -3,6 +3,7 @@ import {
   applySkillUpdates,
   checkSkillUpdates,
   claimSkillUpdateNotices,
+  deleteSkillBackups,
   restoreSkillBackup,
   setSkillUpdateSettings,
   skillUpdateHistory,
@@ -133,6 +134,32 @@ export async function restoreSkill(id: string, backup?: string): Promise<SkillUp
     throwOnError: true,
   });
   return response.data.overview;
+}
+
+/** Delete saved copies of a skill: the one named, or every one. The skill is not touched. */
+export async function deleteSavedCopies(
+  id: string,
+  backup?: string
+): Promise<SkillUpdatesOverview> {
+  const response = await deleteSkillBackups<true>({
+    body: { id, backup: backup ?? null },
+    headers: await userActionHeaders(),
+    throwOnError: true,
+  });
+  return response.data.overview;
+}
+
+/**
+ * The saved copies no row shows: those of skills removed before removing a skill deleted its
+ * copies, or removed outside Biorouter. Listed so they can be put back or deleted.
+ */
+export function leftoverCopies(
+  byId: Map<string, SkillUpdateStatus>,
+  installed: Set<string>
+): SkillUpdateStatus[] {
+  return [...byId.values()]
+    .filter((status) => !installed.has(status.installId) && (status.backups?.length ?? 0) > 0)
+    .sort((a, b) => a.installId.localeCompare(b.installId));
 }
 
 export async function readSkillUpdateHistory(skill?: string): Promise<HistoryLine[]> {

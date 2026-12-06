@@ -2537,6 +2537,18 @@ export type DecodeWorkflowResponse = {
     workflow: Workflow;
 };
 
+export type DeleteSkillBackupsRequest = {
+    /**
+     * One backup's name as `GET /skills/updates` lists it; omit to delete
+     * every saved copy of the skill.
+     */
+    backup?: string | null;
+    /**
+     * The install folder name, installed or removed.
+     */
+    id: string;
+};
+
 export type DeleteWorkflowRequest = {
     id: string;
 };
@@ -8896,6 +8908,10 @@ export type SkillState = {
  * What a person's change answers.
  */
 export type SkillUpdateChangeResponse = {
+    /**
+     * The saved copies deleted, for `backups/delete`.
+     */
+    deleted?: Array<string> | null;
     overview: SkillUpdatesOverview;
     report?: RunReport | null;
     /**
@@ -9564,7 +9580,7 @@ export type UpdateSessionUserWorkflowValuesResponse = {
 /**
  * Where a skill stands, as every surface shows it.
  */
-export type UpdateState = 'upToDate' | 'updated' | 'adopted' | 'adoptedUpdated' | 'switched' | 'updateListed' | 'superseded' | 'changedLocally' | 'switchWaiting' | 'newerThanBaam' | 'waitingForBaam' | 'failed' | 'retired' | 'notListed' | 'notInRelease' | 'stopped';
+export type UpdateState = 'upToDate' | 'updated' | 'adopted' | 'adoptedUpdated' | 'switched' | 'updateListed' | 'superseded' | 'changedLocally' | 'switchWaiting' | 'newerThanBaam' | 'waitingForBaam' | 'failed' | 'retired' | 'notListed' | 'notInRelease' | 'notTracked' | 'stopped';
 
 /**
  * Body of `PUT /usage/limits`. A field left out keeps what is stored, `null`
@@ -19321,6 +19337,45 @@ export type ApplySkillUpdatesResponses = {
 };
 
 export type ApplySkillUpdatesResponse = ApplySkillUpdatesResponses[keyof ApplySkillUpdatesResponses];
+
+export type DeleteSkillBackupsData = {
+    body: DeleteSkillBackupsRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/backups/delete';
+};
+
+export type DeleteSkillBackupsErrors = {
+    /**
+     * No such saved copy
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * The skill is being updated right now
+     */
+    409: unknown;
+};
+
+export type DeleteSkillBackupsResponses = {
+    /**
+     * Deleted
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type DeleteSkillBackupsResponse = DeleteSkillBackupsResponses[keyof DeleteSkillBackupsResponses];
 
 export type CheckSkillUpdatesData = {
     body?: never;

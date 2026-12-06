@@ -5,6 +5,7 @@ import { updateMenuItems, type RowUpdateHandlers, type RowUpdates } from './Skil
 import {
   backupText,
   historyLineText,
+  leftoverCopies,
   needsPerson,
   newestFirst,
   sizeText,
@@ -35,6 +36,7 @@ const handlers: RowUpdateHandlers = {
   onSetUpdates: vi.fn(),
   onRestore: vi.fn(),
   onReplace: vi.fn(),
+  onDeleteSaved: vi.fn(),
 };
 
 describe('the update helpers', () => {
@@ -147,6 +149,14 @@ describe('the row menu', () => {
     expect(restores).toHaveLength(2);
     (restores[0] as { onSelect: () => void }).onSelect();
     expect(handlers.onRestore).toHaveBeenCalledWith('r-scripting', 'r-scripting/new');
+    // Saved copies can be deleted from the same menu, after a confirmation.
+    const remove = items.find(
+      (item) => 'testId' in item && item.testId === 'skill-update-delete-saved'
+    ) as { label: string; onSelect: () => void };
+    expect(remove.label).toBe(SKILL_UPDATES_COPY.deleteSaved);
+    remove.onSelect();
+    expect(handlers.onDeleteSaved).toHaveBeenCalledWith('r-scripting');
+    expect(labels(tracked())).not.toContain(SKILL_UPDATES_COPY.deleteSaved);
   });
 
   it('offers Replace only for a folder without a receipt that is named like a BAAM skill', () => {
@@ -155,5 +165,43 @@ describe('the row menu', () => {
       SKILL_UPDATES_COPY.replace,
     ]);
     expect(labels(tracked({ replaceable: true }))).not.toContain(SKILL_UPDATES_COPY.replace);
+  });
+
+  it('offers only Replace for a copy nothing ties to BAAM: no check, no stop', () => {
+    const notTracked = tracked({
+      summary: null,
+      replaceable: true,
+      status: {
+        installId: 'r-scripting',
+        state: 'notTracked',
+        backups: [],
+      } as unknown as SkillUpdateStatus,
+    });
+    expect(labels(notTracked)).toEqual(['separator', SKILL_UPDATES_COPY.replace]);
+    expect(SKILL_UPDATES_COPY.state.notTracked).toContain('not updated');
+  });
+});
+
+describe('saved copies of removed skills', () => {
+  const status = (installId: string, count: number) =>
+    ({
+      installId,
+      state: 'notListed',
+      backups: Array.from({ length: count }, (_, i) =>
+        backup(`${installId}/${i}`, `2026-11-0${i + 1}T00:00:00Z`)
+      ),
+    }) as unknown as SkillUpdateStatus;
+
+  it('lists only ids no row shows that still have copies, by name', () => {
+    const byId = new Map([
+      ['zeta', status('zeta', 1)],
+      ['alpha', status('alpha', 2)],
+      ['installed', status('installed', 1)],
+      ['empty', status('empty', 0)],
+    ]);
+    expect(leftoverCopies(byId, new Set(['installed'])).map((s) => s.installId)).toEqual([
+      'alpha',
+      'zeta',
+    ]);
   });
 });

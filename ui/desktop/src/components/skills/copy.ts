@@ -108,6 +108,8 @@ export const SKILLS_COPY = {
   confirmDeletePackageMessage: (count: number) =>
     `This removes all ${count} skills in this package from disk and cannot be undone.`,
   confirmDeleteSkillMessage: 'This removes the skill folder from disk and cannot be undone.',
+  confirmDeleteSavedCopies: (count: number) =>
+    `Its ${count} saved ${count === 1 ? 'copy is' : 'copies are'} deleted too.`,
   confirmDeletePackage: 'Delete package',
   confirmDelete: 'Delete',
   cancel: 'Cancel',
@@ -200,6 +202,21 @@ export const SKILL_UPDATES_COPY = {
   restore: 'Restore previous version',
   restoreFrom: (when: string, what: string) => `${when} · ${what}`,
   replace: 'Replace with the BAAM version',
+  deleteSaved: 'Delete saved copies',
+  deleteSavedTitle: (name: string) => `Delete saved copies of ${name}?`,
+  deleteSavedMessage: (count: number) =>
+    `This deletes ${count} saved ${count === 1 ? 'copy' : 'copies'} from disk and cannot be undone. The skill itself stays as it is.`,
+  deleteSavedConfirm: 'Delete',
+  deletedSaved: 'Saved copies deleted.',
+
+  /** Saved copies of skills that are no longer installed. */
+  leftoverTitle: 'Saved copies of removed skills',
+  leftoverInfo:
+    'Copies Biorouter kept before replacing these skills. The skills are gone; put a copy back or delete it.',
+  leftoverRestore: 'Put back',
+  leftoverRestoreNamed: (name: string) => `Put back ${name}`,
+  leftoverDeleteNamed: (name: string) => `Delete saved copies of ${name}`,
+  leftoverCount: (count: number) => `${count} saved ${count === 1 ? 'copy' : 'copies'}`,
 
   /** The page menu. */
   pageMenu: 'More skill actions',
@@ -223,6 +240,8 @@ export const SKILL_UPDATES_COPY = {
     retired: 'Retired from BAAM. It keeps working and gets no more updates.',
     notListed: 'BAAM no longer lists this skill. It keeps working.',
     notInRelease: "No longer part of its bundle's release. It stays installed.",
+    notTracked:
+      'Nothing shows this copy came from BAAM, so it is not updated. Replace it with the BAAM version to get updates.',
     stopped: 'Automatic updates are off.',
   },
   available: (version: string) => `${version} is available.`,

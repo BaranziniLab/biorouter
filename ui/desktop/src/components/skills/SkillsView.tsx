@@ -27,7 +27,12 @@ import CustomSkillModal from './CustomSkillModal';
 import BrowseSkillsModal from '../baam/BrowseSkillsModal';
 import { toastSuccess, toastError, toastInfo } from '../../toasts';
 import { installSkillPackage, removeSkillPackage } from '../../api';
-import type { CatalogBundle, CatalogSkill, SkillUpdatesOverview } from '../../api';
+import type {
+  CatalogBundle,
+  CatalogSkill,
+  SkillUpdateStatus,
+  SkillUpdatesOverview,
+} from '../../api';
 import {
   keptOffNotice,
   movedChoicesNotice,
@@ -52,7 +57,10 @@ import {
 import {
   applyWaitingSkillUpdates,
   checkForSkillUpdates,
+  deleteSavedCopies,
   errorText,
+  leftoverCopies,
+  newestFirst,
   restoreSkill,
   setSkillUpdates,
   useSkillUpdates,
@@ -112,6 +120,9 @@ export default function SkillsView() {
   const updates = useSkillUpdates(catalog.generation);
   const [reviewOnly, setReviewOnly] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  // The install id whose saved copies wait for "Delete" to be confirmed.
+  const [pendingDeleteSaved, setPendingDeleteSaved] = useState<string | null>(null);
+  const [isDeletingSaved, setIsDeletingSaved] = useState(false);
   const waitingIds = useMemo(() => new Set(updates.waiting), [updates.waiting]);
   useEffect(() => {
     // Nothing left to review: the filter has nothing to show, so it lets go.
@@ -291,7 +302,10 @@ export default function SkillsView() {
     const summary = (entry.kind === 'single' ? entry.skill.baam : entry.bundle.baam) ?? null;
     const status = updates.byId.get(installId) ?? null;
     const builtin = entry.kind === 'single' ? entry.skill.builtin : entry.bundle.builtin;
-    const replaceable = !summary && !builtin && Boolean(credits?.skills?.[installId]);
+    const replaceable =
+      !summary &&
+      !builtin &&
+      (Boolean(credits?.skills?.[installId]) || status?.state === 'notTracked');
     if (!summary && !status && !replaceable) return null;
     return { installId, summary, status, replaceable };
   };
@@ -348,8 +362,45 @@ export default function SkillsView() {
           },
           SKILL_UPDATES_COPY.replaced
         ),
+      onDeleteSaved: (installId) => setPendingDeleteSaved(installId),
     };
   }, [adoptOverview, reloadUpdates, nameOfInstallId, reload]);
+
+  /** Every saved copy of the confirmed install id goes; the skill itself is not touched. */
+  const confirmDeleteSaved = async () => {
+    const installId = pendingDeleteSaved;
+    if (!installId) return;
+    setIsDeletingSaved(true);
+    try {
+      adoptOverview(await deleteSavedCopies(installId));
+      toastInfo({ title: nameOfInstallId(installId), msg: SKILL_UPDATES_COPY.deletedSaved });
+    } catch (err) {
+      toastError({
+        title: SKILL_UPDATES_COPY.actionFailed(nameOfInstallId(installId)),
+        msg: errorText(err),
+      });
+    } finally {
+      setIsDeletingSaved(false);
+      setPendingDeleteSaved(null);
+      await reload(true);
+    }
+  };
+  const pendingSavedCount = pendingDeleteSaved
+    ? (updates.byId.get(pendingDeleteSaved)?.backups?.length ?? 0)
+    : 0;
+  // A row's saved copies are deleted with it; the confirmation says so.
+  const pendingDeleteId = pendingDelete ? biorouterInstallIdOf(pendingDelete) : null;
+  const pendingDeleteCopies = pendingDeleteId
+    ? (updates.byId.get(pendingDeleteId)?.backups?.length ?? 0)
+    : 0;
+
+  /** Saved copies of skills no row shows any more, so they can be put back or deleted. */
+  const leftovers = useMemo(() => {
+    const installed = new Set(
+      entries.map(biorouterInstallIdOf).filter((id): id is string => id !== null)
+    );
+    return leftoverCopies(updates.byId, installed);
+  }, [entries, updates.byId]);
 
   /**
    * Browse skills matches installed rows by the registry id their receipts name, and offers
@@ -552,6 +603,13 @@ export default function SkillsView() {
                           })}
                         </SkillGroup>
                       ))}
+                      {!searchTerm && !reviewOnly && leftovers.length > 0 && (
+                        <LeftoverCopies
+                          leftovers={leftovers}
+                          onRestore={updateHandlers.onRestore}
+                          onDelete={(installId) => setPendingDeleteSaved(installId)}
+                        />
+                      )}
                     </div>
 
                     {!catalog.loading &&
@@ -616,11 +674,14 @@ export default function SkillsView() {
             ? SKILLS_COPY.confirmDeletePackageTitle(pendingDelete.bundle.displayName)
             : SKILLS_COPY.confirmDeleteSkillTitle(pendingDelete ? displayNameOf(pendingDelete) : '')
         }
-        message={
+        message={[
           pendingDelete?.kind === 'bundle'
             ? SKILLS_COPY.confirmDeletePackageMessage(pendingDelete.bundle.skills.length)
-            : SKILLS_COPY.confirmDeleteSkillMessage
-        }
+            : SKILLS_COPY.confirmDeleteSkillMessage,
+          pendingDeleteCopies > 0 ? SKILLS_COPY.confirmDeleteSavedCopies(pendingDeleteCopies) : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         confirmLabel={
           pendingDelete?.kind === 'bundle'
             ? SKILLS_COPY.confirmDeletePackage
@@ -631,6 +692,19 @@ export default function SkillsView() {
         isSubmitting={isDeleting}
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
+      />
+      <ConfirmationModal
+        isOpen={pendingDeleteSaved !== null}
+        title={SKILL_UPDATES_COPY.deleteSavedTitle(
+          pendingDeleteSaved ? nameOfInstallId(pendingDeleteSaved) : ''
+        )}
+        message={SKILL_UPDATES_COPY.deleteSavedMessage(pendingSavedCount)}
+        confirmLabel={SKILL_UPDATES_COPY.deleteSavedConfirm}
+        cancelLabel={SKILLS_COPY.cancel}
+        confirmVariant="destructive"
+        isSubmitting={isDeletingSaved}
+        onConfirm={confirmDeleteSaved}
+        onCancel={() => setPendingDeleteSaved(null)}
       />
     </MainPanelLayout>
   );
@@ -746,6 +820,68 @@ function SkillGroup({
       {/* Told apart by space and the hover wash, not a line under each row
           (R-27; `.br-rows-flat` is the shared opt-out, main.css). */}
       <div className="biorouter-list-shell br-rows-flat">{children}</div>
+    </section>
+  );
+}
+
+/**
+ * Saved copies of skills that are no longer installed: one row each, with Put back (the newest
+ * copy) and Delete. Shown only while there are some.
+ */
+function LeftoverCopies({
+  leftovers,
+  onRestore,
+  onDelete,
+}: {
+  leftovers: SkillUpdateStatus[];
+  onRestore: (installId: string, backup: string) => void;
+  onDelete: (installId: string) => void;
+}) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="min-w-0" data-testid="skill-leftover-copies">
+      <h2 id={headingId} className="mb-1 flex items-center px-3 text-caps text-text-muted">
+        <span className="truncate">
+          {SKILL_UPDATES_COPY.leftoverTitle}{' '}
+          <span className="tabular-nums">{leftovers.length}</span>
+        </span>
+        <InfoTip label={SKILL_UPDATES_COPY.leftoverTitle} help={SKILL_UPDATES_COPY.leftoverInfo} />
+      </h2>
+      <div className="biorouter-list-shell br-rows-flat">
+        {leftovers.map((status) => {
+          const newest = newestFirst(status.backups ?? [])[0];
+          return (
+            <div
+              key={status.installId}
+              className="biorouter-list-row flex items-center gap-3 px-3 py-2"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-body text-text-default">{status.installId}</div>
+                <div className="truncate text-supporting text-text-muted">
+                  {SKILL_UPDATES_COPY.leftoverCount(status.backups?.length ?? 0)}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={SKILL_UPDATES_COPY.leftoverRestoreNamed(status.installId)}
+                disabled={!newest}
+                onClick={() => newest && onRestore(status.installId, newest.name)}
+              >
+                {SKILL_UPDATES_COPY.leftoverRestore}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={SKILL_UPDATES_COPY.leftoverDeleteNamed(status.installId)}
+                onClick={() => onDelete(status.installId)}
+              >
+                {SKILL_UPDATES_COPY.deleteSavedConfirm}
+              </Button>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

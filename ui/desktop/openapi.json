@@ -13684,6 +13684,58 @@
         ]
       }
     },
+    "/skills/updates/backups/delete": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Delete saved copies of a skill: one backup, or all of them. The skill",
+        "description": "itself is not touched. Copies a removed skill left behind are listed by\n`GET /skills/updates` and deleted the same way.",
+        "operationId": "delete_skill_backups",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteSkillBackupsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such saved copy"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "The skill is being updated right now"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/skills/updates/check": {
       "post": {
         "tags": [
@@ -19599,6 +19651,23 @@
         "properties": {
           "workflow": {
             "$ref": "#/components/schemas/Workflow"
+          }
+        }
+      },
+      "DeleteSkillBackupsRequest": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "backup": {
+            "type": "string",
+            "description": "One backup's name as `GET /skills/updates` lists it; omit to delete\nevery saved copy of the skill.",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "The install folder name, installed or removed."
           }
         }
       },
@@ -31908,6 +31977,14 @@
           "overview"
         ],
         "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The saved copies deleted, for `backups/delete`.",
+            "nullable": true
+          },
           "overview": {
             "$ref": "#/components/schemas/SkillUpdatesOverview"
           },
@@ -33580,6 +33657,7 @@
           "retired",
           "notListed",
           "notInRelease",
+          "notTracked",
           "stopped"
         ]
       },

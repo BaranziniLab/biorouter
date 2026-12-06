@@ -5,6 +5,7 @@ import SkillsView from './SkillsView';
 import { SKILLS_COPY, SKILL_UPDATES_COPY } from './copy';
 import { resetMarketplaceCreditsForTest } from '../baam/credits';
 import type {
+  BackupEntry,
   BaamSummary,
   CatalogSkill,
   CatalogView,
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   applySkillUpdates: vi.fn(),
   setSkillUpdateSettings: vi.fn(),
   restoreSkillBackup: vi.fn(),
+  deleteSkillBackups: vi.fn(),
   checkSkillUpdates: vi.fn(),
   installSkillPackage: vi.fn(),
   toastSuccess: vi.fn(),
@@ -39,6 +41,7 @@ vi.mock('../../api', () => ({
   applySkillUpdates: (...a: unknown[]) => mocks.applySkillUpdates(...a),
   setSkillUpdateSettings: (...a: unknown[]) => mocks.setSkillUpdateSettings(...a),
   restoreSkillBackup: (...a: unknown[]) => mocks.restoreSkillBackup(...a),
+  deleteSkillBackups: (...a: unknown[]) => mocks.deleteSkillBackups(...a),
   checkSkillUpdates: (...a: unknown[]) => mocks.checkSkillUpdates(...a),
   installSkillPackage: (...a: unknown[]) => mocks.installSkillPackage(...a),
   setSessionSkills: vi.fn(),
@@ -364,6 +367,121 @@ describe('SkillsView BAAM updates', () => {
       expect(mocks.toastInfo).toHaveBeenCalledWith({
         title: 'r-scripting',
         msg: SKILL_UPDATES_COPY.restored,
+      })
+    );
+  });
+
+  it('deletes every saved copy from the row menu after a confirmation, with the proof', async () => {
+    const user = userEvent.setup();
+    const kept = {
+      name: 'r-scripting/20261201T000000Z-update',
+      size: 4096,
+      meta: {
+        reason: 'update',
+        from: { version: '1.1.0', sha256: null },
+        to: { version: '1.2.0', sha256: null },
+        registryId: 'r-scripting',
+        routine: true,
+        time: '2026-12-01T00:00:00Z',
+      },
+    };
+    serve(
+      [skill('r-scripting', { baam: summary('r-scripting') })],
+      [status('r-scripting', { backups: [kept] } as Partial<SkillUpdateStatus>)]
+    );
+    mocks.deleteSkillBackups.mockResolvedValue({
+      data: { overview: overview([status('r-scripting')]) },
+    });
+    render(<SkillsView />);
+    const row = await rowOf('r-scripting');
+    await user.click(
+      within(row).getByRole('button', { name: SKILLS_COPY.moreActionsNamed('r-scripting') })
+    );
+    await screen.findByRole('menu');
+    await user.click(screen.getByTestId('skill-update-delete-saved'));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(SKILL_UPDATES_COPY.deleteSavedMessage(1));
+    expect(mocks.deleteSkillBackups).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole('button', { name: SKILL_UPDATES_COPY.deleteSavedConfirm })
+    );
+    await waitFor(() =>
+      expect(mocks.deleteSkillBackups).toHaveBeenCalledWith({
+        body: { id: 'r-scripting', backup: null },
+        ...PROOF,
+      })
+    );
+    await waitFor(() =>
+      expect(mocks.toastInfo).toHaveBeenCalledWith({
+        title: 'r-scripting',
+        msg: SKILL_UPDATES_COPY.deletedSaved,
+      })
+    );
+  });
+
+  it('lists the saved copies of a removed skill, to put back or delete', async () => {
+    const user = userEvent.setup();
+    // Kept by updates before the skill was removed outside Biorouter.
+    const older: BackupEntry = {
+      name: 'old-skill/20261101T000000Z-update',
+      size: 1024,
+      meta: {
+        reason: 'update',
+        from: { version: '1.0.0', sha256: null },
+        to: { version: '1.1.0', sha256: null },
+        registryId: 'old-skill',
+        routine: true,
+        time: '2026-11-01T00:00:00Z',
+      },
+    };
+    const newer: BackupEntry = {
+      name: 'old-skill/20261201T000000Z-update',
+      size: 2048,
+      meta: { ...older.meta, time: '2026-12-01T00:00:00Z' },
+    };
+    const items = [
+      status('r-scripting'),
+      status('old-skill', {
+        state: 'notListed',
+        managed: false,
+        backups: [older, newer],
+      } as Partial<SkillUpdateStatus>),
+    ];
+    serve([skill('r-scripting', { baam: summary('r-scripting') })], items);
+    // The catalog here never shows old-skill again, so its copies stay listed after Put back.
+    mocks.restoreSkillBackup.mockResolvedValue({ data: { overview: overview(items) } });
+    mocks.deleteSkillBackups.mockResolvedValue({
+      data: { overview: overview([status('r-scripting')]) },
+    });
+    render(<SkillsView />);
+    await rowOf('r-scripting');
+    const strip = await screen.findByTestId('skill-leftover-copies');
+    expect(strip).toHaveTextContent('old-skill');
+    expect(strip).toHaveTextContent(SKILL_UPDATES_COPY.leftoverCount(2));
+    await user.click(
+      within(strip).getByRole('button', {
+        name: SKILL_UPDATES_COPY.leftoverRestoreNamed('old-skill'),
+      })
+    );
+    await waitFor(() =>
+      expect(mocks.restoreSkillBackup).toHaveBeenCalledWith({
+        body: { id: 'old-skill', backup: 'old-skill/20261201T000000Z-update' },
+        ...PROOF,
+      })
+    );
+    await user.click(
+      within(await screen.findByTestId('skill-leftover-copies')).getByRole('button', {
+        name: SKILL_UPDATES_COPY.leftoverDeleteNamed('old-skill'),
+      })
+    );
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      within(dialog).getByRole('button', { name: SKILL_UPDATES_COPY.deleteSavedConfirm })
+    );
+    await waitFor(() =>
+      expect(mocks.deleteSkillBackups).toHaveBeenCalledWith({
+        body: { id: 'old-skill', backup: null },
+        ...PROOF,
       })
     );
   });
