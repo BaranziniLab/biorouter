@@ -653,6 +653,22 @@ const EXPECTED: &[Site] = &[
                `#[cfg(test)]` block from production, and a filter that tried would \
                blind the census to production too",
     },
+    // ------------------------------------------- DR-26's bind-surface composition
+    // (models tab, PR 3): a model's mismatches with a whole set of connectors, in
+    // one function, so the manager's statement and PR 4's metadata preview cannot
+    // compose it two ways. It asks the gate above for each pair (unprefixed, inside
+    // `privacy/affiliation.rs`, so not counted there); what is counted is who asks
+    // it for a set.
+    Site {
+        needle: "affiliation::cross_affiliation_findings",
+        file: "crates/biorouter/src/privacy/capability.rs",
+        count: 1,
+        what: "`CallCapability::cross_affiliation_findings`, the composition with the three \
+               model axes taken off one sample. `ExtensionManager::extension_reach` marks \
+               from it, so Gate E's marks and `cross_affiliation_warnings`' statement are \
+               one set. A caller of the free function that holds axes and no capability \
+               (PR 4's metadata preview) is a new row",
+    },
     // ------------------------------------------------------- DR-27's narrowing
     // (Task 52). The mixing policy is read in exactly one function, and this is
     // the census of who asks it. It decides whether a resolved mismatch is

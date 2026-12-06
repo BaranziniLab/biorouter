@@ -596,6 +596,69 @@ fn raise_baseline(current: ProviderTier, proof: UserActionProof) -> ProviderTier
     }
 }
 
+/// Issue #56 DR-16's evidence of who asked for a bind, and nothing else.
+///
+/// [`bind_chat_provider`] runs Gate A's body for its caller and decides nothing
+/// about whether a person is present: it is handed that answer, and this is the
+/// only shape the answer can take. The fields are private and
+/// [`Self::from_headers`] is the only constructor. It takes the two reads
+/// `update_agent_provider` makes of its own request, `user_action_proof` (the
+/// three-way answer [`raise_baseline`] measures from) and `is_user_action` (the
+/// yes or no the refusal asks), both of the one `X-User-Action` header, exactly
+/// as the route read them before the extraction. There is no `Default`: a
+/// standing nobody read would be a proof nobody gave.
+///
+/// `privacy_guard_wiring.rs`'s `bind_standing_is_built_only_from_the_routes_headers`
+/// counts the constructor and its one caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BindStanding {
+    proof: UserActionProof,
+    user_action: bool,
+}
+
+impl BindStanding {
+    /// The standing of `POST /agent/update_provider`'s request, from the two
+    /// reads that route makes of its own headers.
+    pub(crate) fn from_headers(proof: UserActionProof, user_action: bool) -> Self {
+        Self { proof, user_action }
+    }
+
+    /// The three-way proof, for [`raise_baseline`] (SD-12).
+    fn proof(self) -> UserActionProof {
+        self.proof
+    }
+
+    /// Whether the request proved a person asked (DR-16).
+    fn is_user_action(self) -> bool {
+        self.user_action
+    }
+}
+
+/// How [`bind_chat_provider`] refused, typed so a caller other than the route
+/// can tell the cases apart. [`IntoResponse`] answers exactly what
+/// `update_agent_provider` answered before the extraction.
+#[derive(Debug)]
+pub(crate) enum ChatBindRefusal {
+    /// `providers::create` could not build the provider: 400, plain text.
+    Create(String),
+    /// DR-16: the bind raises this chat's capability to Private and the
+    /// standing carries no proof a person asked: 409, plain text.
+    RaiseNeedsUser(String),
+    /// `Agent::update_provider` refused (Gate A, a Crew chat's fixed model, or
+    /// anything else), classified by [`classify_provider_bind_failure`].
+    Bind(ProviderBindFailure),
+}
+
+impl IntoResponse for ChatBindRefusal {
+    fn into_response(self) -> axum::response::Response {
+        match self {
+            Self::Create(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+            Self::RaiseNeedsUser(message) => (StatusCode::CONFLICT, message).into_response(),
+            Self::Bind(failure) => failure.into_response(),
+        }
+    }
+}
+
 /// The standing a request has to let a chat that records NO model be restored
 /// onto the configured default — issue #56, DR-16, reached through a restore
 /// rather than through `/agent/start`.
@@ -2360,12 +2423,45 @@ async fn update_agent_provider(
         .with_context_limit(payload.context_limit)
         .with_request_params(payload.request_params);
 
-    let new_provider = create(&payload.provider, model_config).await.map_err(|e| {
-        (
-            StatusCode::BAD_REQUEST,
-            format!("Failed to create {} provider: {}", &payload.provider, e),
-        )
-            .into_response()
+    // DR-16's evidence of who asked, read from this request's own headers here,
+    // in the route, and nowhere below it: `bind_chat_provider` never sees a
+    // header. `BindStanding::from_headers` is its only constructor and this is
+    // its only call (`privacy_guard_wiring.rs` counts both).
+    let standing =
+        BindStanding::from_headers(user_action_proof(&headers), is_user_action(&headers));
+    bind_chat_provider(
+        &agent,
+        &payload.session_id,
+        &payload.provider,
+        model_config,
+        standing,
+    )
+    .await
+    .map_err(IntoResponse::into_response)
+}
+
+/// Gate A's HTTP body, extracted from `update_agent_provider` with no change in
+/// behaviour (models tab, PR 3), so a second caller binds a chat's model through
+/// exactly the checks the model picker's route runs.
+///
+/// In order: build the provider; take its affiliation (DR-26); measure DR-16's
+/// raise from [`raise_baseline`], which reads the standing's three-way proof
+/// (SD-12), and only then ask the standing whether a person asked; bind through
+/// `Agent::update_provider` (Gate A, a Crew chat's fixed model, the Biorouter
+/// Copilot and Biorouter Browser revocations); and return DR-26's
+/// cross-institution notice for the model just bound, empty when there is
+/// nothing to say. The caller has already authorized control of the chat and
+/// found its agent, and this function reads no header and no session row.
+/// `the_extracted_bind_measures_the_raise_before_the_standing` pins the order.
+pub(crate) async fn bind_chat_provider(
+    agent: &biorouter::agents::Agent,
+    session_id: &str,
+    provider: &str,
+    model_config: ModelConfig,
+    standing: BindStanding,
+) -> Result<String, ChatBindRefusal> {
+    let new_provider = create(provider, model_config).await.map_err(|e| {
+        ChatBindRefusal::Create(format!("Failed to create {provider} provider: {e}"))
     })?;
 
     // Issue #56 DR-26, taken from the provider this route CREATED rather than
@@ -2406,35 +2502,31 @@ async fn update_agent_provider(
     // incoming side is the plain instance `create` built.
     let current = agent.bound_model_tier().await;
     // SD-12's other half — see `raise_baseline`.
-    let baseline = raise_baseline(current, user_action_proof(&headers));
+    let baseline = raise_baseline(current, standing.proof());
     // DR-15's master opt-out, read INSIDE the gate. A direct read, not a
     // `CallCapability`: a provider raise over HTTP is not a tool call and has no
     // admitted capability to inherit.
     if biorouter::privacy::privacy_tiers_enabled()
         && raise_needs_user_action(baseline, new_provider.tier())
-        && !is_user_action(&headers)
+        && !standing.is_user_action()
     {
-        return Err((
-            StatusCode::CONFLICT,
+        return Err(ChatBindRefusal::RaiseNeedsUser(
             PrivacyRefusal::TierRaiseNeedsUser {
-                requested: payload.provider.clone(),
+                requested: provider.to_owned(),
             }
             .to_string(),
-        )
-            .into_response());
+        ));
     }
 
     // Issue #56 Gate A (P3). A privacy refusal is a 409 with a body the GUI
     // renders a repair card from, not a 500 with a sentence: collapsing it to
     // the generic error is what let the renderer report a refused switch as a
     // green success toast.
-    if let Err(e) = agent
-        .update_provider(new_provider, &payload.session_id)
-        .await
-    {
-        return Err(
-            classify_provider_bind_failure(&e, available_private_providers().await).into_response(),
-        );
+    if let Err(e) = agent.update_provider(new_provider, session_id).await {
+        return Err(ChatBindRefusal::Bind(classify_provider_bind_failure(
+            &e,
+            available_private_providers().await,
+        )));
     }
 
     // Issue #56 DR-26 at the BIND surface, and the whole of what this route was
@@ -2456,7 +2548,7 @@ async fn update_agent_provider(
     // every machine with DR-27's `open` policy. A caller must treat an empty body
     // as "nothing to say" and never as "the daemon did not answer".
     Ok(agent
-        .cross_affiliation_notice(&payload.session_id, model_affiliation)
+        .cross_affiliation_notice(session_id, model_affiliation)
         .await)
 }
 
@@ -4849,8 +4941,9 @@ mod new_session_provider_binding_tests {
             assert_eq!(raise_baseline(current, Proven), current);
             assert_eq!(raise_baseline(current, Unproven), current);
         }
-        // The composition `update_agent_provider` asks. Sideways onto a private
-        // model is a raise only where no proof can be checked.
+        // The composition `bind_chat_provider` asks for `update_agent_provider`.
+        // Sideways onto a private model is a raise only where no proof can be
+        // checked.
         let sideways = |proof| {
             raise_needs_user_action(
                 raise_baseline(ProviderTier::Private, proof),
@@ -4860,6 +4953,62 @@ mod new_session_provider_binding_tests {
         assert!(sideways(NoKeyInstalled));
         assert!(!sideways(Unproven));
         assert!(!sideways(Proven));
+    }
+
+    /// Models tab, PR 3 moved Gate A's body out of `update_agent_provider` into
+    /// `bind_chat_provider`, which takes the request's standing as a value. The
+    /// order inside it is part of SD-12: the raise is measured from
+    /// `raise_baseline`, the standing's first use, which reads only its three-way
+    /// proof, and only then does the standing's yes or no decide the refusal,
+    /// all before the bind. An edit that consulted the standing first, or
+    /// measured the raise from the live binding, would still compile and pass
+    /// every behavioural test of the route. Comment lines are dropped first, so
+    /// prose can neither satisfy nor break the scan.
+    #[test]
+    fn the_extracted_bind_measures_the_raise_before_the_standing() {
+        let source = include_str!("agent.rs");
+        let signature = format!("async fn bind_chat{}(", "_provider");
+        let code: String = crate::routes::body_of(source, &signature)
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let squashed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        let at = |needle: &str| {
+            squashed
+                .find(needle)
+                .unwrap_or_else(|| panic!("`{needle}` is not in the extracted bind:\n{code}"))
+        };
+        let current = at("letcurrent=agent.bound_model_tier().await;");
+        let baseline = at("letbaseline=raise_baseline(current,standing.proof());");
+        let first_use = at("standing.");
+        let raise = at("raise_needs_user_action(baseline,new_provider.tier())");
+        let asked = at("&&!standing.is_user_action()");
+        let refusal = at("PrivacyRefusal::TierRaiseNeedsUser");
+        let bound = at(".update_provider(new_provider,");
+        assert!(
+            current < baseline,
+            "the raise is measured before the chat's live binding is read"
+        );
+        assert!(
+            baseline < first_use && first_use < raise,
+            "the standing is consulted before `raise_baseline` measures the raise from its proof"
+        );
+        assert_eq!(
+            squashed.matches("standing.").count(),
+            2,
+            "the extracted bind reads its standing somewhere other than `raise_baseline` and the \
+             refusal"
+        );
+        assert_eq!(
+            squashed.matches("raise_baseline(").count(),
+            1,
+            "the extracted bind measures a raise from something other than one `raise_baseline`"
+        );
+        assert!(
+            raise < asked && asked < refusal && refusal < bound,
+            "the refusal of an unproven raise no longer comes before the bind, in that order"
+        );
     }
 }
 
@@ -7355,6 +7504,15 @@ mod cross_affiliation_notice_route_tests {
         format!("cross_affiliation{}(", "_notice")
     }
 
+    /// Gate A's extracted body (models tab, PR 3), assembled for the same reason.
+    fn bind_name() -> String {
+        format!("bind_chat{}", "_provider")
+    }
+
+    fn bind_signature() -> String {
+        format!("async fn {}(", bind_name())
+    }
+
     /// The handler's return type, read from its own signature.
     ///
     /// ⚠ A whole-file `contains` would not do: several handlers in this file
@@ -7379,24 +7537,52 @@ mod cross_affiliation_notice_route_tests {
     /// Two claims, and the second is the one a refactor breaks: the handler asks
     /// for the notice, and it **returns** it. A version that computed it and
     /// dropped it on the floor is the exact defect being repaired, one layer up.
+    ///
+    /// Since PR 3 of the models tab the notice is composed in `bind_chat_provider`,
+    /// Gate A's body, which the route calls as its final expression. So the
+    /// claims hold across both: the extracted body asks for the notice and returns
+    /// it, and the route returns the extracted body's result rather than a value
+    /// of its own.
     #[test]
     fn the_bind_route_hands_back_the_warning_it_used_to_only_log() {
         let handler = crate::routes::body_of(SOURCE, "async fn update_agent_provider");
+        let bind = crate::routes::body_of(SOURCE, &bind_signature());
         assert!(
-            handler.contains(&notice()),
+            bind.contains(&notice()),
             "`/agent/update_provider` no longer asks for DR-26's bind statement. Binding a \
              model covered by another institution's agreements into a chat holding this \
              institution's connectors is the mismatch the ruling exists to state, and this \
              route is the one the model picker calls."
         );
-        // The signature, not the body: a handler that returns `()` cannot carry
-        // the statement however carefully it composed it.
-        let signature = returns("async fn update_agent_provider(");
+        // The route hands back what the extracted body returned: the call is the
+        // route's last expression, after its last statement, and nothing follows
+        // it but the mapping of a refusal to its response.
+        let call = format!("{}(", bind_name());
+        let at_call = handler
+            .find(&call)
+            .expect("`/agent/update_provider` no longer runs Gate A's extracted body");
+        let last_statement = handler.rfind(';').unwrap_or(0);
         assert!(
-            signature.contains("-> Result<String,"),
-            "`/agent/update_provider` no longer returns a body, so the warning it composes \
-             cannot reach the user, which is the state this fix found it in: {signature}"
+            at_call > last_statement
+                && handler
+                    .trim_end()
+                    .ends_with(".map_err(IntoResponse::into_response)"),
+            "`/agent/update_provider` no longer returns the extracted body's result, so the \
+             warning it composes cannot reach the user"
         );
+        // The signatures, not the bodies: a handler that returns `()` cannot carry
+        // the statement however carefully it composed it.
+        for signature in [
+            "async fn update_agent_provider(".to_string(),
+            bind_signature(),
+        ] {
+            let returned = returns(&signature);
+            assert!(
+                returned.contains("-> Result<String,"),
+                "`{signature}` no longer returns a body, so the warning it composes cannot \
+                 reach the user, which is the state this fix found it in: {returned}"
+            );
+        }
     }
 
     /// The USER's enable surface, and the one the ruling names most directly.
@@ -7446,13 +7632,21 @@ mod cross_affiliation_notice_route_tests {
     ///
     /// So: exactly one binding of the affiliation per handler, and the notice
     /// call reads that binding.
+    ///
+    /// Since PR 3 of the models tab the bind's provider is created in
+    /// `bind_chat_provider`, so that is where its one binding lives; the route
+    /// holds no provider and binds the affiliation zero times.
     #[test]
     fn each_route_keys_the_notice_on_the_provider_it_holds_itself() {
         let bind = format!("let model_{} =", "affiliation");
-        for name in [
-            "async fn update_agent_provider",
-            "async fn agent_add_extension",
-        ] {
+        let route = crate::routes::body_of(SOURCE, "async fn update_agent_provider");
+        assert_eq!(
+            route.matches(&bind).count(),
+            0,
+            "`update_agent_provider` binds a model affiliation of its own beside the one \
+             Gate A's extracted body takes off the provider it created"
+        );
+        for name in [bind_signature().as_str(), "async fn agent_add_extension"] {
             let handler = crate::routes::body_of(SOURCE, name);
             let bindings = handler.matches(&bind).count();
             assert_eq!(

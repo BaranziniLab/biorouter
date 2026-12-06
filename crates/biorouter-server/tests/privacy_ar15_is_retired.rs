@@ -34,9 +34,11 @@
 //!   user-facing doc or the brief forgotten.
 //! - `the_documented_closure_is_the_one_the_code_performs` — the deepest one:
 //!   the docs claim retired while `routes/agent.rs` has stopped enforcing it.
-//!   Deleting `!is_user_action(&headers)` from the gate makes every document in
-//!   this repository a lie, and nothing else in the tree notices, because the
-//!   route's own tests assert the *refusal*, not the *reason*.
+//!   Deleting `!standing.is_user_action()` from the gate in `bind_chat_provider`,
+//!   or the `is_user_action(&headers)` read `update_agent_provider` builds that
+//!   standing from, makes every document in this repository a lie, and nothing
+//!   else in the tree notices, because the route's own tests assert the
+//!   *refusal*, not the *reason*.
 
 // Redirects this binary's Biorouter data/config/state dirs at a throwaway root
 // before `main`, so nothing here can open the developer's real `sessions.db`.
@@ -352,17 +354,45 @@ fn the_documented_closure_is_the_one_the_code_performs() {
     // scan read that gate, and deleting the proof from this one left it green.
     // The new-chat gate is SD-12's, a different rule with its own tests in
     // `routes/agent.rs`.
-    let handler = AGENT_ROUTE
+    //
+    // Since PR 3 of the models tab the handler reads its proof into a
+    // `BindStanding` and runs Gate A's body in `bind_chat_provider`, so the scan
+    // holds both halves: the route must build the standing from its own
+    // `is_user_action(&headers)` and hand it to the extracted body, and the
+    // extracted body must refuse on it. Deleting either read leaves the other
+    // half looking intact, which is why each is asserted.
+    let route = AGENT_ROUTE
         .find("async fn update_agent_provider")
-        .expect("update_agent_provider moved; AR-15's gate is the one inside it");
+        .expect("update_agent_provider moved; AR-15's gate is reached through it");
+    let route_body = cut_from(AGENT_ROUTE, route);
+    let route_body = cut_to(
+        route_body,
+        route_body.find("\n}\n").unwrap_or(route_body.len()),
+    );
+    assert!(
+        squash(route_body).contains(
+            "BindStanding::from_headers(user_action_proof(&headers), is_user_action(&headers))"
+        ),
+        "update_agent_provider no longer builds its bind standing from the request's own \
+         `is_user_action(&headers)`, so the refusal below is keyed on something other than the \
+         request it refuses, and AR-15 is open again"
+    );
+    assert!(
+        route_body.contains("bind_chat_provider("),
+        "update_agent_provider no longer runs Gate A's extracted body, so nothing below this \
+         line is the gate the route enforces"
+    );
+    let handler = AGENT_ROUTE
+        .find("async fn bind_chat_provider(")
+        .expect("bind_chat_provider moved; AR-15's gate is the one inside it");
     let body = cut_from(AGENT_ROUTE, handler);
-    // Bounded by the next route, so a refusal that left this handler cannot be
-    // found in the one after it.
-    let body = cut_to(body, body.find("\n#[utoipa::path(").unwrap_or(body.len()));
+    // Bounded by the end of the function, so a refusal that left it cannot be
+    // found in the code after it.
+    let body = cut_to(body, body.find("\n}\n").unwrap_or(body.len()));
     let refusal = handler
         + body
             .find("PrivacyRefusal::TierRaiseNeedsUser")
-            .expect("update_agent_provider no longer refuses an unproven tier raise at all");
+            .expect("bind_chat_provider no longer refuses an unproven tier raise at all");
     let guard = cut_to(AGENT_ROUTE, refusal)
         .rfind("    if ")
         .expect("the tier-raise refusal is not inside an `if`");
@@ -375,7 +405,7 @@ fn the_documented_closure_is_the_one_the_code_performs() {
     for token in [
         "privacy_tiers_enabled()",
         "raise_needs_user_action(",
-        "!is_user_action(",
+        "!standing.is_user_action()",
     ] {
         assert!(
             condition.contains(token),
@@ -403,9 +433,14 @@ fn the_documented_closure_is_the_one_the_code_performs() {
     let handler_body = cut(AGENT_ROUTE, handler, refusal);
     assert!(
         handler_body.contains("raise_baseline("),
-        "update_agent_provider no longer computes a `raise_baseline`, so a keyless daemon measures \
+        "bind_chat_provider no longer computes a `raise_baseline`, so a keyless daemon measures \
          a private raise from the chat's live binding again and SD-12's exemption can be carried \
          sideways onto a private model the operator never configured"
+    );
+    assert!(
+        squash(handler_body).contains("raise_baseline(current, standing.proof())"),
+        "`raise_baseline` no longer measures from the request's own proof, so a keyless daemon's \
+         SD-12 floor is computed from something other than the request it refuses"
     );
     assert!(
         squash(condition).contains("raise_needs_user_action(baseline,"),

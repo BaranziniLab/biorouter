@@ -2601,9 +2601,11 @@ fn save_checks_and_raise_comparators_read_the_bound_model_tier() {
             None,
             "bound_model_tier",
         ),
+        // Gate A's HTTP body, extracted from `update_agent_provider` in PR 3 of
+        // the models tab; DR-16's raise comparator moved with it.
         (
             "crates/biorouter-server/src/routes/agent.rs",
-            Some("async fn update_agent_provider("),
+            Some("async fn bind_chat_provider("),
             "bound_model_tier()",
         ),
         (
@@ -4055,5 +4057,323 @@ fn model_checks_build_providers_in_one_place() {
     assert!(
         offenders.is_empty(),
         "a provider is constructed under model_setup/ outside `build_for_check`: {offenders:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Models tab, PR 3: Gate A's HTTP body (`bind_chat_provider`) and the write half
+// of `/config/set_provider` (`write_default_provider`) can now be called from
+// outside their routes. Who may hand the first a standing, and who may adopt a
+// person's provider choice after the second, are counted here, so a new caller
+// is a design change that turns this binary red rather than a refactor nobody
+// notices.
+
+const AGENT_ROUTES: &str = "crates/biorouter-server/src/routes/agent.rs";
+const CONFIG_ROUTES: &str = "crates/biorouter-server/src/routes/config_management.rs";
+
+/// Every production mention of `ident` (call or bare reference), as (file,
+/// enclosing fn), with its definition in `defined_in` left out. The flag says
+/// whether that definition was seen, so a walk that read nothing cannot pass as
+/// a clean tree.
+fn mentions_by_enclosing_fn(
+    tree: &Tree,
+    ident: &str,
+    defined_in: &str,
+) -> (bool, Vec<(String, String)>) {
+    let mut defined = false;
+    let mut found = Vec::new();
+    for (rel, lines) in &tree.production {
+        for (index, (line_no, text)) in lines.iter().enumerate() {
+            let (calls, refs) = occurrences(text, ident);
+            if calls + refs == 0 {
+                continue;
+            }
+            if rel == defined_in && defines(text, ident) {
+                defined = true;
+                continue;
+            }
+            let within = lines[..=index]
+                .iter()
+                .rev()
+                .find_map(|(_, line)| opened_fn(line))
+                .unwrap_or_else(|| format!("no fn before line {line_no}"));
+            for _ in 0..calls + refs {
+                found.push((rel.clone(), within.clone()));
+            }
+        }
+    }
+    found.sort();
+    (defined, found)
+}
+
+/// **A bind's standing is the route's own reading of its headers** (models tab,
+/// PR 3; DR-16, SD-12).
+///
+/// `bind_chat_provider` runs Gate A's body for whoever calls it and decides
+/// nothing about who is asking: it is handed a `BindStanding`, and DR-16's
+/// refusal of an unproven raise is only as good as where that value came from.
+/// So:
+///
+/// 1. the type is named in `routes/agent.rs` and nowhere else;
+/// 2. `BindStanding::from_headers` is called once, in `update_agent_provider`,
+///    with that route's own `user_action_proof(&headers)` and
+///    `is_user_action(&headers)` reads;
+/// 3. there is no other way to make one: the `impl` has no second function that
+///    returns one, no struct literal is written outside `from_headers`, and the
+///    type derives no `Default`.
+///
+/// PR 4 adds `from_approved_card(ProvenApproval)` for the models host, and this
+/// test is where that second constructor is declared.
+#[test]
+fn bind_standing_is_built_only_from_the_routes_headers() {
+    let tree = scan_tree();
+
+    let mut elsewhere = Vec::new();
+    for (rel, lines) in &tree.production {
+        if rel == AGENT_ROUTES {
+            continue;
+        }
+        for (line_no, text) in lines {
+            let (calls, refs) = occurrences(text, "BindStanding");
+            if calls + refs > 0 {
+                elsewhere.push(format!("{rel}:{line_no}"));
+            }
+        }
+    }
+    assert!(
+        elsewhere.is_empty(),
+        "`BindStanding` is named outside {AGENT_ROUTES}: {elsewhere:?}. A bind's standing is \
+         evidence of who asked; a new door that builds one needs its own constructor, \
+         declared here."
+    );
+
+    let lines = tree
+        .production
+        .get(AGENT_ROUTES)
+        .unwrap_or_else(|| panic!("{AGENT_ROUTES} is not in the production tree"));
+    let text: String = lines
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    // 2. The one call. `native_client::from_headers` is a different function
+    //    that shares the name, and is recognised by its path.
+    let mut defined = 0usize;
+    let mut callers: Vec<String> = Vec::new();
+    let mut strays: Vec<String> = Vec::new();
+    for (index, (line_no, line)) in lines.iter().enumerate() {
+        let (calls, refs) = occurrences(line, "from_headers");
+        if calls + refs == 0 {
+            continue;
+        }
+        if defines(line, "from_headers") {
+            defined += 1;
+            continue;
+        }
+        if line.contains("native_client::from_headers") {
+            continue;
+        }
+        if line.contains("BindStanding::from_headers(") && calls == 1 && refs == 0 {
+            let within = lines[..=index]
+                .iter()
+                .rev()
+                .find_map(|(_, l)| opened_fn(l))
+                .unwrap_or_else(|| format!("no fn before line {line_no}"));
+            callers.push(within);
+        } else {
+            strays.push(format!("{AGENT_ROUTES}:{line_no}"));
+        }
+    }
+    assert_eq!(
+        defined, 1,
+        "the scan did not see `BindStanding::from_headers` defined exactly once in \
+         {AGENT_ROUTES}. Either it moved, and this test must follow it, or the walk read \
+         nothing, which reports the same empty set as a clean tree."
+    );
+    assert!(
+        strays.is_empty(),
+        "`from_headers` is reached other than as `BindStanding::from_headers(` or \
+         `native_client::from_headers`: {strays:?}"
+    );
+    assert_eq!(
+        callers,
+        vec!["update_agent_provider".to_string()],
+        "`BindStanding::from_headers` is called outside `update_agent_provider`. Its two \
+         arguments are that request's own proof reads; anywhere else they are somebody \
+         else's request, or no request at all."
+    );
+    let route: String = function_text(&tree, AGENT_ROUTES, "fn update_agent_provider(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        route.contains(
+            "BindStanding::from_headers(user_action_proof(&headers),is_user_action(&headers))"
+        ),
+        "`update_agent_provider` no longer builds the standing from its own \
+         `user_action_proof(&headers)` and `is_user_action(&headers)`, so DR-16's refusal is \
+         keyed on something other than the request it refuses"
+    );
+
+    // 3. No other way to make one.
+    let impl_start = text
+        .find("impl BindStanding {")
+        .expect("`impl BindStanding` is no longer in routes/agent.rs");
+    let impl_text = {
+        let open = impl_start
+            + text
+                .get(impl_start..)
+                .and_then(|rest| rest.find('{'))
+                .expect("`impl BindStanding` has no body");
+        let mut depth = 0usize;
+        let mut end = text.len();
+        for (at, ch) in text.get(open..).unwrap_or_default().char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + at + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        text.get(impl_start..end).unwrap_or_default()
+    };
+    let makers: Vec<String> = impl_text
+        .lines()
+        .filter(|line| line.contains("-> Self") || line.contains("-> BindStanding"))
+        .filter_map(opened_fn)
+        .collect();
+    assert_eq!(
+        makers,
+        vec!["from_headers".to_string()],
+        "`impl BindStanding` returns a standing from something other than `from_headers`"
+    );
+    let literals = text.matches("BindStanding {").count()
+        - text.matches("struct BindStanding {").count()
+        - text.matches("impl BindStanding {").count();
+    assert_eq!(
+        literals, 0,
+        "a `BindStanding {{ .. }}` literal is written outside its constructor"
+    );
+    let from_headers = function_text(&tree, AGENT_ROUTES, "fn from_headers(");
+    assert_eq!(
+        impl_text.matches("Self {").count(),
+        from_headers.matches("Self {").count(),
+        "`impl BindStanding` writes a `Self {{ .. }}` literal outside `from_headers`"
+    );
+    let at = text
+        .find("struct BindStanding {")
+        .expect("the struct definition");
+    // From the start of the definition's line upwards, over its attributes and
+    // its doc comment (blanked by the lexer) to the item before it.
+    let line_start = text
+        .get(..at)
+        .and_then(|before| before.rfind('\n'))
+        .unwrap_or(0);
+    let attributes: Vec<&str> = text
+        .get(..line_start)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .take_while(|line| {
+            let t = line.trim_start();
+            t.is_empty() || t.starts_with('#')
+        })
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert!(
+        attributes.iter().any(|line| line.contains("derive(")),
+        "the scan found no attributes on `BindStanding`, so it cannot tell whether one \
+         derives `Default`"
+    );
+    assert!(
+        attributes.iter().all(|line| !line.contains("Default")),
+        "`BindStanding` derives `Default`, a standing nobody read: {attributes:?}"
+    );
+}
+
+/// **Only the three provider routes adopt a person's provider choice** (SD-18;
+/// models tab, PR 3).
+///
+/// After a provider route writes capability keys for a person it admitted,
+/// `adopt_person_provider_choice` moves SD-12's launch pin
+/// (`launch::adopt_person_choice`) and SD-10's served standing
+/// (`auth::adopt_served_operator_capability`) to that choice. Both are
+/// process-wide and both widen what a keyless daemon trusts, so they are pinned
+/// to the one function that asks `is_provider_choice_proven` first, and it to
+/// the three routes that wrote the keys: upsert, remove and set_provider.
+///
+/// `write_default_provider`, the write half of `set_config_provider`, adopts
+/// nothing (PR 4's `set_default` runs it and must move neither the pin nor the
+/// standing), and is called only by that route for now.
+#[test]
+fn only_the_provider_routes_adopt() {
+    let tree = scan_tree();
+    let routes = |names: &[&str]| -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = names
+            .iter()
+            .map(|name| (CONFIG_ROUTES.to_string(), (*name).to_string()))
+            .collect();
+        out.sort();
+        out
+    };
+
+    let (defined, found) =
+        mentions_by_enclosing_fn(&tree, "adopt_person_provider_choice", CONFIG_ROUTES);
+    assert!(
+        defined,
+        "the scan did not see `adopt_person_provider_choice` defined in {CONFIG_ROUTES}"
+    );
+    assert_eq!(
+        found,
+        routes(&["remove_config", "set_config_provider", "upsert_config"]),
+        "`adopt_person_provider_choice` is called outside the three provider routes (file, \
+         enclosing fn). Adopting moves SD-12's launch pin and SD-10's served standing; a new \
+         caller is a new way for a keyless daemon to trust a provider, and needs a record."
+    );
+
+    for (ident, defined_in) in [
+        (
+            "adopt_person_choice",
+            "crates/biorouter-server/src/launch.rs",
+        ),
+        (
+            "adopt_served_operator_capability",
+            "crates/biorouter-server/src/auth.rs",
+        ),
+    ] {
+        let (defined, found) = mentions_by_enclosing_fn(&tree, ident, defined_in);
+        assert!(
+            defined,
+            "the scan did not see `{ident}` defined in {defined_in}"
+        );
+        assert_eq!(
+            found,
+            routes(&["adopt_person_provider_choice"]),
+            "`{ident}` is called outside `adopt_person_provider_choice`, which is the one \
+             function that asks `is_provider_choice_proven` before it moves anything"
+        );
+    }
+
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "write_default_provider", CONFIG_ROUTES);
+    assert!(
+        defined,
+        "the scan did not see `write_default_provider` defined in {CONFIG_ROUTES}"
+    );
+    assert_eq!(
+        found,
+        routes(&["set_config_provider"]),
+        "`write_default_provider` has a caller other than `/config/set_provider`. Declare it \
+         here, and keep it from adopting: only the three routes above move the pin."
+    );
+    let write = function_text(&tree, CONFIG_ROUTES, "fn write_default_provider(");
+    assert!(
+        !write.contains("adopt_"),
+        "`write_default_provider` adopts; it must write the two keys and nothing else"
     );
 }

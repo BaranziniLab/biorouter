@@ -178,7 +178,7 @@ crates/biorouter-mcp/src/knowledge/server.rs	kb_export
 crates/biorouter-mcp/src/knowledge/tier.rs	assert_reachable
 crates/biorouter-mcp/src/knowledge/tier.rs	raise_unlocked
 crates/biorouter-server/src/routes/agent.rs	agent_add_extension
-crates/biorouter-server/src/routes/agent.rs	update_agent_provider
+crates/biorouter-server/src/routes/agent.rs	bind_chat_provider
 crates/biorouter-server/src/routes/config_management.rs	remove_config
 crates/biorouter-server/src/routes/config_management.rs	set_config_provider
 crates/biorouter-server/src/routes/config_management.rs	upsert_config
