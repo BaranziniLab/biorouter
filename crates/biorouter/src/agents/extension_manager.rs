@@ -420,6 +420,10 @@ struct ExtensionReach {
     /// different lengths of it — the bind and enablement surfaces take
     /// `warning`, Gate E's tool descriptions take the budgeted `mark` — and
     /// composing them separately is how a tool ends up marked but not refused.
+    ///
+    /// Sorted by key: it is `CallCapability::cross_affiliation_findings` over the
+    /// allowed extensions, the composition a caller with only a model's axes asks
+    /// too (models tab, PR 3).
     marked: Vec<(String, crate::privacy::CrossAffiliation)>,
     /// Keys the tier axis hid from this caller: enabled here, private, and
     /// refused to it while the master switch is on. Disjoint from `allowed`.
@@ -3630,6 +3634,7 @@ impl ExtensionManager {
             lowered_by_decision: cap.lowered_by_decision(),
             ..ExtensionReach::default()
         };
+        let mut visible = Vec::new();
         for (key, entry) in self.extensions.lock().await.iter() {
             let class = crate::privacy::resolve_extension(key, Some(&entry.config));
             if enforce
@@ -3638,11 +3643,13 @@ impl ExtensionManager {
                 reach.withheld.push(key.clone());
                 continue;
             }
-            if let Some(finding) = cap.cross_affiliation(key, &class) {
-                reach.marked.push((key.clone(), finding));
-            }
             reach.allowed.push(key.clone());
+            visible.push((key.clone(), class));
         }
+        // DR-26 over exactly the extensions Gate E lets this capability see, through
+        // the one composition the bind statement and PR 4's metadata preview share
+        // (models tab, PR 3). It comes back sorted by key.
+        reach.marked = cap.cross_affiliation_findings(visible);
         reach
     }
 
@@ -3662,11 +3669,11 @@ impl ExtensionManager {
         &self,
         admitted: Option<crate::privacy::CallCapability>,
     ) -> Vec<(String, String)> {
-        let mut marked = self.extension_reach(admitted).await.marked;
         // Deterministic, so a UI listing them and a log line naming them agree
         // across runs — `extensions` is a `HashMap` with per-process-randomised
-        // iteration order.
-        marked.sort_by(|a, b| a.0.cmp(&b.0));
+        // iteration order. The shared composition sorts by key
+        // (`privacy::affiliation::cross_affiliation_findings`).
+        let marked = self.extension_reach(admitted).await.marked;
         // The FULL statement, not the tool-description mark: these two surfaces
         // are read by a human deciding whether to proceed, and DR-26 requires
         // that decision be put to them specifically enough to act on.
@@ -13793,6 +13800,40 @@ mod tests {
             "the handed capability was ignored and the bound provider resampled: {warnings:?}"
         );
         assert_eq!(warnings[0].0, "ucsfomopagent");
+    }
+
+    /// Models tab, PR 3: the bind statement is the shared composition asked of
+    /// exactly the extensions Gate E lets the capability see, classified as the
+    /// manager classifies them. A caller with only a model's axes and a chat's
+    /// connectors (PR 4's metadata preview) therefore states the same set, and
+    /// Gate E's marks are that set too.
+    #[tokio::test]
+    async fn the_bind_warnings_are_the_shared_composition_over_the_visible_extensions() {
+        let (_dir, em, _handle) = affiliation_fixture(a_local_model()).await;
+        let cap = bound_to("stanford");
+        let connectors: Vec<(String, crate::privacy::ExtensionClassification)> = em
+            .extensions
+            .lock()
+            .await
+            .iter()
+            .map(|(key, entry)| {
+                (
+                    key.clone(),
+                    crate::privacy::resolve_extension(key, Some(&entry.config)),
+                )
+            })
+            .collect();
+        let findings = cap.cross_affiliation_findings(connectors);
+        assert!(
+            !findings.is_empty(),
+            "the fixture only discriminates if something mismatches"
+        );
+        assert_eq!(em.extension_reach(Some(cap)).await.marked, findings);
+        let composed: Vec<(String, String)> = findings
+            .into_iter()
+            .map(|(key, finding)| (key, finding.warning))
+            .collect();
+        assert_eq!(em.cross_affiliation_warnings(Some(cap)).await, composed);
     }
 
     /// Issue #56 Task 49, gate (1). A granted triple permits the dispatch the
