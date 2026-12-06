@@ -1,7 +1,11 @@
 {
-  "format": 1,
-  "id": "literature-landscape-review",
-  "commit": "4e01ff2cbc95c6656038e2da5d2394197f0ddf9e",
-  "version": "1.0.1",
-  "sha256": "06628927a0299661104fad151ccf3958f3abea30519b06e3bb58982e57363244"
+  "format": 2,
+  "additions": [
+    {
+      "id": "literature-landscape-review",
+      "commit": "4e01ff2cbc95c6656038e2da5d2394197f0ddf9e",
+      "version": "1.0.1",
+      "sha256": "06628927a0299661104fad151ccf3958f3abea30519b06e3bb58982e57363244"
+    }
+  ]
 }
