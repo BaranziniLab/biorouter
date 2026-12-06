@@ -2979,23 +2979,36 @@ pub async fn set_config_provider(
         ("BIOROUTER_PROVIDER", Some(provider.clone())),
         ("BIOROUTER_MODEL", Some(model.clone())),
     ];
-    create_with_default_model(&provider)
+    write_default_provider(provider, model)
         .await
-        .and_then(|_| {
-            // ⚠ ONE write, not two. `set_biorouter_provider` followed by
-            // `set_biorouter_model` left `config.yaml` holding the new provider
-            // beside the old model — measured at ~55 ms of `versa_azure` next
-            // to `gpt-6-astra` — and a chat started in that window binds a pair
-            // that was never chosen. The provider decides the session's privacy
-            // capability, so a mismatched pair is a privacy-relevant outcome,
-            // not only a cosmetic one.
-            Config::global()
-                .set_biorouter_provider_and_model(provider, model)
-                .map_err(|e| anyhow::anyhow!(e))
-        })
         .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
     adopt_person_provider_choice(&headers, &chosen).await;
     Ok(())
+}
+
+/// The write half of `/config/set_provider` (models tab, PR 3): check that
+/// `provider` can be built, then write `BIOROUTER_PROVIDER` and
+/// `BIOROUTER_MODEL` together, and nothing else.
+///
+/// ⚠ **It adopts nothing.** It never calls [`adopt_person_provider_choice`], so
+/// it moves neither SD-12's launch pin nor SD-10's served standing; the route
+/// does that afterwards, for a person `is_provider_choice_proven` admitted. It
+/// asks no proof either: whoever calls it has already decided the caller may
+/// write the default. `privacy_guard_wiring.rs`'s `only_the_provider_routes_adopt`
+/// counts its callers and holds it to writing.
+pub(crate) async fn write_default_provider(provider: String, model: String) -> anyhow::Result<()> {
+    create_with_default_model(&provider).await.and_then(|_| {
+        // ⚠ ONE write, not two. `set_biorouter_provider` followed by
+        // `set_biorouter_model` left `config.yaml` holding the new provider
+        // beside the old model — measured at ~55 ms of `versa_azure` next
+        // to `gpt-6-astra` — and a chat started in that window binds a pair
+        // that was never chosen. The provider decides the session's privacy
+        // capability, so a mismatched pair is a privacy-relevant outcome,
+        // not only a cosmetic one.
+        Config::global()
+            .set_biorouter_provider_and_model(provider, model)
+            .map_err(|e| anyhow::anyhow!(e))
+    })
 }
 
 /// SD-18 (owner ruling, 2026-11-14): after a provider route wrote capability
