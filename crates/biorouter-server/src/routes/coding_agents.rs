@@ -93,7 +93,12 @@ fn refresh_stale_catalogs(agents: &[AgentAvailability]) {
             continue;
         };
         if !agent.auth.is_subscription()
-            || catalog::is_current(agent.kind, FsPath::new(path), None, agent.version.as_deref())
+            || catalog::is_current(
+                agent.kind,
+                FsPath::new(path),
+                None,
+                agent.version.as_deref(),
+            )
         {
             continue;
         }
@@ -223,8 +228,14 @@ async fn coding_agent_update(
 pub fn routes(state: std::sync::Arc<crate::state::AppState>) -> Router {
     Router::new()
         .route("/coding_agents/status", get(coding_agents_status))
-        .route("/coding_agents/{provider}/catalog", get(coding_agent_catalog))
-        .route("/coding_agents/{provider}/update", post(coding_agent_update))
+        .route(
+            "/coding_agents/{provider}/catalog",
+            get(coding_agent_catalog),
+        )
+        .route(
+            "/coding_agents/{provider}/update",
+            post(coding_agent_update),
+        )
         .with_state(state)
 }
 
@@ -287,7 +298,10 @@ mod tests {
     #[test]
     fn a_profile_selector_runs_its_providers_cli() {
         assert_eq!(coding_agent_kind("codex"), Some(CodingAgentKind::Codex));
-        assert_eq!(coding_agent_kind("codex@work"), Some(CodingAgentKind::Codex));
+        assert_eq!(
+            coding_agent_kind("codex@work"),
+            Some(CodingAgentKind::Codex)
+        );
         assert_eq!(
             coding_agent_kind("claude_code"),
             Some(CodingAgentKind::ClaudeCode)
@@ -298,8 +312,14 @@ mod tests {
 
     async fn call(method: &str, uri: &str, user_key: Option<&str>) -> (StatusCode, String) {
         let app = Router::new()
-            .route("/coding_agents/{provider}/catalog", get(coding_agent_catalog))
-            .route("/coding_agents/{provider}/update", post(coding_agent_update));
+            .route(
+                "/coding_agents/{provider}/catalog",
+                get(coding_agent_catalog),
+            )
+            .route(
+                "/coding_agents/{provider}/update",
+                post(coding_agent_update),
+            );
         let mut builder = Request::builder().method(method).uri(uri);
         if let Some(key) = user_key {
             builder = builder.header("X-User-Action", key);

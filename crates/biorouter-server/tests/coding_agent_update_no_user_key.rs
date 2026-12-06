@@ -132,6 +132,10 @@ mod keyless {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["message"], UPDATE_NO_USER_KEY, "{body}");
 
-        assert_eq!(fake.starts(), 0, "a keyless daemon must never start the updater");
+        assert_eq!(
+            fake.starts(),
+            0,
+            "a keyless daemon must never start the updater"
+        );
     }
 }

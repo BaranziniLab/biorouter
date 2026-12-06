@@ -209,8 +209,13 @@ pub async fn update_cli_bounded(
     let ran = run_updater(kind, &exe, timeout, &cancel).await;
     let after = discovery::version_line(kind, &exe, None, VERSION_BOUND).await;
     report.result = match ran {
-        Ran::Exited { code: Some(0), tail } => match after {
-            Some(after) if Some(&after) != before.as_ref() => UpdateOutcome::Updated { before, after },
+        Ran::Exited {
+            code: Some(0),
+            tail,
+        } => match after {
+            Some(after) if Some(&after) != before.as_ref() => {
+                UpdateOutcome::Updated { before, after }
+            }
             after => UpdateOutcome::Unchanged {
                 version: after.or(before),
                 output_tail: tail,
@@ -337,7 +342,8 @@ async fn run_updater(
         _ = cancel.cancelled() => End::Cancelled,
     };
     if !matches!(end, End::Exited(_)) {
-        if let Err(error) = biorouter_mcp::developer::shell::kill_process_group(&mut child, pid).await
+        if let Err(error) =
+            biorouter_mcp::developer::shell::kill_process_group(&mut child, pid).await
         {
             tracing::debug!("could not end the {} updater: {error}", kind.display_name());
         }
@@ -555,10 +561,7 @@ mod tests {
     async fn a_second_concurrent_update_is_busy() {
         let _serial = UPDATE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let exe = fake(
-            dir.path(),
-            "touch \"$D/started\"; sleep 3; exit 0",
-        );
+        let exe = fake(dir.path(), "touch \"$D/started\"; sleep 3; exit 0");
         let first = tokio::spawn(with_binary_for_tests(
             exe.clone(),
             update_cli_bounded(
@@ -590,7 +593,13 @@ mod tests {
     async fn a_failing_updater_reports_its_output_tail() {
         let dir = tempfile::tempdir().unwrap();
         fake(dir.path(), "echo 'no such subcommand' >&2; exit 2");
-        match run(dir.path(), Duration::from_secs(20), CancellationToken::new()).await {
+        match run(
+            dir.path(),
+            Duration::from_secs(20),
+            CancellationToken::new(),
+        )
+        .await
+        {
             Ran::Exited { code, tail } => {
                 assert_eq!(code, Some(2));
                 assert!(tail.contains("no such subcommand"));
@@ -608,7 +617,12 @@ mod tests {
             "sleep 300 & echo $! > \"$D/grandchild.pid\"; echo $$ > \"$D/child.pid\"; wait",
         );
         let started = std::time::Instant::now();
-        let ran = run(dir.path(), Duration::from_millis(800), CancellationToken::new()).await;
+        let ran = run(
+            dir.path(),
+            Duration::from_millis(800),
+            CancellationToken::new(),
+        )
+        .await;
         assert!(matches!(ran, Ran::TimedOut { .. }));
         assert!(started.elapsed() < Duration::from_secs(10));
         for name in ["child.pid", "grandchild.pid"] {

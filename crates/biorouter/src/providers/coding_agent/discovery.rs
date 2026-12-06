@@ -590,11 +590,17 @@ pub async fn version_line(
     let out = match tokio::time::timeout(bound, cmd.output()).await {
         Ok(Ok(out)) => out,
         Ok(Err(error)) => {
-            tracing::debug!("coding-agent version request {:?} failed to spawn: {error}", exe);
+            tracing::debug!(
+                "coding-agent version request {:?} failed to spawn: {error}",
+                exe
+            );
             return None;
         }
         Err(_) => {
-            tracing::debug!("coding-agent version request {:?} timed out after {bound:?}", exe);
+            tracing::debug!(
+                "coding-agent version request {:?} timed out after {bound:?}",
+                exe
+            );
             return None;
         }
     };

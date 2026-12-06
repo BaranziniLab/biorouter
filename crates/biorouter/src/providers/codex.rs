@@ -663,9 +663,7 @@ impl CodexProvider {
         .await;
         server.shutdown().await;
         match result {
-            Ok(Some(rows)) => {
-                ReaderOutcome::Listed(rows.iter().filter_map(catalog_row).collect())
-            }
+            Ok(Some(rows)) => ReaderOutcome::Listed(rows.iter().filter_map(catalog_row).collect()),
             Ok(None) => ReaderOutcome::Failed("model/list did not answer".into()),
             Err(ProviderError::Authentication(message)) => ReaderOutcome::Refused(message),
             Err(error) => ReaderOutcome::Failed(error.to_string()),
@@ -1445,7 +1443,8 @@ impl CodexProvider {
         Self::assert_subscription(server).await?;
 
         let live = provider.live_rows(server).await;
-        let cached = catalog::cached_models(KIND, &provider.command, provider.profile_home.as_deref());
+        let cached =
+            catalog::cached_models(KIND, &provider.command, provider.profile_home.as_deref());
         let effort = runtime_effort(model, live.as_deref(), cached.as_deref());
         let hint = provider.hint_context(live);
 
@@ -1683,8 +1682,7 @@ impl CodexProvider {
         effort: Option<&str>,
     ) -> Result<bool, ProviderError> {
         if let Some(request) = restart_after_terminal.take() {
-            match Self::start_followup_turn(server, thread_id, request.text(), effort).await
-            {
+            match Self::start_followup_turn(server, thread_id, request.text(), effort).await {
                 Ok(next_turn_id) => {
                     *turn_id = Some(next_turn_id);
                     *decoder = codex_stream::CodexDecoder::new();
@@ -3060,7 +3058,8 @@ for line in sys.stdin:
             let config = ModelConfig::new_or_fail(model).with_reasoning_effort(effort);
             let chosen = runtime_effort(&config, None, Some(&bundled));
             assert_eq!(chosen.as_deref(), expected, "{effort:?} on {model}");
-            let p = with_runtime_effort(CodexProvider::turn_params("th_1", "hi"), chosen.as_deref());
+            let p =
+                with_runtime_effort(CodexProvider::turn_params("th_1", "hi"), chosen.as_deref());
             match expected {
                 Some(rung) => assert_eq!(p["effort"], rung),
                 None => assert!(p.get("effort").is_none(), "{p}"),
@@ -3418,13 +3417,19 @@ for line in sys.stdin:
         }];
         let hint = unknown_model_hint("gpt-x", &live, true, Some("codex-cli 0.180.0"));
         assert!(
-            hint.contains("the models Codex (codex-cli 0.180.0) lists for this account (gpt-7-nova)"),
+            hint.contains(
+                "the models Codex (codex-cli 0.180.0) lists for this account (gpt-7-nova)"
+            ),
             "{hint}"
         );
         // A model the live list holds, and a legacy id, add nothing.
         assert_eq!(unknown_model_hint("gpt-7-nova", &live, true, None), "");
         for legacy in CODEX_LEGACY_MODELS {
-            assert_eq!(unknown_model_hint(legacy, &live, true, None), "", "{legacy}");
+            assert_eq!(
+                unknown_model_hint(legacy, &live, true, None),
+                "",
+                "{legacy}"
+            );
         }
     }
 
@@ -3468,7 +3473,10 @@ for line in sys.stdin:
             "The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.",
             Some("codex-cli 0.153.4"),
         );
-        assert!(hint.contains("This machine runs codex-cli 0.153.4."), "{hint}");
+        assert!(
+            hint.contains("This machine runs codex-cli 0.153.4."),
+            "{hint}"
+        );
     }
 
     /// The pump hands the vendor's failure back unchanged, and the hint is added
@@ -3505,7 +3513,10 @@ for line in sys.stdin:
     /// cannot be one either.
     #[tokio::test]
     async fn the_cli_floor_hint_fires_only_on_its_own_refusal_for_its_own_models() {
-        assert_eq!(failure_hint(&no_binary(), "gpt-6-sol", "rate limited").await, "");
+        assert_eq!(
+            failure_hint(&no_binary(), "gpt-6-sol", "rate limited").await,
+            ""
+        );
         assert_eq!(
             failure_hint(
                 &no_binary(),
@@ -3761,7 +3772,10 @@ for line in sys.stdin:
             .map(|row| (row.id.as_str(), row.upgrade.as_deref()))
             .collect();
         assert_eq!(older.len(), 4, "{older:?}");
-        assert!(older.iter().any(|(id, _)| *id == "gpt-5.6-sol"), "{older:?}");
+        assert!(
+            older.iter().any(|(id, _)| *id == "gpt-5.6-sol"),
+            "{older:?}"
+        );
         let current: Vec<String> = rows
             .iter()
             .filter(|row| row.upgrade.is_none())

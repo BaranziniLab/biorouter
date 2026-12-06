@@ -100,9 +100,7 @@ fn forced_refresh() -> bool {
 }
 
 fn wait_bound() -> Duration {
-    WAIT_BOUND
-        .try_with(|bound| *bound)
-        .unwrap_or(REFRESH_BOUND)
+    WAIT_BOUND.try_with(|bound| *bound).unwrap_or(REFRESH_BOUND)
 }
 
 /// What `stat` says about the resolved binary. No spawn.
@@ -297,9 +295,10 @@ impl CatalogRead {
     /// The refresh found an account the provider refuses to use.
     pub fn refused(&self) -> Option<&str> {
         match (self.source, self.reason) {
-            (CatalogSource::Previous | CatalogSource::Bundled, Some(CatalogReason::DidNotAnswer)) => {
-                self.detail.as_deref()
-            }
+            (
+                CatalogSource::Previous | CatalogSource::Bundled,
+                Some(CatalogReason::DidNotAnswer),
+            ) => self.detail.as_deref(),
             _ => None,
         }
     }
@@ -368,7 +367,9 @@ fn updating() -> &'static Mutex<HashSet<CodingAgentKind>> {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The disk copy's file for one provider and profile.
@@ -705,9 +706,9 @@ where
     if let Some(entry) = hit {
         let mut read = shape(query, &entry.models, CatalogSource::Cached, None);
         read.signed_in = Some(true);
-        read.version_line = line.clone().or_else(|| {
-            Some(entry.version_line.clone()).filter(|line| !line.is_empty())
-        });
+        read.version_line = line
+            .clone()
+            .or_else(|| Some(entry.version_line.clone()).filter(|line| !line.is_empty()));
         if !is_fresh(entry) {
             // Driven by its own task: nothing here waits for it.
             let _behind = refresh_flight(&path, &key, line, reader);
@@ -857,7 +858,10 @@ pub fn invalidate_kind(kind: CodingAgentKind) {
                     name == format!("{}.json", kind.provider_id())
                         || name.starts_with(&format!("{}_at_", kind.provider_id()))
                 });
-        let held = slot.entry.as_ref().is_some_and(|entry| entry.key.kind == kind);
+        let held = slot
+            .entry
+            .as_ref()
+            .is_some_and(|entry| entry.key.kind == kind);
         if named || held {
             slot.invalidated = true;
         }
@@ -890,7 +894,10 @@ pub fn age_entries_for_tests(by: Duration) {
     for slot in lock(slots()).values_mut() {
         if let Some(entry) = &slot.entry {
             let mut aged = (**entry).clone();
-            aged.fetched_at = aged.fetched_at.checked_sub(by).unwrap_or(SystemTime::UNIX_EPOCH);
+            aged.fetched_at = aged
+                .fetched_at
+                .checked_sub(by)
+                .unwrap_or(SystemTime::UNIX_EPOCH);
             slot.entry = Some(Arc::new(aged));
         }
     }
@@ -924,7 +931,11 @@ mod tests {
 
     #[test]
     fn the_owner_default_leads_even_when_the_cli_marks_another() {
-        let list = [model("astra", true), model("terra", false), model("sol", false)];
+        let list = [
+            model("astra", true),
+            model("terra", false),
+            model("sol", false),
+        ];
         let (models, offered) = ordered(&list, Some("sol"));
         assert!(offered);
         assert_eq!(ids(&models), ["sol", "astra", "terra"]);
@@ -932,7 +943,11 @@ mod tests {
 
     #[test]
     fn without_the_owner_default_the_cli_default_leads() {
-        let list = [model("terra", false), model("astra", true), model("luna", false)];
+        let list = [
+            model("terra", false),
+            model("astra", true),
+            model("luna", false),
+        ];
         let (models, offered) = ordered(&list, Some("sol"));
         assert!(!offered);
         assert_eq!(ids(&models), ["astra", "terra", "luna"]);
@@ -1034,7 +1049,8 @@ mod tests {
                 // A distinct profile home per fake, so no two tests share a slot.
                 let profile = dir.path().join("native").join(format!(
                     "p{}",
-                    std::process::id() as u64 * 1000 + COUNTER.fetch_add(1, Ordering::SeqCst) as u64
+                    std::process::id() as u64 * 1000
+                        + COUNTER.fetch_add(1, Ordering::SeqCst) as u64
                 ));
                 Self {
                     exe,
@@ -1082,7 +1098,11 @@ mod tests {
         async fn a_fresh_hit_lists_nothing_and_asks_the_version_once() {
             let fake = Fake::new("codex-cli 1.0.0\n");
             let count = Arc::new(AtomicUsize::new(0));
-            let first = read(&fake.query(), listed(count.clone(), vec![model("astra", true)])).await;
+            let first = read(
+                &fake.query(),
+                listed(count.clone(), vec![model("astra", true)]),
+            )
+            .await;
             assert_eq!(first.source, CatalogSource::Live);
             assert_eq!(first.reason, Some(CatalogReason::OwnerDefaultNotOffered));
             assert_eq!(first.version_line.as_deref(), Some("codex-cli 1.0.0"));
@@ -1097,12 +1117,19 @@ mod tests {
         async fn a_changed_version_line_alone_is_a_miss() {
             let fake = Fake::new("codex-cli 1.0.0\n");
             let count = Arc::new(AtomicUsize::new(0));
-            read(&fake.query(), listed(count.clone(), vec![model("sol", true)])).await;
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("sol", true)]),
+            )
+            .await;
             // Same file, same stamp: only the line the CLI prints changes.
             std::fs::write(&fake.version, "codex-cli 2.0.0\n").unwrap();
             let read2 = read(
                 &fake.query(),
-                listed(count.clone(), vec![model("sol", true), model("nova", false)]),
+                listed(
+                    count.clone(),
+                    vec![model("sol", true), model("nova", false)],
+                ),
             )
             .await;
             assert_eq!(read2.source, CatalogSource::Live);
@@ -1114,12 +1141,20 @@ mod tests {
         async fn a_changed_stamp_alone_is_a_miss() {
             let fake = Fake::new("codex-cli 1.0.0\n");
             let count = Arc::new(AtomicUsize::new(0));
-            read(&fake.query(), listed(count.clone(), vec![model("sol", true)])).await;
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("sol", true)]),
+            )
+            .await;
             // Rewrite the binary the way an in-place npm install does: a new
             // file, same version line.
             let text = std::fs::read_to_string(&fake.exe).unwrap();
             write_script(&fake.exe, &format!("{text}# reinstalled\n"));
-            let again = read(&fake.query(), listed(count.clone(), vec![model("sol", true)])).await;
+            let again = read(
+                &fake.query(),
+                listed(count.clone(), vec![model("sol", true)]),
+            )
+            .await;
             assert_eq!(again.source, CatalogSource::Live);
             assert_eq!(count.load(Ordering::SeqCst), 2);
         }
@@ -1146,11 +1181,18 @@ mod tests {
         async fn a_stale_entry_is_served_at_once_with_one_refresh_behind_it() {
             let fake = Fake::new("codex-cli 1.0.0\n");
             let count = Arc::new(AtomicUsize::new(0));
-            read(&fake.query(), listed(count.clone(), vec![model("sol", true)])).await;
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("sol", true)]),
+            )
+            .await;
             age_entries_for_tests(FRESH_FOR + Duration::from_secs(1));
             let stale = read(
                 &fake.query(),
-                listed(count.clone(), vec![model("sol", true), model("nova", false)]),
+                listed(
+                    count.clone(),
+                    vec![model("sol", true), model("nova", false)],
+                ),
             )
             .await;
             assert_eq!(stale.source, CatalogSource::Cached);
@@ -1227,7 +1269,11 @@ mod tests {
         async fn a_fresh_process_starts_from_the_disk_copy_and_validates_it() {
             let fake = Fake::new("codex-cli 1.0.0\n");
             let count = Arc::new(AtomicUsize::new(0));
-            read(&fake.query(), listed(count.clone(), vec![model("nova", true)])).await;
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("nova", true)]),
+            )
+            .await;
             let path = disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile));
             assert!(path.exists());
             lock(slots()).remove(&path);
@@ -1246,7 +1292,10 @@ mod tests {
                 Some(&fake.profile),
                 vec![model("nova", true)],
             );
-            assert!(cached_models(CodingAgentKind::ClaudeCode, &fake.exe, Some(&fake.profile)).is_none());
+            assert!(
+                cached_models(CodingAgentKind::ClaudeCode, &fake.exe, Some(&fake.profile))
+                    .is_none()
+            );
             let count = Arc::new(AtomicUsize::new(0));
             read(&fake.query(), listed(count, vec![model("sol", true)])).await;
             write_through(
@@ -1258,7 +1307,8 @@ mod tests {
             let cached =
                 cached_models(CodingAgentKind::ClaudeCode, &fake.exe, Some(&fake.profile)).unwrap();
             assert_eq!(ids(&cached), ["nova"]);
-            let _ = std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
+            let _ =
+                std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
         }
 
         /// `?refresh=true`: a fresh entry is asked again, and the answer is live.
@@ -1266,16 +1316,24 @@ mod tests {
         async fn a_forced_refresh_asks_the_cli_again() {
             let fake = Fake::new("codex-cli 1.0.0\n");
             let count = Arc::new(AtomicUsize::new(0));
-            read(&fake.query(), listed(count.clone(), vec![model("sol", true)])).await;
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("sol", true)]),
+            )
+            .await;
             let again = with_forced_refresh(read(
                 &fake.query(),
-                listed(count.clone(), vec![model("sol", true), model("nova", false)]),
+                listed(
+                    count.clone(),
+                    vec![model("sol", true), model("nova", false)],
+                ),
             ))
             .await;
             assert_eq!(again.source, CatalogSource::Live);
             assert_eq!(ids(&again.models), ["sol", "nova"]);
             assert_eq!(count.load(Ordering::SeqCst), 2);
-            let _ = std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
+            let _ =
+                std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
         }
 
         /// What the status route asks before it starts a refresh: only an
@@ -1285,16 +1343,36 @@ mod tests {
             let fake = Fake::new("codex-cli 1.0.0\n");
             let kind = CodingAgentKind::ClaudeCode;
             let profile = Some(fake.profile.as_path());
-            assert!(!is_current(kind, &fake.exe, profile, Some("codex-cli 1.0.0")));
+            assert!(!is_current(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
             let count = Arc::new(AtomicUsize::new(0));
             read(&fake.query(), listed(count, vec![model("sol", true)])).await;
             let calls = fake.version_requests();
-            assert!(is_current(kind, &fake.exe, profile, Some("codex-cli 1.0.0")));
+            assert!(is_current(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
             assert!(is_current(kind, &fake.exe, profile, None));
-            assert!(!is_current(kind, &fake.exe, profile, Some("codex-cli 2.0.0")));
+            assert!(!is_current(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 2.0.0")
+            ));
             assert_eq!(fake.version_requests(), calls, "is_current spawns nothing");
             invalidate_for(kind, profile);
-            assert!(!is_current(kind, &fake.exe, profile, Some("codex-cli 1.0.0")));
+            assert!(!is_current(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
             let _ = std::fs::remove_file(disk_path(kind, profile));
         }
     }

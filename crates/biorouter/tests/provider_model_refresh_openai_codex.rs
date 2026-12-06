@@ -236,7 +236,10 @@ for line in sys.stdin:
                 .map(|model| model.name)
                 .collect();
             assert_eq!(models, expected);
-            assert_eq!(models.first().map(String::as_str), Some(CODEX_DEFAULT_MODEL));
+            assert_eq!(
+                models.first().map(String::as_str),
+                Some(CODEX_DEFAULT_MODEL)
+            );
             assert!(fixture
                 .methods()
                 .iter()

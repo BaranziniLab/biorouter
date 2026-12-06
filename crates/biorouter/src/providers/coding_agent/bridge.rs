@@ -3918,7 +3918,8 @@ mod tests {
                 Arc::new(tokio::sync::Mutex::new(None)),
             ),
         ));
-        let tool = crate::agents::extension_manager_extension::UPDATE_CODING_AGENT_CLI_TOOL_NAME_COMPLETE;
+        let tool =
+            crate::agents::extension_manager_extension::UPDATE_CODING_AGENT_CLI_TOOL_NAME_COMPLETE;
         let grant = Arc::new(BridgeGrant::new(
             session_named(&format!("update-bridge-{}", uuid::Uuid::new_v4())),
             BioRouterMode::Auto,
@@ -3928,7 +3929,11 @@ mod tests {
             }) as Arc<dyn BridgeToolDispatch>,
             Arc::new(inspections),
             test_capability(),
-            vec![Tool::new(tool, "update a coding-agent CLI", serde_json::Map::new())],
+            vec![Tool::new(
+                tool,
+                "update a coding-agent CLI",
+                serde_json::Map::new(),
+            )],
             Conversation::new_unvalidated(vec![]),
             None,
             no_hooks(),
@@ -3958,8 +3963,7 @@ mod tests {
         // 1. Unproven, then proven.
         let running = run(Arc::clone(&grant));
         let id = approval_card_id(&session).await;
-        let Some(UserActionRequest::ToolApproval(request)) =
-            PendingUserActions::global().peek(&id)
+        let Some(UserActionRequest::ToolApproval(request)) = PendingUserActions::global().peek(&id)
         else {
             panic!("expected a tool approval");
         };
@@ -3983,7 +3987,11 @@ mod tests {
         );
         assert_eq!(unproven, ResolveOutcome::Unproven);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(start_count(), 0, "an unproven allow must not start the updater");
+        assert_eq!(
+            start_count(),
+            0,
+            "an unproven allow must not start the updater"
+        );
         assert!(PendingUserActions::global().is_pending(&id));
         assert_eq!(
             memory_bridge_answer(&session, &id, Permission::AllowOnce),
@@ -4032,7 +4040,11 @@ mod tests {
             Err(error) => error.clone(),
         };
         assert!(denied_text.contains("not made"), "{denied_text}");
-        assert_eq!(start_count(), 2, "a denial lands from anywhere and runs nothing");
+        assert_eq!(
+            start_count(),
+            2,
+            "a denial lands from anywhere and runs nothing"
+        );
     }
 
     #[tokio::test]

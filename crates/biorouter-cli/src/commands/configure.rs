@@ -24,8 +24,8 @@ use biorouter::providers::provider_test::test_provider_configuration;
 // Whether Ollama serves a model from ollama.com instead of this machine (a
 // `cloud` or `-cloud` tag). The provider's own rule, not a copy of it: the
 // copy that used to live here had to be pinned to the provider's test cases.
-use biorouter::providers::decision::chat::is_decision_chat_provider;
 use biorouter::providers::coding_agent::catalog::{CatalogRead, CatalogReason, CatalogSource};
+use biorouter::providers::decision::chat::is_decision_chat_provider;
 use biorouter::providers::utils::is_ollama_cloud_model;
 use biorouter::providers::{create, providers, retry_operation, RetryConfig};
 use biorouter::session::SessionType;
@@ -1210,8 +1210,13 @@ fn select_model_from_list(
     // Otherwise, show all models without search.
     if models.len() > MAX_MODELS {
         if !suggested.is_empty() {
-            let (mut model_items, initial) =
-                long_model_list(&provider_meta.name, live_list, models, &known_models, current);
+            let (mut model_items, initial) = long_model_list(
+                &provider_meta.name,
+                live_list,
+                models,
+                &known_models,
+                current,
+            );
 
             if provider_meta.allows_unlisted_models {
                 model_items.push(unlisted_model_item());
@@ -1258,11 +1263,7 @@ fn long_model_list(
             .map(|(model, hint)| (model.clone(), model, hint))
             .collect();
     items.insert(
-        if live_list {
-            items.len()
-        } else {
-            0
-        },
+        if live_list { items.len() } else { 0 },
         (
             "search_all".to_string(),
             "Search all models...".to_string(),
@@ -3987,7 +3988,8 @@ mod unlisted_provider_model_tests {
         let models = codex_account_models();
         let known = vec!["account-model-2".to_string()];
         for saved in ["account-model-11", "claude-opus-4.8", "gpt-5.6-terra"] {
-            let (items, initial) = long_model_list("github_copilot", true, &models, &known, Some(saved));
+            let (items, initial) =
+                long_model_list("github_copilot", true, &models, &known, Some(saved));
             assert_eq!(items[0].0, "account-default");
             assert_eq!(initial.as_deref(), Some(saved));
             assert_eq!(items.iter().filter(|(id, _, _)| id == saved).count(), 1);
@@ -3997,7 +3999,12 @@ mod unlisted_provider_model_tests {
     #[test]
     fn copilot_cli_short_account_list_keeps_order_and_saved_choice() {
         let models = vec!["claude-sonnet-5.5".to_string(), "gpt-5.3-codex".to_string()];
-        let suggested = suggested_models("github_copilot", true, &models, &["gpt-5.3-codex".to_string()]);
+        let suggested = suggested_models(
+            "github_copilot",
+            true,
+            &models,
+            &["gpt-5.3-codex".to_string()],
+        );
         let (items, initial) = short_model_selection(
             "github_copilot",
             true,
@@ -4023,8 +4030,13 @@ mod unlisted_provider_model_tests {
             "successful empty must not expand capability metadata"
         );
         assert_eq!(initial, None);
-        let (items, initial) =
-            short_model_selection("github_copilot", true, &[], &suggested, Some("claude-opus-4.8"));
+        let (items, initial) = short_model_selection(
+            "github_copilot",
+            true,
+            &[],
+            &suggested,
+            Some("claude-opus-4.8"),
+        );
         assert_eq!(values(&items), ["claude-opus-4.8"]);
         assert_eq!(items[0].2, "In use");
         assert_eq!(initial.as_deref(), Some("claude-opus-4.8"));
@@ -4065,7 +4077,8 @@ mod unlisted_provider_model_tests {
     fn the_catalog_note_says_why_the_list_is_not_the_accounts_own() {
         use CatalogReason::*;
         use CatalogSource::*;
-        let note = |source, reason, detail| catalog_note("Codex", &catalog_read(source, reason, detail));
+        let note =
+            |source, reason, detail| catalog_note("Codex", &catalog_read(source, reason, detail));
         assert_eq!(
             note(Previous, Some(SignedOut), None).as_deref(),
             Some("Codex is not signed in, so this is the list from your last sign-in.")
@@ -4075,7 +4088,12 @@ mod unlisted_provider_model_tests {
             Some("Codex is not signed in, so this is Biorouter's built-in list.")
         );
         assert_eq!(
-            note(Bundled, Some(DidNotAnswer), Some("Codex is signed in with an API key.")).as_deref(),
+            note(
+                Bundled,
+                Some(DidNotAnswer),
+                Some("Codex is signed in with an API key.")
+            )
+            .as_deref(),
             Some("Codex is signed in with an API key.")
         );
         assert_eq!(
@@ -4083,7 +4101,11 @@ mod unlisted_provider_model_tests {
             Some("gpt-6.2-sol is not offered for this account, so Codex's own default is first.")
         );
         assert_eq!(note(Live, None, None), None);
-        assert_eq!(note(Cached, Some(Refreshing), None), None, "a stale list is still the account's");
+        assert_eq!(
+            note(Cached, Some(Refreshing), None),
+            None,
+            "a stale list is still the account's"
+        );
     }
 
     #[test]
@@ -4122,7 +4144,8 @@ mod unlisted_provider_model_tests {
     fn codex_live_catalogue_keeps_other_providers_existing_search_and_selection() {
         let models = codex_account_models();
         let known = vec!["account-model-2".to_string()];
-        let (items, initial) = long_model_list("example", false, &models, &known, Some("account-model-2"));
+        let (items, initial) =
+            long_model_list("example", false, &models, &known, Some("account-model-2"));
         assert_eq!(items[0].0, "search_all");
         assert_eq!(items[1].0, "account-model-2");
         assert_eq!(initial.as_deref(), Some("account-model-2"));
@@ -4132,8 +4155,13 @@ mod unlisted_provider_model_tests {
     fn codex_short_live_catalogue_retains_a_saved_model_missing_from_the_account_list() {
         let models = vec!["account-default".to_string(), "account-model-1".to_string()];
         let suggested = suggested_models("codex", true, &models, &[]);
-        let (items, initial) =
-            short_model_selection("codex", true, &models, &suggested, Some("saved-older-model"));
+        let (items, initial) = short_model_selection(
+            "codex",
+            true,
+            &models,
+            &suggested,
+            Some("saved-older-model"),
+        );
         assert_eq!(items[0].0, "account-default");
         assert_eq!(items[1].0, "saved-older-model");
         assert_eq!(initial.as_deref(), Some("saved-older-model"));
@@ -4154,7 +4182,8 @@ mod unlisted_provider_model_tests {
             (None, None),
             (Some("account-model-1"), Some("account-model-1")),
         ] {
-            let (items, initial) = short_model_selection("codex", true, &models, &suggested, current);
+            let (items, initial) =
+                short_model_selection("codex", true, &models, &suggested, current);
             assert_eq!(values(&items), ["account-default", "account-model-1"]);
             assert_eq!(initial.as_deref(), expected);
         }

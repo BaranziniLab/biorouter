@@ -35,8 +35,7 @@ mod keyed {
     const USER_KEY: &str = "coding-agent-update-user-action-key";
 
     fn install_the_desktop_key() {
-        let digest: [u8; 32] =
-            <sha2::Sha256 as sha2::Digest>::digest(USER_KEY.as_bytes()).into();
+        let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(USER_KEY.as_bytes()).into();
         biorouter_server::auth::install_user_action_digest(Some(digest));
         let mut headers = axum::http::HeaderMap::new();
         headers.insert("X-User-Action", USER_KEY.parse().unwrap());
@@ -110,7 +109,10 @@ mod keyed {
         assert!(writer.wait().unwrap().success());
     }
 
-    async fn post_update(state: std::sync::Arc<AppState>, user_key: Option<&str>) -> (StatusCode, serde_json::Value) {
+    async fn post_update(
+        state: std::sync::Arc<AppState>,
+        user_key: Option<&str>,
+    ) -> (StatusCode, serde_json::Value) {
         let app = biorouter_server::routes::coding_agents::routes(state);
         let mut builder = Request::builder()
             .method("POST")
@@ -144,7 +146,11 @@ mod keyed {
         let (status, body) = post_update(state.clone(), None).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["message"], UPDATE_NEEDS_USER, "{body}");
-        assert_eq!(fake.starts(), 0, "an unproven request must never start the updater");
+        assert_eq!(
+            fake.starts(),
+            0,
+            "an unproven request must never start the updater"
+        );
 
         // A wrong key is no better.
         let (status, body) = post_update(state.clone(), Some("not-the-key")).await;
@@ -157,7 +163,10 @@ mod keyed {
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(fake.starts(), 1);
         assert_eq!(body["report"]["result"]["outcome"], "updated", "{body}");
-        assert_eq!(body["report"]["result"]["after"], "codex-cli 2.0.0", "{body}");
+        assert_eq!(
+            body["report"]["result"]["after"], "codex-cli 2.0.0",
+            "{body}"
+        );
         assert_eq!(body["summary"], "Updated to codex-cli 2.0.0.", "{body}");
         assert_eq!(body["report"]["command"], "codex update");
     }

@@ -192,7 +192,11 @@ mod tests {
             efforts: vec!["turbo".into()],
             ..row("low", &[])
         };
-        for effort in [None, Some(ReasoningEffort::Quick), Some(ReasoningEffort::Deep)] {
+        for effort in [
+            None,
+            Some(ReasoningEffort::Quick),
+            Some(ReasoningEffort::Deep),
+        ] {
             assert_eq!(codex_effort(effort, &odd), None);
         }
     }

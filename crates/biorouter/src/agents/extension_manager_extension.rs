@@ -3271,13 +3271,11 @@ impl ExtensionManagerClient {
                 message: "`agent` is `codex` or `claude_code`.".to_owned(),
             }
         })?;
-        let exe = update::resolve(kind).ok_or_else(|| {
-            ExtensionManagerToolError::OperationFailed {
+        let exe =
+            update::resolve(kind).ok_or_else(|| ExtensionManagerToolError::OperationFailed {
                 message: format!("{}. Nothing was updated.", kind.not_installed_summary()),
-            }
-        })?;
-        let version =
-            discovery::version_line(kind, &exe, None, Duration::from_secs(10)).await;
+            })?;
+        let version = discovery::version_line(kind, &exe, None, Duration::from_secs(10)).await;
         await_extension_change_approval(
             crate::pending_user_action::PendingUserActions::global(),
             &session_id,
@@ -3288,7 +3286,10 @@ impl ExtensionManagerClient {
         .await?;
         if cancel.is_cancelled() {
             return Err(ExtensionManagerToolError::OperationFailed {
-                message: format!("The {} update was stopped; nothing was run.", kind.display_name()),
+                message: format!(
+                    "The {} update was stopped; nothing was run.",
+                    kind.display_name()
+                ),
             });
         }
         let report = update::update_cli(kind, cancel).await;
