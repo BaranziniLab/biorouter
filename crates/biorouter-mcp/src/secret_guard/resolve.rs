@@ -2952,6 +2952,27 @@ impl<'a> Resolver<'a> {
                     self.check_template(&template, state, literal)?;
                 }
             }
+            // Where `\` separates a path, code names a file with it too
+            // (`open(r"C:\Users\me\.aws\credentials")`). The Windows reading is the
+            // pass a Windows host runs, and the one no other host runs, so a unix
+            // host's answer is unchanged. Each path is judged in its `/` spelling,
+            // which lexes alike under both readings.
+            if self.windows_lexing {
+                let runs = BACKSLASH_RUN
+                    .find_iter(text)
+                    .map(|m| m.as_str())
+                    .filter(|run| run.contains('\\'))
+                    .take(MAX_CODE_LITERALS);
+                for run in runs {
+                    let literal = run.trim_end_matches(['.', ':']);
+                    for reading in backslash_code_path_readings(literal) {
+                        let word = lex_single_word(&reading, self.windows_lexing);
+                        for template in self.expand(&word, state, false) {
+                            self.check_template(&template, state, literal)?;
+                        }
+                    }
+                }
+            }
             Ok(())
         })();
         self.strict = was_strict;
@@ -6223,12 +6244,125 @@ fn unescape_code_string(s: &str) -> String {
     out
 }
 
+/// A run of the characters a path in code is written with, `\` among them: the
+/// [`Resolver::scan_code_in`] path characters, `/` and `\`.
+static BACKSLASH_RUN: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[A-Za-z0-9._\-~$+@%:{}*?\[\]/\\]+").expect("static regex"));
+
 /// The paths a run of code text written with `\` can name where `\` separates a path, each
 /// spelled with `/` so it is judged exactly as a [`Resolver::scan_code_in`] literal written with
 /// `/` is. Empty when the run reads as something other than a path.
-#[allow(dead_code)]
-fn backslash_code_path_readings(_literal: &str) -> Vec<String> {
-    Vec::new()
+///
+/// A run reads as a path when it starts at a root a program resolves (a drive `C:\`, `~`, `.`
+/// or `..`, a variable such as `%USERPROFILE%`, `$HOME`, `${HOME}` or `$env:USERPROFILE`),
+/// or when at least two names follow its `\`, or one name follows a name (`.aws\credentials`,
+/// `{home}\.aws\credentials`). Every part after a `\` must then be a plain file name of two
+/// characters or more. That is what keeps escapes out: a regular expression (`.*\.pem`,
+/// `\.env$`, `\d\.env`), a string escape (`"line\n"`) and LaTeX (`\frac`, `\section{Intro}`)
+/// each put one name, a one-letter part or a character no file name here uses after a `\`.
+///
+/// A run of several `\` is one separator, so an escaped string (`"C:\\Users\\…"`) reads as
+/// the path it holds; a run that starts with two or more is also read as a share
+/// (`\\server\share\…`). A path is also read from a drive, `~` or `%NAME%` inside the run, for
+/// a verbatim prefix (`\\?\C:\…`) or a raw string's `r` the shell left on it once it took the
+/// quote away, and without a last one-letter part, for an escape after it (`…\credentials\n`).
+fn backslash_code_path_readings(literal: &str) -> Vec<String> {
+    static EMBEDDED_ROOT: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"[A-Za-z]:\\|~[A-Za-z0-9._-]*\\|%[A-Za-z_][A-Za-z0-9_]*%\\")
+            .expect("static regex")
+    });
+    if !literal.contains('\\') {
+        return Vec::new();
+    }
+    let mut sources: Vec<&str> = EMBEDDED_ROOT
+        .find_iter(literal)
+        .filter(|m| m.start() > 0)
+        .take(4)
+        .map(|m| &literal[m.start()..])
+        .collect();
+    sources.push(literal);
+    let mut out: Vec<String> = Vec::new();
+    for source in sources {
+        let mut candidates = vec![source];
+        if let Some((head, last)) = source.rsplit_once('\\') {
+            if last.chars().count() == 1 {
+                candidates.push(head.trim_end_matches('\\'));
+            }
+        }
+        for candidate in candidates {
+            let Some(spelling) = backslash_path_spelling(candidate) else {
+                continue;
+            };
+            let share = candidate.starts_with(r"\\").then(|| format!("/{spelling}"));
+            for reading in std::iter::once(spelling).chain(share) {
+                if !out.contains(&reading) {
+                    out.push(reading);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One candidate of [`backslash_code_path_readings`] in its `/` spelling, when it reads as a
+/// path.
+fn backslash_path_spelling(candidate: &str) -> Option<String> {
+    static ROOTED: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r"^(?:[A-Za-z]:|~[A-Za-z0-9._-]*|\.\.?|%[A-Za-z_][A-Za-z0-9_]*%|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$env:[A-Za-z_][A-Za-z0-9_]*)\\",
+        )
+        .expect("static regex")
+    });
+    if !candidate.contains('\\') {
+        return None;
+    }
+    let is_name = |part: &str| {
+        part.len() >= 2
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    // The parts between separators, each with whether a `\` came before it, and the
+    // spelling with each separator holding a `\` written as one `/`.
+    let mut parts: Vec<(bool, &str)> = Vec::new();
+    let mut spelling = String::with_capacity(candidate.len());
+    let mut rest = candidate;
+    let mut after_backslash = false;
+    loop {
+        let end = rest.find(['/', '\\']).unwrap_or(rest.len());
+        parts.push((after_backslash, &rest[..end]));
+        spelling.push_str(&rest[..end]);
+        if end == rest.len() {
+            break;
+        }
+        let separator_end = rest[end..]
+            .find(|c| c != '/' && c != '\\')
+            .map_or(rest.len(), |n| end + n);
+        let separator = &rest[end..separator_end];
+        after_backslash = separator.contains('\\');
+        spelling.push_str(if after_backslash { "/" } else { separator });
+        rest = &rest[separator_end..];
+    }
+    if ROOTED.is_match(candidate) {
+        return Some(spelling);
+    }
+    let last = parts.len() - 1;
+    let mut names = 0;
+    for (i, (after_backslash, part)) in parts.iter().enumerate() {
+        if !after_backslash || (i == last && part.is_empty()) {
+            continue;
+        }
+        if !is_name(part) {
+            return None;
+        }
+        names += 1;
+    }
+    // The part just before the first `\`.
+    let before = parts
+        .iter()
+        .position(|(after_backslash, _)| *after_backslash)
+        .map_or("", |first| parts[first - 1].1);
+    (names >= 2 || (names == 1 && is_name(before))).then_some(spelling)
 }
 
 /// Expand a leading `~` or `~/` that no shell expanded.

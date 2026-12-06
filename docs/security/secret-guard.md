@@ -515,6 +515,11 @@ A command is read the way the shell will read it, by the resolver under
   `find -exec`, `xargs` and `sudo`), `eval`, here-documents, command substitutions, and the
   strings code hands to a shell (`os.system("…")`, backquotes, AppleScript's
   `do shell script "…"`). Path literals inside code (`python -c "open('…')"`) are judged too.
+  Since 2026-12-05 a Windows host also reads a path written with `\` in code
+  (`open(r"C:\Users\me\.aws\credentials")`, `%USERPROFILE%\.aws\credentials`,
+  `~\.ssh\id_rsa`) as its `/` spelling and judges it by the same rules, while a regular
+  expression, a string escape or LaTeX that puts at most one name after a `\` is not read
+  as a path, and a unix host, where `\` is part of a file name, reads such code as before.
   The refusal names the path inside the script and what it resolves to:
   `bash -c 'cat ~/.aws/credentials'` is refused as `~/.aws/credentials`, resolved under `HOME`,
   not as the whole script joined to the working directory. When the script cannot be read far
@@ -835,11 +840,12 @@ boundary against a determined adversary — the same ruling that governs
   through some other service (`launchctl`). The operating system's own grant still decides what
   the app may do.
 - **Windows shells**: `\` is read as a path separator (not a POSIX escape), so a native
-  `C:\Users\…\.aws\credentials` — bare, quoted, or after `cd` — is resolved and matched. What is
-  *not* modelled is PowerShell's own `$env:` expansion and `Set-Location`, and a backslash path that
-  appears only inside a non-shell **code literal** (`python -c "open('C:\\…')"`): the code-literal
-  scanner keys on `/`, so a `\`-only path there is missed. The output redactor is the backstop for
-  that residue — it withholds the credential bytes from the result whatever the path spelling.
+  `C:\Users\…\.aws\credentials`, bare, quoted, or after `cd`, is resolved and matched, and since
+  2026-12-05 so is one inside a non-shell **code literal** (`python -c "open(r'C:\…')"`). What is
+  *not* modelled is PowerShell's own `$env:` expansion and `Set-Location`, and a code literal
+  that reads as an escape rather than a path: one name after a single `\` (`\.env`, the root of
+  the current drive) or a one-letter part (`\d\.env`). The output redactor is the backstop for
+  that residue: it withholds the credential bytes from the result whatever the path spelling.
 
 ## Tests
 
